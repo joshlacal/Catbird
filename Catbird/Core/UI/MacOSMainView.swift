@@ -13,6 +13,7 @@ struct MacOSMainView: View {
 
   @State private var selectedItem: SidebarItem? = .feed(.timeline)
   @State private var navigationPaths: [SidebarItem: NavigationPath] = [:]
+  @State private var showingResumableLensTuner = false
   @State private var resolvedFeedTitles: [String: String] = [:]
   @State private var newConversationRecipient: NewConversationRecipient?
   @State private var showingNewConversationSheet = false
@@ -31,6 +32,32 @@ struct MacOSMainView: View {
       .onKeyPress(.escape) { handleEscape() }
       .focusedSceneValue(\.macOSWindowActions, windowActions)
       .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
+      .onReceive(NotificationCenter.default.publisher(for: .onboardingRouteToEditorialCalmFeed)) { note in
+        guard let targetDID = note.object as? String, targetDID == appState.userDID else { return }
+        selectedItem = .feed(.feed(EditorialCalmFeedGenerator.defaultURI))
+      }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if appState.onboardingManager.showResumableLensPill {
+          ResumableLensPill(
+            onOpen: { showingResumableLensTuner = true },
+            onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
+          )
+        }
+      }
+      .sheet(isPresented: $showingResumableLensTuner) {
+        NavigationStack {
+          SceneIntelligenceOnboardingView(
+            mode: .tuneExistingFeed,
+            onComplete: {
+              appState.onboardingManager.dismissResumableLensPill(for: appState.userDID)
+              showingResumableLensTuner = false
+            },
+            onSkip: { showingResumableLensTuner = false }
+          )
+        }
+        .frame(minWidth: 680, minHeight: 560)
+        .applyAppStateEnvironment(appState)
+      }
       .onAppear {
         registerNavigationCallbacks()
         updateInspectorContextOffer(for: selectedItem)

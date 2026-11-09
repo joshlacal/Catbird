@@ -1,8 +1,105 @@
 import Foundation
 import OSLog
 import Petrel
+import PetrelCatbird
 import SwiftUI
 import TipKit
+
+public enum OnboardingCohortBranch: Equatable, Sendable {
+  case coldStart(cameFromStarterPack: Bool)  // followsCount < 10
+  case warmStart(existingFollowsCount: Int)  // followsCount >= 10
+
+  public var isWarmStart: Bool {
+    if case .warmStart = self { return true }
+    return false
+  }
+}
+
+public enum OnboardingFlowState: Equatable, Sendable {
+  case spatialPrimer(cohort: OnboardingCohortBranch)
+  case lensCalibration(cohort: OnboardingCohortBranch)
+  case offlineFallbackSuggestedAccounts  // ONLY entered if CatbirdIntelligenceService is unreachable
+  case completed
+}
+
+public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
+  case cool = 80         // maxRageBaitPermille = 80 ("Cool · Makers & Craft")
+  case warm = 250        // maxRageBaitPermille = 250 ("Warm · Healthy Debate" - Default)
+  case unfiltered = 1000 // maxRageBaitPermille = 1000 ("Raw")
+
+  public var id: Int { rawValue }
+
+  public var shortLabel: String {
+    switch self {
+    case .cool: "Cool (Craft)"
+    case .warm: "Warm"
+    case .unfiltered: "Raw"
+    }
+  }
+
+  public var subtitle: String {
+    switch self {
+    case .cool: "Makers, craft, and zero dunk piles"
+    case .warm: "Healthy debate with hostility tamed"
+    case .unfiltered: "Full chronological temperature"
+    }
+  }
+}
+
+/// Curated, non-political moderated starter feed for 5-second cold-start skippers (`followsCount == 0`).
+public enum EditorialCalmFeedGenerator {
+  public static let defaultURIString = "at://did:plc:jfhpnnst6flqway4eaeqzj2a/app.bsky.feed.generator/for-science"
+  public static let displayName = "Calm Starter · Craft & Science"
+  public static let resumablePillCopy = "Ready to focus your lens? Tune anytime in 30 seconds."
+
+  public static var defaultURI: ATProtocolURI {
+    // Validated static AT-URI constant
+    try! ATProtocolURI(uriString: defaultURIString)
+  }
+}
+
+public struct LensCalibrationCommitPayload: Equatable, Sendable {
+  public let userDID: String
+  public let didsToFollow: [String]
+  public let originalsOnlyDIDs: Set<String>
+  public let quietedClusterIDs: [String]
+  public let quietedClusterTitles: [String]
+  public let boostedClusterIDs: [String]
+  public let boostedClusterTitles: [String]
+  public let pinnedFeedURIs: [String]
+  public let pace: BlueCatbirdOnboardingDefs.BundleControlsPace
+  public let temperature: DiscourseTemperature
+
+  public init(
+    userDID: String,
+    didsToFollow: [String],
+    originalsOnlyDIDs: Set<String>,
+    quietedClusterIDs: [String],
+    quietedClusterTitles: [String] = [],
+    boostedClusterIDs: [String],
+    boostedClusterTitles: [String] = [],
+    pinnedFeedURIs: [String] = [],
+    pace: BlueCatbirdOnboardingDefs.BundleControlsPace = .value_balanced,
+    temperature: DiscourseTemperature = .warm
+  ) {
+    self.userDID = userDID
+    self.didsToFollow = didsToFollow
+    self.originalsOnlyDIDs = originalsOnlyDIDs
+    self.quietedClusterIDs = quietedClusterIDs
+    self.quietedClusterTitles = quietedClusterTitles
+    self.boostedClusterIDs = boostedClusterIDs
+    self.boostedClusterTitles = boostedClusterTitles
+    self.pinnedFeedURIs = pinnedFeedURIs
+    self.pace = pace
+    self.temperature = temperature
+  }
+}
+
+extension Notification.Name {
+  static let onboardingRouteToEditorialCalmFeed = Notification.Name("OnboardingRouteToEditorialCalmFeed")
+  static let onboardingFirstFollowBatchApplied = Notification.Name("OnboardingFirstFollowBatchApplied")
+}
+
 /// Manages user onboarding state and progress tracking
 @Observable
 final class OnboardingManager {
@@ -24,12 +121,17 @@ final class OnboardingManager {
   var isManualWelcomeReplay: Bool = false
   /// Optional one-shot starting step when launching welcome onboarding manually (0...3).
   var requestedWelcomeStartStep: Int?
-  
+
+  // Non-modal resumable Tune Lens pill shown when a cold-start user skips to Editorial Calm feed
+  var showResumableLensPill: Bool = false
+
   // Signup Queue Gate (G67)
   var isSignupQueued: Bool = false
   var signupQueueState: SignupQueueState?
   // TipKit instance
   let settingsAccessTip = SettingsAccessTip()
+
+  @ObservationIgnored private var detachedCommitTasks: [String: Task<Void, Never>] = [:]
   
   // UserDefaults keys for persistence
   private enum UserDefaultsKeys {
@@ -39,6 +141,8 @@ final class OnboardingManager {
     static let currentStep = "onboarding.currentStep"
     static let pendingWelcomeReplay = "onboarding.pendingWelcomeReplay"
     static let explorerSnapshot = "onboarding.explorerSnapshot"
+    static let skippedAtStep = "onboarding.skippedAtStep"
+    static let editorialCalmLanding = "onboarding.editorialCalmLanding"
   }
 
   /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
@@ -181,6 +285,7 @@ final class OnboardingManager {
     let welcomeKey = scopedKey(UserDefaultsKeys.hasCompletedWelcome)
     self.hasCompletedWelcome = defaults.bool(forKey: welcomeKey)
     self.hasSeenSettingsTip = defaults.bool(forKey: UserDefaultsKeys.hasSeenSettingsTip)
+    self.showResumableLensPill = defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding))
     
     // Invalidate tip if already seen
     Task {
@@ -458,5 +563,190 @@ final class OnboardingManager {
       return output
     }
     return nil
+  }
+
+  // MARK: - Two-Pillar Zero-Tax Skip & Atomic Detached Commit
+
+  public static let maxFollowWriteBatchSize = 25
+
+  func markWelcomeComplete(for did: String?, skippedAtStep: String?) {
+    let targetDID = did ?? accountDID
+    hasCompletedWelcome = true
+    showWelcomeSheet = false
+    isManualWelcomeReplay = false
+    requestedWelcomeStartStep = nil
+
+    if let targetDID, !targetDID.isEmpty {
+      setCompletedWelcome(true, for: targetDID)
+      saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
+      defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
+      if let skippedAtStep {
+        defaults.set(skippedAtStep, forKey: scopedKey(UserDefaultsKeys.skippedAtStep, for: targetDID))
+      } else {
+        defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.skippedAtStep, for: targetDID))
+      }
+    } else {
+      saveOnboardingState()
+    }
+  }
+
+  func isEditorialCalmLandingActive(for did: String? = nil) -> Bool {
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: did))
+  }
+
+  @MainActor
+  func dismissResumableLensPill(for did: String? = nil) {
+    let targetDID = did ?? accountDID
+    showResumableLensPill = false
+    defaults.set(false, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: targetDID))
+  }
+
+  /// 5-second Zero-Tax Skip guarantee. Cold-start skippers (`followsCount == 0`, no starter pack)
+  /// route immediately to the moderated `EditorialCalmFeedGenerator` with a non-modal resumable pill.
+  @MainActor
+  func skipToTimelineImmediately(
+    for did: String,
+    cohort: OnboardingCohortBranch,
+    skippedAtStep: String
+  ) {
+    markWelcomeComplete(for: did, skippedAtStep: skippedAtStep)
+
+    if case .coldStart(let cameFromStarterPack) = cohort, !cameFromStarterPack {
+      defaults.set(true, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: did))
+      showResumableLensPill = true
+      NotificationCenter.default.post(name: .onboardingRouteToEditorialCalmFeed, object: did)
+    }
+
+    OnboardingTelemetry.emitCalibrationCommitted(batchCount: 0, skipped: true)
+  }
+
+  /// Atomically persists local Lens settings (<15ms) and dispatches `com.atproto.repo.applyWrites`
+  /// in detached batches of `<= 25` so sheet dismissal or backgrounding never drops follows (`P302`/`P308`).
+  @discardableResult
+  @MainActor
+  func commitLensCalibration(
+    payload: LensCalibrationCommitPayload,
+    preferencesManager: PreferencesManager? = nil,
+    feedFilterSettings: FeedFilterSettings? = nil,
+    atProtoClient: ATProtoClient? = nil,
+    graphManager: GraphManager? = nil,
+    feedLibraryActions: FeedLibraryActions? = nil,
+    sharedDefaultsOverride: UserDefaults? = nil,
+    smartFilterDefaultsOverride: UserDefaults? = nil,
+    customBatchExecutor: (@Sendable ([String], String) async throws -> Void)? = nil
+  ) -> Task<Void, Never> {
+    let sharedStore = sharedDefaultsOverride ?? (UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard)
+    let smartFilterDefaults = smartFilterDefaultsOverride ?? defaults
+
+    // 1. Synchronous local persistence (<15ms) — eliminates Placebo Sliders across relaunch
+    if let preferencesManager {
+      preferencesManager.setOriginalsOnlyDIDs(payload.originalsOnlyDIDs, for: payload.userDID)
+    } else if !payload.userDID.isEmpty {
+      let key = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: payload.userDID)
+      let existing = Set(sharedStore.stringArray(forKey: key) ?? [])
+      let merged = existing.union(payload.originalsOnlyDIDs.filter { !$0.isEmpty })
+      sharedStore.set(Array(merged).sorted(), forKey: key)
+    }
+
+    if let feedFilterSettings, feedFilterSettings.accountDID == payload.userDID {
+      feedFilterSettings.mergeMutedRepostAuthors(payload.originalsOnlyDIDs)
+    }
+
+    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
+      defaults: smartFilterDefaults,
+      accountDID: payload.userDID,
+      quietedClusterIDs: payload.quietedClusterIDs,
+      quietedClusterTitles: payload.quietedClusterTitles,
+      maxRageBaitPermille: payload.temperature.rawValue
+    )
+
+    Task {
+      try? await SmartFilterRuleStore.shared.applyOnboardingQuietClusters(
+        accountDID: payload.userDID,
+        quietedClusterIDs: payload.quietedClusterIDs,
+        quietedClusterTitles: payload.quietedClusterTitles,
+        maxRageBaitPermille: payload.temperature.rawValue
+      )
+    }
+
+    defaults.set(false, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: payload.userDID))
+    showResumableLensPill = false
+    markWelcomeComplete(for: payload.userDID, skippedAtStep: nil)
+
+    let cleanedDIDs = payload.didsToFollow.filter { !$0.isEmpty }
+    let chunks: [[String]] = stride(from: 0, to: cleanedDIDs.count, by: Self.maxFollowWriteBatchSize).map {
+      Array(cleanedDIDs[$0..<min($0 + Self.maxFollowWriteBatchSize, cleanedDIDs.count)])
+    }
+
+    OnboardingTelemetry.emitCalibrationCommitted(batchCount: chunks.count, skipped: false)
+    OnboardingHaptics.success()
+
+    // 2. Detached background ATProto repo writes in atomic chunks of <= 25
+    let userDID = payload.userDID
+    let pinnedURIs = payload.pinnedFeedURIs
+    let task = Task.detached(priority: .userInitiated) { [weak graphManager, weak feedLibraryActions] in
+      for (index, chunk) in chunks.enumerated() {
+        await Self.applyFollowChunkWithRetry(
+          dids: chunk,
+          userDID: userDID,
+          client: atProtoClient,
+          customBatchExecutor: customBatchExecutor
+        )
+        if index == 0 {
+          await MainActor.run {
+            NotificationCenter.default.post(name: .onboardingFirstFollowBatchApplied, object: userDID)
+          }
+        }
+      }
+
+      if !pinnedURIs.isEmpty, let feedLibraryActions {
+        for uriString in pinnedURIs {
+          guard let uri = try? ATProtocolURI(uriString: uriString) else { continue }
+          _ = try? await feedLibraryActions.add(uri, to: .pinned)
+        }
+      }
+
+      if let graphManager, !chunks.isEmpty {
+        _ = graphManager
+      }
+    }
+
+    detachedCommitTasks[userDID] = task
+    return task
+  }
+
+  nonisolated static func applyFollowChunkWithRetry(
+    dids: [String],
+    userDID: String,
+    client: ATProtoClient?,
+    customBatchExecutor: (@Sendable ([String], String) async throws -> Void)? = nil
+  ) async {
+    guard !dids.isEmpty, !userDID.isEmpty else { return }
+    let bounded = Array(dids.prefix(maxFollowWriteBatchSize))
+
+    for attempt in 0..<3 {
+      do {
+        if let customBatchExecutor {
+          try await customBatchExecutor(bounded, userDID)
+          return
+        }
+        guard let client else { return }
+        let parsedDIDs = bounded.compactMap { try? DID(didString: $0) }
+        guard !parsedDIDs.isEmpty else { return }
+        _ = try await StarterPackService.shared.bulkFollow(
+          client: client,
+          dids: parsedDIDs,
+          via: nil,
+          accountDID: userDID,
+          batchSize: maxFollowWriteBatchSize
+        )
+        return
+      } catch {
+        if attempt < 2 {
+          try? await Task.sleep(for: .milliseconds(250 * (attempt + 1)))
+        }
+      }
+    }
   }
 }

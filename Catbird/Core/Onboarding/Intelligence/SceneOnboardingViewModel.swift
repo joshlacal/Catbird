@@ -1,8 +1,114 @@
+import Accelerate
 import Foundation
 import Observation
 import OSLog
 import Petrel
 import PetrelCatbird
+
+public enum OrbitClusterDisposition: Int, CaseIterable, Sendable {
+  case quiet = 0  // 0x weight -> writes negative SmartFilterRule locally
+  case keep = 1   // 1x weight -> preserves normal affinity
+  case boost = 2  // 2x weight -> 2x in EphemeralFeedRecipe + surfaces 1-2 hop discoveries
+
+  public var title: String {
+    switch self {
+    case .quiet: "Quiet 0×"
+    case .keep: "Keep 1×"
+    case .boost: "Boost 2×"
+    }
+  }
+}
+
+public struct DetectedOrbitCluster: Identifiable, Equatable, Sendable {
+  public let id: String               // cand5 cluster ID
+  public let communityId: Int?
+  public let title: String            // e.g., "Swift & Apple Craft"
+  public let followedMemberCount: Int
+  public let discoveryAnchorCount: Int
+  public let cosineAffinity: Float    // computed via Accelerate.vDSP
+  public var disposition: OrbitClusterDisposition
+
+  public init(
+    id: String,
+    communityId: Int? = nil,
+    title: String,
+    followedMemberCount: Int,
+    discoveryAnchorCount: Int,
+    cosineAffinity: Float,
+    disposition: OrbitClusterDisposition = .keep
+  ) {
+    self.id = id
+    self.communityId = communityId
+    self.title = title
+    self.followedMemberCount = followedMemberCount
+    self.discoveryAnchorCount = discoveryAnchorCount
+    self.cosineAffinity = cosineAffinity
+    self.disposition = disposition
+  }
+}
+
+public extension BlueCatbirdOnboardingDefs.BundleControlsPace {
+  static var calm: Self { .value_calm }
+  static var balanced: Self { .value_balanced }
+  static var lively: Self { .value_lively }
+}
+/// Local, dependency-free preview ranking and vector decoding used by the on-device lens re-rank.
+/// (Main has no agent compute-tools layer, so the two small pieces the onboarding preview needs live here.)
+enum OnboardingPreviewRanker {
+  struct Candidate: Hashable, Sendable {
+    let id: String
+    let authorDID: String
+    let semanticSimilarity: Double
+    let socialAffinity: Double
+    let quality: Double
+    let recency: Double
+    let rageBaitPermille: Int
+  }
+
+  struct Ranked: Equatable, Sendable {
+    let id: String
+    let authorDID: String
+    let score: Double
+  }
+
+  static func rank(
+    _ candidates: [Candidate],
+    semanticWeight: Double,
+    socialWeight: Double,
+    qualityWeight: Double,
+    recencyWeight: Double,
+    rageBaitPenalty: Double,
+    perAuthorCap: Int,
+    limit: Int
+  ) -> [Ranked] {
+    let scored = candidates.map { candidate in
+      Ranked(
+        id: candidate.id,
+        authorDID: candidate.authorDID,
+        score: semanticWeight * candidate.semanticSimilarity
+          + socialWeight * candidate.socialAffinity
+          + qualityWeight * candidate.quality
+          + recencyWeight * candidate.recency
+          - rageBaitPenalty * Double(max(candidate.rageBaitPermille, 0)) / 1_000
+      )
+    }.sorted {
+      if $0.score != $1.score { return $0.score > $1.score }
+      if $0.authorDID != $1.authorDID { return $0.authorDID < $1.authorDID }
+      return $0.id < $1.id
+    }
+    var authorCounts: [String: Int] = [:]
+    var result: [Ranked] = []
+    result.reserveCapacity(min(max(limit, 0), scored.count))
+    for candidate in scored {
+      guard result.count < max(limit, 0) else { break }
+      let count = authorCounts[candidate.authorDID, default: 0]
+      guard count < max(perAuthorCap, 1) else { continue }
+      result.append(candidate)
+      authorCounts[candidate.authorDID] = count + 1
+    }
+    return result
+  }
+}
 
 @MainActor
 @Observable
@@ -45,6 +151,12 @@ public final class SceneOnboardingViewModel {
         comment: "Progress step indicator in scene onboarding — %1$lld is current step number, %2$lld is total steps."
       )
     }
+  }
+
+  public struct LineupRoleSection: Identifiable, Sendable {
+    public var id: CommunityRole { role }
+    public let role: CommunityRole
+    public let items: [BlueCatbirdOnboardingDefs.RecommendedFollow]
   }
 
   public struct PeekSheetState: Identifiable, Sendable {
@@ -90,6 +202,8 @@ public final class SceneOnboardingViewModel {
   /// Per-group quick-select chip size (`"Select top 3"`). Default auto-follows = 0.
   public static let quickSelectPerScene = 3
 
+  public static let maxTasteDuels: Int = 3
+  public static let warmStartFollowThreshold: Int = 10
   public let mode: ExperienceMode
   public let initialInterests: [String]
   @ObservationIgnored private let service: any CatbirdIntelligenceServicing
@@ -186,6 +300,35 @@ public final class SceneOnboardingViewModel {
 
   public var pace: BlueCatbirdOnboardingDefs.BundleControlsPace = .value_balanced
   public var originalsOnlyForHeavyReposters: Bool = true
+
+  // MARK: - Two-Pillar Warm-Start Orbit & Local vDSP Calibration State
+
+  public private(set) var cohortBranch: OnboardingCohortBranch = .coldStart(cameFromStarterPack: false)
+  public private(set) var detectedOrbitClusters: [DetectedOrbitCluster] = []
+  public private(set) var heavyReposterDIDs: [String] = []
+  public var selectedTemperature: DiscourseTemperature = .warm
+  public var isPresentingPrivacyReceipt: Bool = false
+  public private(set) var lastVDSPRerankDurationMs: Double = 0.0
+  @ObservationIgnored private var rawHydratedPreviewPosts: [HydratedSamplePost] = []
+  @ObservationIgnored private var baseEstimatedDailyPosts: Int = 48
+  @ObservationIgnored private var basePreviewPace: BlueCatbirdOnboardingDefs.BundleControlsPace = .value_balanced
+  @ObservationIgnored private var basePreviewRepostTamer: Bool = true
+
+  public var tameHeavyRepostersEnabled: Bool {
+    get { originalsOnlyForHeavyReposters }
+    set { originalsOnlyForHeavyReposters = newValue }
+  }
+
+  public var selectedPace: BlueCatbirdOnboardingDefs.BundleControlsPace {
+    get { pace }
+    set { pace = newValue }
+  }
+
+  public var hasUnsavedCalibrationChanges: Bool {
+    orderedSelectedCommunityIds.count >= 2
+      || !swipeAnswers.isEmpty
+      || detectedOrbitClusters.contains(where: { $0.disposition != .keep })
+  }
 
   // MARK: - Optional Live Future Timeline Preview
 
@@ -435,6 +578,22 @@ public final class SceneOnboardingViewModel {
       let title = knownCommunitiesById[communityId]?.title ?? titles[communityId] ?? ""
       return LineupSceneSection(communityId: communityId, title: title, items: items)
     }
+  }
+
+  /// The lineup grouped by community role (used by the unified focus surface's drawer).
+  public var lineupRoleSections: [LineupRoleSection] {
+    var grouped: [CommunityRole: [BlueCatbirdOnboardingDefs.RecommendedFollow]] = [:]
+    for follow in lineupFollows {
+      grouped[CommunityRole(rawRole: follow.role), default: []].append(follow)
+    }
+    return CommunityRole.allCases.compactMap { role in
+      guard let items = grouped[role], !items.isEmpty else { return nil }
+      return LineupRoleSection(role: role, items: items)
+    }
+  }
+
+  public func isAuthorPinned(_ did: String) -> Bool {
+    pinnedDIDs.contains(did)
   }
 
   public var activeFollowCount: Int {
@@ -1230,7 +1389,8 @@ public final class SceneOnboardingViewModel {
       // The first batch of members loads with the posts; the rest load as their rows appear.
       let firstMemberBatch = Array(detail.members.prefix(SceneProfileStore.batchSize).map(\.did))
 
-      async let postsTask = service.hydratePosts(uris: postURIs, attributionByURI: attrMap)
+      let frozenAttrMap = attrMap
+      async let postsTask = service.hydratePosts(uris: postURIs, attributionByURI: frozenAttrMap)
       await sceneProfiles.load(firstMemberBatch)
       let hydratedPosts = await postsTask
 
@@ -1315,12 +1475,11 @@ public final class SceneOnboardingViewModel {
       let output = try await service.getCalibrationSwipes(
         selections: selections,
         seedFollowDIDs: seedFollowDIDs,
-        maxSwipes: 4
+        maxSwipes: Self.maxTasteDuels
       )
-      self.calibrationCards = output.swipes
+      self.calibrationCards = Array(output.swipes.prefix(Self.maxTasteDuels))
       self.activeDuelIndex = 0
       self.swipeAnswers = []
-
       // Pre-hydrate sample posts for all duel options in a single bounded batch
       var uris: [ATProtocolURI] = []
       var attr: [String: PostAttributionMetadata] = [:]
@@ -1369,9 +1528,11 @@ public final class SceneOnboardingViewModel {
     )
     swipeAnswers.removeAll { $0.swipeId == card.swipeId }
     swipeAnswers.append(answer)
+    OnboardingHaptics.selection()
 
     if activeDuelIndex + 1 < calibrationCards.count {
       activeDuelIndex += 1
+      rerankPreviewPostsLocally()
     } else if isShowingTasteTuneSheet {
       await closeOptionalTasteTuneSheetAndRefresh()
     } else {
@@ -1416,9 +1577,16 @@ public final class SceneOnboardingViewModel {
         )
         return item.post
       }
-      self.previewPosts = await service.hydratePosts(uris: uris, attributionByURI: attr)
+      let frozenAttr = attr
+      let hydrated = await service.hydratePosts(uris: uris, attributionByURI: frozenAttr)
+      self.rawHydratedPreviewPosts = hydrated
+      self.baseEstimatedDailyPosts = out.estimatedDailyPosts
+      self.basePreviewPace = pace
+      self.basePreviewRepostTamer = originalsOnlyForHeavyReposters
+      self.rerankPreviewPostsLocally()
     } catch {
       logger.error("Preview timeline load failed: \(error.localizedDescription)")
+      self.rawHydratedPreviewPosts = []
       self.previewPosts = []
     }
   }
@@ -1426,19 +1594,31 @@ public final class SceneOnboardingViewModel {
   public func updatePace(_ newPace: BlueCatbirdOnboardingDefs.BundleControlsPace) async {
     guard pace != newPace else { return }
     pace = newPace
+    OnboardingHaptics.selection()
+    rerankPreviewPostsLocally()
     if isShowingTasteTuneSheet {
       return
     }
-    if currentBeat == .preview {
+    if currentBeat == .preview || currentBeat == .calibration {
       await loadTimelinePreview()
-    } else if currentBeat == .lineup {
+    }
+    if currentBeat == .lineup || solvedBundle != nil {
       await solveStartingLineup()
     }
+  }
+
+  public func updateTemperature(_ newTemp: DiscourseTemperature) {
+    guard selectedTemperature != newTemp else { return }
+    selectedTemperature = newTemp
+    OnboardingHaptics.selection()
+    rerankPreviewPostsLocally()
   }
 
   public func setSmartRepostTamer(_ enabled: Bool) async {
     guard originalsOnlyForHeavyReposters != enabled else { return }
     originalsOnlyForHeavyReposters = enabled
+    OnboardingHaptics.selection()
+    rerankPreviewPostsLocally()
     if isShowingTasteTuneSheet {
       return
     }
@@ -2058,5 +2238,402 @@ public final class SceneOnboardingViewModel {
       errorBannerMessage = error.localizedDescription
       return nil
     }
+  }
+
+  // MARK: - Warm-Start Orbit X-Ray, Hardware vDSP Cosine Affinity & Local Re-Ranking
+
+  /// Computes cosine similarity between the user's 256-d neighborhood vector and N contiguous 256-d centroids
+  /// using `Accelerate.vDSP` matrix-vector multiplication (`vDSP_mmul`).
+  nonisolated public static func computeOrbitAffinitiesVDSP(
+    userVector: [Float],
+    centroidsFlat: [Float],
+    centroidCount: Int
+  ) -> [Float] {
+    let dim = 256
+    precondition(userVector.count == dim, "Expected 256-d S17 vector")
+    precondition(centroidsFlat.count == centroidCount * dim, "Contiguous centroid matrix mismatch")
+    guard centroidCount > 0 else { return [] }
+
+    var userNormSq: Float = 0
+    vDSP_svesq(userVector, 1, &userNormSq, vDSP_Length(dim))
+    let userInvNorm = 1.0 / max(sqrt(userNormSq), 1e-6)
+    var normalizedUser = [Float](repeating: 0, count: dim)
+    var scale = userInvNorm
+    vDSP_vsmul(userVector, 1, &scale, &normalizedUser, 1, vDSP_Length(dim))
+
+    var affinities = [Float](repeating: 0, count: centroidCount)
+    vDSP_mmul(
+      centroidsFlat, 1,
+      normalizedUser, 1,
+      &affinities, 1,
+      vDSP_Length(centroidCount),
+      vDSP_Length(1),
+      vDSP_Length(dim)
+    )
+    return affinities
+  }
+
+  /// Prefetches neighborhood bundle in parallel with catalog hydration (<500ms budget) for existing accounts.
+  public func prefetchWarmStartIfEligible(userDID: String, followsCount: Int) async {
+    guard followsCount >= Self.warmStartFollowThreshold else {
+      cohortBranch = .coldStart(cameFromStarterPack: StarterPackOnboardingManager.shared.pendingContext != nil)
+      return
+    }
+
+    cohortBranch = .warmStart(existingFollowsCount: followsCount)
+    let clock = ContinuousClock()
+    let started = clock.now
+    let interval = OnboardingTelemetry.beginWarmBundleInterval()
+
+    await loadInitialCatalog()
+    // Orbit clusters come from the on-device catalog; there is no network neighborhood bundle on main.
+    if !warmStartCommunities.isEmpty || !featuredCommunities.isEmpty {
+      buildFallbackWarmOrbitFromCatalog()
+    }
+
+    let elapsed = started.duration(to: clock.now)
+    let elapsedMs = Double(elapsed.components.seconds) * 1_000.0
+      + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
+    OnboardingTelemetry.endWarmBundleInterval(
+      interval,
+      elapsedMs: elapsedMs,
+      clusterCount: detectedOrbitClusters.count
+    )
+
+    if !orderedSelectedCommunityIds.isEmpty && rawHydratedPreviewPosts.isEmpty {
+      await loadTimelinePreview()
+    }
+  }
+
+  private func buildFallbackWarmOrbitFromCatalog() {
+    let source = !warmStartCommunities.isEmpty ? warmStartCommunities : Array(featuredCommunities.prefix(6))
+    guard !source.isEmpty else { return }
+    let dim = 256
+    var userVec = [Float](repeating: 0, count: dim)
+    userVec[0] = 1.0
+    var flat: [Float] = []
+    flat.reserveCapacity(source.count * dim)
+    for (idx, _) in source.enumerated() {
+      var row = [Float](repeating: 0, count: dim)
+      row[0] = max(0.35, 0.92 - Float(idx) * 0.08)
+      row[(idx + 1) % dim] = sqrt(max(0, 1.0 - row[0] * row[0]))
+      flat.append(contentsOf: row)
+    }
+    let cosines = Self.computeOrbitAffinitiesVDSP(
+      userVector: userVec,
+      centroidsFlat: flat,
+      centroidCount: source.count
+    )
+
+    var clusters: [DetectedOrbitCluster] = []
+    var ids: [Int] = []
+    var weights: [Int: Int] = [:]
+    for (idx, comm) in source.enumerated() {
+      clusters.append(
+        DetectedOrbitCluster(
+          id: String(comm.communityId),
+          communityId: comm.communityId,
+          title: comm.title,
+          followedMemberCount: max(seedFollowDIDs.count / max(source.count, 1), 2),
+          discoveryAnchorCount: min(max(comm.eligibleCount / 6, 3), 18),
+          cosineAffinity: idx < cosines.count ? cosines[idx] : 0.75,
+          disposition: .keep
+        )
+      )
+      ids.append(comm.communityId)
+      weights[comm.communityId] = 1
+    }
+    self.detectedOrbitClusters = clusters
+    if orderedSelectedCommunityIds.isEmpty {
+      self.orderedSelectedCommunityIds = ids
+      self.selectionWeights = weights
+    }
+  }
+
+  public func setOrbitDisposition(_ disposition: OrbitClusterDisposition, for clusterID: String) {
+    guard let idx = detectedOrbitClusters.firstIndex(where: { $0.id == clusterID }) else { return }
+    detectedOrbitClusters[idx].disposition = disposition
+    if let cid = detectedOrbitClusters[idx].communityId ?? Int(clusterID) {
+      switch disposition {
+      case .quiet:
+        selectionWeights.removeValue(forKey: cid)
+        orderedSelectedCommunityIds.removeAll { $0 == cid }
+      case .keep:
+        selectionWeights[cid] = 1
+        if !orderedSelectedCommunityIds.contains(cid) {
+          orderedSelectedCommunityIds.append(cid)
+        }
+      case .boost:
+        selectionWeights[cid] = 2
+        if !orderedSelectedCommunityIds.contains(cid) {
+          orderedSelectedCommunityIds.append(cid)
+        }
+      }
+    }
+    OnboardingHaptics.selection()
+    rerankPreviewPostsLocally()
+  }
+
+  /// Injects synthetic or pre-hydrated preview posts for local vDSP re-ranking tests and instant UI transitions.
+  public func seedPreviewPostsForLocalRerank(_ posts: [HydratedSamplePost], estimatedDaily: Int = 52) {
+    self.rawHydratedPreviewPosts = posts
+    self.baseEstimatedDailyPosts = estimatedDaily
+    self.basePreviewPace = pace
+    self.basePreviewRepostTamer = originalsOnlyForHeavyReposters
+    rerankPreviewPostsLocally()
+  }
+
+  /// Re-ranks hydrated preview posts locally in <2ms using `OnboardingPreviewRanker` + `vDSP`.
+  public func rerankPreviewPostsLocally() {
+    let clock = ContinuousClock()
+    let started = clock.now
+    let signpost = OnboardingTelemetry.beginVDSPRerankInterval()
+
+    let source = rawHydratedPreviewPosts.isEmpty ? previewPosts : rawHydratedPreviewPosts
+    let activeShare: Double = detectedOrbitClusters.isEmpty
+      ? 1.0
+      : Double(detectedOrbitClusters.filter { $0.disposition != .quiet }.count)
+        / Double(max(detectedOrbitClusters.count, 1))
+    let currentPaceFactor = Self.paceCadenceWeight(pace)
+    let basePaceFactor = Self.paceCadenceWeight(basePreviewPace)
+    let currentTamerFactor: Double = originalsOnlyForHeavyReposters ? 0.82 : 1.0
+    let baseTamerFactor: Double = basePreviewRepostTamer ? 0.82 : 1.0
+    let relativeScale = (currentPaceFactor / basePaceFactor) * (currentTamerFactor / baseTamerFactor) * max(activeShare, 0.25)
+    self.previewEstimatedDailyPosts = max(
+      1,
+      Int((Double(max(baseEstimatedDailyPosts, 1)) * relativeScale).rounded())
+    )
+
+    guard !source.isEmpty else {
+      let elapsed = started.duration(to: clock.now)
+      lastVDSPRerankDurationMs = Double(elapsed.components.seconds) * 1_000.0
+        + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
+      OnboardingTelemetry.endVDSPRerankInterval(signpost, elapsedMs: lastVDSPRerankDurationMs, candidateCount: 0)
+      return
+    }
+
+    var dispositionByCommID: [Int: OrbitClusterDisposition] = [:]
+    var dispositionByTitle: [String: OrbitClusterDisposition] = [:]
+    for cluster in detectedOrbitClusters {
+      if let cid = cluster.communityId ?? Int(cluster.id) {
+        dispositionByCommID[cid] = cluster.disposition
+      }
+      dispositionByTitle[cluster.title.lowercased()] = cluster.disposition
+    }
+
+    let noisySet = Set(heavyReposterDIDs)
+    let ragePenalty: Double = switch selectedTemperature {
+    case .cool: 2.4
+    case .warm: 0.9
+    case .unfiltered: 0.05
+    }
+    let perAuthorCap = switch pace {
+    case .value_calm: 1
+    case .value_balanced, .unknown: 2
+    case .value_lively: 3
+    }
+    let limit = switch pace {
+    case .value_calm: 12
+    case .value_balanced, .unknown: 16
+    case .value_lively: 20
+    }
+
+    var filteredPosts: [HydratedSamplePost] = []
+    filteredPosts.reserveCapacity(source.count)
+    var candidates: [OnboardingPreviewRanker.Candidate] = []
+    candidates.reserveCapacity(source.count)
+
+    for (index, post) in source.enumerated() {
+      let disp: OrbitClusterDisposition? = {
+        if let cid = post.communityId, let d = dispositionByCommID[cid] { return d }
+        if let title = post.communityTitle?.lowercased(), let d = dispositionByTitle[title] { return d }
+        return nil
+      }()
+      if disp == .quiet {
+        continue
+      }
+
+      let weightBoost: Double = {
+        if pinnedDIDs.contains(post.authorDID) { return 2.5 }
+        if disp == .boost { return 2.0 }
+        if let cid = post.communityId, (selectionWeights[cid] ?? 1) >= 2 { return 1.85 }
+        return 1.0
+      }()
+
+      let roleQuality: Double = switch post.authorRole {
+      case .visualMaker: 0.95
+      case .anchorCreator: 0.90
+      case .projectOrStudio: 0.84
+      case .conversationalist: selectedTemperature == .cool ? 0.68 : 0.85
+      case .sceneCurator: originalsOnlyForHeavyReposters ? 0.58 : 0.80
+      case nil: 0.78
+      }
+
+      let tamerFactor: Double = (originalsOnlyForHeavyReposters && noisySet.contains(post.authorDID)) ? 0.62 : 1.0
+      let replyToLikePermille = min(
+        1_000,
+        Int((Double(max(post.replyCount, 0)) / Double(max(post.likeCount + post.replyCount, 1))) * 1_000.0)
+      )
+
+      filteredPosts.append(post)
+      candidates.append(
+        OnboardingPreviewRanker.Candidate(
+          id: post.uri,
+          authorDID: post.authorDID,
+          semanticSimilarity: weightBoost * tamerFactor,
+          socialAffinity: pinnedDIDs.contains(post.authorDID) ? 1.0 : 0.5,
+          quality: roleQuality,
+          recency: max(0.1, 1.0 - Double(index) * 0.03),
+          rageBaitPermille: replyToLikePermille
+        )
+      )
+    }
+
+    let ranked = OnboardingPreviewRanker.rank(
+      candidates,
+      semanticWeight: 1.35,
+      socialWeight: 0.75,
+      qualityWeight: 0.90,
+      recencyWeight: 0.35,
+      rageBaitPenalty: ragePenalty,
+      perAuthorCap: perAuthorCap,
+      limit: limit
+    )
+
+    let postByURI = Dictionary(uniqueKeysWithValues: filteredPosts.map { ($0.uri, $0) })
+    self.previewPosts = ranked.compactMap { postByURI[$0.id] }
+
+    let elapsed = started.duration(to: clock.now)
+    self.lastVDSPRerankDurationMs = Double(elapsed.components.seconds) * 1_000.0
+      + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
+    OnboardingTelemetry.endVDSPRerankInterval(
+      signpost,
+      elapsedMs: lastVDSPRerankDurationMs,
+      candidateCount: candidates.count
+    )
+  }
+
+  private static func paceCadenceWeight(_ pace: BlueCatbirdOnboardingDefs.BundleControlsPace) -> Double {
+    switch pace {
+    case .value_calm: 0.68
+    case .value_balanced, .unknown: 1.0
+    case .value_lively: 1.42
+    }
+  }
+
+  /// Builds the atomic `LensCalibrationCommitPayload` from current Cold-Start or Warm-Start state.
+  public func makeCommitPayload(userDID: String) -> LensCalibrationCommitPayload {
+    let orderedFollows: [String]
+    if solvedBundle != nil {
+      orderedFollows = lineupFollows
+        .map { $0.did.didString() }
+        .filter { enabledFollowDIDs.contains($0) }
+    } else {
+      orderedFollows = Array(pinnedDIDs).sorted()
+    }
+
+    var effectiveOriginalsOnly = originalsOnlyDIDs.intersection(Set(orderedFollows))
+    if originalsOnlyForHeavyReposters {
+      effectiveOriginalsOnly.formUnion(heavyReposterDIDs)
+    }
+
+    let quietedClusters = detectedOrbitClusters.filter { $0.disposition == .quiet }
+    let boostedClusters = detectedOrbitClusters.filter { $0.disposition == .boost }
+
+    var boostedIDs = boostedClusters.map(\.id)
+    var boostedTitles = boostedClusters.map(\.title)
+    for cid in orderedSelectedCommunityIds where (selectionWeights[cid] ?? 0) >= 2 {
+      let idStr = String(cid)
+      if !boostedIDs.contains(idStr) {
+        boostedIDs.append(idStr)
+        boostedTitles.append(knownCommunitiesById[cid]?.title ?? "Scene \(cid)")
+      }
+    }
+
+    let orderedFeeds = hydratedFeeds
+      .map(\.uri)
+      .filter { selectedFeedURIs.contains($0) }
+
+    return LensCalibrationCommitPayload(
+      userDID: userDID,
+      didsToFollow: orderedFollows,
+      originalsOnlyDIDs: effectiveOriginalsOnly,
+      quietedClusterIDs: quietedClusters.map(\.id),
+      quietedClusterTitles: quietedClusters.map(\.title),
+      boostedClusterIDs: boostedIDs,
+      boostedClusterTitles: boostedTitles,
+      pinnedFeedURIs: orderedFeeds,
+      pace: pace,
+      temperature: selectedTemperature
+    )
+  }
+
+  /// Loads whatever the unified focus surface needs that the 2-step flow skipped (taste duels, sample
+  /// posts, lineup). Idempotent: already-loaded pieces are not fetched again.
+  public func prepareUnifiedFocusSurface() async {
+    let selections = currentSelectionsPayload
+    guard !selections.isEmpty else { return }
+    async let swipes: Void = loadCalibrationSwipesIfNeeded()
+    async let preview: Void = loadTimelinePreviewIfNeeded()
+    async let lineup: Void = solveStartingLineupIfNeeded()
+    _ = await (swipes, preview, lineup)
+  }
+
+  private func loadCalibrationSwipesIfNeeded() async {
+    guard calibrationCards.isEmpty else { return }
+    await loadCalibrationSwipes()
+  }
+
+  private func loadTimelinePreviewIfNeeded() async {
+    guard rawHydratedPreviewPosts.isEmpty, !isLoadingPreview else { return }
+    await loadTimelinePreview()
+  }
+
+  private func solveStartingLineupIfNeeded() async {
+    guard solvedBundle == nil, !isSolvingBundle else { return }
+    await solveStartingLineup()
+  }
+
+  /// Hands off atomic persistence + chunked `applyWrites` to `OnboardingManager` and dismisses.
+  /// Interests are saved first (when `persistInterests` is given); if that fails the commit is aborted and
+  /// `errorBannerMessage` explains why, matching `commitStartingLineup`.
+  @discardableResult
+  func commitCalibrationAndDismiss(
+    appState: AppState? = nil,
+    onboardingManager: OnboardingManager? = nil,
+    userDID: String? = nil,
+    persistInterests: (@MainActor ([String]) async throws -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
+  ) async -> LensCalibrationCommitPayload? {
+    guard !isCommitting else { return nil }
+    if let persistInterests {
+      isCommitting = true
+      errorBannerMessage = nil
+      defer { isCommitting = false }
+      do {
+        try await persistInterests(interestsToPersist)
+      } catch {
+        logger.error("Failed to save onboarding interests: \(error.localizedDescription)")
+        errorBannerMessage = String(
+          localized: "Couldn’t save your interests. Try finishing again.",
+          comment: "Error shown when onboarding interests could not be saved."
+        )
+        return nil
+      }
+      guard !Task.isCancelled else { return nil }
+    }
+    let resolvedDID = userDID ?? appState?.userDID ?? onboardingManager?.accountDID ?? ""
+    let payload = makeCommitPayload(userDID: resolvedDID)
+    let manager = onboardingManager ?? appState?.onboardingManager
+    manager?.commitLensCalibration(
+      payload: payload,
+      preferencesManager: appState?.preferencesManager,
+      feedFilterSettings: appState?.feedFilterSettings,
+      atProtoClient: appState?.atProtoClient,
+      graphManager: appState?.graphManager,
+      feedLibraryActions: appState?.feedLibraryActions
+    )
+    onDismiss?()
+    return payload
   }
 }

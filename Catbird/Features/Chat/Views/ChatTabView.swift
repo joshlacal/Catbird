@@ -289,6 +289,19 @@ struct ChatTabView: View {
     if !searchText.isEmpty {
       searchResultsContent
     } else {
+      if coordinator.shouldShowLabyrinthBackupBanner {
+        Section {
+          LabyrinthBackupInlineBanner(
+            userDID: appState.userDID,
+            onConfiguredOrDismissed: {
+              coordinator.isLabyrinthBackupConfiguredOrDismissed = true
+            }
+          )
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.lg, bottom: Space.sm, trailing: Space.lg))
+          .listRowBackground(Color.clear)
+        }
+      }
       if mlsChatEnabledForCurrentAccount,
          let eligibility = appState.spacesEligibility,
          !eligibility.eligible,
