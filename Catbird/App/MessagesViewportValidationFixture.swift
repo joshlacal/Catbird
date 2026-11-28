@@ -112,7 +112,21 @@ struct MessagesViewportValidationFixture: View {
           .navigationTitle(Text(verbatim: source.messages.count == 2 ? "Short local chat" : "Long local chat"))
           .toolbarTitleDisplayMode(.inline)
           .toolbar {
-            if Self.isPresentationFixture {
+            if ProcessInfo.processInfo.arguments.contains("--messages-header") {
+              ToolbarItem(placement: .principal) {
+                ChatConversationHeader(
+                  title: "Local peer",
+                  isEncrypted: ProcessInfo.processInfo.arguments.contains("--messages-header-encrypted")
+                ) {
+                  ChatProfileAvatarView(profile: nil, size: ChatConversationHeaderMetrics.avatarSize)
+                }
+              }
+              ToolbarItem(placement: .topBarTrailing) {
+                Button {} label: {
+                  Label { Text(verbatim: "More") } icon: { Image(systemName: "ellipsis") }
+                }
+              }
+            } else if Self.isPresentationFixture {
               ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { presentationNarrow.toggle() } label: {
                   Label { Text(verbatim: "Narrow") } icon: { Image(systemName: "arrow.left.and.right") }
@@ -893,8 +907,7 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
           var seen: Set<ObjectIdentifier> = [ObjectIdentifier(collection.panGestureRecognizer)]
           for view in views {
             for recognizer in view.gestureRecognizers ?? [] where seen.insert(ObjectIdentifier(recognizer)).inserted {
-              if tracedRecognizers.count < trace.recognizerLimit { tracedRecognizers.append(recognizer) }
-              else { trace.recognizersTruncated = true }
+              if tracedRecognizers.count < trace.recognizerLimit { tracedRecognizers.append(recognizer) } else { trace.recognizersTruncated = true }
             }
           }
           trace.recognizers = tracedRecognizers.map { recognizer in
@@ -1016,7 +1029,6 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
     private func descendants(of view: UIView) -> [UIView] {
       [view] + view.subviews.flatMap { descendants(of: $0) }
     }
-
 
   }
 }

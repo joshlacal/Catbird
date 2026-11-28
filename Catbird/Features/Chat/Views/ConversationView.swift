@@ -38,6 +38,7 @@ struct ConversationView: View {
   @State private var showingEmojiPicker = false
   @State private var selectedEmoji = ""
   @State private var emojiPickerMessageID: String?
+  @State private var showingConversationInfo = false
 
   private var chatManager: ChatManager {
     appState.chatManager
@@ -137,20 +138,17 @@ struct ConversationView: View {
     .toolbar(.hidden, for: .tabBar)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        HStack(spacing: 4) {
-          Text(conversationTitle)
-            .appFont(AppTextRole.headline)
-            .lineLimit(1)
-          if currentConversation?.isGroupConversation == true {
-            Image(systemName: "person.3.fill")
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-              .accessibilityHidden(true)
-          }
+        ChatConversationHeader(title: conversationTitle, onTap: { showingConversationInfo = true }) {
+          headerAvatar
         }
       }
       ToolbarItem(placement: .primaryAction) {
         ConversationToolbarMenu(conversation: chatManager.conversations.first { $0.id == convoId })
+      }
+    }
+    .sheet(isPresented: $showingConversationInfo) {
+      if let currentConversation {
+        ConversationManagementView(conversation: currentConversation)
       }
     }
     .onAppear {
@@ -422,6 +420,29 @@ struct ConversationView: View {
     private var isConversationLocked: Bool {
       currentConversation?.isLockedForSending ?? false
     }
+
+  @ViewBuilder
+  private var headerAvatar: some View {
+    let size = ChatConversationHeaderMetrics.avatarSize
+    if let convo = currentConversation, convo.isGroupConversation {
+      MLSGroupAvatarView(
+        participants: convo.displayMembersExcludingCurrentUser(currentUserDID: appState.userDID).map { member in
+          MLSParticipantViewModel(
+            id: member.did.didString(),
+            handle: member.handle.description,
+            displayName: member.displayName,
+            avatarURL: member.finalAvatarURL()
+          )
+        },
+        size: size
+      )
+    } else {
+      ChatProfileAvatarView(
+        profile: currentConversation?.directDisplayMember(currentUserDID: appState.userDID),
+        size: size
+      )
+    }
+  }
 
   // Compute conversation title based on the other member
   private var conversationTitle: String {
