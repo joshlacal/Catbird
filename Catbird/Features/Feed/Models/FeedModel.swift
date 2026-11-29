@@ -487,11 +487,15 @@ final class FeedModel: StateInvalidationSubscriber {
         let newIds = Set(newPosts.map { $0.id })
         let uniqueNewPostCount = newIds.subtracting(existingIds).count
 
-        if uniqueNewPostCount > posts.count / 10 || forceRefresh || restoredRowsLackCursor {
+        if restoredRowsLackCursor {
+          // Cursorless restored rows cannot paginate, so the fresh head replaces them.
           self.posts = newPosts
           self.cursor = newCursor
           self.hasMore = newCursor != nil
           self.restoredRowsLackCursor = false
+        } else if uniqueNewPostCount > posts.count / 10 || forceRefresh {
+          // The reader may be anywhere in the loaded rows; keep them and the tail cursor.
+          self.posts = Self.mergingRefreshedHead(newPosts, above: posts)
         } else {
           didReplacePosts = false
         }
@@ -508,7 +512,7 @@ final class FeedModel: StateInvalidationSubscriber {
       // widget updates follow without holding the caller's refresh open.
       schedulePostPublicationWork(
         postsToPersist: didReplacePosts ? self.posts : nil,
-        cursor: newCursor,
+        cursor: self.cursor,
         fetchedPosts: fetchedPosts,
         widgetPosts: newPosts,
         fetch: fetch,
@@ -822,21 +826,35 @@ final class FeedModel: StateInvalidationSubscriber {
     posts.append(contentsOf: newPosts)
   }
 
+  /// Returns true when the fresh page replaced every row, so its cursor now
+  /// continues the list; a merged or skipped refresh keeps the tail cursor.
   @MainActor
   private func updatePosts(
     _ filteredPosts: [CachedFeedViewPost], strategy: FeedLoadStrategy, forceRefresh: Bool
-  ) {
+  ) -> Bool {
     if strategy == .backgroundRefresh && !posts.isEmpty {
       let existingIds = Set(posts.map { $0.id })
       let newIds = Set(filteredPosts.map { $0.id })
       let uniqueNewPostCount = newIds.subtracting(existingIds).count
 
       if uniqueNewPostCount > posts.count / 10 || forceRefresh {
-        posts = filteredPosts
+        posts = Self.mergingRefreshedHead(filteredPosts, above: posts)
       }
-    } else {
-      posts = filteredPosts
+      return false
     }
+    posts = filteredPosts
+    return true
+  }
+
+  /// An automatic refresh puts the fresh first page above the rows already
+  /// loaded instead of replacing them. Replacing dropped the post the reader
+  /// was on whenever they had scrolled past the first page, so the feed could
+  /// not restore their position when they came back to it.
+  static func mergingRefreshedHead(
+    _ fresh: [CachedFeedViewPost], above existing: [CachedFeedViewPost]
+  ) -> [CachedFeedViewPost] {
+    let freshIDs = Set(fresh.map(\.id))
+    return fresh + existing.filter { !freshIDs.contains($0.id) }
   }
 
   // MARK: - Feed Filtering Extensions
@@ -1018,12 +1036,13 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
 
       // Update posts list
-      updatePosts(filteredPosts, strategy: strategy, forceRefresh: forceRefresh)
+      let replacedAllRows = updatePosts(filteredPosts, strategy: strategy, forceRefresh: forceRefresh)
       successfulResponseFeedKey = publication.feedKey
 
-      // Update pagination state
-      cursor = newCursor
-      hasMore = newCursor != nil
+      if replacedAllRows {
+        cursor = newCursor
+        hasMore = newCursor != nil
+      }
       lastRefreshTime = Date()
 
       // Update shadows
