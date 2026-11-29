@@ -12,7 +12,6 @@ struct ProfileSectionView: View {
     @State private var loadError: Error?
     @State private var showingCreateStarterPack = false
     
-    private static let baseUnit: CGFloat = 3
     var body: some View {
         Group {
             if tab == .videos {
@@ -102,14 +101,26 @@ struct ProfileSectionView: View {
         }
     }
     
-    // Content views organized for better maintainability
+    // MARK: - Section Layout
+
+    /// Liked posts scroll in the same post list as the profile's Posts tab and the home feed,
+    /// so their rows get the feed's spacing and full-width hairlines. The other sections, and
+    /// Likes while it loads or is empty, use a plain list.
     @ViewBuilder
     private var contentForTab: some View {
+        if tab == .likes, !likedPostEntries.isEmpty {
+            likedPostsList
+        } else {
+            sectionList
+        }
+    }
+
+    private var sectionList: some View {
         List {
             Group {
                 switch tab {
                 case .likes:
-                    likesList
+                    likesStateRow
                 case .lists:
                     listsList
                 case .starterPacks:
@@ -125,83 +136,73 @@ struct ProfileSectionView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .navigationTitle(tab.title)
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+        .modifier(SectionTitleDisplayModifier())
         .refreshable {
             await loadContent()
         }
     }
 
-  // MARK: - Content Views
+  // MARK: - Likes
 
+  /// Liked posts as list rows. The signed-in account's own likes come back as feed items;
+  /// another account's come from its like records as plain posts.
+  private var likedPostEntries: [PostListEntry] {
+    if viewModel.isCurrentUser {
+      return viewModel.likes.map { .feedPost(EquatableBox($0)) }
+    }
+    return viewModel.otherUserLikes.map { .post(EquatableBox($0)) }
+  }
+
+  private var likedPostsList: some View {
+    PostListCollectionView(
+      entries: likedPostEntries,
+      rowView: { entry in AnyView(likedPostRow(entry)) },
+      hasMore: viewModel.hasMoreLikes,
+      isLoadingMore: viewModel.isLoadingLikes,
+      footerState: likesFooterState,
+      onLoadMore: { await viewModel.loadMoreLikes() },
+      onRefresh: { await loadContent() },
+      appState: appState,
+      accessibilityIdentifier: "profile.likes.posts"
+    )
+    .modifier(SectionTitleDisplayModifier())
+  }
+
+  private var likesFooterState: PostListFooterState {
+    if viewModel.likesNextPageFailed { return .failed }
+    return viewModel.hasMoreLikes && viewModel.isLoadingLikes ? .loading : .hidden
+  }
+
+  /// Matches the home feed: the same post component, spacing, and full-width hairline divider.
   @ViewBuilder
-  private var likesList: some View {
-      if viewModel.isCurrentUser {
-          
-          if viewModel.isLoadingLikes && viewModel.likes.isEmpty {
-              ProgressView("Loading…")
-                  .frame(maxWidth: .infinity, minHeight: 100)
-                  .padding()
-          } else if viewModel.likes.isEmpty {
-              emptyContentView("No Likes", "You haven’t liked any posts yet.")
-          } else {
-              ForEach(viewModel.likes, id: \.post.uri) { post in
-                  FeedPost(post: post, path: $path)
-              }
-              
-              // Pagination trigger & loading indicator
-              if viewModel.hasMoreLikes {
-                  if viewModel.isLoadingLikes {
-                      ProgressView()
-                          .padding()
-                          .frame(maxWidth: .infinity)
-                  } else {
-                      Color.clear.frame(height: 20)
-                          .onAppear {
-                              Task { await viewModel.loadMoreLikes() }
-                          }
-                  }
-              }
-          }
-      } else {
-
-          if viewModel.isLoadingLikes && viewModel.otherUserLikes.isEmpty {
-              ProgressView("Loading…")
-                  .frame(maxWidth: .infinity, minHeight: 100)
-                  .padding()
-          } else if viewModel.otherUserLikes.isEmpty {
-              emptyContentView("No Likes", "This user hasn’t liked any posts yet.")
-          } else {
-              ForEach(viewModel.otherUserLikes, id: \.uri) { post in
-                  PostView(post: post, grandparentAuthor: nil, isParentPost: false, isSelectable: false, path: $path, appState: appState)
-                      .padding(.top, ProfileSectionView.baseUnit * 3)
-                    .padding(.horizontal, ProfileSectionView.baseUnit * 1.5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Make sure interactions pass through correctly
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        path.append(NavigationDestination.post(post.uri))
-                    }
-              }
-              
-              // Pagination trigger & loading indicator
-              if viewModel.hasMoreLikes {
-                  if viewModel.isLoadingLikes {
-                      ProgressView()
-                          .padding()
-                          .frame(maxWidth: .infinity)
-                  } else {
-                      Color.clear.frame(height: 20)
-                          .onAppear {
-                              Task { await viewModel.loadMoreLikes() }
-                          }
-                  }
-              }
-          }
-
+  private func likedPostRow(_ entry: PostListEntry) -> some View {
+    VStack(spacing: 0) {
+      switch entry {
+      case .feedPost(let box):
+        EnhancedFeedPost(boxedPost: box, path: $path)
+      case .post(let box):
+        EnhancedFeedPost(feedViewPost: AppBskyFeedDefs.FeedViewPost(post: box.value), path: $path)
+      case .bookmark:
+        EmptyView()
       }
+
+      CatbirdHairline(extent: .fullWidth)
+    }
+  }
+
+  /// What Likes shows before it has any posts: the first load or the empty state.
+  @ViewBuilder
+  private var likesStateRow: some View {
+    if viewModel.isLoadingLikes {
+      ProgressView("Loading…")
+        .frame(maxWidth: .infinity, minHeight: 100)
+        .padding()
+        .listRowSeparator(.hidden)
+    } else if viewModel.isCurrentUser {
+      emptyContentView("No Likes", "You haven’t liked any posts yet.")
+    } else {
+      emptyContentView("No Likes", "This user hasn’t liked any posts yet.")
+    }
   }
 
   @ViewBuilder
@@ -225,8 +226,8 @@ struct ProfileSectionView: View {
           ListRow(list: list)
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-        .listRowSeparator(list.uri == viewModel.lists.first?.uri ? .hidden : .automatic, edges: .top)
+        .padding(.vertical, Space.xs)
+        .modifier(SectionRowLayout(isFirst: list.uri == viewModel.lists.first?.uri))
       }
 
       // Pagination trigger & loading indicator
@@ -300,6 +301,11 @@ struct ProfileSectionView: View {
         } label: {
           StarterPackRowView(pack: pack)
         }
+        // The row pads its own sides, so it takes no list inset of its own.
+        .modifier(SectionRowLayout(
+          isFirst: !viewModel.isCurrentUser && pack.uri == viewModel.starterPacks.first?.uri,
+          horizontalInset: 0
+        ))
       }
 
       // Pagination trigger & loading indicator
@@ -338,6 +344,7 @@ struct ProfileSectionView: View {
           FeedRowView(feed: feed)
         }
         .buttonStyle(.plain)
+        .modifier(SectionRowLayout(isFirst: feed.uri == viewModel.feeds.first?.uri))
       }
 
       // Pagination trigger & loading indicator
@@ -407,6 +414,36 @@ private func sectionLoadAction(for tab: ProfileTab) -> String {
     case .videos: return "load videos"
     default: return "load this section"
     }
+}
+
+// MARK: - Row Layout
+
+/// Lays a Lists, Starter Packs or Feeds row out like a feed row: screen-margin sides, no extra
+/// list padding above or below, and a separator that runs the full width like the feed's
+/// hairlines instead of starting under the row's text.
+private struct SectionRowLayout: ViewModifier {
+  let isFirst: Bool
+  var horizontalInset: CGFloat = Space.screenMargin
+
+  func body(content: Content) -> some View {
+    content
+      .padding(.horizontal, horizontalInset)
+      .listRowInsets(EdgeInsets())
+      .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+      .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+      .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
+  }
+}
+
+/// Keeps the section's title inline on iOS, where the large title would push the first row down.
+private struct SectionTitleDisplayModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
 }
 
 /// Shows a profile's More section for any account, independent of which profile screen

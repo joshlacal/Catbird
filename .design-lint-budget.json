@@ -1661,7 +1661,7 @@
       "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Profile/Views/ProfileSectionView.swift" : {
-      "raw_spacing" : 8
+      "raw_spacing" : 4
     },
     "Catbird/Features/Profile/Views/Unified/ProfileBannerHeader.swift" : {
       "raw_color" : 7
