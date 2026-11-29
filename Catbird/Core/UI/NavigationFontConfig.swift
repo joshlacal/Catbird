@@ -19,6 +19,9 @@ enum NavigationFontConfig {
     /// 402pt iPhone, since UIKit large titles do not shrink. Provisional, see DECISIONS.
     private static let displayRole = Brand.type.display
     private static let largeTitleBaseSize: CGFloat = 32
+    /// Expanded width for small/inline navigation bar titles (120% width carrying Catbird's
+    /// signature wide title voice alongside 125% wide display large titles).
+    static let inlineTitleWidthPercent: Double = 120
 
     // MARK: - Font Cache
     private static let signposter = OSSignposter(subsystem: "blue.catbird.performance", category: "NavigationFont")
@@ -181,10 +184,10 @@ enum NavigationFontConfig {
         let baseWeight: CGFloat = 600.0 // Semibold for titles
         let adjustedWeight = adjustWeightForFontStyle(baseWeight, fontManager: fontManager)
 
-        // Create variations dictionary for inline title (100% width per docs/brand/03-typography.md:
-        // extended 125% width is reserved exclusively for the display role on large titles).
+        // Create variations dictionary for inline title (120% expanded width restoring Catbird's
+        // signature wide title voice on small/inline navigation bars).
         let titleVariations: [Int: Any] = [
-            wdthAxisID: 100,
+            wdthAxisID: inlineTitleWidthPercent,
             wghtAxisID: adjustedWeight,  // Weight: Adjusted based on FontManager
             opszAxisID: Double(scaledSize)  // Optical size matching scaled point size
         ]

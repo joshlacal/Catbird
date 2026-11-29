@@ -1272,7 +1272,13 @@ enum CatbirdDesignInspector {
       }
 
       let pointSize = label.font?.pointSize ?? 15
-      let isBold = label.font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+      let descriptor = label.font?.fontDescriptor
+      let fontWeight =
+        (descriptor?.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight]
+        as? CGFloat ?? 0
+      let isBold =
+        (descriptor?.symbolicTraits.contains(.traitBold) ?? false)
+        || fontWeight >= UIFont.Weight.semibold.rawValue
       let isLargeText = pointSize >= 18 || (isBold && pointSize >= 14)
       let minimumRequired = isLargeText ? 3.0 : 4.5
 

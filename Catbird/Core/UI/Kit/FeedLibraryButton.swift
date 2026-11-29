@@ -34,9 +34,13 @@ struct FeedLibraryButtonLabel: View {
   let membership: FeedLibraryMembership
   var size: FeedLibraryButtonSize = .regular
 
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast
 
+  private var increased: Bool { theme.isHighContrast || contrast == .increased }
+
   var body: some View {
+    let tonalOpacity = theme.isDark ? (increased ? 0.22 : 0.14) : (increased ? 0.10 : 0.08)
     HStack(spacing: Space.xs) {
       switch membership {
       case .absent:
@@ -58,11 +62,12 @@ struct FeedLibraryButtonLabel: View {
     }
     .appFont(size.buttonSize.textRole)
     .lineLimit(1)
-    .foregroundStyle(TintShapeStyle())
+    .foregroundStyle(theme.accentText)
     .padding(.horizontal, size.buttonSize.horizontalPadding)
     .frame(minHeight: size.buttonSize.height)
     .background(
-      Capsule(style: .continuous).fill(TintShapeStyle().opacity(contrast == .increased ? 0.22 : 0.14)))
+      Capsule(style: .continuous).fill(theme.accentChrome.opacity(tonalOpacity))
+    )
     .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())
   }

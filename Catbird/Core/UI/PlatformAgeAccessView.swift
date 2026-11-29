@@ -145,7 +145,7 @@ private struct PlatformAgeAccessNotice: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
               Button("Retry") { retry() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.catbird(.primary, size: .md))
                 .disabled(presenter == nil)
                 .accessibilityIdentifier("platform_age_retry")
             }

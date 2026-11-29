@@ -7,7 +7,7 @@
 //  `state` is the relationship; `isLoading` is an in-flight request and never changes the
 //  look beyond a spinner, so unfollowing does not flash from tonal to solid. Width is
 //  reserved for "Following", so swapping state does not reflow rows.
-//  Blocked mirrors the old ProfileHeader pill: neutral stroked capsule, not tappable.
+//  Blocked uses the soft neutral `.muted` capsule with secondary ink, non-interactive.
 //
 
 import SwiftUI
@@ -27,6 +27,8 @@ struct FollowButton: View {
   var isLoading = false
   var size: FollowButtonSize = .regular
   var action: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
 
   private var kind: CatbirdButtonKind {
     switch state {
@@ -69,6 +71,7 @@ struct FollowButton: View {
           comment: "Disabled pill shown in place of the Follow button when a block exists between accounts."
         )
       }
+      .foregroundStyle(theme.text(.secondary))
     }
   }
 }

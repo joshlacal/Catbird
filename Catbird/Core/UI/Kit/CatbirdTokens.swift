@@ -273,9 +273,8 @@ extension View {
 
 // MARK: - Brand gradient
 
-/// 135° gradient from the active accent toward its palette `gradientPartner`
-/// (`docs/brand/02-color.md`), parsed in sRGB to match `docs/brand/contrast-audit.md`,
-/// with the end stop mixed 50% back to the accent for label contrast.
+/// 135° gradient derived from the active accent palette (`docs/brand/02-color.md`),
+/// computed in sRGB so both stops preserve `onAccent` contrast (>= 3.0:1 normal, >= 4.5:1 High Contrast).
 /// Use sparingly: hero buttons, brand moments (`CatbirdButtonKind.brand`).
 enum BrandGradient {
   private static func palette(for option: AccentColorOption) -> Palette {
@@ -292,16 +291,6 @@ enum BrandGradient {
 
   private typealias Palette = catbird_Color.Palette
 
-  private static func color(hex: String) -> Color? {
-    let s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-    guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
-    return Color(
-      .sRGB,
-      red: Double((v >> 16) & 0xff) / 255,
-      green: Double((v >> 8) & 0xff) / 255,
-      blue: Double(v & 0xff) / 255)
-  }
-
   static let startPoint = UnitPoint.topLeading
   static let endPoint = UnitPoint.bottomTrailing
 
@@ -314,25 +303,58 @@ enum BrandGradient {
     return startHex == partnerHex
   }
 
+  /// Start and end sRGB stops for an accent palette, guaranteed to keep `onAccent` legible
+  /// (>= 3.0:1 normal, >= 4.5:1 High Contrast) across the full button surface.
+  static func srgbStops(
+    for option: AccentColorOption,
+    scheme: ColorScheme,
+    isHighContrast: Bool = false
+  ) -> (start: CatbirdSRGBColor, end: CatbirdSRGBColor) {
+    let paletteValue = palette(for: option)
+    let start = option.chromeSRGB(for: scheme, isHighContrast: isHighContrast)
+    let partner = CatbirdSRGBColor(hex: paletteValue.gradientPartner) ?? start
+    let ink = CatbirdSRGBColor.onAccent(for: start)
+    let minRatio = isHighContrast ? 4.55 : 3.05
+
+    if ink == .darkInk {
+      return (start, start.blended(with: partner, by: 0.5))
+    }
+
+    // White-ink palettes: blend toward the lighter gradientPartner only when white stays legible;
+    // otherwise deepen slightly along the same hue so white text gains contrast across the button.
+    let towardPartner = start.blended(with: partner, by: 0.25)
+    if towardPartner.contrastRatio(with: .pureWhite) >= minRatio {
+      return (start, towardPartner)
+    }
+
+    let deepAccent = option.textAccentSRGB(for: .light)
+    let candidate: CatbirdSRGBColor
+    if deepAccent.contrastRatio(with: .pureWhite) > start.contrastRatio(with: .pureWhite) + 0.3 {
+      candidate = start.blended(with: deepAccent, by: 0.45)
+    } else {
+      candidate = start.darkened(byLightnessDelta: 0.08)
+    }
+    let safeEnd =
+      candidate.contrastRatio(with: .pureWhite) >= minRatio
+      ? candidate
+      : candidate.darkenedToContrast(against: .pureWhite, minimumRatio: minRatio)
+    return (start, safeEnd)
+  }
+
   /// Start and end colours for an accent palette in sRGB.
-  static func colors(for option: AccentColorOption, scheme: ColorScheme) -> (start: Color, end: Color) {
-    let p = palette(for: option)
-    let startHex = scheme == .dark ? p.accentDark : p.accentLight
-    let startSRGB = CatbirdSRGBColor(hex: startHex) ?? .catbirdFallbackAccent
-    let start = startSRGB.swiftUIColor
-    let partner = color(hex: p.gradientPartner) ?? start
-    // Light-ink palettes (`#FFFFFF` onAccent, e.g. twilight/midnight light) use a tighter 25%
-    // blend toward the lighter partner so both ends stay >= 4.65:1; dark-ink palettes (`#0B0D12`)
-    // gain contrast toward the lighter partner at 50% and keep a clean, distinct gradient stop.
-    let blend = CatbirdSRGBColor.onAccent(for: startSRGB) == .pureWhite ? 0.25 : 0.5
-    let end = start.mix(with: partner, by: blend)
-    return (start, end)
+  static func colors(
+    for option: AccentColorOption,
+    scheme: ColorScheme,
+    isHighContrast: Bool = false
+  ) -> (start: Color, end: Color) {
+    let stops = srgbStops(for: option, scheme: scheme, isHighContrast: isHighContrast)
+    return (stops.start.swiftUIColor, stops.end.swiftUIColor)
   }
 
   /// Gradient for an explicit resolved `CatbirdThemeColors`.
   static func current(theme: CatbirdThemeColors) -> LinearGradient {
-    let c = colors(for: theme.accentOption, scheme: theme.colorScheme)
-    return LinearGradient(colors: [c.start, c.end], startPoint: startPoint, endPoint: endPoint)
+    let stops = colors(for: theme.accentOption, scheme: theme.colorScheme, isHighContrast: theme.isHighContrast)
+    return LinearGradient(colors: [stops.start, stops.end], startPoint: startPoint, endPoint: endPoint)
   }
 
   /// Gradient for the active theme accent.

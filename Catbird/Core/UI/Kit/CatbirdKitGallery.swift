@@ -408,12 +408,43 @@ private struct CatbirdKitGalleryContent: View {
   private var iconButtons: some View {
     section("Icon buttons") {
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack {
+        HStack(spacing: Space.sm) {
           ForEach(CatbirdButtonSize.allCases, id: \.self) { size in
             CatbirdIconButton(systemImage: "plus", label: Text(verbatim: "Add"), size: size) {}
           }
-          CatbirdIconButton(systemImage: "heart", label: Text(verbatim: "Like"), style: .quiet) {}
-          CatbirdIconButton(systemImage: "bell", label: Text(verbatim: "Alerts"), style: .glass) {}
+          ForEach(CatbirdIconButtonStyle.allCases, id: \.self) { style in
+            CatbirdIconButton(
+              systemImage: "sparkles",
+              label: Text(verbatim: String(describing: style)),
+              size: .md,
+              style: style
+            ) {}
+          }
+          CatbirdIconButton(
+            systemImage: "message",
+            label: Text(verbatim: "Loading"),
+            kind: .muted,
+            size: .md,
+            isLoading: true
+          ) {}
+        }
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: Space.sm) {
+          CatbirdIconButton(
+            systemImage: "message",
+            label: Text(verbatim: "Message"),
+            kind: .muted,
+            size: .md
+          ) {}
+          FollowButton(state: .following, size: .regular) {}
+          Menu {
+            Button {} label: { Text(verbatim: "Posts") }
+            Button {} label: { Text(verbatim: "Replies") }
+          } label: {
+            CatbirdIconCircleLabel(systemImage: "bell", kind: .muted, size: .md)
+          }
+          .accessibilityLabel(Text(verbatim: "Notifications"))
         }
       }
     }

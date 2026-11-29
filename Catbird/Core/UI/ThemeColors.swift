@@ -80,15 +80,36 @@ struct CatbirdSRGBColor: Sendable, Equatable, Hashable {
     return Self.fromHSL(HSL(hue: hsl.hue, saturation: hsl.saturation, lightness: low))
   }
 
-  /// Highest-contrast accessible foreground (`#FFFFFF` vs `#0B0D12`) on `background`.
-  /// Prefers `#FFFFFF` whenever white already clears WCAG AA-normal (>= 4.5:1).
+  /// Accessible foreground (`#FFFFFF` vs `#0B0D12`) on `background`.
+  /// Prefers `#FFFFFF` whenever white clears WCAG 2.1 AA UI/Large-Text (>= 3.0:1, SC 1.4.11) —
+  /// matching Apple's `systemBlue` convention so Catbird blue (`#5192FF`) and medium-saturated
+  /// accents render crisp white foregrounds while bright pastels (< 3.0:1) keep `#0B0D12` ink.
   static func onAccent(for background: CatbirdSRGBColor) -> CatbirdSRGBColor {
     let whiteRatio = pureWhite.contrastRatio(with: background)
     let inkRatio = darkInk.contrastRatio(with: background)
-    if whiteRatio >= 4.5 || whiteRatio >= inkRatio {
+    if whiteRatio >= 3.0 || whiteRatio >= inkRatio {
       return pureWhite
     }
     return darkInk
+  }
+
+  /// Linear sRGB blend toward `other` by `fraction` in `[0, 1]`.
+  func blended(with other: CatbirdSRGBColor, by fraction: Double) -> CatbirdSRGBColor {
+    let amount = min(max(fraction, 0), 1)
+    let inv = 1.0 - amount
+    return CatbirdSRGBColor(
+      red: red * inv + other.red * amount,
+      green: green * inv + other.green * amount,
+      blue: blue * inv + other.blue * amount
+    )
+  }
+
+  /// Deepen along the same HSL hue while preserving saturation (for white-ink gradient stops).
+  func darkened(byLightnessDelta delta: Double) -> CatbirdSRGBColor {
+    let hsl = toHSL()
+    let nextLightness = max(0.15, hsl.lightness - abs(delta))
+    let nextSaturation = min(1.0, hsl.saturation * 1.05)
+    return Self.fromHSL(HSL(hue: hsl.hue, saturation: nextSaturation, lightness: nextLightness))
   }
 
   private struct HSL {
@@ -241,7 +262,7 @@ struct CatbirdThemeColors: Sendable, Equatable {
   // MARK: - Accent Tokens
 
   var accentChromeSRGB: CatbirdSRGBColor {
-    accentOption.chromeSRGB(for: colorScheme)
+    accentOption.chromeSRGB(for: colorScheme, isHighContrast: isHighContrast)
   }
 
   var accentTextSRGB: CatbirdSRGBColor {
@@ -249,7 +270,7 @@ struct CatbirdThemeColors: Sendable, Equatable {
   }
 
   var onAccentSRGB: CatbirdSRGBColor {
-    accentOption.onAccentSRGB(for: colorScheme)
+    accentOption.onAccentSRGB(for: colorScheme, isHighContrast: isHighContrast)
   }
 
   var accentChrome: Color { accentChromeSRGB.swiftUIColor }
