@@ -22,7 +22,7 @@ struct MLSRequestPresentation: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: Space.xl) {
         Label(title, systemImage: "lock.fill").appFont(AppTextRole.headline)
         switch preview {
         case .ready(let text, let invitation):
@@ -30,13 +30,14 @@ struct MLSRequestPresentation: View {
             .textSelection(.enabled)
             .accessibilityIdentifier("request-first-message")
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .background(.quaternary, in: .rect(cornerRadius: 18))
+            .padding(Space.lg)
+            .catbirdCard(.panel)
           if let invitation {
             Text("Includes a group invitation. Accepting this message request does not accept the group invitation.")
               .appFont(AppTextRole.caption).foregroundStyle(.secondary)
             if let onOpenInvitation {
               Button("View group invitation") { onOpenInvitation(invitation) }
+                .buttonStyle(.catbird(.tonal, size: .sm))
             }
           }
         case .unavailable:
@@ -51,25 +52,26 @@ struct MLSRequestPresentation: View {
           ProgressView("Request accepted. Setting up secure access on this device…")
         }
         if let error { Text(error).foregroundStyle(.red) }
-        HStack(spacing: 16) {
+        HStack(spacing: Space.md) {
           if consent == .incomingPending {
             Button(role: .destructive, action: onBlock) {
               Label("Block", systemImage: "hand.raised")
             }
+            .buttonStyle(.catbird(.destructive, size: .sm))
             .disabled(busy)
           } else if consent == .outgoingPending && canClose {
-            Button("Close request", role: .destructive, action: onDecline).disabled(busy)
+            Button("Close request", role: .destructive, action: onDecline)
+              .buttonStyle(.catbird(.destructive, size: .sm))
+              .disabled(busy)
           }
           Button(action: onRefresh) {
             Label("Refresh", systemImage: "arrow.clockwise")
           }
+          .buttonStyle(.catbird(.quiet, size: .sm, isLoading: busy && consent != .incomingPending))
           .disabled(busy)
-          if busy && consent != .incomingPending { ProgressView() }
         }
-        .buttonStyle(.borderless)
-        .appFont(AppTextRole.footnote)
       }
-      .padding()
+      .padding(Space.lg)
       .frame(maxWidth: 720, alignment: .leading)
       .frame(maxWidth: .infinity)
     }

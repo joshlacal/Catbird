@@ -304,16 +304,16 @@ struct ModernVideoPlayerView: View {
           Rectangle()
             .fill(Color.gray.opacity(0.3))
         }
-        VStack(spacing: 8) {
+        VStack(spacing: Space.sm) {
           Label(model.type.isGif ? "GIF Unavailable" : "Video Unavailable", systemImage: "exclamationmark.triangle")
             .appFont(AppTextRole.subheadline)
           Button("Try Again") {
-            Task { await setupPlayer() }
+            Task { await self.setupPlayer() }
           }
-          .buttonStyle(.bordered)
+          .buttonStyle(.catbird(.glass, size: .sm))
         }
-        .padding()
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(Space.lg)
+        .catbirdGlass(.regular, in: Radius.md.shape)
       }
       .clipShape(RoundedRectangle(cornerRadius: 10))
     } else {
@@ -686,34 +686,23 @@ struct MuteButton: View {
   let model: VideoModel
 
   var body: some View {
-    Button(action: toggleMute) {
-      Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-        .foregroundStyle(.white)
-        .frame(width: 32, height: 32)
-        .background(Circle().fill(Color.black.opacity(0.6)))
-    }
-    .padding(4)
-    .contentShape(Circle().scale(1.5))
-    .buttonStyle(MuteButtonStyle())
-    .accessibilityLabel(
-      model.isMuted
+    CatbirdIconButton(
+      systemImage: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+      label: model.isMuted
         ? Text("Unmute", comment: "Accessibility label for button to unmute video audio")
-        : Text("Mute", comment: "Accessibility label for button to mute video audio")
-    )
+        : Text("Mute", comment: "Accessibility label for button to mute video audio"),
+      size: .sm,
+      style: .glass
+    ) {
+      self.toggleMute()
+    }
+    .environment(\.colorScheme, .dark)
+    .padding(Space.xs)
   }
 
   private func toggleMute() {
     // Muted now means the user is asking to unmute.
     VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
-  }
-}
-
-/// Button style for mute buttons
-struct MuteButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .opacity(configuration.isPressed ? 0.7 : 1.0)
-      .animation(.easeInOut(duration: 0.1), value: configuration.isPressed)
   }
 }
 

@@ -518,11 +518,7 @@ struct RequestRow: View {
         }
         moderationMenuItems
       } label: {
-        Image(systemName: "ellipsis")
-          .appFont(AppTextRole.body).fontWeight(.semibold)
-          .foregroundStyle(.secondary)
-          .frame(width: 32, height: 32)
-          .contentShape(Rectangle())
+        CatbirdIconCircleLabel(systemImage: "ellipsis", size: .sm, style: .quiet)
       }
       .menuIndicator(.hidden)
       .buttonStyle(.plain)
@@ -591,6 +587,7 @@ private struct RequestContextLabelStyle: LabelStyle {
 struct RequestAvatar: View {
   let item: MessageRequestItem
   let size: CGFloat
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     if let sender = item.sender {
@@ -608,10 +605,10 @@ struct RequestAvatar: View {
       .accessibilityHidden(true)
     } else {
       Image(systemName: item.isGroup ? "person.2.fill" : "lock.fill")
-        .font(.system(size: size * 0.4))
+        .appFont(size: size * 0.4, weight: .regular, relativeTo: .body)
         .foregroundStyle(.secondary)
         .frame(width: size, height: size)
-        .background(.quaternary, in: Circle())
+        .background(theme.surface(.card), in: Circle())
         .accessibilityHidden(true)
     }
   }
@@ -620,11 +617,11 @@ struct RequestAvatar: View {
   private var encryptedBadge: some View {
     if item.source == .encrypted {
       Image(systemName: "lock.fill")
-        .font(.system(size: size * 0.2, weight: .bold))
-        .foregroundStyle(.white)
+        .appFont(size: size * 0.2, weight: .bold, relativeTo: .caption2)
+        .foregroundStyle(theme.onAccent)
         .frame(width: size * 0.38, height: size * 0.38)
-        .background(Color.accentColor, in: Circle())
-        .overlay(Circle().stroke(Color.systemBackground, lineWidth: 2))
+        .background(theme.accentChrome, in: Circle())
+        .overlay(Circle().stroke(theme.surface(.canvas), lineWidth: 2))
         .offset(x: 2, y: 2)
     }
   }
@@ -689,70 +686,33 @@ struct RequestDecisionButtons: View {
     showsProgress: Bool
   ) -> some View {
     Text(title)
-      .opacity(showsProgress && usesGlass ? 0 : 1)
-      .overlay {
-        if showsProgress && usesGlass {
-          ProgressView().controlSize(.small)
-        }
-      }
       .frame(maxWidth: .infinity)
       .accessibilityLabel(showsProgress ? Text(progressLabel) : Text(title))
   }
-
-  /// Floating pair on iOS 26 / macOS 26 keeps the system glass styles, which
-  /// need no kit spinner support, so the spinner is drawn by the label.
-  private var usesGlass: Bool {
-    if #available(iOS 26.0, macOS 26.0, *) { return placement == .floating }
-    return false
-  }
 }
 
-/// Kit button style inline and before iOS 26; system glass buttons when
-/// floating over scrolling content on iOS 26 / macOS 26 (the bar background
-/// draws no backdrop of its own there).
+/// Kit button style: `.primary`/`.tonal` inline and `.glassProminent`/`.glass`
+/// when floating over scrolling content (with unified `onAccent`, Reduce Transparency,
+/// and OLED True Black support via `CatbirdButtonStyle`).
 struct RequestDecisionButtonStyle: ViewModifier {
   let isAccept: Bool
   let placement: RequestDecisionPlacement
   let size: CatbirdButtonSize
   let isLoading: Bool
 
-  @ViewBuilder
-  func body(content: Content) -> some View {
-    if #available(iOS 26.0, macOS 26.0, *), placement == .floating {
-      if isAccept {
-        content.modifier(RequestAcceptButtonStyle()).controlSize(.large)
-      } else {
-        content.modifier(RequestDeclineButtonStyle(placement: placement)).controlSize(.large)
-      }
-    } else {
-      content.buttonStyle(
-        .catbird(isAccept ? .primary : .tonal, size: size, fullWidth: true, isLoading: isLoading)
-      )
+  private var kind: CatbirdButtonKind {
+    switch (placement, isAccept) {
+    case (.floating, true): return .glassProminent
+    case (.floating, false): return .glass
+    case (.inline, true): return .primary
+    case (.inline, false): return .tonal
     }
   }
-}
-
-/// Liquid Glass prominent style on iOS 26 / macOS 26, bordered prominent before.
-struct RequestAcceptButtonStyle: ViewModifier {
-  func body(content: Content) -> some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      content.buttonStyle(.glassProminent)
-    } else {
-      content.buttonStyle(.borderedProminent)
-    }
-  }
-}
-
-/// Bordered inline; glass when floating over content on iOS 26 / macOS 26.
-struct RequestDeclineButtonStyle: ViewModifier {
-  let placement: RequestDecisionPlacement
 
   func body(content: Content) -> some View {
-    if #available(iOS 26.0, macOS 26.0, *), placement == .floating {
-      content.buttonStyle(.glass)
-    } else {
-      content.buttonStyle(.bordered)
-    }
+    content.buttonStyle(
+      .catbird(kind, size: size, fullWidth: true, isLoading: isLoading)
+    )
   }
 }
 

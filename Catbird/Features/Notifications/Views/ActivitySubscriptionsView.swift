@@ -95,7 +95,7 @@ struct ActivitySubscriptionsView: View {
 
 private struct ActivitySubscriptionRow: View {
   @Environment(AppState.self) private var appState: AppState
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
   let entry: ActivitySubscriptionService.SubscriptionEntry
   @State private var actionError: String?
@@ -103,11 +103,11 @@ private struct ActivitySubscriptionRow: View {
   private var service: ActivitySubscriptionService { appState.activitySubscriptionService }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
         avatarView
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
           Text(entry.profile.displayNameOrHandle)
             .fontWeight(.semibold)
             .appBody()
@@ -183,18 +183,29 @@ private struct ActivitySubscriptionRow: View {
         }
       }
     } label: {
-      HStack(spacing: 4) {
+      HStack(spacing: Space.xs) {
         Text(currentState.title)
-          .appSubheadline()
-          .foregroundStyle(.secondary)
+          .appFont(AppTextRole.footnote)
+          .fontWeight(.semibold)
+          .foregroundStyle(theme.text(.primary))
         Image(systemName: "chevron.up.chevron.down")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(theme.text(.secondary))
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 6)
-      .background(Color.dynamicGroupedBackground(appState.themeManager, currentScheme: colorScheme))
-      .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.sm)
+      .background(
+        Radius.capsule
+          .fill(theme.isDark ? theme.surface(.elevated) : theme.surface(.card))
+      )
+      .overlay {
+        if theme.isTrueBlack || theme.isHighContrast {
+          Radius.capsule
+            .strokeBorder(theme.border(theme.isHighContrast ? .prominent : .subtle), lineWidth: 1)
+        }
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
     }
     .accessibilityLabel(
       Text(

@@ -1439,16 +1439,16 @@ struct MLSPendingGroupCreationBanner: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       Label("Pending Encrypted Group Creation", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
         .appFont(AppTextRole.subheadline).fontWeight(.semibold)
         .foregroundStyle(.orange)
       Text(statusMessage)
         .appFont(AppTextRole.footnote)
         .foregroundStyle(.secondary)
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Button {
-          onRetry()
+          self.onRetry()
         } label: {
           Label("Retry Setup", systemImage: "arrow.clockwise")
         }
@@ -1457,7 +1457,7 @@ struct MLSPendingGroupCreationBanner: View {
         .accessibilityIdentifier("mls-pending-group-retry")
 
         Button(role: .destructive) {
-          onCancel()
+          self.onCancel()
         } label: {
           Text("Cancel Group")
         }
@@ -1466,9 +1466,9 @@ struct MLSPendingGroupCreationBanner: View {
         .accessibilityIdentifier("mls-pending-group-cancel")
       }
     }
-    .padding(12)
+    .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .catbirdCard(.notice(.warning))
     .accessibilityIdentifier("mls-pending-group-banner")
   }
 }
@@ -1572,28 +1572,34 @@ struct ParticipantRow: View {
 struct ParticipantChip: View {
   let participant: MLSParticipantViewModel
   let onRemove: () -> Void
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
-    HStack(spacing: DesignTokens.Spacing.xs) {
+    HStack(spacing: Space.xs) {
       AsyncProfileImage(
         url: participant.avatarURL,
-        size: 28
+        size: AvatarSize.xs
       )
 
       Text(participant.displayName ?? participant.handle)
-        .designCaption()
+        .appFont(AppTextRole.caption)
         .lineLimit(1)
 
-      Button(action: onRemove) {
-        Image(systemName: "xmark.circle.fill")
-          .font(.system(size: 16))
-          .foregroundColor(.secondary)
-      }
+      CatbirdIconButton(
+        systemImage: "xmark.circle.fill",
+        label: Text(
+          "Remove \(participant.displayName ?? participant.handle)",
+          comment: "Accessibility label to remove a selected participant chip"
+        ),
+        size: .sm,
+        style: .quiet,
+        action: onRemove
+      )
     }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 6)
-    .background(Color.secondary.opacity(0.15))
-    .cornerRadius(20)
+    .padding(.leading, Space.sm)
+    .padding(.trailing, Space.xs)
+    .background(theme.surface(.card))
+    .catbirdClipCapsule()
   }
 }
 

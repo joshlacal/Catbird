@@ -158,13 +158,15 @@ import SwiftUI
 
           Spacer()
 
-          Button {
-            attachedEmbed = nil
-            detectedLinkEmbed = nil
-            imagePreviewUIImage = nil
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundColor(.secondary)
+          CatbirdIconButton(
+            systemImage: "xmark.circle.fill",
+            label: "Remove attachment",
+            size: .sm,
+            style: .quiet
+          ) {
+            self.attachedEmbed = nil
+            self.detectedLinkEmbed = nil
+            self.imagePreviewUIImage = nil
           }
         }
 
@@ -262,12 +264,8 @@ import SwiftUI
           Label("Share Post", systemImage: "text.bubble")
         }
       } label: {
-        Image(systemName: "plus")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-          .frame(width: DesignTokens.Size.buttonSM, height: DesignTokens.Size.buttonSM)
+        CatbirdIconCircleLabel(systemImage: "plus", size: .sm, style: .quiet)
           .accessibilityLabel("Add attachment")
-          .offset(y: -2)
       }
       .disabled(!isEnabled)  // Only one embed at a time
     }
@@ -326,49 +324,34 @@ import SwiftUI
     @ViewBuilder
     private var sendButton: some View {
       if canSend {
-        Button {
-          sendMessage()
-        } label: {
-          Image(systemName: "arrow.up")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color.white)
-            .frame(width: DesignTokens.Size.buttonSM, height: DesignTokens.Size.buttonSM)
-            .background(Color.accentColor)
-            .clipShape(.circle)
+        CatbirdIconButton(
+          systemImage: "arrow.up",
+          label: "Send message",
+          size: .sm,
+          style: .primary
+        ) {
+          self.sendMessage()
         }
-        .contentShape(Circle())
-        .accessibilityLabel("Send message")
         .accessibilityIdentifier("mls.composer.sendButton.\(accessibilityConvoIdPrefix)")
-        .padding(.bottom, 3)
       } else if let onVoice = onVoiceTapped {
-        Button(action: onVoice) {
-          Image(systemName: isRecording ? "stop.circle.fill" : "mic.fill")
-                .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(Color.white)
-            .frame(width: DesignTokens.Size.buttonSM, height: DesignTokens.Size.buttonSM)
-            .background(isRecording ? Color.red : Color.accentColor)
-            .clipShape(.circle)
-        }
-        .contentShape(Circle())
-        .accessibilityLabel(isRecording ? "Stop recording" : "Record voice message")
+        CatbirdIconButton(
+          systemImage: isRecording ? "stop.circle.fill" : "mic.fill",
+          label: isRecording ? "Stop recording" : "Record voice message",
+          size: .sm,
+          style: isRecording ? .destructive : .primary,
+          action: onVoice
+        )
         .accessibilityIdentifier("mls.composer.micButton.\(accessibilityConvoIdPrefix)")
-        .padding(.bottom, 3)
       } else {
-        Button {
-          sendMessage()
-        } label: {
-          Image(systemName: "arrow.up")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color.white)
-            .frame(width: DesignTokens.Size.buttonSM, height: DesignTokens.Size.buttonSM)
-            .background(Color.secondary.opacity(0.25))
-            .clipShape(.circle)
+        CatbirdIconButton(
+          systemImage: "arrow.up",
+          label: "Send message",
+          size: .sm,
+          style: .muted
+        ) {
+          self.sendMessage()
         }
-        .contentShape(Circle())
         .disabled(true)
-        .opacity(0.5)
-        .accessibilityLabel("Send message")
-        .padding(.bottom, 3)
       }
     }
 
