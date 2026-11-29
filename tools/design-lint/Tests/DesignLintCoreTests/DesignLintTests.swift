@@ -218,17 +218,110 @@ struct DesignLintTests {
         import SwiftUI
         struct S: View {
           var body: some View {
-            Button("Go") {}
-              .buttonStyle(.borderedProminent)
-              .padding(DesignTokens.Spacing.md)
-              .spacingBase()
-              .designBody()
+            VStack {
+              Button("Go") {}
+                .buttonStyle(.borderedProminent)
+                .padding(DesignTokens.Spacing.md)
+                .spacingBase()
+                .designBody()
+              Button("Alt") {}
+                .buttonStyle(.bordered)
+            }
           }
         }
         """
         let violations = linter.lint(source: src, relativePath: "Catbird/Features/Test/Sample.swift")
         let legacyViolations = violations.filter { $0.rule == LintRuleID.legacyDesignTokens.rawValue }
-        #expect(legacyViolations.count == 4)
+        #expect(legacyViolations.count == 5)
+    }
+
+    // MARK: - g2) bespoke_button_chrome
+
+    @Test("Catches hand-rolled Button Circle/Capsule overlays & fills (incl. old ProfileHeader messageButton) while allowing CatbirdIconButton, .catbird, FollowButton, and non-button pills")
+    func bespokeButtonChromeRules() {
+        let src = """
+        import SwiftUI
+        struct S: View {
+          let isOpeningChat = false
+          var body: some View {
+            VStack {
+              // Bad 1: Old ProfileHeader messageButton pattern
+              Button(action: {}) {
+                Group {
+                  Image(systemName: "message")
+                }
+                .frame(width: 18, height: 18)
+                .padding(11)
+                .overlay(
+                  Circle()
+                    .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+                )
+                .contentShape(Circle())
+              }
+              .buttonStyle(.plain)
+
+              // Bad 2: Hand-rolled Circle().fill inside Button label
+              Button {} label: {
+                Image(systemName: "bell")
+                  .background(Circle().fill(Color.secondary))
+              }
+
+              // Bad 3: Hand-rolled Capsule().fill chained on outer Button
+              Button("Follow") {}
+                .padding(.horizontal, Space.md)
+                .background(Capsule().fill(Color.accentColor))
+
+              // Bad 4: Trailing-closure Capsule().strokeBorder inside Button
+              Button {} label: {
+                Text("Chip")
+                  .overlay {
+                    Capsule(style: .continuous).strokeBorder(Color.secondary, lineWidth: 1)
+                  }
+              }
+
+              // Bad 5: .background(..., in: Circle()) inside Button
+              Button {} label: {
+                Image(systemName: "heart")
+                  .background(Color.secondary.opacity(0.1), in: Circle())
+              }
+
+              // Good 1: CatbirdIconButton & CatbirdIconCircleLabel & .catbirdIcon ButtonStyle
+              CatbirdIconButton(systemImage: "message", label: "Message", size: .md, style: .muted) {}
+              Menu {
+                Button("Posts") {}
+              } label: {
+                CatbirdIconCircleLabel(systemImage: "bell", size: .md, style: .muted)
+              }
+              Button {} label: {
+                Image(systemName: "star")
+              }
+              .buttonStyle(.catbirdIcon(.muted, size: .md))
+
+              // Good 2: .buttonStyle(.catbird(...))
+              Button("Follow") {}
+                .buttonStyle(.catbird(.primary, size: .md))
+
+              // Good 3: FollowButton Kit component
+              FollowButton(state: .following, size: .regular) {}
+
+              // Good 4: Static non-Button badge pill
+              Text("Badge")
+                .background(Capsule().fill(Color.accentColor))
+
+              // Good 5: Decorative unread dot inside a Button row (not .background/.overlay chrome)
+              Button {} label: {
+                HStack {
+                  Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                  Text("Unread")
+                }
+              }
+            }
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Profile/Views/Unified/ProfileHeader.swift")
+        let bespokeViolations = violations.filter { $0.rule == LintRuleID.bespokeButtonChrome.rawValue }
+        #expect(bespokeViolations.count == 5)
     }
 
     // MARK: - h) small_tap_target
