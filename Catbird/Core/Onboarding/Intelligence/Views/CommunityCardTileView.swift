@@ -116,6 +116,7 @@ struct CommunityCardTileView: View {
         if !community.curatedListTags.isEmpty {
           HStack(spacing: 6) {
             ForEach(Array(community.curatedListTags.prefix(3)), id: \.self) { tag in
+              // design-lint:ignore:next bespoke_button_chrome -- reason: Non-interactive tag badge inside full-card selection button (DECISIONS.md)
               Text(verbatim: "#\(tag.replacingOccurrences(of: "\\'", with: "'"))")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)

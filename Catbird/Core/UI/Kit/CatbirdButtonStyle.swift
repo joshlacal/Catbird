@@ -118,6 +118,7 @@ private enum CatbirdButtonPalette {
     }
   }
 
+  @MainActor
   static func triggerTapHaptic() {
     #if os(iOS)
     PlatformHaptics.light()

@@ -29,6 +29,7 @@ struct FollowedByView: View {
                         HStack(spacing: -8) {
                             ForEach(Array(knownFollowers.prefix(maxAvatarsToShow).enumerated()), id: \.element.did) { index, follower in
                                 let avatarURL = follower.avatar.flatMap { URL(string: $0.uriString()) }
+                                // design-lint:ignore:next bespoke_button_chrome -- reason: Overlapping avatar cutout stroke inside full-row followers button (DECISIONS.md)
                                 LazyImage(request: ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)) { state in
                                     if let image = state.image {
                                         image.resizable().aspectRatio(contentMode: .fill)

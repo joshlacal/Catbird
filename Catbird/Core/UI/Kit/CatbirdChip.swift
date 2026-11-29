@@ -84,6 +84,7 @@ struct CatbirdChip: View {
     }
   }
 
+  @ViewBuilder
   private var chip: some View {
     let tonalOpacity = theme.isDark ? (increased ? 0.22 : 0.14) : (increased ? 0.10 : 0.08)
     HStack(spacing: Space.xs) {

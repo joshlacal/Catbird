@@ -279,7 +279,7 @@ struct ModerationMediaGate<Content: View>: View {
         if !ui.noOverride {
           Button("Show", action: show)
             .buttonStyle(.catbird(.muted, size: .sm))
-            .padding(.top, Space.xxs)
+            .padding(.top, Space.xs)
             .accessibilityIdentifier("moderation.mediaGate.show")
         }
       }
