@@ -151,16 +151,16 @@ struct AccentColorPicker: View {
         } label: {
           VStack(spacing: 6) {
             Circle()
-              .fill(option.color)
+              .fill(option.chromeColor(for: colorScheme))
               .frame(width: 36, height: 36)
               .overlay {
                 if selection == option.rawValue {
                   Image(systemName: "checkmark")
                     .appFont(size: 14, weight: .bold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(option.onAccentColor(for: colorScheme))
                 }
               }
-              .shadow(color: option.color.opacity(0.4), radius: 3, y: 1)
+              .shadow(color: option.chromeColor(for: colorScheme).opacity(0.4), radius: 3, y: 1)
 
             Text(option.displayName)
               .appFont(AppTextRole.caption2)

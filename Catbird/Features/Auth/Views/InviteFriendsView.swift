@@ -234,9 +234,7 @@ public struct InviteFriendsView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: copiedToClipboard ? "checkmark" : "doc.on.doc")
                                 Text(copiedToClipboard ? "Link Copied!" : "Copy Link")
-                                    .fontWeight(.medium)
                             }
-                            .foregroundStyle(copiedToClipboard ? Color.green : Color.accentColor)
                         }
                         .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
                         
@@ -247,12 +245,9 @@ public struct InviteFriendsView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "qrcode.viewfinder")
                                 Text("Scan a QR Code")
-                                    .appFont(AppTextRole.subheadline)
-                                    .fontWeight(.medium)
                             }
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.top, 4)
                         }
+                        .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
@@ -413,32 +408,12 @@ public struct InviteFriendsView: View {
                                         )
                                     )
                                     .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(Color.primary.opacity(0.15), lineWidth: 1)
-                                    )
                                 
                                 Text(theme.displayName)
-                                    .appFont(AppTextRole.subheadline)
-                                    .fontWeight(selectedTheme == theme ? .semibold : .regular)
-                                    .foregroundStyle(.primary)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                selectedTheme == theme
-                                    ? Color(platformColor: .platformTertiarySystemGroupedBackground)
-                                    : Color(platformColor: .platformSecondarySystemGroupedBackground)
-                            )
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .stroke(
-                                        selectedTheme == theme ? Color.accentColor : Color.clear,
-                                        lineWidth: 1.5
-                                    )
-                            )
                         }
+                        .buttonStyle(.catbird(selectedTheme == theme ? .tonal : .muted, size: .sm))
+                        .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 8)

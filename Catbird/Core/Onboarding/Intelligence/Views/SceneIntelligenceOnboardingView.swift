@@ -204,9 +204,7 @@ public struct SceneIntelligenceOnboardingView: View {
 
         if let onSkip, vm.currentBeat == .explorer, mode == .newAccountOnboarding {
           Button("Skip", action: onSkip)
-            .appFont(AppTextRole.caption)
-            .fontWeight(.semibold)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.catbird(.quiet, size: .sm))
             .accessibilityIdentifier("intel.nav.skip")
         }
       }

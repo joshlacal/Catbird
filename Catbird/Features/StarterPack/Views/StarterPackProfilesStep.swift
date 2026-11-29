@@ -36,14 +36,15 @@ struct StarterPackProfilesStep: View {
                     }
                 
                 if !searchQuery.isEmpty {
-                    Button {
+                    CatbirdIconButton(
+                        systemImage: "xmark.circle.fill",
+                        label: Text("Clear search", comment: "Button to clear the people search query."),
+                        kind: .quiet,
+                        size: .sm
+                    ) {
                         searchQuery = ""
                         searchResults = []
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
                     }
-                    .accessibilityLabel(Text("Clear search", comment: "Button to clear the people search query."))
                 }
             }
             .padding(10)
@@ -150,26 +151,24 @@ struct StarterPackProfilesStep: View {
                     .appFont(AppTextRole.caption)
                     .foregroundColor(.secondary)
             } else if isSelected {
-                Button {
+                CatbirdIconButton(
+                    systemImage: "checkmark",
+                    label: Text("Remove \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to remove a profile from the starter pack. Placeholder is the person's name or handle."),
+                    kind: .tonal,
+                    size: .sm
+                ) {
                     draft.removeProfile(did: profile.did)
-                } label: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                        .appFont(AppTextRole.title3)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Remove \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to remove a profile from the starter pack. Placeholder is the person's name or handle."))
             } else {
-                Button {
+                CatbirdIconButton(
+                    systemImage: "plus",
+                    label: Text("Add \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to add a profile to the starter pack. Placeholder is the person's name or handle."),
+                    kind: canAdd ? .primary : .muted,
+                    size: .sm
+                ) {
                     _ = draft.addProfile(profile)
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .foregroundColor(canAdd ? Color.accentColor : Color.gray)
-                        .appFont(AppTextRole.title3)
                 }
-                .buttonStyle(.plain)
                 .disabled(!canAdd)
-                .accessibilityLabel(Text("Add \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to add a profile to the starter pack. Placeholder is the person's name or handle."))
             }
         }
         .padding(.vertical, 4)
@@ -216,17 +215,14 @@ struct StarterPackProfilesStep: View {
                             
                             Spacer()
                             
-                            Button {
+                            CatbirdIconButton(
+                                systemImage: "xmark",
+                                label: Text("Remove \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to remove a profile from the starter pack. Placeholder is the person's name or handle."),
+                                kind: .muted,
+                                size: .sm
+                            ) {
                                 draft.removeProfile(did: profile.did)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
-                                    .padding(6)
-                                    .background(Circle().fill(Color.systemGray5))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("Remove \(profile.displayName ?? profile.handle.description)", comment: "Accessibility label on button to remove a profile from the starter pack. Placeholder is the person's name or handle."))
                         }
                         .padding(.vertical, 4)
                     }

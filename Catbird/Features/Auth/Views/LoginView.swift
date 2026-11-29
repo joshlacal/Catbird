@@ -238,17 +238,16 @@ struct LoginView: View {
                                 Text(appStateManager.authentication.expiredAccountInfo != nil ? "Session Expired" : "Couldn’t Sign In")
                                     .appFont(AppTextRole.headline)
                                 Spacer()
-                                Button(action: {
+                                CatbirdIconButton(
+                                    systemImage: "xmark",
+                                    label: Text("Dismiss Error"),
+                                    kind: .muted,
+                                    size: .sm
+                                ) {
                                     error = nil
                                     // Clear expired account info when dismissing error
                                     appStateManager.authentication.clearExpiredAccountInfo()
-                                }) {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
-                                        .imageScale(.large)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Dismiss Error")
                             }
 
                             Group {
@@ -302,9 +301,8 @@ struct LoginView: View {
                             
                             Button(action: returnToSignInOptions) {
                                 Text("Back to Sign-In Options")
-                                    .frame(minHeight: 44)
                             }
-                            .modifier(SecondaryAuthButtonModifier())
+                            .modifier(SecondaryAuthButtonModifier(size: .md))
                             .disabled(isLoggingIn)
                         }
                         .padding(.horizontal, 16)
@@ -605,10 +603,8 @@ struct LoginView: View {
             if !isAddingNewAccount && !appStateManager.authentication.availableAccounts.isEmpty {
                 Button { showSavedAccounts = true } label: {
                     Text("Saved Accounts")
-                        .appFont(AppTextRole.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: ControlHeight.lg)
                 }
-                .modifier(SecondaryAuthButtonModifier())
+                .modifier(SecondaryAuthButtonModifier(size: .lg, fullWidth: true))
                 .disabled(isLoggingIn || appStateManager.authentication.state.isAuthenticating)
                 .accessibilityIdentifier("login.savedAccounts")
             }
@@ -839,10 +835,8 @@ struct LoginView: View {
                 }
             } label: {
                 Text(verbatim: "Reset to Defaults")
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(Color.accentColor)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.catbird(.quiet, size: .sm))
         }
         .padding()
         .catbirdCard(.panel)
@@ -891,11 +885,8 @@ struct LoginView: View {
                     cancelAuthentication()
                 } label: {
                     Text("Cancel")
-                        .appFont(AppTextRole.caption)
-                        .padding(.horizontal, 12)
-                        .frame(minWidth: 44, minHeight: 44)
                 }
-                .modifier(SecondaryAuthButtonModifier())
+                .modifier(SecondaryAuthButtonModifier(size: .sm))
                 .accessibilityIdentifier("login.cancelAuthentication")
             }
         }
@@ -1608,29 +1599,15 @@ private struct LoginSheetFrame: ViewModifier {
     }
 }
 
-/// Secondary action on the sign-in screen. Glass keeps the label legible over
-/// both the sky's clouds and its deep blue, where a tinted bordered style
-/// renders blue-on-blue and reads as disabled.
+/// Secondary action on the sign-in screen. Delegates to `.catbird(.glass)` so Liquid Glass,
+/// pre-iOS 26 fallbacks, Reduce Transparency, and OLED True Black all stay consistent.
 struct SecondaryAuthButtonModifier: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var size: CatbirdButtonSize = .md
+    var fullWidth: Bool = false
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .buttonStyle(.borderedProminent)
-                .tint(Color.systemBackground)
-                .foregroundStyle(.primary)
-                .buttonBorderShape(.capsule)
-        } else if #available(iOS 26.0, macOS 26.0, *) {
-            content
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-        } else {
-            content
-                .buttonStyle(.bordered)
-                .tint(.white)
-                .buttonBorderShape(.capsule)
-        }
+        content
+            .buttonStyle(.catbird(.glass, size: size, fullWidth: fullWidth))
     }
 }
 

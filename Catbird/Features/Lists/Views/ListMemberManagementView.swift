@@ -615,19 +615,11 @@ struct SearchResultRow: View {
       // Add Button
       Button(action: onAdd) {
         HStack(spacing: 4) {
-          if isAddingInProgress {
-            ProgressView()
-              .scaleEffect(0.8)
-          } else {
-            Image(systemName: "plus")
-          }
+          Image(systemName: "plus")
           Text("Add")
         }
-        .appFont(AppTextRole.caption)
-        .fontWeight(.medium)
       }
-      .buttonStyle(.catbird(.tonal, size: .sm))
-      .disabled(isAddingInProgress)
+      .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isAddingInProgress))
     }
   }
 }
@@ -680,21 +672,17 @@ struct MemberRow: View {
       
       // Remove Button
       if canRemove {
-        Button(action: onRemove) {
-          if isRemovingInProgress {
-            ProgressView()
-              .scaleEffect(0.8)
-          } else {
-            Image(systemName: "minus.circle.fill")
-              .foregroundStyle(.red)
-          }
-        }
-        .buttonStyle(.plain)
-        .disabled(isRemovingInProgress)
-        .accessibilityLabel(Text(
-          "Remove \(member.displayName ?? member.handle.description)",
-          comment: "Accessibility label for button to remove a member from a list — %1$@ is the member's name or handle."
-        ))
+        CatbirdIconButton(
+          systemImage: "minus",
+          label: Text(
+            "Remove \(member.displayName ?? member.handle.description)",
+            comment: "Accessibility label for button to remove a member from a list — %1$@ is the member's name or handle."
+          ),
+          kind: .destructive,
+          size: .sm,
+          isLoading: isRemovingInProgress,
+          action: onRemove
+        )
       }
     }
     .contentShape(Rectangle())

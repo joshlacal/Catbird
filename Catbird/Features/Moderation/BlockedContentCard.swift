@@ -458,8 +458,7 @@ private struct BlockedContentActionRow: View {
     HStack(spacing: 12) {
       if unblockSucceeded, relationship.canReveal, hasPostUri {
         Button("Load post") { onReveal() }
-          .appFont(AppTextRole.callout)
-          .disabled(isRevealing)
+          .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isRevealing))
       } else if unblockSucceeded {
         // No post to load (profile use, or reveal not applicable) — say so
         // plainly rather than re-showing an "Unblock" action that would refire.
@@ -470,17 +469,18 @@ private struct BlockedContentActionRow: View {
         Button {
           onUnblock()
         } label: {
-          Text("Unblock").appFont(AppTextRole.callout).fontWeight(.medium)
+          Text("Unblock")
         }
-        .disabled(isUnblocking)
+        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isUnblocking))
         .accessibilityHint("Removes your block on this account. Shows a confirmation first.")
       }
       if let listRef = relationship.listRef {
         Button {
           path.append(NavigationDestination.list(listRef.uri))
         } label: {
-          Text("View list").appFont(AppTextRole.callout)
+          Text("View list")
         }
+        .buttonStyle(.catbird(.quiet, size: .sm))
         .accessibilityHint("Opens the list this block comes from")
       }
       Spacer(minLength: 0)
@@ -488,13 +488,16 @@ private struct BlockedContentActionRow: View {
         Menu {
           Button("View this post") { onReveal() }
         } label: {
-          Image(systemName: "ellipsis.circle")
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("More options")
+          CatbirdIconCircleLabel(
+            systemImage: "ellipsis",
+            kind: .quiet,
+            size: .sm,
+            isLoading: isRevealing
+          )
+          .accessibilityLabel("More options")
         }
         .disabled(isRevealing)
       }
-      if isRevealing || isUnblocking { ProgressView().scaleEffect(0.8) }
     }
   }
 }
@@ -528,8 +531,8 @@ private struct BlockedContentRevealedPost: View {
             }
             invalidateFeedRowHeight?()
           }
-            .appFont(AppTextRole.caption)
-            .accessibilityHint("Returns to the blocked-post placeholder")
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityHint("Returns to the blocked-post placeholder")
         }
       }
       // No engagement while temporarily revealed. Hit-testing stops touch;

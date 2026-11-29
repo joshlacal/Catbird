@@ -538,17 +538,15 @@ struct ListDetailView: View {
         } icon: {
           Image(systemName: "pencil")
         }
-          .frame(maxWidth: .infinity)
       }
 
       Button {
         navigate(to: .members(viewModel.listURI))
       } label: {
         Label("Add People", systemImage: "person.badge.plus")
-          .frame(maxWidth: .infinity)
       }
     }
-    .buttonStyle(.catbird(.tonal, size: .md))
+    .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
   }
 
   private func creatorLine(for listDetails: AppBskyGraphDefs.ListView) -> String {

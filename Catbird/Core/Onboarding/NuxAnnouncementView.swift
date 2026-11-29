@@ -62,8 +62,7 @@ struct NuxAnnouncementView: View {
                         } label: {
                             Text("Try Again", comment: "Button retrying saving the feature announcement dismissal.")
                         }
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.bold)
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding(10)
                     .catbirdCard(.notice(.error))
@@ -74,24 +73,17 @@ struct NuxAnnouncementView: View {
                     Button {
                         completeAndPerformFeatureAction()
                     } label: {
-                        HStack(spacing: 8) {
-                            if isSaving && pendingAction == .performFeature {
-                                ProgressView()
-                                    .tint(.white)
-                            }
-                            Text(actionButtonTitle)
-                        }
+                        Text(actionButtonTitle)
                     }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                    .disabled(isSaving)
+                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isSaving && pendingAction == .performFeature))
+                    .disabled(isSaving && pendingAction != .performFeature)
 
                     Button {
                         completeAndDismiss()
                     } label: {
                         Text("Got It", comment: "Button acknowledging and dismissing a feature announcement sheet.")
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundColor(.secondary)
+                    .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
                     .disabled(isSaving)
                 }
             }

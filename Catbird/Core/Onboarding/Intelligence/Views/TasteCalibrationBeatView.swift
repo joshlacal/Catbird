@@ -38,11 +38,8 @@ struct TasteCalibrationBeatView: View {
             Text("Skip to Preview", comment: "Button to skip taste duels and jump to timeline preview.")
             Image(systemName: "arrow.forward")
           }
-          .appFont(AppTextRole.caption)
-          .fontWeight(.semibold)
-          .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.catbird(.quiet, size: .sm))
         .accessibilityIdentifier("intel.calibration.skip")
       }
 
@@ -321,6 +318,7 @@ struct TasteCalibrationBeatView: View {
 }
 
 private struct PaceOptionChip: View {
+  @Environment(\.catbirdTheme) private var theme
   let title: LocalizedStringResource
   let subtitle: String
   let symbol: String
@@ -342,20 +340,22 @@ private struct PaceOptionChip: View {
           .appFont(AppTextRole.caption2)
           .opacity(0.85)
       }
-      .foregroundStyle(isSelected ? .white : .primary)
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 10)
+      .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
+      .padding(.vertical, Space.sm)
       .padding(.horizontal, 6)
       .background(
         Radius.md.shape
-          .fill(isSelected ? Color.accentColor : Color.secondary.opacity(0.1))
+          .fill(isSelected ? theme.accentChrome : (theme.isDark ? theme.surface(.elevated) : theme.surface(.card)))
       )
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 }
 
 private struct DuelOptionCardView: View {
+  @Environment(\.catbirdTheme) private var theme
   let badge: String
   let side: BlueCatbirdOnboardingDefs.CalibrationOption
   let posts: [HydratedSamplePost]
@@ -368,9 +368,9 @@ private struct DuelOptionCardView: View {
         Text(verbatim: badge)
           .appFont(AppTextRole.subheadline)
           .fontWeight(.heavy)
-          .foregroundStyle(.white)
+          .foregroundStyle(theme.onAccent)
           .frame(width: 26, height: 26)
-          .background(Color.accentColor, in: Circle())
+          .background(theme.accentChrome, in: Circle())
 
         VStack(alignment: .leading, spacing: 2) {
           Text(side.title)

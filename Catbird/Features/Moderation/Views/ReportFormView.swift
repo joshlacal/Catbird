@@ -522,21 +522,10 @@ struct ReportFormView: View {
                         await submitReport()
                     }
                 } label: {
-                    if isSubmitting {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                                .padding(.horizontal, 8)
-                            Text("Submitting…")
-                            Spacer()
-                        }
-                    } else {
-                        Text("Submit Report")
-                            .frame(maxWidth: .infinity)
-                    }
+                    Text("Submit Report")
                 }
-                .disabled(isSubmitting || (!isBlueskyOnly && isLoadingLabelers))
-                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+                .disabled(!isBlueskyOnly && isLoadingLabelers)
+                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isSubmitting))
                 .listRowBackground(Color.clear)
             }
             

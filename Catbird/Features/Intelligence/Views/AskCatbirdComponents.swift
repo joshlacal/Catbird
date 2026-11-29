@@ -422,20 +422,15 @@ struct AskCatbirdComposer: View {
           .padding(.leading, Space.lg)
           .accessibilityLabel("Message to Catbird")
           .accessibilityIdentifier("ask-catbird-input")
-        Button(action: performPrimaryAction) {
-          Image(systemName: isResponding ? "stop.fill" : "arrow.up")
-            .appFont(AppTextRole.body)
-            .fontWeight(.semibold)
-            .foregroundStyle(.white)
-            .frame(width: ControlHeight.sm, height: ControlHeight.sm)
-            .background(canSend || isResponding ? Color.accentColor : Color.secondary, in: Circle())
-            .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        CatbirdIconButton(
+          systemImage: isResponding ? "stop.fill" : "arrow.up",
+          label: isResponding ? Text("Stop generating") : Text("Send message"),
+          kind: (canSend || isResponding) ? .primary : .muted,
+          size: .sm,
+          action: performPrimaryAction
+        )
         .disabled(!isResponding && !canSend)
         .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel(isResponding ? "Stop generating" : "Send message")
         .accessibilityIdentifier("ask-catbird-send")
         .padding(.trailing, Space.xs)
         .padding(.bottom, Space.hairline)
@@ -584,13 +579,13 @@ struct AskCatbirdNotice: View {
     AskCatbirdNoticeCard(
       tone: tone, systemImage: icon, message: Text(verbatim: text),
       trailing: {
-        Button(action: onDismiss) {
-          Image(systemName: "xmark").appFont(AppTextRole.caption2)
-            .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Dismiss notice")
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: Text("Dismiss notice"),
+          kind: .quiet,
+          size: .sm,
+          action: onDismiss
+        )
         // The 44pt target would otherwise double the card's padding.
         .padding(.vertical, -Space.sm)
         .padding(.trailing, -Space.sm)

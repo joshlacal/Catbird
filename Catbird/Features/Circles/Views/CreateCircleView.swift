@@ -47,17 +47,17 @@ struct CreateCircleView: View {
                   .lineLimit(1)
               }
               Spacer()
-              Button(role: .destructive) {
+              CatbirdIconButton(
+                systemImage: "minus",
+                label: Text(
+                  "Remove \(targetName)",
+                  comment: "Accessibility label for button to remove an initial member while creating a Circle — %1$@ is their display name or @handle."
+                ),
+                kind: .destructive,
+                size: .sm
+              ) {
                 selectedMembers.removeAll { $0.did.didString() == profile.did.didString() }
-              } label: {
-                Image(systemName: "minus.circle.fill")
-                  .foregroundStyle(.red)
               }
-              .buttonStyle(.borderless)
-              .accessibilityLabel(Text(
-                "Remove \(targetName)",
-                comment: "Accessibility label for button to remove an initial member while creating a Circle — %1$@ is their display name or @handle."
-              ))
             }
           }
 

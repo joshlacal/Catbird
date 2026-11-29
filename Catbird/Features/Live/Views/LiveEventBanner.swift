@@ -11,6 +11,7 @@ struct LiveEventBanner: View {
     let style: Style
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.catbirdTheme) private var theme
     @State private var showingUndo = false
     @State private var showErrorAlert = false
     @State private var errorMessage: String? = nil
@@ -45,10 +46,8 @@ struct LiveEventBanner: View {
                 Task { await undoHide() }
             } label: {
                 Text("Undo")
-                    .appFont(AppTextRole.subheadline).fontWeight(.bold)
-                    .foregroundColor(.accentColor)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.catbird(.quiet, size: .sm))
         }
         .padding(.horizontal, 16)
         .frame(height: style == .wide ? 60 : 44)
@@ -122,9 +121,11 @@ struct LiveEventBanner: View {
                             Label("Hide all live events", systemImage: "xmark.circle")
                         }
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .appFont(size: 20)
-                            .foregroundColor(.white.opacity(0.8))
+                        CatbirdIconCircleLabel(
+                            systemImage: "xmark",
+                            kind: .glass,
+                            size: .sm
+                        )
                     } primaryAction: {
                         Task { await hideThisEvent() }
                     }
@@ -159,11 +160,7 @@ struct LiveEventBanner: View {
     }
 
     private var fallbackBackground: some View {
-        LinearGradient(
-            colors: [Color.blue.opacity(0.8), Color.purple.opacity(0.8)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        BrandGradient.current(theme: theme)
     }
 
     private func openEventFeed() {

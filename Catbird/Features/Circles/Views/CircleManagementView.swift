@@ -222,18 +222,18 @@ struct CircleManagementView: View {
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(.secondary)
             }
-            Button(role: .destructive) {
+            CatbirdIconButton(
+              systemImage: "minus",
+              label: Text(
+                "Remove member \(memberDisplay)",
+                comment: "Accessibility label for button to remove a member from a Circle — %1$@ is the member's name, @handle, or DID."
+              ),
+              kind: .destructive,
+              size: .sm
+            ) {
               memberToRemove = did
               showingRemoveConfirmation = true
-            } label: {
-              Image(systemName: "minus.circle.fill")
-                .foregroundStyle(.red)
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(Text(
-              "Remove member \(memberDisplay)",
-              comment: "Accessibility label for button to remove a member from a Circle — %1$@ is the member's name, @handle, or DID."
-            ))
             .accessibilityHint("Removes member from this Circle")
           }
         }

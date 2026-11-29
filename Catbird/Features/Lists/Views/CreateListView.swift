@@ -356,7 +356,7 @@ struct CreateListView: View {
               .scaleEffect(1.5)
             Text("Creating list…")
               .appFont(AppTextRole.headline)
-              .foregroundStyle(.white)
+              .foregroundStyle(.primary)
           }
           .padding(24)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
