@@ -229,25 +229,25 @@ struct ColorSchemePreview: View {
     return isDarkMode && darkThemeMode == "black"
   }
 
+  /// The app's resolved theme colors for the previewed appearance and dark-mode style.
+  private var previewTheme: CatbirdThemeColors {
+    CatbirdThemeColors.resolve(
+      colorScheme: isDarkMode ? .dark : .light,
+      darkThemeMode: isBlackMode ? .black : .dim
+    )
+  }
+
+  /// Matches the app's canvas (`Color.dynamicBackground`) for the previewed theme.
   var backgroundColor: Color {
-    if !isDarkMode {
-      return .white
-    } else {
-      // Matches the app's Dim theme background (Color.dynamicBackground).
-      return isBlackMode ? .black : Color(red: 0.18, green: 0.18, blue: 0.20)
-    }
+    previewTheme.surface(.canvas)
   }
 
   var cardBackgroundColor: Color {
-    if !isDarkMode {
-      return Color(platformColor: PlatformColor.platformSecondarySystemBackground)
-    } else {
-      return isBlackMode ? Color.systemGray6 : Color(red: 0.25, green: 0.25, blue: 0.27)
-    }
+    previewTheme.surface(.card)
   }
 
   var textColor: Color {
-    return isDarkMode ? .white : .black
+    previewTheme.text(.primary)
   }
 
   var body: some View {
