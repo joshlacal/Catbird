@@ -155,19 +155,15 @@ struct FeedProductPageView: View {
         .buttonStyle(.catbird(.primary, size: .md))
         .accessibilityIdentifier("feed.discovery.open")
         if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-        Button { if self.liked { self.unlikeFeed() } else { self.likeFeed() } } label: {
-          Image(systemName: liked ? "heart.fill" : "heart")
-            .appFont(AppTextRole.subheadline)
-            .fontWeight(.semibold)
-            .foregroundStyle(liked ? .pink : .secondary)
-            .frame(width: ControlHeight.md, height: ControlHeight.md)
-            .background(Color.secondary.opacity(0.10), in: Circle())
-            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
+        CatbirdIconButton(
+          systemImage: liked ? "heart.fill" : "heart",
+          label: liked ? Text("Unlike feed") : Text("Like feed"),
+          kind: liked ? .tonal : .muted,
+          size: .md,
+          isLoading: isLiking
+        ) {
+          if self.liked { self.unlikeFeed() } else { self.likeFeed() }
         }
-        .buttonStyle(.plain)
-        .disabled(isLiking)
-        .accessibilityLabel(liked ? "Unlike feed" : "Like feed")
         .accessibilityIdentifier("feed.product.like")
       }
     }
@@ -192,17 +188,14 @@ struct FeedProductPageView: View {
         .pickerStyle(.segmented)
         .frame(width: 84)
 
-        Button {
+        CatbirdIconButton(
+          systemImage: "arrow.clockwise",
+          label: "Refresh preview",
+          kind: .quiet,
+          size: .sm
+        ) {
           self.retryGeneration += 1
-        } label: {
-          Image(systemName: "arrow.clockwise")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Refresh preview")
       }
       .padding(.horizontal, Space.lg)
 

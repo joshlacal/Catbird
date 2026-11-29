@@ -146,50 +146,30 @@ struct PostComposerUIKitVideoAttachmentView: View {
           let langCode = caption.lang.lang.languageCode?.identifier ?? caption.lang.lang.minimalIdentifier
           let langName = locale.localizedString(forLanguageCode: langCode) ?? caption.lang.lang.minimalIdentifier
 
-          Button {
+          CatbirdChip(
+            title: Text(langName),
+            systemImage: "captions.bubble.fill",
+            size: .sm
+          ) {
             showingCaptionEditor = true
-          } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "captions.bubble.fill")
-                .foregroundStyle(.tint)
-              Text(langName)
-                .fontWeight(.medium)
-                .lineLimit(1)
-            }
-            .appFont(AppTextRole.caption2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color(platformColor: .platformSystemGray6), in: Capsule())
           }
-          .buttonStyle(.plain)
 
-          Button {
+          CatbirdIconButton(
+            systemImage: "xmark.circle.fill",
+            label: "Remove Captions",
+            kind: .quiet,
+            size: .sm
+          ) {
             vm.updateVideoCaption(nil)
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Remove Captions")
         } else {
-          Button {
+          CatbirdChip(
+            title: Text("Add Captions"),
+            systemImage: "captions.bubble",
+            size: .sm
+          ) {
             showingCaptionEditor = true
-          } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "captions.bubble")
-                .foregroundStyle(.secondary)
-              Text("Add Captions")
-                .foregroundColor(.secondary)
-            }
-            .appFont(AppTextRole.caption2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color(platformColor: .platformSystemGray6), in: Capsule())
           }
-          .buttonStyle(.plain)
         }
       }
     }

@@ -73,16 +73,8 @@ struct PostNotFoundView: View {
     }
     
     private var retryButton: some View {
-        Button(action: retryFetch) {
-            if isRetrying {
-                ProgressView()
-            } else {
-                Text("Try Again")
-                    .appFont(AppTextRole.subheadline)
-            }
-        }
-        .buttonStyle(.borderless)
-        .disabled(isRetrying)
+        Button("Try Again", action: retryFetch)
+            .buttonStyle(.catbird(.quiet, size: .sm, isLoading: isRetrying))
     }
 }
 

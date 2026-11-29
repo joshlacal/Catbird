@@ -70,32 +70,18 @@ struct QuickFilterSheet: View {
       // Notify feed to reapply filters
       NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
     } label: {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Image(systemName: icon)
-          .font(.body)
-          .foregroundStyle(isEnabled ? .white : .primary)
-          .frame(width: 24)
-        
+          .frame(width: Space.xl)
         Text(FeedFilter.localizedName(for: name))
-          .font(.body)
-          .foregroundStyle(isEnabled ? .white : .primary)
-        
         Spacer()
-        
         if isEnabled {
           Image(systemName: "checkmark.circle.fill")
-            .font(.body)
-            .foregroundStyle(.white)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .background {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .fill(isEnabled ? Color.accentColor : Color.systemGray6)
-      }
+      .frame(maxWidth: .infinity)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.catbird(isEnabled ? .primary : .muted, size: .lg, fullWidth: true))
   }
   
   @ViewBuilder
@@ -119,32 +105,18 @@ struct QuickFilterSheet: View {
       // Notify feed to reapply filters
       NotificationCenter.default.post(name: NSNotification.Name("FeedFiltersChanged"), object: nil)
     } label: {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Image(systemName: icon)
-          .font(.body)
-          .foregroundStyle(isEnabled ? .white : .primary)
-          .frame(width: 24)
-        
+          .frame(width: Space.xl)
         Text(FeedFilter.localizedName(for: name))
-          .font(.body)
-          .foregroundStyle(isEnabled ? .white : .primary)
-        
         Spacer()
-        
         if isEnabled {
           Image(systemName: "checkmark.circle.fill")
-            .font(.body)
-            .foregroundStyle(.white)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .background {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .fill(isEnabled ? Color.accentColor : Color.systemGray6)
-      }
+      .frame(maxWidth: .infinity)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.catbird(isEnabled ? .primary : .muted, size: .lg, fullWidth: true))
   }
   
   private var hasAnyQuickFilterEnabled: Bool {

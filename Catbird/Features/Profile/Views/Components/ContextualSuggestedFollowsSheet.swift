@@ -59,6 +59,7 @@ public struct ContextualSuggestedFollowsSheet: View {
                         Button("Try Again") {
                             Task { await loadSuggestions() }
                         }
+                        .buttonStyle(.catbird(.primary, size: .md))
                     }
                 } else if suggestions.isEmpty {
                     VStack(spacing: 12) {

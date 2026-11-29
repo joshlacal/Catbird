@@ -868,8 +868,7 @@ private struct ComposerPostToolbarButton: View {
       }
       .disabled(!canSubmitPost || isSubmitting)
       .opacity(isSubmitting ? 0.7 : 1)
-      .buttonStyle(.borderedProminent)
-      .buttonBorderShape(.capsule)
+      .buttonStyle(.catbird(.primary, size: .md))
       .keyboardShortcut(.return, modifiers: .command)
       .accessibilityLabel(
         vm.isThreadMode
@@ -889,8 +888,7 @@ private struct ComposerPostToolbarButton: View {
     }
     .disabled(!canSubmitPost || isSubmitting)
     .opacity(isSubmitting ? 0.7 : 1)
-    .buttonStyle(.borderedProminent)
-    .buttonBorderShape(.capsule)
+    .buttonStyle(.catbird(.primary, size: .md))
     .keyboardShortcut(.return, modifiers: .command)
     .accessibilityLabel(
       vm.isThreadMode

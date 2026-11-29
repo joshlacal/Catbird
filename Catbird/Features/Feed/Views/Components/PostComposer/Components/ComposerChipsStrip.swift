@@ -152,22 +152,12 @@ struct ComposerChipsStrip: View {
 
           if showsLanguageSuggestion, let suggestedLanguage {
             let suggestedDisplayName = Self.languageDisplayName(suggestedLanguage, locale: locale)
-            Button(action: onApplySuggestedLanguage) {
-              HStack(spacing: 4) {
-                Image(systemName: "wand.and.stars")
-                  .appFont(AppTextRole.caption2)
-                Text("Detected: \(suggestedDisplayName)", comment: "Suggested post language chip; variable is localized language name")
-                  .appFont(AppTextRole.caption)
-                  .fontWeight(.medium)
-              }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(Color.accentColor.opacity(0.15))
-              .background(.regularMaterial, in: Capsule())
-              .foregroundStyle(Color.accentColor)
-              .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
+            CatbirdChip(
+              title: Text("Detected: \(suggestedDisplayName)", comment: "Suggested post language chip; variable is localized language name"),
+              systemImage: "wand.and.stars",
+              size: .sm,
+              action: onApplySuggestedLanguage
+            )
             .accessibilityLabel(Text("Set language to \(suggestedDisplayName)", comment: "Accessibility label for suggested post language chip"))
           }
         }
@@ -209,21 +199,12 @@ struct ComposerChipsStrip: View {
     accessibilityLabel: String,
     action: @escaping () -> Void
   ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 4) {
-        Image(systemName: systemImage)
-          .appFont(AppTextRole.caption2)
-        Text(text)
-          .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
-      }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 5)
-      .background(.regularMaterial, in: Capsule())
-      .foregroundStyle(.secondary)
-      .clipShape(Capsule())
-    }
-    .buttonStyle(.plain)
+    CatbirdChip(
+      title: Text(text),
+      systemImage: systemImage,
+      size: .sm,
+      action: action
+    )
     .accessibilityLabel(accessibilityLabel)
     .accessibilityHint("Opens the editor")
   }

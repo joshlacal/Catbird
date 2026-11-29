@@ -83,17 +83,14 @@ struct ComposerAccessoryBar: View {
         Divider()
         settingsMenuItems
       } label: {
-        Image(systemName: "paperclip")
-          .font(.system(size: 17, weight: .semibold))
-          .frame(width: 44, height: 44)
+        CatbirdIconCircleLabel(systemImage: "paperclip", kind: .glass, size: .md)
       }
-      .background(Circle().fill(.ultraThinMaterial))
       .accessibilityLabel("Attachments and Post Settings")
 
       Spacer()
 
       trailingControls
-        .background(Capsule().fill(.ultraThinMaterial))
+        .catbirdGlass(.regular, in: Capsule(style: .continuous))
     }
   }
 

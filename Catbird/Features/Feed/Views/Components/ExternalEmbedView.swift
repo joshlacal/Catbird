@@ -462,18 +462,17 @@ struct ExternalEmbedView: View {
     // New Blur Toggle Button
     @ViewBuilder
     private var blurToggleButton: some View {
-        Button(action: {
+        CatbirdIconButton(
+            systemImage: isBlurred ? "eye.slash.fill" : "eye.fill",
+            label: isBlurred ? Text("Show image") : Text("Hide image"),
+            kind: .glass,
+            size: .sm
+        ) {
             withAnimation {
                 isBlurred.toggle()
             }
-        }) {
-            Image(systemName: isBlurred ? "eye.slash.fill" : "eye.fill")
-                .foregroundColor(.white)
-                .padding(8)
-                .background(Color.black.opacity(0.6))
-                .clipShape(Circle())
         }
-        .padding(8)
+        .padding(Space.sm)
         .zIndex(2) // Ensure button is above the blur
     }
     

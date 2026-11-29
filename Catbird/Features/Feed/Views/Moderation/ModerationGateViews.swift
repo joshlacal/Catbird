@@ -278,10 +278,8 @@ struct ModerationMediaGate<Content: View>: View {
           .fixedSize(horizontal: false, vertical: true)
         if !ui.noOverride {
           Button("Show", action: show)
-            .appFont(AppTextRole.footnote)
-            .buttonStyle(.bordered)
-            .frame(minHeight: 44)
-            .padding(.top, 2)
+            .buttonStyle(.catbird(.muted, size: .sm))
+            .padding(.top, Space.xxs)
             .accessibilityIdentifier("moderation.mediaGate.show")
         }
       }
@@ -308,15 +306,13 @@ struct ModerationMediaGate<Content: View>: View {
             .accessibilityHint(explanation)
         } else {
           Button("Show", action: show)
-            .appFont(AppTextRole.subheadline)
-            .buttonStyle(.borderless)
-            .frame(minWidth: 44, minHeight: 44)
+            .buttonStyle(.catbird(.quiet, size: .sm))
             .accessibilityIdentifier("moderation.mediaGate.show")
         }
       }
-      .padding(.horizontal, 12)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .background(Color(platformColor: .platformSystemGray6), in: RoundedRectangle(cornerRadius: 10))
+      .padding(.horizontal, Space.md)
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+      .background(Color(platformColor: .platformSystemGray6), in: Radius.sm.shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("moderation.mediaGate")
     }
@@ -327,14 +323,9 @@ struct ModerationMediaGate<Content: View>: View {
       setRevealed(false)
     } label: {
       Label("Hide", systemImage: "eye.slash")
-        .appFont(AppTextRole.caption)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 28)
-        .background(Color.black.opacity(0.6), in: Capsule())
-        .foregroundStyle(.white)
     }
-    .buttonStyle(.plain)
-    .padding(8)
+    .buttonStyle(.catbird(.glass, size: .sm))
+    .padding(Space.sm)
     .accessibilityHint("Hides the media again")
     .accessibilityIdentifier("moderation.mediaGate.hide")
   }

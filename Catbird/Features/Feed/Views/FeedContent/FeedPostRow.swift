@@ -86,7 +86,7 @@ struct FeedPostRow: View, Identifiable {
                     } label: {
                         Text("Show", comment: "Button to reveal a post hidden by an on-device intent rule")
                     }
-                        .buttonStyle(.bordered)
+                    .buttonStyle(.catbird(.muted, size: .sm))
                 }
                 .padding()
                 .accessibilityElement(children: .combine)
@@ -110,7 +110,7 @@ struct FeedPostRow: View, Identifiable {
                     } label: {
                         Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
                     }
-                        .buttonStyle(.bordered)
+                    .buttonStyle(.catbird(.muted, size: .sm))
                 }
                 .padding()
                 .accessibilityElement(children: .combine)

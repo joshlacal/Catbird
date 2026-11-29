@@ -48,6 +48,7 @@ struct KnownFollowersView: View {
                         Button("Try Again") {
                             Task { await loadKnownFollowers() }
                         }
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding()
                     .listRowSeparator(.hidden)

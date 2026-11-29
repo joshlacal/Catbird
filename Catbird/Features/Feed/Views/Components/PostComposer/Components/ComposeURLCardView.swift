@@ -84,17 +84,14 @@ struct ComposeURLCardView: View {
 //          .help("Remove URL from text but keep embed card")
 //        }
 
-        Button(action: onRemove) {
-          Image(systemName: "xmark.circle.fill")
-            .appFont(AppTextRole.title3)
-            .foregroundStyle(.white, Color(platformColor: PlatformColor.platformSystemGray3))
-            .background(
-              Circle()
-                .fill(Color.black.opacity(0.3))
-            )
-        }
-        .padding(8)
-        .accessibilityLabel("Remove Link Preview")
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: "Remove Link Preview",
+          kind: .glass,
+          size: .sm,
+          action: onRemove
+        )
+        .padding(Space.xs)
       }
       .padding(4)
     }

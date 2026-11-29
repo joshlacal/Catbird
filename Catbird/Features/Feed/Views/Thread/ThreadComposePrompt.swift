@@ -82,10 +82,6 @@ struct ThreadComposePrompt: View {
 
 private struct ReplyPromptGlass: ViewModifier {
   func body(content: Content) -> some View {
-    #if os(iOS)
-    content.adaptiveGlassEffect(style: .regular, in: Capsule(), interactive: true)
-    #else
-    content.background(.ultraThinMaterial, in: Capsule())
-    #endif
+    content.catbirdGlass(.regular, in: Capsule(style: .continuous), interactive: true)
   }
 }

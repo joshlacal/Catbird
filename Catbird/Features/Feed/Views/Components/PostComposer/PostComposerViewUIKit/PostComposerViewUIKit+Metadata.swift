@@ -176,24 +176,13 @@ extension PostComposerViewUIKit {
          !vm.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         let suggestedName = locale.localizedString(forLanguageCode: suggested.lang.languageCode?.identifier ?? "") ?? suggested.lang.minimalIdentifier
         HStack {
-          Button(action: {
+          CatbirdChip(
+            title: Text("Detected: \(suggestedName)", comment: "Suggested post language chip; variable is localized language name"),
+            systemImage: "wand.and.stars",
+            size: .sm
+          ) {
             vm.applySuggestedLanguage()
-          }) {
-            HStack(spacing: 6) {
-              Image(systemName: "wand.and.stars")
-                .font(.system(size: 10))
-              Text("Detected: \(suggestedName)", comment: "Suggested post language chip; variable is localized language name")
-                .font(.system(size: 11, weight: .medium))
-              Image(systemName: "chevron.forward")
-                .font(.system(size: 8))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.15))
-            .foregroundColor(.accentColor)
-            .cornerRadius(6)
           }
-          .buttonStyle(.plain)
           
           Spacer()
         }

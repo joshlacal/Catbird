@@ -143,19 +143,9 @@ struct OutlineTagsView: View {
                 }
               }
             
-            Button(action: addTag) {
-              Text("Add")
-                .appFont(compact ? AppTextRole.caption : AppTextRole.subheadline)
-                .fontWeight(.semibold)
-                .foregroundColor(.white)
-                .padding(.horizontal, compact ? 14 : 20)
-                .padding(.vertical, compact ? 8 : 12)
-                .background(
-                  RoundedRectangle(cornerRadius: compact ? 8 : 10)
-                    .fill(canAddTag ? Color.accentColor : Color.systemGray4)
-                )
-            }
-            .disabled(!canAddTag)
+            Button("Add", action: addTag)
+              .buttonStyle(.catbird(.primary, size: compact ? .sm : .md))
+              .disabled(!canAddTag)
           }
           
           // Helper text and warnings

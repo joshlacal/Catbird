@@ -300,19 +300,12 @@ struct AudioVisualizerPreview: View {
     VStack(spacing: 20) {
       // Play/Pause button
       Button(action: togglePlayback) {
-        HStack(spacing: 12) {
-          Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-            .font(.title2)
-          
-          Text(isPlaying ? "Pause Preview" : "Play Preview")
-            .font(.headline)
-            .fontWeight(.medium)
-        }
-        .foregroundColor(.white)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .background(Color.accentColor, in: Capsule())
+        Label(
+          isPlaying ? "Pause Preview" : "Play Preview",
+          systemImage: isPlaying ? "pause.fill" : "play.fill"
+        )
       }
+      .buttonStyle(.catbird(.primary, size: .lg))
       
       // Settings info
       VStack(spacing: 8) {
