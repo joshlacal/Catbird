@@ -389,6 +389,10 @@ final class ProgressiveBlurUIView: UIView {
   private let effectView = UIVisualEffectView(effect: nil)
   private var animator: UIViewPropertyAnimator?
 
+  /// The drawer backdrop blur, shared by the static open state and the
+  /// scrubbing animator. UIBlurEffect is immutable, so one instance serves both.
+  private static let drawerBlur = UIBlurEffect(style: .regular)
+
   var fraction: CGFloat = 0 {
     didSet { applyFraction() }
   }
@@ -476,7 +480,7 @@ final class ProgressiveBlurUIView: UIView {
     guard clamped < 1 else {
       if animator != nil { teardownAnimator() }
       if effectView.effect == nil {
-        effectView.effect = UIBlurEffect(style: .regular)
+        effectView.effect = Self.drawerBlur
       }
       return
     }
@@ -484,8 +488,9 @@ final class ProgressiveBlurUIView: UIView {
     if animator == nil {
       // Scrub from no effect, including when leaving the static open state.
       effectView.effect = nil
+      let blur = Self.drawerBlur
       let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [effectView] in
-        effectView.effect = UIBlurEffect(style: .regular)
+        effectView.effect = blur
       }
       animator.pausesOnCompletion = true
       self.animator = animator
