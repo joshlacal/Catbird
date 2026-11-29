@@ -696,7 +696,7 @@ struct MuteButton: View {
     ) {
       self.toggleMute()
     }
-    .environment(\.colorScheme, .dark)
+    .catbirdForcedDarkTheme()
     .padding(Space.xs)
   }
 

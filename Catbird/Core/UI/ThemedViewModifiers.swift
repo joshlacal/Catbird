@@ -469,3 +469,35 @@ extension Material {
   }
   .padding()
 }
+
+// MARK: - Forced Dark Theme
+
+/// Forces dark appearance on a subtree, such as media controls drawn over
+/// video or photos, and re-resolves `catbirdTheme` to match. Setting
+/// `colorScheme` alone leaves the semantic theme that was resolved upstream
+/// for the outer scheme, so Kit controls would draw light-mode ink on dark
+/// material.
+private struct CatbirdForcedDarkThemeModifier: ViewModifier {
+    @Environment(\.themeManager) private var themeManager
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let darkTheme = CatbirdThemeColors.resolve(
+            colorScheme: .dark,
+            darkThemeMode: themeManager?.darkThemeMode ?? .dim,
+            accent: themeManager?.currentAccentColor ?? .catbird,
+            isHighContrast: colorSchemeContrast == .increased
+        )
+        content
+            .environment(\.colorScheme, .dark)
+            .environment(\.catbirdTheme, darkTheme)
+    }
+}
+
+extension View {
+    /// Dark appearance with a matching dark `catbirdTheme`, for media chrome
+    /// that stays dark whatever the app's appearance.
+    func catbirdForcedDarkTheme() -> some View {
+        modifier(CatbirdForcedDarkThemeModifier())
+    }
+}

@@ -163,7 +163,7 @@ struct MLSFullscreenImageView: View {
           self.dismiss()
         }
       }
-      .environment(\.colorScheme, .dark)
+      .catbirdForcedDarkTheme()
       .padding(.horizontal, Space.sm)
       .background(
         LinearGradient(

@@ -134,23 +134,32 @@ struct CatalogFeedSurface: View {
       }
       .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       .navigationTitle(Text(verbatim: "Following"))
-      #if os(iOS)
-      .overlay(alignment: .bottomTrailing) {
-        FAB(
-          composeAction: {},
-          feedsAction: {},
-          showFeedsButton: false,
-          newPostAction: {},
-          showDraftsAction: {},
-          takePhotoAction: {},
-          recordVideoAction: {}
-        )
-        .padding(.trailing, Space.lg)
-        .padding(.bottom, Space.lg)
-      }
-      #endif
+      .modifier(CatalogComposeFABOverlay())
     }
     .accessibilityIdentifier("catalog.surface.content.feed")
+  }
+}
+
+/// Shows the compose FAB over the catalog feed where the app has one (iOS).
+private struct CatalogComposeFABOverlay: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.overlay(alignment: .bottomTrailing) {
+      FAB(
+        composeAction: {},
+        feedsAction: {},
+        showFeedsButton: false,
+        newPostAction: {},
+        showDraftsAction: {},
+        takePhotoAction: {},
+        recordVideoAction: {}
+      )
+      .padding(.trailing, Space.lg)
+      .padding(.bottom, Space.lg)
+    }
+    #else
+    content
+    #endif
   }
 }
 
@@ -208,9 +217,7 @@ struct CatalogThreadSurface: View {
       }
       .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       .navigationTitle(Text(verbatim: "Post"))
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .platformInlineNavigationTitle()
     }
     .accessibilityIdentifier("catalog.surface.content.thread")
   }

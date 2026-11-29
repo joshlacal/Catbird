@@ -399,7 +399,7 @@ private struct VideoFeedEmptyState: View {
 
         Button("Retry", action: onRetry)
           .buttonStyle(.catbird(.glass, size: .md))
-          .environment(\.colorScheme, .dark)
+          .catbirdForcedDarkTheme()
       }
     } else {
       VStack(spacing: 12) {
@@ -534,7 +534,7 @@ private struct VideoFeedItemView: View {
                 Label("Hide", systemImage: "eye.slash")
               }
               .buttonStyle(.catbird(.glass, size: .sm))
-              .environment(\.colorScheme, .dark)
+              .catbirdForcedDarkTheme()
               .padding(.top, Space.sm)
               .padding(.trailing, Space.lg)
               .accessibilityHint("Covers the video again")
@@ -688,7 +688,7 @@ private struct VideoFeedModerationCover: View {
       if !ui.noOverride {
         Button("Show", action: onShow)
           .buttonStyle(.catbird(.glass, size: .md))
-          .environment(\.colorScheme, .dark)
+          .catbirdForcedDarkTheme()
           .accessibilityHint("Shows the video")
       }
     }
@@ -860,7 +860,7 @@ struct VideoFeedNavigationControls: View {
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.xs)
     .background(.black)
-    .environment(\.colorScheme, .dark)
+    .catbirdForcedDarkTheme()
   }
 }
 

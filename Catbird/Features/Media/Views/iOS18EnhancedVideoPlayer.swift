@@ -667,7 +667,7 @@ struct CustomVideoControlsOverlay: View {
                             }
                             .accessibilityLabel("Playback Speed")
                         }
-                        .environment(\.colorScheme, .dark)
+                        .catbirdForcedDarkTheme()
                         .padding(.horizontal, Space.lg)
                     }
                     .padding()
