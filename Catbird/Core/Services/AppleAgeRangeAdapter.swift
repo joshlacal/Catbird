@@ -49,7 +49,25 @@ final class AppleAgeRangeAdapter: AgeRegulatoryChecking, Sendable {
         return await Self.performPreflight()
     }
 
+    /// Simulator builds never ship, and the simulator cannot complete an age-range declaration,
+    /// so a reported requirement would wall off the app during testing. Report no requirement
+    /// there unless `CATBIRD_SIM_AGE_GATE=1` is set in the scheme to exercise the real gate.
+    private static var bypassesOnSimulator: Bool {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["CATBIRD_SIM_AGE_GATE"] != "1"
+        #else
+        return false
+        #endif
+    }
+
     private static func performPreflight() async -> PlatformAgeSignal {
+        if bypassesOnSimulator {
+            return PlatformAgeSignal(
+                requirement: .none,
+                ageBand: nil,
+                significantChangeConsentRequired: false
+            )
+        }
         #if canImport(DeclaredAgeRange)
         if #available(iOS 26.4, macOS 26.4, *) {
             do {
