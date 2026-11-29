@@ -159,13 +159,18 @@ struct ProfileSectionView: View {
       rowView: { entry in AnyView(likedPostRow(entry)) },
       hasMore: viewModel.hasMoreLikes,
       isLoadingMore: viewModel.isLoadingLikes,
-      footerState: viewModel.hasMoreLikes && viewModel.isLoadingLikes ? .loading : .hidden,
+      footerState: likesFooterState,
       onLoadMore: { await viewModel.loadMoreLikes() },
       onRefresh: { await loadContent() },
       appState: appState,
       accessibilityIdentifier: "profile.likes.posts"
     )
     .modifier(SectionTitleDisplayModifier())
+  }
+
+  private var likesFooterState: PostListFooterState {
+    if viewModel.likesNextPageFailed { return .failed }
+    return viewModel.hasMoreLikes && viewModel.isLoadingLikes ? .loading : .hidden
   }
 
   /// Matches the home feed: the same post component, spacing, and full-width hairline divider.
@@ -181,9 +186,7 @@ struct ProfileSectionView: View {
         EmptyView()
       }
 
-      Rectangle()
-        .fill(Color.separator)
-        .frame(height: 0.5)
+      CatbirdHairline(extent: .fullWidth)
     }
   }
 

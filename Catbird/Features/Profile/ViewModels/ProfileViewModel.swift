@@ -107,6 +107,9 @@ import AppKit
   /// Whether getKnownFollowers has answered for this profile, even with nobody.
   @ObservationIgnored private(set) var hasLoadedKnownFollowers = false
   private(set) var hasMoreLikes = true
+  /// Whether the last request for the next page of likes failed. The list stops asking for
+  /// more until the reader taps Try Again or refreshes, instead of retrying the same page.
+  private(set) var likesNextPageFailed = false
   private(set) var hasMoreLists = true
   private(set) var hasMoreFeeds = true
 
@@ -433,15 +436,20 @@ import AppKit
 
   /// Loads the first page of liked posts, replacing anything already loaded.
   func refreshLikes() async throws {
+    likesNextPageFailed = false
     try await loadSection(.likes, reset: true)
   }
 
   /// Appends the next page of liked posts, if there is one.
   func loadMoreLikes() async {
     guard hasMoreLikes, likesCursor != nil else { return }
+    likesNextPageFailed = false
     do {
       try await loadSection(.likes, reset: false)
     } catch {
+      // A load cancelled by leaving the screen isn't a failure; it reruns on return.
+      guard !(error is CancellationError), !Task.isCancelled else { return }
+      likesNextPageFailed = true
       logger.error("Error loading more likes: \(error.localizedDescription)")
     }
   }
@@ -1184,6 +1192,7 @@ import AppKit
       // The cursors go with the content, so no next page loads before a first page.
       sectionLoads.values.forEach { $0.task.cancel() }
       likesCursor = nil
+      likesNextPageFailed = false
       listsCursor = nil
       starterPacksCursor = nil
       feedsCursor = nil
