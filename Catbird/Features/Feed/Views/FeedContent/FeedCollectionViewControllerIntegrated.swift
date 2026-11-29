@@ -269,6 +269,8 @@ import os
     /// Load more coordination
     var loadMoreTask: Task<Void, Never>?
     private var isLoadMoreRequestInFlight = false
+    /// Loads posts a background refresh left missing above the reader's rows.
+    private var headGapFillTask: Task<Void, Never>?
     private var lastLoadMoreTriggerPostID: String?
     private var lastLoadMoreTriggerTimestamp: TimeInterval = .zero
     private var recentlySeenPostTimestamps: [String: TimeInterval] = [:]
@@ -1510,6 +1512,21 @@ import os
       loadMoreTask?.cancel()
       loadMoreTask = nil
       isLoadMoreRequestInFlight = false
+      headGapFillTask?.cancel()
+      headGapFillTask = nil
+    }
+
+    private func triggerHeadGapFillIfNeeded(at indexPath: IndexPath) {
+      guard headGapFillTask == nil, !isAppInBackground,
+        case .post(_, _, let postID) = dataSource.itemIdentifier(for: indexPath),
+        stateManager.hasFeedGap(near: postID) else { return }
+      let manager = stateManager
+      headGapFillTask = Task { @MainActor [weak self] in
+        await manager.fillFeedGap(near: postID)
+        // A canceled fill was already released by whoever canceled it.
+        guard !Task.isCancelled else { return }
+        self?.headGapFillTask = nil
+      }
     }
     
     private func resetTriggerDedupState() {
@@ -1822,6 +1839,7 @@ import os
     ) {
       trackPostSeenIfNeeded(at: indexPath)
       triggerLoadMoreIfNeeded(at: indexPath)
+      triggerHeadGapFillIfNeeded(at: indexPath)
       advanceNativeRowPreparation(to: indexPath)
     }
 
