@@ -61,6 +61,9 @@ final class FeedModel: StateInvalidationSubscriber {
   /// restore). Paginating from here would fetch page 1 and append the newest
   /// posts below older ones, so the next head load replaces these rows instead.
   @MainActor private(set) var restoredRowsLackCursor = false
+  /// Posts a background refresh could not yet connect to the retained rows.
+  @MainActor private(set) var headGaps: [FeedHeadGap] = []
+  @MainActor private var isFillingHeadGap = false
   @MainActor private(set) var error: Error?
   /// The failure of the most recent page request, cleared when the next one starts.
   @MainActor private(set) var loadMoreError: Error?
@@ -482,21 +485,31 @@ final class FeedModel: StateInvalidationSubscriber {
       self.successfulResponseFeedKey = publication.feedKey
 
       var didReplacePosts = true
+      var publishedFetchedPosts = fetchedPosts
       if strategy == .backgroundRefresh && !posts.isEmpty {
-        let existingIds = Set(posts.map { $0.id })
-        let newIds = Set(newPosts.map { $0.id })
-        let uniqueNewPostCount = newIds.subtracting(existingIds).count
-
-        if uniqueNewPostCount > posts.count / 10 || forceRefresh || restoredRowsLackCursor {
+        if restoredRowsLackCursor {
+          // Cursorless restored rows cannot paginate, so the fresh head replaces them.
           self.posts = newPosts
+          self.headGaps = []
           self.cursor = newCursor
           self.hasMore = newCursor != nil
           self.restoredRowsLackCursor = false
+        } else if forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
+          // The reader may be anywhere in the loaded rows; keep them and the tail cursor.
+          let head = try await connectRefreshedHead(
+            newPosts, cursor: newCursor, fetch: fetch, publication: publication)
+          publishedFetchedPosts += head.fetchedPosts
+          let merge = FeedHeadMerge.merge(
+            fresh: head.posts, freshCursor: head.cursor, above: posts,
+            gaps: headGaps, tracksGaps: fetch.isChronological)
+          self.posts = merge.posts
+          self.headGaps = merge.gaps
         } else {
           didReplacePosts = false
         }
       } else {
         self.posts = newPosts
+        self.headGaps = []
         self.cursor = newCursor
         self.hasMore = newCursor != nil
         self.restoredRowsLackCursor = false
@@ -508,8 +521,8 @@ final class FeedModel: StateInvalidationSubscriber {
       // widget updates follow without holding the caller's refresh open.
       schedulePostPublicationWork(
         postsToPersist: didReplacePosts ? self.posts : nil,
-        cursor: newCursor,
-        fetchedPosts: fetchedPosts,
+        cursor: self.cursor,
+        fetchedPosts: publishedFetchedPosts,
         widgetPosts: newPosts,
         fetch: fetch,
         publication: publication
@@ -644,6 +657,76 @@ final class FeedModel: StateInvalidationSubscriber {
       }
     }
 
+  }
+
+  // MARK: - Head Gaps
+
+  /// Pages back from a refreshed chronological head until it reaches the rows
+  /// already loaded, so the refresh publishes one contiguous list in a single
+  /// update while the reader's row keeps its place. Stops after
+  /// `FeedHeadMerge.maxConnectingPages`; the rest stays a gap.
+  @MainActor
+  private func connectRefreshedHead(
+    _ fresh: [CachedFeedViewPost], cursor freshCursor: String?, fetch: FetchType,
+    publication: PublicationIdentity
+  ) async throws -> (posts: [CachedFeedViewPost], cursor: String?, fetchedPosts: [AppBskyFeedDefs.FeedViewPost]) {
+    var head = fresh
+    var headCursor = freshCursor
+    var fetched: [AppBskyFeedDefs.FeedViewPost] = []
+    guard fetch.isChronological else { return (head, headCursor, fetched) }
+    for _ in 0..<FeedHeadMerge.maxConnectingPages {
+      guard let cursor = headCursor, !FeedHeadMerge.overlaps(head, posts) else { break }
+      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: cursor)
+      try checkPublication(publication)
+      let filterSettings = await getFilterSettings()
+      let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
+      let page = try await prepareCachedPosts(slices, publication: publication)
+      let headIDs = Set(head.map(\.id))
+      head += page.filter { !headIDs.contains($0.id) }
+      headCursor = pageCursor
+      fetched += pagePosts
+    }
+    return (head, headCursor, fetched)
+  }
+
+  /// Whether a gap is close enough to `postID` that showing it should fill the gap.
+  @MainActor
+  func hasHeadGap(near postID: String) -> Bool {
+    !isFillingHeadGap && FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) != nil
+  }
+
+  /// Loads one page of the posts missing between a refreshed head and the rows
+  /// the reader kept, and inserts them where they belong.
+  @MainActor
+  func fillHeadGap(near postID: String) async {
+    guard !Task.isCancelled, !isFillingHeadGap, !isLoading,
+      let gap = FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) else { return }
+    let fetchType = feedManager.fetchType
+    let publication = publicationIdentity(for: fetchType)
+    isFillingHeadGap = true
+    defer { isFillingHeadGap = false }
+
+    do {
+      let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetchType, cursor: gap.cursor)
+      try checkPublication(publication)
+      let filterSettings = await getFilterSettings()
+      let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
+      let page = try await prepareCachedPosts(slices, publication: publication)
+      try checkPublication(publication)
+
+      let fill = FeedHeadMerge.fill(gap, with: page, pageCursor: pageCursor, in: posts)
+      var remainingGaps = headGaps.filter { $0 != gap }
+      if let remaining = fill.remainingGap { remainingGaps.insert(remaining, at: 0) }
+      posts = fill.posts
+      headGaps = remainingGaps.filter { $0.insertionIndex(in: fill.posts) != nil }
+      logger.debug("Filled head gap from a \(page.count)-row page; gap closed: \(fill.remainingGap == nil)")
+
+      schedulePostPublicationWork(
+        postsToPersist: posts, cursor: cursor, fetchedPosts: pagePosts,
+        widgetPosts: posts, fetch: fetchType, publication: publication)
+    } catch {
+      error.logError(context: "Head gap fill for \(fetchType.identifier)", operation: "fillHeadGap")
+    }
   }
 
   @MainActor
@@ -822,21 +905,24 @@ final class FeedModel: StateInvalidationSubscriber {
     posts.append(contentsOf: newPosts)
   }
 
+  /// Returns true when the fresh page replaced every row, so its cursor now
+  /// continues the list; a merged or skipped refresh keeps the tail cursor.
   @MainActor
   private func updatePosts(
     _ filteredPosts: [CachedFeedViewPost], strategy: FeedLoadStrategy, forceRefresh: Bool
-  ) {
+  ) -> Bool {
     if strategy == .backgroundRefresh && !posts.isEmpty {
-      let existingIds = Set(posts.map { $0.id })
-      let newIds = Set(filteredPosts.map { $0.id })
-      let uniqueNewPostCount = newIds.subtracting(existingIds).count
-
-      if uniqueNewPostCount > posts.count / 10 || forceRefresh {
-        posts = filteredPosts
+      if forceRefresh || FeedHeadMerge.isSignificant(fresh: filteredPosts, existing: posts) {
+        // This path does not page toward the retained rows, so it records no gap.
+        posts = FeedHeadMerge.merge(
+          fresh: filteredPosts, freshCursor: nil, above: posts, gaps: headGaps, tracksGaps: false
+        ).posts
       }
-    } else {
-      posts = filteredPosts
+      return false
     }
+    posts = filteredPosts
+    headGaps = []
+    return true
   }
 
   // MARK: - Feed Filtering Extensions
@@ -1018,12 +1104,13 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
 
       // Update posts list
-      updatePosts(filteredPosts, strategy: strategy, forceRefresh: forceRefresh)
+      let replacedAllRows = updatePosts(filteredPosts, strategy: strategy, forceRefresh: forceRefresh)
       successfulResponseFeedKey = publication.feedKey
 
-      // Update pagination state
-      cursor = newCursor
-      hasMore = newCursor != nil
+      if replacedAllRows {
+        cursor = newCursor
+        hasMore = newCursor != nil
+      }
       lastRefreshTime = Date()
 
       // Update shadows

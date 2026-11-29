@@ -99,7 +99,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private(set) var newPostsCount: Int = 0
     private(set) var newPostsAuthorAvatars: [String] = []
     private(set) var hasNewPosts: Bool = false
-    private var newPostsDetectedTime: Date? = nil
+    private var newPostsDetectedTime: Date?
     
     /// Whether any loading operation is in progress
     var isLoading: Bool {
@@ -353,8 +353,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             if attempt < maxAttempts {
                 // Exponential backoff: 100ms, 200ms, 400ms... capped at 1s
                 let delay = UInt64(min(100_000_000.0 * pow(2.0, Double(attempt - 1)), 1_000_000_000.0))
-                do { try await Task.sleep(nanoseconds: delay) }
-                catch { return false }
+                do { try await Task.sleep(nanoseconds: delay) } catch { return false }
             }
         }
         
@@ -405,7 +404,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         isLoadingInitialData = true
         defer {
             isLoadingInitialData = false
-            if (Task.isCancelled || isCleanedUp || appState.isAccountSwitchSuspended),
+            if Task.isCancelled || isCleanedUp || appState.isAccountSwitchSuspended,
                loadingState == .loading { loadingState = .idle }
         }
 
@@ -485,7 +484,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         isLoadingInitialData = true
         defer {
             isLoadingInitialData = false
-            if (Task.isCancelled || isCleanedUp || appState.isAccountSwitchSuspended),
+            if Task.isCancelled || isCleanedUp || appState.isAccountSwitchSuspended,
                loadingState == .loading { loadingState = .idle }
         }
 
@@ -1127,6 +1126,22 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
     }
     
+    /// Whether showing `postID` should load posts a background refresh left
+    /// missing between the fresh rows and the rows the reader kept.
+    @MainActor
+    func hasFeedGap(near postID: String) -> Bool {
+        !isAppInBackground && !isCleanedUp && feedModel.hasHeadGap(near: postID)
+    }
+
+    /// Loads the missing posts next to `postID` and publishes them in place.
+    @MainActor
+    func fillFeedGap(near postID: String) async {
+        guard hasFeedGap(near: postID) else { return }
+        await feedModel.fillHeadGap(near: postID)
+        guard !Task.isCancelled, !isAppInBackground, !isCleanedUp else { return }
+        await updatePostsFromModel(immediate: true)
+    }
+
     // MARK: - New Posts Tracking
     
     /// Tracks new posts that were added after a refresh
