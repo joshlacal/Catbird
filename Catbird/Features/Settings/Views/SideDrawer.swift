@@ -190,7 +190,6 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     hasEverOpened || isOpen || isDragging || progress > 0
   }
 
-
   var body: some View {
     GeometryReader { geometry in
       let preferredWidth = drawerWidth ?? ContainerLayoutMetrics.drawerWidth(availableWidth: geometry.size.width)
@@ -404,21 +403,24 @@ final class ProgressiveBlurUIView: UIView {
     effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(effectView)
 
-    // Stop before background scene teardown. Waiting until the view detaches
-    // is too late when UIKit destroys the entire SwiftUI-hosted window graph.
+    // Stop a paused animator before background scene teardown. Waiting until
+    // the view detaches is too late when UIKit destroys the entire
+    // SwiftUI-hosted window graph. Merely going inactive (Control Center, the
+    // app switcher) must not touch the blur: the switcher snapshot and the
+    // return animation would show the feed unblurred until didBecomeActive.
     NotificationCenter.default.addObserver(
       self,
-      selector: #selector(teardownForInactivity),
-      name: UIApplication.willResignActiveNotification,
+      selector: #selector(teardownForBackground),
+      name: UIApplication.didEnterBackgroundNotification,
       object: nil
     )
 
-    // Rebuild after foregrounding because backgrounding removes the paused
-    // animator's in-flight animations.
+    // Rebuild before the app is visible again, because backgrounding removes
+    // the paused animator's in-flight animations.
     NotificationCenter.default.addObserver(
       self,
-      selector: #selector(rebuildAfterForeground),
-      name: UIApplication.didBecomeActiveNotification,
+      selector: #selector(rebuildForForeground),
+      name: UIApplication.willEnterForegroundNotification,
       object: nil
     )
   }
@@ -438,11 +440,14 @@ final class ProgressiveBlurUIView: UIView {
     }
   }
 
-  @objc private func teardownForInactivity() {
+  @objc private func teardownForBackground() {
+    // A fully open drawer holds a static effect with no animator, which
+    // survives backgrounding as is.
+    guard animator != nil else { return }
     teardownAnimator()
   }
 
-  @objc private func rebuildAfterForeground() {
+  @objc private func rebuildForForeground() {
     teardownAnimator()
     applyFraction()
   }
@@ -466,7 +471,19 @@ final class ProgressiveBlurUIView: UIView {
       return
     }
 
+    // Fully open: set the blur directly. A static effect needs no paused
+    // animator, so app lifecycle transitions can't strip it.
+    guard clamped < 1 else {
+      if animator != nil { teardownAnimator() }
+      if effectView.effect == nil {
+        effectView.effect = UIBlurEffect(style: .regular)
+      }
+      return
+    }
+
     if animator == nil {
+      // Scrub from no effect, including when leaving the static open state.
+      effectView.effect = nil
       let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [effectView] in
         effectView.effect = UIBlurEffect(style: .regular)
       }
