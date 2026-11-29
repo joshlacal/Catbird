@@ -1,5 +1,5 @@
 {
-  "originHash" : "525c749f7b73e6059b261d7cbbed1ea0d4657ae26010a378f3298978a54de7cb",
+  "originHash" : "c53514815e6526b6a79fc6ba16585382d3a0fdca61e0fd8e75e82cc5fdfe4da4",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/CatbirdBrand.git",
       "state" : {
-        "revision" : "a7ddd5effee33a5454b1adc39c891a6851e1ada0",
-        "version" : "0.2.0"
+        "revision" : "8572688659ec0554f64ffb2053de416191805869",
+        "version" : "0.2.1"
       }
     },
     {
