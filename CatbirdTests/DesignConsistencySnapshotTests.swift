@@ -10,6 +10,7 @@
 
 #if os(iOS) && DEBUG
 import CoreGraphics
+import CoreText
 import Foundation
 import SwiftUI
 import Testing
@@ -367,7 +368,480 @@ struct DesignConsistencySnapshotTests {
     #expect(decoded.counts.total == 0)
   }
 
+  // MARK: - 4. Anti-Regression Guards (White-on-Blue, Profile Action Row, Widened Nav Title)
+
+  @Test("FAB and Primary button render crisp white foreground ink on Catbird blue in Light and Dim")
+  func fabAndPrimaryButtonRenderWhiteInkOnCatbirdBlueInLightAndDim() async throws {
+    let modes: [(label: String, scheme: ColorScheme, uiStyle: UIUserInterfaceStyle)] = [
+      ("baseline-light", .light, .light),
+      ("dim", .dark, .dark),
+    ]
+
+    for mode in modes {
+      let theme = CatbirdThemeColors.resolve(
+        colorScheme: mode.scheme,
+        darkThemeMode: .dim,
+        accent: .catbird,
+        isHighContrast: false
+      )
+      let highContrastTheme = CatbirdThemeColors.resolve(
+        colorScheme: mode.scheme,
+        darkThemeMode: .dim,
+        accent: .catbird,
+        isHighContrast: true
+      )
+
+      // Token-level white-on-blue invariant (prevents #0B0D12 black-on-blue regression).
+      #expect(
+        theme.onAccentSRGB.red >= 0.95 && theme.onAccentSRGB.green >= 0.95 && theme.onAccentSRGB.blue >= 0.95,
+        "\(mode.label): Catbird blue onAccentSRGB must be pure white, got \(theme.onAccentSRGB.hexString)"
+      )
+      #expect(
+        highContrastTheme.onAccentSRGB.red >= 0.95 && highContrastTheme.onAccentSRGB.green >= 0.95 && highContrastTheme.onAccentSRGB.blue >= 0.95,
+        "\(mode.label) high-contrast: Catbird blue onAccentSRGB must stay pure white, got \(highContrastTheme.onAccentSRGB.hexString)"
+      )
+
+      // 1. Primary Button rendered on neutral mid-gray backdrop so neither white nor black ink blends with backdrop.
+      let neutralBackdrop = Color(.sRGB, red: 0.5, green: 0.5, blue: 0.5, opacity: 1.0)
+      let primaryButtonView = ZStack {
+        neutralBackdrop.ignoresSafeArea()
+        Button("Post") {}
+          .buttonStyle(.catbird(.primary, size: .md))
+      }
+      .environment(\.catbirdTheme, theme)
+      .environment(\.colorScheme, mode.scheme)
+      .tint(theme.accentChrome)
+
+      let primaryCapture = try await renderIsolatedView(
+        primaryButtonView,
+        viewportSize: CGSize(width: 240, height: 120),
+        userInterfaceStyle: mode.uiStyle,
+        surface: "regression-primary-button",
+        profile: mode.label
+      )
+      try assertWhiteInkOnBlueChrome(
+        cgImage: primaryCapture.cgImage,
+        context: "Primary button (\(mode.label))",
+        insetFraction: 0.08
+      )
+
+      // 2. Compose FAB rendered on neutral mid-gray backdrop.
+      let fabView = ZStack {
+        neutralBackdrop.ignoresSafeArea()
+        FAB(
+          composeAction: {},
+          feedsAction: {},
+          showFeedsButton: false,
+          hasMinimizedComposer: false,
+          newPostAction: {},
+          showDraftsAction: {},
+          takePhotoAction: {},
+          recordVideoAction: {}
+        )
+      }
+      .environment(\.catbirdTheme, theme)
+      .environment(\.colorScheme, mode.scheme)
+      .tint(theme.accentChrome)
+
+      let fabCapture = try await renderIsolatedView(
+        fabView,
+        viewportSize: CGSize(width: 180, height: 180),
+        userInterfaceStyle: mode.uiStyle,
+        surface: "regression-compose-fab",
+        profile: mode.label
+      )
+      try assertWhiteInkOnBlueChrome(
+        cgImage: fabCapture.cgImage,
+        context: "Compose FAB (\(mode.label))",
+        insetFraction: 0.16
+      )
+    }
+  }
+
+  @Test("Profile action row controls share 40pt visual height and >=44pt hit area in Following and Follow states")
+  func profileActionRowControlsShare40ptHeightAnd44ptHitArea() async throws {
+    let previousCategory = FontManager.overrideContentSizeCategory
+    FontManager.overrideContentSizeCategory = .large
+    defer { FontManager.overrideContentSizeCategory = previousCategory }
+
+    let theme = CatbirdThemeColors.resolve(
+      colorScheme: .light,
+      darkThemeMode: .dim,
+      accent: .catbird,
+      isHighContrast: false
+    )
+    let scale: CGFloat = 2.0
+
+    for state in [FollowButtonState.following, FollowButtonState.notFollowing] {
+      let stateLabel = state == .following ? "following" : "follow"
+      let rowView = ZStack {
+        theme.surface(.canvas).ignoresSafeArea()
+        HStack(spacing: Space.sm) {
+          CatbirdIconButton(
+            systemImage: "message",
+            label: "Message",
+            size: .md,
+            style: .muted
+          ) {}
+          .accessibilityIdentifier("profile.action.message")
+
+          FollowButton(state: state, size: .regular) {}
+            .accessibilityIdentifier("profile.action.follow")
+
+          Menu {
+            Button("Posts") {}
+          } label: {
+            CatbirdIconCircleLabel(
+              systemImage: "bell",
+              size: .md,
+              style: .muted
+            )
+          }
+          .accessibilityIdentifier("profile.action.bell")
+        }
+        .padding(Space.lg)
+      }
+      .environment(\.catbirdTheme, theme)
+      .environment(\.colorScheme, .light)
+      .environment(\.dynamicTypeSize, .large)
+      .tint(theme.accentChrome)
+
+      let capture = try await renderIsolatedView(
+        rowView,
+        viewportSize: CGSize(width: 340, height: 120),
+        scale: scale,
+        userInterfaceStyle: .light,
+        surface: "regression-profile-row-\(stateLabel)",
+        profile: "baseline-light"
+      )
+
+      #expect(
+        capture.auditReport.counts.hitTarget == 0,
+        "Profile row (\(stateLabel)) reported hit-target violation: \(describe(capture.auditReport.violations, category: .hitTarget))"
+      )
+
+      // Locate all 3 interactive controls ([ message ] [ follow/following ] [ bell ]).
+      let targetIDs = ["profile.action.message", "profile.action.follow", "profile.action.bell"]
+      var controls: [CatbirdInspectorAccessibilityElement] = targetIDs.compactMap { id in
+        capture.axElements.first { $0.identifier == id }
+      }
+      if controls.count != 3 {
+        controls = capture.axElements
+          .filter { $0.isInteractive && $0.frame.width > 1 && $0.frame.height > 1 }
+          .sorted { $0.frame.minX < $1.frame.minX }
+      }
+      #expect(
+        controls.count == 3,
+        "Profile row (\(stateLabel)) expected 3 interactive controls, found \(controls.count)"
+      )
+      guard controls.count == 3 else { continue }
+
+      // 1. Assert >=44pt interactive hit area on every control.
+      for (index, control) in controls.enumerated() {
+        #expect(
+          control.frame.width >= 43.5 && control.frame.height >= 43.5,
+          "Profile row (\(stateLabel)) control #\(index) (\(control.identifier ?? control.label ?? "unknown")) hit frame \(control.frame.size) is below 44pt minimum"
+        )
+      }
+
+      // 2. Measure rendered visual chrome height in points from RGBA raster (must be 40pt ± 0.5pt & identical).
+      let visualHeights = try measureControlVisualHeights(
+        cgImage: capture.cgImage,
+        controlFramesInPoints: controls.map(\.frame),
+        scale: scale
+      )
+      for (index, heightPt) in visualHeights.enumerated() {
+        #expect(
+          abs(heightPt - ControlHeight.md) <= 0.5,
+          "Profile row (\(stateLabel)) control #\(index) visual height \(String(format: "%.2f", heightPt))pt expected \(ControlHeight.md)pt ± 0.5pt"
+        )
+      }
+      if let minH = visualHeights.min(), let maxH = visualHeights.max() {
+        #expect(
+          (maxH - minH) <= 0.5,
+          "Profile row (\(stateLabel)) control heights diverge: \(visualHeights.map { String(format: "%.2f", $0) }.joined(separator: ", "))pt"
+        )
+      }
+    }
+  }
+
+  @Test("Navigation inline title font carries widened width trait (wdth > 100)")
+  func navigationInlineTitleFontCarriesWidenedWidthTrait() throws {
+    NavigationFontConfig.invalidateCache()
+    defer { NavigationFontConfig.invalidateCache() }
+
+    let fontManager = FontManager()
+    fontManager.fontStyle = "system"
+    fontManager.fontSize = "default"
+    fontManager.dynamicTypeEnabled = true
+
+    let inlineTitleFont = NavigationFontConfig.createTitleFont(fontManager: fontManager)
+    let inlineWdth = try #require(
+      extractOpenTypeWidthAxis(from: inlineTitleFont),
+      "NavigationFontConfig.createTitleFont must carry an explicit OpenType 'wdth' variation axis"
+    )
+    #expect(
+      inlineWdth > 100.0,
+      "Inline navigation title font must be widened (wdth > 100), got wdth=\(inlineWdth)"
+    )
+
+    let largeTitleFont = NavigationFontConfig.createLargeTitleFont(fontManager: fontManager)
+    let largeWdth = try #require(
+      extractOpenTypeWidthAxis(from: largeTitleFont),
+      "NavigationFontConfig.createLargeTitleFont must carry an explicit OpenType 'wdth' variation axis"
+    )
+    #expect(
+      largeWdth > 100.0,
+      "Large navigation title font must be widened (wdth > 100), got wdth=\(largeWdth)"
+    )
+  }
+
   // MARK: - Helpers
+
+  private struct IsolatedRenderResult {
+    let cgImage: CGImage
+    let axElements: [CatbirdInspectorAccessibilityElement]
+    let auditReport: CatbirdDesignAuditReport
+  }
+
+  /// Renders a SwiftUI view inside an isolated fixed-viewport `UIWindow` without emitting
+  /// files into `CATBIRD_VISUAL_OUT_DIR` or comparing against Screen Wall golden baselines.
+  private func renderIsolatedView<V: View>(
+    _ view: V,
+    viewportSize: CGSize,
+    scale: CGFloat = 2.0,
+    userInterfaceStyle: UIUserInterfaceStyle,
+    surface: String,
+    profile: String
+  ) async throws -> IsolatedRenderResult {
+    let scene = try #require(
+      UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+      "No active UIWindowScene in test host"
+    )
+
+    let releaseAX = AppAccessibility.enable()
+    defer { releaseAX() }
+
+    let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+    let animationsWereEnabled = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(false)
+    defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
+
+    let host = UIHostingController(rootView: view)
+    host.overrideUserInterfaceStyle = userInterfaceStyle
+    host.traitOverrides.preferredContentSizeCategory = .large
+
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(origin: .zero, size: viewportSize)
+    window.overrideUserInterfaceStyle = userInterfaceStyle
+    window.backgroundColor = .systemBackground
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer {
+      window.endEditing(true)
+      window.isHidden = true
+      window.rootViewController = nil
+      previousKeyWindow?.makeKey()
+    }
+
+    for _ in 0..<6 {
+      host.view.frame = CGRect(origin: .zero, size: viewportSize)
+      host.view.setNeedsLayout()
+      host.view.layoutIfNeeded()
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+
+    let targetView = try #require(host.view)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = true
+    var rendered = false
+    let image = UIGraphicsImageRenderer(bounds: targetView.bounds, format: format).image { _ in
+      rendered = targetView.drawHierarchy(in: targetView.bounds, afterScreenUpdates: true)
+    }
+    #expect(rendered, "drawHierarchy returned false for \(surface)__\(profile)")
+    let cgImage = try #require(image.cgImage)
+
+    let axElements = AppAccessibility.elements(in: targetView).map { elem in
+      let interactive = elem.traits.contains(.button)
+        || elem.traits.contains(.link)
+        || elem.traits.contains(.adjustable)
+        || elem.traits.contains(.searchField)
+      return CatbirdInspectorAccessibilityElement(
+        identifier: elem.identifier,
+        label: elem.label,
+        isInteractive: interactive,
+        frame: elem.frame
+      )
+    }
+
+    let report = CatbirdDesignInspector.audit(
+      rootView: targetView,
+      context: CatbirdDesignAuditContext(
+        surface: surface,
+        profile: profile,
+        theme: userInterfaceStyle == .dark ? "dim" : "light",
+        accent: "catbird"
+      ),
+      renderedImage: cgImage,
+      accessibilityElements: axElements
+    )
+
+    return IsolatedRenderResult(cgImage: cgImage, axElements: axElements, auditReport: report)
+  }
+
+  private func extractSRGBPixels(from image: CGImage) throws -> [UInt8] {
+    let width = image.width
+    let height = image.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(
+      CGContext(
+        data: &bytes,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    )
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return bytes
+  }
+
+  /// Verifies that a Catbird-blue control renders bright white ink inside its blue chrome
+  /// with zero dark/black `#0B0D12` ink pixels.
+  private func assertWhiteInkOnBlueChrome(
+    cgImage: CGImage,
+    context: String,
+    insetFraction: Double
+  ) throws {
+    let width = cgImage.width
+    let height = cgImage.height
+    let rgba = try extractSRGBPixels(from: cgImage)
+
+    var minX = width
+    var maxX = -1
+    var minY = height
+    var maxY = -1
+    var bluePixels = 0
+
+    for y in 0..<height {
+      let rowOffset = y * width * 4
+      for x in 0..<width {
+        let off = rowOffset + x * 4
+        let r = Int(rgba[off])
+        let g = Int(rgba[off + 1])
+        let b = Int(rgba[off + 2])
+        if b >= 140 && (b - r) >= 22 && (b - g) >= 8 {
+          bluePixels += 1
+          if x < minX { minX = x }
+          if x > maxX { maxX = x }
+          if y < minY { minY = y }
+          if y > maxY { maxY = y }
+        }
+      }
+    }
+
+    #expect(bluePixels > 200, "\(context): expected Catbird blue chrome pixels, found only \(bluePixels)")
+    guard maxX > minX, maxY > minY else { return }
+
+    let insetX = max(2, Int(Double(maxX - minX) * insetFraction))
+    let insetY = max(2, Int(Double(maxY - minY) * insetFraction))
+    let innerMinX = min(maxX, minX + insetX)
+    let innerMaxX = max(innerMinX, maxX - insetX)
+    let innerMinY = min(maxY, minY + insetY)
+    let innerMaxY = max(innerMinY, maxY - insetY)
+
+    var brightWhitePixels = 0
+    var darkInkPixels = 0
+
+    for y in innerMinY...innerMaxY {
+      let rowOffset = y * width * 4
+      for x in innerMinX...innerMaxX {
+        let off = rowOffset + x * 4
+        let r = Int(rgba[off])
+        let g = Int(rgba[off + 1])
+        let b = Int(rgba[off + 2])
+        if r >= 200 && g >= 200 && b >= 200 {
+          brightWhitePixels += 1
+        } else if r <= 55 && g <= 55 && b <= 70 {
+          darkInkPixels += 1
+        }
+      }
+    }
+
+    #expect(
+      brightWhitePixels >= 20,
+      "\(context): expected bright white foreground ink inside Catbird blue chrome, found \(brightWhitePixels) white px (darkInk=\(darkInkPixels))"
+    )
+    #expect(
+      darkInkPixels == 0,
+      "\(context): detected \(darkInkPixels) dark/black foreground ink pixel(s) on Catbird blue chrome (white=\(brightWhitePixels)) — black-on-blue regression!"
+    )
+  }
+
+  /// Measures each control's rendered visual height in points by scanning non-canvas pixels
+  /// inside each control's horizontal column.
+  private func measureControlVisualHeights(
+    cgImage: CGImage,
+    controlFramesInPoints: [CGRect],
+    scale: CGFloat
+  ) throws -> [CGFloat] {
+    let width = cgImage.width
+    let height = cgImage.height
+    let rgba = try extractSRGBPixels(from: cgImage)
+    let bgR = Int(rgba[0])
+    let bgG = Int(rgba[1])
+    let bgB = Int(rgba[2])
+
+    return controlFramesInPoints.map { frame in
+      let startX = max(0, Int(floor(frame.minX * scale)))
+      let endX = min(width - 1, Int(ceil(frame.maxX * scale)))
+      guard endX >= startX else { return 0 }
+
+      var minY = height
+      var maxY = -1
+      for y in 0..<height {
+        let rowOffset = y * width * 4
+        for x in startX...endX {
+          let off = rowOffset + x * 4
+          let dr = abs(Int(rgba[off]) - bgR)
+          let dg = abs(Int(rgba[off + 1]) - bgG)
+          let db = abs(Int(rgba[off + 2]) - bgB)
+          if max(dr, max(dg, db)) > 6 {
+            if y < minY { minY = y }
+            if y > maxY { maxY = y }
+          }
+        }
+      }
+
+      guard maxY >= minY else { return 0 }
+      return CGFloat(maxY - minY + 1) / scale
+    }
+  }
+
+  /// Reads the OpenType `'wdth'` (`0x77647468`) variation axis value from a `UIFont`.
+  private func extractOpenTypeWidthAxis(from font: UIFont) -> Double? {
+    let wdthAxisID = 0x7764_7468
+    if let variations = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber],
+       let value = variations[NSNumber(value: wdthAxisID)] {
+      return value.doubleValue
+    }
+    let attrKey = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
+    if let raw = font.fontDescriptor.object(forKey: attrKey) as? [AnyHashable: Any] {
+      for (key, value) in raw {
+        let matchesAxis = (key as? Int == wdthAxisID)
+          || ((key as? NSNumber)?.intValue == wdthAxisID)
+        guard matchesAxis else { continue }
+        if let num = value as? NSNumber { return num.doubleValue }
+        if let dbl = value as? Double { return dbl }
+        if let intVal = value as? Int { return Double(intVal) }
+      }
+    }
+    return nil
+  }
 
   private func renderAndAudit(
     surface: CatbirdCatalogSurface,

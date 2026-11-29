@@ -610,63 +610,65 @@ struct CustomVideoControlsOverlay: View {
                         )
                         
                         // Playback controls
-                        HStack(spacing: 30) {
+                        HStack(spacing: Space.xxl) {
                             // Skip backward
-                            Button {
-                                playerController.seek(to: max(playerController.currentTime - 15, 0))
-                            } label: {
-                                Image(systemName: "gobackward.15")
-                                    .font(.title2)
-                                    .foregroundColor(.white)
+                            CatbirdIconButton(
+                                systemImage: "gobackward.15",
+                                label: "Skip Back 15 Seconds",
+                                size: .md,
+                                style: .glass
+                            ) {
+                                self.playerController.seek(to: max(self.playerController.currentTime - 15, 0))
                             }
-                            .accessibilityLabel("Skip Back 15 Seconds")
-                            
+
                             // Play/Pause
-                            Button {
-                                playerController.togglePlayPause()
-                            } label: {
-                                Image(systemName: playerController.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.largeTitle)
-                                    .foregroundColor(.white)
-                            }
-                            .accessibilityLabel(
-                                playerController.isPlaying
+                            CatbirdIconButton(
+                                systemImage: playerController.isPlaying ? "pause.fill" : "play.fill",
+                                label: playerController.isPlaying
                                     ? Text("Pause", comment: "Accessibility label for button to pause video")
-                                    : Text("Play", comment: "Accessibility label for button to play video")
-                            )
-                            
-                            // Skip forward
-                            Button {
-                                playerController.seek(to: min(playerController.currentTime + 15, playerController.duration))
-                            } label: {
-                                Image(systemName: "goforward.15")
-                                    .font(.title2)
-                                    .foregroundColor(.white)
+                                    : Text("Play", comment: "Accessibility label for button to play video"),
+                                size: .lg,
+                                style: .glass
+                            ) {
+                                self.playerController.togglePlayPause()
                             }
-                            .accessibilityLabel("Skip Forward 15 Seconds")
-                            
+
+                            // Skip forward
+                            CatbirdIconButton(
+                                systemImage: "goforward.15",
+                                label: "Skip Forward 15 Seconds",
+                                size: .md,
+                                style: .glass
+                            ) {
+                                self.playerController.seek(to: min(self.playerController.currentTime + 15, self.playerController.duration))
+                            }
+
                             Spacer()
-                            
+
                             // Speed control
                             Menu {
                                 ForEach(PlaybackSpeed.allCases, id: \.self) { speed in
                                     Button {
-                                        playbackSpeed = speed
+                                        self.playbackSpeed = speed
                                     } label: {
                                         Label(speed.label, systemImage: playbackSpeed == speed ? "checkmark" : "")
                                     }
                                 }
                             } label: {
                                 Text(playbackSpeed.label)
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Color.white.opacity(0.2))
-                                    .clipShape(Capsule())
+                                    .appFont(AppTextRole.footnote)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, Space.md)
+                                    .frame(minHeight: ControlHeight.sm)
+                                    .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+                                    .frame(minHeight: ControlHeight.minHitTarget)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityLabel("Playback Speed")
                         }
-                        .padding(.horizontal)
+                        .catbirdForcedDarkTheme()
+                        .padding(.horizontal, Space.lg)
                     }
                     .padding()
                     .background(LinearGradient(

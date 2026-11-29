@@ -397,16 +397,9 @@ private struct VideoFeedEmptyState: View {
           .multilineTextAlignment(.center)
           .padding(.horizontal, 32)
 
-        Button(action: onRetry) {
-          Text("Retry")
-            .fontWeight(.semibold)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 10)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(.white.opacity(0.2))
-            .clipShape(Capsule())
-        }
-        .tint(.white)
+        Button("Retry", action: onRetry)
+          .buttonStyle(.catbird(.glass, size: .md))
+          .catbirdForcedDarkTheme()
       }
     } else {
       VStack(spacing: 12) {
@@ -539,15 +532,11 @@ private struct VideoFeedItemView: View {
             if moderation.concealsPlayback {
               Button(action: onConceal) {
                 Label("Hide", systemImage: "eye.slash")
-                  .font(.caption)
-                  .padding(.horizontal, 10)
-                  .frame(minHeight: 28)
-                  .background(Color.black.opacity(0.6), in: Capsule())
-                  .foregroundStyle(.white)
               }
-              .buttonStyle(.plain)
-              .padding(.top, 8)
-              .padding(.trailing, 16)
+              .buttonStyle(.catbird(.glass, size: .sm))
+              .catbirdForcedDarkTheme()
+              .padding(.top, Space.sm)
+              .padding(.trailing, Space.lg)
               .accessibilityHint("Covers the video again")
             }
           }
@@ -697,17 +686,10 @@ private struct VideoFeedModerationCover: View {
         .multilineTextAlignment(.center)
         .foregroundStyle(.white.opacity(0.85))
       if !ui.noOverride {
-        Button(action: onShow) {
-          Text("Show")
-            .fontWeight(.semibold)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 10)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(.white.opacity(0.2))
-            .clipShape(Capsule())
-        }
-        .tint(.white)
-        .accessibilityHint("Shows the video")
+        Button("Show", action: onShow)
+          .buttonStyle(.catbird(.glass, size: .md))
+          .catbirdForcedDarkTheme()
+          .accessibilityHint("Shows the video")
       }
     }
     .foregroundStyle(.white)
@@ -836,14 +818,10 @@ struct VideoFeedPlaybackStatus: View {
   }
 
   private var retryButton: some View {
-    Button(action: onRetry) {
-      Text("Retry")
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.borderedProminent)
-    .accessibilityLabel("Unable to play video. Retry")
-    .accessibilityIdentifier("videoPlaybackRetry")
+    Button("Retry", action: onRetry)
+      .buttonStyle(.catbird(.primary, size: .md))
+      .accessibilityLabel("Unable to play video. Retry")
+      .accessibilityIdentifier("videoPlaybackRetry")
   }
 }
 
@@ -855,34 +833,34 @@ struct VideoFeedNavigationControls: View {
   let onMute: () -> Void
 
   var body: some View {
-    HStack(spacing: 12) {
-      Button(action: onBack) {
-        Image(systemName: "chevron.backward")
-          .font(.system(size: 18, weight: .bold))
-          .frame(width: 44, height: 44)
-          .background(.white.opacity(0.12), in: Circle())
-      }
-      .accessibilityLabel("Back")
+    HStack(spacing: Space.md) {
+      CatbirdIconButton(
+        systemImage: "chevron.backward",
+        label: "Back",
+        kind: .glass,
+        size: .md,
+        action: onBack
+      )
 
       Spacer(minLength: 0)
       Text("The Vids")
-        .font(.headline.bold())
+        .appFont(AppTextRole.headline.weight(.bold))
         .lineLimit(1)
       Spacer(minLength: 0)
 
-      Button(action: onMute) {
-        Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-          .font(.system(size: 18, weight: .semibold))
-          .frame(width: 44, height: 44)
-          .background(.white.opacity(0.12), in: Circle())
-      }
-      .accessibilityLabel(isMuted ? "Unmute" : "Mute")
+      CatbirdIconButton(
+        systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+        label: isMuted ? Text("Unmute") : Text("Mute"),
+        kind: .glass,
+        size: .md,
+        action: onMute
+      )
     }
-    .buttonStyle(.plain)
     .foregroundStyle(.white)
-    .padding(.horizontal, 16)
-    .padding(.vertical, 6)
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.xs)
     .background(.black)
+    .catbirdForcedDarkTheme()
   }
 }
 

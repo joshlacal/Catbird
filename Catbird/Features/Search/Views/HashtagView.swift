@@ -150,6 +150,7 @@ struct HashtagView: View {
             Button("Try Again") {
                 Task { await loadPosts() }
             }
+            .buttonStyle(.catbird(.primary, size: .md))
         }
         .padding(.vertical, 24)
     }

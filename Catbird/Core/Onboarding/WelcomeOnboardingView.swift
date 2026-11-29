@@ -195,31 +195,20 @@ public struct WelcomeOnboardingView: View {
             // Bottom Action Area
             VStack(spacing: 12) {
                 Button(action: saveInterestsAndAdvance) {
-                    HStack {
-                        if isSavingInterests {
-                            ProgressView()
-                                .tint(.white)
-                                .padding(.trailing, 4)
-                        }
-                        Group {
-                            if isSavingInterests {
-                                Text("Saving…", comment: "Progress button label while saving selected interests.")
-                            } else if selectedInterests.isEmpty {
-                                Text("Continue", comment: "Button to advance past interests step without selections.")
-                            } else {
-                                Text("Save & Continue (\(selectedInterests.count))", comment: "Button to save selected interests and advance — variable is selected count.")
-                            }
+                    Group {
+                        if selectedInterests.isEmpty {
+                            Text("Continue", comment: "Button to advance past interests step without selections.")
+                        } else {
+                            Text("Save & Continue (\(selectedInterests.count))", comment: "Button to save selected interests and advance — variable is selected count.")
                         }
                     }
                 }
-                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                .disabled(isSavingInterests)
+                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isSavingInterests))
                 
                 Button("Skip for Now") {
                     advanceStep()
                 }
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.catbird(.quiet, size: .md))
                 .disabled(isSavingInterests)
             }
             .padding(.horizontal, 24)

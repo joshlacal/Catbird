@@ -63,15 +63,13 @@ struct TileLiveView: View {
       Spacer()
 
       if let onDismiss {
-        Button {
-          onDismiss()
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Close Tile")
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: Text("Close Tile"),
+          kind: .quiet,
+          size: .sm,
+          action: onDismiss
+        )
       }
     }
     .padding(.horizontal, 10)

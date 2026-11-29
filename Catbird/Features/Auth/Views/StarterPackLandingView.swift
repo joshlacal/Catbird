@@ -216,23 +216,18 @@ public struct StarterPackLandingView: View {
                 VStack(spacing: 12) {
                     Button(action: joinStarterPackAction) {
                         Text("Join This Starter Pack")
-                            .appFont(AppTextRole.headline)
                     }
                     .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
                     
                     Button(action: signinWithPackAction) {
                         Text("Already have an account? Sign in")
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.primary)
                     }
-                    .padding(.top, 2)
+                    .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
                     
                     Button(action: signupWithoutPackAction) {
                         Text("Create an account without this starter pack")
-                            .appFont(AppTextRole.footnote)
-                            .foregroundColor(.secondary)
                     }
-                    .padding(.top, 2)
+                    .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: true))
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)

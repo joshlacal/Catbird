@@ -74,24 +74,12 @@ struct AltTextEditorView: View {
                                     Button(action: {
                                         generateAltTextAction()
                                     }) {
-                                        HStack(spacing: 6) {
-                                            if isGeneratingAltText {
-                                                ProgressView()
-                                                    .controlSize(.small)
-                                            } else {
-                                                Image(systemName: "sparkles")
-                                                    .appFont(AppTextRole.subheadline)
-                                            }
+                                        HStack(spacing: Space.xs) {
+                                            Image(systemName: "sparkles")
                                             Text(isGeneratingAltText ? "Generating…" : "Generate Alt Text")
-                                                .appFont(AppTextRole.subheadline)
                                         }
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(Color.accentColor.opacity(0.1))
-                                        .cornerRadius(8)
                                     }
-                                    .buttonStyle(.plain)
-                                    .disabled(isGeneratingAltText)
+                                    .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isGeneratingAltText))
                                     .accessibilityLabel("Generate Alt Text with Apple Intelligence")
                                   }
                                 }
@@ -100,18 +88,12 @@ struct AltTextEditorView: View {
                                 Button(action: {
                                     showingOCRSelection = true
                                 }) {
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: Space.xs) {
                                         Image(systemName: "doc.text.viewfinder")
-                                            .appFont(AppTextRole.subheadline)
                                         Text("Select Text from Image")
-                                            .appFont(AppTextRole.subheadline)
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(Color.accentColor.opacity(0.1))
-                                    .cornerRadius(8)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.catbird(.tonal, size: .sm))
                                 .disabled(isGeneratingAltText)
                                 .accessibilityLabel("Select text from image using OCR")
                             }

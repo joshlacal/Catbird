@@ -74,16 +74,32 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     }
 
     /// WCAG AA-large (>= 3.0:1 on canvas and card) chrome accent in sRGB.
-    /// Dark mode uses `Brand.color.<palette>.accentDark` verbatim (all 7 clear >= 5.15:1).
+    /// Dark mode uses `Brand.color.<palette>.accentDark` verbatim in normal mode (all 7 clear >= 5.15:1).
     /// Light mode preserves `Brand.color.<palette>.accentLight` whenever it clears 3.05:1 on
     /// the light card surface (`#F2F2F7`) and darkens along the exact same HSL hue otherwise.
-    func chromeSRGB(for colorScheme: ColorScheme) -> CatbirdSRGBColor {
+    /// Under High Contrast (`isHighContrast == true`), solid white-on-accent fills deepen to
+    /// `accentText` (e.g. Catbird `#5192FF` -> `#005EFF`, 5.19:1 vs `#FFFFFF`) so foreground ink
+    /// stays pure white while clearing WCAG AA-normal (>= 4.5:1).
+    func chromeSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
         let hex = colorScheme == .dark ? brandPalette.accentDark : brandPalette.accentLight
         let raw = CatbirdSRGBColor(hex: hex) ?? CatbirdSRGBColor.catbirdFallbackAccent
-        if colorScheme == .dark {
-            return raw
+        let base: CatbirdSRGBColor =
+            colorScheme == .dark
+            ? raw
+            : raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 3.05)
+
+        guard isHighContrast else { return base }
+        guard CatbirdSRGBColor.onAccent(for: base) == .pureWhite else { return base }
+        if base.contrastRatio(with: .pureWhite) >= 4.5 {
+            return base
         }
-        return raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 3.05)
+        let deepCandidate = textAccentSRGB(for: .light)
+        if deepCandidate.contrastRatio(with: .pureWhite) >= 4.5 {
+            if colorScheme == .light || deepCandidate.contrastRatio(with: .dimSurface) >= 3.0 {
+                return deepCandidate
+            }
+        }
+        return base.darkenedToContrast(against: .pureWhite, minimumRatio: 4.55)
     }
 
     /// WCAG AA-normal (>= 4.5:1 on canvas and card) text accent in sRGB.
@@ -118,21 +134,22 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         .dusk: "#C4326F"
     ]
 
-    /// WCAG AA-normal (>= 4.5:1) foreground on top of `chromeSRGB(for:)`: `#FFFFFF` or `#0B0D12`.
-    func onAccentSRGB(for colorScheme: ColorScheme) -> CatbirdSRGBColor {
-        CatbirdSRGBColor.onAccent(for: chromeSRGB(for: colorScheme))
+    /// WCAG 2.1 AA UI/Large-Text (>= 3.0:1 normal; >= 4.5:1 High Contrast) foreground
+    /// on top of `chromeSRGB(for:isHighContrast:)`: `#FFFFFF` or `#0B0D12`.
+    func onAccentSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
+        CatbirdSRGBColor.onAccent(for: chromeSRGB(for: colorScheme, isHighContrast: isHighContrast))
     }
 
-    func chromeColor(for colorScheme: ColorScheme) -> Color {
-        chromeSRGB(for: colorScheme).swiftUIColor
+    func chromeColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
+        chromeSRGB(for: colorScheme, isHighContrast: isHighContrast).swiftUIColor
     }
 
     func textAccentColor(for colorScheme: ColorScheme) -> Color {
         textAccentSRGB(for: colorScheme).swiftUIColor
     }
 
-    func onAccentColor(for colorScheme: ColorScheme) -> Color {
-        onAccentSRGB(for: colorScheme).swiftUIColor
+    func onAccentColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
+        onAccentSRGB(for: colorScheme, isHighContrast: isHighContrast).swiftUIColor
     }
 
     #if os(iOS)
@@ -659,8 +676,14 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     // MARK: - Active Semantic Accent Helpers
 
     /// Active chrome accent for buttons, FABs, selected fills and borders.
-    func activeAccentChrome(for colorScheme: ColorScheme) -> Color {
-        currentAccentColor.chromeColor(for: effectiveColorScheme(for: colorScheme))
+    func activeAccentChrome(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard
+    ) -> Color {
+        currentAccentColor.chromeColor(
+            for: effectiveColorScheme(for: colorScheme),
+            isHighContrast: contrast == .increased
+        )
     }
 
     /// Active text-safe accent for inline links, mentions, hashtags and quiet labels.
@@ -669,8 +692,14 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     }
 
     /// Active WCAG AA-checked foreground (`#FFFFFF` vs `#0B0D12`) over `activeAccentChrome`.
-    func activeOnAccent(for colorScheme: ColorScheme) -> Color {
-        currentAccentColor.onAccentColor(for: effectiveColorScheme(for: colorScheme))
+    func activeOnAccent(
+        for colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard
+    ) -> Color {
+        currentAccentColor.onAccentColor(
+            for: effectiveColorScheme(for: colorScheme),
+            isHighContrast: contrast == .increased
+        )
     }
 
     /// Resolve the full semantic theme snapshot for SwiftUI `@Environment(\.catbirdTheme)`.

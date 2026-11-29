@@ -125,21 +125,10 @@ public struct NewskieBadge: View {
             Button {
                 showingDialog = true
             } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.green)
-                    
-                    Text("New", comment: "Short badge label shown beside the handle of a newly created account.")
-                        .appFont(AppTextRole.caption2)
-                        .fontWeight(.bold)
-                        .foregroundColor(.green)
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    Capsule()
-                        .fill(Color.green.opacity(0.15))
+                CatbirdBadge(
+                    Text("New", comment: "Short badge label shown beside the handle of a newly created account."),
+                    systemImage: "leaf.fill",
+                    tone: .success
                 )
             }
             .buttonStyle(.plain)

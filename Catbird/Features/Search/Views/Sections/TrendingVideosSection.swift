@@ -156,6 +156,7 @@ public struct TrendingVideosSection: View {
         .clipped()
         .overlay(alignment: .bottomLeading) {
           if coverTitle == nil {
+            // design-lint:ignore:next bespoke_button_chrome -- reason: Decorative video thumbnail play glyph badge inside full-card button (DECISIONS.md)
             Image(systemName: "play.fill")
               .appFont(AppTextRole.caption.weight(.semibold))
               .foregroundStyle(.white)

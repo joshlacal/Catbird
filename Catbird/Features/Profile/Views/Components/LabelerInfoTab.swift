@@ -57,6 +57,7 @@ struct LabelerInfoTab: View {
                         .foregroundStyle(.red)
                         .padding()
                     Button("Try Again") { Task { await loadLabelPreferences() } }
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                         .disabled(isSaving)
                         .accessibilityIdentifier("profile.labeler.settings.retry")
                 }

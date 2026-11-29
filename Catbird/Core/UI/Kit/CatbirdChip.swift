@@ -3,8 +3,9 @@
 //  Catbird
 //
 //  Capsule tonal chip backed by `@Environment(\.catbirdTheme)`.
-//  Accent parts use `.tint`, so `.tint(_:)` re-tints a chip. Selected labels use `theme.onAccent`
-//  for WCAG AA contrast. Interactive chips get a real 44pt hit target inside the Button label.
+//  Selected chips fill with `theme.accentChrome` (deepening automatically under High Contrast)
+//  and `theme.onAccent` foreground; unselected chips use `theme.accentText` on a soft accent wash.
+//  Interactive chips get a real 44pt hit target inside the Button label.
 //
 
 import SwiftUI
@@ -83,7 +84,9 @@ struct CatbirdChip: View {
     }
   }
 
+  @ViewBuilder
   private var chip: some View {
+    let tonalOpacity = theme.isDark ? (increased ? 0.22 : 0.14) : (increased ? 0.10 : 0.08)
     HStack(spacing: Space.xs) {
       if let systemImage {
         Image(systemName: systemImage).accessibilityHidden(true)
@@ -91,21 +94,21 @@ struct CatbirdChip: View {
       title.lineLimit(1)
     }
     .appFont(size.textRole)
-    .foregroundStyle(isSelected ? AnyShapeStyle(theme.onAccent) : AnyShapeStyle(TintShapeStyle()))
+    .foregroundStyle(isSelected ? theme.onAccent : theme.accentText)
     .padding(.horizontal, size == .sm ? Space.sm : Space.md)
     .frame(minHeight: size.height)
     .background(
       Capsule(style: .continuous)
         .fill(
           isSelected
-            ? AnyShapeStyle(TintShapeStyle())
-            : AnyShapeStyle(TintShapeStyle().opacity(increased ? 0.22 : 0.14))
+            ? theme.accentChrome
+            : theme.accentChrome.opacity(tonalOpacity)
         )
     )
     .overlay {
       if increased && !isSelected {
         Capsule(style: .continuous)
-          .strokeBorder(TintShapeStyle().opacity(0.45), lineWidth: 1)
+          .strokeBorder(theme.accentText.opacity(0.45), lineWidth: 1)
       }
     }
     .catbirdAnimation(MotionIntent.instant, value: isSelected)

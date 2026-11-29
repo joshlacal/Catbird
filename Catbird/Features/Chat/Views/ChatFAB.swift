@@ -11,63 +11,51 @@ import SwiftUI
 
 struct ChatFAB: View {
   let newMessageAction: () -> Void
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.composerTransitionNamespace) private var composerNamespace
-  // Swap the translucent glass for an opaque accent fill when Reduce
-  // Transparency is on, keeping the white glyph legible over the list.
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private let circleSize: CGFloat = 62
 
   var body: some View {
-    if #available(iOS 26.0, *) {
-      newMessageButton
-        .clipShape(Circle())
-        .chatComposeGlass(reduceTransparency: reduceTransparency)
-        .accessibilityLabel("New message")
-        .accessibilityHint("Starts a new conversation")
-    } else {
-      newMessageButton
-        .background(Circle().fill(Color.accentColor))
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-        .accessibilityLabel("New message")
-        .accessibilityHint("Starts a new conversation")
-    }
-  }
-
-  private var newMessageButton: some View {
-    Button(action: newMessageAction) {
+    Button {
+      PlatformHaptics.light()
+      self.newMessageAction()
+    } label: {
       ZStack {
         Image(systemName: "plus")
           .resizable()
           .scaledToFit()
           .frame(width: 30, height: 30)
-          .foregroundStyle(.white)
+          .foregroundStyle(theme.onAccent)
       }
       .frame(width: circleSize, height: circleSize)
       .contentShape(Circle())
+      .modifier(ChatFABMatchedSourceModifier(namespace: composerNamespace))
     }
-    .composerMatchedSource(namespace: composerNamespace)
+    .buttonStyle(.plain)
+    .clipShape(Circle())
+    .catbirdGlass(.clear, in: Circle(), interactive: true, tinted: true)
+    .catbirdElevation(.floating)
+    .accessibilityLabel("New message")
+    .accessibilityHint("Starts a new conversation")
   }
 }
 
-@available(iOS 26.0, *)
-private extension View {
-  /// Mirrors the home compose FAB's glass styling so the two primary action
-  /// buttons stay visually consistent, including the Reduce Transparency fallback.
-  @ViewBuilder
-  func chatComposeGlass(reduceTransparency: Bool) -> some View {
-    if reduceTransparency {
-      self.glassEffect(.regular.tint(.accentColor).interactive())
+private struct ChatFABMatchedSourceModifier: ViewModifier {
+  let namespace: Namespace.ID?
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.composerMatchedSource(namespace: namespace)
     } else {
-      self.glassEffect(.clear.tint(.accentColor).interactive())
+      content
     }
   }
 }
-
 
 #Preview("ChatFAB") {
   ZStack {
-    Color(.systemGroupedBackground).ignoresSafeArea()
+    Color.systemGroupedBackground.ignoresSafeArea()
     ChatFAB(newMessageAction: {})
   }
 }

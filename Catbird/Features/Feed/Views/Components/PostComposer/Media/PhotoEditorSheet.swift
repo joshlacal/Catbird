@@ -54,18 +54,12 @@ struct PhotoEditorSheet: View {
           Button(action: {
             dismiss()
           }) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.sm) {
               Image(systemName: "xmark")
               Text("Cancel")
             }
-            .appFont(AppTextRole.body)
-            .fontWeight(.semibold)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
           }
-          .background(.ultraThinMaterial)
-          .clipShape(Capsule())
+          .buttonStyle(.catbird(.glass, size: .lg))
 
           Spacer()
 

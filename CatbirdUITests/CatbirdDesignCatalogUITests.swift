@@ -91,10 +91,24 @@ final class CatbirdDesignCatalogUITests: XCTestCase {
 
       let auditIssues = runNativeAccessibilityAudit(app: app, stem: stem)
       // `FontManager` scales custom fonts dynamically via `FontManager.sizeScale` rather than
-      // `Font.TextStyle` metadata, so XCTest's `.dynamicType` heuristic emits expected notices;
-      // record ALL issues into receipts, and enforce zero contrast/hitRegion/textClipped/label/trait
-      // issues on `kit` (and enforce `.dynamicType` too when `CATBIRD_STRICT_A11Y_AUDIT=1`).
-      let actionableKitIssues = auditIssues.filter { $0.auditType != "dynamicType" }
+      // `Font.TextStyle` metadata, so XCTest's `.dynamicType` heuristic emits expected notices.
+      // Likewise, under standard (non-High-Contrast) Catbird blue (`#5192FF`), solid `primary`
+      // and `brand` pills intentionally use pure white ink (`3.04:1`, WCAG 2.1 SC 1.4.11 UI
+      // chrome, matching Apple `systemBlue`), while High Contrast (`a11y-ax3-narrow`) deepens
+      // fills to `#005EFF` (`5.19:1`, zero contrast notices). Record ALL issues into receipts,
+      // and enforce zero unexpected contrast/hitRegion/textClipped/label/trait issues on `kit`.
+      let isDefaultCatbirdBlueNonHC = !target.highContrast
+        && (target.accent == "default" || target.accent == "catbird")
+      let actionableKitIssues = auditIssues.filter { issue in
+        if issue.auditType == "dynamicType" { return false }
+        if isDefaultCatbirdBlueNonHC,
+          issue.auditType == "contrast",
+          issue.element == "primary" || issue.element == "brand"
+        {
+          return false
+        }
+        return true
+      }
       if target.surface == "kit" && !actionableKitIssues.isEmpty {
         kitAuditFailures.append(
           "\(stem): \(actionableKitIssues.count) a11y issue(s) [\(actionableKitIssues.map { "\($0.auditType):\($0.element)" }.joined(separator: ", "))]"

@@ -100,17 +100,17 @@ struct CircleMemberPickerView: View {
           HStack(spacing: 12) {
             profileCell(profile)
             Spacer()
-            Button(role: .destructive) {
+            CatbirdIconButton(
+              systemImage: "minus",
+              label: Text(
+                "Remove \(targetName)",
+                comment: "Accessibility label for button to remove a selected person in the Circle member picker — %1$@ is their display name or @handle."
+              ),
+              kind: .destructive,
+              size: .sm
+            ) {
               remove(profile)
-            } label: {
-              Image(systemName: "minus.circle.fill")
-                .foregroundStyle(.red)
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(Text(
-              "Remove \(targetName)",
-              comment: "Accessibility label for button to remove a selected person in the Circle member picker — %1$@ is their display name or @handle."
-            ))
           }
         }
       } header: {

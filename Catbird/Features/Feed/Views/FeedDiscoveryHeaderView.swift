@@ -261,12 +261,7 @@ struct FeedDiscoveryHeaderView: View {
         Label("Report", systemImage: "exclamationmark.circle")
       }
     } label: {
-      Image(systemName: "ellipsis")
-        .appFont(AppTextRole.headline)
-        .foregroundStyle(.secondary)
-        .frame(width: libraryControlsTrailing ? 44 : 32,
-               height: libraryControlsTrailing ? 44 : 32)
-        .contentShape(Rectangle())
+      CatbirdIconCircleLabel(systemImage: "ellipsis", kind: .quiet, size: .sm)
     }
     .buttonStyle(.plain)
     .accessibilityLabel("More options")

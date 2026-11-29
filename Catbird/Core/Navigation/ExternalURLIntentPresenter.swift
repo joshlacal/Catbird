@@ -91,7 +91,7 @@ struct VerifyEmailIntentView: View {
                     } label: {
                         Text("Done", comment: "Button dismissing the email confirmation sheet.")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.catbird(.primary, size: .md))
                     .padding(.top, 10)
                 } else {
                     Image(systemName: "envelope.badge.shield.half.filled")
@@ -122,16 +122,9 @@ struct VerifyEmailIntentView: View {
                     Button {
                         Task { await confirm() }
                     } label: {
-                        if isConfirming {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                        } else {
-                            Text("Confirm Email", comment: "Primary action button to confirm the user's email address.")
-                                .bold()
-                                .frame(maxWidth: .infinity)
-                        }
+                        Text("Confirm Email", comment: "Primary action button to confirm the user's email address.")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
                     .disabled(isConfirming || email.isEmpty)
                     .padding(.top, 10)
                 }
@@ -291,7 +284,7 @@ struct GroupChatJoinIntentView: View {
                     } label: {
                         Text("Open Chat", comment: "Button opening the newly joined group chat.")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.catbird(.primary, size: .md))
                 } else if isPendingRequest {
                     Image(systemName: "clock.fill")
                         .font(.system(size: 60))
@@ -307,7 +300,7 @@ struct GroupChatJoinIntentView: View {
                     } label: {
                         Text("Done", comment: "Button dismissing the group invite sheet.")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.catbird(.muted, size: .md))
                 } else if let preview {
                     groupPreviewContent(preview)
                 } else if let errorMessage {
@@ -325,7 +318,7 @@ struct GroupChatJoinIntentView: View {
                         } label: {
                             Text("Try Again", comment: "Button retrying loading a group chat invite.")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.catbird(.primary, size: .md))
                     }
                 }
             }
@@ -395,22 +388,13 @@ struct GroupChatJoinIntentView: View {
             Button {
                 Task { await joinGroup() }
             } label: {
-                if isJoining {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
+                if preview.requireApproval {
+                    Text("Request to Join", comment: "Button requesting to join an approval-gated group chat.")
                 } else {
-                    Group {
-                        if preview.requireApproval {
-                            Text("Request to Join", comment: "Button requesting to join an approval-gated group chat.")
-                        } else {
-                            Text("Join Group", comment: "Button to immediately join a group chat.")
-                        }
-                    }
-                    .bold()
-                    .frame(maxWidth: .infinity)
+                    Text("Join Group", comment: "Button to immediately join a group chat.")
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isJoining))
             .disabled(isJoining)
             .padding(.top, 8)
         }

@@ -34,8 +34,7 @@ struct SceneExplorerBeatView: View {
             Button("Retry") {
               Task { await viewModel.reloadInitialCatalog() }
             }
-            .appFont(AppTextRole.caption)
-            .fontWeight(.bold)
+            .buttonStyle(.catbird(.tonal, size: .sm))
             .accessibilityIdentifier("intel.explorer.retry")
           }
           .padding(12)
@@ -124,14 +123,14 @@ struct SceneExplorerBeatView: View {
           ProgressView()
             .controlSize(.small)
         } else if !viewModel.searchQuery.isEmpty {
-          Button {
+          CatbirdIconButton(
+            systemImage: "xmark.circle.fill",
+            label: Text("Clear search"),
+            kind: .quiet,
+            size: .sm
+          ) {
             viewModel.updateSearchQuery("")
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundStyle(.secondary)
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Clear search")
         }
       }
       .padding(.horizontal, 14)
@@ -324,25 +323,14 @@ struct SceneExplorerBeatView: View {
                 HStack(spacing: 5) {
                   if isBoosted {
                     Image(systemName: "heart.fill")
-                      .appFont(AppTextRole.caption2)
-                      .foregroundStyle(Color.accentColor)
                   }
                   Text(item.title)
-                    .appFont(AppTextRole.caption)
-                    .fontWeight(.semibold)
                     .lineLimit(1)
-                  Image(systemName: "xmark.circle.fill")
-                    .appFont(AppTextRole.caption2)
-                    .foregroundStyle(.secondary)
+                  Image(systemName: "xmark")
+                    .imageScale(.small)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                  isBoosted ? Color.accentColor.opacity(0.28) : Color.accentColor.opacity(0.15),
-                  in: Capsule()
-                )
               }
-              .buttonStyle(.plain)
+              .buttonStyle(.catbird(isBoosted ? .primary : .tonal, size: .sm))
             }
           }
           .padding(.horizontal, 4)

@@ -72,39 +72,21 @@ struct CommunityCardTileView: View {
       Spacer(minLength: 4)
 
       Button(action: onPeek) {
-        HStack(spacing: 4) {
-          Image(systemName: "eye")
-            .font(.caption2.weight(.semibold))
-          Text("Peek")
-            .font(.caption2.weight(.semibold))
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.secondary.opacity(0.12), in: Capsule())
+        Label("Peek", systemImage: "eye")
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.catbird(.muted, size: .sm))
       .accessibilityIdentifier("intel.card.peek.\(community.communityId)")
       .accessibilityLabel("Peek sample posts for \(community.title)")
 
       Button(action: onToggleBoost) {
         HStack(spacing: 3) {
           Image(systemName: isBoosted ? "heart.fill" : "heart")
-            .font(.caption.weight(.semibold))
           if isBoosted {
             Text(verbatim: "2×")
-              .font(.caption2.weight(.bold))
           }
         }
-        .foregroundStyle(isBoosted ? .white : .pink)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-          isBoosted ? Color.pink : Color.pink.opacity(0.12),
-          in: Capsule()
-        )
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.catbird(isBoosted ? .primary : .muted, size: .sm))
       .accessibilityIdentifier("intel.card.boost.\(community.communityId)")
       .accessibilityLabel(
         isBoosted
@@ -134,6 +116,7 @@ struct CommunityCardTileView: View {
         if !community.curatedListTags.isEmpty {
           HStack(spacing: 6) {
             ForEach(Array(community.curatedListTags.prefix(3)), id: \.self) { tag in
+              // design-lint:ignore:next bespoke_button_chrome -- reason: Non-interactive tag badge inside full-card selection button (DECISIONS.md)
               Text(verbatim: "#\(tag.replacingOccurrences(of: "\\'", with: "'"))")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)

@@ -268,6 +268,7 @@ struct AllSavedSearchesView: View {
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top) {
+                    // design-lint:ignore:next bespoke_button_chrome -- reason: Decorative icon medallion inside full-card saved-search button (DECISIONS.md)
                     Image(systemName: "bookmark.fill")
                         .appFont(AppTextRole.title3)
                         .foregroundColor(.purple)

@@ -52,14 +52,14 @@ struct ReportConversationView: View {
   // MARK: - After Report View
 
   private var afterReportView: some View {
-    VStack(spacing: 24) {
+    VStack(spacing: Space.xxl) {
       Spacer()
 
       Image(systemName: "checkmark.circle.fill")
-        .font(.system(size: 56))
+        .appFont(size: 56, weight: .regular, relativeTo: .largeTitle)
         .foregroundStyle(.green)
 
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Text("Report Submitted")
           .appFont(AppTextRole.title2)
           .fontWeight(.bold)
@@ -68,72 +68,46 @@ struct ReportConversationView: View {
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       }
 
       if let errorMessage {
         Text(errorMessage)
           .appFont(AppTextRole.caption)
           .foregroundStyle(.red)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       }
 
       Spacer()
 
-      VStack(spacing: 12) {
+      VStack(spacing: Space.md) {
         if let member = primaryMember {
-          Button {
-            blockAndLeave(memberDID: member.did.didString())
+          Button(role: .destructive) {
+            self.blockAndLeave(memberDID: member.did.didString())
           } label: {
-            HStack {
-              if isPerformingSafetyAction {
-                ProgressView()
-                  .scaleEffect(0.8)
-                  .tint(.white)
-              } else {
-                Image(systemName: "person.crop.circle.badge.xmark")
-                Text("Block \(member.chatDisplayName) and Leave")
-              }
-            }
-            .fontWeight(.semibold)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color.red)
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Label("Block \(member.chatDisplayName) and Leave", systemImage: "person.crop.circle.badge.xmark")
           }
+          .buttonStyle(.catbird(.destructive, size: .lg, fullWidth: true, isLoading: isPerformingSafetyAction))
           .disabled(isPerformingSafetyAction)
         }
 
         Button {
-          leaveConversation()
+          self.leaveConversation()
         } label: {
-          HStack {
-            if isPerformingSafetyAction {
-              ProgressView()
-                .scaleEffect(0.8)
-            } else {
-              Image(systemName: "rectangle.portrait.and.arrow.right")
-              Text("Leave Conversation")
-            }
-          }
-          .fontWeight(.medium)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 12)
-          .background(Color.secondary.opacity(0.15))
-          .foregroundStyle(.primary)
-          .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
         }
+        .buttonStyle(.catbird(.muted, size: .lg, fullWidth: true, isLoading: isPerformingSafetyAction))
         .disabled(isPerformingSafetyAction)
 
         Button("Close") {
-          dismiss()
+          self.dismiss()
         }
-        .padding(.top, 4)
+        .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
+        .padding(.top, Space.xs)
         .disabled(isPerformingSafetyAction)
       }
-      .padding(.horizontal, 20)
-      .padding(.bottom, 16)
+      .padding(.horizontal, Space.xl)
+      .padding(.bottom, Space.lg)
     }
     .navigationTitle("Report Submitted")
     #if os(iOS)

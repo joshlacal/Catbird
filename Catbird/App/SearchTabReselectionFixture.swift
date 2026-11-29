@@ -48,8 +48,7 @@ struct SearchTabReselectionFixture: View {
                 Button { lastTappedTab = 1 } label: {
                   Text(verbatim: "Reselect Search")
                 }
-                  .font(.caption)
-                  .buttonStyle(.bordered)
+                  .buttonStyle(.catbird(.muted, size: .sm))
                   .accessibilityIdentifier("search-tabs.reselect")
               }
             }

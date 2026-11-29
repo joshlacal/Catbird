@@ -190,17 +190,10 @@ struct AccountTakedownView: View {
                         await submitAppeal()
                     }
                 } label: {
-                    HStack {
-                        if isSubmitting {
-                            ProgressView()
-                                .padding(.trailing, 4)
-                        }
-                        Text("Submit Appeal")
-                    }
-                    .fontWeight(.semibold)
+                    Text("Submit Appeal")
                 }
-                .buttonStyle(.catbird(.primary, size: .md))
-                .disabled(!canSubmit)
+                .buttonStyle(.catbird(.primary, size: .md, isLoading: isSubmitting))
+                .disabled(!canSubmit && !isSubmitting)
             }
         }
         .padding(16)

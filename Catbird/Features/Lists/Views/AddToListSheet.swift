@@ -387,23 +387,15 @@ struct ListSelectionRow: View {
       Spacer()
       
       // Toggle Button
-      Button(action: onToggle) {
-        HStack(spacing: 4) {
-          if isOperationInProgress {
-            ProgressView()
-              .scaleEffect(0.8)
-          } else {
-            Image(systemName: isMember ? "checkmark.circle.fill" : "plus.circle")
-              .foregroundStyle(isMember ? Color.green : Color.accentColor)
-          }
-        }
-      }
-      .buttonStyle(.plain)
-      .disabled(isOperationInProgress)
-      .accessibilityLabel(
-        isMember
+      CatbirdIconButton(
+        systemImage: isMember ? "checkmark" : "plus",
+        label: isMember
           ? Text("Remove from \(list.name)", comment: "Accessibility label to remove a user from a list — %1$@ is the list name.")
-          : Text("Add to \(list.name)", comment: "Accessibility label to add a user to a list — %1$@ is the list name.")
+          : Text("Add to \(list.name)", comment: "Accessibility label to add a user to a list — %1$@ is the list name."),
+        kind: isMember ? .tonal : .muted,
+        size: .sm,
+        isLoading: isOperationInProgress,
+        action: onToggle
       )
     }
     .contentShape(Rectangle())

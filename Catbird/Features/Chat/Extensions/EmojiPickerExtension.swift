@@ -41,6 +41,7 @@ private struct EmojiKitPickerSheet: View {
   let onEmojiSelected: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var query = ""
   @State private var selection = Emoji.GridSelection()
@@ -114,29 +115,22 @@ private struct EmojiKitPickerSheet: View {
 
   private func categoryStrip(proxy: ScrollViewProxy) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         ForEach(categoryStripItems, id: \.id) { category in
           Button {
-            selection = Emoji.GridSelection(category: category)
-            withAnimation(.easeInOut(duration: 0.2)) {
+            self.selection = Emoji.GridSelection(category: category)
+            Motion.withAnimation(Motion.instant, reduceMotion: self.reduceMotion) {
               proxy.scrollTo(category)
             }
           } label: {
-            categoryIcon(for: category)
-              .font(.system(size: 14, weight: .semibold))
-              .foregroundStyle(isCategorySelected(category) ? Color.primary : Color.secondary)
-              .frame(width: 32, height: 32)
-              .background(
-                Circle()
-                  .fill(isCategorySelected(category) ? Color.secondary.opacity(0.2) : Color.clear)
-              )
+            self.categoryIcon(for: category)
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.catbirdIcon(isCategorySelected(category) ? .muted : .quiet, size: .sm))
           .accessibilityLabel(Text(category.localizedName))
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.sm)
     }
   }
 

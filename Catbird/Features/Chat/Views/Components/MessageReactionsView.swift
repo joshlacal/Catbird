@@ -29,58 +29,33 @@ struct MessageReactionsView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       if !groupedReactions.isEmpty || messageView.reactions != nil {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
           // Display existing reactions
           ForEach(Array(groupedReactions.keys.sorted()), id: \.self) { emoji in
             let reactions = groupedReactions[emoji] ?? []
             let count = reactions.count
             let userReacted = currentUserReacted(to: emoji)
 
-            Button(action: {
-              handleReaction(emoji: emoji)
-            }) {
-              HStack(spacing: 4) {
-                Text(verbatim: emoji)
-                  .appFont(AppTextRole.caption)
-                if count > 1 {
-                  Text(count, format: .number)
-                    .appFont(AppTextRole.caption2)
-                    .fontWeight(.medium)
-                }
-              }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 4)
-              .background(
-                RoundedRectangle(cornerRadius: 12)
-                  .fill(userReacted ? Color.accentColor.opacity(0.2) : Color.gray.opacity(0.15))
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                      .stroke(userReacted ? Color.accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
-                  )
-              )
-              .foregroundColor(userReacted ? .accentColor : .primary)
+            CatbirdChip(
+              title: Text(verbatim: count > 1 ? "\(emoji) \(count)" : emoji),
+              isSelected: userReacted,
+              size: .sm
+            ) {
+              self.handleReaction(emoji: emoji)
             }
-            .buttonStyle(.plain)
-            .animation(.easeInOut(duration: 0.2), value: userReacted)
           }
 
           // Add reaction button
-          Button(action: {
-            onRequestEmojiPicker?()
-          }) {
-            Image(systemName: "plus.circle")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 4)
-              .background(
-                RoundedRectangle(cornerRadius: 12)
-                  .fill(Color.gray.opacity(0.1))
-              )
+          CatbirdIconButton(
+            systemImage: "plus",
+            label: "Add reaction",
+            size: .sm,
+            style: .muted
+          ) {
+            self.onRequestEmojiPicker?()
           }
-          .buttonStyle(.plain)
         }
       }
     }

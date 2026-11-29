@@ -131,39 +131,40 @@ struct MLSFullscreenImageView: View {
   private var controlsOverlay: some View {
     VStack {
       // Top bar
-      HStack {
+      HStack(spacing: Space.xs) {
         Spacer()
 
         if liveTextSupported {
-          Button {
-            liveTextEnabled.toggle()
-          } label: {
-            Image(systemName: liveTextEnabled ? "text.viewfinder.fill" : "text.viewfinder")
-              .appFont(AppTextRole.title3)
-              .foregroundColor(.white)
-              .frame(width: 44, height: 44)
+          CatbirdIconButton(
+            systemImage: liveTextEnabled ? "text.viewfinder.fill" : "text.viewfinder",
+            label: "Toggle Live Text",
+            size: .md,
+            style: .glass
+          ) {
+            self.liveTextEnabled.toggle()
           }
         }
 
-        Button {
-          shareImage()
-        } label: {
-          Image(systemName: "square.and.arrow.up")
-            .appFont(AppTextRole.title3)
-            .foregroundColor(.white)
-            .frame(width: 44, height: 44)
+        CatbirdIconButton(
+          systemImage: "square.and.arrow.up",
+          label: "Share image",
+          size: .md,
+          style: .glass
+        ) {
+          self.shareImage()
         }
 
-        Button {
-          dismiss()
-        } label: {
-          Image(systemName: "xmark")
-            .appFont(AppTextRole.title3)
-            .foregroundColor(.white)
-            .frame(width: 44, height: 44)
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: "Close image viewer",
+          size: .md,
+          style: .glass
+        ) {
+          self.dismiss()
         }
       }
-      .padding(.horizontal, 8)
+      .catbirdForcedDarkTheme()
+      .padding(.horizontal, Space.sm)
       .background(
         LinearGradient(
           colors: [.black.opacity(0.5), .clear],

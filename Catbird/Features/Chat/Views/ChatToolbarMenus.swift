@@ -184,6 +184,7 @@ struct ConversationContextMenu: ViewModifier {
 /// Button to show message requests with badge for unread count
 struct MessageRequestsButton: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @State private var isShowingRequests = false
   @State private var pendingCatbirdCount = 0
   @State private var countGeneration = UUID()
@@ -198,22 +199,22 @@ struct MessageRequestsButton: View {
   
   var body: some View {
     Button {
-      isShowingRequests = true
+      self.isShowingRequests = true
     } label: {
       ZStack {
         Image(systemName: "tray")
-          .appBody()
+          .appFont(AppTextRole.body)
         
         if requestsCount > 0 {
           // Badge for total requests count
           Text(requestsCount, format: .number)
-            .appCaption()
+            .appFont(AppTextRole.caption2)
             .fontWeight(.bold)
-            .foregroundColor(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(unreadRequestsCount > 0 ? Color.red : Color.accentColor)
-            .clipShape(Capsule())
+            .foregroundStyle(unreadRequestsCount > 0 ? Color.white : theme.onAccent)
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, Space.hairline)
+            .background(unreadRequestsCount > 0 ? theme.semantic(.danger) : theme.accentChrome)
+            .catbirdClipCapsule()
             .offset(x: 12, y: -8)
         }
       }

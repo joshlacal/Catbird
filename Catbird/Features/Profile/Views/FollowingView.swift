@@ -48,6 +48,7 @@ struct FollowingView: View {
                         Button("Try Again") {
                             Task { await retryLoadFollowing() }
                         }
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding()
                     .listRowSeparator(.hidden)

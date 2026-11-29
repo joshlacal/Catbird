@@ -161,9 +161,7 @@ public struct OnboardingAvatarStep: View {
                         Button("Try Again") {
                             saveAndContinue()
                         }
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.accent)
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding(.horizontal)
                 }
@@ -171,24 +169,15 @@ public struct OnboardingAvatarStep: View {
                 // Actions
                 VStack(spacing: 12) {
                     Button(action: saveAndContinue) {
-                        HStack {
-                            if isUploading {
-                                ProgressView()
-                                    .tint(.white)
-                                    .padding(.trailing, 4)
-                            }
-                            Text(primaryButtonTitle)
-                                .fontWeight(.semibold)
-                        }
+                        Text(primaryButtonTitle)
                     }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                    .disabled(isUploading || (avatarMode == .photo && selectedPhoto == nil))
+                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isUploading))
+                    .disabled(avatarMode == .photo && selectedPhoto == nil)
                     
                     Button("Skip for Now") {
                         onSkip()
                     }
-                    .appFont(AppTextRole.subheadline)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.catbird(.quiet, size: .md))
                     .disabled(isUploading)
                 }
                 .padding(.horizontal, 24)

@@ -2052,11 +2052,8 @@ private extension CatbirdApp {
               AppStateManager.shared.modelContainerState = .loading
             } label: {
               Text("Reset Local Data")
-                .font(.caption)
-                .fontWeight(.medium)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .buttonStyle(.catbird(.destructive, size: .sm))
           }
           .padding()
           .frame(maxWidth: .infinity, alignment: .leading)

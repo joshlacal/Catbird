@@ -238,6 +238,7 @@ struct AllTrendingTopicsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
     @Environment(\.locale) private var locale
@@ -387,40 +388,18 @@ private struct InlineTopicSummaryLine: View {
         }
     }
     
-    /// Yellow, mint and cyan fills are too light for white text.
-    private static func usesDarkChipText(_ category: String?) -> Bool {
-        ["business", "economy", "finance", "science", "tech", "technology", "weather"].contains(category?.lowercased() ?? "")
-    }
-    
     private func categoryFilterButton(_ category: String?) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selectedCategory = category
-            }
-        } label: {
-            Text(
+        CatbirdChip(
+            title: Text(
                 category.map { TrendingTopicCategoryStyle.name(for: $0) }
                     ?? String(localized: "All", comment: "Filter chip to show trending topics from all categories")
-            )
-                .appFont(AppTextRole.subheadline.weight(selectedCategory == category ? .semibold : .medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule()
-                        .fill(selectedCategory == category ?
-                              (category == nil ? Color.accentColor : TrendingTopicCategoryStyle.color(for: category)) :
-                              Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-                )
-                .foregroundColor(selectedCategory == category ?
-                                (Self.usesDarkChipText(category) ? .black : .white) :
-                                Color.dynamicText(appState.themeManager, style: .primary, currentScheme: colorScheme))
-                .overlay(
-                    Capsule()
-                        .stroke(selectedCategory == category ? 
-                                Color.clear : 
-                                Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme), 
-                                lineWidth: 1)
-                )
+            ),
+            isSelected: selectedCategory == category,
+            size: .md
+        ) {
+            Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
+                selectedCategory = category
+            }
         }
     }
     

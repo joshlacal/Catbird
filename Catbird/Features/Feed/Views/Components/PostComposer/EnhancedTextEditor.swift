@@ -336,61 +336,38 @@ struct ModernTextEditor: View {
     // MARK: - Inline Link Actions View
     
     private var inlineLinkActionsView: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
             // Primary link creation button
             Button {
                 rtLogger.debug("Inline Link button tapped")
                 requestLinkCreation()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "link")
-                        .appFont(size: 14)
-                    Text("Add Link")
-                        .appFont(AppTextRole.subheadline)
-                        .fontWeight(.medium)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(
-                    Capsule()
-                        .fill(.regularMaterial)
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.accentColor, lineWidth: 1.5)
-                        )
-                )
-                .foregroundColor(.accentColor)
+                Label("Add Link", systemImage: "link")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.catbird(.tonal, size: .sm))
             .keyboardShortcut("l", modifiers: .command)
             
             // Secondary actions for existing links
             if hasLinkInSelection() {
-                Button {
+                CatbirdIconButton(
+                    systemImage: "pencil",
+                    label: "Edit Link",
+                    kind: .muted,
+                    size: .sm
+                ) {
                     rtLogger.debug("Inline Edit Link button tapped")
                     editSelectedLink()
-                } label: {
-                    Image(systemName: "pencil")
-                        .appFont(size: 14)
-                        .foregroundColor(.secondary)
-                        .padding(10)
-                        .background(Circle().fill(.regularMaterial))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit Link")
                 
-                Button {
+                CatbirdIconButton(
+                    systemImage: "link.slash",
+                    label: "Remove Link",
+                    kind: .destructive,
+                    size: .sm
+                ) {
                     rtLogger.debug("Inline Remove Link button tapped")
                     removeSelectedLink()
-                } label: {
-                    Image(systemName: "link.slash")
-                        .appFont(size: 14)
-                        .foregroundColor(.red)
-                        .padding(10)
-                        .background(Circle().fill(.regularMaterial))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove Link")
             }
         }
         .padding(.horizontal, 12)

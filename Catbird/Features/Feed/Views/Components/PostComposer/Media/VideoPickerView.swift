@@ -155,19 +155,15 @@ struct VideoPickerView: View {
                     }
                     
                     // Remove button
-                    Button(action: {
+                    CatbirdIconButton(
+                        systemImage: "xmark",
+                        label: "Remove Video",
+                        kind: .glass,
+                        size: .sm
+                    ) {
                         self.videoItem = nil
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .appFont(AppTextRole.title1)
-                            .foregroundStyle(.white, Color(platformColor: .platformSystemGray3))
-                            .background(
-                                Circle()
-                                    .fill(Color.black.opacity(0.3))
-                            )
                     }
-                    .accessibilityLabel("Remove Video")
-                    .padding(8)
+                    .padding(Space.xs)
                     .disabled(isUploading)
                 }
                 

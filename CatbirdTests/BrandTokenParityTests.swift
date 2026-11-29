@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 import Testing
 #if os(iOS)
+import CoreText
 import UIKit
 #endif
 @testable import Catbird
@@ -139,31 +140,62 @@ struct BrandTokenParityTests {
 
   // MARK: - Full 7 Palettes × 3 Modes WCAG AA Contrast Matrix
 
-  @Test("All 7 accent palettes × 3 modes pass WCAG AA contrast invariants")
+  @Test("All 7 accent palettes × 3 modes pass WCAG AA contrast invariants (normal & High Contrast)")
   func allPalettesAndModesMeetWCAG() {
     for mode in Self.modes {
       for accent in AccentColorOption.allCases {
-        assertWCAGInvariants(accent: accent, mode: mode)
+        assertWCAGInvariants(accent: accent, mode: mode, isHighContrast: false)
+        assertWCAGInvariants(accent: accent, mode: mode, isHighContrast: true)
       }
     }
   }
 
-  private func assertWCAGInvariants(accent: AccentColorOption, mode: AppearanceMode) {
+  private func assertWCAGInvariants(
+    accent: AccentColorOption,
+    mode: AppearanceMode,
+    isHighContrast: Bool
+  ) {
     let theme = CatbirdThemeColors.resolve(
       colorScheme: mode.colorScheme,
       darkThemeMode: mode.darkThemeMode,
       accent: accent,
-      isHighContrast: false
+      isHighContrast: isHighContrast
     )
     let canvas = theme.surfaceSRGB(.canvas)
     let card = theme.surfaceSRGB(.card)
-    let label = "\(accent.rawValue)/\(mode.name)"
+    let contrastTag = isHighContrast ? "hc" : "std"
+    let label = "\(accent.rawValue)/\(mode.name)/\(contrastTag)"
+    let onAccentMinimum = isHighContrast ? 4.5 : 3.0
 
     assertContrast(theme.accentTextSRGB, on: canvas, minimum: 4.5, context: "\(label) accentText/canvas")
     assertContrast(theme.accentTextSRGB, on: card, minimum: 4.5, context: "\(label) accentText/card")
     assertContrast(theme.accentChromeSRGB, on: canvas, minimum: 3.0, context: "\(label) accentChrome/canvas")
     assertContrast(theme.accentChromeSRGB, on: card, minimum: 3.0, context: "\(label) accentChrome/card")
-    assertContrast(theme.onAccentSRGB, on: theme.accentChromeSRGB, minimum: 4.5, context: "\(label) onAccent/accentChrome")
+    assertContrast(
+      theme.onAccentSRGB,
+      on: theme.accentChromeSRGB,
+      minimum: onAccentMinimum,
+      context: "\(label) onAccent/accentChrome"
+    )
+
+    let stops = BrandGradient.srgbStops(
+      for: accent,
+      scheme: mode.colorScheme,
+      isHighContrast: isHighContrast
+    )
+    assertContrast(
+      theme.onAccentSRGB,
+      on: stops.start,
+      minimum: onAccentMinimum,
+      context: "\(label) onAccent/gradientStart"
+    )
+    assertContrast(
+      theme.onAccentSRGB,
+      on: stops.end,
+      minimum: onAccentMinimum,
+      context: "\(label) onAccent/gradientEnd"
+    )
+
     assertContrast(theme.textSRGB(.primary), on: canvas, minimum: 4.5, context: "\(label) primaryText/canvas")
     assertContrast(theme.textSRGB(.primary), on: card, minimum: 4.5, context: "\(label) primaryText/card")
     assertContrast(theme.textSRGB(.secondary), on: canvas, minimum: 4.5, context: "\(label) secondaryText/canvas")
@@ -197,6 +229,89 @@ struct BrandTokenParityTests {
     let darker = min(wcagRelativeLuminance(first), wcagRelativeLuminance(second))
     return (lighter + 0.05) / (darker + 0.05)
   }
+}
+
+// MARK: - White-on-Blue onAccent & Widened Inline Navigation Title Non-Regression
+
+extension BrandTokenParityTests {
+  @Test("Catbird blue resolves pure white onAccent across Light, Dim, True Black, and High Contrast")
+  func catbirdBlueOnAccentIsPureWhite() {
+    let rawCatbirdBlue = CatbirdSRGBColor(hex: "#5192FF")!
+    #expect(
+      CatbirdSRGBColor.onAccent(for: rawCatbirdBlue) == .pureWhite,
+      "Catbird blue #5192FF must resolve pure white (#FFFFFF) onAccent, never dark ink"
+    )
+
+    for mode in Self.modes {
+      let normal = CatbirdThemeColors.resolve(
+        colorScheme: mode.colorScheme,
+        darkThemeMode: mode.darkThemeMode,
+        accent: .catbird,
+        isHighContrast: false
+      )
+      #expect(
+        normal.onAccentSRGB == .pureWhite,
+        "catbird/\(mode.name) normal onAccent must be #FFFFFF, got \(normal.onAccentSRGB.hexString)"
+      )
+
+      let highContrast = CatbirdThemeColors.resolve(
+        colorScheme: mode.colorScheme,
+        darkThemeMode: mode.darkThemeMode,
+        accent: .catbird,
+        isHighContrast: true
+      )
+      #expect(
+        highContrast.onAccentSRGB == .pureWhite,
+        "catbird/\(mode.name) High Contrast onAccent must stay #FFFFFF, got \(highContrast.onAccentSRGB.hexString)"
+      )
+      #expect(
+        highContrast.accentChromeSRGB.hexString == "#005EFF",
+        "catbird/\(mode.name) High Contrast solid fill must deepen to #005EFF, got \(highContrast.accentChromeSRGB.hexString)"
+      )
+    }
+
+    // White-ink saturated palettes keep #FFFFFF; bright pastels (< 3.0:1 vs white) keep #0B0D12.
+    let whiteHexes = ["#5192FF", "#5856D6", "#3154A5", "#7490C9", "#9B72CF", "#D66091"]
+    for hex in whiteHexes {
+      let color = CatbirdSRGBColor(hex: hex)!
+      #expect(
+        CatbirdSRGBColor.onAccent(for: color) == .pureWhite,
+        "\(hex) clears >= 3.0:1 with white and must resolve #FFFFFF"
+      )
+    }
+
+    let darkInkPastelHexes = ["#FF955E", "#FFB68C", "#C5A8E5", "#E89AB6", "#30B0AE", "#6FD0CE", "#9A98EA"]
+    for hex in darkInkPastelHexes {
+      let color = CatbirdSRGBColor(hex: hex)!
+      #expect(
+        CatbirdSRGBColor.onAccent(for: color) == .darkInk,
+        "Bright pastel \(hex) (< 3.0:1 vs white) must retain #0B0D12 dark ink"
+      )
+    }
+  }
+
+  #if os(iOS)
+  @Test("Inline navigation title font carries widened wdth=120 variation")
+  func inlineNavigationTitleUsesWidenedFont() {
+    NavigationFontConfig.invalidateCache()
+    let fontManager = FontManager()
+    let titleFont = NavigationFontConfig.createTitleFont(fontManager: fontManager)
+    let wdthAxisID: Int = 0x7764_7468
+    let variations =
+      (titleFont.fontDescriptor.object(forKey: kCTFontVariationAttribute as UIFontDescriptor.AttributeName)
+        as? [AnyHashable: Any])
+      ?? (CTFontCopyVariation(titleFont as CTFont) as? [AnyHashable: Any])
+      ?? [:]
+    let widthValue =
+      (variations[wdthAxisID] as? NSNumber)?.doubleValue
+      ?? (variations[NSNumber(value: wdthAxisID)] as? NSNumber)?.doubleValue
+      ?? 0
+    #expect(
+      widthValue >= 120.0,
+      "NavigationFontConfig.createTitleFont must carry widened wdth=120 (> 100), got \(widthValue)"
+    )
+  }
+  #endif
 
   #if os(iOS)
   private static func resolvedHex(_ color: Color, traits: UITraitCollection) -> String {

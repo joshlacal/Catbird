@@ -2,6 +2,7 @@ import SwiftUI
 import Foundation
 
 struct AboutSettingsView: View {
+    @Environment(\.catbirdTheme) private var theme
     @State private var supportStore = SupportTipStore.shared
     @ScaledMetric(relativeTo: .body) private var minimumRowHeight: CGFloat = 44
 
@@ -162,22 +163,24 @@ struct AboutSettingsView: View {
     }
 
     private func priceCapsule(_ product: SupportTipProduct, isPurchasing: Bool) -> some View {
-        ZStack {
+        let tonalOpacity = theme.isDark ? 0.14 : 0.08
+        return ZStack {
             // Keep the capsule's width stable while the purchase completes.
             Text(product.displayPrice)
                 .opacity(isPurchasing ? 0 : 1)
             if isPurchasing {
                 ProgressView()
                     .controlSize(.small)
+                    .tint(theme.accentText)
             }
         }
         .appFont(AppTextRole.body)
         .fontWeight(.semibold)
         .monospacedDigit()
-        .foregroundStyle(Color.accentColor)
+        .foregroundStyle(theme.accentText)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(Color.accentColor.opacity(0.15), in: Capsule())
+        .background(theme.accentChrome.opacity(tonalOpacity), in: Capsule())
         .opacity(supportStore.isPurchasing && !isPurchasing ? 0.5 : 1)
     }
 

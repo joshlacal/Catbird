@@ -96,28 +96,19 @@ public struct SignupQueuedView: View {
                             }
                         } label: {
                             HStack(spacing: 8) {
-                                if isCheckingStatus {
-                                    ProgressView()
-                                        .tint(.white)
-                                } else {
-                                    Image(systemName: "arrow.clockwise")
-                                }
-                                Text(isCheckingStatus ? "Checking…" : "Check My Status")
-                                    .fontWeight(.semibold)
+                                Image(systemName: "arrow.clockwise")
+                                Text("Check My Status")
                             }
                         }
-                        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                        .disabled(isCheckingStatus)
+                        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isCheckingStatus))
                         
                         Button(role: .destructive) {
                             handleSignOut()
                         } label: {
                             Text("Sign Out")
-                                .appFont(AppTextRole.subheadline)
-                                .foregroundStyle(.secondary)
                         }
+                        .buttonStyle(.catbird(.quiet, size: .md))
                         .disabled(isCheckingStatus)
-                        .padding(.top, 4)
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)

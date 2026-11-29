@@ -33,8 +33,7 @@ struct StartingLineupBeatView: View {
               Button("Retry") {
                 Task { await viewModel.solveStartingLineup() }
               }
-              .appFont(AppTextRole.caption)
-              .fontWeight(.bold)
+              .buttonStyle(.catbird(.tonal, size: .sm))
             }
             .padding(12)
             .catbirdCard(.notice(.warning))
@@ -319,32 +318,24 @@ struct StartingLineupBeatView: View {
   }
 
   private var commitBottomDock: some View {
-    let canCommit = !viewModel.isCommitting
-      && (viewModel.activeFollowCount > 0 || !viewModel.selectedFeedURIs.isEmpty)
+    let hasSelection = viewModel.activeFollowCount > 0 || !viewModel.selectedFeedURIs.isEmpty
 
     return VStack(spacing: 8) {
       Button {
         Task { await viewModel.commitStartingLineup() }
       } label: {
         HStack(spacing: 10) {
-          if viewModel.isCommitting {
-            ProgressView()
-              .tint(.white)
-          } else {
-            Image(systemName: "paperplane.fill")
-          }
+          Image(systemName: "paperplane.fill")
           Text(commitButtonTitle)
         }
       }
-      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-      .disabled(!canCommit)
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: viewModel.isCommitting))
+      .disabled(!hasSelection && !viewModel.isCommitting)
       .accessibilityIdentifier("intel.lineup.commitButton")
 
       if let onSkipAll, viewModel.mode == .newAccountOnboarding {
         Button("Skip for Now", action: onSkipAll)
-          .appFont(AppTextRole.caption)
-          .fontWeight(.semibold)
-          .foregroundStyle(.secondary)
+          .buttonStyle(.catbird(.quiet, size: .sm))
           .disabled(viewModel.isCommitting)
           .accessibilityIdentifier("intel.lineup.skipAll")
       }

@@ -248,17 +248,6 @@ struct ProfileHeader: View {
         }
     }
     
-    private var subscriptionButtonTint: Color {
-        switch currentActivitySubscriptionState {
-        case .none:
-            return .secondary
-        case .postsOnly, .postsAndReplies:
-            return .indigo
-        case .repliesOnly:
-            return .teal
-        }
-    }
-    
     private var subscriptionButtonAccessibilityLabel: LocalizedStringResource {
         switch currentActivitySubscriptionState {
         case .none:
@@ -278,35 +267,15 @@ struct ProfileHeader: View {
     
     @ViewBuilder
     private var activitySubscriptionControl: some View {
-        Button(action: cycleActivitySubscriptionState) {
-            Group {
-                if isSubscriptionUpdating {
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(subscriptionButtonTint)
-                        .frame(width: ControlHeight.md, height: ControlHeight.md)
-                } else {
-                    Image(systemName: subscriptionButtonIcon)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(subscriptionButtonTint)
-                        .frame(width: 18, height: 18)
-                        .padding(11)
-                        .background(
-                            Circle()
-                                .fill(currentActivitySubscriptionState == .none ? Color.clear : subscriptionButtonTint.opacity(0.15))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(subscriptionButtonTint.opacity(0.8), lineWidth: 1.5)
-                        )
-                        .contentShape(Circle())
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(subscriptionButtonAccessibilityLabel)
+        CatbirdIconButton(
+            systemImage: subscriptionButtonIcon,
+            label: Text(subscriptionButtonAccessibilityLabel),
+            kind: currentActivitySubscriptionState == .none ? .muted : .tonal,
+            size: .md,
+            isLoading: isSubscriptionUpdating,
+            action: cycleActivitySubscriptionState
+        )
         .accessibilityHint("Cycles activity notifications between posts, posts & replies, or off")
-        .disabled(isSubscriptionControlDisabled)
     }
     
     private func cycleActivitySubscriptionState() {
@@ -680,7 +649,7 @@ struct ProfileHeader: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accentText)
                     .padding(.vertical, 4)
                     .accessibilityHint("Opens label names, issuing services, and eligible appeals")
                 } else {
@@ -1046,37 +1015,21 @@ struct ProfileHeader: View {
         }) {
             Text("Edit Profile")
         }
-        .buttonStyle(.catbird(.outline, size: .md))
+        .buttonStyle(.catbird(.muted, size: .md))
     }
 
     /// Circular chat button that sits to the left of Follow. It, the bell and the
     /// Follow / Following / Edit Profile pills all render 40pt tall.
     private var messageButton: some View {
-        Button(action: openChat) {
-            Group {
-                if isOpeningChat {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: "message")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.accentText)
-                }
-            }
-            .frame(width: 18, height: 18)
-            .padding(11)
-            .overlay(
-                Circle()
-                    .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
-            )
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isOpeningChat)
-        .accessibilityLabel(
-            isOpeningChat
+        CatbirdIconButton(
+            systemImage: "message",
+            label: isOpeningChat
                 ? Text("Opening chat with @\(profile.handle)", comment: "Accessibility label while opening a chat from a profile — %1$@ is the user's handle (without @).")
-                : Text("Message @\(profile.handle)", comment: "Accessibility label for the button to message a user — %1$@ is the user's handle (without @).")
+                : Text("Message @\(profile.handle)", comment: "Accessibility label for the button to message a user — %1$@ is the user's handle (without @)."),
+            kind: .muted,
+            size: .md,
+            isLoading: isOpeningChat,
+            action: openChat
         )
         .accessibilityHint(Text("Opens a conversation without sending a message", comment: "Accessibility hint for the profile message button."))
     }
@@ -1111,66 +1064,70 @@ struct ProfileHeader: View {
     
     @ViewBuilder
     private var subscribeButton: some View {
-        Group {
-            if isSubscribeButtonLoading {
-                ProgressView()
-                    .frame(minWidth: ControlHeight.md * 2.5, minHeight: ControlHeight.md)
-            } else if viewModel.isSubscribedToLabeler {
-                Button(action: {
-                    Task(priority: .userInitiated) {
-                        isSubscribeButtonLoading = true
-                        do {
-                            try await viewModel.unsubscribeFromLabeler()
-                        } catch {
-                            logger.error("Error unsubscribing from labeler: \(error.localizedDescription)")
-                            appState.toastManager.show(
-                                ToastItem(
-                                    message: String(localized: "Couldn’t unsubscribe. Try again.", comment: "Toast shown when unsubscribing from a moderation labeler fails."),
-                                    icon: "exclamationmark.triangle.fill"
-                                )
+        if viewModel.isSubscribedToLabeler {
+            Button(action: {
+                Task(priority: .userInitiated) {
+                    isSubscribeButtonLoading = true
+                    do {
+                        try await viewModel.unsubscribeFromLabeler()
+                    } catch {
+                        logger.error("Error unsubscribing from labeler: \(error.localizedDescription)")
+                        appState.toastManager.show(
+                            ToastItem(
+                                message: String(localized: "Couldn’t unsubscribe. Try again.", comment: "Toast shown when unsubscribing from a moderation labeler fails."),
+                                icon: "exclamationmark.triangle.fill"
                             )
-                        }
-                        isSubscribeButtonLoading = false
+                        )
                     }
-                }) {
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: "checkmark")
-                        Text("Subscribed", comment: "Active button state indicating the viewer is subscribed to this moderation labeler.")
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+                    isSubscribeButtonLoading = false
                 }
-                .buttonStyle(.catbird(.tonal, size: .md))
-            } else {
-                Button(action: {
-                    Task(priority: .userInitiated) {
-                        isSubscribeButtonLoading = true
-                        do {
-                            try await viewModel.subscribeToLabeler()
-                        } catch {
-                            logger.error("Error subscribing to labeler: \(error.localizedDescription)")
-                            appState.toastManager.show(
-                                ToastItem(
-                                    message: String(localized: "Couldn’t subscribe. Try again.", comment: "Toast shown when subscribing to a moderation labeler fails."),
-                                    icon: "exclamationmark.triangle.fill"
-                                )
-                            )
-                        }
-                        isSubscribeButtonLoading = false
-                    }
-                }) {
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: "plus")
-                        Text("Subscribe", comment: "Action button verb to subscribe to a moderation labeler.")
-                    }
+            }) {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: "checkmark")
+                    Text("Subscribed", comment: "Active button state indicating the viewer is subscribed to this moderation labeler.")
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .buttonStyle(.catbird(.primary, size: .md))
             }
+            .buttonStyle(.catbird(.tonal, size: .md, isLoading: isSubscribeButtonLoading))
+        } else {
+            Button(action: {
+                Task(priority: .userInitiated) {
+                    isSubscribeButtonLoading = true
+                    do {
+                        try await viewModel.subscribeToLabeler()
+                    } catch {
+                        logger.error("Error subscribing to labeler: \(error.localizedDescription)")
+                        appState.toastManager.show(
+                            ToastItem(
+                                message: String(localized: "Couldn’t subscribe. Try again.", comment: "Toast shown when subscribing to a moderation labeler fails."),
+                                icon: "exclamationmark.triangle.fill"
+                            )
+                        )
+                    }
+                    isSubscribeButtonLoading = false
+                }
+            }) {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: "plus")
+                    Text("Subscribe", comment: "Action button verb to subscribe to a moderation labeler.")
+                }
+            }
+            .buttonStyle(.catbird(.primary, size: .md, isLoading: isSubscribeButtonLoading))
         }
     }
+
     @ViewBuilder
     private var labelerLikeButton: some View {
-        HStack(spacing: 8) {
-            Button(action: {
+        HStack(spacing: Space.sm) {
+            CatbirdIconButton(
+                systemImage: viewModel.isLabelerLiked ? "heart.fill" : "heart",
+                label: viewModel.isLabelerLiked
+                    ? Text("Unlike labeler", comment: "Accessibility label for button to remove a like from a moderation labeler.")
+                    : Text("Like labeler", comment: "Accessibility label for button to like a moderation labeler."),
+                kind: viewModel.isLabelerLiked ? .tonal : .muted,
+                size: .md,
+                isLoading: isLikeButtonLoading
+            ) {
                 Task(priority: .userInitiated) {
                     isLikeButtonLoading = true
                     do {
@@ -1190,48 +1147,15 @@ struct ProfileHeader: View {
                     }
                     isLikeButtonLoading = false
                 }
-            }) {
-                Group {
-                    if isLikeButtonLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: viewModel.isLabelerLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(viewModel.isLabelerLiked ? .red : .primary)
-                    }
-                }
-                .frame(width: 18, height: 18)
-                .padding(11)
-                .overlay(
-                    Circle()
-                        .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
-                )
-                .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(isLikeButtonLoading)
-            .accessibilityLabel(
-                viewModel.isLabelerLiked
-                    ? Text("Unlike labeler", comment: "Accessibility label for button to remove a like from a moderation labeler.")
-                    : Text("Like labeler", comment: "Accessibility label for button to like a moderation labeler.")
-            )
             
             if viewModel.labelerLikeCount > 0, let labelerUri = viewModel.labelerDetails?.uri {
                 Button {
                     path.append(NavigationDestination.postLikes(labelerUri.uriString()))
                 } label: {
                     Text(viewModel.labelerLikeCount, format: .number)
-                        .appCaption()
-                        .foregroundColor(.secondary)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 10)
-                        .background(
-                            Capsule()
-                                .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
-                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.catbird(.muted, size: .md))
                 .accessibilityLabel("View subscribers")
                 .accessibilityHint("Opens list of users who subscribed to or liked this labeler")
             }

@@ -56,6 +56,8 @@ public final class DesignLintVisitor: SyntaxVisitor {
     private let converter: SourceLocationConverter
     private let ignores: IgnoreDirectiveIndex
     private let exemptions: FileRuleExemptions
+    private var nonCatbirdButtonDepth: Int = 0
+    private var pushedButtonNodeIDs: Set<SyntaxIdentifier> = []
 
     private static let layoutStackTypes: Set<String> = [
         "VStack", "HStack", "LazyVStack", "LazyHStack", "VStackLayout", "HStackLayout", "Grid",
@@ -134,6 +136,10 @@ public final class DesignLintVisitor: SyntaxVisitor {
     // MARK: - Function Calls
 
     public override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        if calleeIdentifier(node) == "Button", !enclosingChainContainsCatbirdButtonStyle(node) {
+            pushedButtonNodeIDs.insert(node.id)
+            nonCatbirdButtonDepth += 1
+        }
         checkCornerRadiusCall(node)
         checkSpacingAndPaddingCall(node)
         checkFontCall(node)
@@ -141,8 +147,15 @@ public final class DesignLintVisitor: SyntaxVisitor {
         checkMaterialCall(node)
         checkAnimationCall(node)
         checkLegacyDesignHelpersCall(node)
+        checkBespokeButtonChrome(node)
         checkSmallTapTarget(node)
         return .visitChildren
+    }
+
+    public override func visitPost(_ node: FunctionCallExprSyntax) {
+        if pushedButtonNodeIDs.remove(node.id) != nil {
+            nonCatbirdButtonDepth -= 1
+        }
     }
 
     // MARK: - Member Accesses
@@ -595,6 +608,114 @@ public final class DesignLintVisitor: SyntaxVisitor {
         }
     }
 
+    /// Catches hand-rolled button chrome applying `.overlay(Circle().stroke(...))`,
+    /// `.overlay(Capsule().stroke(...))`, `.background(Capsule().fill(...))`,
+    /// `.background(Circle().fill(...))`, or `.background(..., in: Circle()/Capsule())`
+    /// inside a `Button` (label closure OR outer modifier chain) instead of
+    /// `.buttonStyle(.catbird(...))` or `CatbirdIconButton`.
+    private func checkBespokeButtonChrome(_ node: FunctionCallExprSyntax) {
+        // 1. Inside a non-Catbird Button body/label closure.
+        if nonCatbirdButtonDepth > 0,
+           let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+           member.base != nil
+        {
+            let modName = member.declName.baseName.text
+            if (modName == "overlay" || modName == "background"),
+               let pattern = bespokeChromePattern(in: node, modifierName: modName)
+            {
+                record(
+                    .bespokeButtonChrome,
+                    at: node,
+                    message: "Hand-rolled button chrome (\(pattern)) inside Button; use .buttonStyle(.catbird(...)) or CatbirdIconButton."
+                )
+            }
+        }
+
+        // 2. Directly chained ON a Button's outer modifier chain (nonCatbirdButtonDepth == 0
+        //    at the parent level, so there is no overlap with case 1).
+        if !isBaseOfEnclosingModifierCall(node) {
+            let chain = extractModifierChain(from: node)
+            guard let rootCall = chain.rootCall, calleeIdentifier(rootCall) == "Button" else {
+                return
+            }
+            let hasCatbirdStyle = chain.modifiers.contains { mod in
+                mod.name == "buttonStyle" && mod.call.arguments.trimmedDescription.contains(".catbird")
+            }
+            guard !hasCatbirdStyle else { return }
+
+            for mod in chain.modifiers where mod.name == "overlay" || mod.name == "background" {
+                if let pattern = bespokeChromePattern(in: mod.call, modifierName: mod.name) {
+                    record(
+                        .bespokeButtonChrome,
+                        at: mod.call,
+                        message: "Hand-rolled button chrome (\(pattern)) on Button; use .buttonStyle(.catbird(...)) or CatbirdIconButton."
+                    )
+                }
+            }
+        }
+    }
+
+    private func bespokeChromePattern(
+        in modifierCall: FunctionCallExprSyntax,
+        modifierName: String
+    ) -> String? {
+        // Check SwiftUI `.background(..., in: Circle())` / `.background(..., in: Capsule())`
+        if modifierName == "background",
+           let inArg = argument(named: "in", in: modifierCall.arguments),
+           let shapeName = pillOrCircleShapeName(inArg.expression)
+        {
+            return ".background(..., in: \(shapeName)())"
+        }
+
+        let allowFill = (modifierName == "background")
+        let finder = BespokeChromeShapeFinder(allowFill: allowFill)
+        finder.walk(modifierCall.arguments)
+        if let trailing = modifierCall.trailingClosure {
+            finder.walk(trailing)
+        }
+        for additional in modifierCall.additionalTrailingClosures {
+            finder.walk(additional.closure)
+        }
+        guard let matched = finder.matchedPattern else { return nil }
+        return ".\(modifierName)(\(matched))"
+    }
+
+    private func pillOrCircleShapeName(_ expr: ExprSyntax) -> String? {
+        if let call = expr.as(FunctionCallExprSyntax.self),
+           let ident = calleeIdentifier(call),
+           ident == "Circle" || ident == "Capsule"
+        {
+            return ident
+        }
+        if let member = expr.as(MemberAccessExprSyntax.self),
+           member.base == nil
+        {
+            let name = member.declName.baseName.text
+            if name == "circle" { return "Circle" }
+            if name == "capsule" { return "Capsule" }
+        }
+        return nil
+    }
+
+    private func enclosingChainContainsCatbirdButtonStyle(_ buttonCall: FunctionCallExprSyntax) -> Bool {
+        var parent = buttonCall.parent
+        while let p = parent {
+            if let member = p.as(MemberAccessExprSyntax.self),
+               let call = member.parent?.as(FunctionCallExprSyntax.self)
+            {
+                if member.declName.baseName.text == "buttonStyle",
+                   call.arguments.trimmedDescription.contains(".catbird")
+                {
+                    return true
+                }
+                parent = call.parent
+            } else {
+                break
+            }
+        }
+        return false
+    }
+
     /// Flags interactive controls (`Button`, `Link`, `Menu`, or `.onTapGesture` chains)
     /// that clamp their own frame to `< 44pt` without compensating `minWidth`/`minHeight >= 44`,
     /// `ControlHeight.minHitTarget`, `.contentShape(...)`, or `.buttonStyle(.catbird(...))`.
@@ -849,5 +970,50 @@ public final class DesignLintVisitor: SyntaxVisitor {
             .replacingOccurrences(of: "  ", with: " ")
         if compact.count <= max { return compact }
         return String(compact.prefix(max)) + "…"
+    }
+}
+
+/// Inspects an `.overlay(...)` or `.background(...)` subtree for bespoke
+/// `Circle().stroke(...)` / `Capsule().stroke(...)` / `Circle().fill(...)` / `Capsule().fill(...)` chrome.
+private final class BespokeChromeShapeFinder: SyntaxVisitor {
+    let allowFill: Bool
+    private(set) var matchedPattern: String?
+
+    init(allowFill: Bool) {
+        self.allowFill = allowFill
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        if matchedPattern != nil { return .skipChildren }
+        if let member = node.calledExpression.as(MemberAccessExprSyntax.self) {
+            let method = member.declName.baseName.text
+            let isStroke = (method == "stroke" || method == "strokeBorder")
+            let isFill = allowFill && method == "fill"
+            if isStroke || isFill, let shapeName = rootCircleOrCapsuleName(member.base) {
+                matchedPattern = "\(shapeName)().\(method)(...)"
+                return .skipChildren
+            }
+        }
+        return .visitChildren
+    }
+
+    private func rootCircleOrCapsuleName(_ expr: ExprSyntax?) -> String? {
+        var current = expr
+        while let cur = current {
+            if let call = cur.as(FunctionCallExprSyntax.self) {
+                if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self),
+                   ref.baseName.text == "Circle" || ref.baseName.text == "Capsule"
+                {
+                    return ref.baseName.text
+                }
+                if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+                    current = member.base
+                    continue
+                }
+            }
+            break
+        }
+        return nil
     }
 }

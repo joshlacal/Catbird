@@ -122,7 +122,7 @@ struct MessagesNavigationFixture: View {
       }
     }
     .font(.caption2)
-    .buttonStyle(.bordered)
+    .buttonStyle(.catbird(.muted, size: .sm))
     .padding(.horizontal, 4)
     .padding(.vertical, 2)
     .background(.background)

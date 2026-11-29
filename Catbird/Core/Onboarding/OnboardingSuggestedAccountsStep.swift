@@ -107,13 +107,13 @@ public struct OnboardingSuggestedAccountsStep: View {
                             .appFont(AppTextRole.subheadline)
                             .foregroundStyle(.primary)
                         Spacer()
-                        Button {
+                        CatbirdIconButton(
+                            systemImage: "xmark",
+                            label: Text("Dismiss"),
+                            kind: .quiet,
+                            size: .sm
+                        ) {
                             self.followAllError = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .appFont(AppTextRole.caption)
-                                .fontWeight(.bold)
-                                .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -137,9 +137,7 @@ public struct OnboardingSuggestedAccountsStep: View {
                             } label: {
                                 Text("Follow All", comment: "Button action to follow all suggested accounts in onboarding.")
                             }
-                            .appFont(AppTextRole.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(.accent)
+                            .buttonStyle(.catbird(.quiet, size: .sm))
                         }
                     }
                 }
@@ -162,8 +160,7 @@ public struct OnboardingSuggestedAccountsStep: View {
                 Button("Skip for Now") {
                     onSkip()
                 }
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.catbird(.quiet, size: .md))
             }
             .padding(.horizontal, 24)
             .padding(.top, 12)

@@ -4,6 +4,7 @@ import SwiftUI
 public struct SearchFilterBar: View {
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
 
   public let activeFilterCount: Int
   public let summaryItems: [SearchFilterSummaryItem]
@@ -66,41 +67,20 @@ public struct SearchFilterBar: View {
 
   private var filtersChip: some View {
     Button(action: onFiltersTap) {
-      HStack(spacing: 5) {
+      HStack(spacing: Space.xs) {
         Image(systemName: activeFilterCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-          .appFont(AppTextRole.subheadline)
         Text("Filters", comment: "Button chip to open post search filters")
-          .appFont(AppTextRole.subheadline.weight(.medium))
         if activeFilterCount > 0 {
           Text(activeFilterCount, format: .number)
-            .appFont(AppTextRole.caption2)
-            .fontWeight(.semibold)
-            .foregroundStyle(.white)
-            .frame(minWidth: 16, minHeight: 16)
-            .background(Circle().fill(Color.accentColor))
+            .appFont(AppTextRole.caption2.weight(.semibold), monospacedDigits: true)
+            .foregroundStyle(theme.onAccent)
+            .padding(.horizontal, Space.xs)
+            .frame(minWidth: Space.lg, minHeight: Space.lg)
+            .background(Capsule(style: .continuous).fill(theme.accentChrome))
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 6)
-      .foregroundStyle(activeFilterCount > 0 ? Color.accentColor : Color.dynamicText(appState.themeManager, style: .primary, currentScheme: colorScheme))
-      .background(
-        Capsule(style: .continuous).fill(
-          activeFilterCount > 0
-            ? Color.accentColor.opacity(0.15)
-            : Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme)
-        )
-      )
-      .overlay(
-        Capsule(style: .continuous)
-          .stroke(
-            activeFilterCount > 0
-              ? Color.accentColor.opacity(0.3)
-              : Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme),
-            lineWidth: 0.5
-          )
-      )
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.catbird(activeFilterCount > 0 ? .tonal : .muted, size: .sm))
     .accessibilityIdentifier("searchFiltersButton")
     .accessibilityLabel(
       activeFilterCount > 0

@@ -56,11 +56,11 @@ private struct BrowseFeedToolbar: ViewModifier {
         .buttonStyle(.glassProminent)
     } else {
       Button("Browse Feed", action: action)
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.catbird(.primary, size: .md))
     }
     #else
     Button("Browse Feed", action: action)
-      .buttonStyle(.borderedProminent)
+      .buttonStyle(.catbird(.primary, size: .md))
     #endif
   }
 }

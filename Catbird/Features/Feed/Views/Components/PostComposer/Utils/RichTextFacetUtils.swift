@@ -287,19 +287,8 @@ struct LinkCreationDialog: View {
         
         ToolbarItem(placement: .confirmationAction) {
           Button("Add Link") { createLink() }
-          .disabled(!isValidURL)
-          #if os(iOS)
-          .adaptiveGlassEffect(
-            style: .accentTinted,
-            in: Capsule(),
-            interactive: true
-          )
-          #else
-          .background(isValidURL ? Color.accentColor : Color.gray, in: Capsule())
-          #endif
-          .foregroundColor(.white)
-          .padding(.horizontal, 16)
-          .padding(.vertical, 8)
+            .buttonStyle(.catbird(.primary, size: .sm))
+            .disabled(!isValidURL)
         }
       }
       .onAppear {
@@ -404,20 +393,11 @@ struct LinkCreationDialog: View {
   
   private var quickSuggestionsView: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         ForEach(quickSuggestions, id: \.self) { suggestion in
-          Button(action: {
+          CatbirdChip(title: Text(suggestion), size: .sm) {
             urlText = suggestion
-          }) {
-            Text(suggestion)
-              .appFont(AppTextRole.caption)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 6)
-              .background(Color.accentColor.opacity(0.1))
-              .foregroundColor(.accentColor)
-              .cornerRadius(16)
           }
-          .buttonStyle(.plain)
         }
       }
       .padding(.horizontal, 1)

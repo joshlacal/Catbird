@@ -135,13 +135,14 @@ struct ChatMessageComposerView: View {
 
         Spacer()
 
-        Button {
-          attachedPost = nil
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .foregroundColor(.secondary)
+        CatbirdIconButton(
+          systemImage: "xmark.circle.fill",
+          label: "Remove post",
+          size: .sm,
+          style: .quiet
+        ) {
+          self.attachedPost = nil
         }
-        .accessibilityLabel("Remove post")
       }
 
       VStack(alignment: .leading, spacing: 4) {
@@ -252,20 +253,15 @@ struct ChatMessageComposerView: View {
   }
 
   private var sendButton: some View {
-    Button {
-      sendMessage()
-    } label: {
-      Image(systemName: "arrow.up")
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(canSend ? Color.white : Color.secondary)
-        .frame(width: DesignTokens.Size.buttonSM, height: DesignTokens.Size.buttonSM)
-        .background(canSend ? Color.accentColor : Color.secondary.opacity(0.15))
-        .clipShape(.circle)
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Circle())
+    CatbirdIconButton(
+      systemImage: "arrow.up",
+      label: "Send message",
+      size: .sm,
+      style: canSend ? .primary : .muted
+    ) {
+      self.sendMessage()
     }
     .disabled(!canSend)
-    .accessibilityLabel("Send message")
     .accessibilityIdentifier("chat.composer.sendButton.\(accessibilityConvoIdPrefix)")
   }
 

@@ -55,21 +55,18 @@ struct FullscreenVideoPlayerView: View {
         #elseif os(iOS)
         VStack(spacing: 0) {
             HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .appFont(AppTextRole.body).fontWeight(.semibold)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                CatbirdIconButton(
+                    systemImage: "xmark",
+                    label: "Close Video",
+                    size: .md,
+                    style: .glass
+                ) {
+                    self.dismiss()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Video")
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.xs)
 
             AVPlayerViewControllerWrapper(player: originalPlayer, model: model)
                 .ignoresSafeArea(edges: .bottom)

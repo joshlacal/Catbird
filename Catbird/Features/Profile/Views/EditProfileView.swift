@@ -196,6 +196,7 @@ struct EditProfileView: View {
         imagePickerType = .avatar
         showingImagePicker = true
       } label: {
+        // design-lint:ignore:next bespoke_button_chrome -- reason: 80pt profile avatar photo picker cutout ring (DECISIONS.md)
         ZStack {
           avatarContent
             .frame(width: 80, height: 80)

@@ -124,3 +124,15 @@ custom_rules:
       - number
     message: "Legacy Material breaks iOS 26 Liquid Glass / True Black parity; use .catbirdGlass(...) or themed surfaces."
     severity: error
+
+  no_bordered_button_style:
+    name: "No legacy .bordered/.borderedProminent ButtonStyle"
+    regex: '\.buttonStyle\(\.(bordered|borderedProminent)\b|\bBordered(Prominent)?ButtonStyle\('
+    included: 'Catbird/(App|Core|Features)/|(CatbirdFeedWidget|CatbirdNotificationWidget|NotificationServiceExtension|SharedDraftImporter)/'
+    excluded: 'Core/UI/Kit/|Packages/CatbirdDesignSystem/|_trash/|Core/UI/DesignTokens\.swift$'
+    match_kinds:
+      - identifier
+      - keyword
+      - number
+    message: "Use .buttonStyle(.catbird(...)) or CatbirdIconButton instead of .bordered/.borderedProminent."
+    severity: error

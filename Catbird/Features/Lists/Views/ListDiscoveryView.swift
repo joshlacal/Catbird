@@ -430,16 +430,14 @@ struct DiscoveryListRow: View {
           } label: {
             Text("View List", comment: "Action button to open a discovered user list.")
           }
-          .buttonStyle(.catbird(.tonal, size: .md))
-          .frame(maxWidth: .infinity)
+          .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
           
           Button {
             onFollow()
           } label: {
             Text("Follow", comment: "Action button verb to subscribe to or follow a discovered list.")
           }
-          .buttonStyle(.catbird(.primary, size: .md))
-          .frame(maxWidth: .infinity)
+          .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
         }
       }
       .padding(.vertical, 8)

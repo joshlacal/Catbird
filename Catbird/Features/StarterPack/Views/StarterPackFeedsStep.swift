@@ -37,14 +37,15 @@ struct StarterPackFeedsStep: View {
                     }
                 
                 if !searchQuery.isEmpty {
-                    Button {
+                    CatbirdIconButton(
+                        systemImage: "xmark.circle.fill",
+                        label: Text("Clear search", comment: "Button to clear the feed search query."),
+                        kind: .quiet,
+                        size: .sm
+                    ) {
                         searchQuery = ""
                         searchResults = []
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
                     }
-                    .accessibilityLabel(Text("Clear search", comment: "Button to clear the feed search query."))
                 }
             }
             .padding(10)
@@ -149,17 +150,14 @@ struct StarterPackFeedsStep: View {
                             
                             Spacer()
                             
-                            Button {
+                            CatbirdIconButton(
+                                systemImage: "xmark",
+                                label: Text("Remove \(feed.displayName)", comment: "Accessibility label on button to remove a selected feed from the starter pack. Placeholder is the feed name."),
+                                kind: .muted,
+                                size: .sm
+                            ) {
                                 draft.removeFeed(uri: feed.uri)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
-                                    .padding(6)
-                                    .background(Circle().fill(Color.systemGray5))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("Remove \(feed.displayName)", comment: "Accessibility label on button to remove a selected feed from the starter pack. Placeholder is the feed name."))
                         }
                         .padding(.vertical, 4)
                     }
@@ -220,26 +218,24 @@ struct StarterPackFeedsStep: View {
             Spacer()
             
             if isSelected {
-                Button {
+                CatbirdIconButton(
+                    systemImage: "checkmark",
+                    label: Text("Remove \(feed.displayName)", comment: "Accessibility label on button to remove a selected feed from the starter pack. Placeholder is the feed name."),
+                    kind: .tonal,
+                    size: .sm
+                ) {
                     draft.removeFeed(uri: feed.uri)
-                } label: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                        .appFont(AppTextRole.title3)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Remove \(feed.displayName)", comment: "Accessibility label on button to remove a selected feed from the starter pack. Placeholder is the feed name."))
             } else {
-                Button {
+                CatbirdIconButton(
+                    systemImage: "plus",
+                    label: Text("Add \(feed.displayName)", comment: "Accessibility label on button to add a feed to the starter pack. Placeholder is the feed name."),
+                    kind: canAdd ? .primary : .muted,
+                    size: .sm
+                ) {
                     _ = draft.addFeed(feed)
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .foregroundColor(canAdd ? Color.accentColor : Color.gray)
-                        .appFont(AppTextRole.title3)
                 }
-                .buttonStyle(.plain)
                 .disabled(!canAdd)
-                .accessibilityLabel(Text("Add \(feed.displayName)", comment: "Accessibility label on button to add a feed to the starter pack. Placeholder is the feed name."))
             }
         }
         .padding(.vertical, 4)

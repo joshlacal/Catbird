@@ -105,30 +105,20 @@ struct UnifiedSystemMessageView: View {
     Button {
       onToggleGroup?()
     } label: {
-      HStack(spacing: 6) {
+      HStack(spacing: Space.xs) {
         Image(systemName: "bubble.left.and.bubble.right")
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
 
         Text("\(message.systemGroupEvents?.count ?? 0) chat updates")
           .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
-          .foregroundStyle(.secondary)
 
         Image(systemName: message.isExpanded ? "chevron.up" : "chevron.down")
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 6)
-      .background(
-        Capsule()
-          .fill(Color.secondary.opacity(0.12))
-      )
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.catbird(.muted, size: .sm))
     .frame(maxWidth: .infinity)
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
     .accessibilityLabel(
       message.isExpanded
         ? Text(

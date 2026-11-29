@@ -1284,7 +1284,7 @@ struct ThreadSummarySheet: View {
 
         if state.canRetryThreadSummary && !state.isThreadSummaryLoading {
           Button("Try Again", action: onRetry)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.catbird(.primary, size: .md))
         }
 
         Text("Summaries run on-device with Apple Intelligence.")

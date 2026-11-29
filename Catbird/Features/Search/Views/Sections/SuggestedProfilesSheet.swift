@@ -88,6 +88,7 @@ struct SuggestedProfilesSheet: View {
             Text("Check back later for accounts you might like.")
         } actions: {
             Button("Try Again", action: onRefresh)
+                .buttonStyle(.catbird(.primary, size: .md))
         }
         .padding(.vertical, 24)
         .mainContentFrame()

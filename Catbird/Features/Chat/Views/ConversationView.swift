@@ -465,22 +465,20 @@ private struct ConversationInputBar: View {
 
           Spacer(minLength: 0)
 
-          Button {
-            dataSource.draft.value.replyTarget = nil
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+          CatbirdIconButton(
+            systemImage: "xmark.circle.fill",
+            label: "Cancel reply",
+            size: .sm,
+            style: .quiet
+          ) {
+            self.dataSource.draft.value.replyTarget = nil
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Cancel reply")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.xs)
+        .catbirdCard(.embed, radius: .sm)
+        .padding(.horizontal, Space.md)
+        .padding(.bottom, Space.xs)
         .transition(.move(edge: .bottom).combined(with: .opacity))
       }
 

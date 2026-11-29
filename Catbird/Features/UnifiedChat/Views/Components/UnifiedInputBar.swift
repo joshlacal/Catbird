@@ -40,15 +40,16 @@ struct UnifiedInputBar: View {
   // MARK: - Input Row
 
   private var inputRow: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.sm) {
       // Attach button (optional)
       if let onAttach = onAttachTapped {
-        Button(action: onAttach) {
-          Image(systemName: "plus.circle.fill")
-            .appFont(AppTextRole.title2)
-            .foregroundStyle(.secondary)
-        }
-        .accessibilityLabel("Attach media")
+        CatbirdIconButton(
+          systemImage: "plus",
+          label: "Attach media",
+          size: .sm,
+          style: .muted,
+          action: onAttach
+        )
         .accessibilityHint("Adds photos or media to your message")
       }
 
@@ -71,40 +72,45 @@ struct UnifiedInputBar: View {
           return .ignored
         }
         #endif
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
         .background(
-          Capsule()
-            .fill(showsInputBackground ? Color.gray.opacity(0.1) : Color.clear)
+          Radius.capsule
+            .fill(showsInputBackground ? Color.secondary.opacity(0.1) : Color.clear)
         )
 
       // Send or Mic button
       if canSend {
-        Button(action: sendMessage) {
-          Image(systemName: "arrow.up.circle.fill")
-            .appFont(AppTextRole.title2)
-            .foregroundStyle(Color.accentColor)
+        CatbirdIconButton(
+          systemImage: "arrow.up",
+          label: "Send message",
+          size: .sm,
+          style: .primary
+        ) {
+          self.sendMessage()
         }
-        .animation(.easeInOut(duration: 0.2), value: canSend)
-        .accessibilityLabel("Send message")
+        .catbirdAnimation(MotionIntent.instant, value: canSend)
         .accessibilityHint("Sends the current message")
       } else if let onMic = onMicTapped {
-        Button(action: onMic) {
-          Image(systemName: "mic.circle.fill")
-            .appFont(AppTextRole.title2)
-            .foregroundStyle(isRecording ? Color.red : Color.secondary)
-        }
-        .animation(.easeInOut(duration: 0.2), value: isRecording)
-        .accessibilityLabel(isRecording ? "Stop voice recording" : "Record voice message")
+        CatbirdIconButton(
+          systemImage: isRecording ? "stop.fill" : "mic.fill",
+          label: isRecording ? "Stop voice recording" : "Record voice message",
+          size: .sm,
+          style: isRecording ? .destructive : .muted,
+          action: onMic
+        )
+        .catbirdAnimation(MotionIntent.instant, value: isRecording)
         .accessibilityHint(isRecording ? "Stops recording and attaches audio" : "Begins recording a voice message")
       } else {
-        Button(action: sendMessage) {
-          Image(systemName: "arrow.up.circle.fill")
-            .appFont(AppTextRole.title2)
-            .foregroundStyle(Color.secondary.opacity(0.5))
+        CatbirdIconButton(
+          systemImage: "arrow.up",
+          label: "Send message",
+          size: .sm,
+          style: .muted
+        ) {
+          self.sendMessage()
         }
         .disabled(true)
-        .accessibilityLabel("Send message")
         .accessibilityHint("Type a message or attach an item to send")
       }
     }
@@ -114,8 +120,8 @@ struct UnifiedInputBar: View {
 
   @ViewBuilder
   private func attachedEmbedPreview(_ embed: UnifiedEmbed) -> some View {
-    HStack {
-      VStack(alignment: .leading, spacing: 4) {
+    HStack(spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(embedTitle(for: embed))
           .appFont(AppTextRole.caption)
           .fontWeight(.medium)
@@ -129,21 +135,19 @@ struct UnifiedInputBar: View {
 
       Spacer()
 
-      Button {
-        onRemoveEmbed?()
-      } label: {
-        Image(systemName: "xmark.circle.fill")
-          .foregroundStyle(.secondary)
+      CatbirdIconButton(
+        systemImage: "xmark.circle.fill",
+        label: "Remove attached item",
+        size: .sm,
+        style: .quiet
+      ) {
+        self.onRemoveEmbed?()
       }
-      .accessibilityLabel("Remove attached item")
       .accessibilityHint("Removes the current attachment")
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background(
-      RoundedRectangle(cornerRadius: 12)
-        .fill(Color.gray.opacity(0.1))
-    )
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .catbirdCard(.embed)
   }
 
   private func embedTitle(for embed: UnifiedEmbed) -> String {
@@ -208,19 +212,8 @@ struct UnifiedInputBar: View {
 // MARK: - Liquid Glass Background
 
 private extension View {
-  @ViewBuilder
   func inputBarBackground() -> some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      self
-        .background(.clear)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-    } else {
-      self
-        .background(
-          RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .fill(Material.regularMaterial)
-        )
-    }
+    self.catbirdGlass(.regular, in: Radius.xl.shape, interactive: false, tinted: false)
   }
 }
 

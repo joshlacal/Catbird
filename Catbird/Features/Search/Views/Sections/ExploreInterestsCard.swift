@@ -49,15 +49,13 @@ public struct ExploreInterestsCard: View {
 
         Spacer()
 
-        Button(action: onDismiss) {
-          Image(systemName: "xmark")
-            .appFont(AppTextRole.caption.weight(.semibold))
-            .foregroundColor(.secondary)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Hide this card")
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: "Hide this card",
+          kind: .quiet,
+          size: .sm,
+          action: onDismiss
+        )
       }
 
       if !userInterests.isEmpty {

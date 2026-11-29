@@ -371,33 +371,13 @@ struct Post: View, Equatable {
 
     private var translationButton: some View {
         Button(action: toggleTranslation) {
-            HStack(spacing: 6) {
-                if isTranslating {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                    Text("Translating…")
-                        .customScaledFont(size: 12, weight: .medium, relativeTo: .caption)
-                } else {
-                    Image(systemName: showTranslation ? "globe.americas.fill" : "globe.americas")
-                        .imageScale(.small)
-                    
-                    Text(showTranslation ? "Hide Translation" : "Translate")
-                        .customScaledFont(size: 12, weight: .medium, relativeTo: .caption)
-                }
+            HStack(spacing: Space.xs) {
+                Image(systemName: showTranslation ? "globe.americas.fill" : "globe.americas")
+                    .imageScale(.small)
+                Text(showTranslation ? "Hide Translation" : "Translate")
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 8)
-            .background(
-                Capsule()
-                    .fill(Color.accentColor.opacity(0.12))
-            )
-            .foregroundColor(.accentColor)
-            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
-        .disabled(isTranslating)
+        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isTranslating))
         .accessibilityLabel(isTranslating ? Text("Translating…") : Text(showTranslation ? "Hide Translation" : "Translate"))
         .accessibilityHint(showTranslation ? Text("Show the original post") : Text("Translate into \(languageName(for: targetLanguage))"))
     }

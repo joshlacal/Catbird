@@ -134,8 +134,32 @@ struct CatalogFeedSurface: View {
       }
       .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       .navigationTitle(Text(verbatim: "Following"))
+      .modifier(CatalogComposeFABOverlay())
     }
     .accessibilityIdentifier("catalog.surface.content.feed")
+  }
+}
+
+/// Shows the compose FAB over the catalog feed where the app has one (iOS).
+private struct CatalogComposeFABOverlay: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.overlay(alignment: .bottomTrailing) {
+      FAB(
+        composeAction: {},
+        feedsAction: {},
+        showFeedsButton: false,
+        newPostAction: {},
+        showDraftsAction: {},
+        takePhotoAction: {},
+        recordVideoAction: {}
+      )
+      .padding(.trailing, Space.lg)
+      .padding(.bottom, Space.lg)
+    }
+    #else
+    content
+    #endif
   }
 }
 
@@ -193,6 +217,7 @@ struct CatalogThreadSurface: View {
       }
       .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       .navigationTitle(Text(verbatim: "Post"))
+      .platformInlineNavigationTitle()
     }
     .accessibilityIdentifier("catalog.surface.content.thread")
   }
@@ -204,7 +229,8 @@ struct CatalogProfileSurface: View {
   let appState: AppState
   @Environment(\.colorScheme) private var colorScheme
   @State private var path = NavigationPath()
-  @State private var followState: FollowButtonState = .notFollowing
+  @State private var followState: FollowButtonState = .following
+  @State private var isSubscribed = false
   @State private var selectedTab = 0
 
   var body: some View {
@@ -242,15 +268,31 @@ struct CatalogProfileSurface: View {
         .frame(height: 112)
         .catbirdClip(.md)
 
-      HStack(alignment: .center, spacing: Space.md) {
+      HStack(alignment: .center, spacing: Space.sm) {
         AsyncProfileImage(
           url: profile?.finalAvatarURL(),
           size: AvatarSize.xl,
           did: profile?.did.didString() ?? PreviewContainer.fixtureUserDID
         )
         Spacer(minLength: Space.sm)
-        FollowButton(state: followState, size: .regular) {
-          followState = followState == .following ? .notFollowing : .following
+        HStack(spacing: Space.sm) {
+          CatbirdIconButton(
+            systemImage: "message",
+            label: Text(verbatim: "Message"),
+            kind: .muted,
+            size: .md
+          ) {}
+          FollowButton(state: followState, size: .regular) {
+            followState = followState == .following ? .notFollowing : .following
+          }
+          CatbirdIconButton(
+            systemImage: isSubscribed ? "bell.fill" : "bell",
+            label: Text(verbatim: "Post notifications"),
+            kind: isSubscribed ? .tonal : .muted,
+            size: .md
+          ) {
+            isSubscribed.toggle()
+          }
         }
       }
 
