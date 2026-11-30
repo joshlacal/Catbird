@@ -52,7 +52,10 @@ struct RichEditorContainer: View {
       onGenmojiDetected: onGenmojiDetected,
       onTextChanged: nil,
       onAttributedTextChanged: { attributed in
-        onTextChanged(NSAttributedString(attributed), 0)
+        // This editor doesn't report its selection, so treat the end of the text as the
+        // cursor; with 0, @ mention suggestions never came up on macOS.
+        let text = NSAttributedString(attributed)
+        onTextChanged(text, text.length)
       },
       onLinkCreationRequested: onLinkCreationRequested
     )
