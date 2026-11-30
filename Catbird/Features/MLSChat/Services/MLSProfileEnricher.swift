@@ -11,10 +11,18 @@ actor MLSProfileEnricher {
   private var profileCache: [String: ProfileData] = [:]
   // Track when each profile was last fetched from the network
   private var profileFetchedAt: [String: Date] = [:]
+  // Coalesce concurrent network fetches for the same canonical DID across actor suspension points
+  private var inFlightTasks: [String: Task<Void, Never>] = [:]
   // Re-fetch profiles older than this interval
   private static let profileStaleInterval: TimeInterval = 3600  // 1 hour
 
   nonisolated static func canonicalDID(_ did: String) -> String {
+    if !did.utf8.contains(UInt8(ascii: "#")),
+       let first = did.utf8.first, first > UInt8(ascii: " "),
+       let last = did.utf8.last, last > UInt8(ascii: " ")
+    {
+      return did
+    }
     let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? trimmed
   }
@@ -165,6 +173,7 @@ actor MLSProfileEnricher {
   func clearCache() {
     profileCache.removeAll()
     profileFetchedAt.removeAll()
+    inFlightTasks.removeAll()
     logger.debug("Profile cache cleared")
   }
 
@@ -206,12 +215,37 @@ actor MLSProfileEnricher {
   }
 
   private func fetchProfilesInBatches(_ dids: [String], using client: ATProtoClient, currentUserDID: String? = nil) async {
+    var waiters: [Task<Void, Never>] = []
+    var toLaunch: [String] = []
+
+    for did in dids {
+      if let existingTask = inFlightTasks[did] {
+        waiters.append(existingTask)
+      } else {
+        toLaunch.append(did)
+      }
+    }
+
     // AT Protocol getProfiles supports up to 25 actors per request
     let batchSize = 25
-    let batches = dids.chunked(into: batchSize)
+    let batches = toLaunch.chunked(into: batchSize)
 
     for batch in batches {
-      await fetchProfileBatch(batch, using: client, currentUserDID: currentUserDID)
+      let task = Task {
+        await self.fetchProfileBatch(batch, using: client, currentUserDID: currentUserDID)
+      }
+      for did in batch {
+        inFlightTasks[did] = task
+      }
+      waiters.append(task)
+    }
+
+    for task in waiters {
+      await task.value
+    }
+
+    for did in toLaunch {
+      inFlightTasks.removeValue(forKey: did)
     }
   }
 

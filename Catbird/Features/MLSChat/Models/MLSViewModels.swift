@@ -130,7 +130,7 @@ extension BlueCatbirdChatDefs.ConversationState {
 
 extension BlueCatbirdChatDefs.ConversationState {
   var conversationId: String { coordinates.conversationId }
-  var groupId: String { coordinates.groupId.data.map { String(format: "%02x", $0) }.joined() }
+  var groupId: String { coordinates.groupId.data.hexEncodedString() }
   var epoch: Int { coordinates.epoch }
   var resetGeneration: Int { coordinates.generation }
   var members: [BlueCatbirdChatDefs.ParticipantView] { participants }
