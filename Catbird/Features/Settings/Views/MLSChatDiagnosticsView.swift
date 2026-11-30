@@ -246,8 +246,8 @@ struct MLSChatDiagnosticsView: View {
       let fetched = MLSDiagnostics.recent(limit: 100)
       let exported = fetched.isEmpty ? "" : MLSDiagnostics.exportText()
       let indexed = Self.buildIndexedRecords(fetched)
-      guard !Task.isCancelled else { return }
       await MainActor.run {
+        guard !Task.isCancelled else { return }
         self.records = indexed
         self.cachedExportText = exported
         self.isLoading = false

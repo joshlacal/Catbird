@@ -54,7 +54,6 @@ struct LabyrinthSettingsAndRestoreView: View {
   /// Whether the backup on the server lists a usable passkey. `nil` until it has been read.
   @State private var serverHasPasskey: Bool?
   @State private var isConfirmingAdditionalPasskey = false
-  @State private var cachedResolvedDeviceID: String?
   @State private var inFlightMaterialRefreshTask: Task<Void, Never>?
   @State private var needsTrailingMaterialRefresh = false
 
@@ -754,13 +753,6 @@ struct LabyrinthSettingsAndRestoreView: View {
     if let currentDeviceId, !currentDeviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return currentDeviceId
     }
-    if let cachedResolvedDeviceID, !cachedResolvedDeviceID.isEmpty {
-      return cachedResolvedDeviceID
-    }
-    return computeCurrentDeviceIdFromDefaults()
-  }
-
-  private func computeCurrentDeviceIdFromDefaults() -> String? {
     guard let coordinator else { return nil }
     let sharedDefaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier)
     if let stored = sharedDefaults?.string(forKey: "mlsDeviceId_\(coordinator.accountDidHash)"),
@@ -866,6 +858,7 @@ struct LabyrinthSettingsAndRestoreView: View {
   private func refreshDeviceMetadata() async {
     let actorDeviceId = resolvedCurrentDeviceId ?? appState?.resolvedMLSDeviceID() ?? ""
     if let coordinator, let coordDevices = try? await coordinator.listDevices(), !coordDevices.isEmpty {
+      guard !Task.isCancelled else { return }
       var mapped: [String: DeviceRowModel] = [:]
       for dev in coordDevices {
         let row = DeviceRowModel(dev, currentDeviceId: actorDeviceId)
@@ -877,10 +870,12 @@ struct LabyrinthSettingsAndRestoreView: View {
       self.fetchedDeviceMetadataByID = mapped
       return
     }
-    guard let appState, appState.client != nil, !actorDeviceId.isEmpty else { return }
+    guard !Task.isCancelled,
+          let appState, appState.client != nil, !actorDeviceId.isEmpty else { return }
     do {
       guard let mlsClient = await appState.getMLSAPIClient() else { return }
       if let output = try await mlsClient.getOwnDevices(actorDeviceId: actorDeviceId) {
+        guard !Task.isCancelled else { return }
         self.fetchedDeviceMetadataByID = Self.mapOwnDevicesByID(
           output.items,
           currentDeviceId: actorDeviceId
@@ -898,9 +893,11 @@ struct LabyrinthSettingsAndRestoreView: View {
     }
     inFlightMaterialRefreshTask = Task { @MainActor in
       repeat {
+        guard !Task.isCancelled else { return }
         needsTrailingMaterialRefresh = false
         await refreshRecoveryMaterial()
-      } while needsTrailingMaterialRefresh && !Task.isCancelled
+      } while needsTrailingMaterialRefresh
+      guard !Task.isCancelled else { return }
       inFlightMaterialRefreshTask = nil
     }
   }
@@ -910,8 +907,10 @@ struct LabyrinthSettingsAndRestoreView: View {
     lastFlushOutcome = coordinator.lastBackupFlushOutcome
     do {
       let latest = try await coordinator.labyrinthStatus()
+      guard !Task.isCancelled else { return }
       applyRecoveryStatus(latest)
     } catch {
+      guard !Task.isCancelled else { return }
       status = nil
       recoveryCodeReceipt = nil
       revocationReceipt = nil
@@ -974,7 +973,6 @@ struct LabyrinthSettingsAndRestoreView: View {
   /// refresh finishing must not re-enable buttons under one.
   private func refreshStatus() async {
     guard let coordinator else { return }
-    self.cachedResolvedDeviceID = self.computeCurrentDeviceIdFromDefaults()
     self.lastFlushOutcome = coordinator.lastBackupFlushOutcome
 
     async let statusResult: Result<LabyrinthBackupStatus, Error> = {
@@ -994,6 +992,7 @@ struct LabyrinthSettingsAndRestoreView: View {
       approvalTask,
       devicesTask
     )
+    guard !Task.isCancelled else { return }
     self.isPendingDeviceApproval = pendingApproval
     self.approvalState = loadedApproval
 
@@ -1163,6 +1162,7 @@ struct LabyrinthSettingsAndRestoreView: View {
     let linked = LabyrinthPasskeyPolicy.hasUsablePasskey(
       try await coordinator.listRecoveryMethods().map { ($0.mechanism, $0.revoked) }
     )
+    guard !Task.isCancelled else { throw CancellationError() }
     self.serverHasPasskey = linked
     return linked
   }

@@ -788,9 +788,11 @@ struct MLSChatPerformanceTests {
 
   @Test("WP-4 send service-auth pre-warm fires on healthy thread appear/composer focus and suppresses when blocked or bursty")
   func sendServiceAuthPreWarmGatingAndComposerFocus() {
+    var warmedConversations: [String] = []
     let performer = MLSMessageActionPerformer(
       edit: { _, _, _ in },
-      unsend: { _, _ in }
+      unsend: { _, _ in },
+      warmSendServiceAuth: { warmedConversations.append($0) }
     )
     let ds = MLSConversationDataSource(
       conversationId: "convo-wp4-warm",
@@ -801,12 +803,12 @@ struct MLSChatPerformanceTests {
 
     // Before consent is resolved (`isSendBlockedByRecovery == true`), pre-warm is suppressed:
     ds.warmSendServiceAuthIfNeeded()
-    #expect(ds.sendAuthWarmRequestCount == 0)
+    #expect(warmedConversations.isEmpty)
 
     // Pending inbound request still blocks sends -> pre-warm stays suppressed:
     ds.setActionConsentForTesting(resolved: true, pending: true)
     ds.warmSendServiceAuthIfNeeded()
-    #expect(ds.sendAuthWarmRequestCount == 0)
+    #expect(warmedConversations.isEmpty)
 
     // Healthy accepted conversation -> composer focus pre-warms immediately and coalesces rapid keystrokes:
     ds.setActionConsentForTesting(resolved: true, pending: false)
@@ -845,11 +847,11 @@ struct MLSChatPerformanceTests {
     #else
     ds.warmSendServiceAuthIfNeeded()
     #endif
-    #expect(ds.sendAuthWarmRequestCount == 1)
+    #expect(warmedConversations == ["convo-wp4-warm"])
 
     // Rapid subsequent typing/focus events inside the 2s debounce window do not spam warm requests:
     ds.warmSendServiceAuthIfNeeded()
     ds.warmSendServiceAuthIfNeeded()
-    #expect(ds.sendAuthWarmRequestCount == 1)
+    #expect(warmedConversations == ["convo-wp4-warm"])
   }
 }

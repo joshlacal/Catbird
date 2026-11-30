@@ -46,6 +46,7 @@ struct MLSMessageActionPerformer {
   let unsend: @MainActor (_ conversationID: String, _ messageID: String) async throws -> Void
   var react: (@MainActor (_ conversationID: String, _ messageID: String, _ emoji: String, _ action: MLSReactionPayload.ReactionAction) async throws -> Void)? = nil
   var deleteForMe: (@MainActor (_ conversationID: String, _ messageID: String) async throws -> Void)? = nil
+  var warmSendServiceAuth: (@MainActor (_ conversationID: String) -> Void)? = nil
 }
 
 private enum DecodedMLSRowEvent {
@@ -155,7 +156,6 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var hasReceivedInitialMessages = false
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
   @ObservationIgnored private var inFlightLoadID: UUID?
-  @ObservationIgnored private(set) var sendAuthWarmRequestCount = 0
   @ObservationIgnored private var lastSendAuthWarmAttemptAt: ContinuousClock.Instant?
 
   var enrichedProfilesSnapshot: [String: MLSProfileEnricher.ProfileData] {
@@ -1328,9 +1328,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if let last = lastSendAuthWarmAttemptAt, now - last < .seconds(2) {
       return
     }
+    guard let warm = actionPerformer?.warmSendServiceAuth ?? activeCoordinator?.warmSendServiceAuthIfNeeded(conversationId:) else { return }
     lastSendAuthWarmAttemptAt = now
-    sendAuthWarmRequestCount += 1
-    activeCoordinator?.warmSendServiceAuthIfNeeded(conversationId: conversationId)
+    warm(conversationId)
   }
 
   func sendMessage(text: String) async {
