@@ -2215,7 +2215,7 @@
     "raw_color" : 1161,
     "raw_corner_radius" : 377,
     "raw_font" : 523,
-    "raw_spacing" : 2131,
+    "raw_spacing" : 2127,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 69,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2228,5 +2228,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 6235
+  "totalViolations" : 6231
 }
