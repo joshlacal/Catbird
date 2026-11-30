@@ -19,10 +19,10 @@ final class VideoFeedFixtureUITests: XCTestCase {
     XCTAssertTrue(like.waitForExistence(timeout: 8))
     assertControlsFit(app)
     like.tap()
-    XCTAssertTrue(like.wait(for: \.label, toEqual: "Unlike. Count: 124", timeout: 4))
-    XCTAssertEqual(repost.label, "Repost. Count: 4")
+    XCTAssertTrue(like.wait(for: \.label, toEqual: "Unlike, 124 likes", timeout: 4))
+    XCTAssertEqual(repost.label, "Repost, 4 reposts")
     repost.tap()
-    XCTAssertTrue(repost.wait(for: \.label, toEqual: "Undo repost. Count: 5", timeout: 4))
+    XCTAssertTrue(repost.wait(for: \.label, toEqual: "Undo repost, 5 reposts", timeout: 4))
     XCTAssertFalse(app.staticTexts["videoFixtureThread"].exists)
     capture("Vids actions remain on the current page", app: app)
     app.buttons["videoComments"].firstMatch.tap()
@@ -39,7 +39,7 @@ final class VideoFeedFixtureUITests: XCTestCase {
     XCTAssertTrue(alert.waitForExistence(timeout: 4))
     capture("Failed mock reaction", app: app)
     alert.buttons["OK"].tap()
-    XCTAssertEqual(like.label, "Like. Count: 123")
+    XCTAssertEqual(like.label, "Like, 123 likes")
     XCTAssertTrue(like.isEnabled)
   }
 
@@ -99,7 +99,7 @@ final class VideoFeedFixtureUITests: XCTestCase {
 
   private func launchFixture(_ extra: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
-    app.launchArguments = ["--video-feed-ui-fixture"] + extra
+    app.launchArguments = ["--video-feed-ui-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + extra
     app.launch()
     return app
   }
