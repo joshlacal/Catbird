@@ -148,21 +148,33 @@ struct InlineReplyValidationFixture: View {
 }
 
 /// All HTTP(S) requests terminate locally, including unexpected hosts and writes.
-/// Only the source hydration read receives a response; no real service is contacted.
+/// Only the source hydration read and the mention typeahead receive a response;
+/// no real service is contacted.
 private final class InlineReplyLocalProtocol: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var sourceResponse = Data()
   nonisolated(unsafe) private static var sourceReads = 0
   nonisolated(unsafe) private static var refusedRequests = 0
+  nonisolated(unsafe) private static var typeaheadQueries: [String] = []
   private var responseWork: DispatchWorkItem?
 
   static func configure(response: Data) {
-    lock.withLock { sourceResponse = response; sourceReads = 0; refusedRequests = 0 }
+    lock.withLock {
+      sourceResponse = response; sourceReads = 0; refusedRequests = 0; typeaheadQueries = []
+    }
   }
 
   static var counts: (reads: Int, refused: Int) {
     lock.withLock { (sourceReads, refusedRequests) }
   }
+
+  static var typeaheadLog: [String] {
+    lock.withLock { typeaheadQueries }
+  }
+
+  private static let typeaheadResponse = Data(#"""
+    {"actors":[{"did":"did:plc:inlinereplymentiontarget","handle":"mention-target.test","displayName":"Mention Target"}]}
+    """#.utf8)
 
   override class func canInit(with request: URLRequest) -> Bool {
     ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
@@ -170,6 +182,14 @@ private final class InlineReplyLocalProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if let url = request.url, url.scheme == "https", url.host == "127.0.0.1",
+       request.httpMethod == "GET", url.path == "/xrpc/app.bsky.actor.searchActorsTypeahead" {
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+        .first(where: { $0.name == "q" })?.value ?? ""
+      Self.lock.withLock { Self.typeaheadQueries.append(query) }
+      respond(url: url, data: Self.typeaheadResponse)
+      return
+    }
     guard let url = request.url, url.scheme == "https", url.host == "127.0.0.1",
           url.port == nil, url.user == nil, url.password == nil, url.fragment == nil,
           request.httpMethod == "GET", request.httpBody == nil, request.httpBodyStream == nil,
@@ -182,6 +202,10 @@ private final class InlineReplyLocalProtocol: URLProtocol, @unchecked Sendable {
       return
     }
     let data = Self.lock.withLock { Self.sourceReads += 1; return Self.sourceResponse }
+    respond(url: url, data: data)
+  }
+
+  private func respond(url: URL, data: Data) {
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
@@ -267,6 +291,7 @@ private struct InlineReplyNativeProbe: UIViewRepresentable {
         "systemCategory": UIApplication.shared.preferredContentSizeCategory.rawValue,
         "fontCategory": appState?.fontManager.currentContentSizeCategory.rawValue ?? "unknown",
         "sourceReads": counts.reads, "refusedRequests": counts.refused,
+        "typeaheadQueries": InlineReplyLocalProtocol.typeaheadLog,
         "editorCount": editors.count,
         "windowWidth": window.bounds.width, "windowHeight": window.bounds.height,
         "interfaceOrientation": window.windowScene?.interfaceOrientation.rawValue ?? 0,
