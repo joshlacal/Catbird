@@ -455,7 +455,6 @@ struct PostComposerViewUIKit: View {
                   }
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
-                  mentionSuggestionsSection(vm: vm)
                   mediaAttachmentsSection(vm: vm)
                   metadataSection(vm: vm)
                   if let notice = vm.droppedLinkCardNotice {
@@ -549,7 +548,16 @@ struct PostComposerViewUIKit: View {
     }
   }
 
+  /// @ mention suggestions sit on top of the accessory bar, so they stay just above the keyboard
+  /// however long the text is or wherever the editor has scrolled.
   private func composerAccessoryStack(vm: PostComposerViewModel) -> some View {
+    VStack(spacing: 0) {
+      mentionSuggestionsSection(vm: vm)
+      composerAccessoryControls(vm: vm)
+    }
+  }
+
+  private func composerAccessoryControls(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let layout = compactReply
       ? AnyLayout(HStackLayout(spacing: 8))

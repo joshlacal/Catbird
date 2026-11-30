@@ -95,7 +95,6 @@ extension PostComposerViewUIKit {
             }
 
             if index == vm.currentThreadIndex {
-              mentionSuggestionsSection(vm: vm)
               activeEntryMediaSection(vm: vm)
               activeEntryEmbedSection(vm: vm)
               submitValidationMessageView(vm: vm)

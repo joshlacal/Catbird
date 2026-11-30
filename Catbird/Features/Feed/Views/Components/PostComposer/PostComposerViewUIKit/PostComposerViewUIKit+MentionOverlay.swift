@@ -10,14 +10,19 @@ import os
 private let pcMentionLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerMention")
 
 extension PostComposerViewUIKit {
-  
+
+  /// The list rides on the keyboard, so it shows the top three matches and leaves the line
+  /// being typed in view.
+  static let maxMentionSuggestions = 3
+
+  /// Shown on top of the composer's accessory bar, just above the keyboard.
   @ViewBuilder
   func mentionSuggestionsSection(vm: PostComposerViewModel) -> some View {
     if Date.now >= mentionOverlayCooldownUntil, !vm.mentionSuggestions.isEmpty {
       VStack(spacing: 0) {
         Divider()
 
-        ForEach(Array(vm.mentionSuggestions.prefix(5).enumerated()), id: \.element.did) { index, profile in
+        ForEach(Array(vm.mentionSuggestions.prefix(Self.maxMentionSuggestions).enumerated()), id: \.element.did) { index, profile in
           Button {
             selectMention(profile, vm: vm)
           } label: {
@@ -25,11 +30,13 @@ extension PostComposerViewUIKit {
           }
           .buttonStyle(.plain)
 
-          if index < min(vm.mentionSuggestions.count, 5) - 1 {
+          if index < min(vm.mentionSuggestions.count, Self.maxMentionSuggestions) - 1 {
             Divider()
               .padding(.leading, 76)
           }
         }
+
+        Divider()
       }
       .background(Color.systemBackground)
       .transition(.opacity)
