@@ -11,12 +11,29 @@ import SwiftUI
 import UIKit
 #endif
 
+private struct DiagnosticMetadataTag: Equatable, Sendable {
+  let label: String
+  let value: String
+}
+
+private struct IndexedDiagnosticRecord: Identifiable, Equatable, Sendable {
+  let id: String
+  let record: MLSDiagnosticRecord
+  let formattedTime: String
+  let friendlyCode: String
+  let tags: [DiagnosticMetadataTag]
+}
+
 /// View displaying recent MLS encrypted chat diagnostic records
 struct MLSChatDiagnosticsView: View {
   @Environment(AppState.self) private var appState
-  @State private var records: [MLSDiagnosticRecord] = []
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var records: [IndexedDiagnosticRecord] = []
+  @State private var cachedExportText = ""
   @State private var isLoading = false
   @State private var showingCopiedToast = false
+  @State private var loadTask: Task<Void, Never>?
+  @State private var toastDismissTask: Task<Void, Never>?
 
   var body: some View {
     ResponsiveContentView {
@@ -37,7 +54,7 @@ struct MLSChatDiagnosticsView: View {
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Menu {
-          ShareLink(item: exportText) {
+          ShareLink(item: cachedExportText) {
             Label("Share Diagnostics", systemImage: "square.and.arrow.up")
           }
           .disabled(records.isEmpty)
@@ -77,6 +94,10 @@ struct MLSChatDiagnosticsView: View {
     .task {
       loadRecords()
     }
+    .onDisappear {
+      loadTask?.cancel()
+      toastDismissTask?.cancel()
+    }
   }
 
   // MARK: - Sections
@@ -94,7 +115,7 @@ struct MLSChatDiagnosticsView: View {
               .appFont(AppTextRole.caption2)
               .foregroundStyle(.tertiary)
             Spacer()
-            ShareLink(item: exportText) {
+            ShareLink(item: cachedExportText) {
               Label("Export", systemImage: "square.and.arrow.up")
                 .appFont(AppTextRole.caption2)
             }
@@ -131,9 +152,8 @@ struct MLSChatDiagnosticsView: View {
 
   private var recordsSection: some View {
     Section("Recent Events") {
-      ForEach(records.indices, id: \.self) { index in
-        let record = records[index]
-        DiagnosticRecordRow(record: record)
+      ForEach(records) { item in
+        DiagnosticRecordRow(item: item)
       }
     }
   }
@@ -152,37 +172,109 @@ struct MLSChatDiagnosticsView: View {
 
   // MARK: - Data Operations (Off Main-Actor Buffer Read)
 
-  private var exportText: String {
-    MLSDiagnostics.exportText()
+  private nonisolated static func buildIndexedRecords(_ raw: [MLSDiagnosticRecord]) -> [IndexedDiagnosticRecord] {
+    var result: [IndexedDiagnosticRecord] = []
+    result.reserveCapacity(raw.count)
+    for (idx, record) in raw.enumerated() {
+      let friendly = friendlyCodeString(for: record.code)
+      let tags = makeMetadataTags(for: record)
+      let timeLabel = record.occurredAt.formatted(date: .omitted, time: .shortened)
+      let stableID = "\(Int64(record.occurredAt.timeIntervalSince1970 * 1_000))-\(record.event.rawValue)-\(record.code)-\(idx)"
+      result.append(
+        IndexedDiagnosticRecord(
+          id: stableID,
+          record: record,
+          formattedTime: timeLabel,
+          friendlyCode: friendly,
+          tags: tags
+        )
+      )
+    }
+    return result
+  }
+
+  private nonisolated static func friendlyCodeString(for code: String) -> String {
+    switch code {
+    case "400 StaleCoordinates", "StaleCoordinates":
+      return "Stale Coordinates (outdated group state)"
+    case "429 RateLimited", "RateLimited":
+      return "Rate Limited (gateway busy)"
+    case "502 UpstreamTimeout", "502":
+      return "Gateway Timeout (502)"
+    case "RecipientNotReady":
+      return "Recipient Not Ready (peer device key missing)"
+    case "ConversationAlreadyExists":
+      return "Conversation Already Exists"
+    case "SecretReuse":
+      return "Secret Reuse (stream desync)"
+    case "GenerationMismatch":
+      return "Generation Mismatch (sequence collision)"
+    default:
+      return code
+    }
+  }
+
+  private nonisolated static func makeMetadataTags(for record: MLSDiagnosticRecord) -> [DiagnosticMetadataTag] {
+    var tags: [DiagnosticMetadataTag] = []
+    if let convo = record.conversationIDPrefix, !convo.isEmpty {
+      tags.append(DiagnosticMetadataTag(label: "convo", value: String(convo.prefix(8))))
+    }
+    if let epoch = record.epoch {
+      tags.append(DiagnosticMetadataTag(label: "epoch", value: "\(epoch)"))
+    }
+    if let gen = record.generation {
+      tags.append(DiagnosticMetadataTag(label: "gen", value: "\(gen)"))
+    }
+    if let sv = record.stateVersion {
+      tags.append(DiagnosticMetadataTag(label: "stateVer", value: "\(sv)"))
+    }
+    if let attempt = record.attempt {
+      tags.append(DiagnosticMetadataTag(label: "attempt", value: "#\(attempt)"))
+    }
+    if let retry = record.retryAfter, retry > 0 {
+      let formattedRetry = retry.formatted(.number.precision(.fractionLength(1)))
+      tags.append(DiagnosticMetadataTag(label: "retryIn", value: "\(formattedRetry)s"))
+    }
+    return tags
   }
 
   private func loadRecords() {
+    loadTask?.cancel()
     isLoading = true
-    // Non-blocking read from UserDefaults ring buffer
-    Task.detached(priority: .userInitiated) {
+    // Non-blocking read & export precompute off MainActor
+    loadTask = Task.detached(priority: .userInitiated) {
       let fetched = MLSDiagnostics.recent(limit: 100)
+      let exported = fetched.isEmpty ? "" : MLSDiagnostics.exportText()
+      let indexed = Self.buildIndexedRecords(fetched)
+      guard !Task.isCancelled else { return }
       await MainActor.run {
-        self.records = fetched
+        self.records = indexed
+        self.cachedExportText = exported
         self.isLoading = false
       }
     }
   }
 
   private func clearRecords() {
+    loadTask?.cancel()
     MLSDiagnostics.clear()
     records = []
+    cachedExportText = ""
+    isLoading = false
   }
 
   private func copyToClipboard() {
     #if canImport(UIKit)
-    UIPasteboard.general.string = exportText
+    UIPasteboard.general.string = cachedExportText
     #endif
-    withAnimation {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       showingCopiedToast = true
     }
-    Task {
-      try? await Task.sleep(nanoseconds: 2_000_000_000)
-      withAnimation {
+    toastDismissTask?.cancel()
+    toastDismissTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled else { return }
+      Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
         showingCopiedToast = false
       }
     }
@@ -192,7 +284,9 @@ struct MLSChatDiagnosticsView: View {
 // MARK: - Row View
 
 private struct DiagnosticRecordRow: View {
-  let record: MLSDiagnosticRecord
+  let item: IndexedDiagnosticRecord
+
+  private var record: MLSDiagnosticRecord { item.record }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -207,7 +301,7 @@ private struct DiagnosticRecordRow: View {
 
         Spacer()
 
-        Text(record.occurredAt, style: .time)
+        Text(verbatim: item.formattedTime)
           .appFont(AppTextRole.caption2)
           .foregroundStyle(.secondary)
       }
@@ -217,23 +311,22 @@ private struct DiagnosticRecordRow: View {
         Text("Code:")
           .appFont(AppTextRole.caption2).fontWeight(.medium)
           .foregroundStyle(.secondary)
-        Text(friendlyCode)
-          .font(.system(.caption2, design: .monospaced))
+        Text(verbatim: item.friendlyCode)
+          .appFont(AppTextRole.caption2).monospaced()
           .foregroundStyle(.primary)
           .textSelection(.enabled)
       }
 
       // Metadata Grid / Badges
-      let tags = metadataTags
-      if !tags.isEmpty {
+      if !item.tags.isEmpty {
         FlowLayout(horizontalSpacing: 6, verticalSpacing: 4) {
-          ForEach(tags, id: \.label) { tag in
+          ForEach(item.tags, id: \.label) { tag in
             HStack(spacing: 3) {
               Text(tag.label)
                 .appFont(size: 10, weight: .medium)
                 .foregroundStyle(.secondary)
-              Text(tag.value)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+              Text(verbatim: tag.value)
+                .appFont(size: 10, weight: .semibold).monospaced()
                 .foregroundStyle(.primary)
             }
             .padding(.horizontal, 6)
@@ -245,7 +338,7 @@ private struct DiagnosticRecordRow: View {
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(eventTitle), code \(friendlyCode), at \(record.occurredAt.formatted(date: .omitted, time: .shortened))")
+    .accessibilityLabel("\(eventTitle), code \(item.friendlyCode), at \(item.formattedTime)")
   }
 
   // MARK: - Presentation Helpers
@@ -305,59 +398,6 @@ private struct DiagnosticRecordRow: View {
       Image(systemName: "lock.slash.fill")
         .foregroundStyle(.red)
     }
-  }
-
-  private var friendlyCode: String {
-    // Show non-engineer-friendly translation if recognized, with original code
-    switch record.code {
-    case "400 StaleCoordinates", "StaleCoordinates":
-      return "Stale Coordinates (outdated group state)"
-    case "429 RateLimited", "RateLimited":
-      return "Rate Limited (gateway busy)"
-    case "502 UpstreamTimeout", "502":
-      return "Gateway Timeout (502)"
-    case "RecipientNotReady":
-      return "Recipient Not Ready (peer device key missing)"
-    case "ConversationAlreadyExists":
-      return "Conversation Already Exists"
-    case "SecretReuse":
-      return "Secret Reuse (stream desync)"
-    case "GenerationMismatch":
-      return "Generation Mismatch (sequence collision)"
-    default:
-      return record.code
-    }
-  }
-
-  private struct MetadataTag {
-    let label: String
-    let value: String
-  }
-
-  private var metadataTags: [MetadataTag] {
-    var tags: [MetadataTag] = []
-
-    if let convo = record.conversationIDPrefix, !convo.isEmpty {
-      tags.append(MetadataTag(label: "convo", value: String(convo.prefix(8))))
-    }
-    if let epoch = record.epoch {
-      tags.append(MetadataTag(label: "epoch", value: "\(epoch)"))
-    }
-    if let gen = record.generation {
-      tags.append(MetadataTag(label: "gen", value: "\(gen)"))
-    }
-    if let sv = record.stateVersion {
-      tags.append(MetadataTag(label: "stateVer", value: "\(sv)"))
-    }
-    if let attempt = record.attempt {
-      tags.append(MetadataTag(label: "attempt", value: "#\(attempt)"))
-    }
-    if let retry = record.retryAfter, retry > 0 {
-      let formattedRetry = retry.formatted(.number.precision(.fractionLength(1)))
-      tags.append(MetadataTag(label: "retryIn", value: "\(formattedRetry)s"))
-    }
-
-    return tags
   }
 }
 

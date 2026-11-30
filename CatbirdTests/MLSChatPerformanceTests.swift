@@ -4,6 +4,9 @@ import Foundation
 import OSLog
 import Petrel
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Catbird
 
 private final class PerfInMemoryKeyStore: PlatformKeyStore, @unchecked Sendable {
@@ -781,5 +784,72 @@ struct MLSChatPerformanceTests {
     )
     #expect(listMembersCalls == 3)
     #expect(third.membersByConvoID["convo-rot"]?.count == 2)
+  }
+
+  @Test("WP-4 send service-auth pre-warm fires on healthy thread appear/composer focus and suppresses when blocked or bursty")
+  func sendServiceAuthPreWarmGatingAndComposerFocus() {
+    let performer = MLSMessageActionPerformer(
+      edit: { _, _, _ in },
+      unsend: { _, _ in }
+    )
+    let ds = MLSConversationDataSource(
+      conversationId: "convo-wp4-warm",
+      currentUserDID: "did:plc:selfbenchuser00000001",
+      appState: nil,
+      actionPerformer: performer
+    )
+
+    // Before consent is resolved (`isSendBlockedByRecovery == true`), pre-warm is suppressed:
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(ds.sendAuthWarmRequestCount == 0)
+
+    // Pending inbound request still blocks sends -> pre-warm stays suppressed:
+    ds.setActionConsentForTesting(resolved: true, pending: true)
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(ds.sendAuthWarmRequestCount == 0)
+
+    // Healthy accepted conversation -> composer focus pre-warms immediately and coalesces rapid keystrokes:
+    ds.setActionConsentForTesting(resolved: true, pending: false)
+    #if os(iOS)
+    let composer = UIKitMLSComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 52))
+    final class FocusDelegateSpy: UIKitMLSComposerDelegate {
+      var focusCount = 0
+      let onFocus: () -> Void
+      init(onFocus: @escaping () -> Void) { self.onFocus = onFocus }
+      func composerDidFocus(_ composer: UIKitMLSComposerView) {
+        focusCount += 1
+        onFocus()
+      }
+      func composerDidChangeHeight(_ composer: UIKitMLSComposerView, height: CGFloat) {}
+      func composerDidTapSend(_ composer: UIKitMLSComposerView, text: String) {}
+      func composerDidTapAttach(_ composer: UIKitMLSComposerView) {}
+      func composerDidChangeTypingState(_ composer: UIKitMLSComposerView, isTyping: Bool) {}
+      func composerDidTapPhoto(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapGif(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapSharePost(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapCancelEdit(_ composer: UIKitMLSComposerView) {}
+      func composerDidStartVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidLockVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidStopVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidCancelVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapSendVoice(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapDiscardVoice(_ composer: UIKitMLSComposerView) {}
+    }
+
+    let spy = FocusDelegateSpy {
+      ds.warmSendServiceAuthIfNeeded()
+    }
+    composer.delegate = spy
+    composer.textViewDidBeginEditing(UITextView())
+    #expect(spy.focusCount == 1)
+    #else
+    ds.warmSendServiceAuthIfNeeded()
+    #endif
+    #expect(ds.sendAuthWarmRequestCount == 1)
+
+    // Rapid subsequent typing/focus events inside the 2s debounce window do not spam warm requests:
+    ds.warmSendServiceAuthIfNeeded()
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(ds.sendAuthWarmRequestCount == 1)
   }
 }

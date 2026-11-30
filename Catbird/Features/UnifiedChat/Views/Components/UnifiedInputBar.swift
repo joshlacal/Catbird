@@ -8,6 +8,7 @@ struct UnifiedInputBar: View {
   var onRemoveEmbed: (() -> Void)?
   var onAttachTapped: (() -> Void)?
   var onMicTapped: (() -> Void)?
+  var onFocus: (() -> Void)? = nil
   var isRecording: Bool = false
   var placeholder: String = String(localized: "Message", comment: "Placeholder text in the chat message input bar")
   var isDisabled: Bool = false
@@ -58,6 +59,11 @@ struct UnifiedInputBar: View {
         .textFieldStyle(.plain)
         .lineLimit(1...5)
         .focused($isFocused)
+        .onChange(of: isFocused) { _, focused in
+          if focused {
+            onFocus?()
+          }
+        }
         .disabled(isDisabled)
         #if os(macOS)
         .onKeyPress(.return, phases: .down) { event in

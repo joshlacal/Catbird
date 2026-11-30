@@ -54,6 +54,9 @@ struct LabyrinthSettingsAndRestoreView: View {
   /// Whether the backup on the server lists a usable passkey. `nil` until it has been read.
   @State private var serverHasPasskey: Bool?
   @State private var isConfirmingAdditionalPasskey = false
+  @State private var cachedResolvedDeviceID: String?
+  @State private var inFlightMaterialRefreshTask: Task<Void, Never>?
+  @State private var needsTrailingMaterialRefresh = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "LabyrinthUI")
 
@@ -175,15 +178,20 @@ struct LabyrinthSettingsAndRestoreView: View {
     .overlay(alignment: .bottom) { workingIndicator }
     .catbirdAnimation(Motion.enter, value: isLoading)
     .onChange(of: appState?.pendingMLSDeviceRevocationReceipt) { _, _ in
-      Task { await refreshRecoveryMaterial() }
+      scheduleCoalescedRecoveryMaterialRefresh()
     }
     .onChange(of: appState?.pendingMLSRecoveryCodeReceipt) { _, _ in
-      Task { await refreshRecoveryMaterial() }
+      scheduleCoalescedRecoveryMaterialRefresh()
     }
     .onChange(of: coordinator?.changeRevision) { _, _ in
       if case .labyrinthStatusChanged = coordinator?.lastChangeEvent {
-        Task { await refreshRecoveryMaterial() }
+        scheduleCoalescedRecoveryMaterialRefresh()
       }
+    }
+    .onDisappear {
+      inFlightMaterialRefreshTask?.cancel()
+      inFlightMaterialRefreshTask = nil
+      needsTrailingMaterialRefresh = false
     }
     .sheet(item: $revocationReceipt) { receipt in
       DeviceRevocationReceiptSheet(receipt: receipt) {
@@ -746,6 +754,13 @@ struct LabyrinthSettingsAndRestoreView: View {
     if let currentDeviceId, !currentDeviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return currentDeviceId
     }
+    if let cachedResolvedDeviceID, !cachedResolvedDeviceID.isEmpty {
+      return cachedResolvedDeviceID
+    }
+    return computeCurrentDeviceIdFromDefaults()
+  }
+
+  private func computeCurrentDeviceIdFromDefaults() -> String? {
     guard let coordinator else { return nil }
     let sharedDefaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier)
     if let stored = sharedDefaults?.string(forKey: "mlsDeviceId_\(coordinator.accountDidHash)"),
@@ -876,6 +891,20 @@ struct LabyrinthSettingsAndRestoreView: View {
     }
   }
 
+  private func scheduleCoalescedRecoveryMaterialRefresh() {
+    if inFlightMaterialRefreshTask != nil {
+      needsTrailingMaterialRefresh = true
+      return
+    }
+    inFlightMaterialRefreshTask = Task { @MainActor in
+      repeat {
+        needsTrailingMaterialRefresh = false
+        await refreshRecoveryMaterial()
+      } while needsTrailingMaterialRefresh && !Task.isCancelled
+      inFlightMaterialRefreshTask = nil
+    }
+  }
+
   private func refreshRecoveryMaterial() async {
     guard let coordinator else { return }
     lastFlushOutcome = coordinator.lastBackupFlushOutcome
@@ -940,22 +969,47 @@ struct LabyrinthSettingsAndRestoreView: View {
     generatedRecoveryCode = revocationReceipt?.replacementRecoveryCode ?? recoveryCodeReceipt?.recoveryCode
   }
 
-  /// Reads the status. It does not set `isLoading`: that flag belongs to an action the
-  /// user started, and a refresh finishing must not re-enable buttons under one.
+  /// Reads the status concurrently across Labyrinth, approval, and device list queries.
+  /// It does not set `isLoading`: that flag belongs to an action the user started, and a
+  /// refresh finishing must not re-enable buttons under one.
   private func refreshStatus() async {
     guard let coordinator else { return }
+    self.cachedResolvedDeviceID = self.computeCurrentDeviceIdFromDefaults()
     self.lastFlushOutcome = coordinator.lastBackupFlushOutcome
-    do {
-      self.applyRecoveryStatus(try await coordinator.labyrinthStatus())
-      await self.refreshApprovalState()
+
+    async let statusResult: Result<LabyrinthBackupStatus, Error> = {
+      do {
+        return .success(try await coordinator.labyrinthStatus())
+      } catch {
+        return .failure(error)
+      }
+    }()
+    async let pendingTask: Bool = (try? await coordinator.isDevicePendingApproval()) ?? false
+    async let approvalTask: DeviceApprovalState? = await appState?.loadDeviceApprovalState()
+    async let devicesTask: Void = refreshDeviceMetadata()
+
+    let (statusOutcome, pendingApproval, loadedApproval, _) = await (
+      statusResult,
+      pendingTask,
+      approvalTask,
+      devicesTask
+    )
+    self.isPendingDeviceApproval = pendingApproval
+    self.approvalState = loadedApproval
+
+    switch statusOutcome {
+    case .success(let latest):
+      self.applyRecoveryStatus(latest)
       self.errorMessage = nil
-    } catch {
+      // Only query remote recovery methods when local status doesn't already confirm a passkey.
+      // `enrollPasskeyPrf()` still performs an authoritative server check before creating a passkey.
+      if latest.archiveEstablished && !latest.hasPasskeyPrf {
+        _ = try? await self.passkeyLinkedOnServer(coordinator)
+      }
+    case .failure(let error):
       self.logger.error("Failed to fetch Labyrinth status: \(error.localizedDescription)")
       self.errorMessage = error.localizedDescription
     }
-    await self.refreshDeviceMetadata()
-    // Best effort: the row falls back to this device's own record when the server is unreachable.
-    _ = try? await self.passkeyLinkedOnServer(coordinator)
   }
 
   private func generateRecoveryCode() {

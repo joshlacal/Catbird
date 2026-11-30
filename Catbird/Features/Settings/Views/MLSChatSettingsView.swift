@@ -19,7 +19,7 @@ struct MLSChatSettingsView: View {
   @Environment(\.dismiss) private var dismiss
 
   // Loading and error states
-  @State private var isLoading = true
+  @State private var isLoading = false
   @State private var privacyEditor: AccountSettingsEditSession<EncryptedChatDeclarationRecord>?
   @State private var errorMessage: String?
   @State private var showingErrorAlert = false
@@ -110,11 +110,10 @@ struct MLSChatSettingsView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
-    .task {
-      await openCoordinator()
-    }
-    .task {
-      await loadPrivacyEditor()
+    .task(id: appState.userDID) {
+      async let coordinatorOpen: Void = openCoordinator()
+      async let privacyLoad: Void = loadPrivacyEditor()
+      _ = await (coordinatorOpen, privacyLoad)
     }
     .onDisappear { privacyEditor?.invalidate() }
     .alert("Chat Settings Error", isPresented: $showingErrorAlert) {
@@ -140,18 +139,24 @@ struct MLSChatSettingsView: View {
       if isLoading {
         ProgressView("Loading encrypted chat…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(.ultraThinMaterial)
+          .catbirdGlass(.regular)
       }
     }
   }
 
   // MARK: - Data Loading
 
-  /// Backup & Recovery reads the coordinator, so open it before showing the screen.
+  /// Backup & Recovery reads the coordinator, so open it if not already active.
+  /// Skips showing the full-screen loading overlay when the coordinator is already warm.
   @MainActor
   private func openCoordinator() async {
+    if let existing = appState.mlsCoordinator, !existing.isHandleClosed {
+      isLoading = false
+      return
+    }
+    isLoading = true
+    defer { isLoading = false }
     _ = await appState.getOrOpenMLSCoordinator()
-    isLoading = false
   }
 
   // MARK: - Who Can Message You

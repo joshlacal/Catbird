@@ -155,6 +155,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var hasReceivedInitialMessages = false
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
   @ObservationIgnored private var inFlightLoadID: UUID?
+  @ObservationIgnored private(set) var sendAuthWarmRequestCount = 0
+  @ObservationIgnored private var lastSendAuthWarmAttemptAt: ContinuousClock.Instant?
 
   var enrichedProfilesSnapshot: [String: MLSProfileEnricher.ProfileData] {
     profileCache
@@ -613,6 +615,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         allowRemoteReadAck: false
       )
       performedPreSyncPaint = true
+      warmSendServiceAuthIfNeeded()
     } else {
       performedPreSyncPaint = false
     }
@@ -659,6 +662,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       needsConsentCheck: true,
       allowRemoteReadAck: true
     )
+    warmSendServiceAuthIfNeeded()
   }
 
   func loadMoreMessages() async {
@@ -1317,6 +1321,17 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   // MARK: - Sending, Reactions, Edit, Unsend
+
+  func warmSendServiceAuthIfNeeded() {
+    guard !isSendBlockedByRecovery else { return }
+    let now = ContinuousClock.now
+    if let last = lastSendAuthWarmAttemptAt, now - last < .seconds(2) {
+      return
+    }
+    lastSendAuthWarmAttemptAt = now
+    sendAuthWarmRequestCount += 1
+    activeCoordinator?.warmSendServiceAuthIfNeeded(conversationId: conversationId)
+  }
 
   func sendMessage(text: String) async {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else { return }
