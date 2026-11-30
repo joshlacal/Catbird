@@ -70,6 +70,8 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   // Bottom quick reply prompt
   private let composePromptContainer = UIView()
   private var composePromptHostingController: UIHostingController<AnyView>?
+  private var composePromptBottomConstraint: NSLayoutConstraint?
+  private var lastLoggedComposePromptInsetMismatch: CGFloat?
   // MARK: - Snapshot Serialization
   // Prevent overlapping diffable snapshot applications which can cause
   // UICollectionView invalid item count crashes under rapid updates.
@@ -276,6 +278,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    updateComposePromptBottomInset()
 
     // Content extends beneath the glass; reserve its occluded area for scrolling
     // without counting the system's automatic bottom safe-area inset twice.
@@ -300,8 +303,20 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     }
   }
   
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    updateComposePromptBottomInset()
+  }
+
+  override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    updateComposePromptBottomInset()
+  }
+
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    // The tab bar can finish settling after the push without this view laying out.
+    updateComposePromptBottomInset()
     
     
     // Ensure theming is applied after view appears (helps with material effects)
@@ -399,6 +414,10 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
       "onOrderOut": NSNull()
     ]
 
+    let composePromptBottom = Self.makeComposePromptBottomConstraint(
+      container: composePromptContainer, in: view)
+    composePromptBottomConstraint = composePromptBottom
+
     NSLayoutConstraint.activate([
       collectionView.topAnchor.constraint(equalTo: view.topAnchor),
       collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -407,7 +426,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
 
       composePromptContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       composePromptContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      Self.makeComposePromptBottomConstraint(container: composePromptContainer, in: view),
+      composePromptBottom,
 
       loadingView.topAnchor.constraint(equalTo: view.topAnchor),
       loadingView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1015,18 +1034,81 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     return hostingController
   }
 
-  /// Pins the quick reply prompt to the bottom safe area (the top of the tab bar).
+  /// Pins the quick reply prompt to the bottom of the view. The constant is set by
+  /// `updateComposePromptBottomInset()` from the tab bar's real frame.
   ///
   /// The prompt is a button that opens the composer sheet; this screen never shows
-  /// a keyboard of its own. `keyboardLayoutGuide` still tracks the composer's
-  /// keyboard while the sheet covers this view, and when the sheet is dismissed
-  /// with its keyboard up the guide can come to rest above the safe area, leaving
-  /// the capsule floating over an empty band until another keyboard appears.
+  /// a keyboard of its own, so it follows neither `keyboardLayoutGuide` nor (on its
+  /// own) the bottom safe area. On device this view's bottom safe area has
+  /// intermittently come out about one tab bar height (49pt) too tall, as if the
+  /// bar were counted twice, which floated the capsule over an empty band. The
+  /// inset is checked against the tab bar's own frame instead.
   static func makeComposePromptBottomConstraint(
     container: UIView,
     in view: UIView
   ) -> NSLayoutConstraint {
-    container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+    container.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+  }
+
+  /// How far above the view's bottom edge the quick reply prompt should rest.
+  ///
+  /// - Parameters:
+  ///   - viewBounds: the thread view's bounds.
+  ///   - safeAreaBottom: the view's bottom safe-area inset, used when no tab bar
+  ///     covers the bottom of the view.
+  ///   - tabBarFrame: the visible tab bar's frame in the view's coordinates, if any.
+  ///   - minimumInset: the window's own bottom inset (home indicator), so the
+  ///     prompt never sits in the home indicator area.
+  /// - Returns: when a tab bar sits along the bottom of the view, the smaller of
+  ///   the safe area and the distance to the tab bar's top edge; otherwise the
+  ///   safe area. Never less than `minimumInset`.
+  static func composePromptBottomInset(
+    viewBounds: CGRect,
+    safeAreaBottom: CGFloat,
+    tabBarFrame: CGRect?,
+    minimumInset: CGFloat
+  ) -> CGFloat {
+    let fallback = max(0, safeAreaBottom)
+    guard let tabBarFrame, !tabBarFrame.isEmpty, !tabBarFrame.isNull,
+          !viewBounds.isEmpty else { return fallback }
+    // Only a bar along the bottom of the view counts. iPad shows its tab bar at
+    // the top, and a bar that has slid off screen covers nothing.
+    guard tabBarFrame.midY > viewBounds.midY,
+          tabBarFrame.minY < viewBounds.maxY,
+          tabBarFrame.intersects(viewBounds) else { return fallback }
+    // Whichever of the two sits lower is right: an inflated safe area and an
+    // inflated tab bar frame both only ever push the prompt up.
+    let occluded = viewBounds.maxY - tabBarFrame.minY
+    return max(min(occluded, fallback), max(0, minimumInset))
+  }
+
+  /// The tab bar covering the bottom of this view, in the view's coordinates.
+  private func visibleTabBarFrame() -> CGRect? {
+    guard let tabBar = tabBarController?.tabBar,
+          tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
+    return tabBar.convert(tabBar.bounds, to: view)
+  }
+
+  private func updateComposePromptBottomInset() {
+    guard isViewLoaded, let constraint = composePromptBottomConstraint else { return }
+    let safeAreaBottom = view.safeAreaInsets.bottom
+    let inset = Self.composePromptBottomInset(
+      viewBounds: view.bounds,
+      safeAreaBottom: safeAreaBottom,
+      tabBarFrame: visibleTabBarFrame(),
+      minimumInset: view.window?.safeAreaInsets.bottom ?? 0
+    )
+    if abs(constraint.constant + inset) > 0.5 {
+      constraint.constant = -inset
+    }
+    // Record when the safe area disagrees with the tab bar, to confirm the cause.
+    let mismatch = (safeAreaBottom - inset).rounded()
+    if abs(mismatch) > 1, mismatch != lastLoggedComposePromptInsetMismatch {
+      lastLoggedComposePromptInsetMismatch = mismatch
+      controllerLogger.notice(
+        "Reply prompt: safe-area bottom \(Double(safeAreaBottom), privacy: .public) differs from tab bar edge \(Double(inset), privacy: .public)"
+      )
+    }
   }
 
   private func updateComposePrompt() {
