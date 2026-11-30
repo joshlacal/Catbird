@@ -80,16 +80,71 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let deletedAt: Date?
   }
 
-  private let metadata: MessageMetadata
+  private final class Backing: Sendable {
+    let metadata: MessageMetadata
+    let diffableID: String
+    let currentUserDID: String
+    let isFromCurrentUser: Bool
+    let senderProfile: MLSProfileData?
+    let reactionsList: [MLSMessageReaction]
+    let cachedUnifiedReactions: [UnifiedReaction]
+    let cachedUnifiedEmbed: UnifiedEmbed?
+    let currentSendState: MessageSendState
+    let storedOriginalMessage: DecryptedMLSMessage?
+
+    init(
+      metadata: MessageMetadata,
+      diffableID: String,
+      currentUserDID: String,
+      isFromCurrentUser: Bool,
+      senderProfile: MLSProfileData?,
+      reactionsList: [MLSMessageReaction],
+      cachedUnifiedReactions: [UnifiedReaction],
+      cachedUnifiedEmbed: UnifiedEmbed?,
+      currentSendState: MessageSendState,
+      storedOriginalMessage: DecryptedMLSMessage?
+    ) {
+      self.metadata = metadata
+      self.diffableID = diffableID
+      self.currentUserDID = currentUserDID
+      self.isFromCurrentUser = isFromCurrentUser
+      self.senderProfile = senderProfile
+      self.reactionsList = reactionsList
+      self.cachedUnifiedReactions = cachedUnifiedReactions
+      self.cachedUnifiedEmbed = cachedUnifiedEmbed
+      self.currentSendState = currentSendState
+      self.storedOriginalMessage = storedOriginalMessage
+    }
+  }
+
+  private let backing: Backing
+
+  private var metadata: MessageMetadata { backing.metadata }
   /// Stable collection-view identity. Equals `id` except for messages that
   /// confirmed an optimistic pending send, which keep the pending entry's
   /// identity so the bubble reconfigures in place (no delete+insert flicker).
-  let diffableID: String
-  let currentUserDID: String
-  let senderProfile: MLSProfileData?
-  private let reactionsList: [MLSMessageReaction]
-  private let currentSendState: MessageSendState
-  let originalMessage: DecryptedMLSMessage
+  var diffableID: String { backing.diffableID }
+  var currentUserDID: String { backing.currentUserDID }
+  var isFromCurrentUser: Bool { backing.isFromCurrentUser }
+  var senderProfile: MLSProfileData? { backing.senderProfile }
+  private var reactionsList: [MLSMessageReaction] { backing.reactionsList }
+  private var cachedUnifiedReactions: [UnifiedReaction] { backing.cachedUnifiedReactions }
+  private var cachedUnifiedEmbed: UnifiedEmbed? { backing.cachedUnifiedEmbed }
+  private var currentSendState: MessageSendState { backing.currentSendState }
+  var originalMessage: DecryptedMLSMessage {
+    backing.storedOriginalMessage ?? DecryptedMLSMessage(
+      id: backing.metadata.id,
+      convoId: backing.metadata.convoID,
+      text: backing.metadata.text,
+      senderDID: backing.metadata.senderDID,
+      createdAt: backing.metadata.sentAt,
+      embed: backing.metadata.embed
+    )
+  }
+
+  private init(backing: Backing) {
+    self.backing = backing
+  }
 
   init?(
     messageView: BlueCatbirdChatDefs.ApplicationEntry,
@@ -108,11 +163,13 @@ struct MLSMessageAdapter: UnifiedChatMessage {
           ) else {
       return nil
     }
+    let text = MLSSystemMessagePresentation.text(payload)
+    let isSystem = MLSSystemMessagePresentation.isSystem(payload)
     let metadata = MessageMetadata(
       id: messageView.id,
       convoID: messageView.convoId,
-      text: MLSSystemMessagePresentation.text(payload),
-      isSystemMessage: MLSSystemMessagePresentation.isSystem(payload),
+      text: text,
+      isSystemMessage: isSystem,
       senderDID: senderDID,
       sentAt: messageView.createdAt.date,
       embed: payload.embed,
@@ -126,13 +183,22 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isTombstone: false,
       deletedAt: nil
     )
-    self.originalMessage = decryptedMessage
-    self.metadata = metadata
-    self.diffableID = metadata.id
-    self.currentUserDID = currentUserDID
-    self.senderProfile = senderProfile
-    self.reactionsList = reactions
-    self.currentSendState = sendState
+    self.backing = Backing(
+      metadata: metadata,
+      diffableID: metadata.id,
+      currentUserDID: currentUserDID,
+      isFromCurrentUser: MLSCredentialBinding.isSameAccount(senderDID, as: currentUserDID),
+      senderProfile: senderProfile,
+      reactionsList: reactions,
+      cachedUnifiedReactions: Self.makeUnifiedReactions(
+        reactions,
+        messageID: metadata.id,
+        currentUserDID: currentUserDID
+      ),
+      cachedUnifiedEmbed: Self.convertEmbedStatic(payload.embed),
+      currentSendState: sendState,
+      storedOriginalMessage: decryptedMessage
+    )
   }
 
   init(
@@ -142,12 +208,13 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     reactions: [MLSMessageReaction] = [],
     sendState: MessageSendState = .sent
   ) {
-    self.originalMessage = message
-    self.metadata = MessageMetadata(
+    let text = MLSSystemMessagePresentation.text(message.payload)
+    let isSystem = MLSSystemMessagePresentation.isSystem(message.payload)
+    let metadata = MessageMetadata(
       id: message.id,
       convoID: message.convoId,
-      text: MLSSystemMessagePresentation.text(message.payload),
-      isSystemMessage: MLSSystemMessagePresentation.isSystem(message.payload),
+      text: text,
+      isSystemMessage: isSystem,
       senderDID: message.senderDID,
       sentAt: message.createdAt,
       embed: message.embed,
@@ -161,11 +228,22 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isTombstone: false,
       deletedAt: nil
     )
-    self.diffableID = message.id
-    self.currentUserDID = currentUserDID
-    self.senderProfile = senderProfile
-    self.reactionsList = reactions
-    self.currentSendState = sendState
+    self.backing = Backing(
+      metadata: metadata,
+      diffableID: message.id,
+      currentUserDID: currentUserDID,
+      isFromCurrentUser: MLSCredentialBinding.isSameAccount(message.senderDID, as: currentUserDID),
+      senderProfile: senderProfile,
+      reactionsList: reactions,
+      cachedUnifiedReactions: Self.makeUnifiedReactions(
+        reactions,
+        messageID: message.id,
+        currentUserDID: currentUserDID
+      ),
+      cachedUnifiedEmbed: Self.convertEmbedStatic(message.embed),
+      currentSendState: sendState,
+      storedOriginalMessage: message
+    )
   }
 
   /// Simplified initializer for creating adapters from storage data
@@ -191,9 +269,10 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     processingError: String? = nil,
     processingAttempts: Int? = nil,
     validationFailureReason: String? = nil,
-    diffableID: String? = nil
+    diffableID: String? = nil,
+    precomputedIsFromCurrentUser: Bool? = nil
   ) {
-    self.metadata = MessageMetadata(
+    let metadata = MessageMetadata(
       id: id,
       convoID: convoID,
       text: text,
@@ -211,20 +290,102 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       isTombstone: isTombstone,
       deletedAt: deletedAt
     )
-    self.diffableID = diffableID ?? id
-    self.currentUserDID = currentUserDID
-    self.senderProfile = senderProfile
-    self.reactionsList = reactions
-    self.currentSendState = sendState
-    // Create a minimal placeholder for originalMessage
-    // This is used when loading from storage where we don't have the full MessageView
-    self.originalMessage = DecryptedMLSMessage(
-      id: id,
-      convoId: "",
-      text: text,
-      senderDID: senderDID,
-      createdAt: sentAt,
-      embed: embed
+    self.backing = Backing(
+      metadata: metadata,
+      diffableID: diffableID ?? id,
+      currentUserDID: currentUserDID,
+      isFromCurrentUser: precomputedIsFromCurrentUser
+        ?? MLSCredentialBinding.isSameAccount(senderDID, as: currentUserDID),
+      senderProfile: senderProfile,
+      reactionsList: reactions,
+      cachedUnifiedReactions: Self.makeUnifiedReactions(
+        reactions,
+        messageID: id,
+        currentUserDID: currentUserDID
+      ),
+      cachedUnifiedEmbed: Self.convertEmbedStatic(embed),
+      currentSendState: sendState,
+      storedOriginalMessage: nil
+    )
+  }
+
+  /// Fast zero-reparse copy when only sender profile and/or reaction gating updates.
+  func withUpdatedProfile(_ updatedProfile: MLSProfileData?, reactions overrideReactions: [MLSMessageReaction]? = nil) -> MLSMessageAdapter {
+    let nextReactions = overrideReactions ?? reactionsList
+    let nextUnifiedReactions = overrideReactions != nil
+      ? Self.makeUnifiedReactions(nextReactions, messageID: metadata.id, currentUserDID: currentUserDID)
+      : cachedUnifiedReactions
+    return MLSMessageAdapter(
+      backing: Backing(
+        metadata: metadata,
+        diffableID: diffableID,
+        currentUserDID: currentUserDID,
+        isFromCurrentUser: isFromCurrentUser,
+        senderProfile: updatedProfile,
+        reactionsList: nextReactions,
+        cachedUnifiedReactions: nextUnifiedReactions,
+        cachedUnifiedEmbed: cachedUnifiedEmbed,
+        currentSendState: currentSendState,
+        storedOriginalMessage: backing.storedOriginalMessage
+      )
+    )
+  }
+
+  /// Fast zero-reparse copy when reactions change on an existing confirmed message.
+  func withUpdatedReactions(_ updatedReactions: [MLSMessageReaction]) -> MLSMessageAdapter {
+    MLSMessageAdapter(
+      backing: Backing(
+        metadata: metadata,
+        diffableID: diffableID,
+        currentUserDID: currentUserDID,
+        isFromCurrentUser: isFromCurrentUser,
+        senderProfile: senderProfile,
+        reactionsList: updatedReactions,
+        cachedUnifiedReactions: Self.makeUnifiedReactions(
+          updatedReactions,
+          messageID: metadata.id,
+          currentUserDID: currentUserDID
+        ),
+        cachedUnifiedEmbed: cachedUnifiedEmbed,
+        currentSendState: currentSendState,
+        storedOriginalMessage: backing.storedOriginalMessage
+      )
+    )
+  }
+
+  /// Fast copy when a confirmed message's text is edited in place.
+  func withEditedText(_ newText: String, editedAt: Date) -> MLSMessageAdapter {
+    let updatedMeta = MessageMetadata(
+      id: metadata.id,
+      convoID: metadata.convoID,
+      text: newText,
+      isSystemMessage: metadata.isSystemMessage,
+      senderDID: metadata.senderDID,
+      sentAt: metadata.sentAt,
+      embed: metadata.embed,
+      epoch: metadata.epoch,
+      sequence: metadata.sequence,
+      processingError: metadata.processingError,
+      processingAttempts: metadata.processingAttempts,
+      validationFailureReason: metadata.validationFailureReason,
+      isEdited: true,
+      editedAt: editedAt,
+      isTombstone: metadata.isTombstone,
+      deletedAt: metadata.deletedAt
+    )
+    return MLSMessageAdapter(
+      backing: Backing(
+        metadata: updatedMeta,
+        diffableID: diffableID,
+        currentUserDID: currentUserDID,
+        isFromCurrentUser: isFromCurrentUser,
+        senderProfile: senderProfile,
+        reactionsList: reactionsList,
+        cachedUnifiedReactions: cachedUnifiedReactions,
+        cachedUnifiedEmbed: cachedUnifiedEmbed,
+        currentSendState: currentSendState,
+        storedOriginalMessage: nil
+      )
     )
   }
 
@@ -266,6 +427,30 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   static func sortedForDisplay(_ messages: [MLSMessageAdapter]) -> [MLSMessageAdapter] {
+    if messages.count <= 1 {
+      return messages
+    }
+
+    var isAlreadySequencedAndSorted = true
+    var prevSeq = 0
+    var prevID = ""
+    for message in messages {
+      let seq = message.mlsSequence ?? 0
+      guard seq > 0 else {
+        isAlreadySequencedAndSorted = false
+        break
+      }
+      if seq < prevSeq || (seq == prevSeq && !(prevID < message.id)) {
+        isAlreadySequencedAndSorted = false
+        break
+      }
+      prevSeq = seq
+      prevID = message.id
+    }
+    if isAlreadySequencedAndSorted {
+      return messages
+    }
+
     var sequenced: [MLSMessageAdapter] = []
     var unsequenced: [MLSMessageAdapter] = []
     sequenced.reserveCapacity(messages.count)
@@ -413,14 +598,25 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     metadata.sentAt
   }
 
-  var isFromCurrentUser: Bool {
-    MLSCredentialBinding.isSameAccount(metadata.senderDID, as: currentUserDID)
+  var reactions: [UnifiedReaction] {
+    cachedUnifiedReactions
   }
 
-  var reactions: [UnifiedReaction] {
-    reactionsList.map { reaction in
+  var embed: UnifiedEmbed? {
+    cachedUnifiedEmbed
+  }
+
+  var sendState: MessageSendState { currentSendState }
+
+  private static func makeUnifiedReactions(
+    _ reactionsList: [MLSMessageReaction],
+    messageID: String,
+    currentUserDID: String
+  ) -> [UnifiedReaction] {
+    guard !reactionsList.isEmpty else { return [] }
+    return reactionsList.map { reaction in
       UnifiedReaction(
-        messageID: metadata.id,
+        messageID: messageID,
         emoji: reaction.reaction,
         senderDID: reaction.senderDID,
         isFromCurrentUser: MLSCredentialBinding.isSameAccount(reaction.senderDID, as: currentUserDID),
@@ -429,13 +625,6 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     }
   }
 
-  var embed: UnifiedEmbed? {
-    guard let embedData = metadata.embed else { return nil }
-    return convertEmbed(embedData)
-  }
-
-  var sendState: MessageSendState { currentSendState }
-
   // MARK: - Hashable
 
   func hash(into hasher: inout Hasher) {
@@ -443,15 +632,17 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   static func == (lhs: MLSMessageAdapter, rhs: MLSMessageAdapter) -> Bool {
-    lhs.id == rhs.id && lhs.text == rhs.text && lhs.isSystemMessage == rhs.isSystemMessage && lhs.sendState == rhs.sendState
-      && lhs.reactions == rhs.reactions && lhs.isEdited == rhs.isEdited
+    if lhs.backing === rhs.backing { return true }
+    return lhs.id == rhs.id && lhs.text == rhs.text && lhs.isSystemMessage == rhs.isSystemMessage && lhs.sendState == rhs.sendState
+      && lhs.cachedUnifiedReactions == rhs.cachedUnifiedReactions && lhs.isEdited == rhs.isEdited
       && lhs.editedAt == rhs.editedAt && lhs.isTombstone == rhs.isTombstone
       && lhs.deletedAt == rhs.deletedAt
   }
 
   // MARK: - Embed Conversion
 
-  private func convertEmbed(_ embed: MLSEmbedData) -> UnifiedEmbed? {
+  private static func convertEmbedStatic(_ embed: MLSEmbedData?) -> UnifiedEmbed? {
+    guard let embed else { return nil }
     switch embed {
     case .link(let link):
       guard let url = URL(string: link.url) else { return nil }

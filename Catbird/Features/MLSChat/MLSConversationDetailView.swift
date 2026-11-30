@@ -877,29 +877,45 @@ struct MLSOrdinaryConversationDetailView: View {
       currentUserDID: appState.userDID,
       appState: appState
     )
+    if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
+       !cachedTitle.isEmpty
+    {
+      groupTitle = cachedTitle
+    }
     dataSource = source
     consumePendingChatDraft()
-    await source.loadMessages()
-    await refreshMetadata()
+    async let messagesLoad: Void = source.loadMessages()
+    async let metadataLoad: Void = refreshMetadata()
+    _ = await (messagesLoad, metadataLoad)
   }
 
   @MainActor
   private func refreshMetadata() async {
     guard let coordinator = appState.mlsCoordinator else { return }
-    historyBackupEnabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId)
-    pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-    if let metadata = try? await coordinator.getGroupMetadata(conversationId: conversationId) {
+    async let backupTask = coordinator.historyBackupEnabled(conversationId: conversationId)
+    async let pendingTask = coordinator.pendingGroupCreationStatus(conversationId: conversationId)
+    async let metadataTask = coordinator.getGroupMetadata(conversationId: conversationId)
+    async let conversationsTask = coordinator.listConversations(limit: 200)
+    async let membersTask = coordinator.listMembers(conversationId: conversationId)
+
+    historyBackupEnabled = try? await backupTask
+    pendingCreationStatus = try? await pendingTask
+    if let metadata = try? await metadataTask {
       groupTitle = metadata.title
       groupDescription = metadata.description ?? ""
     }
-    if let convo = (try? await coordinator.listConversations(limit: 200))?.first(where: { $0.conversationId == conversationId }) {
+    if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
       if groupTitle == nil {
         groupTitle = convo.title
       }
       spaceURI = convo.spaceUri
     }
-    if let members = try? await coordinator.listMembers(conversationId: conversationId) {
+    if let members = try? await membersTask {
       memberDIDs = members
+      let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
+      if !cachedProfiles.isEmpty {
+        dataSource?.preloadProfiles(cachedProfiles)
+      }
     }
   }
 
