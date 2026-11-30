@@ -926,6 +926,9 @@ struct ModernEnhancedRichTextEditor: View {
     var onGenmojiDetected: (([String]) -> Void)?
     var onTextChanged: ((NSAttributedString) -> Void)?
     var onAttributedTextChanged: ((AttributedString) -> Void)?
+    /// Like `onAttributedTextChanged`, plus the caret as a UTF-16 offset (the end of the
+    /// selection when a range is selected), for @ mention detection.
+    var onAttributedTextAndCursorChanged: ((AttributedString, Int) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
     
     // Local selection state for modern TextEditor; stored as Any for availability safety
@@ -949,7 +952,10 @@ struct ModernEnhancedRichTextEditor: View {
                         let genmojiStrings = genmojiData.compactMap { String(data: $0, encoding: .utf8) }
                         onGenmojiDetected?(genmojiStrings)
                     },
-                    onTextChanged: onAttributedTextChanged,
+                    onTextChanged: { text in
+                        onAttributedTextChanged?(text)
+                        onAttributedTextAndCursorChanged?(text, cursorUTF16Offset(in: text))
+                    },
                     onLinkCreationRequested: onLinkCreationRequested
                 )
                 .onAppear {
@@ -994,6 +1000,22 @@ private extension ModernEnhancedRichTextEditor {
             get: { (modernSelectionStorage as? AttributedTextSelection) ?? AttributedTextSelection() },
             set: { modernSelectionStorage = $0 }
         )
+    }
+
+    /// The caret's UTF-16 offset in `text`, matching the offsets the composer's mention
+    /// detection uses; the end of the text when there is no selection yet.
+    func cursorUTF16Offset(in text: AttributedString) -> Int {
+        guard let selection = modernSelectionStorage as? AttributedTextSelection else {
+            return NSAttributedString(text).length
+        }
+        let index: AttributedString.Index
+        switch selection.indices(in: text) {
+        case .insertionPoint(let point):
+            index = point
+        case .ranges(let rangeSet):
+            index = rangeSet.ranges.last?.upperBound ?? text.endIndex
+        }
+        return (String(text.characters[..<index]) as NSString).length
     }
 }
 

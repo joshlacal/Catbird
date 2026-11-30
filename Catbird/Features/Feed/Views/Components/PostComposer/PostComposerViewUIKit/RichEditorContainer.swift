@@ -51,11 +51,9 @@ struct RichEditorContainer: View {
       onImagePasted: onImagePasted,
       onGenmojiDetected: onGenmojiDetected,
       onTextChanged: nil,
-      onAttributedTextChanged: { attributed in
-        // This editor doesn't report its selection, so treat the end of the text as the
-        // cursor; with 0, @ mention suggestions never came up on macOS.
-        let text = NSAttributedString(attributed)
-        onTextChanged(text, text.length)
+      onAttributedTextAndCursorChanged: { attributed, cursor in
+        // The real caret, so @ mention suggestions follow the mention being typed.
+        onTextChanged(NSAttributedString(attributed), cursor)
       },
       onLinkCreationRequested: onLinkCreationRequested
     )
