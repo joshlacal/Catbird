@@ -56,7 +56,7 @@ private enum DecodedMLSRowEvent {
 }
 
 private struct CachedDecodedRow {
-  let plaintextJson: String
+  let row: MLSMessageRow
   let event: DecodedMLSRowEvent?
   let canonicalSenderDID: String
   let senderRootDID: String
@@ -891,11 +891,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func rowsMatchLoadedSnapshot(_ rows: [MLSMessageRow]) -> Bool {
     guard rows.count == loadedRowsByID.count else { return false }
     for row in rows {
-      guard let existing = loadedRowsByID[row.messageId],
-            existing.seq == row.seq,
-            existing.epoch == row.epoch,
-            existing.plaintextJson == row.plaintextJson
-      else {
+      guard loadedRowsByID[row.messageId] == row else {
         return false
       }
     }
@@ -904,11 +900,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   private func existingRowsUnchanged(in nextRowsByID: [String: MLSMessageRow]) -> Bool {
     for (id, existing) in loadedRowsByID {
-      guard let next = nextRowsByID[id],
-            existing.seq == next.seq,
-            existing.epoch == next.epoch,
-            existing.plaintextJson == next.plaintextJson
-      else {
+      guard nextRowsByID[id] == existing else {
         return false
       }
     }
@@ -1254,9 +1246,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   private func decodeRowCached(_ row: MLSMessageRow) -> CachedDecodedRow {
-    if let existing = decodedRowCache[row.messageId],
-       existing.plaintextJson == row.plaintextJson
-    {
+    if let existing = decodedRowCache[row.messageId], existing.row == row {
       return existing
     }
     let event = decodeRowEvent(row)
@@ -1272,7 +1262,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       identity = resolved
     }
     let cached = CachedDecodedRow(
-      plaintextJson: row.plaintextJson,
+      row: row,
       event: event,
       canonicalSenderDID: identity.canonicalDID,
       senderRootDID: identity.rootDID,

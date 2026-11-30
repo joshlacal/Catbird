@@ -665,6 +665,23 @@ struct MLSChatPerformanceTests {
     #expect(editedA.originalMessage.text == "Message A edited by B")
   }
 
+  @Test("Refreshing a message with corrected metadata updates its author and date")
+  func refreshedMessageMetadataInvalidatesDecodedRow() throws {
+    let selfDID = "did:plc:selfbenchuser00000001"
+    var row = try #require(Self.makeFixtureRows(count: 1).first)
+    let ds = MLSConversationDataSource(conversationId: row.conversationId, currentUserDID: selfDID, appState: nil)
+    ds.ingestRowsForTesting([row])
+    #expect(ds.message(for: row.messageId)?.isFromCurrentUser == true)
+
+    row.senderDid = "did:plc:peerbenchuser00000002"
+    row.isOwn = false
+    row.createdAtMs += 10_000
+    ds.ingestRowsForTesting([row])
+    let refreshed = try #require(ds.message(for: row.messageId))
+    #expect(!refreshed.isFromCurrentUser)
+    #expect(refreshed.sentAt == Date(timeIntervalSince1970: Double(row.createdAtMs) / 1_000))
+  }
+
   @Test("Summary cache invalidates on same-ms lastSeq, group rotation at epoch 0, and empty fallback roster")
   func summaryCacheGroupRotationAndFallbackRoster() async throws {
     let selfDID = "did:plc:selfbenchuser00000001"
