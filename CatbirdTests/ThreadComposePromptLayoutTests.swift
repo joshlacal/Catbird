@@ -18,22 +18,73 @@ struct ThreadComposePromptLayoutTests {
     #expect(hostingController.safeAreaRegions.isEmpty)
   }
 
-  /// The prompt only opens the composer sheet, so it must not follow the keyboard:
-  /// the composer's keyboard, dismissed together with its sheet, can leave
-  /// `keyboardLayoutGuide` resting above the tab bar and float the capsule over a gap.
-  @Test("Prompt is pinned to the bottom safe area, not the keyboard guide")
-  func promptPinsToSafeAreaNotKeyboard() {
+  /// The prompt only opens the composer sheet, so it must follow neither the
+  /// keyboard guide nor the safe-area guide directly: its bottom edge is pinned to
+  /// the view's bottom and offset to the tab bar's top edge.
+  @Test("Prompt is pinned to the view bottom, not a layout guide")
+  func promptPinsToViewBottom() {
     let view = UIView()
     let container = UIView()
     view.addSubview(container)
     let constraint = ThreadViewController.makeComposePromptBottomConstraint(container: container, in: view)
     #expect(constraint.firstItem === container)
     #expect(constraint.firstAttribute == .bottom)
-    #expect(constraint.secondItem === view.safeAreaLayoutGuide)
+    #expect(constraint.secondItem === view)
     #expect(constraint.secondAttribute == .bottom)
-    #expect(constraint.secondItem !== view.keyboardLayoutGuide)
     #expect(constraint.relation == .equal)
-    #expect(constraint.constant == 0)
+  }
+
+  @Test("A bottom tab bar sets the inset even when the safe area is too tall")
+  func insetFollowsTabBarOverInflatedSafeArea() {
+    let bounds = CGRect(x: 0, y: 0, width: 430, height: 932)
+    let tabBar = CGRect(x: 0, y: 932 - 83, width: 430, height: 83)
+    // The bad state seen on device: the safe area counts the 49pt bar twice.
+    let inset = ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 83 + 49, tabBarFrame: tabBar, minimumInset: 34)
+    #expect(inset == 83)
+    let normal = ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 83, tabBarFrame: tabBar, minimumInset: 34)
+    #expect(normal == 83)
+    // If the tab bar frame were the tall one, the safe area still wins.
+    let tallBar = CGRect(x: 0, y: 932 - 132, width: 430, height: 132)
+    let tallBarInset = ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 83, tabBarFrame: tallBar, minimumInset: 34)
+    #expect(tallBarInset == 83)
+  }
+
+  @Test("A floating tab bar that stops short of the bottom edge still sets the inset")
+  func insetFollowsFloatingTabBar() {
+    let bounds = CGRect(x: 0, y: 0, width: 430, height: 932)
+    let platter = CGRect(x: 16, y: 849, width: 398, height: 62)
+    let inset = ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 140, tabBarFrame: platter, minimumInset: 34)
+    #expect(inset == 83)
+  }
+
+  @Test("Without a bottom tab bar the inset falls back to the safe area")
+  func insetFallsBackToSafeArea() {
+    let bounds = CGRect(x: 0, y: 0, width: 430, height: 932)
+    #expect(ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 34, tabBarFrame: nil, minimumInset: 34) == 34)
+    // iPad shows its tab bar at the top.
+    let topBar = CGRect(x: 200, y: 24, width: 400, height: 50)
+    #expect(ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 20, tabBarFrame: topBar, minimumInset: 20) == 20)
+    // A bar slid fully off screen covers nothing.
+    let offscreen = CGRect(x: 0, y: 940, width: 430, height: 83)
+    #expect(ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 34, tabBarFrame: offscreen, minimumInset: 34) == 34)
+    #expect(ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 34, tabBarFrame: CGRect.zero, minimumInset: 34) == 34)
+  }
+
+  @Test("The prompt never rests inside the home indicator area")
+  func insetKeepsHomeIndicatorClear() {
+    let bounds = CGRect(x: 0, y: 0, width: 430, height: 932)
+    // A tab bar mid-slide that only covers the bottom 10pt.
+    let sliding = CGRect(x: 0, y: 922, width: 430, height: 83)
+    #expect(ThreadViewController.composePromptBottomInset(
+      viewBounds: bounds, safeAreaBottom: 83, tabBarFrame: sliding, minimumInset: 34) == 34)
   }
 
   @Test("Reply content resists a full-screen vertical proposal and still wraps")
@@ -53,8 +104,8 @@ struct ThreadComposePromptLayoutTests {
     #expect(narrow.height < 400)
   }
 
-  /// The thread controller pins the prompt container to the bottom safe area,
-  /// which already sits above the tab bar and home indicator. When the bottom safe
+  /// With no tab bar the thread controller rests the prompt on the bottom safe
+  /// area, which already sits above the home indicator. When the bottom safe
   /// area grows (tab bar settling after a push, minimised tab bar expanding), the
   /// host's old frame briefly overlaps the new safe area. The host must not turn
   /// that transient overlap into extra height, or the capsule floats above an empty
@@ -73,6 +124,16 @@ struct ThreadComposePromptLayoutTests {
     let container = UIView()
     container.translatesAutoresizingMaskIntoConstraints = false
     parent.view.addSubview(container)
+    let bottomConstraint = ThreadViewController.makeComposePromptBottomConstraint(
+      container: container, in: parent.view)
+    // No tab bar here, so the controller would follow the safe area.
+    func placeBottom() {
+      bottomConstraint.constant = -ThreadViewController.composePromptBottomInset(
+        viewBounds: parent.view.bounds,
+        safeAreaBottom: parent.view.safeAreaInsets.bottom,
+        tabBarFrame: nil,
+        minimumInset: 0)
+    }
     let host = ThreadViewController.makeComposePromptHostingController(
       rootView: AnyView(
         Text("Write your reply")
@@ -89,7 +150,7 @@ struct ThreadComposePromptLayoutTests {
     NSLayoutConstraint.activate([
       container.leadingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.leadingAnchor),
       container.trailingAnchor.constraint(equalTo: parent.view.safeAreaLayoutGuide.trailingAnchor),
-      ThreadViewController.makeComposePromptBottomConstraint(container: container, in: parent.view),
+      bottomConstraint,
       host.view.topAnchor.constraint(equalTo: container.topAnchor),
       host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
       host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -99,6 +160,7 @@ struct ThreadComposePromptLayoutTests {
 
     func settle() async {
       for _ in 0..<6 {
+        placeBottom()
         parent.view.setNeedsLayout()
         parent.view.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(16))
@@ -112,6 +174,8 @@ struct ThreadComposePromptLayoutTests {
     for bottom in [CGFloat(49), 100, 0, 100] {
       parent.additionalSafeAreaInsets.bottom = bottom
       parent.view.layoutIfNeeded()
+      placeBottom()
+      parent.view.layoutIfNeeded()
       // The first pass after the change is where a stale overlap would be absorbed.
       #expect(abs(host.view.frame.height - restingHeight) < 0.5,
               "bottom=\(bottom) first-pass height \(host.view.frame.height) vs \(restingHeight)")
@@ -124,8 +188,8 @@ struct ThreadComposePromptLayoutTests {
     }
   }
 
-  /// Positioning is UIKit's job: the controller pins the prompt container to the
-  /// bottom safe area, which already clears the tab bar and home indicator. If the
+  /// Positioning is UIKit's job: the controller rests the prompt container on the
+  /// tab bar's edge, which already clears the home indicator. If the
   /// hosted SwiftUI view also honours safe-area insets, any layout in which the
   /// host overlaps the bottom inset (a frame computed before the inset settled, a
   /// tab-bar or window geometry change, an interrupted transition) adds that inset
