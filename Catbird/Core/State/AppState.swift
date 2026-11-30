@@ -3741,8 +3741,12 @@ final class AppState {
                     self.fontDidChange += 1
                 }
 
-                // Update VideoCoordinator with new autoplay preference
-                VideoCoordinator.shared.appSettings = self.appSettings
+                // Only the active account's settings drive feed playback; cached accounts
+                // apply settings changes in the background too.
+                if AppStateManager.shared.lifecycle.appState === self {
+                    VideoCoordinator.shared.appSettings = self.appSettings
+                    VideoCoordinator.shared.autoplayPreferenceDidChange()
+                }
 
                 self.logger.debug(
                     "Applied debounced settings changes - theme: \(self.appSettings.theme), font: \(self.appSettings.fontStyle)"

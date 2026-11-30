@@ -78,6 +78,12 @@ final class VideoCoordinator {
 
   // MARK: - Autoplay Check
 
+  /// Re-applies playback after the "Autoplay Videos" setting changes on the current settings
+  /// object; assigning `appSettings` only refreshes when the object itself changes.
+  func autoplayPreferenceDidChange() {
+    updatePlaybackStates()
+  }
+
   /// Check if videos should autoplay based on user settings
   private func shouldAutoplayVideos() -> Bool {
     // Default to false if settings are not available (safer fallback)
@@ -433,40 +439,43 @@ final class VideoCoordinator {
         "🎮 updatePlaybackStates - autoplay enabled: \(autoplayEnabled), visible videos: \(visibleActiveIDs.count), total active: \(self.activeVideos.count)"
       )
 
-      // Find the top visible video with improved prioritization
+      // Every visible GIF loops (they are silent). Videos share one playback slot, kept by
+      // whichever visible video is already running.
+      let isGif = { (id: String) in self.activeVideos[id]?.model.type.isGif ?? false }
       let topVideoId = visibleActiveIDs
+        .filter { !isGif($0) }
         .sorted { id1, id2 in
-          // First priority: videos that are currently playing (timeControlStatus != .paused)
           let isPlaying1 = activeVideos[id1]?.player.timeControlStatus != .paused
           let isPlaying2 = activeVideos[id2]?.player.timeControlStatus != .paused
           if isPlaying1 != isPlaying2 {
             return isPlaying1
           }
-
-          // Second priority: GIFs over regular videos (for auto-start)
-          let isGif1 = activeVideos[id1]?.model.type.isGif ?? false
-          let isGif2 = activeVideos[id2]?.model.type.isGif ?? false
-          if isGif1 != isGif2 {
-            return isGif1
-          }
-
-          return id1 < id2  // Stable sort for same types
+          return id1 < id2  // Stable order between equals
         }
         .first
 
       if let topVideoId = topVideoId {
-        let isGif = activeVideos[topVideoId]?.model.type.isGif ?? false
-        logger.debug("🎯 Top visible video: \(topVideoId) - isGIF: \(isGif)")
+        logger.debug("🎯 Top visible video: \(topVideoId)")
       } else {
         logger.debug("🎯 No visible videos")
       }
 
       // If previous playing video is no longer top, pause it and restore preview config
       if let oldPlayingId = currentlyPlayingVideoId, oldPlayingId != topVideoId {
-        if !pipActiveVideoIDs.contains(oldPlayingId) && !fullscreenActiveVideoIDs.contains(oldPlayingId) {
+        if isGif(oldPlayingId) {
+          // A tapped GIF held the slot; it keeps looping while visible and frees the slot.
+          currentlyPlayingVideoId = nil
+        } else if !pipActiveVideoIDs.contains(oldPlayingId) && !fullscreenActiveVideoIDs.contains(oldPlayingId) {
           pauseVideo(oldPlayingId)
           activeVideos[oldPlayingId]?.player.configureForFeedPreview()
         }
+      }
+
+      // GIFs don't hold the playback slot, so pause the ones that scrolled away here.
+      for (id, entry) in activeVideos
+      where entry.model.type.isGif && entry.model.isPlaying && !visibleVideoIDs.contains(id)
+        && !pipActiveVideoIDs.contains(id) && !fullscreenActiveVideoIDs.contains(id) {
+        pauseVideo(id)
       }
 
       // Update visible players only
@@ -484,7 +493,14 @@ final class VideoCoordinator {
           if player.volume == 0 { player.volume = 1.0 }
         }
 
-        if id == topVideoId {
+        if model.type.isGif {
+          if !model.isPlaying {
+            logger.debug("▶️ Starting playback for visible GIF: \(id)")
+            player.seek(to: lastPlaybackTime)
+            player.safePlay()
+            activeVideos[id]?.model.isPlaying = true
+          }
+        } else if id == topVideoId {
           // Engaged playback config only when unmuted; capped bitrate/buffer for muted autoplay
           if !model.isMuted {
             player.configureForEngagedPlayback(isUnmuted: true)
@@ -492,21 +508,18 @@ final class VideoCoordinator {
             player.configureForFeedPreview()
           }
 
-          // For GIFs, always autoplay regardless of autoplay setting since they're silent
-          // For regular videos, respect the autoplay setting
-          let shouldPlay = model.type.isGif || autoplayEnabled
+          let shouldPlay = autoplayEnabled
 
           if !model.isPlaying && shouldPlay {
-            logger.debug(
-              "▶️ Starting playback for top visible \(model.type.isGif ? "GIF" : "video"): \(id)")
+            logger.debug("▶️ Starting playback for top visible video: \(id)")
             player.seek(to: lastPlaybackTime)
             player.safePlay()
 
             // Update states
             activeVideos[id]?.model.isPlaying = true
             currentlyPlayingVideoId = id
-          } else if !shouldPlay && model.isPlaying {
-            // If autoplay is disabled for regular videos but video is playing, pause it
+          } else if !shouldPlay && model.isPlaying && currentlyPlayingVideoId != id {
+            // Autoplay is off: only a video the user started (it holds the slot) keeps playing
             logger.debug("⏸️ Pausing video due to autoplay disabled: \(id)")
             pauseVideo(id)
           }
@@ -514,7 +527,7 @@ final class VideoCoordinator {
           // Non-top visible videos should not play. Keep them lightweight.
           player.configureForFeedPreview()
           if model.isPlaying {
-            logger.debug("⏸️ Pausing non-top visible \(model.type.isGif ? "GIF" : "video"): \(id)")
+            logger.debug("⏸️ Pausing non-top visible video: \(id)")
             pauseVideo(id)
           }
         }

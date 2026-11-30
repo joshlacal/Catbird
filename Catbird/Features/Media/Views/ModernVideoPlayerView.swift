@@ -213,9 +213,9 @@ struct ModernVideoPlayerView: View {
         }
       }
       .onAppear {
-        // Setup player if needed
+        // The visible player belongs to the active account, so its settings decide autoplay.
+        VideoCoordinator.shared.appSettings = appState.appSettings
         if let player = player {
-          VideoCoordinator.shared.appSettings = appState.appSettings
           VideoCoordinator.shared.register(model, player: player)
         } else if appState.appSettings.autoplayVideos || model.type.isGif {
           Task { await setupPlayer() }
@@ -244,6 +244,9 @@ struct ModernVideoPlayerView: View {
 #endif
       .onChange(of: scenePhase) { oldPhase, newPhase in
         handleScenePhaseChange(from: oldPhase, to: newPhase)
+      }
+      .onChange(of: appState.appSettings.autoplayVideos) { _, _ in
+        VideoCoordinator.shared.autoplayPreferenceDidChange()
       }
       .onChange(of: showFullscreen) { _, isFullscreen in
         VideoCoordinator.shared.setFullscreenActive(isFullscreen, for: model.id)
@@ -455,7 +458,7 @@ struct ModernVideoPlayerView: View {
       return
     }
 
-    if !model.isPlaying && !appState.appSettings.autoplayVideos {
+    if !model.isPlaying && (model.type.isGif || !appState.appSettings.autoplayVideos) {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     } else if case .hlsStream = model.type {
       if #available(iOS 18.0, *) {
@@ -546,6 +549,7 @@ struct ModernVideoPlayerView: View {
     if let registerPlayer {
       registerPlayer(model, player)
     } else {
+      VideoCoordinator.shared.appSettings = appState.appSettings
       if model.isMuted { AudioSessionManager.shared.configureForSilentPlayback() }
       VideoCoordinator.shared.register(model, player: player)
     }

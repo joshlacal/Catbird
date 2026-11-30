@@ -23,7 +23,8 @@ struct FullscreenVideoPlayerView: View {
     let model: VideoModel
     @Environment(\.dismiss) private var dismiss
     @State private var fullscreenAudioOwner = UUID()
-    
+    @State private var remutesOnDismiss = false
+
     var body: some View {
         
         #if os(macOS)
@@ -76,26 +77,35 @@ struct FullscreenVideoPlayerView: View {
         .accessibilityAction(.escape) { dismiss() }
         .statusBar(hidden: true)
         .onAppear {
-            // Respect prior mute state to avoid interrupting external audio
-            if !model.isMuted {
-                originalPlayer.isMuted = false
-                originalPlayer.volume = 1.0
-            } else {
-                // Keep muted and do not escalate audio session
-                originalPlayer.isMuted = true
-                originalPlayer.volume = 0
-            }
+            // Opening a video full screen is a request to watch it, so it plays with sound.
+            // The feed's muted state comes back on dismiss.
+            remutesOnDismiss = model.isMuted
+            playWithSound()
         }
         .onDisappear {
-            // Restore muted state for feed if needed
-            if model.isMuted {
-                originalPlayer.isMuted = true
-                originalPlayer.volume = 0
+            if remutesOnDismiss {
+                VideoCoordinator.shared.setUnmuted(model.id, unmuted: false)
             }
         }
         .interactiveDismissDisabled(false)
         #endif
     }
+
+    #if os(iOS)
+    private func playWithSound() {
+        let coordinator = VideoCoordinator.shared
+        guard coordinator.isRegistered(model.id) else {
+            originalPlayer.isMuted = false
+            originalPlayer.volume = 1.0
+            originalPlayer.play()
+            return
+        }
+        coordinator.setUnmuted(model.id, unmuted: true)
+        if originalPlayer.timeControlStatus == .paused {
+            coordinator.forcePlayVideo(model.id)
+        }
+    }
+    #endif
 }
 
 #if os(iOS)
@@ -159,11 +169,13 @@ struct AVPlayerViewControllerWrapper: UIViewControllerRepresentable {
             }
             // Observe player.isMuted changes (e.g., if system UI toggles it)
             isMutedObservation = player.observe(\.isMuted, options: [.new]
-            ) { [weak self] player, change in
-                guard let self = self, let newValue = change.newValue else { return }
-                // Bridge to MainActor; KVO can arrive on a non-main queue
+            ) { [weak self] player, _ in
+                guard let self = self else { return }
+                // Bridge to MainActor; KVO can arrive on a non-main queue. The change's value
+                // is stale by the time this runs, so the handler reads the player's current
+                // state; acting on stale values ping-ponged mute and unmute indefinitely.
                 Task { @MainActor in
-                    self.handleMuteStateChange(player: player, isMuted: newValue)
+                    self.handleMuteStateChange(player: player)
                 }
             }
 
@@ -216,10 +228,13 @@ struct AVPlayerViewControllerWrapper: UIViewControllerRepresentable {
             }
         }
 
-        @MainActor private func handleMuteStateChange(player: AVPlayer, isMuted: Bool) {
+        @MainActor private func handleMuteStateChange(player: AVPlayer) {
             // Avoid recursion if we are the ones changing it
             if isAdjustingProgrammatically { return }
             defer { updateFullscreenAudioOwnership() }
+            let isMuted = player.isMuted
+            // Already in step with the model: this change came from the coordinator itself.
+            guard isMuted != parent.model.isMuted else { return }
 
             if isMuted == false {
                 userRequestedUnmute()

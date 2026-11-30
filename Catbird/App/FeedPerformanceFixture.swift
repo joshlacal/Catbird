@@ -8,7 +8,9 @@
 //    --feed-perf-autoscroll       run the scripted scroll benchmark once the feed is ready
 //    --feed-perf-speed=<pt/s>     scripted scroll speed (default 3000)
 //    --feed-perf-passes=<n>       down/up passes to run (default 3: down, up, down)
-//    --feed-perf-content=<kind>   mixed (default), text, images, links, quotes, threads or reposts
+//    --feed-perf-content=<kind>   mixed (default), text, images, links, quotes, threads, reposts or
+//                                 videos (alternating video and GIF embeds of one local clip)
+//    --feed-perf-autoplay         turn the "Autoplay Videos" setting on (off by default)
 //    --feed-perf-trending         serve trending topics, topic previews and trending videos, so the
 //                                 timeline shows its trending interstitial at index 6
 //    --feed-perf-navigation       host the feed in the app's NavigationStack and destinations, to
@@ -151,7 +153,7 @@ private final class FeedPerformanceWorld {
       for: AppSettingsModel.self, Preferences.self, DraftPost.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let appSettings = AppSettingsModel(accountDID: viewerDID)
-    appSettings.autoplayVideos = false
+    appSettings.autoplayVideos = ProcessInfo.processInfo.arguments.contains("--feed-perf-autoplay")
     container.mainContext.insert(appSettings)
     container.mainContext.insert(Preferences(accountDID: viewerDID))
     try container.mainContext.save()
@@ -170,6 +172,9 @@ private final class FeedPerformanceWorld {
 
     let count = FeedPerformanceArguments.integer("--feed-perf-count=", default: 400)
     var generator = FeedPerformanceData.Generator(art: art)
+    if generator.content == .videos {
+      generator.clip = try await FeedPerformanceTrending.writeClip()
+    }
     var posts: [CachedFeedViewPost] = []
     posts.reserveCapacity(count)
     for index in 0..<count {
@@ -543,7 +548,7 @@ private enum FeedPerformanceData {
 
   /// Restricts the generated feed to one kind of row, to compare their costs.
   enum ContentKind: String {
-    case mixed, text, images, links, quotes, threads, reposts
+    case mixed, text, images, links, quotes, threads, reposts, videos
 
     static var requested: ContentKind {
       let prefix = "--feed-perf-content="
@@ -555,6 +560,8 @@ private enum FeedPerformanceData {
   struct Generator {
     let art: FeedPerformanceArt
     let content = ContentKind.requested
+    /// The local clip `videos` embeds play; set before generating items.
+    var clip: URL?
     var random = Random(seed: 0xCA7B_12D5)
 
     private static let words = """
@@ -644,6 +651,7 @@ private enum FeedPerformanceData {
       case .images: return imagesView(count: random.chance(75) ? 1 : random.int(2..<5))
       case .links: return externalView(index: index)
       case .quotes: return ["$type": "app.bsky.embed.record#view", "record": quotedRecord(index: index)]
+      case .videos: return videoView(index: index)
       case .mixed: break
       }
       switch random.int(0..<100) {
@@ -671,6 +679,17 @@ private enum FeedPerformanceData {
         ]
       }
       return ["$type": "app.bsky.embed.images#view", "images": images]
+    }
+
+    /// Even items are videos, odd items GIFs, all playing the local clip.
+    private func videoView(index: Int) -> [String: Any]? {
+      guard let clip else { return nil }
+      var video: [String: Any] = [
+        "$type": "app.bsky.embed.video#view", "cid": FeedPerformanceData.cid("feed-perf-feed-video-\(index)"),
+        "playlist": clip.absoluteString, "aspectRatio": ["width": 16, "height": 9],
+      ]
+      if !index.isMultiple(of: 2) { video["presentation"] = "gif" }
+      return video
     }
 
     private mutating func externalView(index: Int) -> [String: Any] {
