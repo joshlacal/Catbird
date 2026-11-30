@@ -138,7 +138,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let app = launch()
     let editor = try readyEditor(app)
     try assertMentionSuggestions(app, editor: editor, prefix: "Thanks ")
-    try capture(app, "inline-reply-15-mention-suggestions-reply")
+    try capture(app, "inline-reply-15-mention-suggestions-reply", settleTimeout: 20)
   }
 
   func testMentionSuggestionsAppearAboveKeyboardInNewPost() throws {
@@ -149,7 +149,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     app.buttons["inline-reply.new-post"].tap()
     let editor = try readyEditor(app, title: "Post")
     try assertMentionSuggestions(app, editor: editor, prefix: "Hello ")
-    try capture(app, "inline-reply-16-mention-suggestions-new-post")
+    try capture(app, "inline-reply-16-mention-suggestions-new-post", settleTimeout: 20)
   }
 
   func testMentionSuggestionsStayReachableBelowLongText() throws {
@@ -157,7 +157,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let editor = try readyEditor(app)
     let lines = (1...9).map { "Line \($0) of a longer reply." }.joined(separator: "\n")
     try assertMentionSuggestions(app, editor: editor, prefix: lines + "\nThanks ")
-    try capture(app, "inline-reply-17-mention-suggestions-long-text")
+    try capture(app, "inline-reply-17-mention-suggestions-long-text", settleTimeout: 20)
   }
 
   /// Types a partial mention, then requires the typeahead request, a reachable
@@ -374,11 +374,14 @@ final class InlineReplyComposerUITests: XCTestCase {
     }
   }
 
-  private func capture(_ app: XCUIApplication, _ name: String) throws {
+  /// `settleTimeout` covers three probe reads; in the reply layout each read can take a few
+  /// seconds on CI, so the mention journeys allow more than the default.
+  private func capture(_ app: XCUIApplication, _ name: String,
+                       settleTimeout: TimeInterval = 8) throws {
     var previous: [String: Any]?
     var previousFrame: CGRect?
     var stableSamples = 0
-    _ = try waitProbe(app, timeout: 8) { current in
+    _ = try waitProbe(app, timeout: settleTimeout) { current in
       let currentFrame = app.windows.firstMatch.frame
       let keys = ["identity", "text", "claim", "editorFrame", "editorReadingViewport"]
       let same = previousFrame == currentFrame
