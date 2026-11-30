@@ -48,7 +48,13 @@ private struct FlexibleHeaderScrollViewModifier: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 min(geometry.contentOffset.y + geometry.contentInsets.top, 0)
             } action: { _, offset in
-                geometry.offset = offset
+                if offset == 0 {
+                    if geometry.offset != 0 {
+                        geometry.offset = 0
+                    }
+                } else if abs(geometry.offset - offset) >= 0.25 {
+                    geometry.offset = offset
+                }
             }
             .environment(geometry)
     }
@@ -103,7 +109,7 @@ struct ConcentricBannerClip: ViewModifier {
         #endif
         return 0
       } action: { topRadius in
-        if topRadius > 0 {
+        if topRadius > 0, resolvedTopRadius != topRadius {
           resolvedTopRadius = topRadius
         }
       }

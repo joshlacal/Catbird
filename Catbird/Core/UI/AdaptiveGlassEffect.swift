@@ -31,7 +31,7 @@ public extension View {
     tinted: Bool = false
   ) -> some View {
     modifier(
-      CatbirdGlassModifier(
+      CatbirdInsettableGlassModifier(
         style: style,
         shape: Capsule(style: .continuous),
         interactive: interactive,
@@ -40,7 +40,25 @@ public extension View {
     )
   }
 
-  /// Apply Catbird's unified Liquid Glass surface inside an explicit shape.
+  /// Apply Catbird's unified Liquid Glass surface inside an insettable shape (`Capsule`, `Circle`, `RoundedRectangle`),
+  /// using `strokeBorder` to avoid offscreen `CALayer.mask` clip passes on opaque / fallback surfaces.
+  func catbirdGlass<S: InsettableShape>(
+    _ style: CatbirdGlassStyle = .regular,
+    in shape: S,
+    interactive: Bool = false,
+    tinted: Bool = false
+  ) -> some View {
+    modifier(
+      CatbirdInsettableGlassModifier(
+        style: style,
+        shape: shape,
+        interactive: interactive,
+        tinted: tinted
+      )
+    )
+  }
+
+  /// Apply Catbird's unified Liquid Glass surface inside an explicit non-insettable shape.
   func catbirdGlass<S: Shape>(
     _ style: CatbirdGlassStyle = .regular,
     in shape: S,
@@ -55,6 +73,130 @@ public extension View {
         tinted: tinted
       )
     )
+  }
+}
+
+private enum CatbirdGlassResolution {
+  static func legacyMaterial(for style: CatbirdGlassStyle) -> Material {
+    style == .clear ? .ultraThinMaterial : .regularMaterial
+  }
+
+  static func legacyTintColor(for theme: CatbirdThemeColors) -> Color {
+    theme.accentChrome.opacity(0.28)
+  }
+
+  #if compiler(>=6.2)
+  @available(iOS 26.0, macOS 26.0, *)
+  static func nativeGlass(
+    style: CatbirdGlassStyle,
+    usesTint: Bool,
+    accentChrome: Color,
+    interactive: Bool
+  ) -> Glass {
+    let base: Glass
+    switch style {
+    case .regular:
+      base = usesTint ? Glass.regular.tint(accentChrome) : Glass.regular
+    case .clear:
+      base = usesTint ? Glass.clear.tint(accentChrome) : Glass.clear
+    case .prominent:
+      base = Glass.regular.tint(accentChrome)
+    }
+    return interactive ? base.interactive() : base
+  }
+  #endif
+}
+
+private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier {
+  let style: CatbirdGlassStyle
+  let shape: S
+  let interactive: Bool
+  let tinted: Bool
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  private var usesTint: Bool {
+    tinted || style == .prominent
+  }
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if reduceTransparency || theme.isTrueBlack {
+      opaqueSurface(content)
+    } else {
+      translucentSurface(content)
+    }
+  }
+
+  @ViewBuilder
+  private func opaqueSurface(_ content: Content) -> some View {
+    if usesTint {
+      content
+        .background {
+          shape.fill(theme.accentChrome)
+        }
+        .overlay {
+          if theme.isHighContrast {
+            shape.strokeBorder(theme.border(.prominent), lineWidth: 1.5)
+          }
+        }
+    } else {
+      content
+        .background {
+          shape.fill(theme.surface(.elevated))
+        }
+        .overlay {
+          shape.strokeBorder(
+            theme.border(.prominent),
+            lineWidth: theme.isHighContrast ? 1.5 : 1
+          )
+        }
+    }
+  }
+
+  @ViewBuilder
+  private func translucentSurface(_ content: Content) -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, macOS 26.0, *) {
+      let resolved = CatbirdGlassResolution.nativeGlass(
+        style: style,
+        usesTint: usesTint,
+        accentChrome: theme.accentChrome,
+        interactive: interactive
+      )
+      content.glassEffect(resolved, in: shape)
+    } else {
+      legacyMaterialSurface(content)
+    }
+    #else
+    legacyMaterialSurface(content)
+    #endif
+  }
+
+  @ViewBuilder
+  private func legacyMaterialSurface(_ content: Content) -> some View {
+    if style == .prominent {
+      content
+        .background {
+          shape.fill(theme.accentChrome)
+        }
+    } else {
+      let material = CatbirdGlassResolution.legacyMaterial(for: style)
+      content
+        .background {
+          shape
+            .fill(material)
+            .overlay {
+              if usesTint {
+                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme))
+              }
+            }
+        }
+        .overlay {
+          shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
+        }
+    }
   }
 }
 
@@ -114,7 +256,13 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
   private func translucentSurface(_ content: Content) -> some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
-      nativeGlassSurface(content)
+      let resolved = CatbirdGlassResolution.nativeGlass(
+        style: style,
+        usesTint: usesTint,
+        accentChrome: theme.accentChrome,
+        interactive: interactive
+      )
+      content.glassEffect(resolved, in: shape)
     } else {
       legacyMaterialSurface(content)
     }
@@ -122,24 +270,6 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     legacyMaterialSurface(content)
     #endif
   }
-
-  #if compiler(>=6.2)
-  @available(iOS 26.0, macOS 26.0, *)
-  private func nativeGlassSurface(_ content: Content) -> some View {
-    let baseGlass: Glass = {
-      switch style {
-      case .regular:
-        return usesTint ? Glass.regular.tint(theme.accentChrome) : Glass.regular
-      case .clear:
-        return usesTint ? Glass.clear.tint(theme.accentChrome) : Glass.clear
-      case .prominent:
-        return Glass.regular.tint(theme.accentChrome)
-      }
-    }()
-    let resolvedGlass = interactive ? baseGlass.interactive() : baseGlass
-    return content.glassEffect(resolvedGlass, in: shape)
-  }
-  #endif
 
   @ViewBuilder
   private func legacyMaterialSurface(_ content: Content) -> some View {
@@ -149,14 +279,14 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
           shape.fill(theme.accentChrome)
         }
     } else {
-      let material: Material = style == .clear ? .ultraThinMaterial : .regularMaterial
+      let material = CatbirdGlassResolution.legacyMaterial(for: style)
       content
         .background {
           shape
             .fill(material)
             .overlay {
               if usesTint {
-                shape.fill(theme.accentChrome.opacity(0.28))
+                shape.fill(CatbirdGlassResolution.legacyTintColor(for: theme))
               }
             }
         }

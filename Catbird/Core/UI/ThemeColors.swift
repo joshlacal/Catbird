@@ -23,9 +23,31 @@ struct CatbirdSRGBColor: Sendable, Equatable, Hashable {
   }
 
   init?(hex: String) {
-    let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-      .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-    guard trimmed.count == 6, let value = UInt32(trimmed, radix: 16) else { return nil }
+    let utf8 = Array(hex.utf8)
+    var start = 0
+    var end = utf8.count
+    while start < end && (utf8[start] == 0x20 || utf8[start] == 0x09 || utf8[start] == 0x0A || utf8[start] == 0x0D || utf8[start] == 0x23) {
+      start += 1
+    }
+    while end > start && (utf8[end - 1] == 0x20 || utf8[end - 1] == 0x09 || utf8[end - 1] == 0x0A || utf8[end - 1] == 0x0D || utf8[end - 1] == 0x23) {
+      end -= 1
+    }
+    guard end - start == 6 else { return nil }
+    var value: UInt32 = 0
+    for idx in start..<end {
+      let b = utf8[idx]
+      let nibble: UInt32
+      if b >= 0x30 && b <= 0x39 {
+        nibble = UInt32(b - 0x30)
+      } else if b >= 0x41 && b <= 0x46 {
+        nibble = UInt32(b - 0x41 + 10)
+      } else if b >= 0x61 && b <= 0x66 {
+        nibble = UInt32(b - 0x61 + 10)
+      } else {
+        return nil
+      }
+      value = (value << 4) | nibble
+    }
     self.red = Double((value >> 16) & 0xFF) / 255.0
     self.green = Double((value >> 8) & 0xFF) / 255.0
     self.blue = Double(value & 0xFF) / 255.0
@@ -214,6 +236,538 @@ struct CatbirdSRGBColor: Sendable, Equatable, Hashable {
   static let semanticWarning = CatbirdSRGBColor(hex: Brand.color.semantic.warning) ?? CatbirdSRGBColor(hex: "#FF9F0A")!
   static let semanticDanger = CatbirdSRGBColor(hex: Brand.color.semantic.danger) ?? CatbirdSRGBColor(hex: "#FF3B30")!
   static let semanticEncryptionShield = CatbirdSRGBColor(hex: Brand.color.semantic.encryptionShield) ?? CatbirdSRGBColor(hex: "#34C759")!
+
+  static let pureBlack = CatbirdSRGBColor(red: 0.0, green: 0.0, blue: 0.0)
+
+  // Pre-resolved SwiftUI Colors for shared semantic & surface constants
+  static let semanticSuccessColor = semanticSuccess.swiftUIColor
+  static let semanticWarningColor = semanticWarning.swiftUIColor
+  static let semanticDangerColor = semanticDanger.swiftUIColor
+  static let semanticEncryptionShieldColor = semanticEncryptionShield.swiftUIColor
+
+  static let dimBackgroundColor = dimBackground.swiftUIColor
+  static let dimSurfaceColor = dimSurface.swiftUIColor
+  static let dimSurfaceContainerColor = dimSurfaceContainer.swiftUIColor
+  static let dimSurfaceContainerHighColor = dimSurfaceContainerHigh.swiftUIColor
+
+  static let trueBlackBackgroundColor = trueBlackBackground.swiftUIColor
+  static let trueBlackSurfaceColor = trueBlackSurface.swiftUIColor
+  static let trueBlackSurfaceContainerColor = trueBlackSurfaceContainer.swiftUIColor
+  static let trueBlackSurfaceContainerHighColor = trueBlackSurfaceContainerHigh.swiftUIColor
+}
+
+// MARK: - Precomputed 56-State Theme & Accent Tables
+
+enum CatbirdThemePaletteTable {
+  struct AccentEntry: Sendable {
+    let rawLightColor: Color
+    let rawDarkColor: Color
+    let rawTextColor: Color
+    let rawTextDarkColor: Color
+
+    let chromeLightSRGB: CatbirdSRGBColor
+    let chromeLightHighContrastSRGB: CatbirdSRGBColor
+    let chromeDarkSRGB: CatbirdSRGBColor
+    let chromeDarkHighContrastSRGB: CatbirdSRGBColor
+
+    let textLightSRGB: CatbirdSRGBColor
+    let textDarkSRGB: CatbirdSRGBColor
+
+    let onAccentLightSRGB: CatbirdSRGBColor
+    let onAccentLightHighContrastSRGB: CatbirdSRGBColor
+    let onAccentDarkSRGB: CatbirdSRGBColor
+    let onAccentDarkHighContrastSRGB: CatbirdSRGBColor
+
+    let chromeLightColor: Color
+    let chromeLightHighContrastColor: Color
+    let chromeDarkColor: Color
+    let chromeDarkHighContrastColor: Color
+
+    let textLightColor: Color
+    let textDarkColor: Color
+
+    let onAccentLightColor: Color
+    let onAccentLightHighContrastColor: Color
+    let onAccentDarkColor: Color
+    let onAccentDarkHighContrastColor: Color
+
+    let isSolidLight: Bool
+    let isSolidDark: Bool
+
+    let gradLightStopsSRGB: (start: CatbirdSRGBColor, end: CatbirdSRGBColor)
+    let gradLightHCStopsSRGB: (start: CatbirdSRGBColor, end: CatbirdSRGBColor)
+    let gradDarkStopsSRGB: (start: CatbirdSRGBColor, end: CatbirdSRGBColor)
+    let gradDarkHCStopsSRGB: (start: CatbirdSRGBColor, end: CatbirdSRGBColor)
+
+    let gradLightColors: (start: Color, end: Color)
+    let gradLightHCColors: (start: Color, end: Color)
+    let gradDarkColors: (start: Color, end: Color)
+    let gradDarkHCColors: (start: Color, end: Color)
+
+    let gradLightLinear: LinearGradient
+    let gradLightHCLinear: LinearGradient
+    let gradDarkLinear: LinearGradient
+    let gradDarkHCLinear: LinearGradient
+
+    #if os(iOS)
+    let uiLightColor: UIColor
+    let uiDarkColor: UIColor
+    let dynamicUIColor: UIColor
+    #endif
+  }
+
+  struct ThemeEntry: Sendable {
+    let accentChromeSRGB: CatbirdSRGBColor
+    let accentTextSRGB: CatbirdSRGBColor
+    let onAccentSRGB: CatbirdSRGBColor
+
+    let accentChrome: Color
+    let accentText: Color
+    let onAccent: Color
+
+    let surfaceCanvasSRGB: CatbirdSRGBColor
+    let surfaceCardSRGB: CatbirdSRGBColor
+    let surfaceElevatedSRGB: CatbirdSRGBColor
+    let surfaceGroupedSRGB: CatbirdSRGBColor
+
+    let surfaceCanvas: Color
+    let surfaceCard: Color
+    let surfaceElevated: Color
+    let surfaceGrouped: Color
+
+    let textPrimarySRGB: CatbirdSRGBColor
+    let textSecondarySRGB: CatbirdSRGBColor
+    let textTertiarySRGB: CatbirdSRGBColor
+    let textDisabledSRGB: CatbirdSRGBColor
+
+    let textPrimary: Color
+    let textSecondary: Color
+    let textTertiary: Color
+    let textDisabled: Color
+
+    let borderSubtleSRGB: CatbirdSRGBColor
+    let borderProminentSRGB: CatbirdSRGBColor
+
+    let borderSubtle: Color
+    let borderProminent: Color
+
+    let shadowColor: Color
+    let linearGradient: LinearGradient
+  }
+
+  static func index(
+    accent: AccentColorOption,
+    colorScheme: ColorScheme,
+    darkThemeMode: ThemeManager.DarkThemeMode,
+    isHighContrast: Bool
+  ) -> Int {
+    let schemeBit = (colorScheme == .dark) ? 1 : 0
+    let darkBit = (darkThemeMode == .black) ? 1 : 0
+    let contrastBit = isHighContrast ? 1 : 0
+    return (accent.ordinal << 3) | (schemeBit << 2) | (darkBit << 1) | contrastBit
+  }
+
+  private static let accessibleLightTextHexBridge: [AccentColorOption: String] = [
+    .lavender: "#8553C5",
+    .sunrise: "#C14200",
+    .aurora: "#217877",
+    .dusk: "#C4326F",
+  ]
+
+  private static func computeTextAccentSRGB(
+    option: AccentColorOption,
+    palette: catbird_Color.Palette,
+    scheme: ColorScheme
+  ) -> CatbirdSRGBColor {
+    let hex = scheme == .dark ? palette.accentTextDark : palette.accentText
+    let raw = CatbirdSRGBColor(hex: hex) ?? CatbirdSRGBColor.catbirdFallbackTextAccent
+    if scheme == .dark {
+      return raw
+    }
+    if raw.contrastRatio(with: CatbirdSRGBColor.lightCard) >= 4.5 {
+      return raw
+    }
+    if let bridgedHex = accessibleLightTextHexBridge[option],
+       let bridged = CatbirdSRGBColor(hex: bridgedHex),
+       bridged.contrastRatio(with: CatbirdSRGBColor.lightCard) >= 4.5 {
+      return bridged
+    }
+    return raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 4.55)
+  }
+
+  private static func computeChromeSRGB(
+    palette: catbird_Color.Palette,
+    textLightSRGB: CatbirdSRGBColor,
+    scheme: ColorScheme,
+    isHighContrast: Bool
+  ) -> CatbirdSRGBColor {
+    let hex = scheme == .dark ? palette.accentDark : palette.accentLight
+    let raw = CatbirdSRGBColor(hex: hex) ?? CatbirdSRGBColor.catbirdFallbackAccent
+    let base: CatbirdSRGBColor =
+      scheme == .dark
+      ? raw
+      : raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 3.05)
+
+    guard isHighContrast else { return base }
+    guard CatbirdSRGBColor.onAccent(for: base) == .pureWhite else { return base }
+    if base.contrastRatio(with: .pureWhite) >= 4.5 {
+      return base
+    }
+    if textLightSRGB.contrastRatio(with: .pureWhite) >= 4.5 {
+      if scheme == .light || textLightSRGB.contrastRatio(with: .dimSurface) >= 3.0 {
+        return textLightSRGB
+      }
+    }
+    return base.darkenedToContrast(against: .pureWhite, minimumRatio: 4.55)
+  }
+
+  private static func computeGradientStops(
+    palette: catbird_Color.Palette,
+    start: CatbirdSRGBColor,
+    deepLightText: CatbirdSRGBColor,
+    isHighContrast: Bool
+  ) -> (start: CatbirdSRGBColor, end: CatbirdSRGBColor) {
+    let partner = CatbirdSRGBColor(hex: palette.gradientPartner) ?? start
+    let ink = CatbirdSRGBColor.onAccent(for: start)
+    let minRatio = isHighContrast ? 4.55 : 3.05
+
+    if ink == .darkInk {
+      return (start, start.blended(with: partner, by: 0.5))
+    }
+
+    let towardPartner = start.blended(with: partner, by: 0.25)
+    if towardPartner.contrastRatio(with: .pureWhite) >= minRatio {
+      return (start, towardPartner)
+    }
+
+    let candidate: CatbirdSRGBColor
+    if deepLightText.contrastRatio(with: .pureWhite) > start.contrastRatio(with: .pureWhite) + 0.3 {
+      candidate = start.blended(with: deepLightText, by: 0.45)
+    } else {
+      candidate = start.darkened(byLightnessDelta: 0.08)
+    }
+    let safeEnd =
+      candidate.contrastRatio(with: .pureWhite) >= minRatio
+      ? candidate
+      : candidate.darkenedToContrast(against: .pureWhite, minimumRatio: minRatio)
+    return (start, safeEnd)
+  }
+
+  static let accents: [AccentEntry] = AccentColorOption.allCases.map { option in
+    let p = option.brandPalette
+    let fallbackColor = CatbirdSRGBColor.catbirdFallbackAccent.swiftUIColor
+    let rawLightColor = CatbirdSRGBColor(hex: p.accentLight)?.swiftUIColor ?? fallbackColor
+    let rawDarkColor = CatbirdSRGBColor(hex: p.accentDark)?.swiftUIColor ?? fallbackColor
+    let rawTextColor = CatbirdSRGBColor(hex: p.accentText)?.swiftUIColor ?? fallbackColor
+    let rawTextDarkColor = CatbirdSRGBColor(hex: p.accentTextDark)?.swiftUIColor ?? fallbackColor
+
+    let textLightSRGB = computeTextAccentSRGB(option: option, palette: p, scheme: .light)
+    let textDarkSRGB = computeTextAccentSRGB(option: option, palette: p, scheme: .dark)
+
+    let chromeLightSRGB = computeChromeSRGB(
+      palette: p, textLightSRGB: textLightSRGB, scheme: .light, isHighContrast: false
+    )
+    let chromeLightHCSRGB = computeChromeSRGB(
+      palette: p, textLightSRGB: textLightSRGB, scheme: .light, isHighContrast: true
+    )
+    let chromeDarkSRGB = computeChromeSRGB(
+      palette: p, textLightSRGB: textLightSRGB, scheme: .dark, isHighContrast: false
+    )
+    let chromeDarkHCSRGB = computeChromeSRGB(
+      palette: p, textLightSRGB: textLightSRGB, scheme: .dark, isHighContrast: true
+    )
+
+    let onLightSRGB = CatbirdSRGBColor.onAccent(for: chromeLightSRGB)
+    let onLightHCSRGB = CatbirdSRGBColor.onAccent(for: chromeLightHCSRGB)
+    let onDarkSRGB = CatbirdSRGBColor.onAccent(for: chromeDarkSRGB)
+    let onDarkHCSRGB = CatbirdSRGBColor.onAccent(for: chromeDarkHCSRGB)
+
+    let chromeLightColor = chromeLightSRGB.swiftUIColor
+    let chromeLightHCColor = chromeLightHCSRGB.swiftUIColor
+    let chromeDarkColor = chromeDarkSRGB.swiftUIColor
+    let chromeDarkHCColor = chromeDarkHCSRGB.swiftUIColor
+
+    let textLightColor = textLightSRGB.swiftUIColor
+    let textDarkColor = textDarkSRGB.swiftUIColor
+
+    let onLightColor = onLightSRGB.swiftUIColor
+    let onLightHCColor = onLightHCSRGB.swiftUIColor
+    let onDarkColor = onDarkSRGB.swiftUIColor
+    let onDarkHCColor = onDarkHCSRGB.swiftUIColor
+
+    let partnerUpper = p.gradientPartner.uppercased()
+    let isSolidLight = p.accentLight.uppercased() == partnerUpper
+    let isSolidDark = p.accentDark.uppercased() == partnerUpper
+
+    let gradLightStops = computeGradientStops(
+      palette: p, start: chromeLightSRGB, deepLightText: textLightSRGB, isHighContrast: false
+    )
+    let gradLightHCStops = computeGradientStops(
+      palette: p, start: chromeLightHCSRGB, deepLightText: textLightSRGB, isHighContrast: true
+    )
+    let gradDarkStops = computeGradientStops(
+      palette: p, start: chromeDarkSRGB, deepLightText: textLightSRGB, isHighContrast: false
+    )
+    let gradDarkHCStops = computeGradientStops(
+      palette: p, start: chromeDarkHCSRGB, deepLightText: textLightSRGB, isHighContrast: true
+    )
+
+    let gradLightColors = (gradLightStops.start.swiftUIColor, gradLightStops.end.swiftUIColor)
+    let gradLightHCColors = (gradLightHCStops.start.swiftUIColor, gradLightHCStops.end.swiftUIColor)
+    let gradDarkColors = (gradDarkStops.start.swiftUIColor, gradDarkStops.end.swiftUIColor)
+    let gradDarkHCColors = (gradDarkHCStops.start.swiftUIColor, gradDarkHCStops.end.swiftUIColor)
+
+    let gradLightLinear = LinearGradient(
+      colors: [gradLightColors.0, gradLightColors.1],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
+    let gradLightHCLinear = LinearGradient(
+      colors: [gradLightHCColors.0, gradLightHCColors.1],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
+    let gradDarkLinear = LinearGradient(
+      colors: [gradDarkColors.0, gradDarkColors.1],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
+    let gradDarkHCLinear = LinearGradient(
+      colors: [gradDarkHCColors.0, gradDarkHCColors.1],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
+
+    #if os(iOS)
+    let uiLight = UIColor(chromeLightColor)
+    let uiDark = UIColor(chromeDarkColor)
+    let dynamicUI = UIColor { traits in
+      traits.userInterfaceStyle == .dark ? uiDark : uiLight
+    }
+    return AccentEntry(
+      rawLightColor: rawLightColor,
+      rawDarkColor: rawDarkColor,
+      rawTextColor: rawTextColor,
+      rawTextDarkColor: rawTextDarkColor,
+      chromeLightSRGB: chromeLightSRGB,
+      chromeLightHighContrastSRGB: chromeLightHCSRGB,
+      chromeDarkSRGB: chromeDarkSRGB,
+      chromeDarkHighContrastSRGB: chromeDarkHCSRGB,
+      textLightSRGB: textLightSRGB,
+      textDarkSRGB: textDarkSRGB,
+      onAccentLightSRGB: onLightSRGB,
+      onAccentLightHighContrastSRGB: onLightHCSRGB,
+      onAccentDarkSRGB: onDarkSRGB,
+      onAccentDarkHighContrastSRGB: onDarkHCSRGB,
+      chromeLightColor: chromeLightColor,
+      chromeLightHighContrastColor: chromeLightHCColor,
+      chromeDarkColor: chromeDarkColor,
+      chromeDarkHighContrastColor: chromeDarkHCColor,
+      textLightColor: textLightColor,
+      textDarkColor: textDarkColor,
+      onAccentLightColor: onLightColor,
+      onAccentLightHighContrastColor: onLightHCColor,
+      onAccentDarkColor: onDarkColor,
+      onAccentDarkHighContrastColor: onDarkHCColor,
+      isSolidLight: isSolidLight,
+      isSolidDark: isSolidDark,
+      gradLightStopsSRGB: gradLightStops,
+      gradLightHCStopsSRGB: gradLightHCStops,
+      gradDarkStopsSRGB: gradDarkStops,
+      gradDarkHCStopsSRGB: gradDarkHCStops,
+      gradLightColors: gradLightColors,
+      gradLightHCColors: gradLightHCColors,
+      gradDarkColors: gradDarkColors,
+      gradDarkHCColors: gradDarkHCColors,
+      gradLightLinear: gradLightLinear,
+      gradLightHCLinear: gradLightHCLinear,
+      gradDarkLinear: gradDarkLinear,
+      gradDarkHCLinear: gradDarkHCLinear,
+      uiLightColor: uiLight,
+      uiDarkColor: uiDark,
+      dynamicUIColor: dynamicUI
+    )
+    #else
+    return AccentEntry(
+      rawLightColor: rawLightColor,
+      rawDarkColor: rawDarkColor,
+      rawTextColor: rawTextColor,
+      rawTextDarkColor: rawTextDarkColor,
+      chromeLightSRGB: chromeLightSRGB,
+      chromeLightHighContrastSRGB: chromeLightHCSRGB,
+      chromeDarkSRGB: chromeDarkSRGB,
+      chromeDarkHighContrastSRGB: chromeDarkHCSRGB,
+      textLightSRGB: textLightSRGB,
+      textDarkSRGB: textDarkSRGB,
+      onAccentLightSRGB: onLightSRGB,
+      onAccentLightHighContrastSRGB: onLightHCSRGB,
+      onAccentDarkSRGB: onDarkSRGB,
+      onAccentDarkHighContrastSRGB: onDarkHCSRGB,
+      chromeLightColor: chromeLightColor,
+      chromeLightHighContrastColor: chromeLightHCColor,
+      chromeDarkColor: chromeDarkColor,
+      chromeDarkHighContrastColor: chromeDarkHCColor,
+      textLightColor: textLightColor,
+      textDarkColor: textDarkColor,
+      onAccentLightColor: onLightColor,
+      onAccentLightHighContrastColor: onLightHCColor,
+      onAccentDarkColor: onDarkColor,
+      onAccentDarkHighContrastColor: onDarkHCColor,
+      isSolidLight: isSolidLight,
+      isSolidDark: isSolidDark,
+      gradLightStopsSRGB: gradLightStops,
+      gradLightHCStopsSRGB: gradLightHCStops,
+      gradDarkStopsSRGB: gradDarkStops,
+      gradDarkHCStopsSRGB: gradDarkHCStops,
+      gradLightColors: gradLightColors,
+      gradLightHCColors: gradLightHCColors,
+      gradDarkColors: gradDarkColors,
+      gradDarkHCColors: gradDarkHCColors,
+      gradLightLinear: gradLightLinear,
+      gradLightHCLinear: gradLightHCLinear,
+      gradDarkLinear: gradDarkLinear,
+      gradDarkHCLinear: gradDarkHCLinear
+    )
+    #endif
+  }
+
+  static let palettes: [ThemeEntry] = {
+    let lightShadow = CatbirdSRGBColor.pureBlack.swiftUIColor.opacity(0.14)
+    let dimShadow = CatbirdSRGBColor.pureBlack.swiftUIColor.opacity(0.45)
+
+    var entries: [ThemeEntry] = []
+    entries.reserveCapacity(56)
+
+    for accentIdx in 0..<7 {
+      let accent = accents[accentIdx]
+      for schemeBit in 0...1 {
+        let isDark = (schemeBit == 1)
+        for darkBit in 0...1 {
+          let isTrueBlack = isDark && (darkBit == 1)
+          for contrastBit in 0...1 {
+            let isHC = (contrastBit == 1)
+
+            let accentChromeSRGB: CatbirdSRGBColor
+            let accentChromeColor: Color
+            let accentTextSRGB: CatbirdSRGBColor
+            let accentTextColor: Color
+            let onAccentSRGB: CatbirdSRGBColor
+            let onAccentColor: Color
+            let linearGradient: LinearGradient
+
+            if isDark {
+              accentChromeSRGB = isHC ? accent.chromeDarkHighContrastSRGB : accent.chromeDarkSRGB
+              accentChromeColor = isHC ? accent.chromeDarkHighContrastColor : accent.chromeDarkColor
+              accentTextSRGB = accent.textDarkSRGB
+              accentTextColor = accent.textDarkColor
+              onAccentSRGB = isHC ? accent.onAccentDarkHighContrastSRGB : accent.onAccentDarkSRGB
+              onAccentColor = isHC ? accent.onAccentDarkHighContrastColor : accent.onAccentDarkColor
+              linearGradient = isHC ? accent.gradDarkHCLinear : accent.gradDarkLinear
+            } else {
+              accentChromeSRGB = isHC ? accent.chromeLightHighContrastSRGB : accent.chromeLightSRGB
+              accentChromeColor = isHC ? accent.chromeLightHighContrastColor : accent.chromeLightColor
+              accentTextSRGB = accent.textLightSRGB
+              accentTextColor = accent.textLightColor
+              onAccentSRGB = isHC ? accent.onAccentLightHighContrastSRGB : accent.onAccentLightSRGB
+              onAccentColor = isHC ? accent.onAccentLightHighContrastColor : accent.onAccentLightColor
+              linearGradient = isHC ? accent.gradLightHCLinear : accent.gradLightLinear
+            }
+
+            let canvasSRGB: CatbirdSRGBColor
+            let cardSRGB: CatbirdSRGBColor
+            let elevatedSRGB: CatbirdSRGBColor
+            let groupedSRGB: CatbirdSRGBColor
+            if isTrueBlack {
+              canvasSRGB = .trueBlackBackground
+              cardSRGB = .trueBlackSurface
+              elevatedSRGB = .trueBlackSurfaceContainer
+              groupedSRGB = .trueBlackBackground
+            } else if isDark {
+              canvasSRGB = .dimBackground
+              cardSRGB = .dimSurface
+              elevatedSRGB = .dimSurfaceContainer
+              groupedSRGB = .dimBackground
+            } else {
+              canvasSRGB = .lightCanvas
+              cardSRGB = .lightCard
+              elevatedSRGB = .lightElevated
+              groupedSRGB = .lightGrouped
+            }
+
+            let textPrimarySRGB: CatbirdSRGBColor
+            let textSecondarySRGB: CatbirdSRGBColor
+            let textTertiarySRGB: CatbirdSRGBColor
+            let textDisabledSRGB: CatbirdSRGBColor
+            if isTrueBlack {
+              textPrimarySRGB = isHC ? .pureWhite : .trueBlackOnSurface
+              textSecondarySRGB = isHC ? .trueBlackOnSurfaceVariantHighContrast : .trueBlackOnSurfaceVariant
+              textTertiarySRGB = isHC ? .trueBlackOnSurfaceVariant : .trueBlackTertiaryText
+              textDisabledSRGB = isHC ? .trueBlackTertiaryText : .trueBlackDisabledText
+            } else if isDark {
+              textPrimarySRGB = isHC ? .pureWhite : .dimOnSurface
+              textSecondarySRGB = isHC ? .dimOnSurfaceVariantHighContrast : .dimOnSurfaceVariant
+              textTertiarySRGB = isHC ? .dimOnSurfaceVariant : .dimTertiaryText
+              textDisabledSRGB = isHC ? .dimTertiaryText : .dimDisabledText
+            } else {
+              textPrimarySRGB = isHC ? .pureBlack : .lightOnSurface
+              textSecondarySRGB = isHC ? .lightOnSurfaceVariantHighContrast : .lightOnSurfaceVariant
+              textTertiarySRGB = isHC ? .lightOnSurfaceVariant : .lightTertiaryText
+              textDisabledSRGB = isHC ? .lightTertiaryText : .lightDisabledText
+            }
+
+            let borderSubtleSRGB: CatbirdSRGBColor
+            let borderProminentSRGB: CatbirdSRGBColor
+            if isTrueBlack {
+              borderProminentSRGB = .trueBlackBorderProminent
+              borderSubtleSRGB = isHC ? .trueBlackBorderProminent : .trueBlackBorderSubtle
+            } else if isDark {
+              borderProminentSRGB = .dimBorderProminent
+              borderSubtleSRGB = isHC ? .dimBorderProminent : .dimBorderSubtle
+            } else {
+              borderProminentSRGB = .lightBorderProminent
+              borderSubtleSRGB = isHC ? .lightBorderProminent : .lightBorderSubtle
+            }
+
+            let shadowColor: Color = isTrueBlack ? .clear : (isDark ? dimShadow : lightShadow)
+
+            entries.append(
+              ThemeEntry(
+                accentChromeSRGB: accentChromeSRGB,
+                accentTextSRGB: accentTextSRGB,
+                onAccentSRGB: onAccentSRGB,
+                accentChrome: accentChromeColor,
+                accentText: accentTextColor,
+                onAccent: onAccentColor,
+                surfaceCanvasSRGB: canvasSRGB,
+                surfaceCardSRGB: cardSRGB,
+                surfaceElevatedSRGB: elevatedSRGB,
+                surfaceGroupedSRGB: groupedSRGB,
+                surfaceCanvas: canvasSRGB.swiftUIColor,
+                surfaceCard: cardSRGB.swiftUIColor,
+                surfaceElevated: elevatedSRGB.swiftUIColor,
+                surfaceGrouped: groupedSRGB.swiftUIColor,
+                textPrimarySRGB: textPrimarySRGB,
+                textSecondarySRGB: textSecondarySRGB,
+                textTertiarySRGB: textTertiarySRGB,
+                textDisabledSRGB: textDisabledSRGB,
+                textPrimary: textPrimarySRGB.swiftUIColor,
+                textSecondary: textSecondarySRGB.swiftUIColor,
+                textTertiary: textTertiarySRGB.swiftUIColor,
+                textDisabled: textDisabledSRGB.swiftUIColor,
+                borderSubtleSRGB: borderSubtleSRGB,
+                borderProminentSRGB: borderProminentSRGB,
+                borderSubtle: borderSubtleSRGB.swiftUIColor,
+                borderProminent: borderProminentSRGB.swiftUIColor,
+                shadowColor: shadowColor,
+                linearGradient: linearGradient
+              )
+            )
+          }
+        }
+      }
+    }
+    return entries
+  }()
 }
 
 // MARK: - Unified CatbirdTheme Contract
@@ -254,6 +808,33 @@ struct CatbirdThemeColors: Sendable, Equatable {
   let darkThemeMode: ThemeManager.DarkThemeMode
   let accentOption: AccentColorOption
   let isHighContrast: Bool
+  let paletteIndex: Int
+
+  init(
+    colorScheme: ColorScheme,
+    darkThemeMode: ThemeManager.DarkThemeMode,
+    accentOption: AccentColorOption,
+    isHighContrast: Bool
+  ) {
+    self.colorScheme = colorScheme
+    self.darkThemeMode = darkThemeMode
+    self.accentOption = accentOption
+    self.isHighContrast = isHighContrast
+    self.paletteIndex = CatbirdThemePaletteTable.index(
+      accent: accentOption,
+      colorScheme: colorScheme,
+      darkThemeMode: darkThemeMode,
+      isHighContrast: isHighContrast
+    )
+  }
+
+  static func == (lhs: CatbirdThemeColors, rhs: CatbirdThemeColors) -> Bool {
+    lhs.paletteIndex == rhs.paletteIndex
+  }
+
+  private var entry: CatbirdThemePaletteTable.ThemeEntry {
+    CatbirdThemePaletteTable.palettes[paletteIndex]
+  }
 
   var isDark: Bool { colorScheme == .dark }
   var isTrueBlack: Bool { colorScheme == .dark && darkThemeMode == .black }
@@ -261,120 +842,76 @@ struct CatbirdThemeColors: Sendable, Equatable {
 
   // MARK: - Accent Tokens
 
-  var accentChromeSRGB: CatbirdSRGBColor {
-    accentOption.chromeSRGB(for: colorScheme, isHighContrast: isHighContrast)
-  }
+  var accentChromeSRGB: CatbirdSRGBColor { entry.accentChromeSRGB }
+  var accentTextSRGB: CatbirdSRGBColor { entry.accentTextSRGB }
+  var onAccentSRGB: CatbirdSRGBColor { entry.onAccentSRGB }
 
-  var accentTextSRGB: CatbirdSRGBColor {
-    accentOption.textAccentSRGB(for: colorScheme)
-  }
+  var accentChrome: Color { entry.accentChrome }
+  var accentText: Color { entry.accentText }
+  var onAccent: Color { entry.onAccent }
 
-  var onAccentSRGB: CatbirdSRGBColor {
-    accentOption.onAccentSRGB(for: colorScheme, isHighContrast: isHighContrast)
-  }
-
-  var accentChrome: Color { accentChromeSRGB.swiftUIColor }
-  var accentText: Color { accentTextSRGB.swiftUIColor }
-  var onAccent: Color { onAccentSRGB.swiftUIColor }
+  var brandLinearGradient: LinearGradient { entry.linearGradient }
 
   // MARK: - Surface Tokens
 
   func surfaceSRGB(_ surface: CatbirdSurface) -> CatbirdSRGBColor {
-    switch (colorScheme, darkThemeMode, surface) {
-    case (.dark, .black, .canvas), (.dark, .black, .grouped):
-      return .trueBlackBackground
-    case (.dark, .black, .card):
-      return .trueBlackSurface
-    case (.dark, .black, .elevated):
-      return .trueBlackSurfaceContainer
-
-    case (.dark, .dim, .canvas), (.dark, .dim, .grouped):
-      return .dimBackground
-    case (.dark, .dim, .card):
-      return .dimSurface
-    case (.dark, .dim, .elevated):
-      return .dimSurfaceContainer
-
-    case (_, _, .canvas):
-      return .lightCanvas
-    case (_, _, .card):
-      return .lightCard
-    case (_, _, .elevated):
-      return .lightElevated
-    case (_, _, .grouped):
-      return .lightGrouped
+    let e = entry
+    switch surface {
+    case .canvas: return e.surfaceCanvasSRGB
+    case .card: return e.surfaceCardSRGB
+    case .elevated: return e.surfaceElevatedSRGB
+    case .grouped: return e.surfaceGroupedSRGB
     }
   }
 
   func surface(_ surface: CatbirdSurface) -> Color {
-    surfaceSRGB(surface).swiftUIColor
+    let e = entry
+    switch surface {
+    case .canvas: return e.surfaceCanvas
+    case .card: return e.surfaceCard
+    case .elevated: return e.surfaceElevated
+    case .grouped: return e.surfaceGrouped
+    }
   }
 
   // MARK: - Text Tokens
 
   func textSRGB(_ role: CatbirdTextRoleColor) -> CatbirdSRGBColor {
-    if isTrueBlack {
-      return trueBlackTextSRGB(role)
-    }
-    if isDark {
-      return dimTextSRGB(role)
-    }
-    return lightTextSRGB(role)
-  }
-
-  private func trueBlackTextSRGB(_ role: CatbirdTextRoleColor) -> CatbirdSRGBColor {
+    let e = entry
     switch role {
-    case .primary: return isHighContrast ? .pureWhite : .trueBlackOnSurface
-    case .secondary: return isHighContrast ? .trueBlackOnSurfaceVariantHighContrast : .trueBlackOnSurfaceVariant
-    case .tertiary: return isHighContrast ? .trueBlackOnSurfaceVariant : .trueBlackTertiaryText
-    case .disabled: return isHighContrast ? .trueBlackTertiaryText : .trueBlackDisabledText
-    }
-  }
-
-  private func dimTextSRGB(_ role: CatbirdTextRoleColor) -> CatbirdSRGBColor {
-    switch role {
-    case .primary: return isHighContrast ? .pureWhite : .dimOnSurface
-    case .secondary: return isHighContrast ? .dimOnSurfaceVariantHighContrast : .dimOnSurfaceVariant
-    case .tertiary: return isHighContrast ? .dimOnSurfaceVariant : .dimTertiaryText
-    case .disabled: return isHighContrast ? .dimTertiaryText : .dimDisabledText
-    }
-  }
-
-  private func lightTextSRGB(_ role: CatbirdTextRoleColor) -> CatbirdSRGBColor {
-    switch role {
-    case .primary: return isHighContrast ? CatbirdSRGBColor(red: 0, green: 0, blue: 0) : .lightOnSurface
-    case .secondary: return isHighContrast ? .lightOnSurfaceVariantHighContrast : .lightOnSurfaceVariant
-    case .tertiary: return isHighContrast ? .lightOnSurfaceVariant : .lightTertiaryText
-    case .disabled: return isHighContrast ? .lightTertiaryText : .lightDisabledText
+    case .primary: return e.textPrimarySRGB
+    case .secondary: return e.textSecondarySRGB
+    case .tertiary: return e.textTertiarySRGB
+    case .disabled: return e.textDisabledSRGB
     }
   }
 
   func text(_ role: CatbirdTextRoleColor) -> Color {
-    textSRGB(role).swiftUIColor
+    let e = entry
+    switch role {
+    case .primary: return e.textPrimary
+    case .secondary: return e.textSecondary
+    case .tertiary: return e.textTertiary
+    case .disabled: return e.textDisabled
+    }
   }
 
   // MARK: - Border Tokens
 
   func borderSRGB(_ role: CatbirdBorderRole) -> CatbirdSRGBColor {
-    let effectiveRole: CatbirdBorderRole = isHighContrast ? .prominent : role
-    switch (colorScheme, darkThemeMode, effectiveRole) {
-    case (.dark, .black, .subtle):
-      return .trueBlackBorderSubtle
-    case (.dark, .black, .prominent):
-      return .trueBlackBorderProminent
-    case (.dark, .dim, .subtle):
-      return .dimBorderSubtle
-    case (.dark, .dim, .prominent):
-      return .dimBorderProminent
-    case (_, _, .subtle):
-      return .lightBorderSubtle
-    case (_, _, .prominent):
-      return .lightBorderProminent
+    let e = entry
+    switch role {
+    case .subtle: return e.borderSubtleSRGB
+    case .prominent: return e.borderProminentSRGB
     }
   }
 
   func border(_ role: CatbirdBorderRole) -> Color {
-    borderSRGB(role).swiftUIColor
+    let e = entry
+    switch role {
+    case .subtle: return e.borderSubtle
+    case .prominent: return e.borderProminent
+    }
   }
 
   // MARK: - Semantic Tokens
@@ -382,7 +919,7 @@ struct CatbirdThemeColors: Sendable, Equatable {
   func semanticSRGB(_ tone: CatbirdSemanticTone) -> CatbirdSRGBColor {
     switch tone {
     case .info, .accent:
-      return accentChromeSRGB
+      return entry.accentChromeSRGB
     case .success:
       return .semanticSuccess
     case .warning:
@@ -390,27 +927,34 @@ struct CatbirdThemeColors: Sendable, Equatable {
     case .danger:
       return .semanticDanger
     case .neutral:
-      return textSRGB(.secondary)
+      return entry.textSecondarySRGB
     case .encryptionShield:
       return .semanticEncryptionShield
     }
   }
 
   func semantic(_ tone: CatbirdSemanticTone) -> Color {
-    semanticSRGB(tone).swiftUIColor
+    switch tone {
+    case .info, .accent:
+      return entry.accentChrome
+    case .success:
+      return CatbirdSRGBColor.semanticSuccessColor
+    case .warning:
+      return CatbirdSRGBColor.semanticWarningColor
+    case .danger:
+      return CatbirdSRGBColor.semanticDangerColor
+    case .neutral:
+      return entry.textSecondary
+    case .encryptionShield:
+      return CatbirdSRGBColor.semanticEncryptionShieldColor
+    }
   }
 
   // MARK: - Shadow Token
 
   /// Theme-aware elevation shadow color (clear on OLED True Black where drop shadows disappear).
   func shadowColor() -> Color {
-    if isTrueBlack {
-      return .clear
-    }
-    if isDark {
-      return Color.black.opacity(0.45)
-    }
-    return Color.black.opacity(0.14)
+    entry.shadowColor
   }
 
   // MARK: - Resolvers
@@ -494,15 +1038,11 @@ extension Color {
         
         switch (colorScheme, themeManager.darkThemeMode) {
         case (.dark, .black):
-            return CatbirdSRGBColor.trueBlackBackground.swiftUIColor
+            return CatbirdSRGBColor.trueBlackBackgroundColor
         case (.dark, .dim):
-            return CatbirdSRGBColor.dimBackground.swiftUIColor
+            return CatbirdSRGBColor.dimBackgroundColor
         default:
-            #if os(iOS)
-            return Color(.systemBackground)
-            #elseif os(macOS)
-            return Color(.windowBackgroundColor)
-            #endif
+            return systemBackground
         }
     }
     
@@ -512,11 +1052,11 @@ extension Color {
         
         switch (colorScheme, themeManager.darkThemeMode) {
         case (.dark, .black):
-            return CatbirdSRGBColor.trueBlackSurfaceContainer.swiftUIColor
+            return CatbirdSRGBColor.trueBlackSurfaceContainerColor
         case (.dark, .dim):
-            return CatbirdSRGBColor.dimSurfaceContainer.swiftUIColor
+            return CatbirdSRGBColor.dimSurfaceContainerColor
         default:
-            return Color(platformColor: PlatformColor.platformSecondarySystemBackground)
+            return secondarySystemBackground
         }
     }
     
@@ -526,11 +1066,11 @@ extension Color {
         
         switch (colorScheme, themeManager.darkThemeMode) {
         case (.dark, .black):
-            return CatbirdSRGBColor.trueBlackSurfaceContainerHigh.swiftUIColor
+            return CatbirdSRGBColor.trueBlackSurfaceContainerHighColor
         case (.dark, .dim):
-            return CatbirdSRGBColor.dimSurfaceContainerHigh.swiftUIColor
+            return CatbirdSRGBColor.dimSurfaceContainerHighColor
         default:
-            return Color(platformColor: PlatformColor.platformTertiarySystemBackground)
+            return tertiarySystemBackground
         }
     }
     
@@ -540,15 +1080,11 @@ extension Color {
         
         switch (colorScheme, themeManager.darkThemeMode) {
         case (.dark, .black):
-            return CatbirdSRGBColor.trueBlackBackground.swiftUIColor
+            return CatbirdSRGBColor.trueBlackBackgroundColor
         case (.dark, .dim):
-            return CatbirdSRGBColor.dimBackground.swiftUIColor
+            return CatbirdSRGBColor.dimBackgroundColor
         default:
-            #if os(iOS)
-            return Color(.systemGroupedBackground)
-            #elseif os(macOS)
-            return Color(.windowBackgroundColor)
-            #endif
+            return systemGroupedBackground
         }
     }
     
@@ -556,7 +1092,7 @@ extension Color {
     /// system's grouped row color in light mode, and a raised card above the Dim or Black background.
     static func dynamicGroupedRowBackground(_ themeManager: ThemeManager, currentScheme: ColorScheme) -> Color {
         guard themeManager.effectiveColorScheme(for: currentScheme) == .dark else {
-            return Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground)
+            return secondarySystemGroupedBackground
         }
         return elevatedBackground(themeManager, elevation: .low, currentScheme: currentScheme)
     }
@@ -585,14 +1121,14 @@ extension Color {
 
     private static func darkElevatedBackground(_ elevation: ColorElevation, isTrueBlack: Bool) -> Color {
         switch (isTrueBlack, elevation) {
-        case (true, .base): return CatbirdSRGBColor.trueBlackBackground.swiftUIColor
-        case (true, .low): return CatbirdSRGBColor.trueBlackSurface.swiftUIColor
-        case (true, .medium): return CatbirdSRGBColor.trueBlackSurfaceContainer.swiftUIColor
-        case (true, .high), (true, .modal), (true, .popover): return CatbirdSRGBColor.trueBlackSurfaceContainerHigh.swiftUIColor
-        case (false, .base): return CatbirdSRGBColor.dimBackground.swiftUIColor
-        case (false, .low): return CatbirdSRGBColor.dimSurface.swiftUIColor
-        case (false, .medium): return CatbirdSRGBColor.dimSurfaceContainer.swiftUIColor
-        case (false, .high), (false, .modal), (false, .popover): return CatbirdSRGBColor.dimSurfaceContainerHigh.swiftUIColor
+        case (true, .base): return CatbirdSRGBColor.trueBlackBackgroundColor
+        case (true, .low): return CatbirdSRGBColor.trueBlackSurfaceColor
+        case (true, .medium): return CatbirdSRGBColor.trueBlackSurfaceContainerColor
+        case (true, .high), (true, .modal), (true, .popover): return CatbirdSRGBColor.trueBlackSurfaceContainerHighColor
+        case (false, .base): return CatbirdSRGBColor.dimBackgroundColor
+        case (false, .low): return CatbirdSRGBColor.dimSurfaceColor
+        case (false, .medium): return CatbirdSRGBColor.dimSurfaceContainerColor
+        case (false, .high), (false, .modal), (false, .popover): return CatbirdSRGBColor.dimSurfaceContainerHighColor
         }
     }
     
@@ -668,34 +1204,35 @@ extension Color {
     
     // MARK: - Cross-Platform System Colors
 
-    static var systemBackground: Color { Color(platformColor: PlatformColor.platformSystemBackground) }
-    static var secondarySystemBackground: Color { Color(platformColor: PlatformColor.platformSecondarySystemBackground) }
-    static var tertiarySystemBackground: Color { Color(platformColor: PlatformColor.platformTertiarySystemBackground) }
-    static var systemGroupedBackground: Color { Color(platformColor: PlatformColor.platformSystemGroupedBackground) }
-    static var label: Color { Color(platformColor: PlatformColor.platformLabel) }
-    static var secondaryLabel: Color { Color(platformColor: PlatformColor.platformSecondaryLabel) }
-    static var tertiaryLabel: Color { Color(platformColor: PlatformColor.platformTertiaryLabel) }
-    static var quaternaryLabel: Color { Color(platformColor: PlatformColor.platformQuaternaryLabel) }
-    static var systemFill: Color { Color(platformColor: PlatformColor.platformSystemFill) }
-    static var quaternarySystemFill: Color { Color(platformColor: PlatformColor.platformQuaternarySystemFill) }
-    static var systemBlue: Color { Color(platformColor: PlatformColor.platformSystemBlue) }
-    static var systemRed: Color { Color(platformColor: PlatformColor.platformSystemRed) }
-    static var systemGreen: Color { Color(platformColor: PlatformColor.platformSystemGreen) }
-    static var systemOrange: Color { Color(platformColor: PlatformColor.platformSystemOrange) }
-    static var systemYellow: Color { Color(platformColor: PlatformColor.platformSystemYellow) }
-    static var systemPink: Color { Color(platformColor: PlatformColor.platformSystemPink) }
-    static var systemPurple: Color { Color(platformColor: PlatformColor.platformSystemPurple) }
-    static var systemTeal: Color { Color(platformColor: PlatformColor.platformSystemTeal) }
-    static var systemIndigo: Color { Color(platformColor: PlatformColor.platformSystemIndigo) }
-    static var systemBrown: Color { Color(platformColor: PlatformColor.platformSystemBrown) }
-    static var systemGray: Color { Color(platformColor: PlatformColor.platformSystemGray) }
-    static var systemGray2: Color { Color(platformColor: PlatformColor.platformSystemGray2) }
-    static var systemGray3: Color { Color(platformColor: PlatformColor.platformSystemGray3) }
-    static var systemGray4: Color { Color(platformColor: PlatformColor.platformSystemGray4) }
-    static var systemGray5: Color { Color(platformColor: PlatformColor.platformSystemGray5) }
-    static var systemGray6: Color { Color(platformColor: PlatformColor.platformSystemGray6) }
-    static var separator: Color { Color(platformColor: PlatformColor.platformSeparator) }
-    static var opaqueSeparator: Color { Color(platformColor: PlatformColor.platformOpaqueSeparator) }
+    static let systemBackground = Color(platformColor: PlatformColor.platformSystemBackground)
+    static let secondarySystemBackground = Color(platformColor: PlatformColor.platformSecondarySystemBackground)
+    static let tertiarySystemBackground = Color(platformColor: PlatformColor.platformTertiarySystemBackground)
+    static let systemGroupedBackground = Color(platformColor: PlatformColor.platformSystemGroupedBackground)
+    static let secondarySystemGroupedBackground = Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground)
+    static let label = Color(platformColor: PlatformColor.platformLabel)
+    static let secondaryLabel = Color(platformColor: PlatformColor.platformSecondaryLabel)
+    static let tertiaryLabel = Color(platformColor: PlatformColor.platformTertiaryLabel)
+    static let quaternaryLabel = Color(platformColor: PlatformColor.platformQuaternaryLabel)
+    static let systemFill = Color(platformColor: PlatformColor.platformSystemFill)
+    static let quaternarySystemFill = Color(platformColor: PlatformColor.platformQuaternarySystemFill)
+    static let systemBlue = Color(platformColor: PlatformColor.platformSystemBlue)
+    static let systemRed = Color(platformColor: PlatformColor.platformSystemRed)
+    static let systemGreen = Color(platformColor: PlatformColor.platformSystemGreen)
+    static let systemOrange = Color(platformColor: PlatformColor.platformSystemOrange)
+    static let systemYellow = Color(platformColor: PlatformColor.platformSystemYellow)
+    static let systemPink = Color(platformColor: PlatformColor.platformSystemPink)
+    static let systemPurple = Color(platformColor: PlatformColor.platformSystemPurple)
+    static let systemTeal = Color(platformColor: PlatformColor.platformSystemTeal)
+    static let systemIndigo = Color(platformColor: PlatformColor.platformSystemIndigo)
+    static let systemBrown = Color(platformColor: PlatformColor.platformSystemBrown)
+    static let systemGray = Color(platformColor: PlatformColor.platformSystemGray)
+    static let systemGray2 = Color(platformColor: PlatformColor.platformSystemGray2)
+    static let systemGray3 = Color(platformColor: PlatformColor.platformSystemGray3)
+    static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
+    static let systemGray5 = Color(platformColor: PlatformColor.platformSystemGray5)
+    static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
+    static let separator = Color(platformColor: PlatformColor.platformSeparator)
+    static let opaqueSeparator = Color(platformColor: PlatformColor.platformOpaqueSeparator)
 }
 
 // MARK: - Theme Color Cache

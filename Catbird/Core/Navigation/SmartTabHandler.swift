@@ -264,7 +264,7 @@ final class SmartTabCoordinator {
   
   // MARK: - Properties
   
-  private var tabHandlers: [Int: SmartTabHandler] = [:]
+  @ObservationIgnored private var tabHandlers: [Int: SmartTabHandler] = [:]
   private let appState: AppState
   
   // MARK: - Initialization

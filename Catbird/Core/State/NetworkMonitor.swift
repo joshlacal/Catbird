@@ -76,11 +76,19 @@ final class NetworkMonitor {
   }
 
   func apply(_ snapshot: Snapshot) {
+    let resolvedType: ConnectionType = snapshot.isConnected ? snapshot.connectionType : .none
+    if hasReceivedPath && isConnected == snapshot.isConnected && connectionType == resolvedType {
+      return
+    }
     let wasConnected = isConnected
     let restored = hasReceivedPath && !wasConnected && snapshot.isConnected
     hasReceivedPath = true
-    isConnected = snapshot.isConnected
-    connectionType = snapshot.isConnected ? snapshot.connectionType : .none
+    if isConnected != snapshot.isConnected {
+      isConnected = snapshot.isConnected
+    }
+    if connectionType != resolvedType {
+      connectionType = resolvedType
+    }
     if restored {
       restorationGeneration &+= 1
       logger.info("Network connection restored: \(self.connectionType.displayName)")

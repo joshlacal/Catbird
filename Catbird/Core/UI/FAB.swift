@@ -185,19 +185,24 @@ struct FAB: View {
 
   /// Camera capture is iOS-only and unavailable on the Simulator, so those
   /// actions are hidden rather than offered as dead menu items.
-  private var availableQuickActions: [FABQuickAction] {
-    FABQuickAction.productionMenuActions.filter { quickAction in
+  private static let cachedQuickActions: [FABQuickAction] = {
+    #if os(iOS)
+    let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+    #else
+    let hasCamera = false
+    #endif
+    return FABQuickAction.productionMenuActions.filter { quickAction in
       switch quickAction {
       case .newPost, .browseDrafts:
         return true
       case .takePhoto, .recordVideo:
-        #if os(iOS)
-        return UIImagePickerController.isSourceTypeAvailable(.camera)
-        #else
-        return false
-        #endif
+        return hasCamera
       }
     }
+  }()
+
+  private var availableQuickActions: [FABQuickAction] {
+    Self.cachedQuickActions
   }
 
   private func perform(_ quickAction: FABQuickAction) {

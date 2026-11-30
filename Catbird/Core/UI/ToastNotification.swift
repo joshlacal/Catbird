@@ -45,11 +45,13 @@ final class ToastManager {
   }
 
   func registerContainer(_ id: UUID) {
+    guard containerStack.last != id else { return }
     containerStack.removeAll { $0 == id }
     containerStack.append(id)
   }
 
   func unregisterContainer(_ id: UUID) {
+    guard containerStack.contains(id) else { return }
     containerStack.removeAll { $0 == id }
   }
 

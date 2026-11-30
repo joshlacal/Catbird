@@ -8,9 +8,7 @@ import UIKit
 #elseif os(macOS)
 import AppKit
 #endif
-#if DEBUG
 import os
-#endif
 import OSLog
 
 // MARK: - Cross-Platform Content Size Category
@@ -123,11 +121,45 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             return false
         }
     }
+
+    var ordinal: UInt8 {
+        switch self {
+        case .extraSmall: return 1
+        case .small: return 2
+        case .medium: return 3
+        case .large: return 4
+        case .extraLarge: return 5
+        case .extraExtraLarge: return 6
+        case .extraExtraExtraLarge: return 7
+        case .accessibilityMedium: return 8
+        case .accessibilityLarge: return 9
+        case .accessibilityExtraLarge: return 10
+        case .accessibilityExtraExtraLarge: return 11
+        case .accessibilityExtraExtraExtraLarge: return 12
+        }
+    }
 }
 
 /// Manages font application throughout the app
 @Observable final class FontManager {
     private let logger = Logger(subsystem: "blue.catbird", category: "FontManager")
+
+    struct TypographySnapshot: Sendable {
+        let design: Font.Design
+        let designOrdinal: UInt8
+        let sizeScale: CGFloat
+        let lineSpacingMultiplier: CGFloat
+        let letterSpacingValue: CGFloat
+        let dynamicTypeEnabled: Bool
+        let maxContentSizeCategory: CrossPlatformContentSizeCategory
+        let dynamicTypeLimit: CrossPlatformContentSizeCategory?
+        let dynamicTypeLimitOrdinal: UInt8
+        let contentSizeCategory: CrossPlatformContentSizeCategory
+        let contentSizeOrdinal: UInt8
+        let lineHeightFactor: CGFloat?
+        let isNormalLetterSpacing: Bool
+        let effectiveBoldText: Bool
+    }
     
     // MARK: - Properties
     /// Incremented whenever font cache or settings change, allowing consumers to invalidate dependent caches
@@ -135,81 +167,229 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     /// Whether bold text accessibility accommodation is active
     var effectiveBoldText: Bool = false {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard effectiveBoldText != oldValue else { return }
+            invalidateFontCache()
+        }
     }
     
     /// Current font style setting
     var fontStyle: String = "system" {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard fontStyle != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Current font size setting
     var fontSize: String = "default" {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard fontSize != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Current line spacing setting
     var lineSpacing: String = "normal" {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard lineSpacing != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Current letter spacing setting
     var letterSpacing: String = "normal" {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard letterSpacing != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Whether Dynamic Type is enabled
     var dynamicTypeEnabled: Bool = true {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard dynamicTypeEnabled != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Maximum Dynamic Type size to allow
     var maxDynamicTypeSize: String = "accessibility1" {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard maxDynamicTypeSize != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     /// Current system content size category
     private(set) var currentContentSizeCategory: CrossPlatformContentSizeCategory = .current {
-        didSet { invalidateFontCache() }
+        didSet {
+            guard currentContentSizeCategory != oldValue else { return }
+            invalidateFontCache()
+        }
     }
 
     // MARK: - Font Memo Cache
 
     /// Identifies a resolved `Font` by every input that affects how it is built.
-    /// Settings that only feed separate modifiers (`lineSpacing`, `letterSpacing`) are
-    /// deliberately excluded because they never change the `Font` value itself, although
-    /// changing them still bumps `generation` so dependent layout caches are invalidated.
+    /// Packed into compact integer/value fields for fast hashing without String or Optional boxing.
     private struct FontCacheKey: Hashable {
-        let baseSize: CGFloat
+        let baseSizeBits: UInt64
+        let widthBits: UInt64
+        let sizeScaleBits: UInt64
         let weight: Font.Weight
-        let design: Font.Design
-        let width: CGFloat
-        let monospacedDigits: Bool
-        let textStyle: Font.TextStyle?
-        let sizeScale: CGFloat
-        let maxContentSizeCategory: CrossPlatformContentSizeCategory?
-        let contentSizeCategory: CrossPlatformContentSizeCategory
+        let packedFlags: UInt64
     }
 
     /// Upper bound on cached fonts; the cache is dropped wholesale when exceeded.
     private static let fontCacheLimit = 512
 
-    /// Memoized fonts built by `scaledFont`/`accessibleFont`/`fontForTextRole`.
-    ///
-    /// Building a Dynamic Type font on iOS goes through several UIKit allocations, and
-    /// `.appFont` sites re-run on every body evaluation, so results are memoized here.
-    /// Guarded by `fontCacheLock` because FontManager is not actor-isolated; reads and
-    /// writes are excluded from observation so cache fills never trigger view updates.
-    @ObservationIgnored private var fontCache: [FontCacheKey: Font] = [:]
-    private let fontCacheLock = NSLock()
+    @ObservationIgnored private var typographySnapshot: TypographySnapshot = TypographySnapshot(
+        design: .default,
+        designOrdinal: 0,
+        sizeScale: 1.0,
+        lineSpacingMultiplier: 1.0,
+        letterSpacingValue: 0.1,
+        dynamicTypeEnabled: true,
+        maxContentSizeCategory: .accessibilityMedium,
+        dynamicTypeLimit: .accessibilityMedium,
+        dynamicTypeLimitOrdinal: CrossPlatformContentSizeCategory.accessibilityMedium.ordinal,
+        contentSizeCategory: .large,
+        contentSizeOrdinal: CrossPlatformContentSizeCategory.large.ordinal,
+        lineHeightFactor: nil,
+        isNormalLetterSpacing: true,
+        effectiveBoldText: false
+    )
 
-    /// Drop every memoized font. Runs from the `didSet` of each input property, which
-    /// covers `applyFontSettings`, the content-size-category handler, and direct
-    /// assignments from outside this type.
+    /// Memoized fonts built by `scaledFont`/`accessibleFont`/`fontForTextRole`.
+    @ObservationIgnored private let fontCache = OSAllocatedUnfairLock<[FontCacheKey: Font]>(
+        initialState: Dictionary(minimumCapacity: 64)
+    )
+
+    /// Snapshot accessor that registers a single observation read on `generation`.
+    var activeTypographySnapshot: TypographySnapshot {
+        _ = generation
+        return typographySnapshot
+    }
+
+    private func rebuildTypographySnapshot() {
+        let baseScale: CGFloat
+        switch fontSize {
+        case "small": baseScale = 0.85
+        case "default": baseScale = 1.0
+        case "large": baseScale = 1.15
+        case "extraLarge": baseScale = 1.3
+        default: baseScale = 1.0
+        }
+        #if targetEnvironment(macCatalyst)
+        let resolvedScale = baseScale
+        #elseif os(macOS)
+        let resolvedScale = baseScale * 0.765
+        #else
+        let resolvedScale = baseScale
+        #endif
+
+        let resolvedDesign: Font.Design
+        let resolvedDesignOrdinal: UInt8
+        switch fontStyle {
+        case "serif":
+            resolvedDesign = .serif
+            resolvedDesignOrdinal = 1
+        case "rounded":
+            resolvedDesign = .rounded
+            resolvedDesignOrdinal = 2
+        case "monospaced":
+            resolvedDesign = .monospaced
+            resolvedDesignOrdinal = 3
+        default:
+            resolvedDesign = .default
+            resolvedDesignOrdinal = 0
+        }
+
+        let resolvedLineMultiplier: CGFloat
+        switch lineSpacing {
+        case "tight": resolvedLineMultiplier = 0.8
+        case "normal": resolvedLineMultiplier = 1.0
+        case "relaxed": resolvedLineMultiplier = 1.3
+        default: resolvedLineMultiplier = 1.0
+        }
+
+        let resolvedLetterSpacing: CGFloat
+        switch letterSpacing {
+        case "tight": resolvedLetterSpacing = -0.3
+        case "normal": resolvedLetterSpacing = 0.1
+        case "loose": resolvedLetterSpacing = 0.4
+        default: resolvedLetterSpacing = 0.1
+        }
+
+        let resolvedMaxCategory: CrossPlatformContentSizeCategory
+        switch maxDynamicTypeSize {
+        case "xxLarge": resolvedMaxCategory = .extraExtraLarge
+        case "xxxLarge": resolvedMaxCategory = .extraExtraExtraLarge
+        case "accessibility1": resolvedMaxCategory = .accessibilityMedium
+        case "accessibility2": resolvedMaxCategory = .accessibilityLarge
+        case "accessibility3": resolvedMaxCategory = .accessibilityExtraLarge
+        case "accessibility4": resolvedMaxCategory = .accessibilityExtraExtraLarge
+        case "accessibility5", AppTextSizeLimit.fullSystemRange:
+            resolvedMaxCategory = .accessibilityExtraExtraExtraLarge
+        default: resolvedMaxCategory = .accessibilityMedium
+        }
+
+        let resolvedLimit: CrossPlatformContentSizeCategory? =
+            maxDynamicTypeSize == AppTextSizeLimit.fullSystemRange ? nil : resolvedMaxCategory
+        let cat = currentContentSizeCategory
+
+        typographySnapshot = TypographySnapshot(
+            design: resolvedDesign,
+            designOrdinal: resolvedDesignOrdinal,
+            sizeScale: resolvedScale,
+            lineSpacingMultiplier: resolvedLineMultiplier,
+            letterSpacingValue: resolvedLetterSpacing,
+            dynamicTypeEnabled: dynamicTypeEnabled,
+            maxContentSizeCategory: resolvedMaxCategory,
+            dynamicTypeLimit: resolvedLimit,
+            dynamicTypeLimitOrdinal: resolvedLimit?.ordinal ?? 0,
+            contentSizeCategory: cat,
+            contentSizeOrdinal: cat.ordinal,
+            lineHeightFactor: Self.lineHeightFactor(for: lineSpacing, supportsLineHeight: Self.supportsLineHeight),
+            isNormalLetterSpacing: letterSpacing == "normal",
+            effectiveBoldText: effectiveBoldText
+        )
+    }
+
+    /// Drop every memoized font and refresh the pre-resolved typography snapshot.
     private func invalidateFontCache() {
+        rebuildTypographySnapshot()
         generation &+= 1
-        fontCacheLock.withLock {
-            fontCache.removeAll(keepingCapacity: true)
+        fontCache.withLock { cache in
+            cache.removeAll(keepingCapacity: true)
+        }
+    }
+
+    private static func designOrdinal(_ design: Font.Design) -> UInt8 {
+        switch design {
+        case .serif: return 1
+        case .rounded: return 2
+        case .monospaced: return 3
+        default: return 0
+        }
+    }
+
+    private static func textStyleOrdinal(_ style: Font.TextStyle?) -> UInt8 {
+        guard let style else { return 0 }
+        switch style {
+        case .largeTitle: return 1
+        case .title: return 2
+        case .title2: return 3
+        case .title3: return 4
+        case .headline: return 5
+        case .subheadline: return 6
+        case .body: return 7
+        case .callout: return 8
+        case .footnote: return 9
+        case .caption: return 10
+        case .caption2: return 11
+        @unknown default: return 12
         }
     }
 
@@ -225,26 +405,37 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         monospacedDigits: Bool = false,
         relativeTo textStyle: Font.TextStyle?
     ) -> Font {
-        let design = designOverride ?? fontDesign
-        let scale = sizeScale
-        let maxCategory = dynamicTypeLimit
+        let snap = activeTypographySnapshot
+        let design = designOverride ?? snap.design
+        let designOrd = designOverride.map(Self.designOrdinal) ?? snap.designOrdinal
+        let effectiveTextStyle = snap.dynamicTypeEnabled ? textStyle : nil
+        let styleOrd = Self.textStyleOrdinal(effectiveTextStyle)
+        #if DEBUG
+        let overrideOrd = Self.overrideCrossPlatformContentSizeCategory?.ordinal ?? 0
+        #else
+        let overrideOrd: UInt8 = 0
+        #endif
+
+        var packed: UInt64 = UInt64(designOrd)
+        if monospacedDigits { packed |= (1 << 3) }
+        packed |= UInt64(styleOrd) << 8
+        packed |= UInt64(snap.dynamicTypeLimitOrdinal) << 16
+        packed |= UInt64(snap.contentSizeOrdinal) << 24
+        packed |= UInt64(overrideOrd) << 32
+
         let key = FontCacheKey(
-            baseSize: baseSize,
+            baseSizeBits: Double(baseSize).bitPattern,
+            widthBits: Double(width).bitPattern,
+            sizeScaleBits: Double(snap.sizeScale).bitPattern,
             weight: weight,
-            design: design,
-            width: width,
-            monospacedDigits: monospacedDigits,
-            textStyle: textStyle,
-            sizeScale: scale,
-            maxContentSizeCategory: maxCategory,
-            contentSizeCategory: currentContentSizeCategory
+            packedFlags: packed
         )
 
-        if let cached = fontCacheLock.withLock({ fontCache[key] }) {
+        if let cached = fontCache.withLock({ $0[key] }) {
             return cached
         }
 
-        let scaledSize = baseSize * scale
+        let scaledSize = baseSize * snap.sizeScale
         var font: Font
         if width != 100 {
             font = Font.customSystemFont(
@@ -252,15 +443,15 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
                 weight: weight,
                 width: width,
                 design: design,
-                relativeTo: dynamicTypeEnabled ? textStyle : nil
+                relativeTo: effectiveTextStyle
             )
-        } else if let textStyle {
+        } else if let effectiveTextStyle {
             font = Font.customDynamicFont(
                 baseSize: scaledSize,
                 weight: weight,
                 design: design,
-                relativeTo: textStyle,
-                maxContentSizeCategory: maxCategory
+                relativeTo: effectiveTextStyle,
+                maxContentSizeCategory: snap.dynamicTypeLimit
             )
         } else {
             font = Font.system(size: scaledSize, weight: weight, design: design)
@@ -269,11 +460,11 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             font = font.monospacedDigit()
         }
 
-        fontCacheLock.withLock {
-            if fontCache.count >= Self.fontCacheLimit {
-                fontCache.removeAll(keepingCapacity: true)
+        fontCache.withLock { cache in
+            if cache.count >= Self.fontCacheLimit {
+                cache.removeAll(keepingCapacity: true)
             }
-            fontCache[key] = font
+            cache[key] = font
         }
 
         return font
@@ -282,6 +473,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     // MARK: - Initialization
     
     init() {
+        rebuildTypographySnapshot()
         setupDynamicTypeObserver()
     }
     
@@ -350,103 +542,32 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// Typography.Size constants to appropriate macOS sizes.
     /// iOS body = 17pt, macOS system body = 13pt → 13/17 ≈ 0.765
     var sizeScale: CGFloat {
-        let baseScale: CGFloat
-        switch fontSize {
-        case "small":
-            baseScale = 0.85
-        case "default":
-            baseScale = 1.0
-        case "large":
-            baseScale = 1.15
-        case "extraLarge":
-            baseScale = 1.3
-        default:
-            baseScale = 1.0
-        }
-
-        #if targetEnvironment(macCatalyst)
-        // Mac Catalyst applies its own 77% scaling at the rendering level,
-        // so no additional adjustment is needed here.
-        return baseScale
-        #elseif os(macOS)
-        // Native macOS: scale down from iOS base sizes (17pt body) to macOS sizes (13pt body).
-        // 13/17 ≈ 0.765
-        let macOSPlatformScale: CGFloat = 0.765
-        return baseScale * macOSPlatformScale
-        #else
-        return baseScale
-        #endif
+        activeTypographySnapshot.sizeScale
     }
     
     /// Font design based on style preference
     var fontDesign: Font.Design {
-        switch fontStyle {
-        case "serif":
-            return .serif
-        case "rounded":
-            return .rounded
-        case "monospaced":
-            return .monospaced
-        case "system":
-            return .default
-        default:
-            return .default
-        }
+        activeTypographySnapshot.design
     }
     
     /// Line spacing multiplier based on preference
     var lineSpacingMultiplier: CGFloat {
-        switch lineSpacing {
-        case "tight":
-            return 0.8
-        case "normal":
-            return 1.0
-        case "relaxed":
-            return 1.3
-        default:
-            return 1.0
-        }
+        activeTypographySnapshot.lineSpacingMultiplier
     }
     
     /// Letter spacing (tracking) value based on preference
     var letterSpacingValue: CGFloat {
-        switch letterSpacing {
-        case "tight":
-            return -0.3
-        case "normal":
-            return 0.1
-        case "loose":
-            return 0.4
-        default:
-            return 0.1
-        }
+        activeTypographySnapshot.letterSpacingValue
     }
     
     /// Maximum allowed content size category
     var maxContentSizeCategory: CrossPlatformContentSizeCategory {
-        switch maxDynamicTypeSize {
-        case "xxLarge":
-            return .extraExtraLarge
-        case "xxxLarge":
-            return .extraExtraExtraLarge
-        case "accessibility1":
-            return .accessibilityMedium
-        case "accessibility2":
-            return .accessibilityLarge
-        case "accessibility3":
-            return .accessibilityExtraLarge
-        case "accessibility4":
-            return .accessibilityExtraExtraLarge
-        case "accessibility5", AppTextSizeLimit.fullSystemRange:
-            return .accessibilityExtraExtraExtraLarge
-        default:
-            return .accessibilityMedium
-        }
+        activeTypographySnapshot.maxContentSizeCategory
     }
     
     /// Nil removes the limit without altering any existing saved cap.
     var dynamicTypeLimit: CrossPlatformContentSizeCategory? {
-        maxDynamicTypeSize == AppTextSizeLimit.fullSystemRange ? nil : maxContentSizeCategory
+        activeTypographySnapshot.dynamicTypeLimit
     }
 
     // MARK: - Methods
@@ -756,14 +877,10 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         weight: Font.Weight = .regular,
         relativeTo textStyle: Font.TextStyle? = nil
     ) -> Font {
-        logger.debug("scaledFont called: baseSize=\(size), dynamicType=\(self.dynamicTypeEnabled), textStyle=\(String(describing: textStyle))")
-
-        // Dynamic Type scaling WITH our size preference when enabled and a text style
-        // is given; otherwise a fixed size with only the user's size preference.
         return resolvedFont(
             baseSize: size,
             weight: weight,
-            relativeTo: dynamicTypeEnabled ? textStyle : nil
+            relativeTo: textStyle
         )
     }
     
@@ -782,18 +899,20 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// Never negative: neither SwiftUI's `Text` nor `UILabel` draws negative spacing, so "Tight"
     /// adds none and tightens lines with `lineHeightFactor` instead.
     func getLineSpacing(for fontSize: CGFloat) -> CGFloat {
-        return max(0, fontSize * (lineSpacingMultiplier - 1.0))
+        return max(0, fontSize * (activeTypographySnapshot.lineSpacingMultiplier - 1.0))
     }
 
     /// The spacing `appFont(_: AppTextRole)` gives body text: the body size's spacing scaled
     /// by the line-spacing multiplier. Retained for native feed parity tests.
     var roleLineSpacing: CGFloat {
-        getLineSpacing(for: Typography.Size.body) * lineSpacingMultiplier
+        let m = activeTypographySnapshot.lineSpacingMultiplier
+        return max(0, Typography.Size.body * (m - 1.0)) * m
     }
 
     /// Per-role line spacing scaled by the role's base point size and line-spacing multiplier.
     func lineSpacing(for role: AppTextRole) -> CGFloat {
-        getLineSpacing(for: role.baseSize) * lineSpacingMultiplier
+        let m = activeTypographySnapshot.lineSpacingMultiplier
+        return max(0, role.baseSize * (m - 1.0)) * m
     }
 
     #if DEBUG
@@ -821,7 +940,12 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// Re-reads the active content size category (honoring `overrideContentSizeCategory`),
     /// invalidating the memo cache so tests can toggle Dynamic Type mid-process.
     func refreshContentSizeCategory() {
-        currentContentSizeCategory = CrossPlatformContentSizeCategory.current
+        let next = CrossPlatformContentSizeCategory.current
+        if currentContentSizeCategory != next {
+            currentContentSizeCategory = next
+        } else {
+            invalidateFontCache()
+        }
     }
     #endif
 
@@ -837,10 +961,10 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// linked post text uses our UIKit renderer because linked SwiftUI `Text` ignores it.
     /// Where this is false, "Tight" is not offered and a stored "tight" draws as Normal.
     /// `AppLineHeightModifier` checks the same availability.
-    static var supportsLineHeight: Bool {
+    static let supportsLineHeight: Bool = {
         if #available(iOS 26.0, macOS 26.0, *) { return true }
         return false
-    }
+    }()
 
     /// The constant line height factor of a line-spacing setting: Tight's where the system draws
     /// it, otherwise nil (each font's own line height).
@@ -851,7 +975,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     /// `lineHeightFactor(for:supportsLineHeight:)` of the current setting on this system.
     var lineHeightFactor: CGFloat? {
-        Self.lineHeightFactor(for: lineSpacing, supportsLineHeight: Self.supportsLineHeight)
+        activeTypographySnapshot.lineHeightFactor
     }
 
     /// The line-spacing choices Settings offers, Tight only where it can be drawn.
@@ -884,7 +1008,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         return resolvedFont(
             baseSize: size,
             weight: weight,
-            relativeTo: dynamicTypeEnabled ? textStyle : nil
+            relativeTo: textStyle
         )
     }
     
@@ -897,7 +1021,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             design: role.designOverride,
             width: role.widthPercent,
             monospacedDigits: role.usesMonospacedDigits,
-            relativeTo: dynamicTypeEnabled ? role.textStyle : nil
+            relativeTo: role.textStyle
         )
     }
 }
@@ -1089,26 +1213,29 @@ struct AppFontModifier: ViewModifier {
     let role: AppTextRole
 
     func body(content: Content) -> some View {
+        let snap = fontManager.activeTypographySnapshot
         let baseWeight = role.weightOverride ?? role.defaultWeight
-        let bold = legibilityWeight == .bold || fontManager.effectiveBoldText
+        let bold = legibilityWeight == .bold || snap.effectiveBoldText
         let adjustedWeight = adjustFontWeight(baseWeight: baseWeight, boldText: bold)
-        let roleTracking = resolvedTracking()
+        let roleTracking = resolvedTracking(snapshot: snap)
+        let lineMult = snap.lineSpacingMultiplier
+        let roleLineSpacing = max(0, role.baseSize * (lineMult - 1.0)) * lineMult
 
         content
             .font(fontManager.fontForTextRole(role, weight: adjustedWeight))
-            .lineSpacing(fontManager.lineSpacing(for: role))
+            .lineSpacing(roleLineSpacing)
             .tracking(roleTracking)
-            .modifier(AppLineHeightModifier(factor: fontManager.lineHeightFactor))
+            .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
     }
 
-    private func resolvedTracking() -> CGFloat {
+    private func resolvedTracking(snapshot: FontManager.TypographySnapshot) -> CGFloat {
         guard role.trackingEm != 0 else {
-            return fontManager.letterSpacingValue
+            return snapshot.letterSpacingValue
         }
-        let emTracking = role.trackingEm * fontManager.scaledSize(role.baseSize)
-        return fontManager.letterSpacing == "normal"
+        let emTracking = role.trackingEm * (role.baseSize * snapshot.sizeScale)
+        return snapshot.isNormalLetterSpacing
             ? emTracking
-            : emTracking + fontManager.letterSpacingValue
+            : emTracking + snapshot.letterSpacingValue
     }
 
     private func adjustFontWeight(baseWeight: Font.Weight, boldText: Bool) -> Font.Weight {
@@ -1138,8 +1265,10 @@ struct CustomAppFontModifier: ViewModifier {
     let textStyle: Font.TextStyle?
 
     func body(content: Content) -> some View {
-        let bold = legibilityWeight == .bold || fontManager.effectiveBoldText
+        let snap = fontManager.activeTypographySnapshot
+        let bold = legibilityWeight == .bold || snap.effectiveBoldText
         let adjustedWeight = adjustFontWeight(baseWeight: weight, boldText: bold)
+        let sizeLineSpacing = max(0, size * (snap.lineSpacingMultiplier - 1.0))
         
         content
             .font(fontManager.scaledFont(
@@ -1147,9 +1276,9 @@ struct CustomAppFontModifier: ViewModifier {
                 weight: adjustedWeight,
                 relativeTo: textStyle ?? .body
             ))
-            .lineSpacing(fontManager.getLineSpacing(for: size))
-            .tracking(fontManager.letterSpacingValue)
-            .modifier(AppLineHeightModifier(factor: fontManager.lineHeightFactor))
+            .lineSpacing(sizeLineSpacing)
+            .tracking(snap.letterSpacingValue)
+            .modifier(AppLineHeightModifier(factor: snap.lineHeightFactor))
     }
     
     
