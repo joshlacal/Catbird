@@ -33,7 +33,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private let shadowObservation = ShadowObservation()
   private var layout: FeedRowLayout?
   private var post: AppBskyFeedDefs.PostView?
+  private var currentPostURI: String?
+  private var currentAuthorDID: String?
   private var actions: NativeFeedRowActions?
+  private var cachedActionBarActions: FeedActionBarActions?
   private var barState: FeedActionBarState?
   /// The post's counts measured ahead of display, kept for live count updates that leave a count
   /// unchanged.
@@ -43,10 +46,37 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// The last width reported through `layoutWidthChanged` for the current configuration.
   private var reportedMismatchWidth: CGFloat?
 
+  /// Cell-owned reusable forwarding closures so `configure` allocates zero closures per dequeue.
+  private lazy var avatarTapHandler: () -> Void = { [weak self] in
+    guard let self, let did = self.currentAuthorDID, let actions = self.actions else { return }
+    actions.openProfile(did)
+  }
+  private lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
+    guard let self, let post = self.post, let actions = self.actions else { return [] }
+    return actions.optionsMenu(post)
+  }
+  private lazy var forwardingActionBarActions = FeedActionBarActions(
+    reply: { [weak self] in self?.resolvedActionBarActions()?.reply() },
+    toggleRepost: { [weak self] in self?.resolvedActionBarActions()?.toggleRepost() },
+    quote: { [weak self] in self?.resolvedActionBarActions()?.quote() },
+    toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
+    sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
+    copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
+    moreSharing: { [weak self] in self?.resolvedActionBarActions()?.moreSharing() }
+  )
+
+  private func resolvedActionBarActions() -> FeedActionBarActions? {
+    if let cachedActionBarActions { return cachedActionBarActions }
+    guard let post, let actions else { return nil }
+    let resolved = actions.actionBar(post)
+    cachedActionBarActions = resolved
+    return resolved
+  }
+
   /// The post text's accessibility identifier; only native rows have it.
   static let textAccessibilityIdentifier = "feedRow.native.text"
 
-  var postURI: String? { post?.uri.uriString() }
+  var postURI: String? { currentPostURI ?? post?.uri.uriString() }
   var textViewForTesting: FeedPostTextView { textView }
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
   var headerViewForTesting: FeedPostHeaderLineView { headerView }
@@ -58,7 +88,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   override init(frame: CGRect) {
     super.init(frame: frame)
     CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
+    layoutMargins = .zero
+    directionalLayoutMargins = .zero
     backgroundConfiguration = .clear()
+    selectedBackgroundView = nil
     for view in [avatarView, headerView, textView, actionBar, optionsGlyph, optionsButton, divider] as [UIView] {
       contentView.addSubview(view)
     }
@@ -101,38 +134,48 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   ) {
     layout = content.layout
     post = content.post
+    let uri = content.actionBarState.postURI
+    currentPostURI = uri
+    currentAuthorDID = content.presentation?.authorDID ?? content.post.author.did.didString()
     self.actions = actions
+    cachedActionBarActions = nil
     reportedMismatchWidth = nil
-    contentView.accessibilityIdentifier = "post.\(content.post.uri.uriString())"
+    contentView.accessibilityIdentifier = content.presentation?.contentAccessibilityIdentifier ?? "post.\(uri)"
 
     // Native rows only show posts whose avatar moderation does not conceal
     // (`NativeFeedRowSupport.classify`), so the author's avatar may be requested.
+    let fallbackAvatarName = content.presentation?.avatarAccessibilityLabel == nil
+      ? Self.avatarAccessibilityName(for: content.post.author)
+      : ""
     avatarView.configure(
       url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
-      scale: traitCollection.displayScale, accessibilityName: Self.avatarAccessibilityName(for: content.post.author))
-    let did = content.post.author.did.didString()
-    avatarView.onTap = { actions.openProfile(did) }
+      scale: traitCollection.displayScale, accessibilityName: fallbackAvatarName,
+      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel)
+    avatarView.onTap = avatarTapHandler
     // `content.verification` already reflects the "hide verification badges" preference.
     headerView.configure(
       content.layout, displayName: content.displayName, handle: content.handle, timeText: content.timeText,
       timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
-      typography: typography, metadataColor: content.metadataColor, originX: 0, hideVerificationBadges: false)
-    optionsGlyph.tintColor = content.metadataColor
+      typography: typography, metadataColor: content.metadataColor, originX: 0, hideVerificationBadges: false,
+      nameAttributedText: content.presentation?.nameAttributedText,
+      handleAttributedText: content.presentation?.handleAttributedText,
+      timeAttributedText: content.presentation?.timeAttributedText)
+    if optionsGlyph.tintColor !== content.metadataColor {
+      optionsGlyph.tintColor = content.metadataColor
+    }
     textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
     textView.onOpenLink = actions.openLink
-    actionBar.actions = actions.actionBar(content.post)
+    actionBar.actions = forwardingActionBarActions
     barState = content.actionBarState
     barCounts = content.actionBarCounts
     actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
-    let menuPost = content.post
-    optionsButton.makeItems = { actions.optionsMenu(menuPost) }
+    optionsButton.makeItems = optionsMenuProvider
 
     // Live like/repost counts, as ActionButtonsView's shadow loop does; never relayouts the row.
-    let uri = content.post.uri.uriString()
     shadowObservation.replace(with: Task { [weak self] in
       for await merged in await shadowUpdates(uri) {
-        guard !Task.isCancelled, let self, self.postURI == uri, var state = self.barState else { return }
+        guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
         state.likeCount = merged.likeCount ?? 0
         state.isLiked = merged.viewer?.like != nil
         state.repostCount = merged.repostCount ?? 0
@@ -154,9 +197,12 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     avatarView.prepareForReuse()
     textView.onOpenLink = nil
     actionBar.actions = nil
+    cachedActionBarActions = nil
     optionsButton.makeItems = nil
     contentView.accessibilityIdentifier = nil
     post = nil
+    currentPostURI = nil
+    currentAuthorDID = nil
     layout = nil
     actions = nil
     barState = nil

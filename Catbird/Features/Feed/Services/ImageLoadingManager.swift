@@ -8,6 +8,7 @@
 import Foundation
 import Nuke
 import NukeUI
+import os
 import SwiftUI
 
 #if os(iOS)
@@ -19,140 +20,167 @@ import AppKit
 /// A manager class for efficient image loading and prefetching
 actor ImageLoadingManager {
     // MARK: - Properties
-    
+
     /// Shared singleton instance
     static let shared = ImageLoadingManager()
-    
-    /// The image prefetcher used for preloading images
-    private let prefetcher: ImagePrefetcher
-    
+
+    /// Prefetcher for raw URLs (disk cache only so full-res bitmaps never evict resized display images).
+    private let diskPrefetcher: ImagePrefetcher
+
+    /// Prefetcher for sized `ImageRequest`s carrying resize/thumbnail options, warming memory cache
+    /// off the main thread so cells hit `pipeline.cache[request]` synchronously on frame 0.
+    private let memoryPrefetcher: ImagePrefetcher
+
     /// The configured image pipeline
     nonisolated let pipeline: ImagePipeline
-    
+
     // MARK: - Initialization
-    
-    /// Private initializer for singleton pattern
+
     private init() {
-        // Initialize pipeline first with our custom configuration
-        pipeline = Self.createConfiguredPipeline()
-        
-        // Prefetch into the disk cache only. Display requests resize, so a full-size
-        // decoded image in the memory cache would never be hit and would evict the
-        // resized images actually on screen.
-        prefetcher = ImagePrefetcher(pipeline: pipeline, destination: .diskCache)
+        let configuredPipeline = Self.createConfiguredPipeline()
+        pipeline = configuredPipeline
+
+        let disk = ImagePrefetcher(pipeline: configuredPipeline, destination: .diskCache, maxConcurrentRequestCount: 2)
+        disk.priority = .veryLow
+        diskPrefetcher = disk
+
+        let memory = ImagePrefetcher(pipeline: configuredPipeline, destination: .memoryCache, maxConcurrentRequestCount: 2)
+        memory.priority = .low
+        memoryPrefetcher = memory
     }
-    
+
+    // MARK: - Synchronous Cache Lookup
+
+    /// Synchronously probes Nuke's in-memory decoded bitmap cache without actor hops or Task spawns.
+    nonisolated static func cachedImage(for request: ImageRequest?) -> PlatformImage? {
+        guard let request else { return nil }
+        guard let container = shared.pipeline.cache[request], !container.isPreview else { return nil }
+        return container.image
+    }
+
     // MARK: - Public Methods
-    
-    /// Start prefetching images for the given URLs
-    /// - Parameter urls: Array of image URLs to prefetch
+
+    /// Start prefetching images for the given URLs into disk cache.
     func startPrefetching(urls: [URL]) {
         guard !urls.isEmpty else { return }
-        prefetcher.startPrefetching(with: urls)
+        // Skip starting low-value background disk fetches mid high-velocity fling
+        if VideoCoordinator.isCurrentlyFastScrolling { return }
+        diskPrefetcher.startPrefetching(with: urls)
     }
-    
-    /// Start prefetching images for the given image requests
-    /// - Parameter requests: Array of configured image requests to prefetch
+
+    /// Start prefetching images for the given configured image requests.
+    /// Sized requests warm memory cache; unsized requests warm disk cache only.
     func startPrefetching(requests: [ImageRequest]) {
         guard !requests.isEmpty else { return }
-        prefetcher.startPrefetching(with: requests)
+        if VideoCoordinator.isCurrentlyFastScrolling { return }
+
+        var sized: [ImageRequest] = []
+        var raw: [ImageRequest] = []
+        for req in requests {
+            if !req.processors.isEmpty || req.userInfo[.thumbnailKey] != nil {
+                sized.append(req)
+            } else {
+                raw.append(req)
+            }
+        }
+        if !sized.isEmpty {
+            memoryPrefetcher.startPrefetching(with: sized)
+        }
+        if !raw.isEmpty {
+            diskPrefetcher.startPrefetching(with: raw)
+        }
     }
-    
+
     /// Alias for startPrefetching for compatibility
-    /// - Parameter urls: Array of image URLs to prefetch
     func prefetchImages(urls: [URL]) {
         startPrefetching(urls: urls)
     }
-    
+
     /// Stop prefetching images for the given URLs
-    /// - Parameter urls: Array of image URLs to stop prefetching
     func stopPrefetching(urls: [URL]) {
         guard !urls.isEmpty else { return }
-        prefetcher.stopPrefetching(with: urls)
+        diskPrefetcher.stopPrefetching(with: urls)
     }
-    
+
     /// Stop prefetching images for the given image requests
-    /// - Parameter requests: Array of image requests to stop prefetching
     func stopPrefetching(requests: [ImageRequest]) {
         guard !requests.isEmpty else { return }
-        prefetcher.stopPrefetching(with: requests)
+        memoryPrefetcher.stopPrefetching(with: requests)
+        diskPrefetcher.stopPrefetching(with: requests)
     }
-    
+
     /// Clear all prefetched images
     func clearAllPrefetchedImages() {
-        prefetcher.stopPrefetching()
-        
-        // Clear this pipeline's memory cache (not the unused shared one)
+        memoryPrefetcher.stopPrefetching()
+        diskPrefetcher.stopPrefetching()
         pipeline.cache.removeAll(caches: [.memory])
     }
-    
+
     /// Prefetch images from an embed
     func prefetchImages(for embed: Any) async {
-        // Extract image URLs from various embed types
         let urls: [URL] = []
-        
-        // This is a simplified implementation - in a real app you'd parse the embed structure
-        // For now, we'll just return without doing anything to avoid compilation errors
-        // In a full implementation, you'd check the embed type and extract image URLs
-        
         if !urls.isEmpty {
             startPrefetching(urls: urls)
         }
     }
-    
+
     // MARK: - Private Methods
-    
-    /// Create and configure an optimized image pipeline
+
+    /// Create and configure an optimized image pipeline with background decompression
     private static func createConfiguredPipeline() -> ImagePipeline {
         var config = ImagePipeline.Configuration()
 
-        // Use up to 20% of available RAM for the memory cache
-        config.imageCache = ImageCache(costLimit: 1024 * 1024 * 100) // 100MB
+        let physicalMemory = ProcessInfo.processInfo.physicalMemory
+        let memoryLimitBytes = physicalMemory > 4_000_000_000 ? 150 * 1024 * 1024 : 100 * 1024 * 1024
+        let imageCache = ImageCache(costLimit: memoryLimitBytes, countLimit: 800)
+        config.imageCache = imageCache
 
-        // Set disk cache to 300MB
         let diskCache = try? DataCache(name: "blue.catbird.ImageCache")
-        diskCache?.sizeLimit = 1024 * 1024 * 300 // 300MB
+        diskCache?.sizeLimit = 1024 * 1024 * 300
         config.dataCache = diskCache
 
-        // Improve performance for scrolling
         config.isProgressiveDecodingEnabled = false
 
-        // Single disk store: store original data in DataCache once.
-        // Disable URLCache so original data is not duplicated, and do not
-        // store re-encoded processed images to disk.
         let sessionConfig = URLSessionConfiguration.default
         sessionConfig.urlCache = nil
         config.dataLoader = DataLoader(configuration: sessionConfig)
         config.dataCachePolicy = .storeOriginalData
         config.isTaskCoalescingEnabled = true
 
-        // Create operation queues with appropriate QoS
         let decodingQueue = OperationQueue()
+        decodingQueue.name = "blue.catbird.nuke.decoding"
         decodingQueue.qualityOfService = .userInitiated
-        decodingQueue.maxConcurrentOperationCount = 2 // Limit concurrency
+        decodingQueue.maxConcurrentOperationCount = 2
         config.imageDecodingQueue = decodingQueue
 
         let encodingQueue = OperationQueue()
+        encodingQueue.name = "blue.catbird.nuke.encoding"
         encodingQueue.qualityOfService = .utility
-        encodingQueue.maxConcurrentOperationCount = 1 // Serial queue for encoding
+        encodingQueue.maxConcurrentOperationCount = 1
         config.imageEncodingQueue = encodingQueue
 
-        // 2 concurrent processing operations at userInitiated QoS for visible requests
         let processingQueue = OperationQueue()
+        processingQueue.name = "blue.catbird.nuke.processing"
         processingQueue.qualityOfService = .userInitiated
         processingQueue.maxConcurrentOperationCount = 2
         config.imageProcessingQueue = processingQueue
 
-        // Critical: defer image decompression to background
-        config.isStoringPreviewsInMemoryCache = true
+        // Force bitmap decompression off the main thread so CoreAnimation never decodes JPEGs/WebPs
+        // during an 8.33ms 120Hz commit.
+        #if canImport(UIKit)
+        config.isDecompressionEnabled = true
+        let decompressionQueue = OperationQueue()
+        decompressionQueue.name = "blue.catbird.nuke.decompression"
+        decompressionQueue.qualityOfService = .userInitiated
+        decompressionQueue.maxConcurrentOperationCount = 2
+        config.imageDecompressingQueue = decompressionQueue
+        #endif
 
-        // Configure rate limiting for better network performance
+        config.isStoringPreviewsInMemoryCache = true
         config.isRateLimiterEnabled = true
 
-        // Return the configured pipeline
         return ImagePipeline(configuration: config)
     }
-    
 }
 
 // MARK: - Image Processing Helpers
@@ -165,14 +193,16 @@ extension ImageLoadingManager {
     }
 
     /// Create optimized processors for the given target size
-    /// Uses Nuke's built-in processors for better performance and caching
-    static func processors(for targetSize: CGSize, contentMode: ImageProcessingOptions.ContentMode = .aspectFill) -> [any ImageProcessing] {
+    static func processors(
+        for targetSize: CGSize,
+        contentMode: ImageProcessingOptions.ContentMode = .aspectFill
+    ) -> [any ImageProcessing] {
         let safeSize = normalizedTargetSize(targetSize)
-
         return [
             ImageProcessors.Resize(size: safeSize, contentMode: contentMode, crop: false, upscale: false)
         ]
     }
+
     /// Create a request with ImageIO thumbnail decoding directly at the target display size,
     /// avoiding full decode and redraw on the processing queue.
     static func thumbnailRequest(
@@ -181,44 +211,40 @@ extension ImageLoadingManager {
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill
     ) -> ImageRequest {
         let safeSize = normalizedTargetSize(targetSize)
-        var request = ImageRequest(url: url)
-        request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
-            size: safeSize,
-            unit: .points,
-            contentMode: contentMode
-        )
-
+        let options = ImageRequest.ThumbnailOptions(size: safeSize, unit: .points, contentMode: contentMode)
         let area = safeSize.width * safeSize.height
+        let priority: ImageRequest.Priority
         if area < 100_000 {
-            request.priority = .high
+            priority = .high
         } else if area < 500_000 {
-            request.priority = .normal
+            priority = .normal
         } else {
-            request.priority = .low
+            priority = .low
         }
 
-        return request
+        return ImageRequest(
+            url: url,
+            priority: priority,
+            userInfo: [.thumbnailKey: options]
+        )
     }
-
 
     /// Create a request with optimized caching key for the given size
     static func imageRequest(for url: URL, targetSize: CGSize) -> ImageRequest {
         let safeSize = normalizedTargetSize(targetSize)
-        var request = ImageRequest(url: url)
-
-        // Add size to cache key for better cache efficiency
-        request.processors = processors(for: safeSize)
-
-        // Set appropriate priority based on size (smaller = higher priority for thumbnails)
         let area = safeSize.width * safeSize.height
-        if area < 100_000 { // Small thumbnails
-            request.priority = .high
-        } else if area < 500_000 { // Medium images
-            request.priority = .normal
-        } else { // Large images
-            request.priority = .low
+        let priority: ImageRequest.Priority
+        if area < 100_000 {
+            priority = .high
+        } else if area < 500_000 {
+            priority = .normal
+        } else {
+            priority = .low
         }
-
-        return request
+        return ImageRequest(
+            url: url,
+            processors: processors(for: safeSize),
+            priority: priority
+        )
     }
 }

@@ -82,11 +82,9 @@ struct CatbirdAvatar: View {
 
   static func resizedRequest(for url: URL?, sizeInPoints: CGFloat, displayScale: CGFloat) -> ImageRequest? {
     guard let url else { return nil }
-    let pixelDimension = max(1, (sizeInPoints * displayScale).rounded(.toNearestOrAwayFromZero))
-    let pixelSize = CGSize(width: pixelDimension, height: pixelDimension)
-    let processors: [any ImageProcessing] = [
-      ImageProcessors.Resize(size: pixelSize, unit: .pixels, contentMode: .aspectFill)
-    ]
+    let effectiveScale = displayScale > 0 ? displayScale : 1.0
+    let pixelDimension = max(1, (sizeInPoints * effectiveScale).rounded(.toNearestOrAwayFromZero))
+    let processors = ImageRequestFactory.squareProcessors(pixelDimension: pixelDimension, contentMode: .aspectFill)
     return ImageRequest(url: url, processors: processors, priority: .high)
   }
 
@@ -148,7 +146,7 @@ struct CatbirdAvatar: View {
 
   @ViewBuilder
   private func avatarImage(_ request: ImageRequest) -> some View {
-    if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
+    if let cached = ImageLoadingManager.cachedImage(for: request) {
       Image(platformImage: cached)
         .resizable()
         .aspectRatio(contentMode: .fill)

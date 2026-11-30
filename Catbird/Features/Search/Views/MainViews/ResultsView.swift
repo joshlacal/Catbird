@@ -225,8 +225,11 @@ struct ResultsView: View {
   }
 
   private var profileSection: some View {
-    Section(header: Text("People", comment: "Section header for profile search results")) {
-      ForEach(viewModel.profileResults, id: \.did) { profile in
+    let profiles = viewModel.profileResults
+    let lastDID = profiles.last?.did
+    let prefetchDID = profiles.count >= 3 ? profiles[profiles.count - 3].did : lastDID
+    return Section(header: Text("People", comment: "Section header for profile search results")) {
+      ForEach(profiles, id: \.did) { profile in
         Button { path.append(NavigationDestination.profile(profile.did.didString())) } label: {
           VStack(spacing: 0) {
             ProfileRowView(profile: profile, path: $path)
@@ -234,7 +237,7 @@ struct ResultsView: View {
               .padding(.horizontal, baseUnit * 1.5)
               .padding(.top, baseUnit * 3)
 
-            if profile != viewModel.profileResults.last {
+            if profile.did != lastDID {
               Rectangle()
                 .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
                 .frame(height: 0.5)
@@ -247,13 +250,7 @@ struct ResultsView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
-          if profile == viewModel.profileResults.last {
-            triggerLoadMoreIfNeeded()
-          }
-        }
-        .task {
-          if let lastIndex = viewModel.profileResults.firstIndex(where: { $0.did == profile.did }),
-             lastIndex >= viewModel.profileResults.count - 3 {
+          if profile.did == lastDID || profile.did == prefetchDID {
             triggerLoadMoreIfNeeded()
           }
         }
@@ -280,8 +277,10 @@ struct ResultsView: View {
   }
 
   private var feedSection: some View {
-    Section(header: Text("Feeds", comment: "Section header for custom feed search results")) {
-      ForEach(viewModel.feedResults, id: \.uri) { feed in
+    let feeds = viewModel.feedResults
+    let lastFeedURI = feeds.last?.uri
+    return Section(header: Text("Feeds", comment: "Section header for custom feed search results")) {
+      ForEach(feeds, id: \.uri) { feed in
         VStack(spacing: 0) {
           FeedDiscoveryHeaderView(
             feed: feed,
@@ -291,7 +290,7 @@ struct ResultsView: View {
           .padding(.horizontal, baseUnit * 1.5)
           .padding(.top, baseUnit * 3)
 
-          if feed != viewModel.feedResults.last {
+          if feed.uri != lastFeedURI {
             Rectangle()
               .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
               .frame(height: 0.5)
@@ -302,7 +301,7 @@ struct ResultsView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
-          if feed == viewModel.feedResults.last {
+          if feed.uri == lastFeedURI {
             triggerLoadMoreIfNeeded()
           }
         }
@@ -329,8 +328,11 @@ struct ResultsView: View {
   }
 
   private var starterPackSection: some View {
-    Section(header: Text("Starter Packs", comment: "Section header for starter pack search results")) {
-      ForEach(viewModel.starterPackResults, id: \.uri) { pack in
+    let packs = viewModel.starterPackResults
+    let lastPackURI = packs.last?.uri
+    let prefetchPackURI = packs.count >= 3 ? packs[packs.count - 3].uri : lastPackURI
+    return Section(header: Text("Starter Packs", comment: "Section header for starter pack search results")) {
+      ForEach(packs, id: \.uri) { pack in
         Button {
           path.append(NavigationDestination.starterPack(pack.uri))
         } label: {
@@ -340,7 +342,7 @@ struct ResultsView: View {
               .padding(.horizontal, baseUnit * 1.5)
               .padding(.top, baseUnit * 3)
 
-            if pack != viewModel.starterPackResults.last {
+            if pack.uri != lastPackURI {
               Rectangle()
                 .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
                 .frame(height: 0.5)
@@ -353,13 +355,7 @@ struct ResultsView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
-          if pack == viewModel.starterPackResults.last {
-            triggerLoadMoreIfNeeded()
-          }
-        }
-        .task {
-          if let lastIndex = viewModel.starterPackResults.firstIndex(where: { $0.uri == pack.uri }),
-             lastIndex >= viewModel.starterPackResults.count - 3 {
+          if pack.uri == lastPackURI || pack.uri == prefetchPackURI {
             triggerLoadMoreIfNeeded()
           }
         }

@@ -11,7 +11,6 @@ struct ContentView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @State private var selectedTab = 0
   @State private var lastTappedTab: Int?
-  @State private var hasRestoredState = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ContentView")
 
@@ -244,7 +243,6 @@ struct MainContentView: View {
   @State private var showingOnboarding = false
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
-  @State private var hasRestoredState = false
   @State private var isRestoringFeed = false // Prevent saving during account switch
   @State private var drawerNavigationPath = NavigationPath()
   // Snapshot the draft at presentation time so autosave mutations don't recreate the sheet content
@@ -538,10 +536,6 @@ struct MainContentView: View {
       .scrollDismissesKeyboard(.interactively)
       .toastContainer(using: appState.toastManager)
       .onAppear {
-        if !hasRestoredState {
-          hasRestoredState = true
-        }
-
         if !hasInitializedFeed {
           hasInitializedFeed = true
           isRestoringFeed = true
@@ -970,12 +964,6 @@ extension MainContentView {
         showingOnboarding = showing
       }
     )
-  }
-
-  @MainActor
-  func restoreUIState() async {
-    guard !hasRestoredState else { return }
-    hasRestoredState = true
   }
 
   private func openComposerResumingDraft() {

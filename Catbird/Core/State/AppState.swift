@@ -1179,6 +1179,7 @@ final class AppState {
         // Seed accept-labelers from the stored confirmed preferences before any feed request.
         // No-op until `initializePreferencesManager` has configured the account's row.
         await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+        liveEventService.start()
         // P128: notification-client setup moved off launch critical path
         accountServiceWork.start { [self] in
             await notificationManager.updateClient(client)
@@ -1189,11 +1190,8 @@ final class AppState {
         listManager.updateAppState(self)
 
         chatManager.updateAppState(self)
-        accountServiceWork.start { [self] in
-            await chatManager.updateClient(client)
-            updateChatUnreadCount()
-            setupChatObservers()
-        }
+        await chatManager.updateClient(client)
+        updateChatUnreadCount()
 
         accountServiceWork.start { [self] in
             await probeCircleCapabilities()
@@ -1203,6 +1201,8 @@ final class AppState {
         // Setup other components as needed (skip for FaultOrdering)
         startBackgroundPolling()
         setupNotifications()
+        setupChatObservers()
+        startMLSIfEnabled()
 
         // Apply current theme settings (including persisted accentColor so custom palettes don't flash default)
         _themeManager.applyTheme(
@@ -1283,6 +1283,7 @@ final class AppState {
         // The shared client still carries the previous account's labelers; seed this account's
         // confirmed ones before the feed load below.
         await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+        liveEventService.start()
         // P128: notification-client setup moved off account-switch critical path
         accountServiceWork.start { [self] in
             await notificationManager.updateClient(client)
@@ -4115,11 +4116,9 @@ final class AppState {
         }
 
         guard let coordinator = await getOrOpenMLSCoordinator() else {
-            if !mlsConversations.isEmpty || mlsUnreadCount != 0 {
-                mlsConversations = []
-                mlsConversationsDidChange += 1
-                updateMLSUnreadCount()
-            }
+            mlsConversations = []
+            mlsConversationsDidChange += 1
+            updateMLSUnreadCount()
             return
         }
 
@@ -4141,22 +4140,16 @@ final class AppState {
                 )
             }
 
-            if !conversations.isEmpty || !mlsConversations.isEmpty {
-                mlsConversations = conversations
-                mlsConversationsDidChange += 1
-                updateMLSUnreadCount()
-                stateInvalidationBus.notify(.mlsConversationListChanged)
-            } else {
-                updateMLSUnreadCount()
-            }
+            mlsConversations = conversations
+            mlsConversationsDidChange += 1
+            updateMLSUnreadCount()
+            stateInvalidationBus.notify(.mlsConversationListChanged)
             logger.info("MLS: Loaded \(conversations.count) canonical conversation(s)")
         } catch {
             logger.error("MLS: Failed to load conversations: \(error.localizedDescription)")
-            if !mlsConversations.isEmpty || mlsUnreadCount != 0 {
-                mlsConversations = []
-                mlsConversationsDidChange += 1
-                updateMLSUnreadCount()
-            }
+            mlsConversations = []
+            mlsConversationsDidChange += 1
+            updateMLSUnreadCount()
         }
     }
 
@@ -4175,9 +4168,7 @@ final class AppState {
     func syncMLS(using coordinator: MLSClientCoordinator) async {
         do {
             try await coordinator.sync()
-            if !mlsSyncIncompleteConversationIDs.isEmpty {
-                mlsSyncIncompleteConversationIDs = []
-            }
+            mlsSyncIncompleteConversationIDs = []
         } catch {
             recordMLSSyncFailure(error)
         }

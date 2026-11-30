@@ -1,5 +1,52 @@
 #if os(iOS)
+import Synchronization
 import UIKit
+
+// MARK: - Single-Line Width Cache
+
+private final class SingleLineWidthCache: Sendable {
+  private struct Tables {
+    var name: [String: CGFloat] = [:]
+    var metadataZeroKern: [String: CGFloat] = [:]
+    var metadataKern: [String: CGFloat] = [:]
+  }
+
+  private static let capacity = 1024
+  private let state = Mutex(Tables())
+
+  func nameWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+    if text.isEmpty { return 0 }
+    if let hit = state.withLock({ $0.name[text] }) { return hit }
+    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
+    state.withLock {
+      if $0.name.count >= Self.capacity { $0.name.removeAll(keepingCapacity: true) }
+      $0.name[text] = measured
+    }
+    return measured
+  }
+
+  func metadataZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+    if text.isEmpty { return 0 }
+    if let hit = state.withLock({ $0.metadataZeroKern[text] }) { return hit }
+    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
+    state.withLock {
+      if $0.metadataZeroKern.count >= Self.capacity { $0.metadataZeroKern.removeAll(keepingCapacity: true) }
+      $0.metadataZeroKern[text] = measured
+    }
+    return measured
+  }
+
+  func metadataKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+    if text.isEmpty { return 0 }
+    if let hit = state.withLock({ $0.metadataKern[text] }) { return hit }
+    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
+    state.withLock {
+      if $0.metadataKern.count >= Self.capacity { $0.metadataKern.removeAll(keepingCapacity: true) }
+      $0.metadataKern[text] = measured
+    }
+    return measured
+  }
+}
 
 // MARK: - Feed Row Typography
 
@@ -27,6 +74,108 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let separatorLineHeight: CGFloat
   /// Changes whenever any input above changes; part of every layout cache key.
   let generationKey: Int
+
+  /// Prebuilt immutable paragraph styles and measurement/header attributes for zero-alloc reuse.
+  let bodyParagraphStyle: NSParagraphStyle
+  let nameParagraphStyle: NSParagraphStyle?
+  let handleParagraphStyle: NSParagraphStyle?
+  let timeParagraphStyle: NSParagraphStyle?
+  let nameHeaderAttributes: [NSAttributedString.Key: Any]
+  private let nameMeasureAttributes: [NSAttributedString.Key: Any]
+  private let metadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
+  private let metadataKernMeasureAttributes: [NSAttributedString.Key: Any]
+  private let widthCache = SingleLineWidthCache()
+
+  init(
+    body: UIFont,
+    name: UIFont,
+    metadata: UIFont,
+    bodyLineSpacing: CGFloat,
+    bodyLine: AppLineHeightPlacement?,
+    nameLine: AppLineHeightPlacement?,
+    metadataLine: AppLineHeightPlacement?,
+    kerning: CGFloat,
+    optionsGlyphSize: CGSize,
+    separatorLineHeight: CGFloat,
+    generationKey: Int
+  ) {
+    self.body = body
+    self.name = name
+    self.metadata = metadata
+    self.bodyLineSpacing = bodyLineSpacing
+    self.bodyLine = bodyLine
+    self.nameLine = nameLine
+    self.metadataLine = metadataLine
+    self.kerning = kerning
+    self.optionsGlyphSize = optionsGlyphSize
+    self.separatorLineHeight = separatorLineHeight
+    self.generationKey = generationKey
+
+    let bodyPara = NSMutableParagraphStyle()
+    bodyPara.lineSpacing = bodyLineSpacing
+    bodyLine?.apply(to: bodyPara)
+    bodyPara.lineBreakMode = .byWordWrapping
+    self.bodyParagraphStyle = bodyPara.copy() as? NSParagraphStyle ?? bodyPara
+
+    if let nameLine {
+      let p = NSMutableParagraphStyle()
+      nameLine.apply(to: p)
+      p.lineBreakMode = .byTruncatingTail
+      let copied = p.copy() as? NSParagraphStyle ?? p
+      self.nameParagraphStyle = copied
+      self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label, .paragraphStyle: copied]
+    } else {
+      self.nameParagraphStyle = nil
+      self.nameHeaderAttributes = [.font: name, .kern: CGFloat(0), .foregroundColor: UIColor.label]
+    }
+
+    if let metadataLine {
+      let hp = NSMutableParagraphStyle()
+      metadataLine.apply(to: hp)
+      hp.lineBreakMode = .byTruncatingTail
+      self.handleParagraphStyle = hp.copy() as? NSParagraphStyle ?? hp
+
+      let tp = NSMutableParagraphStyle()
+      metadataLine.apply(to: tp)
+      tp.lineBreakMode = .byClipping
+      self.timeParagraphStyle = tp.copy() as? NSParagraphStyle ?? tp
+    } else {
+      self.handleParagraphStyle = nil
+      self.timeParagraphStyle = nil
+    }
+
+    self.nameMeasureAttributes = [.font: name, .kern: CGFloat(0)]
+    self.metadataZeroKernMeasureAttributes = [.font: metadata, .kern: CGFloat(0)]
+    self.metadataKernMeasureAttributes = [.font: metadata, .kern: kerning]
+  }
+
+  func singleLineNameWidth(_ text: String) -> CGFloat {
+    widthCache.nameWidth(text, attributes: nameMeasureAttributes)
+  }
+
+  func singleLineMetadataZeroKernWidth(_ text: String) -> CGFloat {
+    widthCache.metadataZeroKernWidth(text, attributes: metadataZeroKernMeasureAttributes)
+  }
+
+  func singleLineHandleWidth(_ text: String) -> CGFloat {
+    kerning == 0
+      ? widthCache.metadataZeroKernWidth(text, attributes: metadataZeroKernMeasureAttributes)
+      : widthCache.metadataKernWidth(text, attributes: metadataKernMeasureAttributes)
+  }
+
+  static func == (lhs: FeedRowTypography, rhs: FeedRowTypography) -> Bool {
+    lhs.generationKey == rhs.generationKey
+      && lhs.body == rhs.body
+      && lhs.name == rhs.name
+      && lhs.metadata == rhs.metadata
+      && lhs.bodyLineSpacing == rhs.bodyLineSpacing
+      && lhs.bodyLine == rhs.bodyLine
+      && lhs.nameLine == rhs.nameLine
+      && lhs.metadataLine == rhs.metadataLine
+      && lhs.kerning == rhs.kerning
+      && lhs.optionsGlyphSize == rhs.optionsGlyphSize
+      && lhs.separatorLineHeight == rhs.separatorLineHeight
+  }
 
   /// `contentSize` is the feed's trait collection's, which `FontManager` caps at the app's Dynamic
   /// Type limit: the hosted row's environment font, and with it the options glyph and the "·"

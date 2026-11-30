@@ -9,7 +9,6 @@ struct FeedTunerSettings {
   var mutedWords: [MutedWord] = [] {
     didSet {
       compiledMutedWords = MutedWordMatcher.Compiled(words: mutedWords)
-      recomputePolicyRevision()
     }
   }
   private(set) var compiledMutedWords: MutedWordMatcher.Compiled
@@ -26,7 +25,6 @@ struct FeedTunerSettings {
   var preferredLanguages: [String] {
     didSet {
       preferredBaseCodes = Set(preferredLanguages.compactMap(ReadingLanguagePolicy.supportedBaseCode))
-      recomputePolicyRevision()
     }
   }
   private(set) var preferredBaseCodes: Set<String>
@@ -46,14 +44,7 @@ struct FeedTunerSettings {
 
   /// The account's label moderation policy, as built by `AppState.refreshModerationPolicy()`.
   /// Label filtering (adult content, hide settings, `!hide`) reads only this.
-  var moderationPolicy: ModerationPolicy = .failClosed {
-    didSet {
-      recomputePolicyRevision()
-    }
-  }
-
-  /// Deterministic content-derived revision used by `ContentFilterVerdictCache`.
-  private(set) var policyRevision: UInt64 = 0
+  var moderationPolicy: ModerationPolicy = .failClosed
 
   init(
     mutedWords: [MutedWord] = [],
@@ -91,55 +82,6 @@ struct FeedTunerSettings {
     self.hiddenPosts = hiddenPosts
     self.currentUserDid = currentUserDid
     self.moderationPolicy = moderationPolicy
-    self.recomputePolicyRevision()
-  }
-
-  private mutating func recomputePolicyRevision() {
-    var h: UInt64 = 0xcbf2_9ce4_8422_2325
-    @inline(__always) func combineUInt64(_ v: UInt64) {
-      h ^= v
-      h &*= 0x0000_0100_0000_01b3
-    }
-    @inline(__always) func hashString(_ s: String, salt: UInt64) -> UInt64 {
-      var v = salt
-      for b in s.utf8 {
-        v ^= UInt64(b)
-        v &*= 0x0000_0100_0000_01b3
-      }
-      v ^= v >> 33
-      v &*= 0xff51_afd7_ed55_8ccd
-      return v ^ (v >> 33)
-    }
-    @inline(__always) func hashUnorderedSet(_ set: Set<String>, salt: UInt64) -> UInt64 {
-      var sum: UInt64 = UInt64(set.count) &* 0x9e37_79b9_7f4a_7c15
-      var xored: UInt64 = 0
-      for item in set {
-        let mixed = hashString(item, salt: salt)
-        sum &+= mixed
-        xored ^= mixed
-      }
-      return sum ^ (xored &* 0xbf58_476d_1ce4_e5b9)
-    }
-
-    var boolMask: UInt64 = 0
-    if hideReplies { boolMask |= 1 << 0 }
-    if hideRepliesByUnfollowed { boolMask |= 1 << 1 }
-    if hideReposts { boolMask |= 1 << 2 }
-    if hideQuotePosts { boolMask |= 1 << 3 }
-    if hideNonPreferredLanguages { boolMask |= 1 << 4 }
-    if hideLinks { boolMask |= 1 << 5 }
-    if onlyTextPosts { boolMask |= 1 << 6 }
-    if onlyMediaPosts { boolMask |= 1 << 7 }
-    combineUInt64(boolMask)
-    combineUInt64(UInt64(bitPattern: Int64(hideRepliesByLikeCount ?? -1)))
-    combineUInt64(moderationPolicy.generation)
-    combineUInt64(compiledMutedWords.fingerprint)
-    combineUInt64(currentUserDid.map { hashString($0, salt: 0x1020_3040_5060_7080) } ?? 0)
-    combineUInt64(hashUnorderedSet(preferredBaseCodes, salt: 0x2222_3333_4444_5555))
-    combineUInt64(hashUnorderedSet(mutedUsers, salt: 0x3333_4444_5555_6666))
-    combineUInt64(hashUnorderedSet(blockedUsers, salt: 0x4444_5555_6666_7777))
-    combineUInt64(hashUnorderedSet(hiddenPosts, salt: 0x5555_6666_7777_8888))
-    self.policyRevision = h
   }
 
   static let `default` = FeedTunerSettings(

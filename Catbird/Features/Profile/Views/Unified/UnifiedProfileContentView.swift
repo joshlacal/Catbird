@@ -23,6 +23,7 @@ struct UnifiedProfileContentView: View {
 
   #if os(iOS)
   @State private var headerGeometry = FlexibleHeaderGeometry()
+  @State private var lastReportedScrolledPast: Bool?
   #endif
 
   var body: some View {
@@ -51,8 +52,15 @@ struct UnifiedProfileContentView: View {
         onLoadMore: currentLoadMoreAction,
         onRefresh: { await refreshAllContent() },
         onScrollOffsetChanged: { normalizedOffset in
-          headerGeometry.offset = min(normalizedOffset, 0)
-          onHeaderScrolledPastChange(normalizedOffset > Self.bannerHeight)
+          let clamped = min(normalizedOffset, 0)
+          if abs(headerGeometry.offset - clamped) > 0.01 {
+            headerGeometry.offset = clamped
+          }
+          let scrolledPast = normalizedOffset > Self.bannerHeight
+          if lastReportedScrolledPast != scrolledPast {
+            lastReportedScrolledPast = scrolledPast
+            onHeaderScrolledPastChange(scrolledPast)
+          }
         },
         scrollsToTop: true,
         scrollPositionKey: currentScrollPositionKey,
@@ -96,12 +104,7 @@ struct UnifiedProfileContentView: View {
       if !hasAttemptedLoadPosts || (viewModel.isLoading && viewModel.boxedPosts.isEmpty) {
         return []
       }
-      var posts = viewModel.boxedPosts
-      if let pinned = viewModel.pinnedPost {
-        // The view model boxes the pin once, so the list compares this row by pointer.
-        posts.insert(pinned, at: 0)
-      }
-      return posts
+      return viewModel.displayPosts
     case .replies:
       if !hasAttemptedLoadReplies || (viewModel.isLoading && viewModel.boxedReplies.isEmpty) {
         return []
@@ -129,10 +132,7 @@ struct UnifiedProfileContentView: View {
   }
 
   private var currentIsLoadingMore: Bool {
-    switch viewModel.selectedProfileTab {
-    case .posts, .replies, .media: viewModel.isLoadingMorePosts
-    default: false
-    }
+    viewModel.isLoadingMore(for: viewModel.selectedProfileTab)
   }
 
   private var currentFooterState: PostListFooterState {
@@ -251,7 +251,7 @@ struct UnifiedProfileContentView: View {
     case .posts:
       if ProfilePostsTabLoading.showsSpinner(
         hasAttempted: hasAttemptedLoadPosts, isLoading: viewModel.isLoading,
-        isLoadingMore: viewModel.isLoadingMorePosts, postsEmpty: viewModel.boxedPosts.isEmpty,
+        isLoadingMore: viewModel.isLoadingMore(for: .posts), postsEmpty: viewModel.boxedPosts.isEmpty,
         hasPinned: viewModel.pinnedPost != nil
       ) {
         ProgressView("Loading…")
@@ -277,7 +277,7 @@ struct UnifiedProfileContentView: View {
           .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedReplies.isEmpty && viewModel.hasMoreReplies {
         VStack(spacing: 12) {
-          if viewModel.isLoadingMorePosts {
+          if viewModel.isLoadingMore(for: .replies) {
             ProgressView()
           } else {
             Text("No recent posts here yet.")
@@ -311,7 +311,7 @@ struct UnifiedProfileContentView: View {
           .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedPostsWithMedia.isEmpty && viewModel.hasMoreMedia {
         VStack(spacing: 12) {
-          if viewModel.isLoadingMorePosts {
+          if viewModel.isLoadingMore(for: .media) {
             ProgressView()
           } else {
             Text("No recent posts here yet.")
@@ -588,6 +588,7 @@ private struct ProfileCurrentTabView: View {
         viewModel: viewModel,
         posts: viewModel.boxedReplies,
         emptyKind: .replies,
+        isLoadingMore: viewModel.isLoadingMore(for: .replies),
         hasAttemptedLoad: hasAttemptedLoadReplies,
         hasMore: viewModel.hasMoreReplies,
         loadAction: viewModel.loadMoreReplies,
@@ -599,6 +600,7 @@ private struct ProfileCurrentTabView: View {
         viewModel: viewModel,
         posts: viewModel.boxedPostsWithMedia,
         emptyKind: .media,
+        isLoadingMore: viewModel.isLoadingMore(for: .media),
         hasAttemptedLoad: hasAttemptedLoadMedia,
         hasMore: viewModel.hasMoreMedia,
         loadAction: viewModel.loadMoreMediaPosts,
@@ -623,7 +625,7 @@ private struct ProfilePostsTabView: View {
     LazyVStack(spacing: 0) {
       if ProfilePostsTabLoading.showsSpinner(
         hasAttempted: hasAttemptedLoad, isLoading: viewModel.isLoading,
-        isLoadingMore: viewModel.isLoadingMorePosts, postsEmpty: viewModel.boxedPosts.isEmpty,
+        isLoadingMore: viewModel.isLoadingMore(for: .posts), postsEmpty: viewModel.boxedPosts.isEmpty,
         hasPinned: viewModel.pinnedPost != nil
       ) {
         ProgressView("Loading…")
@@ -658,7 +660,7 @@ private struct ProfilePostsTabView: View {
         ProfileBoxedPostsList(
           posts: viewModel.boxedPosts,
           contentMaxWidth: contentMaxWidth,
-          isLoadingMore: viewModel.isLoadingMorePosts,
+          isLoadingMore: viewModel.isLoadingMore(for: .posts),
           hasMore: viewModel.hasMorePosts,
           loadMore: viewModel.loadMorePosts,
           path: $navigationPath,
@@ -673,6 +675,7 @@ private struct ProfileFeedTabView: View {
   let viewModel: ProfileViewModel
   let posts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>]
   let emptyKind: ProfileEmptyStateKind
+  let isLoadingMore: Bool
   let hasAttemptedLoad: Bool
   let hasMore: Bool
   let loadAction: @MainActor () async -> Void
@@ -689,7 +692,7 @@ private struct ProfileFeedTabView: View {
           .frame(maxWidth: .infinity, alignment: .center)
       } else if posts.isEmpty && hasMore {
         VStack(spacing: 12) {
-          if viewModel.isLoadingMorePosts {
+          if isLoadingMore {
             ProgressView()
           } else {
             Text("No recent posts here yet.")
@@ -717,7 +720,7 @@ private struct ProfileFeedTabView: View {
         ProfileBoxedPostsList(
           posts: posts,
           contentMaxWidth: contentMaxWidth,
-          isLoadingMore: viewModel.isLoadingMorePosts,
+          isLoadingMore: isLoadingMore,
           hasMore: hasMore,
           loadMore: loadAction,
           path: $navigationPath,

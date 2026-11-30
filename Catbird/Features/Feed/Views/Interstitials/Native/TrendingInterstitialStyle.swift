@@ -44,13 +44,14 @@ enum TrendingSymbolCache {
     let scale: UIImage.SymbolScale
     let textStyle: UIFont.TextStyle?
     let tint: TrendingTopicCategoryStyle.Tint?
+    let isTemplate: Bool
   }
 
   private static var images: [Key: UIImage] = [:]
 
   /// `TrendingTopicCategoryMark`: hierarchical rendering in the category tint.
   static func categoryMark(_ name: String, pointSize: CGFloat, tint: TrendingTopicCategoryStyle.Tint) -> UIImage? {
-    image(Key(name: name, pointSize: pointSize, font: nil, weight: .semibold, scale: .default, textStyle: nil, tint: tint)) {
+    image(Key(name: name, pointSize: pointSize, font: nil, weight: .semibold, scale: .default, textStyle: nil, tint: tint, isTemplate: false)) {
       UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
         .applying(UIImage.SymbolConfiguration(hierarchicalColor: tint.uiColor))
     }
@@ -58,16 +59,16 @@ enum TrendingSymbolCache {
 
   /// A template symbol sized to `font`.
   static func symbol(_ name: String, font: UIFont, scale: UIImage.SymbolScale = .default) -> UIImage? {
-    image(Key(name: name, pointSize: font.pointSize, font: font, weight: .regular, scale: scale, textStyle: nil, tint: nil)) {
+    image(Key(name: name, pointSize: font.pointSize, font: font, weight: .regular, scale: scale, textStyle: nil, tint: nil, isTemplate: true)) {
       UIImage.SymbolConfiguration(font: font, scale: scale)
-    }?.withRenderingMode(.alwaysTemplate)
+    }
   }
 
   /// A template symbol in a system text style (`.font(.title2)`, `.font(.caption.weight(.semibold))`).
   static func symbol(_ name: String, textStyle: UIFont.TextStyle, weight: UIImage.SymbolWeight = .regular) -> UIImage? {
-    image(Key(name: name, pointSize: 0, font: nil, weight: weight, scale: .default, textStyle: textStyle, tint: nil)) {
+    image(Key(name: name, pointSize: 0, font: nil, weight: weight, scale: .default, textStyle: textStyle, tint: nil, isTemplate: true)) {
       UIImage.SymbolConfiguration(textStyle: textStyle).applying(UIImage.SymbolConfiguration(weight: weight))
-    }?.withRenderingMode(.alwaysTemplate)
+    }
   }
 
   /// Every symbol the cell shows, resolved ahead of its first appearance.
@@ -85,16 +86,17 @@ enum TrendingSymbolCache {
 
   /// A template symbol at its default configuration, scaled by its image view.
   static func symbol(_ name: String) -> UIImage? {
-    image(Key(name: name, pointSize: 0, font: nil, weight: .regular, scale: .default, textStyle: nil, tint: nil)) {
+    image(Key(name: name, pointSize: 0, font: nil, weight: .regular, scale: .default, textStyle: nil, tint: nil, isTemplate: true)) {
       UIImage.SymbolConfiguration.unspecified
-    }?.withRenderingMode(.alwaysTemplate)
+    }
   }
 
   private static func image(_ key: Key, configuration: () -> UIImage.SymbolConfiguration) -> UIImage? {
     if let cached = images[key] { return cached }
-    guard let image = UIImage(systemName: key.name, withConfiguration: configuration()) else { return nil }
-    images[key] = image
-    return image
+    guard let raw = UIImage(systemName: key.name, withConfiguration: configuration()) else { return nil }
+    let resolved = key.isTemplate ? raw.withRenderingMode(.alwaysTemplate) : raw
+    images[key] = resolved
+    return resolved
   }
 }
 #endif

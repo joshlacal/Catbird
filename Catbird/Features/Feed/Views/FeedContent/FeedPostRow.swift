@@ -41,7 +41,6 @@ struct FeedPostRow: View, Identifiable {
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
     @State private var isSmartFilterRevealed = false
     @State private var isIntentRevealed = false
-    @State private var isPendingIndicatorVisible = true
 
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
@@ -128,18 +127,9 @@ struct FeedPostRow: View, Identifiable {
                     viewModel.navigateToPost(navigationPath: $navigationPath)
                 }
                 .overlay(alignment: .topTrailing) {
-                    if viewModel.post.isSmartFilterPending && isPendingIndicatorVisible {
-                        Image(systemName: "sparkles")
-                            .appFont(AppTextRole.caption2)
-                            .foregroundStyle(.tertiary)
-                            .padding(8)
-                            .accessibilityLabel("Smart Filter classification pending")
+                    if viewModel.post.isSmartFilterPending {
+                        SmartFilterPendingIndicator().id(viewModel.post.id)
                     }
-                }
-                .task(id: "\(viewModel.post.id)|\(viewModel.post.isSmartFilterPending)") {
-                    guard viewModel.post.isSmartFilterPending else { return }
-                    try? await Task.sleep(for: .seconds(3))
-                    isPendingIndicatorVisible = false
                 }
             }
             
@@ -216,11 +206,30 @@ struct FeedPostRow: View, Identifiable {
                 }
             }
         })
+        #if os(macOS)
         .id("\(feedTypeIdentifier)-\(viewModel.post.id)-feedback:\(feedInteractionTarget != nil)")
+        #endif
         .onChange(of: viewModel.post.id) { _, _ in
             isSmartFilterRevealed = false
             isIntentRevealed = false
-            isPendingIndicatorVisible = true
+        }
+    }
+}
+
+private struct SmartFilterPendingIndicator: View {
+    @State private var isVisible = true
+
+    var body: some View {
+        if isVisible {
+            Image(systemName: "sparkles")
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(Space.sm)
+                .accessibilityLabel("Smart Filter classification pending")
+                .task {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    isVisible = false
+                }
         }
     }
 }

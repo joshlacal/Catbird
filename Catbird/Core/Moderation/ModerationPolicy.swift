@@ -197,7 +197,6 @@ final class ModerationDecisionCache: @unchecked Sendable {
     for i in 0..<capacity { ring[i] = nil }
     ringIndex = 0
     lock.unlock()
-    ContentFilterVerdictCache.shared.invalidate()
   }
 
   func invalidate(generation: UInt64) {

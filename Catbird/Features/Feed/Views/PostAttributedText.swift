@@ -23,7 +23,7 @@ struct PostAttributedText: View {
     if #available(iOS 27.0, *) {
       Text(attributedString)
     } else if #available(iOS 26.0, *), let factor = fontManager.lineHeightFactor,
-      attributedString.runs.contains(where: { $0.link != nil }) {
+      Self.containsLinks(attributedString) {
       let resolvedFont = (font ?? .body).resolve(in: fontResolutionContext).ctFont as UIFont
       TightLinkedPostText(
         text: TightLinkedPostText.makeText(
@@ -38,16 +38,72 @@ struct PostAttributedText: View {
     Text(attributedString)
     #endif
   }
+
+  @inline(__always)
+  private static func containsLinks(_ attributedString: AttributedString) -> Bool {
+    for run in attributedString.runs where run.link != nil {
+      return true
+    }
+    return false
+  }
 }
 
 #if os(iOS)
-/// A self-sizing adapter around the native row's text view. Font resolution stays in SwiftUI,
-/// including Dynamic Type, font design and accessibility weight; the attributed runs retain
-/// their own formatting. `FeedPostTextView` supplies tap geometry and VoiceOver link actions.
+/// A self-sizing adapter around the native row's text view with bounded caching of exact text measurements.
 struct TightLinkedPostText: UIViewRepresentable {
   let text: NSAttributedString
   let placement: AppLineHeightPlacement
   var onOpenLink: (URL) -> Void
+
+  private struct HeightCacheKey: Hashable {
+    let text: NSAttributedString
+    let width: CGFloat
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.text === rhs.text && lhs.width == rhs.width
+    }
+
+    func hash(into hasher: inout Hasher) {
+      hasher.combine(ObjectIdentifier(text))
+      hasher.combine(width)
+    }
+  }
+
+  private final class LayoutCache: @unchecked Sendable {
+    static let shared = LayoutCache()
+    private let lock = NSLock()
+    private var heightEntries: [HeightCacheKey: CGFloat] = Dictionary(minimumCapacity: 512)
+    private let maxHeightEntries = 1024
+
+    private init() {
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        self?.clear()
+      }
+    }
+
+    func getHeight(_ key: HeightCacheKey) -> CGFloat? {
+      lock.withLock { heightEntries[key] }
+    }
+
+    func setHeight(_ height: CGFloat, for key: HeightCacheKey) {
+      lock.withLock {
+        if heightEntries.count >= maxHeightEntries {
+          heightEntries.removeAll(keepingCapacity: true)
+        }
+        heightEntries[key] = height
+      }
+    }
+
+    func clear() {
+      lock.withLock {
+        heightEntries.removeAll(keepingCapacity: true)
+      }
+    }
+  }
 
   static func makeText(
     _ attributedString: AttributedString, font: UIFont, color: UIColor, kerning: CGFloat, factor: CGFloat,
@@ -55,15 +111,26 @@ struct TightLinkedPostText: UIViewRepresentable {
   ) -> NSAttributedString {
     let output = NSMutableAttributedString(attributedString)
     let all = NSRange(location: 0, length: output.length)
+    let resolvedPlacement = AppLineHeightPlacement.resolve(font: font, factor: factor)
+    let defaultParagraph: NSParagraphStyle = {
+      let p = NSMutableParagraphStyle()
+      p.lineSpacing = 0
+      p.lineBreakMode = .byWordWrapping
+      resolvedPlacement.apply(to: p)
+      return p.copy() as? NSParagraphStyle ?? p
+    }()
+
     output.enumerateAttributes(in: all) { attributes, range, _ in
-      let paragraph = NSMutableParagraphStyle()
       if let existing = attributes[.paragraphStyle] as? NSParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
         paragraph.setParagraphStyle(existing)
+        paragraph.lineSpacing = 0
+        paragraph.lineBreakMode = .byWordWrapping
+        resolvedPlacement.apply(to: paragraph)
+        output.addAttribute(.paragraphStyle, value: paragraph, range: range)
+      } else {
+        output.addAttribute(.paragraphStyle, value: defaultParagraph, range: range)
       }
-      paragraph.lineSpacing = 0
-      paragraph.lineBreakMode = .byWordWrapping
-      AppLineHeightPlacement.resolve(font: font, factor: factor).apply(to: paragraph)
-      output.addAttribute(.paragraphStyle, value: paragraph, range: range)
       if attributes[.font] == nil { output.addAttribute(.font, value: font, range: range) }
       if attributes[.foregroundColor] == nil { output.addAttribute(.foregroundColor, value: color, range: range) }
       output.addAttribute(.kern, value: kerning, range: range)
@@ -72,21 +139,36 @@ struct TightLinkedPostText: UIViewRepresentable {
         output.addAttribute(.feedLink, value: url, range: range)
       }
     }
-    // NSAttributedString's bridge retains Foundation/UIKit attributes, but not SwiftUI's
-    // colors, fonts or link underlines. Post styling supplies those in the SwiftUI scope.
+
     for run in attributedString.runs {
+      let hasColor = run.foregroundColor != nil
+      let hasUnderline = run.underlineStyle == .single
+      let hasFont = run.font != nil && fontContext != nil
+      guard hasColor || hasUnderline || hasFont else { continue }
+
       let range = NSRange(run.range, in: attributedString)
-      if let color = run.foregroundColor {
-        output.addAttribute(.foregroundColor, value: UIColor(color), range: range)
+      if let runColor = run.foregroundColor {
+        output.addAttribute(.foregroundColor, value: UIColor(runColor), range: range)
       }
-      if run.underlineStyle == .single {
+      if hasUnderline {
         output.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
       }
-      if #available(iOS 26.0, *), let font = run.font, let fontContext {
-        output.addAttribute(.font, value: font.resolve(in: fontContext).ctFont as UIFont, range: range)
+      if #available(iOS 26.0, *), let runFont = run.font, let fontContext {
+        output.addAttribute(.font, value: runFont.resolve(in: fontContext).ctFont as UIFont, range: range)
       }
     }
-    return output
+
+    return NSAttributedString(attributedString: output)
+  }
+
+  static func measuredHeight(for text: NSAttributedString, width: CGFloat) -> CGFloat {
+    let key = HeightCacheKey(text: text, width: width)
+    if let cached = LayoutCache.shared.getHeight(key) {
+      return cached
+    }
+    let measured = FeedRowLayoutEngine.textHeight(text, width: width)
+    LayoutCache.shared.setHeight(measured, for: key)
+    return measured
   }
 
   func makeUIView(context: Context) -> FeedPostTextView {
@@ -94,14 +176,16 @@ struct TightLinkedPostText: UIViewRepresentable {
   }
 
   func updateUIView(_ view: FeedPostTextView, context: Context) {
-    if view.attributedText != text { view.attributedText = text }
+    if view.attributedText !== text && view.attributedText != text {
+      view.attributedText = text
+    }
     view.linePlacement = placement
     view.onOpenLink = onOpenLink
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedPostTextView, context: Context) -> CGSize? {
     guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
-    let height = FeedRowLayoutEngine.textHeight(text, width: width)
+    let height = Self.measuredHeight(for: text, width: width)
     let scale = max(context.environment.displayScale, 1)
     return CGSize(width: width, height: ceil(height * scale - 0.0001) / scale)
   }

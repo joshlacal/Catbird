@@ -356,19 +356,22 @@ struct ThreadRowConnectors: View {
   let metrics: ThreadRowMetrics
 
   var body: some View {
-    GeometryReader { geometry in
-      connectorPath(height: geometry.size.height)
-        .stroke(
-          Color.secondary.opacity(0.4),
-          style: StrokeStyle(lineWidth: ThreadReplyGeometry.lineWidth, lineCap: .butt, lineJoin: .round)
-        )
-    }
-    .flipsForRightToLeftLayoutDirection(true)
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
+    ThreadRowConnectorShape(metrics: metrics)
+      .stroke(
+        Color.secondary.opacity(0.4),
+        style: StrokeStyle(lineWidth: ThreadReplyGeometry.lineWidth, lineCap: .butt, lineJoin: .round)
+      )
+      .flipsForRightToLeftLayoutDirection(true)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
+}
 
-  private func connectorPath(height: CGFloat) -> Path {
+private struct ThreadRowConnectorShape: Shape {
+  let metrics: ThreadRowMetrics
+
+  func path(in rect: CGRect) -> Path {
+    let height = rect.height
     let row = metrics.row
     var path = Path()
 

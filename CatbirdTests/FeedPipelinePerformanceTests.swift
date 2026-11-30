@@ -9,6 +9,25 @@ import Testing
 @Suite("Feed Pipeline Performance", .serialized)
 struct FeedPipelinePerformanceTests {
 
+  #if os(iOS)
+  @Test("Filtering reevaluates server embed presentation for the same record")
+  @MainActor
+  func filterReflectsUpdatedEmbed() throws {
+    let plain = try FeedRowTestPosts.cachedPost().feedViewPost
+    let withMedia = try FeedRowTestPosts.cachedPost(withImageEmbed: true).feedViewPost
+    #expect(plain.post.cid == withMedia.post.cid)
+    let settings = FeedTunerSettings(
+      hideReplies: false, hideRepliesByUnfollowed: false, hideRepliesByLikeCount: nil,
+      hideReposts: false, hideQuotePosts: false, hideNonPreferredLanguages: false,
+      preferredLanguages: [], mutedUsers: [], blockedUsers: [],
+      hideLinks: false, onlyTextPosts: false, onlyMediaPosts: true, hiddenPosts: [], currentUserDid: nil
+    )
+    let service = ContentFilterService()
+    #expect(!service.shouldShowFeedViewPost(plain, settings: settings))
+    #expect(service.shouldShowFeedViewPost(withMedia, settings: settings))
+  }
+  #endif
+
   // MARK: - Timing Harness
 
   struct Stats: Sendable {
@@ -769,9 +788,10 @@ struct FeedPipelinePerformanceTests {
       mergedCount = merged.posts.count + (sig1 ? 1 : 0) + (sig2 ? 1 : 0) + (ov ? 1 : 0)
 
       // Simulate scrolling past all 450 rows checking hasFeedGap(near: postID)
+      let indexByID = FeedHeadMerge.indexByID(for: merged.posts)
       var hits = 0
       for post in merged.posts {
-        if FeedHeadMerge.gap(near: post.id, in: merged.posts, gaps: merged.gaps) != nil {
+        if FeedHeadMerge.gap(near: post.id, in: merged.posts, gaps: merged.gaps, indexByID: indexByID) != nil {
           hits += 1
         }
       }
@@ -800,7 +820,7 @@ struct FeedPipelinePerformanceTests {
       await manager.batchHydrateFromServer(corpus.rawPosts, authoritative: true)
       var count = 0
       for entry in corpus.rawPosts {
-        let merged = manager.mergeShadowSync(post: entry.post)
+        let merged = manager.mergeShadow(post: entry.post)
         if merged.viewer?.like != nil {
           count += 1
         }
@@ -810,10 +830,10 @@ struct FeedPipelinePerformanceTests {
     #expect(syncMergedLikes > 0)
     #expect(syncShadowStats.p50Micros > 0)
 
-    // Verify sync merge matches actor merge 1:1 across all 400 items
+    // Compare snapshot reads with the actor-owned state after hydration.
     for entry in corpus.rawPosts.prefix(60) {
-      let asyncMerged = await manager.mergeShadow(post: entry.post)
-      let syncMerged = manager.mergeShadowSync(post: entry.post)
+      let asyncMerged = await manager.reconcileAndMergeShadow(post: entry.post)
+      let syncMerged = manager.mergeShadow(post: entry.post)
       #expect(syncMerged.viewer?.like == asyncMerged.viewer?.like)
       #expect(syncMerged.likeCount == asyncMerged.likeCount)
     }

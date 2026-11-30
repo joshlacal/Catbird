@@ -23,12 +23,13 @@ struct FollowersView: View {
     var body: some View {
         List {
             if !viewModel.followers.isEmpty {
+                let lastFollowerDID = viewModel.followers.last?.did
                 ForEach(viewModel.followers, id: \.did) { follower in
                     ProfileRowView(profile: follower, path: $path)
                         .listRowInsets(EdgeInsets())
                         .onAppear {
                             // Load more when reaching the end
-                            if follower == viewModel.followers.last && viewModel.hasMoreFollowers && !viewModel.isLoadingMore && viewModel.error == nil {
+                            if follower.did == lastFollowerDID && viewModel.hasMoreFollowers && !viewModel.isLoadingMore && viewModel.error == nil {
                                 Task { await viewModel.loadFollowers() }
                             }
                         }

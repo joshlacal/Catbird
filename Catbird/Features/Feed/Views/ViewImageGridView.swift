@@ -35,27 +35,19 @@ struct ViewImageGridView: View {
   }
   @State private var currentIndex: Int = 0 {
     didSet {
-//      logger.debug("📍 currentIndex changed: was \(oldValue), now \(currentIndex), updating transition ID? \(selectedImage != nil)")
-      // Keep transition ID in sync with the current index when the image viewer is shown
       if selectedImage != nil {
-        activeTransitionID = viewImages[currentIndex].id
+        activeTransitionID = transitionID(forIndex: currentIndex)
       }
     }
   }
   @Namespace private var imageTransition
   
-  // Tracking the transition source ID for debugging
-  @State private var activeTransitionID: String? {
-    didSet {
-//      logger.debug("🔄 activeTransitionID changed: was \(String(describing: oldValue)), now \(String(describing: activeTransitionID))")
-    }
-  }
-  
-  // Store the last viewed index for proper transition on dismiss
-  @State private var lastViewedIndex: Int = 0 {
-    didSet {
-//      logger.debug("📌 lastViewedIndex changed: was \(oldValue), now \(lastViewedIndex)")
-    }
+  @State private var activeTransitionID: String?
+  @State private var lastViewedIndex: Int = 0
+
+  private func transitionID(forIndex index: Int) -> String {
+    guard viewImages.indices.contains(index) else { return "" }
+    return "\(index)-\(viewImages[index].id)"
   }
 
   init(viewImages: [AppBskyEmbedImages.ViewImage], shouldBlur: Bool) {
@@ -117,27 +109,19 @@ struct ViewImageGridView: View {
               return currentIndex
             },
             set: { newIndex in
-//              logger.debug("🔄 EnhancedImageViewer currentIndex setter - setting to: \(newIndex)")
               currentIndex = newIndex
               lastViewedIndex = newIndex
-              // Store the ID of the current image for transitions
-              activeTransitionID = viewImages[newIndex].id
+              activeTransitionID = transitionID(forIndex: newIndex)
             }
           ),
           isPresented: .init(
             get: {
               let isPresented = selectedImage != nil
-//              logger.debug("👁️ EnhancedImageViewer isPresented getter - returning: \(isPresented)")
               return isPresented
             },
             set: { newValue in
-//              logger.debug("👁️ EnhancedImageViewer isPresented setter - setting to: \(newValue), lastViewedIndex: \(lastViewedIndex)")
               if !newValue {
-                // Remember the current transition ID before dismissal
-                activeTransitionID = viewImages[lastViewedIndex].id
-//                logger.debug("🚫 Dismissing viewer with transition ID: \(String(describing: activeTransitionID))")
-                
-                // Delay the dismissal slightly to ensure the transition ID is properly set
+                activeTransitionID = transitionID(forIndex: lastViewedIndex)
                 DispatchQueue.main.async {
                   selectedImage = nil
                 }
@@ -146,21 +130,13 @@ struct ViewImageGridView: View {
           ),
           namespace: imageTransition
         )
-//        .onAppear {
-//          logger.debug("📱 EnhancedImageViewer appeared with initial index: \(currentIndex)")
-//        }
-//        .onDisappear {
-//          logger.debug("🏁 EnhancedImageViewer disappeared. Final index: \(currentIndex)")
-//        }
       }
       .ignoresSafeArea()
-      // Use the specific transition ID for navigation transitions
 #if os(iOS)
-      .navigationTransition(.zoom(sourceID: activeTransitionID ?? initialImage.id, in: imageTransition))
+      .navigationTransition(.zoom(sourceID: activeTransitionID ?? transitionID(forIndex: currentIndex), in: imageTransition))
 #endif
       .onAppear {
-//        logger.debug("🔄 Setting initial transition ID to \(initialImage.id) on fullScreenCover appear")
-        activeTransitionID = initialImage.id
+        activeTransitionID = transitionID(forIndex: currentIndex)
       }
       .onDisappear {
 //        logger.debug("🔚 fullScreenCover disappeared. Final transition ID: \(String(describing: activeTransitionID)), lastViewedIndex: \(lastViewedIndex)")
@@ -181,7 +157,7 @@ struct ViewImageGridView: View {
               currentIndex = newIndex
               lastViewedIndex = newIndex
               // Store the ID of the current image for transitions
-              activeTransitionID = viewImages[newIndex].id
+              activeTransitionID = transitionID(forIndex: newIndex)
             }
           ),
           isPresented: .init(
@@ -192,7 +168,7 @@ struct ViewImageGridView: View {
             set: { newValue in
               if !newValue {
                 // Remember the current transition ID before dismissal
-                activeTransitionID = viewImages[lastViewedIndex].id
+                activeTransitionID = transitionID(forIndex: lastViewedIndex)
                 
                 // Delay the dismissal slightly to ensure the transition ID is properly set
                 DispatchQueue.main.async {
@@ -205,7 +181,7 @@ struct ViewImageGridView: View {
         )
       }
       .onAppear {
-        activeTransitionID = initialImage.id
+        activeTransitionID = transitionID(forIndex: currentIndex)
       }
     }
 #endif
@@ -234,38 +210,39 @@ struct ViewImageGridView: View {
     }
   }
 
-  /// Opens the fullscreen viewer on `viewImage`, as a tap does.
-  private func openViewer(for viewImage: AppBskyEmbedImages.ViewImage) {
-    let index = viewImages.firstIndex(where: { $0.id == viewImage.id }) ?? 0
+  /// Opens the fullscreen viewer on `viewImage` at `index`, as a tap does.
+  private func openViewer(for viewImage: AppBskyEmbedImages.ViewImage, index: Int) {
     currentIndex = index
     lastViewedIndex = index
     selectedImage = viewImage
-    activeTransitionID = viewImage.id
+    activeTransitionID = transitionID(forIndex: index)
   }
 
   @ViewBuilder
   private func imageView(
-    for viewImage: AppBskyEmbedImages.ViewImage, width: CGFloat, height: CGFloat
+    for viewImage: AppBskyEmbedImages.ViewImage, index: Int, width: CGFloat, height: CGFloat
   ) -> some View {
-    // let aspectRatio: CGFloat = viewImage.aspectRatio.map { CGFloat($0.width) / CGFloat($0.height) } ?? (16/9)
+    let sourceID = transitionID(forIndex: index)
+    let safeWidth = max(1, width)
+    let safeHeight = max(1, height)
 
     ZStack {
       RoundedRectangle(cornerRadius: 10)
         .fill(Color.gray.opacity(0.1))
-        .frame(width: width, height: height)
+        .frame(width: safeWidth, height: safeHeight)
 
       let thumbURL = URL(string: viewImage.thumb.uriString()) ?? URL(string: "about:blank")!
-      let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: CGSize(width: width, height: height))
+      let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: CGSize(width: safeWidth, height: safeHeight))
 
-      if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
+      if let cached = ImageLoadingManager.cachedImage(for: request) {
         Image(platformImage: cached)
           .resizable()
           .aspectRatio(contentMode: .fill)
-          .frame(width: width, height: height)
+          .frame(width: safeWidth, height: safeHeight)
           .clipShape(RoundedRectangle(cornerRadius: 10))
           .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
           .contentShape(RoundedRectangle(cornerRadius: 10))
-          .matchedTransitionSource(id: viewImage.id, in: imageTransition) { source in
+          .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
             source
               .clipShape(RoundedRectangle(cornerRadius: 10))
           }
@@ -275,28 +252,25 @@ struct ViewImageGridView: View {
             image
               .resizable()
               .aspectRatio(contentMode: .fill)
-              .frame(width: width, height: height)
+              .frame(width: safeWidth, height: safeHeight)
               .clipShape(RoundedRectangle(cornerRadius: 10))
               .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
               .contentShape(RoundedRectangle(cornerRadius: 10))
-              .matchedTransitionSource(id: viewImage.id, in: imageTransition) { source in
+              .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
                 source
                   .clipShape(RoundedRectangle(cornerRadius: 10))
               }
           } else if state.error != nil {
             Image(systemName: "photo")
               .aspectRatio(contentMode: .fit)
-              .frame(width: width * 0.3, height: height * 0.3)
+              .frame(width: safeWidth * 0.3, height: safeHeight * 0.3)
               .foregroundStyle(.secondary)
-          } else {
-            ProgressView()
-              .scaleEffect(0.7)
           }
         }
         .pipeline(ImageLoadingManager.shared.pipeline)
       }
     }
-    .frame(width: width, height: height)
+    .frame(width: safeWidth, height: safeHeight)
     .overlay(alignment: .bottomTrailing) {
       if !isBlurred {
         altBadge(for: viewImage)
@@ -304,24 +278,17 @@ struct ViewImageGridView: View {
       }
     }
     .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
-      openViewer(for: viewImage)
+      openViewer(for: viewImage, index: index)
     }
     .onTapGesture {
       if shouldBlur {
         isBlurred.toggle()
       } else {
-        if let index = viewImages.firstIndex(where: { $0.id == viewImage.id }) {
-          // Set both currentIndex and selectedImage directly
-//          logger.debug("🖱️ Image tapped: ID=\(viewImage.id), setting index to \(index)")
-          currentIndex = index
-          lastViewedIndex = index
-          selectedImage = viewImage
-          activeTransitionID = viewImage.id
-        }
+        openViewer(for: viewImage, index: index)
       }
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(accessibilityLabel(for: viewImage))
+    .accessibilityLabel(accessibilityLabel(for: viewImage, index: index))
     .accessibilityAddTraits([.isImage, .isButton])
     .accessibilityHint(imageAccessibilityHint)
   }
@@ -336,8 +303,8 @@ struct ViewImageGridView: View {
   }
 
   /// The author's alt text when there is one, otherwise the image's position.
-  private func accessibilityLabel(for viewImage: AppBskyEmbedImages.ViewImage) -> String {
-    let position = (viewImages.firstIndex(where: { $0.id == viewImage.id }) ?? 0) + 1
+  private func accessibilityLabel(for viewImage: AppBskyEmbedImages.ViewImage, index: Int) -> String {
+    let position = index + 1
     let count = viewImages.count
     if isBlurred {
       return String(
@@ -358,9 +325,11 @@ struct ViewImageGridView: View {
   @ViewBuilder
   private func singleImageLayout(_ viewImage: AppBskyEmbedImages.ViewImage) -> some View {
     let aspectRatio = Self.layoutAspectRatio(for: [viewImage])
+    let sourceID = transitionID(forIndex: 0)
 
     GeometryReader { geometry in
-      let height = geometry.size.width / aspectRatio
+      let safeWidth = max(1, geometry.size.width)
+      let height = max(1, safeWidth / aspectRatio)
 
       ZStack {
         RoundedRectangle(cornerRadius: 10)
@@ -369,9 +338,9 @@ struct ViewImageGridView: View {
           .frame(height: height)
 
         let thumbURL = URL(string: viewImage.thumb.uriString()) ?? URL(string: "about:blank")!
-        let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: CGSize(width: geometry.size.width, height: height))
+        let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: CGSize(width: safeWidth, height: height))
 
-        if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
+        if let cached = ImageLoadingManager.cachedImage(for: request) {
           Image(platformImage: cached)
             .resizable()
             .aspectRatio(contentMode: .fill)
@@ -380,7 +349,7 @@ struct ViewImageGridView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
             .contentShape(Rectangle())
-            .matchedTransitionSource(id: viewImage.id, in: imageTransition) { source in
+            .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
               source
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
@@ -395,18 +364,15 @@ struct ViewImageGridView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
                 .contentShape(Rectangle())
-                .matchedTransitionSource(id: viewImage.id, in: imageTransition) { source in
+                .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
                   source
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             } else if state.error != nil {
               Image(systemName: "photo")
                 .aspectRatio(contentMode: .fit)
-                .frame(width: geometry.size.width * 0.3, height: height * 0.3)
+                .frame(width: safeWidth * 0.3, height: height * 0.3)
                 .foregroundStyle(.secondary)
-            } else {
-              ProgressView()
-                .scaleEffect(0.7)
             }
           }
           .pipeline(ImageLoadingManager.shared.pipeline)
@@ -421,21 +387,17 @@ struct ViewImageGridView: View {
         }
       }
       .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
-        openViewer(for: viewImage)
+        openViewer(for: viewImage, index: 0)
       }
       .onTapGesture {
         if shouldBlur {
           isBlurred.toggle()
         } else {
-//          logger.debug("🖱️ Single image tapped: ID=\(viewImage.id)")
-          currentIndex = 0
-          lastViewedIndex = 0
-          selectedImage = viewImage
-          activeTransitionID = viewImage.id
+          openViewer(for: viewImage, index: 0)
         }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(accessibilityLabel(for: viewImage))
+      .accessibilityLabel(accessibilityLabel(for: viewImage, index: 0))
       .accessibilityAddTraits([.isImage, .isButton])
       .accessibilityHint(imageAccessibilityHint)
     }
@@ -444,46 +406,30 @@ struct ViewImageGridView: View {
 
   @ViewBuilder
   private func twoImageLayout(geometry: GeometryProxy) -> some View {
-    let columns = [
-      GridItem(.flexible(), spacing: 3),
-      GridItem(.flexible(), spacing: 3)
-    ]
+    let gap = Space.hairline
+    let halfWidth = max(1, (geometry.size.width - gap) / 2)
+    let fullHeight = max(1, geometry.size.height)
 
-    LazyVGrid(columns: columns, spacing: 3) {
-      ForEach(viewImages.prefix(2), id: \.id) { image in
-        imageView(
-          for: image,
-          width: geometry.size.width / 2 - 1.5,
-          height: geometry.size.height
-        )
-      }
+    HStack(spacing: gap) {
+      imageView(for: viewImages[0], index: 0, width: halfWidth, height: fullHeight)
+      imageView(for: viewImages[1], index: 1, width: halfWidth, height: fullHeight)
     }
     .layoutPriority(1)
   }
+
   @ViewBuilder
   private func threeImageLayout(geometry: GeometryProxy) -> some View {
-    // let leadingColumn = GridItem(.flexible(), spacing: 3)
-    let trailingColumns = [
-      GridItem(.flexible(), spacing: 3)
-    ]
+    let gap = Space.hairline
+    let halfWidth = max(1, (geometry.size.width - gap) / 2)
+    let fullHeight = max(1, geometry.size.height)
+    let halfHeight = max(1, (geometry.size.height - gap) / 2)
 
-    HStack(spacing: 3) {
-      // Leading large image
-      imageView(
-        for: viewImages[0],
-        width: geometry.size.width / 2 - 1.5,
-        height: geometry.size.height
-      )
+    HStack(spacing: gap) {
+      imageView(for: viewImages[0], index: 0, width: halfWidth, height: fullHeight)
 
-      // Trailing column of two images
-      LazyVGrid(columns: trailingColumns, spacing: 3) {
-        ForEach(viewImages.dropFirst().prefix(2), id: \.id) { image in
-          imageView(
-            for: image,
-            width: geometry.size.width / 2 - 1.5,
-            height: geometry.size.height / 2 - 1.5
-          )
-        }
+      VStack(spacing: gap) {
+        imageView(for: viewImages[1], index: 1, width: halfWidth, height: halfHeight)
+        imageView(for: viewImages[2], index: 2, width: halfWidth, height: halfHeight)
       }
     }
     .layoutPriority(1)
@@ -491,18 +437,18 @@ struct ViewImageGridView: View {
 
   @ViewBuilder
   private func fourImageLayout(geometry: GeometryProxy) -> some View {
-    let columns = [
-      GridItem(.flexible(), spacing: 3),
-      GridItem(.flexible(), spacing: 3)
-    ]
+    let gap = Space.hairline
+    let halfWidth = max(1, (geometry.size.width - gap) / 2)
+    let halfHeight = max(1, (geometry.size.height - gap) / 2)
 
-    LazyVGrid(columns: columns, spacing: 3) {
-      ForEach(viewImages.prefix(4), id: \.id) { image in
-        imageView(
-          for: image,
-          width: geometry.size.width / 2 - 1.5,
-          height: geometry.size.height / 2 - 1.5
-        )
+    VStack(spacing: gap) {
+      HStack(spacing: gap) {
+        imageView(for: viewImages[0], index: 0, width: halfWidth, height: halfHeight)
+        imageView(for: viewImages[1], index: 1, width: halfWidth, height: halfHeight)
+      }
+      HStack(spacing: gap) {
+        imageView(for: viewImages[2], index: 2, width: halfWidth, height: halfHeight)
+        imageView(for: viewImages[3], index: 3, width: halfWidth, height: halfHeight)
       }
     }
     .layoutPriority(1)

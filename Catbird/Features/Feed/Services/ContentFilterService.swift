@@ -1,70 +1,6 @@
 import Foundation
-import os
 import OSLog
 import Petrel
-
-/// Thread-safe FIFO ring cache of `ContentFilterService` verdicts keyed by
-/// `(postURI, cid, policyRevision)` plus lightweight slice/context discriminators.
-final class ContentFilterVerdictCache: @unchecked Sendable {
-  static let shared = ContentFilterVerdictCache()
-
-  struct Key: Hashable, Sendable {
-    let postURI: String
-    let cid: String
-    let policyRevision: UInt64
-    let replyParentCID: String?
-    let replyRootCID: String?
-    let repostByDID: String?
-    let contextFlags: UInt8
-  }
-
-  private struct State {
-    var storage: [Key: Bool]
-    var ring: [Key?]
-    var ringIndex: Int
-  }
-
-  private let capacity: Int
-  private let lock: OSAllocatedUnfairLock<State>
-
-  init(capacity: Int = 4096) {
-    self.capacity = capacity
-    self.lock = OSAllocatedUnfairLock(
-      initialState: State(
-        storage: Dictionary(minimumCapacity: min(capacity, 1024)),
-        ring: Array(repeating: nil, count: capacity),
-        ringIndex: 0
-      )
-    )
-  }
-
-  @inline(__always)
-  func get(_ key: Key) -> Bool? {
-    lock.withLock { $0.storage[key] }
-  }
-
-  @inline(__always)
-  func set(_ verdict: Bool, for key: Key) {
-    lock.withLock { state in
-      if state.storage[key] == nil {
-        if let evicted = state.ring[state.ringIndex] {
-          state.storage.removeValue(forKey: evicted)
-        }
-        state.ring[state.ringIndex] = key
-        state.ringIndex = (state.ringIndex + 1) % capacity
-      }
-      state.storage[key] = verdict
-    }
-  }
-
-  func invalidate() {
-    lock.withLock { state in
-      state.storage.removeAll(keepingCapacity: true)
-      for i in 0..<capacity { state.ring[i] = nil }
-      state.ringIndex = 0
-    }
-  }
-}
 
 /// Centralized service for applying content filtering across all views
 /// Ensures consistent filtering in feeds, threads, profiles, and search results
@@ -149,61 +85,6 @@ actor ContentFilterService {
       || (replyParentPost.map(ModerationPolicy.hasAnyLabels) ?? false)
       || (replyRootPost.map(ModerationPolicy.hasAnyLabels) ?? false)
 
-    // Cache verdicts for unlabeled slices (98%+ of posts); labeled slices hit ModerationDecisionCache directly
-    // and never risk stale label expiry or synthetic fixture same-CID label swaps.
-    let cacheKey: ContentFilterVerdictCache.Key?
-    if !hasAnySliceLabels {
-      var flags: UInt8 = 0
-      if post.post.author.viewer?.following != nil { flags |= 1 << 0 }
-      if replyParentPost?.author.viewer?.following != nil { flags |= 1 << 1 }
-      if replyRootPost?.author.viewer?.following != nil { flags |= 1 << 2 }
-      if post.reply != nil { flags |= 1 << 3 }
-      if let minLikes = settings.hideRepliesByLikeCount, (post.post.likeCount ?? 0) >= minLikes {
-        flags |= 1 << 4
-      }
-      let key = ContentFilterVerdictCache.Key(
-        postURI: postURI,
-        cid: cid,
-        policyRevision: settings.policyRevision,
-        replyParentCID: replyParentPost?.cid.string,
-        replyRootCID: replyRootPost?.cid.string,
-        repostByDID: repostByDID,
-        contextFlags: flags
-      )
-      if let cached = ContentFilterVerdictCache.shared.get(key) {
-        return cached
-      }
-      cacheKey = key
-    } else {
-      cacheKey = nil
-    }
-
-    let verdict = evaluateFeedViewPost(
-      post,
-      postURI: postURI,
-      cid: cid,
-      replyParentPost: replyParentPost,
-      replyRootPost: replyRootPost,
-      repostByDID: repostByDID,
-      hasAnySliceLabels: hasAnySliceLabels,
-      settings: settings
-    )
-    if let cacheKey {
-      ContentFilterVerdictCache.shared.set(verdict, for: cacheKey)
-    }
-    return verdict
-  }
-
-  private nonisolated func evaluateFeedViewPost(
-    _ post: AppBskyFeedDefs.FeedViewPost,
-    postURI: String,
-    cid: String,
-    replyParentPost: AppBskyFeedDefs.PostView?,
-    replyRootPost: AppBskyFeedDefs.PostView?,
-    repostByDID: String?,
-    hasAnySliceLabels: Bool,
-    settings: FeedTunerSettings
-  ) -> Bool {
     // Check if post is hidden (strongest filter after blocking)
     if !settings.hiddenPosts.isEmpty && settings.hiddenPosts.contains(postURI) {
       return false

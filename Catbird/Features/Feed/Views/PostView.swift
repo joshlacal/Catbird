@@ -1391,29 +1391,40 @@ struct AuthorAvatarColumn: View {
           .onTapGesture {
             openProfile()
           }
-      } else if let finalURL = author.avatarURL {
-        LazyImage(request: avatarRequest(for: finalURL)) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .aspectRatio(1, contentMode: .fill)
-              .frame(width: avatarSize, height: avatarSize)
-              .clipShape(Circle())
-              .contentShape(Circle())
-              .overlay(liveStatusRing)
-              .onAppear { isAvatarLoaded = true }
-          } else if state.isLoading {
-            // Use placeholder defined below when loading
-            avatarPlaceholder
-          } else {
-            // Use placeholder or error view if not loading and no image
-            noAvatarView  // Or a specific error view
+      } else if let finalURL = author.avatarURL, let request = avatarRequest(for: finalURL) {
+        if let cached = ImageLoadingManager.cachedImage(for: request) {
+          Image(platformImage: cached)
+            .resizable()
+            .aspectRatio(1, contentMode: .fill)
+            .frame(width: avatarSize, height: avatarSize)
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .overlay(liveStatusRing)
+            .onAppear { isAvatarLoaded = true }
+            .onTapGesture {
+              openProfile()
+            }
+        } else {
+          LazyImage(request: request) { state in
+            if let image = state.image {
+              image
+                .resizable()
+                .aspectRatio(1, contentMode: .fill)
+                .frame(width: avatarSize, height: avatarSize)
+                .clipShape(Circle())
+                .contentShape(Circle())
+                .overlay(liveStatusRing)
+                .onAppear { isAvatarLoaded = true }
+            } else if state.isLoading {
+              avatarPlaceholder
+            } else {
+              noAvatarView
+            }
           }
-        }
-        .pipeline(ImageLoadingManager.shared.pipeline)
-        // Placeholder is handled inside the content closure now
-        .onTapGesture {
-          openProfile()
+          .pipeline(ImageLoadingManager.shared.pipeline)
+          .onTapGesture {
+            openProfile()
+          }
         }
       } else {
         noAvatarView
@@ -1469,12 +1480,11 @@ struct AuthorAvatarColumn: View {
       }
   }
 
-  // Placeholder view for loading state
+  // Placeholder view for loading state (lightweight static fill — avoids spinning UIActivityIndicatorView in every cell)
   private var avatarPlaceholder: some View {
     Circle()
       .fill(Color.gray.opacity(0.2))
       .frame(width: avatarSize, height: avatarSize)
-      .overlay(ProgressView().scaleEffect(0.8))  // Optional: add a smaller ProgressView
       .overlay(liveStatusRing)
   }
 

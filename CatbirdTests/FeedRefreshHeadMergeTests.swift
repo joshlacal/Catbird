@@ -100,6 +100,16 @@ struct FeedRefreshHeadMergeTests {
     #expect(FeedHeadMerge.gap(near: posts[0].id, in: posts, gaps: [gap]) == nil)
   }
 
+  @Test("Reordering interior rows keeps a still-adjacent gap reachable")
+  func reorderWithinExistingBuffer() throws {
+    var posts = try Self.makePosts(ids: ["head", "near", "above", "below", "tail"])
+    let gap = FeedHeadGap(cursor: "more", afterPostID: posts[2].id, beforePostID: posts[3].id)
+    #expect(gap.insertionIndex(in: posts) == 3)
+    posts[1...3] = [posts[2], posts[3], posts[1]][...]
+    #expect(gap.insertionIndex(in: posts) == 2)
+    #expect(FeedHeadMerge.gap(near: posts[0].id, in: posts, gaps: [gap]) == gap)
+  }
+
   @Test("A long reading history does not stop automatic refreshes")
   func significanceIgnoresRetainedRowCount() throws {
     let existing = try Self.makePosts(ids: (0..<600).map { "old\($0)" })

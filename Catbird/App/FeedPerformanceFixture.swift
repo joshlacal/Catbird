@@ -208,18 +208,11 @@ private final class FeedPerformanceWorld {
     await MainActor.run {
       let warmup = FeedFirstUseWarmup.shared
       let needsWarmup = expectsTrending ? warmup.trendingPreparationCount == 0 : warmup.nativePreparationCount == 0
-      if needsWarmup, let collectionView = FeedScrollBenchmark.feedCollectionView() {
-        var responder: UIResponder? = collectionView
-        while let next = responder?.next {
-          if let fcvc = next as? FeedCollectionViewControllerIntegrated {
-            fcvc.prepareFirstUseIfIdleForTesting(
-              warmup,
-              now: ProcessInfo.processInfo.systemUptime,
-              visibleSince: ProcessInfo.processInfo.systemUptime - 2.0)
-            break
-          }
-          responder = next
-        }
+      if needsWarmup, let controller = FeedScrollBenchmark.feedController() {
+        controller.prepareFirstUseIfIdleForTesting(
+          warmup,
+          now: ProcessInfo.processInfo.systemUptime,
+          visibleSince: ProcessInfo.processInfo.systemUptime - 2.0)
       }
     }
     let warmupDeadline = ProcessInfo.processInfo.systemUptime + 10.0
@@ -238,12 +231,13 @@ private final class FeedPerformanceWorld {
     }
     try? await Task.sleep(for: .milliseconds(100))
 
-    guard let collectionView = FeedScrollBenchmark.feedCollectionView() else {
+    guard let controller = FeedScrollBenchmark.feedController(), let collectionView = controller.collectionView else {
       print("FEED_PERF_RESULT {\"error\":\"feed collection view not found\"}")
       return
     }
     let benchmark = FeedScrollBenchmark(
       collectionView: collectionView,
+      trendingIndexPath: controller.trendingIndexPathForBenchmark,
       speed: CGFloat(FeedPerformanceArguments.integer("--feed-perf-speed=", default: 3000)),
       passes: FeedPerformanceArguments.integer("--feed-perf-passes=", default: 3),
       itemCount: feedStateManager.posts.count)
@@ -290,6 +284,7 @@ private final class FeedScrollBenchmark {
     let direction: String
     let frames: Int
     let durationMs: Double
+    let scrolledPoints: Double
     let hitchCount: Int
     let hitchTimeMs: Double
     let hitchRatioMsPerS: Double
@@ -347,12 +342,14 @@ private final class FeedScrollBenchmark {
   /// Index into `frameDeltas` of the first frame after the probe row became visible.
   private var probeEntryFrame: Int?
   private var probeWasVisible = false
-  /// The production controller inserts the trending interstitial at index 6 of a headerless feed.
-  static let probeItemIndex = 6
+  private let probeIndexPath: IndexPath
+  private let probeItemIsTrending: Bool
   private var passContinuation: CheckedContinuation<Void, Never>?
 
-  init(collectionView: UICollectionView, speed: CGFloat, passes: Int, itemCount: Int) {
+  init(collectionView: UICollectionView, trendingIndexPath: IndexPath?, speed: CGFloat, passes: Int, itemCount: Int) {
     self.collectionView = collectionView
+    self.probeIndexPath = trendingIndexPath ?? IndexPath(item: 6, section: 0)
+    self.probeItemIsTrending = trendingIndexPath != nil
     self.speed = speed
     self.passes = passes
     self.itemCount = itemCount
@@ -380,20 +377,20 @@ private final class FeedScrollBenchmark {
     return user + system
   }
 
-  static func feedCollectionView() -> UICollectionView? {
-    let windows = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap(\.windows)
-    var best: UICollectionView?
-    func visit(_ view: UIView) {
-      if let collection = view as? UICollectionView,
-         collection.contentSize.height > (best?.contentSize.height ?? 0) {
-        best = collection
+  static func feedController() -> FeedCollectionViewControllerIntegrated? {
+    func find(in view: UIView) -> FeedCollectionViewControllerIntegrated? {
+      if let controller = view.next as? FeedCollectionViewControllerIntegrated { return controller }
+      for subview in view.subviews {
+        if let controller = find(in: subview) { return controller }
       }
-      view.subviews.forEach(visit)
+      return nil
     }
-    windows.forEach(visit)
-    return best
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+      for window in scene.windows where !window.isHidden {
+        if let controller = find(in: window) { return controller }
+      }
+    }
+    return nil
   }
 
   func run() async -> Result {
@@ -407,6 +404,7 @@ private final class FeedScrollBenchmark {
       lastFrameCPUMs = nil
       probeEntryFrame = nil
       probeWasVisible = isProbeVisible()
+      let startingOffset = collectionView.contentOffset.y
       let cpuStart = Self.currentThreadCPUMs()
       await withCheckedContinuation { continuation in
         passContinuation = continuation
@@ -417,6 +415,7 @@ private final class FeedScrollBenchmark {
       }
       let cpuMs = Self.currentThreadCPUMs() - cpuStart
       results.append(summarize(direction: direction > 0 ? "down" : "up", nominal: nominal,
+        scrolledPoints: Double(abs(collectionView.contentOffset.y - startingOffset)),
         cpuMsPerItem: cpuMs / Double(max(itemCount, 1))))
       try? await Task.sleep(for: .milliseconds(500))
     }
@@ -428,8 +427,8 @@ private final class FeedScrollBenchmark {
       speedPointsPerSecond: Double(speed),
       nominalFrameMs: nominal * 1000,
       contentHeight: Double(collectionView.contentSize.height),
-      probeItemIndex: Self.probeItemIndex,
-      probeItemIsTrending: FeedPerformanceTrending.isRequested,
+      probeItemIndex: probeIndexPath.item,
+      probeItemIsTrending: probeItemIsTrending,
       passes: results,
       totalHitchRatioMsPerS: totalDuration > 0 ? totalHitch / (totalDuration / 1000) : 0)
   }
@@ -470,10 +469,9 @@ private final class FeedScrollBenchmark {
   }
 
   private func isProbeVisible() -> Bool {
-    let indexPath = IndexPath(item: Self.probeItemIndex, section: 0)
-    guard collectionView.numberOfSections > 0,
-          collectionView.numberOfItems(inSection: 0) > Self.probeItemIndex,
-          let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return false }
+    guard collectionView.numberOfSections > probeIndexPath.section,
+          collectionView.numberOfItems(inSection: probeIndexPath.section) > probeIndexPath.item,
+          let attributes = collectionView.layoutAttributesForItem(at: probeIndexPath) else { return false }
     return attributes.frame.intersects(collectionView.bounds)
   }
 
@@ -487,7 +485,7 @@ private final class FeedScrollBenchmark {
       windowCPUMs: frameCPU[window].reduce(0, +))
   }
 
-  private func summarize(direction: String, nominal: Double, cpuMsPerItem: Double) -> PassResult {
+  private func summarize(direction: String, nominal: Double, scrolledPoints: Double, cpuMsPerItem: Double) -> PassResult {
     // A frame is a hitch once it overruns by more than half a frame; its hitch time is the overrun.
     let hitches = frameDeltas.filter { $0 > nominal * 1.5 }
     let hitchTime = hitches.reduce(0) { $0 + ($1 - nominal) } * 1000
@@ -498,6 +496,7 @@ private final class FeedScrollBenchmark {
       direction: direction,
       frames: frameDeltas.count,
       durationMs: duration,
+      scrolledPoints: scrolledPoints,
       hitchCount: hitches.count,
       hitchTimeMs: hitchTime,
       hitchRatioMsPerS: duration > 0 ? hitchTime / (duration / 1000) : 0,

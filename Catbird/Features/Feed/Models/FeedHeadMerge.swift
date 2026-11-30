@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 // MARK: - Feed Head Gap
 
@@ -21,7 +20,7 @@ struct FeedHeadGap: Equatable, Sendable {
   /// A gap holds only while its two rows are still adjacent. Any later
   /// replacement or filtering of the list that separates them retires it.
   func insertionIndex(in posts: [CachedFeedViewPost]) -> Int? {
-    let indexByID = FeedHeadMerge.verifiedIndexMap(for: posts)
+    let indexByID = FeedHeadMerge.indexByID(for: posts)
     return insertionIndex(in: posts, indexByID: indexByID)
   }
 
@@ -47,52 +46,12 @@ enum FeedHeadMerge {
   /// Rows within this distance of a gap start filling it.
   static let gapFillDistance = 8
 
-  private struct MemoizedPostIndex: @unchecked Sendable {
-    let bufferAddress: usize
-    let count: Int
-    let firstID: String
-    let lastID: String
-    let indexByID: [String: Int]
-  }
-
-  private typealias usize = UInt
-  private static let indexCacheLock = OSAllocatedUnfairLock<MemoizedPostIndex?>(initialState: nil)
-
-  /// Returns an O(1) ID -> first-index map for `posts`, memoized across repeated scroll checks on
-  /// the same CoW array buffer and always verified by element IDs at lookup sites.
-  static func verifiedIndexMap(for posts: [CachedFeedViewPost]) -> [String: Int] {
-    guard let first = posts.first, let last = posts.last else { return [:] }
-    let count = posts.count
-    let firstID = first.id
-    let lastID = last.id
-    let address: UInt = posts.withUnsafeBufferPointer { buf in
-      buf.baseAddress.map { UInt(bitPattern: $0) } ?? 0
+  static func indexByID(for posts: [CachedFeedViewPost]) -> [String: Int] {
+    var indices = Dictionary<String, Int>(minimumCapacity: posts.count)
+    for (index, post) in posts.enumerated() where indices[post.id] == nil {
+      indices[post.id] = index
     }
-
-    if address != 0,
-       let cached = indexCacheLock.withLock({ $0 }),
-       cached.bufferAddress == address,
-       cached.count == count,
-       cached.firstID == firstID,
-       cached.lastID == lastID {
-      return cached.indexByID
-    }
-
-    var map = Dictionary<String, Int>(minimumCapacity: count)
-    for (idx, post) in posts.enumerated() where map[post.id] == nil {
-      map[post.id] = idx
-    }
-    if address != 0 {
-      let entry = MemoizedPostIndex(
-        bufferAddress: address,
-        count: count,
-        firstID: firstID,
-        lastID: lastID,
-        indexByID: map
-      )
-      indexCacheLock.withLock { $0 = entry }
-    }
-    return map
+    return indices
   }
 
   /// An automatic refresh is worth publishing when more than a tenth of the
@@ -182,7 +141,7 @@ enum FeedHeadMerge {
     if gaps.isEmpty {
       mergedGaps = []
     } else {
-      let indexByID = verifiedIndexMap(for: merged)
+      let indexByID = Self.indexByID(for: merged)
       mergedGaps = gaps.filter { $0.insertionIndex(in: merged, indexByID: indexByID) != nil }
     }
 
@@ -203,15 +162,13 @@ enum FeedHeadMerge {
     _ gap: FeedHeadGap, with page: [CachedFeedViewPost], pageCursor: String?,
     in posts: [CachedFeedViewPost]
   ) -> (posts: [CachedFeedViewPost], remainingGap: FeedHeadGap?) {
-    let indexByID = verifiedIndexMap(for: posts)
+    let indexByID = Self.indexByID(for: posts)
     guard let index = gap.insertionIndex(in: posts, indexByID: indexByID) else { return (posts, nil) }
 
     var missing: [CachedFeedViewPost] = []
     missing.reserveCapacity(page.count)
     for post in page {
-      if let existingIdx = indexByID[post.id],
-         existingIdx < posts.count,
-         posts[existingIdx].id == post.id {
+      if indexByID[post.id] != nil {
         continue
       }
       missing.append(post)
@@ -230,25 +187,12 @@ enum FeedHeadMerge {
 
   /// The gap whose position is within `gapFillDistance` rows of `postID`.
   static func gap(
-    near postID: String, in posts: [CachedFeedViewPost], gaps: [FeedHeadGap]
+    near postID: String, in posts: [CachedFeedViewPost], gaps: [FeedHeadGap],
+    indexByID: [String: Int]? = nil
   ) -> FeedHeadGap? {
     guard !gaps.isEmpty, !posts.isEmpty else { return nil }
-    var indexByID = verifiedIndexMap(for: posts)
-    let rowIndex: Int
-    if let candidateIdx = indexByID[postID],
-       candidateIdx < posts.count,
-       posts[candidateIdx].id == postID {
-      rowIndex = candidateIdx
-    } else {
-      // Buffer underwent an in-place mutation; rebuild once and retry.
-      var freshMap = Dictionary<String, Int>(minimumCapacity: posts.count)
-      for (idx, post) in posts.enumerated() where freshMap[post.id] == nil {
-        freshMap[post.id] = idx
-      }
-      indexByID = freshMap
-      guard let fallbackIdx = indexByID[postID] else { return nil }
-      rowIndex = fallbackIdx
-    }
+    let indexByID = indexByID ?? Self.indexByID(for: posts)
+    guard let rowIndex = indexByID[postID] else { return nil }
 
     for gap in gaps {
       guard let gapIndex = gap.insertionIndex(in: posts, indexByID: indexByID) else { continue }

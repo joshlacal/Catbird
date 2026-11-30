@@ -8,15 +8,135 @@
 import AVKit
 import Foundation
 import Observation
-import SwiftUI
-import OSLog
+import os
 import os.log
+import OSLog
+import QuartzCore
+import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Manages video playback and state across the app
 
 @MainActor
 final class VideoCoordinator {
   static let shared = VideoCoordinator()
+
+  // MARK: - Fast Scroll Velocity Gating (120Hz ProMotion Protection)
+
+  private static let fastScrollLock = OSAllocatedUnfairLock(initialState: false)
+
+  /// Synchronized flag allowing off-main-actor callers (`ImageLoadingManager`, `VideoAssetManager`)
+  /// to skip speculative background work during >800 pt/s scroll flings without hopping to `@MainActor`.
+  nonisolated static var isCurrentlyFastScrolling: Bool {
+    fastScrollLock.withLock { $0 }
+  }
+
+  /// Scroll speed threshold (points/sec) above which new `AVPlayer` attachment & playback is deferred.
+  var fastScrollVelocityThreshold: CGFloat = 800
+  private(set) var currentScrollVelocity: CGFloat = 0
+  private var settleDeadline = ContinuousClock.now
+  private var scrollSettleTask: Task<Void, Never>?
+  private var scrollSettleCallbacks: [String: @MainActor () -> Void] = [:]
+  private var playbackUpdateScheduled = false
+
+  #if os(iOS)
+  private final class ObservedScrollState {
+    weak var scrollView: UIScrollView?
+    var observation: NSKeyValueObservation?
+    var lastOffsetY: CGFloat = 0
+    var lastTimestamp: CFTimeInterval = 0
+  }
+  private var observedScrollViews: [ObjectIdentifier: ObservedScrollState] = [:]
+  #endif
+
+  var isFastScrolling: Bool {
+    currentScrollVelocity > fastScrollVelocityThreshold
+  }
+
+  /// Updates the coordinator's measured scroll velocity and schedules settle wakeup once velocity drops.
+  func recordScrollVelocity(_ velocity: CGFloat) {
+    let wasFast = isFastScrolling
+    currentScrollVelocity = abs(velocity)
+    let fast = isFastScrolling
+    if fast != wasFast {
+      Self.fastScrollLock.withLock { $0 = fast }
+    }
+    if fast {
+      settleDeadline = .now + .milliseconds(120)
+      guard scrollSettleTask == nil else { return }
+      scrollSettleTask = Task { @MainActor [weak self] in
+        guard let self else { return }
+        while self.settleDeadline > .now {
+          do { try await Task.sleep(until: self.settleDeadline, clock: .continuous) }
+          catch { return }
+        }
+        self.recordScrollVelocity(0)
+      }
+    } else if wasFast {
+      scrollSettleTask?.cancel()
+      scrollSettleTask = nil
+      flushScrollSettleCallbacks()
+      updatePlaybackStates()
+    }
+  }
+
+  func scheduleWhenScrollSettles(id: String, action: @escaping @MainActor () -> Void) {
+    if !isFastScrolling {
+      action()
+      return
+    }
+    scrollSettleCallbacks[id] = action
+  }
+
+  func cancelPendingSettle(id: String) {
+    scrollSettleCallbacks.removeValue(forKey: id)
+  }
+
+  private func flushScrollSettleCallbacks() {
+    guard !scrollSettleCallbacks.isEmpty else { return }
+    let callbacks = scrollSettleCallbacks
+    scrollSettleCallbacks.removeAll(keepingCapacity: true)
+    for callback in callbacks.values {
+      callback()
+    }
+  }
+
+  #if os(iOS)
+  /// Attaches at most ONE lightweight `contentOffset` KVO observer per enclosing `UIScrollView`
+  /// so both user touch flings and scripted `CADisplayLink` scrolls measure exact velocity in O(1).
+  func observeScrollView(_ scrollView: UIScrollView) {
+    let key = ObjectIdentifier(scrollView)
+    if let existing = observedScrollViews[key], existing.scrollView != nil {
+      return
+    }
+    // Prune deallocated scroll views
+    observedScrollViews = observedScrollViews.filter { $0.value.scrollView != nil }
+
+    let state = ObservedScrollState()
+    state.scrollView = scrollView
+    state.lastOffsetY = scrollView.contentOffset.y
+    state.lastTimestamp = CACurrentMediaTime()
+    state.observation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self, weak state] sv, _ in
+      MainActor.assumeIsolated {
+        guard let self, let state else { return }
+        let now = CACurrentMediaTime()
+        let y = sv.contentOffset.y
+        let dt = now - state.lastTimestamp
+        guard dt >= 0.004 else { return }
+        let dy = abs(y - state.lastOffsetY)
+        state.lastOffsetY = y
+        state.lastTimestamp = now
+        let instantVelocity = dy / CGFloat(dt)
+        if instantVelocity > self.fastScrollVelocityThreshold || self.isFastScrolling {
+          self.recordScrollVelocity(instantVelocity)
+        }
+      }
+    }
+    observedScrollViews[key] = state
+  }
+  #endif
 
   // MARK: - Properties
   private(set) var activeVideos:
@@ -35,7 +155,7 @@ final class VideoCoordinator {
   // MARK: - Loop Observers & LRU
   private var loopObserverTokens: [String: NSObjectProtocol] = [:]
   private var lastVisibleTimes: [String: Date] = [:]
-  private let maxNonVisibleVideos = 6
+  private let maxNonVisibleVideos = 2
   private var fullscreenActiveVideoIDs: Set<String> = []
   private let signposter = OSSignposter(subsystem: "blue.catbird.performance", category: "VideoRegistry")
 
@@ -59,7 +179,7 @@ final class VideoCoordinator {
   // MARK: - Stream Preservation
   private var preservedStreams: [String: Date] = [:]
   private var markedForCleanup: Set<String> = []
-  private let streamPreservationTime: TimeInterval = 30.0  // Keep streams for 30 seconds
+  private let streamPreservationTime: TimeInterval = 3.0  // Evict offscreen players promptly to avoid accumulation
 
   // MARK: - Picture in Picture
   private var pipActiveVideoIDs: Set<String> = []
@@ -69,8 +189,8 @@ final class VideoCoordinator {
   private var pipRetainedObjects: [String: [AnyObject]] = [:]
 
   // MARK: - Initialization
-  private init() {
-    setupBackgroundHandling()
+  init(observeLifecycle: Bool = true) {
+    if observeLifecycle { setupBackgroundHandling() }
 
     // Don't configure audio session at init - let it stay ambient
     // Only configure when we actually need to play unmuted audio
@@ -237,19 +357,22 @@ final class VideoCoordinator {
 
   /// Mark a video for potential cleanup instead of immediate destruction
   func markForCleanup(_ modelId: String) {
+    visibleVideoIDs.remove(modelId)
+    cancelPendingSettle(id: modelId)
+    guard activeVideos[modelId] != nil else { return }
     markedForCleanup.insert(modelId)
     preservedStreams[modelId] = Date()
+    enforceLRUCap()
 
-    // Schedule cleanup after preservation time
-    Task { @MainActor in
-      try? await Task.sleep(nanoseconds: UInt64(streamPreservationTime * 1_000_000_000))
+    // Schedule cleanup after brief preservation window
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      try? await Task.sleep(nanoseconds: UInt64(self.streamPreservationTime * 1_000_000_000))
 
-      // Only clean up if still marked, not visible, and not playing in PiP or Fullscreen
-      if markedForCleanup.contains(modelId) && !visibleVideoIDs.contains(modelId)
-        && !pipActiveVideoIDs.contains(modelId) && !fullscreenActiveVideoIDs.contains(modelId)
+      if self.markedForCleanup.contains(modelId) && !self.visibleVideoIDs.contains(modelId)
+        && !self.pipActiveVideoIDs.contains(modelId) && !self.fullscreenActiveVideoIDs.contains(modelId)
       {
-        logger.debug("⏰ Delayed cleanup triggered for \(modelId)")
-        forceUnregister(modelId)
+        self.forceUnregister(modelId)
       }
     }
   }
@@ -424,67 +547,54 @@ final class VideoCoordinator {
     loopObserverTokens[modelId] = token
   }
 
-  /// Update the playback state of all managed videos
+  /// Coalesced update of playback state across managed videos (at most one pass per MainActor turn).
   private func updatePlaybackStates() {
-    Task { @MainActor in
-      guard !Task.isCancelled, isApplicationActive else { return }
-      defer { updateAudioSessionOwnership() }
+    guard !playbackUpdateScheduled else { return }
+    playbackUpdateScheduled = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.playbackUpdateScheduled = false
+      guard !Task.isCancelled, self.isApplicationActive else { return }
+      defer { self.updateAudioSessionOwnership() }
 
-      let autoplayEnabled = shouldAutoplayVideos()
+      let autoplayEnabled = self.shouldAutoplayVideos()
+      let visibleActiveIDs = self.visibleVideoIDs.filter { self.activeVideos[$0] != nil }
 
-      // Only inspect currently visible active videos (stops walking all registered players)
-      let visibleActiveIDs = visibleVideoIDs.filter { activeVideos[$0] != nil }
-
-      logger.debug(
-        "🎮 updatePlaybackStates - autoplay enabled: \(autoplayEnabled), visible videos: \(visibleActiveIDs.count), total active: \(self.activeVideos.count)"
-      )
-
-      // Every visible GIF loops (they are silent). Videos share one playback slot, kept by
-      // whichever visible video is already running.
       let isGif = { (id: String) in self.activeVideos[id]?.model.type.isGif ?? false }
       let topVideoId = visibleActiveIDs
         .filter { !isGif($0) }
         .sorted { id1, id2 in
-          let isPlaying1 = activeVideos[id1]?.player.timeControlStatus != .paused
-          let isPlaying2 = activeVideos[id2]?.player.timeControlStatus != .paused
+          let isPlaying1 = self.activeVideos[id1]?.player.timeControlStatus != .paused
+          let isPlaying2 = self.activeVideos[id2]?.player.timeControlStatus != .paused
           if isPlaying1 != isPlaying2 {
             return isPlaying1
           }
-          return id1 < id2  // Stable order between equals
+          return id1 < id2
         }
         .first
 
-      if let topVideoId = topVideoId {
-        logger.debug("🎯 Top visible video: \(topVideoId)")
-      } else {
-        logger.debug("🎯 No visible videos")
-      }
-
       // If previous playing video is no longer top, pause it and restore preview config
-      if let oldPlayingId = currentlyPlayingVideoId, oldPlayingId != topVideoId {
+      if let oldPlayingId = self.currentlyPlayingVideoId, oldPlayingId != topVideoId {
         if isGif(oldPlayingId) {
-          // A tapped GIF held the slot; it keeps looping while visible and frees the slot.
-          currentlyPlayingVideoId = nil
-        } else if !pipActiveVideoIDs.contains(oldPlayingId) && !fullscreenActiveVideoIDs.contains(oldPlayingId) {
-          pauseVideo(oldPlayingId)
-          activeVideos[oldPlayingId]?.player.configureForFeedPreview()
+          self.currentlyPlayingVideoId = nil
+        } else if !self.pipActiveVideoIDs.contains(oldPlayingId) && !self.fullscreenActiveVideoIDs.contains(oldPlayingId) {
+          self.pauseVideo(oldPlayingId)
+          self.activeVideos[oldPlayingId]?.player.configureForFeedPreview()
         }
       }
 
       // GIFs don't hold the playback slot, so pause the ones that scrolled away here.
-      for (id, entry) in activeVideos
-      where entry.model.type.isGif && entry.model.isPlaying && !visibleVideoIDs.contains(id)
-        && !pipActiveVideoIDs.contains(id) && !fullscreenActiveVideoIDs.contains(id) {
-        pauseVideo(id)
+      for (id, entry) in self.activeVideos
+      where entry.model.type.isGif && entry.model.isPlaying && !self.visibleVideoIDs.contains(id)
+        && !self.pipActiveVideoIDs.contains(id) && !self.fullscreenActiveVideoIDs.contains(id) {
+        self.pauseVideo(id)
       }
 
       // Update visible players only
       for id in visibleActiveIDs {
-        // Leave PiP and Fullscreen owned players alone
-        if pipActiveVideoIDs.contains(id) || fullscreenActiveVideoIDs.contains(id) { continue }
-        guard let (model, player, lastPlaybackTime) = activeVideos[id] else { continue }
+        if self.pipActiveVideoIDs.contains(id) || self.fullscreenActiveVideoIDs.contains(id) { continue }
+        guard let (model, player, lastPlaybackTime) = self.activeVideos[id] else { continue }
 
-        // Mirror model.isMuted onto the player
         if model.isMuted {
           if player.isMuted == false { player.isMuted = true }
           if player.volume != 0 { player.volume = 0 }
@@ -494,14 +604,12 @@ final class VideoCoordinator {
         }
 
         if model.type.isGif {
-          if !model.isPlaying {
-            logger.debug("▶️ Starting playback for visible GIF: \(id)")
+          if !model.isPlaying && !self.isFastScrolling {
             player.seek(to: lastPlaybackTime)
             player.safePlay()
-            activeVideos[id]?.model.isPlaying = true
+            self.activeVideos[id]?.model.isPlaying = true
           }
         } else if id == topVideoId {
-          // Engaged playback config only when unmuted; capped bitrate/buffer for muted autoplay
           if !model.isMuted {
             player.configureForEngagedPlayback(isUnmuted: true)
           } else {
@@ -510,25 +618,19 @@ final class VideoCoordinator {
 
           let shouldPlay = autoplayEnabled
 
-          if !model.isPlaying && shouldPlay {
-            logger.debug("▶️ Starting playback for top visible video: \(id)")
+          if !model.isPlaying && shouldPlay && !self.isFastScrolling {
             player.seek(to: lastPlaybackTime)
             player.safePlay()
 
-            // Update states
-            activeVideos[id]?.model.isPlaying = true
-            currentlyPlayingVideoId = id
-          } else if !shouldPlay && model.isPlaying && currentlyPlayingVideoId != id {
-            // Autoplay is off: only a video the user started (it holds the slot) keeps playing
-            logger.debug("⏸️ Pausing video due to autoplay disabled: \(id)")
-            pauseVideo(id)
+            self.activeVideos[id]?.model.isPlaying = true
+            self.currentlyPlayingVideoId = id
+          } else if !shouldPlay && model.isPlaying && self.currentlyPlayingVideoId != id {
+            self.pauseVideo(id)
           }
         } else {
-          // Non-top visible videos should not play. Keep them lightweight.
           player.configureForFeedPreview()
           if model.isPlaying {
-            logger.debug("⏸️ Pausing non-top visible video: \(id)")
-            pauseVideo(id)
+            self.pauseVideo(id)
           }
         }
       }
@@ -594,10 +696,11 @@ final class VideoCoordinator {
       NotificationCenter.default.removeObserver(token)
     }
 
-    // Pause and remove the video
-    if let (_, player, _) = activeVideos[modelId] {
+    playbackObservers.removeValue(forKey: modelId)?.invalidate()
+
+    // Detach the item so offscreen views release decoder resources.
+    if let (_, player, _) = activeVideos.removeValue(forKey: modelId) {
       player.pause()
-      // Actually clean up the player item now
       player.replaceCurrentItem(with: nil)
 
       if currentlyPlayingVideoId == modelId {
@@ -605,8 +708,7 @@ final class VideoCoordinator {
       }
     }
 
-    activeVideos.removeValue(forKey: modelId)
-    playbackObservers.removeValue(forKey: modelId)?.invalidate()
+    cancelPendingSettle(id: modelId)
     visibleVideoIDs.remove(modelId)
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)

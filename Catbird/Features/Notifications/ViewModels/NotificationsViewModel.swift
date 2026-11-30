@@ -72,15 +72,56 @@ struct GroupedNotification: Identifiable {
   let parentPost: AppBskyFeedDefs.PostView? // For reply notifications - the post being replied to
   // Store the page this group belongs to
   let pageNumber: Int
+  /// Precomputed unread flag to avoid O(K) `.contains` scans during list diffing and rendering.
+  let hasUnreadNotifications: Bool
+  /// Precomputed content hash for O(1) fast-path rejection in `NotificationCard.==`.
+  let contentFingerprint: Int
+
+  init(
+    id: String,
+    type: NotificationType,
+    notifications: [AppBskyNotificationListNotifications.Notification],
+    subjectPost: AppBskyFeedDefs.PostView?,
+    parentPost: AppBskyFeedDefs.PostView?,
+    pageNumber: Int
+  ) {
+    self.id = id
+    self.type = type
+    self.notifications = notifications
+    self.subjectPost = subjectPost
+    self.parentPost = parentPost
+    self.pageNumber = pageNumber
+
+    var unread = false
+    var hasher = Hasher()
+    hasher.combine(id)
+    hasher.combine(type)
+    hasher.combine(pageNumber)
+    hasher.combine(notifications.count)
+    for n in notifications {
+      if !n.isRead { unread = true }
+      hasher.combine(n.cid)
+      hasher.combine(n.isRead)
+    }
+    hasher.combine(subjectPost?.cid)
+    hasher.combine(subjectPost?.viewer?.like)
+    hasher.combine(subjectPost?.viewer?.repost)
+    hasher.combine(parentPost?.cid)
+    hasher.combine(parentPost?.viewer?.like)
+    hasher.combine(parentPost?.viewer?.repost)
+    self.hasUnreadNotifications = unread
+    self.contentFingerprint = hasher.finalize()
+  }
 
   var latestNotification: AppBskyNotificationListNotifications.Notification {
     notifications.first ?? notifications.max(by: { $0.indexedAt.date < $1.indexedAt.date })!
   }
+}
 
-  /// Determines if this group contains any unread notifications
-  var hasUnreadNotifications: Bool {
-    return notifications.contains { !$0.isRead }
-  }
+struct IndexedGroupedNotification: Identifiable {
+  let index: Int
+  let group: GroupedNotification
+  var id: String { group.id }
 }
 
 // MARK: - Thread-safe Post Cache Actor
@@ -167,6 +208,7 @@ private actor FollowRecordCreatedAtCacheActor {
     }
   }
   private(set) var groupedNotifications: [GroupedNotification] = []
+  private(set) var indexedGroupedNotifications: [IndexedGroupedNotification] = []
 
   private(set) var lastFetchDate: Date?
 
@@ -192,6 +234,12 @@ private actor FollowRecordCreatedAtCacheActor {
       preferences: notificationManager?.preferences ?? NotificationPreferences()
     ).compactMap { NotificationModeration.visibleGroup($0, policy: policy) }
     groupedNotifications = visible
+    var indexed: [IndexedGroupedNotification] = []
+    indexed.reserveCapacity(visible.count)
+    for (idx, group) in visible.enumerated() {
+      indexed.append(IndexedGroupedNotification(index: idx, group: group))
+    }
+    indexedGroupedNotifications = indexed
     if Self.signposter.isEnabled {
       Self.signposter.emitEvent("GroupProjection", "count: \(visible.count)")
     }
@@ -603,48 +651,59 @@ private actor FollowRecordCreatedAtCacheActor {
         fetchedPosts[uri] = post
       }
     }
-    let fetchedParentPosts = fetchedPosts
+    return await makeGroups(
+      notifications, pageNumber: pageNumber,
+      fetchedPosts: fetchedPosts, viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
+    )
+  }
+
+  @concurrent
+  private nonisolated func makeGroups(
+    _ notifications: [AppBskyNotificationListNotifications.Notification],
+    pageNumber: Int,
+    fetchedPosts: [ATProtocolURI: AppBskyFeedDefs.PostView],
+    viewerFollowCreatedAtByURI: [ATProtocolURI: Date]
+  ) async -> [GroupedNotification] {
     // Sort raw notifications newest-first so grouping anchors are the newest notifications
     let sortedRawNotifications = notifications.sorted {
       $0.indexedAt.date > $1.indexedAt.date
     }
 
-    var notificationGroups: [String: [AppBskyNotificationListNotifications.Notification]] = [:]
-    var activityGroupAnchors: [String: [(key: String, anchorDate: Date)]] = [:]
+    struct GroupBucket {
+      let key: String
+      let type: NotificationType
+      var items: [AppBskyNotificationListNotifications.Notification]
+    }
+
+    var orderedBuckets: [GroupBucket] = []
+    orderedBuckets.reserveCapacity(min(sortedRawNotifications.count, 128))
+    var bucketIndexByKey: [String: Int] = [:]
+    bucketIndexByKey.reserveCapacity(min(sortedRawNotifications.count, 128))
+    var activityGroupAnchors: [String: (bucketIndex: Int, anchorDate: Date)] = [:]
 
     for notification in sortedRawNotifications {
-      let type = mapReasonToNotificationType(
+      guard let type = mapReasonToNotificationType(
         notification.reason,
         notification: notification,
         viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
-      )
-
-      guard let type = type else { continue }
+      ) else { continue }
 
       if type == .activitySubscription {
         let subjectKey = notification.reasonSubject?.uriString() ?? notification.author.did.didString()
-        let anchors = activityGroupAnchors[subjectKey] ?? []
-        var matchedKey: String?
-
-        for groupInfo in anchors {
-          if abs(groupInfo.anchorDate.timeIntervalSince(notification.indexedAt.date)) <= 48 * 3600 {
-            matchedKey = groupInfo.key
-            break
-          }
-        }
-
-        if let existingKey = matchedKey {
-          notificationGroups[existingKey]?.append(notification)
+        let notifDate = notification.indexedAt.date
+        // Each new anchor is older than the previous one. If this item is outside
+        // the most recent bucket's window, it is too old for all previous buckets.
+        if let anchor = activityGroupAnchors[subjectKey],
+           anchor.anchorDate.timeIntervalSince(notifDate) <= 48 * 3600 {
+          orderedBuckets[anchor.bucketIndex].items.append(notification)
         } else {
           let newKey = "activitySubscription_\(subjectKey)_\(notification.uri.uriString())"
-          notificationGroups[newKey] = [notification]
-          var currentAnchors = activityGroupAnchors[subjectKey] ?? []
-          currentAnchors.append((key: newKey, anchorDate: notification.indexedAt.date))
-          activityGroupAnchors[subjectKey] = currentAnchors
+          let bucketIdx = orderedBuckets.count
+          orderedBuckets.append(GroupBucket(key: newKey, type: type, items: [notification]))
+          activityGroupAnchors[subjectKey] = (bucketIndex: bucketIdx, anchorDate: notifDate)
         }
       } else if type.isGroupable {
         let key: String
-
         switch type {
         case .like, .repost, .feedgenLike:
           key = "\(type.rawValue)_\(notification.reasonSubject?.uriString() ?? "")"
@@ -660,98 +719,76 @@ private actor FollowRecordCreatedAtCacheActor {
           key = "\(notification.reason)_\(notification.uri.uriString())_\(notification.cid)"
         }
 
-        if notificationGroups[key] == nil {
-          notificationGroups[key] = [notification]
+        if let bucketIdx = bucketIndexByKey[key] {
+          orderedBuckets[bucketIdx].items.append(notification)
         } else {
-          notificationGroups[key]?.append(notification)
+          let bucketIdx = orderedBuckets.count
+          bucketIndexByKey[key] = bucketIdx
+          orderedBuckets.append(GroupBucket(key: key, type: type, items: [notification]))
         }
       } else {
         // Non-groupable (mention, reply, quote, verified, unverified, contactMatch)
         let uniqueKey = "\(notification.reason)_\(notification.uri.uriString())_\(notification.cid)"
-        notificationGroups[uniqueKey] = [notification]
+        guard bucketIndexByKey[uniqueKey] == nil else { continue }
+        bucketIndexByKey[uniqueKey] = orderedBuckets.count
+        orderedBuckets.append(GroupBucket(key: uniqueKey, type: type, items: [notification]))
       }
     }
 
-    // Create grouped notifications
+    // Because `sortedRawNotifications` is sorted newest-first, both `orderedBuckets`
+    // (by first-seen newest item) and each `bucket.items` are already in descending
+    // `indexedAt.date` order without re-sorting or re-classifying.
     var newGroups: [GroupedNotification] = []
+    newGroups.reserveCapacity(orderedBuckets.count)
 
-    for (key, notificationGroup) in notificationGroups {
-      guard let firstNotification = notificationGroup.first else {
-        continue
-      }
-
-      let typeStr = firstNotification.reason
-      guard let type = mapReasonToNotificationType(
-        typeStr,
-        notification: firstNotification,
-        viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
-      ) else {
-        continue
-      }
-
-      let sortedNotifications = notificationGroup.sorted(by: {
-        $0.indexedAt.date > $1.indexedAt.date
-      })
+    for bucket in orderedBuckets {
+      guard let firstNotification = bucket.items.first else { continue }
+      let type = bucket.type
 
       var subjectPost: AppBskyFeedDefs.PostView?
       var parentPost: AppBskyFeedDefs.PostView?
 
       switch type {
       case .like, .repost:
-        if let reasonSubject = sortedNotifications.first?.reasonSubject {
+        if let reasonSubject = firstNotification.reasonSubject {
           subjectPost = fetchedPosts[reasonSubject]
         }
       case .likeViaRepost, .repostViaRepost:
-        // For via repost notifications, get the original post URI from the record
-        if let firstNotification = sortedNotifications.first {
-          if case .knownType(let record) = firstNotification.record,
-             let likeRecord = record as? AppBskyFeedLike {
-            subjectPost = fetchedPosts[likeRecord.subject.uri]
-          } else if case .knownType(let record) = firstNotification.record,
-                    let repostRecord = record as? AppBskyFeedRepost {
-            subjectPost = fetchedPosts[repostRecord.subject.uri]
-          }
+        if case .knownType(let record) = firstNotification.record,
+           let likeRecord = record as? AppBskyFeedLike {
+          subjectPost = fetchedPosts[likeRecord.subject.uri]
+        } else if case .knownType(let record) = firstNotification.record,
+                  let repostRecord = record as? AppBskyFeedRepost {
+          subjectPost = fetchedPosts[repostRecord.subject.uri]
         }
       case .reply, .mention, .quote:
-        subjectPost = fetchedPosts[sortedNotifications.first!.uri]
-
-        // For replies, also get the parent post
+        subjectPost = fetchedPosts[firstNotification.uri]
         if type == .reply, let replyPost = subjectPost,
            case .knownType(let record) = replyPost.record,
            let feedPost = record as? AppBskyFeedPost,
            let replyRef = feedPost.reply {
-          parentPost = fetchedParentPosts[replyRef.parent.uri]
+          parentPost = fetchedPosts[replyRef.parent.uri]
         }
       case .follow, .followBack, .starterpackJoined, .verified, .unverified, .contactMatch, .feedgenLike:
-        // No subject post needed
         break
       case .activitySubscription:
-        if let newestUri = sortedNotifications.first?.uri {
-          subjectPost = fetchedPosts[newestUri]
-        } else if let reasonSubject = sortedNotifications.first?.reasonSubject {
-          subjectPost = fetchedPosts[reasonSubject]
-        }
+        subjectPost = fetchedPosts[firstNotification.uri]
       }
 
-      // Add page number to key to make it unique across pages
-      let uniqueId = "\(key)_page\(pageNumber)_\(firstNotification.indexedAt)"
-
-      let groupedNotification = GroupedNotification(
-        id: uniqueId,
-        type: type,
-        notifications: sortedNotifications,
-        subjectPost: subjectPost,
-        parentPost: parentPost,
-        pageNumber: pageNumber
+      let uniqueId = "\(bucket.key)_page\(pageNumber)_\(firstNotification.indexedAt)"
+      newGroups.append(
+        GroupedNotification(
+          id: uniqueId,
+          type: type,
+          notifications: bucket.items,
+          subjectPost: subjectPost,
+          parentPost: parentPost,
+          pageNumber: pageNumber
+        )
       )
-
-      newGroups.append(groupedNotification)
     }
 
-    // Sort by most recent first
-    return newGroups.sorted {
-      $0.latestNotification.indexedAt.date > $1.latestNotification.indexedAt.date
-    }
+    return newGroups
   }
 
   /// Match the hydrated original post, even when the server omits reasonSubject.
@@ -782,7 +819,7 @@ private actor FollowRecordCreatedAtCacheActor {
   }
 
   /// Maps API reason strings to our NotificationType enum
-  func mapReasonToNotificationType(
+  nonisolated func mapReasonToNotificationType(
     _ reason: String,
     notification: AppBskyNotificationListNotifications.Notification,
     viewerFollowCreatedAtByURI: [ATProtocolURI: Date] = [:]

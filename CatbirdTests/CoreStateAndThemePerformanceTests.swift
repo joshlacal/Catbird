@@ -221,7 +221,7 @@ struct CoreStateAndThemePerformanceTests {
       colorHashSink = acc
     }
 
-    #expect(colorHashSink != 0 || colorHashSink == 0)
+    Self.logger.debug("Theme lookup checksum: \(colorHashSink)")
     let summary = String(
       format: "[PERF-CORE-STATE] themeColors_10k p50=%.1fus p95=%.1fus",
       themeStats.p50,
@@ -234,6 +234,7 @@ struct CoreStateAndThemePerformanceTests {
   @Test("All 56 precomputed CatbirdThemeColors states preserve WCAG contrast and hex parsing parity")
   func all56ThemeStatesAndHexParserParity() {
     #expect(CatbirdSRGBColor(hex: "#5192FF") == CatbirdSRGBColor(hex: "  5192ff "))
+    #expect(CatbirdSRGBColor(hex: "\t#5192FF\n") == CatbirdSRGBColor(hex: "#5192FF"))
     #expect(CatbirdSRGBColor(hex: "ZZZZZZ") == nil)
     #expect(CatbirdSRGBColor(hex: "#12345") == nil)
 
@@ -388,6 +389,21 @@ struct CoreStateAndThemePerformanceTests {
   }
 
   // MARK: - (d) Tab-Switch & Per-Tab NavigationPath Isolation
+
+  @Test("Replacing saved tab paths removes omitted stacks and preserves existing bindings")
+  func replacingTabPaths() {
+    let navigation = AppNavigationManager()
+    let extra = navigation.pathBinding(for: 7)
+    #expect(navigation.tabPaths[7] == nil)
+    extra.wrappedValue.append(NavigationDestination.hashtag("first"))
+    #expect(navigation.tabPaths[7]?.count == 1)
+
+    navigation.tabPaths = [:]
+    #expect(navigation.tabPaths.isEmpty)
+    #expect(extra.wrappedValue.isEmpty)
+    extra.wrappedValue.append(NavigationDestination.hashtag("next"))
+    #expect(navigation.tabPaths[7]?.count == 1)
+  }
 
   @Test("Benchmark tab-switch isolation and per-tab NavigationPath invalidation")
   func benchmarkTabSwitchAndPathIsolation() async {

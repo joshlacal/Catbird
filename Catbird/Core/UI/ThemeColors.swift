@@ -23,31 +23,9 @@ struct CatbirdSRGBColor: Sendable, Equatable, Hashable {
   }
 
   init?(hex: String) {
-    let utf8 = Array(hex.utf8)
-    var start = 0
-    var end = utf8.count
-    while start < end && (utf8[start] == 0x20 || utf8[start] == 0x09 || utf8[start] == 0x0A || utf8[start] == 0x0D || utf8[start] == 0x23) {
-      start += 1
-    }
-    while end > start && (utf8[end - 1] == 0x20 || utf8[end - 1] == 0x09 || utf8[end - 1] == 0x0A || utf8[end - 1] == 0x0D || utf8[end - 1] == 0x23) {
-      end -= 1
-    }
-    guard end - start == 6 else { return nil }
-    var value: UInt32 = 0
-    for idx in start..<end {
-      let b = utf8[idx]
-      let nibble: UInt32
-      if b >= 0x30 && b <= 0x39 {
-        nibble = UInt32(b - 0x30)
-      } else if b >= 0x41 && b <= 0x46 {
-        nibble = UInt32(b - 0x41 + 10)
-      } else if b >= 0x61 && b <= 0x66 {
-        nibble = UInt32(b - 0x61 + 10)
-      } else {
-        return nil
-      }
-      value = (value << 4) | nibble
-    }
+    let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+    guard trimmed.count == 6, let value = UInt32(trimmed, radix: 16) else { return nil }
     self.red = Double((value >> 16) & 0xFF) / 255.0
     self.green = Double((value >> 8) & 0xFF) / 255.0
     self.blue = Double(value & 0xFF) / 255.0
@@ -636,10 +614,9 @@ enum CatbirdThemePaletteTable {
     let dimShadow = CatbirdSRGBColor.pureBlack.swiftUIColor.opacity(0.45)
 
     var entries: [ThemeEntry] = []
-    entries.reserveCapacity(56)
+    entries.reserveCapacity(accents.count * 8)
 
-    for accentIdx in 0..<7 {
-      let accent = accents[accentIdx]
+    for accent in accents {
       for schemeBit in 0...1 {
         let isDark = (schemeBit == 1)
         for darkBit in 0...1 {

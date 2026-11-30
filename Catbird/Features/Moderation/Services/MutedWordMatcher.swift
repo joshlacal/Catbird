@@ -15,7 +15,6 @@ enum MutedWordMatcher {
     let tagNeedlesUnfollowedOnly: Set<String>
     let contentNeedlesAll: [String]
     let contentNeedlesUnfollowedOnly: [String]
-    let fingerprint: UInt64
     /// Derived from the content needles; excluded from equality.
     private let automaton: ContentAutomaton
 
@@ -27,8 +26,7 @@ enum MutedWordMatcher {
     }
 
     static func == (lhs: Compiled, rhs: Compiled) -> Bool {
-      lhs.fingerprint == rhs.fingerprint
-        && lhs.tagNeedlesAll == rhs.tagNeedlesAll
+      lhs.tagNeedlesAll == rhs.tagNeedlesAll
         && lhs.tagNeedlesUnfollowedOnly == rhs.tagNeedlesUnfollowedOnly
         && lhs.contentNeedlesAll == rhs.contentNeedlesAll
         && lhs.contentNeedlesUnfollowedOnly == rhs.contentNeedlesUnfollowedOnly
@@ -82,48 +80,6 @@ enum MutedWordMatcher {
       self.contentNeedlesAll = contentAll
       self.contentNeedlesUnfollowedOnly = contentUnfollowed
       self.automaton = ContentAutomaton(all: contentAll, unfollowedOnly: contentUnfollowed)
-      self.fingerprint = Self.computeFingerprint(
-        tagAll: tagAll,
-        tagUnfollowed: tagUnfollowed,
-        contentAll: contentAll,
-        contentUnfollowed: contentUnfollowed
-      )
-    }
-
-    private static func computeFingerprint(
-      tagAll: Set<String>,
-      tagUnfollowed: Set<String>,
-      contentAll: [String],
-      contentUnfollowed: [String]
-    ) -> UInt64 {
-      var h: UInt64 = 0xcbf2_9ce4_8422_2325
-      @inline(__always) func mix(_ s: String, salt: UInt64) -> UInt64 {
-        var v = salt
-        for b in s.utf8 {
-          v ^= UInt64(b)
-          v &*= 0x0000_0100_0000_01b3
-        }
-        v ^= v >> 33
-        v &*= 0xff51_afd7_ed55_8ccd
-        return v ^ (v >> 33)
-      }
-      var tagAllSum: UInt64 = 0
-      for t in tagAll { tagAllSum &+= mix(t, salt: 0x1111_2222_3333_4444) }
-      var tagUnfSum: UInt64 = 0
-      for t in tagUnfollowed { tagUnfSum &+= mix(t, salt: 0x5555_6666_7777_8888) }
-      h ^= tagAllSum
-      h &*= 0x0000_0100_0000_01b3
-      h ^= tagUnfSum
-      h &*= 0x0000_0100_0000_01b3
-      for c in contentAll {
-        h ^= mix(c, salt: 0x9999_aaaa_bbbb_cccc)
-        h &*= 0x0000_0100_0000_01b3
-      }
-      for c in contentUnfollowed {
-        h ^= mix(c, salt: 0xdddd_eeee_ffff_0001)
-        h &*= 0x0000_0100_0000_01b3
-      }
-      return h
     }
 
     func matches(feedPost: AppBskyFeedDefs.FeedViewPost) -> Bool {

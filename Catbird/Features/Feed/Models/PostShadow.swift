@@ -109,43 +109,6 @@ actor PostShadowManager {
 
     init() {}
 
-    // MARK: - Synchronous Zero-Hop Snapshot Access
-
-    /// Whether any shadow modifications currently exist.
-    nonisolated var hasActiveShadows: Bool {
-        snapshotLock.withLock { !$0.isEmpty }
-    }
-
-    /// Reads the current shadow for `uri` synchronously in O(1) without hopping actors.
-    nonisolated func shadowSnapshot(forUri uri: String) -> PostShadow? {
-        guard !uri.isEmpty else { return nil }
-        return snapshotLock.withLock { $0[uri] }
-    }
-
-    /// Merges optimistic/hydrated shadow state into `post` synchronously in O(1) without hopping actors.
-    nonisolated func mergeShadowSync(post: AppBskyFeedDefs.PostView) -> AppBskyFeedDefs.PostView {
-        let snapshot = snapshotLock.withLock { $0 }
-        guard !snapshot.isEmpty else { return post }
-        guard let shadow = snapshot[post.uri.uriString()], shadow.hasModifications else {
-            return post
-        }
-        return Self.applyShadow(shadow, to: post)
-    }
-
-    /// Batch lookup of shadows for multiple URIs in a single lock acquisition.
-    nonisolated func shadowSnapshots(forUris uris: [String]) -> [String: PostShadow] {
-        guard !uris.isEmpty else { return [:] }
-        let snapshot = snapshotLock.withLock { $0 }
-        guard !snapshot.isEmpty else { return [:] }
-        var result: [String: PostShadow] = [:]
-        for uri in uris {
-            if let shadow = snapshot[uri] {
-                result[uri] = shadow
-            }
-        }
-        return result
-    }
-
     // MARK: - Shadow Management
 
     /// Updates shadow state for a post, skipping untouched default entries so hydrating
@@ -171,7 +134,6 @@ actor PostShadowManager {
         authoritative: Bool = true
     ) {
         guard !posts.isEmpty else { return }
-        var mutated: [(String, PostShadow)] = []
 
         for entry in posts {
             let serverLike = entry.post.viewer?.like
@@ -196,16 +158,7 @@ actor PostShadowManager {
 
             evictIfNeededForInsertion(uri: uri)
             shadows[uri] = shadow
-            mutated.append((uri, shadow))
-        }
-
-        guard !mutated.isEmpty else { return }
-        snapshotLock.withLock { dict in
-            for (uri, shadow) in mutated {
-                dict[uri] = shadow
-            }
-        }
-        for (uri, shadow) in mutated {
+            snapshotLock.withLock { $0[uri] = shadow }
             notifyObservers(uri: uri, shadow: shadow)
         }
     }
@@ -220,14 +173,14 @@ actor PostShadowManager {
     }
 
     /// Gets the current shadow state for a post
-    func getShadow(forUri uri: String) -> PostShadow? {
+    nonisolated func getShadow(forUri uri: String) -> PostShadow? {
         guard !uri.isEmpty else {
             #if DEBUG
             logger.debug("PostShadowManager: Warning - empty URI provided to getShadow")
             #endif
             return nil
         }
-        return shadows[uri]
+        return snapshotLock.withLock { $0[uri] }
     }
 
     /// Removes shadow state for a post
@@ -356,9 +309,8 @@ actor PostShadowManager {
     }
 
     /// Merges shadow state with a post to create an updated post view
-    func mergeShadow(post: AppBskyFeedDefs.PostView) -> AppBskyFeedDefs.PostView {
-        guard !shadows.isEmpty,
-              let shadow = shadows[post.uri.uriString()],
+    nonisolated func mergeShadow(post: AppBskyFeedDefs.PostView) -> AppBskyFeedDefs.PostView {
+        guard let shadow = getShadow(forUri: post.uri.uriString()),
               shadow.hasModifications else {
             return post
         }

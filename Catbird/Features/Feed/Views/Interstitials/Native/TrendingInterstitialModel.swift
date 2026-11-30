@@ -37,12 +37,12 @@ struct TrendingInterstitialModel {
     let accessibilityLabel: String
   }
 
-  static var emptyVideosMessage: String {
-    String(
-      localized: "No video previews right now. Pull to refresh, or open The Vids.",
-      comment: "Empty state message when trending video previews are unavailable"
-    )
-  }
+  static let emptyVideosMessage: String = String(
+    localized: "No video previews right now. Pull to refresh, or open The Vids.",
+    comment: "Empty state message when trending video previews are unavailable"
+  )
+
+  private static var postCountCache: [Int: String] = [:]
 
   let showTopics: Bool
   let showVideos: Bool
@@ -97,11 +97,17 @@ struct TrendingInterstitialModel {
 
   /// "48K posts": compact notation, as the topic rows in Search.
   static func postCountText(_ count: Int) -> String {
+    if let cached = postCountCache[count] { return cached }
     let compactCount = count.formatted(.number.notation(.compactName))
-    return String(
+    let formatted = String(
       localized: "\(compactCount) posts",
       comment: "Compact post count on a trending topic card — variable is a compact formatted count such as '48K'."
     )
+    if postCountCache.count >= 256 {
+      postCountCache.removeAll(keepingCapacity: true)
+    }
+    postCountCache[count] = formatted
+    return formatted
   }
 
   /// One video card, as `TrendingVideosSection.videoCard` derives it.

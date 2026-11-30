@@ -54,11 +54,25 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   private let divider = UIView()
 
   private static let maxCardPoolSize = 16
+  private static let optionsAccessibilityLabel = String(
+    localized: "Trending options",
+    comment: "VoiceOver label for the trending interstitial options menu button"
+  )
+  private static let openVideosAccessibilityHint = String(
+    localized: "Open the full-screen Bluesky video feed",
+    comment: "VoiceOver hint for the Open The Vids button"
+  )
   private static var sharedTopicCardPool: [TrendingTopicCardView] = []
   private static var sharedVideoCardPool: [TrendingVideoCardView] = []
   private static var sharedTopicCardsByIndex: [Int: TrendingTopicCardView] = [:]
   private static var sharedVideoCardsByIndex: [Int: TrendingVideoCardView] = [:]
   private static var sharedVideoCardCache: [String: TrendingInterstitialModel.VideoCard] = [:]
+  private static var cachedHeaderTexts: (
+    typographyKey: Int,
+    topics: NSAttributedString,
+    videos: NSAttributedString,
+    openVideos: NSAttributedString
+  )?
 
   private var visibleTopicCards: [Int: TrendingTopicCardView] = [:]
   private var visibleVideoCards: [Int: TrendingVideoCardView] = [:]
@@ -74,7 +88,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     videosHeaderLabel.numberOfLines = 0
 
     optionsButton.showsMenuAsPrimaryAction = true
-    optionsButton.accessibilityLabel = String(localized: "Trending options", comment: "VoiceOver label for the trending interstitial options menu button")
+    optionsButton.accessibilityLabel = Self.optionsAccessibilityLabel
     optionsButton.menu = UIMenu(children: [
       UIDeferredMenuElement.uncached { [weak self] completion in
         MainActor.assumeIsolated { completion(self?.optionsMenuItems() ?? []) }
@@ -82,7 +96,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     ])
 
     openVideosButton.accessibilityLabel = TrendingInterstitialLayoutEngine.openVideosTitle
-    openVideosButton.accessibilityHint = String(localized: "Open the full-screen Bluesky video feed", comment: "VoiceOver hint for the Open The Vids button")
+    openVideosButton.accessibilityHint = Self.openVideosAccessibilityHint
     openVideosButton.addTarget(self, action: #selector(openVideosTapped), for: .touchUpInside)
 
     for scrollView in [topicsScrollView, videosScrollView] {
@@ -338,6 +352,19 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     isRightToLeft ? CGRect(x: width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height) : frame
   }
 
+  private static func headerTexts(for t: TrendingInterstitialTypography) -> (
+    topics: NSAttributedString, videos: NSAttributedString, openVideos: NSAttributedString
+  ) {
+    if let cached = cachedHeaderTexts, cached.typographyKey == t.generationKey {
+      return (cached.topics, cached.videos, cached.openVideos)
+    }
+    let topics = TrendingInterstitialLayoutEngine.headingText(TrendingInterstitialLayoutEngine.topicsHeading, typography: t)
+    let videos = TrendingInterstitialLayoutEngine.headingText(TrendingInterstitialLayoutEngine.videosHeading, typography: t)
+    let openVideos = TrendingInterstitialLayoutEngine.openVideosText(typography: t)
+    cachedHeaderTexts = (t.generationKey, topics, videos, openVideos)
+    return (topics, videos, openVideos)
+  }
+
   private func apply(
     _ layout: TrendingInterstitialLayout, typography t: TrendingInterstitialTypography, appState: AppState,
     directionChanged: Bool
@@ -350,10 +377,10 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
       return
     }
     let alignment: NSTextAlignment = isRightToLeft ? .right : .left
+    let headers = Self.headerTexts(for: t)
 
     // Header
-    headerLabel.attributedText = TrendingInterstitialLayoutEngine.headingText(
-      TrendingInterstitialLayoutEngine.topicsHeading, typography: t)
+    headerLabel.attributedText = headers.topics
     headerLabel.textAlignment = alignment
     headerLabel.frame = TrendingInterstitialText.labelFrame(
       mirrored(layout.header.titleFrame, in: width), for: headerLabel.attributedText)
@@ -377,14 +404,13 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     if let header = layout.videosHeader {
       videosHeaderLabel.isHidden = false
       openVideosButton.isHidden = false
-      videosHeaderLabel.attributedText = TrendingInterstitialLayoutEngine.headingText(
-        TrendingInterstitialLayoutEngine.videosHeading, typography: t)
+      videosHeaderLabel.attributedText = headers.videos
       videosHeaderLabel.textAlignment = alignment
       videosHeaderLabel.frame = TrendingInterstitialText.labelFrame(
         mirrored(header.titleFrame, in: width), for: videosHeaderLabel.attributedText)
       openVideosButton.frame = mirrored(header.actionFrame, in: width)
       openVideosButton.apply(
-        title: TrendingInterstitialLayoutEngine.openVideosText(typography: t), glyph: t.disclosureGlyph,
+        title: headers.openVideos, glyph: t.disclosureGlyph,
         isRightToLeft: isRightToLeft)
     } else {
       videosHeaderLabel.isHidden = true
@@ -581,16 +607,33 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     sharedTopicCardPool.removeAll()
     sharedVideoCardPool.removeAll()
     sharedVideoCardCache.removeAll()
+    cachedHeaderTexts = nil
   }
 
   deinit {
-    for (_, card) in visibleTopicCards {
-      card.removeFromSuperview()
-      card.removeTarget(nil, action: nil, for: .allEvents)
-    }
-    for (_, card) in visibleVideoCards {
-      card.removeFromSuperview()
-      card.removeTarget(nil, action: nil, for: .allEvents)
+    let topicCards = Array(visibleTopicCards.values)
+    let videoCardsList = Array(visibleVideoCards.values)
+    if Thread.isMainThread {
+      MainActor.assumeIsolated {
+        for card in topicCards {
+          card.prepareForRecycle()
+          card.isHidden = true
+          card.removeFromSuperview()
+          card.removeTarget(nil, action: nil, for: .allEvents)
+          if Self.sharedTopicCardPool.count < Self.maxCardPoolSize {
+            Self.sharedTopicCardPool.append(card)
+          }
+        }
+        for card in videoCardsList {
+          card.prepareForRecycle()
+          card.isHidden = true
+          card.removeFromSuperview()
+          card.removeTarget(nil, action: nil, for: .allEvents)
+          if Self.sharedVideoCardPool.count < Self.maxCardPoolSize {
+            Self.sharedVideoCardPool.append(card)
+          }
+        }
+      }
     }
   }
 

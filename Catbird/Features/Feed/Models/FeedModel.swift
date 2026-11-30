@@ -43,10 +43,12 @@ final class FeedModel: StateInvalidationSubscriber {
 
   @MainActor var posts: [CachedFeedViewPost] = [] {
     didSet {
+      cachedGapIndex = nil
       contentRevision &+= 1
       onPostsChanged?()
     }
   }
+  @ObservationIgnored @MainActor private var cachedGapIndex: [String: Int]?
   @MainActor private var contentRevision: UInt64 = 0
   @MainActor var currentContentRevision: UInt64 { contentRevision }
   @MainActor private(set) var lastPersistedRevision: UInt64 = 0
@@ -86,7 +88,6 @@ final class FeedModel: StateInvalidationSubscriber {
 
   /// Persistence and shadow hydration for the most recently published first page.
   @ObservationIgnored @MainActor private var postPublicationWork: Task<Void, Never>?
-  @ObservationIgnored @MainActor private var postPublicationSequence: UInt64 = 0
 
   @MainActor
   @inline(__always)
@@ -564,14 +565,11 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
-    postPublicationSequence &+= 1
-    let mySequence = postPublicationSequence
     let recordsToPersist = postsToPersist?.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
-      // Coalesce superseded full-page persistence writes if a newer head publication already queued behind us
-      if let recordsToPersist, (self == nil || self?.postPublicationSequence == mySequence) {
+      if let recordsToPersist {
         await PersistentFeedStateManager.shared.saveFeedRecords(
           recordsToPersist,
           for: publication.feedKey,
@@ -704,10 +702,19 @@ final class FeedModel: StateInvalidationSubscriber {
     return (head, headCursor, fetched)
   }
 
+  @MainActor
+  private func headGap(near postID: String) -> FeedHeadGap? {
+    guard !headGaps.isEmpty else { return nil }
+    if cachedGapIndex == nil {
+      cachedGapIndex = FeedHeadMerge.indexByID(for: posts)
+    }
+    return FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps, indexByID: cachedGapIndex)
+  }
+
   /// Whether a gap is close enough to `postID` that showing it should fill the gap.
   @MainActor
   func hasHeadGap(near postID: String) -> Bool {
-    !headGaps.isEmpty && !isFillingHeadGap && FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) != nil
+    !isFillingHeadGap && headGap(near: postID) != nil
   }
 
   /// Loads one page of the posts missing between a refreshed head and the rows
@@ -715,7 +722,7 @@ final class FeedModel: StateInvalidationSubscriber {
   @MainActor
   func fillHeadGap(near postID: String) async {
     guard !Task.isCancelled, !isFillingHeadGap, !isLoading,
-      let gap = FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) else { return }
+      let gap = headGap(near: postID) else { return }
     let fetchType = feedManager.fetchType
     let publication = publicationIdentity(for: fetchType)
     isFillingHeadGap = true

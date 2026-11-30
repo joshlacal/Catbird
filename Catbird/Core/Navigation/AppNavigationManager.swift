@@ -10,57 +10,40 @@ import SwiftUI
 
 @Observable
 private final class TabPathSlot {
-    var path = NavigationPath()
+    var path: NavigationPath
+
+    init(_ path: NavigationPath = NavigationPath()) {
+        self.path = path
+    }
 }
 
 @Observable class AppNavigationManager {
     /// Canonical tab index for the Chat / Messages tab
     static let chatTabIndex: Int = 4
 
-    @ObservationIgnored private let primarySlots: [TabPathSlot] = (0..<5).map { _ in TabPathSlot() }
-    @ObservationIgnored private var extraSlots: [Int: TabPathSlot] = [:]
+    // Each stack observes its slot. A push on another tab leaves that slot untouched.
+    private var slots = Dictionary(uniqueKeysWithValues: (0..<5).map { ($0, TabPathSlot()) })
 
-    private func slot(for tabIndex: Int) -> TabPathSlot {
-        if tabIndex >= 0 && tabIndex < primarySlots.count {
-            return primarySlots[tabIndex]
-        }
-        if let existing = extraSlots[tabIndex] {
-            return existing
-        }
-        let created = TabPathSlot()
-        extraSlots[tabIndex] = created
-        return created
-    }
-
-    // One path per tab (computed facade backed by per-tab @Observable slots so pushing/popping
-    // on one tab never invalidates NavigationStacks in inactive tabs).
     var tabPaths: [Int: NavigationPath] {
-        get {
-            var dict: [Int: NavigationPath] = Dictionary(minimumCapacity: primarySlots.count + extraSlots.count)
-            for idx in 0..<primarySlots.count {
-                dict[idx] = primarySlots[idx].path
-            }
-            for (idx, extra) in extraSlots {
-                dict[idx] = extra.path
-            }
-            return dict
-        }
+        get { slots.mapValues(\.path) }
         set {
-            for idx in 0..<primarySlots.count {
-                let updated = newValue[idx] ?? NavigationPath()
-                if primarySlots[idx].path != updated {
-                    primarySlots[idx].path = updated
-                }
+            for index in slots.keys where newValue[index] == nil {
+                slots.removeValue(forKey: index)
             }
-            for (idx, updated) in newValue where idx < 0 || idx >= primarySlots.count {
-                let target = slot(for: idx)
-                if target.path != updated {
-                    target.path = updated
-                }
+            for (index, path) in newValue {
+                setPath(path, for: index)
             }
         }
     }
-    
+
+    private func setPath(_ path: NavigationPath, for index: Int) {
+        if let existing = slots[index] {
+            if existing.path != path { existing.path = path }
+        } else {
+            slots[index] = TabPathSlot(path)
+        }
+    }
+
     // Track the current tab index
     private(set) var currentTabIndex: Int = 0
     var tabSelection: ((Int) -> Void)?
@@ -153,31 +136,24 @@ private final class TabPathSlot {
         }
         #endif
         
-        slot(for: targetTab).path.append(destination)
+        slots[targetTab]?.path.append(destination)
     }
     
     // Clear the navigation path for a tab
     func clearPath(for tabIndex: Int) {
-        let targetSlot = slot(for: tabIndex)
-        guard !targetSlot.path.isEmpty else { return }
-        targetSlot.path = NavigationPath()
+        setPath(NavigationPath(), for: tabIndex)
     }
     
     // Check if a tab has any navigation path items
     func hasItems(in tabIndex: Int) -> Bool {
-        !slot(for: tabIndex).path.isEmpty
+        slots[tabIndex]?.path.isEmpty == false
     }
     
     // Get a binding to the navigation path for a tab
     func pathBinding(for tabIndex: Int) -> Binding<NavigationPath> {
-        let targetSlot = slot(for: tabIndex)
-        return Binding(
-            get: { targetSlot.path },
-            set: { newPath in
-                if targetSlot.path != newPath {
-                    targetSlot.path = newPath
-                }
-            }
+        Binding(
+            get: { self.slots[tabIndex]?.path ?? NavigationPath() },
+            set: { self.setPath($0, for: tabIndex) }
         )
     }
     

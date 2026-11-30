@@ -265,11 +265,16 @@ struct UnifiedProfileView: View {
     if let profile = viewModel.profile, profile.viewer != nil {
       await applyRelationshipState(from: profile)
     }
-    await viewModel.loadPosts()
     if viewModel.selectedProfileTab == .replies {
-      await viewModel.loadReplies()
+      async let postsLoad: Void = viewModel.loadPosts()
+      async let repliesLoad: Void = viewModel.loadReplies()
+      _ = await (postsLoad, repliesLoad)
     } else if viewModel.selectedProfileTab == .media {
-      await viewModel.loadMediaPosts()
+      async let postsLoad: Void = viewModel.loadPosts()
+      async let mediaLoad: Void = viewModel.loadMediaPosts()
+      _ = await (postsLoad, mediaLoad)
+    } else {
+      await viewModel.loadPosts()
     }
   }
 
@@ -654,7 +659,11 @@ struct UnifiedProfileView: View {
           refreshAllContent: refreshAllContent,
           onTabChange: handleTabChange,
           requestUnblock: { isShowingUnblockConfirmation = true },
-          onHeaderScrolledPastChange: { isHeaderScrolledPast = $0 },
+          onHeaderScrolledPastChange: { scrolledPast in
+            if isHeaderScrolledPast != scrolledPast {
+              isHeaderScrolledPast = scrolledPast
+            }
+          },
           scrollToTopRequestID: scrollToTopRequestID
         )
       } else {

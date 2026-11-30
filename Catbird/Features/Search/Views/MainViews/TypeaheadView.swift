@@ -79,6 +79,7 @@ struct TypeaheadView: View {
             if !viewModel.typeaheadProfiles.isEmpty {
                 Section("Profiles") {
                     let items = viewModel.typeaheadProfiles
+                    let lastDID = items.last?.did
                     ForEach(items, id: \.did) { profile in
                         VStack(spacing: 0) {
                             ProfileRowView(profile: profile, path: $path)
@@ -88,7 +89,7 @@ struct TypeaheadView: View {
                                     viewModel.addRecentProfileSearchBasic(profile: profile)
                                 }
 
-                            if profile != items.last {
+                            if profile.did != lastDID {
                                 Rectangle()
                                     .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
                                     .frame(height: 0.5)

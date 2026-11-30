@@ -137,7 +137,7 @@ struct ProfileHeader: View {
         .onChange(of: viewModel.followWrites.revision) { _, _ in
             localIsFollowing = viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
         }
-        .onChange(of: activitySubscriptionSnapshot) { _, _ in
+        .onChange(of: profileSubscriptionSnapshot) { _, _ in
             updateLocalActivitySubscription()
         }
         .onChange(of: canOfferChat) { _, canOpen in
@@ -175,14 +175,16 @@ struct ProfileHeader: View {
         let reply: Bool
     }
 
-    private var activitySubscriptionSnapshot: [SubscriptionSnapshot] {
-        activitySubscriptionService.subscriptions.map { entry in
-            SubscriptionSnapshot(
-                id: entry.id,
-                post: entry.subscription?.post ?? false,
-                reply: entry.subscription?.reply ?? false
-            )
+    private var profileSubscriptionSnapshot: SubscriptionSnapshot? {
+        let targetDID = profile.did.didString()
+        guard let subscription = activitySubscriptionService.subscription(for: targetDID) else {
+            return nil
         }
+        return SubscriptionSnapshot(
+            id: targetDID,
+            post: subscription.post,
+            reply: subscription.reply
+        )
     }
     
     private var isSubscriptionUpdating: Bool {
@@ -779,8 +781,8 @@ struct ProfileHeader: View {
     }
 
     private var visibleAccountLabels: [ComAtprotoLabelDefs.Label] {
-        guard isActiveProfileViewer else { return [] }
-        return AccountLabelPresentation.accountLabels(profile.labels ?? [], subjectDID: profile.did.didString(), subscribedIssuers: Set(subscribedLabelerDIDs))
+        guard isActiveProfileViewer, let labels = profile.labels, !labels.isEmpty else { return [] }
+        return AccountLabelPresentation.accountLabels(labels, subjectDID: profile.did.didString(), subscribedIssuers: Set(subscribedLabelerDIDs))
     }
 
     private var inspectedAccountLabels: [ComAtprotoLabelDefs.Label] {
@@ -903,9 +905,42 @@ struct ProfileHeader: View {
 
     // MARK: - Bio Helpers
 
+    private struct BioCacheKey: Hashable {
+        let description: String
+        let highlightLinks: Bool
+        let linkStyle: String
+        let effectiveScheme: ColorScheme
+        let darkThemeMode: ThemeManager.DarkThemeMode
+        let accentColor: AccentColorOption
+    }
+
+    @MainActor
+    private enum BioAttributedCache {
+        static var entries: [BioCacheKey: AttributedString] = [:]
+        static func store(_ value: AttributedString, for key: BioCacheKey) {
+            if entries.count >= 64 {
+                entries.removeAll(keepingCapacity: true)
+            }
+            entries[key] = value
+        }
+    }
+
     private func bioAttributedString(for profile: AppBskyActorDefs.ProfileViewDetailed) -> AttributedString? {
         guard let description = profile.description, !description.isEmpty else {
             return nil
+        }
+
+        let effectiveScheme = appState.themeManager.effectiveColorScheme(for: colorScheme)
+        let cacheKey = BioCacheKey(
+            description: description,
+            highlightLinks: appState.appSettings.highlightLinks,
+            linkStyle: appState.appSettings.linkStyle,
+            effectiveScheme: effectiveScheme,
+            darkThemeMode: appState.themeManager.darkThemeMode,
+            accentColor: appState.themeManager.currentAccentColor
+        )
+        if let cached = BioAttributedCache.entries[cacheKey] {
+            return cached
         }
 
         let attributedBio = NSMutableAttributedString(string: description)
@@ -913,12 +948,13 @@ struct ProfileHeader: View {
         applyDetectedLinks(in: description, to: attributedBio)
         applyDetectedHandles(in: description, to: attributedBio)
 
-        let effectiveScheme = appState.themeManager.effectiveColorScheme(for: colorScheme)
-        return AttributedString(attributedBio).applyingPostBodyLinkAccent(
+        let result = AttributedString(attributedBio).applyingPostBodyLinkAccent(
             highlightLinks: appState.appSettings.highlightLinks,
             linkStyle: appState.appSettings.linkStyle,
             accentColor: appState.themeManager.activeAccentText(for: effectiveScheme)
         )
+        BioAttributedCache.store(result, for: cacheKey)
+        return result
     }
 
     private func applyDetectedLinks(in text: String, to attributedText: NSMutableAttributedString) {

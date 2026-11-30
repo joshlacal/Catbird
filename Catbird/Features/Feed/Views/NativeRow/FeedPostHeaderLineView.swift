@@ -64,36 +64,38 @@ final class FeedPostHeaderLineView: UIView {
   func configure(
     _ layout: FeedRowLayout, displayName: String, handle: String, timeText: String,
     timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
-    metadataColor: UIColor, originX: CGFloat, hideVerificationBadges: Bool
+    metadataColor: UIColor, originX: CGFloat, hideVerificationBadges: Bool,
+    nameAttributedText: NSAttributedString? = nil,
+    handleAttributedText: NSAttributedString? = nil,
+    timeAttributedText: NSAttributedString? = nil
   ) {
     func local(_ frame: CGRect, _ line: AppLineHeightPlacement?) -> CGRect {
       let frame = frame.offsetBy(dx: -originX, dy: 0)
       return line?.labelFrame(textFrame: frame) ?? frame
     }
 
-    nameLabel.attributedText = NSAttributedString(
+    nameLabel.attributedText = nameAttributedText ?? NSAttributedString(
       string: displayName,
-      attributes: Self.attributes(
-        font: typography.name, kerning: 0, color: .label, line: typography.nameLine, lineBreakMode: .byTruncatingTail))
+      attributes: typography.nameHeaderAttributes)
     nameLabel.frame = local(layout.nameFrame, typography.nameLine)
 
     if let handleFrame = layout.handleFrame {
-      handleLabel.attributedText = NSAttributedString(
+      handleLabel.attributedText = handleAttributedText ?? NSAttributedString(
         string: handle,
         attributes: Self.attributes(
-          font: typography.metadata, kerning: typography.kerning, color: metadataColor, line: typography.metadataLine,
-          lineBreakMode: .byTruncatingTail))
+          font: typography.metadata, kerning: typography.kerning, color: metadataColor,
+          paragraphStyle: typography.handleParagraphStyle))
       handleLabel.frame = local(handleFrame, typography.metadataLine)
-      handleLabel.isHidden = false
-    } else {
+      if handleLabel.isHidden { handleLabel.isHidden = false }
+    } else if !handleLabel.isHidden {
       handleLabel.isHidden = true
     }
 
-    timeLabel.attributedText = NSAttributedString(
+    timeLabel.attributedText = timeAttributedText ?? NSAttributedString(
       string: "·  " + timeText,
       attributes: Self.attributes(
-        font: typography.metadata, kerning: 0, color: metadataColor, line: typography.metadataLine,
-        lineBreakMode: .byClipping))
+        font: typography.metadata, kerning: 0, color: metadataColor,
+        paragraphStyle: typography.timeParagraphStyle))
     timeLabel.accessibilityLabel = timeAccessibilityLabel
     timeLabel.frame = local(layout.timeFrame, typography.metadataLine)
 
@@ -108,25 +110,21 @@ final class FeedPostHeaderLineView: UIView {
         badgeView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: badgeFrame.height)
       }
       badgeView.frame = local(badgeFrame, nil)
-      badgeView.isHidden = false
-    } else {
+      if badgeView.isHidden { badgeView.isHidden = false }
+    } else if !badgeView.isHidden {
       badgeView.isHidden = true
     }
   }
 
-  /// A header label's attributes. At "Tight" (`line`) they carry the constant line height in a
-  /// paragraph style, which also sets the label's line break mode, so it carries the label's own.
+  /// A header label's attributes. At "Tight" (`paragraphStyle`) they carry the constant line height
+  /// and the label's line break mode.
   private static func attributes(
-    font: UIFont, kerning: CGFloat, color: UIColor, line: AppLineHeightPlacement?, lineBreakMode: NSLineBreakMode
+    font: UIFont, kerning: CGFloat, color: UIColor, paragraphStyle: NSParagraphStyle?
   ) -> [NSAttributedString.Key: Any] {
-    var attributes: [NSAttributedString.Key: Any] = [.font: font, .kern: kerning, .foregroundColor: color]
-    if let line {
-      let paragraph = NSMutableParagraphStyle()
-      line.apply(to: paragraph)
-      paragraph.lineBreakMode = lineBreakMode
-      attributes[.paragraphStyle] = paragraph
+    if let paragraphStyle {
+      return [.font: font, .kern: kerning, .foregroundColor: color, .paragraphStyle: paragraphStyle]
     }
-    return attributes
+    return [.font: font, .kern: kerning, .foregroundColor: color]
   }
 }
 #endif

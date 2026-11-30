@@ -16,6 +16,7 @@ struct RecordEmbedView: View {
     @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
     @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
     // When true, render full post styling for quoted posts (used in thread main post view)
     var useFullPostStyle: Bool = false
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
@@ -45,8 +46,14 @@ struct RecordEmbedView: View {
     var body: some View {
         switch record {
         case .appBskyEmbedRecordViewRecord(let post):
-            postView(post)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidth = $0 }
+            if post.author.viewer?.muted == true {
+                postView(post)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+                        if abs(quoteWidth - newWidth) > 0.5 { quoteWidth = newWidth }
+                    }
+            } else {
+                postView(post)
+            }
         case .appBskyEmbedRecordViewNotFound:
             notFoundView
         case .appBskyEmbedRecordViewBlocked(let blocked):
@@ -160,20 +167,26 @@ struct RecordEmbedView: View {
     private func quotedAvatar(_ post: AppBskyEmbedRecord.ViewRecord, size: CGFloat, concealed: Bool) -> some View {
         if concealed {
             ModeratedAvatarPlaceholder(size: size)
-        } else if let avatarURL = post.author.finalAvatarURL() {
-            LazyImage(request: ImageLoadingManager.imageRequest(
-                for: avatarURL,
-                targetSize: CGSize(width: size, height: size)
-            )) { state in
-                if let image = state.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    avatarPlaceholder(size: size)
+        } else if let avatarURL = post.author.finalAvatarURL(),
+                  let request = ImageRequestFactory.avatar(avatarURL, pointSize: size, scale: displayScale) {
+            if let cached = ImageLoadingManager.cachedImage(for: request) {
+                Image(platformImage: cached)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else {
+                LazyImage(request: request) { state in
+                    if let image = state.image {
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        avatarPlaceholder(size: size)
+                    }
                 }
+                .pipeline(ImageLoadingManager.shared.pipeline)
+                .frame(width: size, height: size)
+                .clipShape(Circle())
             }
-            .pipeline(ImageLoadingManager.shared.pipeline)
-            .frame(width: size, height: size)
-            .clipShape(Circle())
         } else {
             avatarPlaceholder(size: size)
         }

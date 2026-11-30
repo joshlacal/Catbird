@@ -32,7 +32,6 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
       cachedLinkRuns = nil
       cachedLinkActions = nil
       cachedLinkElements = nil
-      setNeedsLayout()
     }
   }
 
@@ -83,7 +82,10 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
     // rounding is rounded up to the next pixel so the label never drops its last line.
     let scale = max(traitCollection.displayScale, 1)
     let textFrame = CGRect(x: 0, y: 0, width: bounds.width, height: ceil(bounds.height * scale) / scale)
-    label.frame = linePlacement?.labelFrame(textFrame: textFrame) ?? textFrame
+    let target = linePlacement?.labelFrame(textFrame: textFrame) ?? textFrame
+    if label.frame != target {
+      label.frame = target
+    }
   }
 
   // MARK: - Link Hit Testing
