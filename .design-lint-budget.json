@@ -1125,9 +1125,6 @@
     "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialCell.swift" : {
       "swiftlint.no_raw_corner_radius" : 1
     },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialStyle.swift" : {
-      "raw_color" : 2
-    },
     "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift" : {
       "raw_color" : 1,
       "raw_corner_radius" : 2,
@@ -1966,7 +1963,7 @@
     },
     "Catbird/Features/Settings/Views/AppearanceSettingsView.swift" : {
       "off_grid_spacing" : 1,
-      "raw_color" : 3,
+      "raw_color" : 1,
       "raw_corner_radius" : 2,
       "raw_spacing" : 10,
       "swiftlint.no_raw_corner_radius" : 2
@@ -2229,7 +2226,7 @@
     "legacy_material" : 54,
     "off_grid_spacing" : 390,
     "raw_animation" : 232,
-    "raw_color" : 1166,
+    "raw_color" : 1162,
     "raw_corner_radius" : 377,
     "raw_font" : 527,
     "raw_spacing" : 2134,
@@ -2245,5 +2242,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 6254
+  "totalViolations" : 6250
 }

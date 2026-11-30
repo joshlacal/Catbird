@@ -18,15 +18,21 @@ enum TrendingInterstitialColors {
     }
   }
 
-  /// `Color.dynamicBackground(themeManager, currentScheme:)`: pure black or dim gray in dark mode
-  /// per the theme, the system background otherwise.
+  /// `Color.dynamicBackground(themeManager, currentScheme:)`: the True Black or Dim canvas
+  /// (`Brand.color.trueBlack.background` / `Brand.color.dim.background`) in dark mode per the
+  /// theme, the system background otherwise.
   static func background(darkThemeMode: ThemeManager.DarkThemeMode) -> UIColor {
-    UIColor { traits in
+    let darkCanvas = darkCanvasColor(for: darkThemeMode)
+    return UIColor { traits in
       guard traits.userInterfaceStyle == .dark else { return .systemBackground.resolvedColor(with: traits) }
-      switch darkThemeMode {
-      case .black: return UIColor(red: 0, green: 0, blue: 0, alpha: 1)
-      case .dim: return UIColor(red: 0.18, green: 0.18, blue: 0.20, alpha: 1)
-      }
+      return UIColor(darkCanvas.swiftUIColor)
+    }
+  }
+
+  private static func darkCanvasColor(for darkThemeMode: ThemeManager.DarkThemeMode) -> CatbirdSRGBColor {
+    switch darkThemeMode {
+    case .black: return .trueBlackBackground
+    case .dim: return .dimBackground
     }
   }
 }
