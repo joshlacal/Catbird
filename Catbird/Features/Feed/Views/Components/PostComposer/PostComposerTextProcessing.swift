@@ -637,11 +637,14 @@ extension PostComposerViewModel {
     #endif
     
     private func insertMentionViaTextUpdate(_ profile: AppBskyActorDefs.ProfileViewBasic) -> Int {
-        // Replace the current partial mention with the selected profile
-        guard let lastAtIndex = postText.lastIndex(of: "@") else { return postText.count }
-        
-        let beforeMention = String(postText[..<lastAtIndex])
-        let afterMention = ""  // Remove any partial text after @
+        // Replace the partial mention that ends at the cursor, keeping any text after it.
+        let nsText = postText as NSString
+        let cursor = min(max(self.cursorPosition, 0), nsText.length)
+        let atRange = nsText.range(of: "@", options: .backwards, range: NSRange(location: 0, length: cursor))
+        guard atRange.location != NSNotFound else { return cursor }
+
+        let beforeMention = nsText.substring(to: atRange.location)
+        let afterMention = nsText.substring(from: cursor)
         
         let mentionText = "@\(profile.handle.description) "
         let newText = beforeMention + mentionText + afterMention

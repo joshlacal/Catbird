@@ -51,8 +51,9 @@ struct RichEditorContainer: View {
       onImagePasted: onImagePasted,
       onGenmojiDetected: onGenmojiDetected,
       onTextChanged: nil,
-      onAttributedTextChanged: { attributed in
-        onTextChanged(NSAttributedString(attributed), 0)
+      onAttributedTextAndCursorChanged: { attributed, cursor in
+        // The real caret, so @ mention suggestions follow the mention being typed.
+        onTextChanged(NSAttributedString(attributed), cursor)
       },
       onLinkCreationRequested: onLinkCreationRequested
     )

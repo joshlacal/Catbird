@@ -671,13 +671,16 @@ struct MLSChatPerformanceTests {
     var row = try #require(Self.makeFixtureRows(count: 1).first)
     let ds = MLSConversationDataSource(conversationId: row.conversationId, currentUserDID: selfDID, appState: nil)
     ds.ingestRowsForTesting([row])
-    #expect(ds.message(for: row.messageId)?.isFromCurrentUser == true)
+    let original = try #require(ds.message(for: row.messageId))
+    #expect(original.isFromCurrentUser)
 
     row.senderDid = "did:plc:peerbenchuser00000002"
     row.isOwn = false
     row.createdAtMs += 10_000
     ds.ingestRowsForTesting([row])
     let refreshed = try #require(ds.message(for: row.messageId))
+    #expect(original != refreshed)
+    #expect(UnifiedChatRenderSignature.messageSignature(for: original) != UnifiedChatRenderSignature.messageSignature(for: refreshed))
     #expect(!refreshed.isFromCurrentUser)
     #expect(refreshed.sentAt == Date(timeIntervalSince1970: Double(row.createdAtMs) / 1_000))
   }

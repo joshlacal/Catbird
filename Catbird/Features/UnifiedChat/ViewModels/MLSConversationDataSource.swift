@@ -1174,6 +1174,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if let existingIdx = confirmedIndexByID[row.messageId] {
         let existing = confirmedMessages[existingIdx]
         if existing.text == entry.text,
+           existing.senderID == row.senderDid,
+           existing.sentAt == cached.sentAt,
+           existing.mlsConversationID == row.conversationId,
+           existing.mlsEmbed == entry.embed,
            existing.isSystemMessage == entry.isSystemMessage,
            existing.isEdited == entry.isEdited,
            existing.editedAt == entry.editedAt,

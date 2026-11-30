@@ -134,6 +134,61 @@ final class InlineReplyComposerUITests: XCTestCase {
     try capture(app, "inline-reply-14-restored-local-source-and-typed-reply")
   }
 
+  func testMentionSuggestionsAppearAboveKeyboardInReply() throws {
+    let app = launch()
+    let editor = try readyEditor(app)
+    try assertMentionSuggestions(app, editor: editor, prefix: "Thanks ")
+    try capture(app, "inline-reply-15-mention-suggestions-reply", settleTimeout: 60)
+  }
+
+  func testMentionSuggestionsAppearAboveKeyboardInNewPost() throws {
+    let app = launch()
+    _ = try readyEditor(app)
+    app.buttons["composer-close"].tap()
+    XCTAssertTrue(app.buttons["inline-reply.new-post"].waitForExistence(timeout: 8))
+    app.buttons["inline-reply.new-post"].tap()
+    let editor = try readyEditor(app, title: "Post")
+    try assertMentionSuggestions(app, editor: editor, prefix: "Hello ")
+    try capture(app, "inline-reply-16-mention-suggestions-new-post", settleTimeout: 60)
+  }
+
+  func testMentionSuggestionsStayReachableBelowLongText() throws {
+    let app = launch()
+    let editor = try readyEditor(app)
+    let lines = (1...9).map { "Line \($0) of a longer reply." }.joined(separator: "\n")
+    try assertMentionSuggestions(app, editor: editor, prefix: lines + "\nThanks ")
+    try capture(app, "inline-reply-17-mention-suggestions-long-text", settleTimeout: 60)
+  }
+
+  /// Types a partial mention, then requires the typeahead request, a reachable
+  /// suggestion row above the keyboard, and the completed handle after a tap.
+  private func assertMentionSuggestions(_ app: XCUIApplication, editor: XCUIElement,
+                                        prefix: String) throws {
+    editor.typeText(prefix + "@men")
+    let searched = try waitProbe(app, timeout: 10) {
+      (($0["typeaheadQueries"] as? [String]) ?? []).contains { $0.hasPrefix("men") }
+    }
+    XCTAssertEqual(searched["text"] as? String, prefix + "@men")
+
+    let list = app.descendants(matching: .any)["composer-mention-suggestions"].firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 8),
+                  "The typeahead answered, but no suggestion list was shown: \(app.debugDescription)")
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "mention-target.test")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(row.isHittable, "The suggestion row must be reachable while typing")
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.exists {
+      XCTAssertLessThanOrEqual(row.frame.maxY, keyboard.frame.minY + 1,
+                               "The suggestion row must sit above the keyboard")
+    }
+
+    row.tap()
+    _ = try waitProbe(app) { ($0["text"] as? String) == prefix + "@mention-target.test " }
+    let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: list)
+    // Each existence check can take several seconds on a busy CI simulator.
+    XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 15), .completed, "The list must close after a pick")
+  }
+
   private let sourceURI = "at://did:plc:inlinereplyfixtureauthor/app.bsky.feed.post/inline-source"
 
   private func launch(accessibilityLarge: Bool = false) -> XCUIApplication {
@@ -320,11 +375,14 @@ final class InlineReplyComposerUITests: XCTestCase {
     }
   }
 
-  private func capture(_ app: XCUIApplication, _ name: String) throws {
+  /// `settleTimeout` covers three probe reads; on a busy CI simulator one read has taken up
+  /// to 15 s, so the mention journeys allow more than the default.
+  private func capture(_ app: XCUIApplication, _ name: String,
+                       settleTimeout: TimeInterval = 8) throws {
     var previous: [String: Any]?
     var previousFrame: CGRect?
     var stableSamples = 0
-    _ = try waitProbe(app, timeout: 8) { current in
+    _ = try waitProbe(app, timeout: settleTimeout) { current in
       let currentFrame = app.windows.firstMatch.frame
       let keys = ["identity", "text", "claim", "editorFrame", "editorReadingViewport"]
       let same = previousFrame == currentFrame
