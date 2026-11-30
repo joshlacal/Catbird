@@ -193,10 +193,11 @@ final class ModerationDecisionCache: @unchecked Sendable {
 
   func invalidate() {
     lock.lock()
-    defer { lock.unlock() }
     storage.removeAll(keepingCapacity: true)
-    ring = Array(repeating: nil, count: capacity)
+    for i in 0..<capacity { ring[i] = nil }
     ringIndex = 0
+    lock.unlock()
+    ContentFilterVerdictCache.shared.invalidate()
   }
 
   func invalidate(generation: UInt64) {
@@ -221,6 +222,28 @@ struct ModerationPolicy: Sendable, Equatable {
     let gen = nextGenerationValue
     nextGenerationValue &+= 1
     return gen
+  }
+
+  /// Fast O(1) check whether a post, its author, or an embedded quoted post carries any labels.
+  @inline(__always)
+  static func hasAnyLabels(_ post: AppBskyFeedDefs.PostView) -> Bool {
+    if let labels = post.labels, !labels.isEmpty { return true }
+    if let authorLabels = post.author.labels, !authorLabels.isEmpty { return true }
+    switch post.embed {
+    case .appBskyEmbedRecordView(let view):
+      if case .appBskyEmbedRecordViewRecord(let quoted) = view.record {
+        if let qLabels = quoted.labels, !qLabels.isEmpty { return true }
+        if let qaLabels = quoted.author.labels, !qaLabels.isEmpty { return true }
+      }
+    case .appBskyEmbedRecordWithMediaView(let view):
+      if case .appBskyEmbedRecordViewRecord(let quoted) = view.record.record {
+        if let qLabels = quoted.labels, !qLabels.isEmpty { return true }
+        if let qaLabels = quoted.author.labels, !qaLabels.isEmpty { return true }
+      }
+    default:
+      break
+    }
+    return false
   }
 
   /// DID of the signed-in account, or `nil` when no account is active.
@@ -315,6 +338,10 @@ struct ModerationPolicy: Sendable, Equatable {
   // MARK: - Decisions
 
   func decide(post: AppBskyFeedDefs.PostView) -> ModerationDecision {
+    if !Self.hasAnyLabels(post) {
+      let authorDID = post.author.did.didString()
+      return ModerationDecision(did: authorDID, isMe: !authorDID.isEmpty && accountDID == authorDID)
+    }
     let fingerprint = ModerationDecisionCache.PostFingerprint(post: post)
     guard fingerprint.isCacheable else {
       return ModerationSubjects.decidePost(post, options: options())
@@ -330,6 +357,10 @@ struct ModerationPolicy: Sendable, Equatable {
   }
 
   func decide(quotedPost: AppBskyEmbedRecord.ViewRecord) -> ModerationDecision {
+    if (quotedPost.labels?.isEmpty != false) && (quotedPost.author.labels?.isEmpty != false) {
+      let authorDID = quotedPost.author.did.didString()
+      return ModerationDecision(did: authorDID, isMe: !authorDID.isEmpty && accountDID == authorDID)
+    }
     let fingerprint = ModerationDecisionCache.PostFingerprint(quoted: quotedPost)
     guard fingerprint.isCacheable else {
       return ModerationSubjects.decideQuotedPost(quotedPost, options: options())
@@ -346,19 +377,28 @@ struct ModerationPolicy: Sendable, Equatable {
 
   /// Account-level labels only.
   func decide(account: some ModerationAccountSubject) -> ModerationDecision {
-    ModerationSubjects.decideAccount(account, options: options())
+    if account.moderationLabels?.isEmpty != false {
+      let authorDID = account.moderationDID
+      return ModerationDecision(did: authorDID, isMe: !authorDID.isEmpty && accountDID == authorDID)
+    }
+    return ModerationSubjects.decideAccount(account, options: options())
   }
 
   /// Account and profile labels merged, as `moderateProfile` does upstream.
   func decide(profile: some ModerationAccountSubject) -> ModerationDecision {
-    ModerationSubjects.decideProfileSubject(profile, options: options())
+    if profile.moderationLabels?.isEmpty != false {
+      let authorDID = profile.moderationDID
+      return ModerationDecision(did: authorDID, isMe: !authorDID.isEmpty && accountDID == authorDID)
+    }
+    return ModerationSubjects.decideProfileSubject(profile, options: options())
   }
 
   // MARK: - Conveniences
 
   /// Whether feed rows should drop this post (`contentList` filter).
   func listFilter(post: AppBskyFeedDefs.PostView) -> Bool {
-    decide(post: post).ui(.contentList).filter
+    guard Self.hasAnyLabels(post) else { return false }
+    return decide(post: post).ui(.contentList).filter
   }
 
   /// The definition behind a label, for display. Resolves builtins first, then

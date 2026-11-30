@@ -226,7 +226,9 @@ final class FeedStateStore: StateInvalidationSubscriber {
       if feedModel.hasUnsavedChanges {
         let posts = stateManager.posts
         if !posts.isEmpty {
-          await PersistentFeedStateManager.shared.saveFeedData(posts, for: identifier, cursor: feedModel.cursor)
+          let records = posts.map { $0.asRecord() }
+          let cursor = feedModel.cursor
+          await PersistentFeedStateManager.shared.saveFeedRecords(records, for: identifier, cursor: cursor)
           feedModel.markPersisted()
         }
       } else {
@@ -244,7 +246,8 @@ final class FeedStateStore: StateInvalidationSubscriber {
       // Save feed data
       let posts = stateManager.posts
       if !posts.isEmpty {
-        await PersistentFeedStateManager.shared.saveFeedData(posts, for: identifier)
+        let records = posts.map { $0.asRecord() }
+        await PersistentFeedStateManager.shared.saveFeedRecords(records, for: identifier, cursor: nil)
 
         // Save scroll position
         if let firstVisiblePost = posts.first {

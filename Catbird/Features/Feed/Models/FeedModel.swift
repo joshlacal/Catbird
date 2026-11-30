@@ -86,6 +86,17 @@ final class FeedModel: StateInvalidationSubscriber {
 
   /// Persistence and shadow hydration for the most recently published first page.
   @ObservationIgnored @MainActor private var postPublicationWork: Task<Void, Never>?
+  @ObservationIgnored @MainActor private var postPublicationSequence: UInt64 = 0
+
+  @MainActor
+  @inline(__always)
+  private static func samePostInstances(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
+    guard lhs.count == rhs.count else { return false }
+    for idx in lhs.indices where lhs[idx] !== rhs[idx] {
+      return false
+    }
+    return true
+  }
 
   private struct PublicationIdentity {
     let generation: UInt64
@@ -223,7 +234,7 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated {
         guard let self else { return }
         let filtered = self.applyFilters(withSettings: self.appState.feedFilterSettings)
-        if filtered.count != self.posts.count { self.posts = filtered }
+        if !Self.samePostInstances(self.posts, filtered) { self.posts = filtered }
       }
     }
     settingsObservers.append(visibilityToken)
@@ -553,12 +564,16 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
+    postPublicationSequence &+= 1
+    let mySequence = postPublicationSequence
+    let recordsToPersist = postsToPersist?.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
-      if let postsToPersist {
-        await PersistentFeedStateManager.shared.saveFeedData(
-          postsToPersist,
+      // Coalesce superseded full-page persistence writes if a newer head publication already queued behind us
+      if let recordsToPersist, (self == nil || self?.postPublicationSequence == mySequence) {
+        await PersistentFeedStateManager.shared.saveFeedRecords(
+          recordsToPersist,
           for: publication.feedKey,
           cursor: cursor
         )
@@ -692,7 +707,7 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Whether a gap is close enough to `postID` that showing it should fill the gap.
   @MainActor
   func hasHeadGap(near postID: String) -> Bool {
-    !isFillingHeadGap && FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) != nil
+    !headGaps.isEmpty && !isFillingHeadGap && FeedHeadMerge.gap(near: postID, in: posts, gaps: headGaps) != nil
   }
 
   /// Loads one page of the posts missing between a refreshed head and the rows
@@ -737,12 +752,13 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
+    let newRecordsToPersist = newPostsToPersist.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
-      if !newPostsToPersist.isEmpty {
-        await PersistentFeedStateManager.shared.appendFeedPage(
-          newPostsToPersist,
+      if !newRecordsToPersist.isEmpty {
+        await PersistentFeedStateManager.shared.appendFeedRecords(
+          newRecordsToPersist,
           for: publication.feedKey,
           cursor: cursor
         )
@@ -774,32 +790,20 @@ final class FeedModel: StateInvalidationSubscriber {
     }
   }
 
-  /// Refresh post shadows in parallel for better performance.
+  /// Hydrate post shadows in a single batched actor hop (zero per-post TaskGroup churn).
   ///
   /// - Parameter authoritative: Pass `true` only for pages just fetched from the
   ///   network. Restored or prewarmed pages may predate an interaction the shadow
   ///   already holds, so they must not be allowed to clear it.
   private func refreshPostShadows(_ posts: [AppBskyFeedDefs.FeedViewPost], authoritative: Bool = true) async {
+    guard !posts.isEmpty else { return }
     let postsToDonate = posts.map(\.post)
     let viewerDID = appState.userDID
     Task(priority: .utility) {
       await SpotlightEntityDonator.shared.donateFeed(posts: postsToDonate, viewerDID: viewerDID)
     }
 
-    // Use task group for parallel shadow updates
-    await withTaskGroup(of: Void.self) { group in
-      for post in posts {
-        group.addTask {
-          await self.appState.postShadowManager.updateShadow(forUri: post.post.uri.uriString()) { shadow in
-            shadow.hydrateFromServer(
-              likeUri: post.post.viewer?.like,
-              repostUri: post.post.viewer?.repost,
-              authoritative: authoritative
-            )
-          }
-        }
-      }
-    }
+    await appState.postShadowManager.batchHydrateFromServer(posts, authoritative: authoritative)
 
     // Every fetched page funnels through this method regardless of load
     // path (initial load, load-more, prefetch, prewarm, restore), making it
@@ -930,39 +934,29 @@ final class FeedModel: StateInvalidationSubscriber {
   // Helper function to deduplicate posts
   @MainActor
   private func deduplicatePosts(_ postsToFilter: [CachedFeedViewPost]) -> [CachedFeedViewPost] {
-    // Set to collect all parent post URIs from replies
+    guard postsToFilter.count > 1 else { return postsToFilter }
     var parentPostURIs = Set<String>()
 
     // First pass: collect all parent post URIs
     for cachedPost in postsToFilter {
-      guard let box = try? cachedPost.feedViewPostBox else { continue }
-
-      if let reply = box.value.reply {
-        switch reply.parent {
-        case .appBskyFeedDefsPostView(let parentView):
-          parentPostURIs.insert(parentView.uri.uriString())
-        default:
-          break
-        }
-      }
+      guard let box = try? cachedPost.feedViewPostBox,
+            let reply = box.value.reply,
+            case .appBskyFeedDefsPostView(let parentView) = reply.parent else { continue }
+      parentPostURIs.insert(parentView.uri.uriString())
     }
+    guard !parentPostURIs.isEmpty else { return postsToFilter }
 
     // Second pass: filter out standalone posts that are also parents in replies
-    return postsToFilter.filter { cachedPost in
-      guard let box = try? cachedPost.feedViewPostBox else {
-        return false
+    var result: [CachedFeedViewPost] = []
+    result.reserveCapacity(postsToFilter.count)
+    for cachedPost in postsToFilter {
+      guard let box = try? cachedPost.feedViewPostBox else { continue }
+      if box.value.reply == nil, let postURI = cachedPost.postURIString, parentPostURIs.contains(postURI) {
+        continue
       }
-
-      let postURI = box.value.post.uri.uriString()
-
-      // If this post's URI is in the parent set AND it's not a reply itself, filter it out
-      if parentPostURIs.contains(postURI) && box.value.reply == nil {
-        return false
-      }
-
-      // Keep all other posts
-      return true
+      result.append(cachedPost)
     }
+    return result
   }
 
   // Filter the current posts and return filtered posts, applying deduplication if active
@@ -977,9 +971,14 @@ final class FeedModel: StateInvalidationSubscriber {
   @MainActor
   private func filterCachedPosts(_ candidates: [CachedFeedViewPost], settings: FeedTunerSettings,
                                 hideDuplicateParents: Bool) -> [CachedFeedViewPost] {
-    let visible = candidates.filter { cached in
-      guard let box = try? cached.feedViewPostBox else { return false }
-      return contentFilterService.shouldShowFeedViewPost(box.value, settings: settings)
+    guard !candidates.isEmpty else { return [] }
+    var visible: [CachedFeedViewPost] = []
+    visible.reserveCapacity(candidates.count)
+    for cached in candidates {
+      guard let box = try? cached.feedViewPostBox else { continue }
+      if contentFilterService.shouldShowFeedViewPost(box.value, settings: settings) {
+        visible.append(cached)
+      }
     }
     return hideDuplicateParents ? deduplicatePosts(visible) : visible
   }
@@ -1205,12 +1204,9 @@ final class FeedModel: StateInvalidationSubscriber {
     case .replyCreated(_, let parentUri):
       // For timeline feeds, we might want to show the reply
       if lastFeedType == .timeline {
-        // Check if the parent post is visible in the current feed
+        // Check if the parent post is visible in the current feed without copying 7.5 KB structs
         let parentVisible = await MainActor.run {
-          posts.contains { cachedPost in
-            guard let post = try? cachedPost.feedViewPost else { return false }
-            return post.post.uri.uriString() == parentUri
-          }
+          posts.contains { $0.postURIString == parentUri }
         }
         
         if parentVisible {
@@ -1380,7 +1376,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func handleModerationPolicyChange(originDID: String?) {
     guard originDID == appState.userDID else { return }
     let filtered = applyFilters(withSettings: appState.feedFilterSettings)
-    if filtered.count != posts.count { posts = filtered }
+    if !Self.samePostInstances(posts, filtered) { posts = filtered }
   }
 
   @MainActor
@@ -1400,7 +1396,7 @@ final class FeedModel: StateInvalidationSubscriber {
     // Local-only / tightening edits (hiddenPosts, mutedWords) only re-filter posts locally without network reload
     if preferenceType == "hiddenPosts" || preferenceType == "mutedWords" {
       let filtered = applyFilters(withSettings: appState.feedFilterSettings)
-      if filtered.count != posts.count { posts = filtered }
+      if !Self.samePostInstances(posts, filtered) { posts = filtered }
       return
     }
 

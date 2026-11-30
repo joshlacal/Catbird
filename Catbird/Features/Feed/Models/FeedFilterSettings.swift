@@ -313,9 +313,9 @@ struct FeedFilter: Identifiable, Hashable {
     ]
   }
 
-  // Convenience methods for quick filter access
+  // Convenience methods for quick filter access — O(1) Set lookup via activeFilterIds
   func isFilterEnabled(name: String) -> Bool {
-    return filters.first(where: { $0.name == name })?.isEnabled ?? false
+    activeFilterIds.contains(name)
   }
 
   func enableOnlyFilter(name: String) {

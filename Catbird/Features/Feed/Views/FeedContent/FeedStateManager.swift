@@ -49,7 +49,36 @@ final class FeedStateManager: StateInvalidationSubscriber {
     // MARK: - Published Properties
     
     /// Current posts in the feed
-    private(set) var posts: [CachedFeedViewPost] = []
+    private(set) var posts: [CachedFeedViewPost] = [] {
+        didSet {
+            postIndexByID = nil
+        }
+    }
+    @ObservationIgnored private var postIndexByID: [String: Int]?
+    @ObservationIgnored private var lastSyncedModelRevision: UInt64?
+
+    @inline(__always)
+    private static func samePosts(_ lhs: [CachedFeedViewPost], _ rhs: [CachedFeedViewPost]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var allIdenticalRefs = true
+        for idx in lhs.indices where lhs[idx] !== rhs[idx] {
+            allIdenticalRefs = false
+            break
+        }
+        if allIdenticalRefs { return true }
+        return lhs == rhs
+    }
+
+    @inline(__always)
+    private func resolvedPostIndexByID() -> [String: Int] {
+        if let cached = postIndexByID { return cached }
+        var map = Dictionary<String, Int>(minimumCapacity: posts.count)
+        for (idx, post) in posts.enumerated() where map[post.id] == nil {
+            map[post.id] = idx
+        }
+        postIndexByID = map
+        return map
+    }
     
     /// Current loading state
     private(set) var loadingState: LoadingState = .idle {
@@ -203,10 +232,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // Initialize with current feed data
         self.posts = feedModel.posts
+        self.lastSyncedModelRevision = feedModel.currentContentRevision
         feedModel.onPostsChanged = { [weak self] in
             guard let self, !self.isCleanedUp else { return }
-            if self.posts != self.feedModel.posts {
-                self.posts = self.feedModel.posts
+            let modelRev = self.feedModel.currentContentRevision
+            guard self.lastSyncedModelRevision != modelRev else { return }
+            let modelPosts = self.feedModel.posts
+            self.lastSyncedModelRevision = modelRev
+            if !Self.samePosts(self.posts, modelPosts) {
+                self.posts = modelPosts
                 self.cleanupViewModels()
             }
         }
@@ -292,41 +326,86 @@ final class FeedStateManager: StateInvalidationSubscriber {
     }
     
     // MARK: - ViewModel Management
-    
+
+    @inline(__always)
+    private static func sharesDataStorage(_ lhs: Data, _ rhs: Data) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        if lhs.isEmpty { return true }
+        return lhs.withUnsafeBytes { lBuf in
+            rhs.withUnsafeBytes { rBuf in
+                lBuf.baseAddress != nil && lBuf.baseAddress == rBuf.baseAddress
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func sharesOptionalDataStorage(_ lhs: Data?, _ rhs: Data?) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, .none):
+            return true
+        case (.some(let l), .some(let r)):
+            return sharesDataStorage(l, r)
+        default:
+            return false
+        }
+    }
+
+    @inline(__always)
+    private static func viewModelMatchesUnchangedPost(_ viewModel: FeedPostViewModel, post: CachedFeedViewPost) -> Bool {
+        guard viewModel.post === post else { return false }
+        let sig = viewModel.contentSignature
+        return sig.isTemporary == post.isTemporary
+            && sig.isPartOfThread == post.isPartOfThread
+            && sig.isIncompleteThread == post.isIncompleteThread
+            && sig.isRepost == post.isRepost
+            && sig.isSmartFilterPending == post.isSmartFilterPending
+            && sig.isIntentDemoted == post.isIntentDemoted
+            && sig.threadPostCount == post.threadPostCount
+            && sig.threadHiddenCount == post.threadHiddenCount
+            && sig.repostIndexedAt == post.repostIndexedAt
+            && sig.threadDisplayMode == post.threadDisplayMode
+            && sig.smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
+            && sig.intentHiddenRuleText == post.intentHiddenRuleText
+            && sharesDataStorage(sig.serializedPost, post.serializedPost)
+            && sharesOptionalDataStorage(sig.serializedSliceItems, post.serializedSliceItems)
+    }
+
     /// Gets or creates a ViewModel for a post, preserving existing UI state
     func viewModel(for post: CachedFeedViewPost) -> FeedPostViewModel {
         if let existing = viewModelCache[post.id] {
-            // Update the post data while preserving UI state
-            existing.updatePost(post)
+            // Fast O(1) CoW storage + scalar check avoids SipHashing 8-25 KB payloads on warm cell reuses
+            if !Self.viewModelMatchesUnchangedPost(existing, post: post) {
+                existing.updatePost(post)
+            }
             return existing
         }
-        
+
         // Create new ViewModel
         let viewModel = FeedPostViewModel(post: post, appState: appState)
         viewModelCache[post.id] = viewModel
-        
+
         logger.debug("Created new FeedPostViewModel for post: \(post.id)")
         return viewModel
     }
     
     /// Clears ViewModels for posts that are no longer in the feed
     private func cleanupViewModels() {
-        let currentPostIDs = Set(posts.map { $0.id })
-        let cachedPostIDs = Set(viewModelCache.keys)
-        
-        // Remove ViewModels for posts no longer in the feed
-        let toRemove = cachedPostIDs.subtracting(currentPostIDs)
-        for postID in toRemove {
+        guard !viewModelCache.isEmpty else { return }
+        let indexMap = resolvedPostIndexByID()
+        var removedCount = 0
+
+        for postID in Array(viewModelCache.keys) where indexMap[postID] == nil {
             viewModelCache.removeValue(forKey: postID)
+            removedCount += 1
         }
-        
+
         // Retained rows keep their decoded and presentation caches. Their
         // content signature invalidates only the rows whose data actually changed.
         for viewModel in viewModelCache.values {
             viewModel.invalidateRelativeTime()
         }
-        if !toRemove.isEmpty {
-            logger.debug("Cleaned up \(toRemove.count) ViewModels")
+        if removedCount > 0 {
+            logger.debug("Cleaned up \(removedCount) ViewModels")
         }
     }
     
@@ -917,95 +996,93 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     // MARK: - Data Updates
     
+    @MainActor
+    private func syncPostsFromModelNow() {
+        let modelRev = feedModel.currentContentRevision
+        guard lastSyncedModelRevision != modelRev else { return }
+        let modelPosts = feedModel.posts
+        lastSyncedModelRevision = modelRev
+        guard !Self.samePosts(posts, modelPosts) else { return }
+        let oldCount = posts.count
+        posts = modelPosts
+        cleanupViewModels()
+        logger.debug("Updated posts from model: \(oldCount) -> \(self.posts.count) posts")
+    }
+
     /// Updates posts from the feed model, debounced unless `immediate` (user-initiated refresh).
     @MainActor
     private func updatePostsFromModel(immediate: Bool = false) async {
-        // Cancel any existing update task
         updateTask?.cancel()
+        updateTask = nil
+
+        // Fast O(1) exit when `onPostsChanged` already published the current model revision
+        if lastSyncedModelRevision == feedModel.currentContentRevision {
+            return
+        }
 
         if immediate {
-            updateTask = nil
-            let oldCount = posts.count
-            let modelPosts = feedModel.posts
-            guard posts != modelPosts else { return }
-            posts = modelPosts
-            cleanupViewModels()
-            logger.debug("Updated posts from model immediately: \(oldCount) -> \(self.posts.count) posts")
+            syncPostsFromModelNow()
             return
         }
 
         updateTask = Task {
-            // Debounce rapid updates
             try await Task.sleep(nanoseconds: 50_000_000) // 50ms
-            
             guard !Task.isCancelled else { return }
-            
-            let newPosts = feedModel.posts
-            let oldPosts = posts
-            
-            // Only update if posts actually changed
-            guard newPosts != oldPosts else { 
-                logger.debug("updatePostsFromModel: No change in posts (count: \(newPosts.count))")
-                return 
-            }
-            
-            posts = newPosts
-            // Clean up ViewModels for posts no longer in the feed
-            cleanupViewModels()
-            
-            logger.debug("Updated posts from model: \(oldPosts.count) -> \(self.posts.count) posts")
+            syncPostsFromModelNow()
         }
-        
+
         try? await updateTask?.value
     }
-    
+
     /// Re-applies current filter settings to existing posts
     /// This allows filters to take effect immediately without needing to refresh from server
     @MainActor
     func reapplyFilters() async {
         logger.debug("Reapplying filters to \(self.feedModel.posts.count) posts")
-        
+
         // Trigger FeedModel to re-process its posts with current filter settings
         let filteredPosts = feedModel.applyFilters(withSettings: appState.feedFilterSettings)
-        guard posts != filteredPosts else { return }
-        
-        // Update our display
+        guard !Self.samePosts(posts, filteredPosts) else { return }
+
+        lastSyncedModelRevision = nil
         posts = filteredPosts
-        
-        // Clean up ViewModels for posts no longer visible
         cleanupViewModels()
-        
+
         logger.debug("Filter reapplication complete - now showing \(self.posts.count) posts")
     }
-    
+
     /// Drops a deleted post from this feed without waiting for a refresh.
     @MainActor
     private func removePost(withURI uri: String) {
         let matches: (CachedFeedViewPost) -> Bool = { cached in
-            (try? cached.feedViewPost.post.uri.uriString()) == uri
+            cached.postURIString == uri
         }
         guard posts.contains(where: matches) else { return }
         feedModel.posts.removeAll(where: matches)
-        posts.removeAll(where: matches)
-        cleanupViewModels()
+        if posts.contains(where: matches) {
+            lastSyncedModelRevision = nil
+            posts.removeAll(where: matches)
+            cleanupViewModels()
+        }
         logger.debug("Removed deleted post from feed")
     }
 
     // MARK: - Utility Methods
-    
-    /// Gets a post by ID
+
+    /// Gets a post by ID in O(1)
     func post(withID postID: String) -> CachedFeedViewPost? {
-        posts.first { $0.id == postID }
+        guard let idx = resolvedPostIndexByID()[postID], idx < posts.count else { return nil }
+        return posts[idx]
     }
-    
-    /// Gets the index of a post by ID
+
+    /// Gets the index of a post by ID in O(1)
     func index(of postID: String) -> Int? {
-        posts.firstIndex { $0.id == postID }
+        resolvedPostIndexByID()[postID]
     }
-    
-    /// Checks if a post exists in the current feed
+
+    /// Checks if a post exists in the current feed in O(1)
     func contains(postID: String) -> Bool {
-        posts.contains { $0.id == postID }
+        resolvedPostIndexByID()[postID] != nil
     }
     
     // MARK: - Data Restoration
@@ -1174,36 +1251,34 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // FIXED: Instead of comparing IDs, compare timestamps to find genuinely newer posts
         // Get the timestamp of the most recent post before refresh
         // Note: indexedAt is never nil - it's an ATProtocolDate, not optional
-        let mostRecentTimestampBefore: Date = (try? postsBeforeRefresh.first?.feedViewPost)?.post.indexedAt.date ?? Date.distantPast
-        
+        let mostRecentTimestampBefore: Date = (try? postsBeforeRefresh.first?.feedViewPostBox)?.value.post.indexedAt.date ?? Date.distantPast
+
         // If we couldn't find any timestamps, fallback to ID comparison
         if mostRecentTimestampBefore == Date.distantPast {
             logger.debug("🔍 NEW_POSTS_DEBUG: No valid timestamps in previous posts, using ID comparison fallback")
             let oldPostIds = Set(postsBeforeRefresh.map { $0.id })
             let topPosts = Array(posts.prefix(20))
             let newPosts = topPosts.filter { !oldPostIds.contains($0.id) }
-            
+
             if !newPosts.isEmpty && newPosts.count < 10 {
                 newPostsCount = newPosts.count
                 hasNewPosts = true
                 newPostsDetectedTime = Date()
-                
-                // Extract author avatars for the indicator
+
                 var authorAvatars: [String] = []
                 var seenAuthors: Set<String> = []
                 for post in newPosts.prefix(10) {
-                    guard let feedPost = try? post.feedViewPost else { continue }
-                    let authorDid = feedPost.post.author.did.didString()
-                    if !seenAuthors.contains(authorDid) {
-                        seenAuthors.insert(authorDid)
-                        if let avatarURL = feedPost.post.author.avatar?.uriString() {
+                    guard let box = try? post.feedViewPostBox else { continue }
+                    let authorDid = box.value.post.author.did.didString()
+                    if seenAuthors.insert(authorDid).inserted {
+                        if let avatarURL = box.value.post.author.avatar?.uriString() {
                             authorAvatars.append(avatarURL)
                         }
                         if authorAvatars.count >= 3 { break }
                     }
                 }
                 newPostsAuthorAvatars = authorAvatars
-                
+
                 logger.debug("🔍 NEW_POSTS_DEBUG: (Fallback) Found \(newPosts.count) new posts by ID comparison with \(authorAvatars.count) avatars")
             } else {
                 clearNewPostsIndicator()
@@ -1212,45 +1287,31 @@ final class FeedStateManager: StateInvalidationSubscriber {
             isTrackingNewPosts = false
             return
         }
-        
+
         logger.debug("🔍 NEW_POSTS_DEBUG: Most recent post before refresh was at: \(mostRecentTimestampBefore)")
-        
-        // Find posts that are newer than the most recent one before refresh
-        // Also check that they're at the beginning of the feed (first 20 posts)
+
         let topPosts = Array(posts.prefix(20))
         let newPosts = topPosts.filter { post in
-            guard let feedPost = try? post.feedViewPost else { return false }
-            return feedPost.post.indexedAt.date > mostRecentTimestampBefore
+            guard let box = try? post.feedViewPostBox else { return false }
+            return box.value.post.indexedAt.date > mostRecentTimestampBefore
         }
-        
+
         logger.debug("🔍 NEW_POSTS_DEBUG: Found \(newPosts.count) posts newer than \(mostRecentTimestampBefore)")
         logger.debug("🔍 NEW_POSTS_DEBUG: Current feed has \(self.posts.count) total posts")
-        
-        if !newPosts.isEmpty {
-            logger.debug("🔍 NEW_POSTS_DEBUG: New posts timestamps: \(newPosts.prefix(3).compactMap { try? $0.feedViewPost.post.indexedAt })")
-        }
-        
-        // Only show indicator if:
-        // 1. There are new posts
-        // 2. They're at the top of the feed (not buried)
-        // 3. There's a reasonable number (not the entire feed)
+
         if !newPosts.isEmpty && newPosts.count < 15 {
             newPostsCount = newPosts.count
             hasNewPosts = true
             newPostsDetectedTime = Date()
-            
-            logger.debug("🔍 NEW_POSTS_DEBUG: Setting hasNewPosts=true with newPostsCount=\(self.newPostsCount)")
-            
-            // Extract author avatars from new posts (up to 3 unique avatars)
+
             var authorAvatars: [String] = []
             var seenAuthors: Set<String> = []
-            
-            for post in newPosts.prefix(10) { // Check first 10 new posts
-                guard let feedPost = try? post.feedViewPost else { continue }
-                let authorDid = feedPost.post.author.did.didString()
-                if !seenAuthors.contains(authorDid) {
-                    seenAuthors.insert(authorDid)
-                    if let avatarURL = feedPost.post.author.avatar?.uriString() {
+
+            for post in newPosts.prefix(10) {
+                guard let box = try? post.feedViewPostBox else { continue }
+                let authorDid = box.value.post.author.did.didString()
+                if seenAuthors.insert(authorDid).inserted {
+                    if let avatarURL = box.value.post.author.avatar?.uriString() {
                         authorAvatars.append(avatarURL)
                     }
                     if authorAvatars.count >= 3 {
@@ -1258,7 +1319,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
                     }
                 }
             }
-            
+
             newPostsAuthorAvatars = authorAvatars
             
             logger.debug("✅ NEW_POSTS_DEBUG: Successfully tracked \(self.newPostsCount) new posts with \(authorAvatars.count) unique author avatars - hasNewPosts=\(self.hasNewPosts)")

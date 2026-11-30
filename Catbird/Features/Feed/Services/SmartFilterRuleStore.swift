@@ -1,40 +1,97 @@
 import Foundation
+import os
+
+/// Pre-indexed SmartFilter rule snapshot grouped by target actor DID, built once per rule mutation.
+struct CompiledSmartFilterRules: Sendable {
+    let rules: [FeedFilterRule]
+    let rulesByActor: [String: [FeedFilterRule]]
+
+    static let empty = CompiledSmartFilterRules(rules: [])
+
+    var isEmpty: Bool { rules.isEmpty }
+
+    init(rules: [FeedFilterRule]) {
+        self.rules = rules
+        if rules.isEmpty {
+            self.rulesByActor = [:]
+        } else {
+            var grouped: [String: [FeedFilterRule]] = [:]
+            grouped.reserveCapacity(rules.count)
+            for rule in rules where rule.isEnabled {
+                grouped[rule.targetActorDID, default: []].append(rule)
+            }
+            self.rulesByActor = grouped
+        }
+    }
+}
 
 actor SmartFilterRuleStore {
     static let shared = SmartFilterRuleStore()
 
+    private struct CachedEntry: Sendable {
+        let rawData: Data?
+        let compiled: CompiledSmartFilterRules
+    }
+
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private let cacheLock = OSAllocatedUnfairLock(initialState: [String: CachedEntry]())
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    func rules(for accountDID: String) -> [FeedFilterRule] {
-        guard let data = defaults.data(forKey: storageKey(accountDID)),
-              let rules = try? decoder.decode([FeedFilterRule].self, from: data) else {
-            return []
+    /// Synchronous fast-path returning pre-decoded & actor-indexed rules without actor hops or repeated JSON decoding.
+    nonisolated func compiledRules(for accountDID: String) -> CompiledSmartFilterRules {
+        let key = storageKey(accountDID)
+        let currentData = defaults.data(forKey: key)
+
+        if let hit = cacheLock.withLock({ $0[accountDID] }), hit.rawData == currentData {
+            return hit.compiled
         }
-        return rules
+
+        let decoded: [FeedFilterRule]
+        if let currentData, let parsed = try? JSONDecoder().decode([FeedFilterRule].self, from: currentData) {
+            decoded = parsed
+        } else {
+            decoded = []
+        }
+        let compiled = CompiledSmartFilterRules(rules: decoded)
+        cacheLock.withLock { $0[accountDID] = CachedEntry(rawData: currentData, compiled: compiled) }
+        return compiled
+    }
+
+    func rules(for accountDID: String) -> [FeedFilterRule] {
+        compiledRules(for: accountDID).rules
     }
 
     func save(_ rule: FeedFilterRule) throws {
-        var accountRules = rules(for: rule.accountDID)
+        var accountRules = compiledRules(for: rule.accountDID).rules
         accountRules.removeAll { $0.id == rule.id }
         accountRules.append(rule)
-        defaults.set(try encoder.encode(accountRules), forKey: storageKey(rule.accountDID))
+        let encoded = try encoder.encode(accountRules)
+        defaults.set(encoded, forKey: storageKey(rule.accountDID))
+        let compiled = CompiledSmartFilterRules(rules: accountRules)
+        cacheLock.withLock {
+            $0[rule.accountDID] = CachedEntry(rawData: encoded, compiled: compiled)
+        }
         NotificationCenter.default.post(name: .smartFiltersDidChange, object: rule.accountDID)
     }
 
     func remove(id: UUID, accountDID: String) throws {
-        var accountRules = rules(for: accountDID)
+        var accountRules = compiledRules(for: accountDID).rules
         accountRules.removeAll { $0.id == id }
-        defaults.set(try encoder.encode(accountRules), forKey: storageKey(accountDID))
+        let encoded = try encoder.encode(accountRules)
+        defaults.set(encoded, forKey: storageKey(accountDID))
+        let compiled = CompiledSmartFilterRules(rules: accountRules)
+        cacheLock.withLock {
+            $0[accountDID] = CachedEntry(rawData: encoded, compiled: compiled)
+        }
         NotificationCenter.default.post(name: .smartFiltersDidChange, object: accountDID)
     }
 
-    private func storageKey(_ accountDID: String) -> String {
+    nonisolated private func storageKey(_ accountDID: String) -> String {
         "smartFilters.v1.\(accountDID)"
     }
 }

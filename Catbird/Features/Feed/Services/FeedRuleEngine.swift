@@ -6,17 +6,26 @@ enum FeedRuleEngine {
         rules: [FeedFilterRule],
         semanticFeatures: PostSemanticFeatures?
     ) -> FeedFilterDecision {
-        var pendingRuleIDs: [UUID] = []
+        var pendingRuleIDs: [UUID]?
+        var foldedCandidateTopics: Set<String>?
 
         for rule in rules where rule.isEnabled {
             guard structurallyMatches(candidate, rule: rule) else { continue }
 
             if rule.requiresSemanticClassification {
                 guard let semanticFeatures else {
-                    pendingRuleIDs.append(rule.id)
+                    if pendingRuleIDs == nil {
+                        pendingRuleIDs = [rule.id]
+                    } else {
+                        pendingRuleIDs?.append(rule.id)
+                    }
                     continue
                 }
-                guard semanticallyMatches(semanticFeatures, groups: rule.semanticGroups) else {
+                guard semanticallyMatches(
+                    semanticFeatures,
+                    groups: rule.semanticGroups,
+                    foldedTopicsCache: &foldedCandidateTopics
+                ) else {
                     continue
                 }
             }
@@ -27,9 +36,13 @@ enum FeedRuleEngine {
             }
         }
 
-        return pendingRuleIDs.isEmpty ? .unaffected : .pending(ruleIDs: pendingRuleIDs)
+        if let pendingRuleIDs, !pendingRuleIDs.isEmpty {
+            return .pending(ruleIDs: pendingRuleIDs)
+        }
+        return .unaffected
     }
 
+    @inline(__always)
     private static func structurallyMatches(
         _ candidate: FeedFilterCandidate,
         rule: FeedFilterRule
@@ -45,21 +58,39 @@ enum FeedRuleEngine {
 
     private static func semanticallyMatches(
         _ features: PostSemanticFeatures,
-        groups: [SemanticPredicateGroup]
+        groups: [SemanticPredicateGroup],
+        foldedTopicsCache: inout Set<String>?
     ) -> Bool {
-        groups.allSatisfy { group in
-            group.alternatives.contains { predicate in
+        for group in groups {
+            var matchedAlternative = false
+            for predicate in group.alternatives {
                 switch predicate {
                 case .topic(let topic):
-                    return features.topics.contains {
-                        $0.compare(topic, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                    guard !features.topics.isEmpty else { continue }
+                    let foldedSet: Set<String>
+                    if let existing = foldedTopicsCache {
+                        foldedSet = existing
+                    } else {
+                        let built = Set(features.topics.map(MutedWordMatcher.fold))
+                        foldedTopicsCache = built
+                        foldedSet = built
+                    }
+                    if foldedSet.contains(MutedWordMatcher.fold(topic)) {
+                        matchedAlternative = true
                     }
                 case .tone(let tone):
-                    return features.tones.contains(tone)
+                    if features.tones.contains(tone) {
+                        matchedAlternative = true
+                    }
                 case .behavior(let behavior):
-                    return features.behaviors.contains(behavior)
+                    if features.behaviors.contains(behavior) {
+                        matchedAlternative = true
+                    }
                 }
+                if matchedAlternative { break }
             }
+            if !matchedAlternative { return false }
         }
+        return true
     }
 }
