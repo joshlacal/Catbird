@@ -138,7 +138,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let app = launch()
     let editor = try readyEditor(app)
     try assertMentionSuggestions(app, editor: editor, prefix: "Thanks ")
-    try capture(app, "inline-reply-15-mention-suggestions-reply", settleTimeout: 20)
+    try capture(app, "inline-reply-15-mention-suggestions-reply", settleTimeout: 60)
   }
 
   func testMentionSuggestionsAppearAboveKeyboardInNewPost() throws {
@@ -149,7 +149,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     app.buttons["inline-reply.new-post"].tap()
     let editor = try readyEditor(app, title: "Post")
     try assertMentionSuggestions(app, editor: editor, prefix: "Hello ")
-    try capture(app, "inline-reply-16-mention-suggestions-new-post", settleTimeout: 20)
+    try capture(app, "inline-reply-16-mention-suggestions-new-post", settleTimeout: 60)
   }
 
   func testMentionSuggestionsStayReachableBelowLongText() throws {
@@ -157,7 +157,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let editor = try readyEditor(app)
     let lines = (1...9).map { "Line \($0) of a longer reply." }.joined(separator: "\n")
     try assertMentionSuggestions(app, editor: editor, prefix: lines + "\nThanks ")
-    try capture(app, "inline-reply-17-mention-suggestions-long-text", settleTimeout: 20)
+    try capture(app, "inline-reply-17-mention-suggestions-long-text", settleTimeout: 60)
   }
 
   /// Types a partial mention, then requires the typeahead request, a reachable
@@ -185,7 +185,8 @@ final class InlineReplyComposerUITests: XCTestCase {
     row.tap()
     _ = try waitProbe(app) { ($0["text"] as? String) == prefix + "@mention-target.test " }
     let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: list)
-    XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "The list must close after a pick")
+    // Each existence check can take several seconds on a busy CI simulator.
+    XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 15), .completed, "The list must close after a pick")
   }
 
   private let sourceURI = "at://did:plc:inlinereplyfixtureauthor/app.bsky.feed.post/inline-source"
@@ -374,8 +375,8 @@ final class InlineReplyComposerUITests: XCTestCase {
     }
   }
 
-  /// `settleTimeout` covers three probe reads; in the reply layout each read can take a few
-  /// seconds on CI, so the mention journeys allow more than the default.
+  /// `settleTimeout` covers three probe reads; on a busy CI simulator one read has taken up
+  /// to 15 s, so the mention journeys allow more than the default.
   private func capture(_ app: XCUIApplication, _ name: String,
                        settleTimeout: TimeInterval = 8) throws {
     var previous: [String: Any]?
