@@ -204,15 +204,13 @@ struct ModernVideoPlayerView: View {
 
     let finalView = playerContainer
       .aspectRatio(model.aspectRatio, contentMode: .fit)
-      #if os(iOS)
-      .background(VideoScrollObserverView())
-      #elseif os(macOS)
+      #if os(macOS)
       .frame(minHeight: 300, maxHeight: 600)
       .frame(maxWidth: 800)
       #endif
       .task {
         if appState.appSettings.autoplayVideos || model.type.isGif {
-          requestAutoSetupIfSettled()
+          await setupPlayer()
         }
       }
       .onAppear {
@@ -221,7 +219,7 @@ struct ModernVideoPlayerView: View {
         if let player = player {
           VideoCoordinator.shared.register(model, player: player)
         } else if appState.appSettings.autoplayVideos || model.type.isGif {
-          requestAutoSetupIfSettled()
+          Task { await setupPlayer() }
         }
       }
       .onDisappear {
@@ -552,16 +550,7 @@ struct ModernVideoPlayerView: View {
     }
   }
 
-  private func requestAutoSetupIfSettled() {
-    VideoCoordinator.shared.scheduleWhenScrollSettles(id: model.id) {
-      Task { @MainActor in
-        await setupPlayer()
-      }
-    }
-  }
-
   private func cleanupPlayer() {
-    VideoCoordinator.shared.cancelPendingSettle(id: model.id)
     if let player = player {
       let seconds = player.currentTime().seconds
       if seconds.isFinite && seconds >= 0 {
@@ -620,45 +609,12 @@ struct ModernVideoPlayerView: View {
 
   private func handleVisibilityChange(_ visible: Bool) {
     VideoCoordinator.shared.updateVisibility(visible, for: model.id)
-    if visible {
-      if (appState.appSettings.autoplayVideos || model.type.isGif),
-         (player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id)) {
-        requestAutoSetupIfSettled()
-      }
-    } else {
-      VideoCoordinator.shared.cancelPendingSettle(id: model.id)
+    if visible, appState.appSettings.autoplayVideos || model.type.isGif,
+       player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
+      Task { await setupPlayer() }
     }
   }
-
 }
-
-#if os(iOS)
-private struct VideoScrollObserverView: UIViewRepresentable {
-  final class ProbeView: UIView {
-    override func didMoveToWindow() {
-      super.didMoveToWindow()
-      guard window != nil else { return }
-      var current = superview
-      while let view = current {
-        if let scrollView = view as? UIScrollView {
-          VideoCoordinator.shared.observeScrollView(scrollView)
-          break
-        }
-        current = view.superview
-      }
-    }
-  }
-
-  func makeUIView(context: Context) -> ProbeView {
-    let v = ProbeView(frame: .zero)
-    v.isHidden = true
-    v.isUserInteractionEnabled = false
-    return v
-  }
-
-  func updateUIView(_ uiView: ProbeView, context: Context) {}
-}
-#endif
 
 // MARK: - Player Setup Flight
 

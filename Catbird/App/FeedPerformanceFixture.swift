@@ -11,6 +11,7 @@
 //    --feed-perf-content=<kind>   mixed (default), text, images, links, quotes, threads, reposts or
 //                                 videos (alternating video and GIF embeds of one local clip)
 //    --feed-perf-autoplay         turn the "Autoplay Videos" setting on (off by default)
+//    --feed-perf-check-playback   sample visible player progress during autoscroll instead of publishing frame timings
 //    --feed-perf-trending         serve trending topics, topic previews and trending videos, so the
 //                                 timeline shows its trending interstitial at index 6
 //    --feed-perf-navigation       host the feed in the app's NavigationStack and destinations, to
@@ -39,6 +40,7 @@ private let feedPerfLogger = Logger(subsystem: "blue.catbird", category: "FeedPe
 struct FeedPerformanceFixture: View {
   @State private var phase: Phase = .preparing
   @State private var path = NavigationPath()
+  @State private var playbackSampleCounts: String?
 
   private enum Phase {
     case preparing
@@ -70,7 +72,13 @@ struct FeedPerformanceFixture: View {
         }
         .environment(\.fontManager, world.appState.fontManager)
         .modelContainer(world.container)
-        .task { await world.runBenchmarkIfRequested() }
+        .overlay(alignment: .topLeading) {
+          if let playbackSampleCounts {
+            Text(verbatim: playbackSampleCounts)
+              .accessibilityIdentifier("feedperf.playback-check")
+          }
+        }
+        .task { await world.runBenchmarkIfRequested { playbackSampleCounts = $0 } }
       }
     }
     .task { await prepare() }
@@ -198,7 +206,7 @@ private final class FeedPerformanceWorld {
       feedStateManager: manager)
   }
 
-  func runBenchmarkIfRequested() async {
+  func runBenchmarkIfRequested(reportPlayback: (String) -> Void) async {
     guard ProcessInfo.processInfo.arguments.contains("--feed-perf-autoscroll") else { return }
     // Let the first screen settle (initial snapshot, image decode) so pass 1 measures scrolling.
     try? await Task.sleep(for: .seconds(2))
@@ -241,8 +249,16 @@ private final class FeedPerformanceWorld {
       speed: CGFloat(FeedPerformanceArguments.integer("--feed-perf-speed=", default: 3000)),
       passes: FeedPerformanceArguments.integer("--feed-perf-passes=", default: 3),
       itemCount: feedStateManager.posts.count)
-    let result = await benchmark.run()
-    result.publish()
+    if ProcessInfo.processInfo.arguments.contains("--feed-perf-check-playback") {
+      let sampling = Task { await FeedPlaybackSampling.check(collectionView) }
+      _ = await benchmark.run()
+      sampling.cancel()
+      let counts = await sampling.value
+      reportPlayback("\(counts.advancing)/\(counts.moving)")
+    } else {
+      let result = await benchmark.run()
+      result.publish()
+    }
   }
 
   private enum FixtureError: LocalizedError {
@@ -273,6 +289,60 @@ private enum FeedPerformanceArguments {
     ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }
       .flatMap { Int($0.dropFirst(prefix.count)) }
       .map { max(1, $0) } ?? value
+  }
+}
+
+/// UI-test-only playback observation. Timing runs never traverse the layer tree.
+@MainActor
+private enum FeedPlaybackSampling {
+  private struct Snapshot {
+    let item: AVPlayerItem
+    let seconds: TimeInterval
+  }
+
+  static func check(_ feed: UICollectionView) async -> (advancing: Int, moving: Int) {
+    let origin = feed.contentOffset.y
+    var lastY = origin
+    var previous: [Snapshot] = []
+    var moving = 0
+    var advancing = 0
+    while !Task.isCancelled {
+      do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+      let y = feed.contentOffset.y
+      defer { lastY = y }
+      // Exclude the prewarmed first screen and the stationary pause after each pass.
+      guard abs(y - origin) > feed.bounds.height, abs(y - lastY) > 40 else {
+        previous.removeAll()
+        continue
+      }
+      var current: [Snapshot] = []
+      collect(from: feed.layer, root: feed.layer, viewport: feed.bounds, into: &current)
+      moving += 1
+      if current.contains(where: { sample in
+        previous.contains { $0.item === sample.item && sample.seconds > $0.seconds + 0.005 }
+      }) {
+        advancing += 1
+      }
+      previous = current
+    }
+    return (advancing, moving)
+  }
+
+  private static func collect(
+    from layer: CALayer, root: CALayer, viewport: CGRect, into samples: inout [Snapshot]
+  ) {
+    guard !layer.isHidden, layer.opacity > 0.01, !viewport.isEmpty else { return }
+    let clipped = viewport.intersection(layer.convert(layer.bounds, to: root))
+    if let video = layer as? AVPlayerLayer, clipped.width > 5, clipped.height > 5,
+       video.isReadyForDisplay, let player = video.player, player.timeControlStatus == .playing,
+       let item = player.currentItem {
+      let time = player.currentTime().seconds
+      if time.isFinite { samples.append(Snapshot(item: item, seconds: time)) }
+    }
+    let childViewport = layer.masksToBounds ? clipped : viewport
+    for child in layer.sublayers ?? [] {
+      collect(from: child, root: root, viewport: childViewport, into: &samples)
+    }
   }
 }
 

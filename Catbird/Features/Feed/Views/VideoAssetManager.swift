@@ -108,9 +108,9 @@ final class VideoAssetManager {
   func prewarm(_ model: VideoModel) async {
     guard case .hlsStream = model.type else { return }
     let key = model.url as NSURL
-    guard !VideoCoordinator.shared.isFastScrolling, prewarmedPlayers.object(forKey: key) == nil,
+    guard prewarmedPlayers.object(forKey: key) == nil,
           let asset = try? await prepareAsset(for: model),
-          !Task.isCancelled, !VideoCoordinator.shared.isFastScrolling,
+          !Task.isCancelled,
           prewarmedPlayers.object(forKey: key) == nil else { return }
     prewarmedPlayers.setObject(makeHLSPlayer(asset: asset), forKey: key)
   }

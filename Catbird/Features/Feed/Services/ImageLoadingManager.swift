@@ -63,8 +63,6 @@ actor ImageLoadingManager {
     /// Start prefetching images for the given URLs into disk cache.
     func startPrefetching(urls: [URL]) {
         guard !urls.isEmpty else { return }
-        // Skip starting low-value background disk fetches mid high-velocity fling
-        if VideoCoordinator.isCurrentlyFastScrolling { return }
         diskPrefetcher.startPrefetching(with: urls)
     }
 
@@ -72,7 +70,6 @@ actor ImageLoadingManager {
     /// Sized requests warm memory cache; unsized requests warm disk cache only.
     func startPrefetching(requests: [ImageRequest]) {
         guard !requests.isEmpty else { return }
-        if VideoCoordinator.isCurrentlyFastScrolling { return }
 
         var sized: [ImageRequest] = []
         var raw: [ImageRequest] = []

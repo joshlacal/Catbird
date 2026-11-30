@@ -11,7 +11,6 @@ import Observation
 import os
 import os.log
 import OSLog
-import QuartzCore
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -23,122 +22,8 @@ import UIKit
 final class VideoCoordinator {
   static let shared = VideoCoordinator()
 
-  // MARK: - Fast Scroll Velocity Gating (120Hz ProMotion Protection)
-
-  private static let fastScrollLock = OSAllocatedUnfairLock(initialState: false)
-
-  /// Synchronized flag allowing off-main-actor callers (`ImageLoadingManager`, `VideoAssetManager`)
-  /// to skip speculative background work during >800 pt/s scroll flings without hopping to `@MainActor`.
-  nonisolated static var isCurrentlyFastScrolling: Bool {
-    fastScrollLock.withLock { $0 }
-  }
-
-  /// Scroll speed threshold (points/sec) above which new `AVPlayer` attachment & playback is deferred.
-  var fastScrollVelocityThreshold: CGFloat = 800
-  private(set) var currentScrollVelocity: CGFloat = 0
-  private var settleDeadline = ContinuousClock.now
-  private var scrollSettleTask: Task<Void, Never>?
-  private var scrollSettleCallbacks: [String: @MainActor () -> Void] = [:]
-  private var playbackUpdateScheduled = false
-
-  #if os(iOS)
-  private final class ObservedScrollState {
-    weak var scrollView: UIScrollView?
-    var observation: NSKeyValueObservation?
-    var lastOffsetY: CGFloat = 0
-    var lastTimestamp: CFTimeInterval = 0
-  }
-  private var observedScrollViews: [ObjectIdentifier: ObservedScrollState] = [:]
-  #endif
-
-  var isFastScrolling: Bool {
-    currentScrollVelocity > fastScrollVelocityThreshold
-  }
-
-  /// Updates the coordinator's measured scroll velocity and schedules settle wakeup once velocity drops.
-  func recordScrollVelocity(_ velocity: CGFloat) {
-    let wasFast = isFastScrolling
-    currentScrollVelocity = abs(velocity)
-    let fast = isFastScrolling
-    if fast != wasFast {
-      Self.fastScrollLock.withLock { $0 = fast }
-    }
-    if fast {
-      settleDeadline = .now + .milliseconds(120)
-      guard scrollSettleTask == nil else { return }
-      scrollSettleTask = Task { @MainActor [weak self] in
-        guard let self else { return }
-        while self.settleDeadline > .now {
-          do { try await Task.sleep(until: self.settleDeadline, clock: .continuous) }
-          catch { return }
-        }
-        self.recordScrollVelocity(0)
-      }
-    } else if wasFast {
-      scrollSettleTask?.cancel()
-      scrollSettleTask = nil
-      flushScrollSettleCallbacks()
-      updatePlaybackStates()
-    }
-  }
-
-  func scheduleWhenScrollSettles(id: String, action: @escaping @MainActor () -> Void) {
-    if !isFastScrolling {
-      action()
-      return
-    }
-    scrollSettleCallbacks[id] = action
-  }
-
-  func cancelPendingSettle(id: String) {
-    scrollSettleCallbacks.removeValue(forKey: id)
-  }
-
-  private func flushScrollSettleCallbacks() {
-    guard !scrollSettleCallbacks.isEmpty else { return }
-    let callbacks = scrollSettleCallbacks
-    scrollSettleCallbacks.removeAll(keepingCapacity: true)
-    for callback in callbacks.values {
-      callback()
-    }
-  }
-
-  #if os(iOS)
-  /// Attaches at most ONE lightweight `contentOffset` KVO observer per enclosing `UIScrollView`
-  /// so both user touch flings and scripted `CADisplayLink` scrolls measure exact velocity in O(1).
-  func observeScrollView(_ scrollView: UIScrollView) {
-    let key = ObjectIdentifier(scrollView)
-    if let existing = observedScrollViews[key], existing.scrollView != nil {
-      return
-    }
-    // Prune deallocated scroll views
-    observedScrollViews = observedScrollViews.filter { $0.value.scrollView != nil }
-
-    let state = ObservedScrollState()
-    state.scrollView = scrollView
-    state.lastOffsetY = scrollView.contentOffset.y
-    state.lastTimestamp = CACurrentMediaTime()
-    state.observation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self, weak state] sv, _ in
-      MainActor.assumeIsolated {
-        guard let self, let state else { return }
-        let now = CACurrentMediaTime()
-        let y = sv.contentOffset.y
-        let dt = now - state.lastTimestamp
-        guard dt >= 0.004 else { return }
-        let dy = abs(y - state.lastOffsetY)
-        state.lastOffsetY = y
-        state.lastTimestamp = now
-        let instantVelocity = dy / CGFloat(dt)
-        if instantVelocity > self.fastScrollVelocityThreshold || self.isFastScrolling {
-          self.recordScrollVelocity(instantVelocity)
-        }
-      }
-    }
-    observedScrollViews[key] = state
-  }
-  #endif
-
   // MARK: - Properties
+  private var playbackUpdateScheduled = false
   private(set) var activeVideos:
     [String: (model: VideoModel, player: AVPlayer, lastPlaybackTime: CMTime)] = [:]
   internal var visibleVideoIDs: Set<String> = []
@@ -358,7 +243,6 @@ final class VideoCoordinator {
   /// Mark a video for potential cleanup instead of immediate destruction
   func markForCleanup(_ modelId: String) {
     visibleVideoIDs.remove(modelId)
-    cancelPendingSettle(id: modelId)
     guard activeVideos[modelId] != nil else { return }
     markedForCleanup.insert(modelId)
     preservedStreams[modelId] = Date()
@@ -604,7 +488,7 @@ final class VideoCoordinator {
         }
 
         if model.type.isGif {
-          if !model.isPlaying && !self.isFastScrolling {
+          if !model.isPlaying {
             player.seek(to: lastPlaybackTime)
             player.safePlay()
             self.activeVideos[id]?.model.isPlaying = true
@@ -618,7 +502,7 @@ final class VideoCoordinator {
 
           let shouldPlay = autoplayEnabled
 
-          if !model.isPlaying && shouldPlay && !self.isFastScrolling {
+          if !model.isPlaying && shouldPlay {
             player.seek(to: lastPlaybackTime)
             player.safePlay()
 
@@ -708,7 +592,6 @@ final class VideoCoordinator {
       }
     }
 
-    cancelPendingSettle(id: modelId)
     visibleVideoIDs.remove(modelId)
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)

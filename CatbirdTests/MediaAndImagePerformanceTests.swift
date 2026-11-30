@@ -308,7 +308,7 @@ struct MediaAndImagePerformanceTests {
     )
   }
 
-  // MARK: - (d) VideoCoordinator Scroll-Velocity Gating, VideoAssetManager & VideoFeedPlayerPool Reuse
+  // MARK: - (d) VideoAssetManager & VideoFeedPlayerPool Reuse
 
   @Test("Benchmark: VideoFeedPlayerPool 120-item scroll reuse + VideoAssetManager shared clip lookup")
   func benchmarkVideoPoolAndAssetReuse() async throws {
@@ -381,7 +381,7 @@ struct MediaAndImagePerformanceTests {
     )
   }
 
-  @Test("Correctness: Commit 9d84272b video/GIF autoplay, manual start, scroll velocity gating, and fullscreen unmute/remute")
+  @Test("Correctness: Commit 9d84272b video/GIF autoplay, manual start, and fullscreen unmute/remute")
   func verifyAutoplayAndMuteSemantics() async throws {
     let coordinator = VideoCoordinator(observeLifecycle: false)
     let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -391,19 +391,6 @@ struct MediaAndImagePerformanceTests {
     settings.autoplayVideos = false
     coordinator.appSettings = settings
     #expect(!settings.autoplayVideos)
-
-    // Verify >800 pt/s scroll-velocity gating defers work until scroll settles
-    var settledCount = 0
-    coordinator.recordScrollVelocity(3000)
-    #expect(coordinator.isFastScrolling == true)
-    #expect(VideoCoordinator.isCurrentlyFastScrolling == true)
-    coordinator.scheduleWhenScrollSettles(id: "fling-probe") {
-      settledCount += 1
-    }
-    #expect(settledCount == 0)
-    coordinator.recordScrollVelocity(0)
-    #expect(coordinator.isFastScrolling == false)
-    #expect(settledCount == 1)
 
     let url = URL(fileURLWithPath: "/bench-video-semantics/clip.mp4")
     let cid = CIDString(CID.fromDAGCBOR(Data("semantics-cid".utf8)))
