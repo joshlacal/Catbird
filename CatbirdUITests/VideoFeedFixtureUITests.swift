@@ -49,11 +49,7 @@ final class VideoFeedFixtureUITests: XCTestCase {
     assertControlsFit(app)
     capture("Vids large text portrait", app: app)
     XCUIDevice.shared.orientation = .landscapeLeft
-    let landscape = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil
-    )
-    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 4), .completed)
-    assertControlsFit(app)
+    assertControlsFit(app, afterRotation: true)
     XCTAssertTrue(app.staticTexts["videoFixturePage0"].exists)
     capture("Vids large text landscape", app: app)
   }
@@ -72,11 +68,7 @@ final class VideoFeedFixtureUITests: XCTestCase {
     let retry = app.buttons["videoPlaybackRetry"].firstMatch
     XCTAssertTrue(retry.waitForExistence(timeout: 8))
     XCUIDevice.shared.orientation = .landscapeLeft
-    let landscape = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil
-    )
-    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 4), .completed)
-    assertControlsFit(app)
+    assertControlsFit(app, afterRotation: true)
     XCTAssertTrue(retry.isHittable)
     let scale = pixelScale(app)
     assertTouchTarget(retry.frame.width, scale: scale, "videoPlaybackRetry width")
@@ -104,23 +96,65 @@ final class VideoFeedFixtureUITests: XCTestCase {
     return app
   }
 
-  private func assertControlsFit(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    let viewport = app.frame
-    let scale = pixelScale(app, file: file, line: line)
-    for identifier in ["videoLike", "videoRepost", "videoComments"] {
-      let control = app.buttons[identifier].firstMatch
-      XCTAssertTrue(control.isHittable, identifier, file: file, line: line)
-      assertTouchTarget(control.frame.width, scale: scale, identifier + " width", file: file, line: line)
-      assertTouchTarget(control.frame.height, scale: scale, identifier + " height", file: file, line: line)
-      XCTAssertTrue(viewport.contains(control.frame), identifier, file: file, line: line)
+  private struct ControlGeometry: Equatable {
+    let viewport: CGRect
+    var controls: [String: CGRect] = [:]
+    var tabBar: CGRect?
+
+    init(_ root: XCUIElementSnapshot) {
+      viewport = root.frame
+      collect(root)
     }
-    let progress = app.descendants(matching: .any)["videoProgress"].firstMatch
-    XCTAssertTrue(progress.exists, file: file, line: line)
-    assertTouchTarget(progress.frame.height, scale: scale, "videoProgress height", file: file, line: line)
-    XCTAssertTrue(viewport.contains(progress.frame), file: file, line: line)
-    let tabBar = app.tabBars.firstMatch
-    if tabBar.exists && tabBar.frame.minY > viewport.midY {
-      XCTAssertLessThanOrEqual(progress.frame.maxY, tabBar.frame.minY, file: file, line: line)
+
+    private mutating func collect(_ node: XCUIElementSnapshot) {
+      if node.elementType == .tabBar, tabBar == nil { tabBar = node.frame }
+      if ["videoLike", "videoRepost", "videoComments", "videoProgress"].contains(node.identifier),
+         controls[node.identifier] == nil {
+        controls[node.identifier] = node.frame
+      }
+      for child in node.children { collect(child) }
+    }
+  }
+
+  private func assertControlsFit(_ app: XCUIApplication, afterRotation: Bool = false,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+    var geometry: ControlGeometry?
+    if afterRotation {
+      // The window rotates before the paged content and system tab bar finish layout.
+      // Read one hierarchy per poll so the comparison uses frames from the same instant.
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        guard let snapshot = try? app.snapshot() else { return false }
+        let next = ControlGeometry(snapshot)
+        defer { geometry = next }
+        guard next == geometry, next.viewport.width > next.viewport.height,
+              next.controls.count == 4, let progress = next.controls["videoProgress"] else { return false }
+        if UIDevice.current.userInterfaceIdiom == .phone && next.tabBar == nil { return false }
+        if let bar = next.tabBar, bar.minY > next.viewport.midY {
+          return progress.maxY <= bar.minY
+        }
+        return true
+      }, object: nil)
+      let result = XCTWaiter.wait(for: [settled], timeout: 8)
+      XCTAssertEqual(result, .completed, "Landscape controls did not settle: \(String(describing: geometry))",
+                     file: file, line: line)
+    } else if let snapshot = try? app.snapshot() {
+      geometry = ControlGeometry(snapshot)
+    }
+    guard let geometry else { return XCTFail("Missing video control geometry", file: file, line: line) }
+    let scale = pixelScale(app, file: file, line: line)
+    for identifier in ["videoLike", "videoRepost", "videoComments", "videoProgress"] {
+      guard let frame = geometry.controls[identifier] else {
+        return XCTFail("Missing \(identifier)", file: file, line: line)
+      }
+      if identifier != "videoProgress" {
+        XCTAssertTrue(app.buttons[identifier].firstMatch.isHittable, identifier, file: file, line: line)
+        assertTouchTarget(frame.width, scale: scale, identifier + " width", file: file, line: line)
+      }
+      assertTouchTarget(frame.height, scale: scale, identifier + " height", file: file, line: line)
+      XCTAssertTrue(geometry.viewport.contains(frame), identifier, file: file, line: line)
+    }
+    if let bar = geometry.tabBar, bar.minY > geometry.viewport.midY, let progress = geometry.controls["videoProgress"] {
+      XCTAssertLessThanOrEqual(progress.maxY, bar.minY, file: file, line: line)
     }
   }
 
