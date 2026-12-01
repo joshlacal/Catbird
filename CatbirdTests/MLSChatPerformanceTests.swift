@@ -806,6 +806,21 @@ struct MLSChatPerformanceTests {
     #expect(third.membersByConvoID["convo-rot"]?.count == 2)
   }
 
+  #if targetEnvironment(simulator) || os(macOS)
+  @Test("The chat tab requests full conversation discovery only for pull to refresh")
+  func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let source = try String(contentsOf: root.appendingPathComponent("Catbird/Features/Chat/Views/ChatTabView.swift"), encoding: .utf8)
+    let refresh = try #require(source.range(of: ".refreshable {"))
+    let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
+    let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
+    #expect(manualRefresh.contains("await appState.reloadMLSConversations()"))
+    #expect(source.components(separatedBy: "appState.reloadMLSConversations(").count == 2)
+    #expect(!source.contains("appState.syncMLS("))
+    #expect(!source.contains("mlsCoordinator.sync("))
+  }
+  #endif
+
   @Test("WP-4 send service-auth pre-warm fires on healthy thread appear/composer focus and suppresses when blocked or bursty")
   func sendServiceAuthPreWarmGatingAndComposerFocus() {
     var warmedConversations: [String] = []

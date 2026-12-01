@@ -105,21 +105,10 @@ struct ChatTabView: View {
   @State private var mlsPollingTask: Task<Void, Never>?
   @State private var mlsPollCycleCount: Int = 0
   @State private var coordinatorAccountDID: String?
-  // Eager-fetch coalescing: prevents redundant batches when mount + scene-active fire close together
-  @State private var lastEagerRefreshAt: Date?
   @State private var isTabVisible = false
   fileprivate let logger = Logger(subsystem: "blue.catbird", category: "ChatUI")
   @State private var mlsConversationPrompt: MLSConversationPrompt?
   @State private var deviceApproval = DeviceApprovalModel()
-
-  /// Maximum convos to fetch in a single eager-refresh batch.
-  /// Bounds battery + network cost; remaining convos catch up via per-convo WS on open
-  /// or via the existing fallback poll loop.
-  private let eagerRefreshTopN: Int = 10
-
-  /// Throttle window for eager refresh — avoids double-firing when onAppear and scenePhase
-  /// transitions happen close together (e.g. tab focus + foreground).
-  private let eagerRefreshThrottle: TimeInterval = 5
 
   /// Per-account MLS chat enabled state
   private var mlsChatEnabledForCurrentAccount: Bool {
@@ -370,7 +359,7 @@ struct ChatTabView: View {
     .refreshable {
       async let bsky: Void = appState.chatManager.loadConversations(refresh: true, userInitiated: true)
       async let mls: Void = {
-        await appState.loadMLSConversations()
+        await appState.reloadMLSConversations()
         await loadMLSConversations()
       }()
       _ = await (bsky, mls)
@@ -660,13 +649,7 @@ struct ChatTabView: View {
           && !ExperimentalSettings.shared.hasRecordedMLSEnrollment(for: appState.userDID))
 
       Task {
-        // Initial DB-backed load paints the list from local cache.
         await loadMLSConversations()
-        // If MLS is already initialized and enrolled, throttled sync pulls new server activity
-        // without repeating device enrollment on every tab appearance.
-        if !needsMLSInit {
-          await performEagerRefreshIfNeeded(reason: "mount")
-        }
       }
       startMLSPolling()
 
@@ -722,7 +705,6 @@ struct ChatTabView: View {
     coordinatorAccountDID = currentUserDID
     selectedConvoId = nil
     searchText = ""
-    lastEagerRefreshAt = nil
     coordinator.reset()
     coordinator.mlsEnabled = mlsChatEnabledForCurrentAccount
     coordinator.blueskyConversations = appState.chatManager.acceptedConversations
@@ -751,10 +733,9 @@ struct ChatTabView: View {
     guard newPhase == .active, oldPhase != .active else { return }
     guard mlsChatEnabledForCurrentAccount else { return }
     Task {
-      // Reload from DB first so any messages decrypted by NSE while we were
-      // backgrounded are reflected, then eagerly refresh top-N from server.
+      // The notification extension can update the local projection while the app is backgrounded.
+      // AppState owns foreground network reconciliation for the account.
       await loadMLSConversations()
-      await performEagerRefreshIfNeeded(reason: "foreground")
     }
   }
 
@@ -1064,28 +1045,6 @@ struct ChatTabView: View {
       updatedState.participants = enrichedParticipants
       coordinator.mlsState = updatedState
     }
-  }
-
-  // MARK: - MLS Eager Refresh
-
-  @MainActor
-  private func performEagerRefreshIfNeeded(reason: String) async {
-    guard mlsChatEnabledForCurrentAccount else { return }
-
-    if let last = lastEagerRefreshAt, Date().timeIntervalSince(last) < eagerRefreshThrottle {
-      logger.debug("Eager refresh (\(reason)): throttled (last fired \(Date().timeIntervalSince(last))s ago)")
-      return
-    }
-    lastEagerRefreshAt = Date()
-
-    if let mlsCoordinator = appState.mlsCoordinator, !mlsCoordinator.isHandleClosed {
-      let revBefore = mlsCoordinator.changeRevision
-      await appState.syncMLS(using: mlsCoordinator)
-      if mlsCoordinator.changeRevision != revBefore {
-        await loadMLSConversations()
-      }
-    }
-    appState.updateMLSUnreadCount()
   }
 
   // MARK: - MLS Polling & Actions
