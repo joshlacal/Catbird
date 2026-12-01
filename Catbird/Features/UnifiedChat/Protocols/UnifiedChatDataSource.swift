@@ -29,6 +29,9 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   /// Retry a previously failed outgoing send (WS-6.5). Data sources without
   /// pending-send support treat this as a no-op.
   func retryFailedSend(pendingID: String) async
+  /// Pre-warms single-use outgoing send credentials when the thread appears or
+  /// composer gains focus (WP-4). No-op for transports that do not use per-send tokens.
+  func warmSendServiceAuthIfNeeded()
 }
 
 extension UnifiedChatDataSource {
@@ -36,6 +39,7 @@ extension UnifiedChatDataSource {
   var typingParticipantAvatarURL: URL? { nil }
   var scrollToBottomTrigger: Int { 0 }
   func retryFailedSend(pendingID: String) async {}
+  func warmSendServiceAuthIfNeeded() {}
   func deleteMessageForMe(messageID: String) async {
     await deleteMessage(messageID: messageID)
   }

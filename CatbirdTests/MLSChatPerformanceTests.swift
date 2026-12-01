@@ -4,6 +4,9 @@ import Foundation
 import OSLog
 import Petrel
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Catbird
 
 private final class PerfInMemoryKeyStore: PlatformKeyStore, @unchecked Sendable {
@@ -680,6 +683,26 @@ struct MLSChatPerformanceTests {
     #expect(editedA.originalMessage.text == "Message A edited by B")
   }
 
+  @Test("Refreshing a message with corrected metadata updates its author and date")
+  func refreshedMessageMetadataInvalidatesDecodedRow() throws {
+    let selfDID = "did:plc:selfbenchuser00000001"
+    var row = try #require(Self.makeFixtureRows(count: 1).first)
+    let ds = MLSConversationDataSource(conversationId: row.conversationId, currentUserDID: selfDID, appState: nil)
+    ds.ingestRowsForTesting([row])
+    let original = try #require(ds.message(for: row.messageId))
+    #expect(original.isFromCurrentUser)
+
+    row.senderDid = "did:plc:peerbenchuser00000002"
+    row.isOwn = false
+    row.createdAtMs += 10_000
+    ds.ingestRowsForTesting([row])
+    let refreshed = try #require(ds.message(for: row.messageId))
+    #expect(original != refreshed)
+    #expect(UnifiedChatRenderSignature.messageSignature(for: original) != UnifiedChatRenderSignature.messageSignature(for: refreshed))
+    #expect(!refreshed.isFromCurrentUser)
+    #expect(refreshed.sentAt == Date(timeIntervalSince1970: Double(row.createdAtMs) / 1_000))
+  }
+
   @Test("Summary cache invalidates on same-ms lastSeq, group rotation at epoch 0, and empty fallback roster")
   func summaryCacheGroupRotationAndFallbackRoster() async throws {
     let selfDID = "did:plc:selfbenchuser00000001"
@@ -799,5 +822,89 @@ struct MLSChatPerformanceTests {
     )
     #expect(listMembersCalls == 3)
     #expect(third.membersByConvoID["convo-rot"]?.count == 2)
+  }
+
+  #if targetEnvironment(simulator) || os(macOS)
+  @Test("The chat tab requests full conversation discovery only for pull to refresh")
+  func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let source = try String(contentsOf: root.appendingPathComponent("Catbird/Features/Chat/Views/ChatTabView.swift"), encoding: .utf8)
+    let refresh = try #require(source.range(of: ".refreshable {"))
+    let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
+    let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
+    #expect(manualRefresh.contains("await appState.reloadMLSConversations()"))
+    #expect(source.components(separatedBy: "appState.reloadMLSConversations(").count == 2)
+    #expect(!source.contains("appState.syncMLS("))
+    #expect(!source.contains("mlsCoordinator.sync("))
+  }
+  #endif
+
+  @Test("WP-4 send service-auth pre-warm fires on healthy thread appear/composer focus and suppresses when blocked or bursty")
+  func sendServiceAuthPreWarmGatingAndComposerFocus() {
+    var warmedConversations: [String] = []
+    let performer = MLSMessageActionPerformer(
+      edit: { _, _, _ in },
+      unsend: { _, _ in },
+      warmSendServiceAuth: { warmedConversations.append($0) }
+    )
+    let ds = MLSConversationDataSource(
+      conversationId: "convo-wp4-warm",
+      currentUserDID: "did:plc:selfbenchuser00000001",
+      appState: nil,
+      actionPerformer: performer
+    )
+
+    // Before consent is resolved (`isSendBlockedByRecovery == true`), pre-warm is suppressed:
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(warmedConversations.isEmpty)
+
+    // Pending inbound request still blocks sends -> pre-warm stays suppressed:
+    ds.setActionConsentForTesting(resolved: true, pending: true)
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(warmedConversations.isEmpty)
+
+    // Healthy accepted conversation -> composer focus pre-warms immediately and coalesces rapid keystrokes:
+    ds.setActionConsentForTesting(resolved: true, pending: false)
+    #if os(iOS)
+    let composer = UIKitMLSComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 52))
+    final class FocusDelegateSpy: UIKitMLSComposerDelegate {
+      var focusCount = 0
+      let onFocus: () -> Void
+      init(onFocus: @escaping () -> Void) { self.onFocus = onFocus }
+      func composerDidFocus(_ composer: UIKitMLSComposerView) {
+        focusCount += 1
+        onFocus()
+      }
+      func composerDidChangeHeight(_ composer: UIKitMLSComposerView, height: CGFloat) {}
+      func composerDidTapSend(_ composer: UIKitMLSComposerView, text: String) {}
+      func composerDidTapAttach(_ composer: UIKitMLSComposerView) {}
+      func composerDidChangeTypingState(_ composer: UIKitMLSComposerView, isTyping: Bool) {}
+      func composerDidTapPhoto(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapGif(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapSharePost(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapCancelEdit(_ composer: UIKitMLSComposerView) {}
+      func composerDidStartVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidLockVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidStopVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidCancelVoiceRecording(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapSendVoice(_ composer: UIKitMLSComposerView) {}
+      func composerDidTapDiscardVoice(_ composer: UIKitMLSComposerView) {}
+    }
+
+    let spy = FocusDelegateSpy {
+      ds.warmSendServiceAuthIfNeeded()
+    }
+    composer.delegate = spy
+    composer.textViewDidBeginEditing(UITextView())
+    #expect(spy.focusCount == 1)
+    #else
+    ds.warmSendServiceAuthIfNeeded()
+    #endif
+    #expect(warmedConversations == ["convo-wp4-warm"])
+
+    // Rapid subsequent typing/focus events inside the 2s debounce window do not spam warm requests:
+    ds.warmSendServiceAuthIfNeeded()
+    ds.warmSendServiceAuthIfNeeded()
+    #expect(warmedConversations == ["convo-wp4-warm"])
   }
 }

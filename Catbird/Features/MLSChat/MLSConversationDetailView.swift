@@ -473,17 +473,30 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         }
       },
-      onAttachTapped: {},
+      onAttachTapped: {
+        dataSource.warmSendServiceAuthIfNeeded()
+      },
+      onFocus: {
+        dataSource.warmSendServiceAuthIfNeeded()
+      },
+      onTypingChanged: { isTyping in
+        if isTyping {
+          dataSource.warmSendServiceAuthIfNeeded()
+        }
+      },
       onPhotoPicker: {
         guard showsComposer else { return }
+        dataSource.warmSendServiceAuthIfNeeded()
         showingPhotoPicker = true
       },
       onGifPicker: {
         guard showsComposer else { return }
+        dataSource.warmSendServiceAuthIfNeeded()
         showingGifPicker = true
       },
       onPostPicker: {
         guard showsComposer else { return }
+        dataSource.warmSendServiceAuthIfNeeded()
         showingPostPicker = true
       },
       embedPreviewImage: embedPreviewUIImage,
@@ -497,6 +510,7 @@ struct MLSOrdinaryConversationDetailView: View {
       voiceRecordingDuration: voiceSender.recordingDuration,
       onVoiceRecordingStarted: {
         guard showsComposer, !dataSource.isSendBlockedByRecovery else { return }
+        dataSource.warmSendServiceAuthIfNeeded()
         voiceSender.startRecording()
       },
       onVoiceRecordingLocked: {
