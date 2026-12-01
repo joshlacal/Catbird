@@ -102,33 +102,45 @@ jobs:
               print(f"Verified {sum(map(len, suites.values()))} cases, nine suites and a live simulator launch")
           PY
 
-      - name: Read the five required markers from the same unmodified screenshot using CPU OCR
+      - name: Read five transcript markers from a single archived screenshot using CPU OCR
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v tesseract >/dev/null || ! tesseract --list-langs | grep -qx eng; then
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs | grep -qx eng || ! /usr/bin/python3 -c 'import PIL'; then
             sudo apt-get -qq update
-            sudo apt-get -qq install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+            sudo apt-get -qq install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng python3-pil
           fi
           tesseract --version > proof/ocr-version.txt
-          python3 - <<'PY'
+          /usr/bin/python3 - <<'PY'
           import json, subprocess
           from pathlib import Path
+          from PIL import Image, ImageChops, ImageFilter
 
           proof = Path("proof")
+          source = proof / "chat-transcript.png"
           markers = ["local peer", "local row 31", "local row 32", "already supplied local link metadata", "local fixture text"]
-          # The same original PNG must supply every marker within a single recognition pass.
-          for layout in ["11", "6", "3", "12"]:
-              text = subprocess.check_output(["tesseract", str(proof / "chat-transcript.png"), "stdout",
-                                              "-l", "eng", "--psm", layout], text=True)
-              (proof / f"ocr-psm-{layout}.txt").write_text(text)
-              normalized = " ".join(text.lower().split())
-              if all(marker in normalized for marker in markers):
+          # Dark text in incoming rows and white text in outgoing rows require opposite polarity.
+          # Local contrast preserves glyph positions. Every pass acts on the complete original frame.
+          gray = Image.open(source).convert("L")
+          local = gray.filter(ImageFilter.BoxBlur(12))
+          background = gray.filter(ImageFilter.BoxBlur(48))
+          dark = ImageChops.subtract(local, gray).point(lambda x: 0 if x > 9 else 255)
+          light = ImageChops.subtract(gray, local).point(lambda x: 0 if x > 9 else 255)
+          variants = [source]
+          for threshold in [150, 165]:
+              path = proof / f"contrast-{threshold}.png"
+              Image.composite(light, dark, background.point(lambda x: 255 if x < threshold else 0)).save(path)
+              variants.append(path)
+
+          for path in variants:
+              text = subprocess.check_output(["tesseract", str(path), "stdout", "-l", "eng", "--psm", "11"], text=True)
+              (proof / f"ocr-{path.stem}.txt").write_text(text)
+              if all(marker in " ".join(text.lower().split()) for marker in markers):
                   (proof / "visual-verdict.json").write_text(json.dumps({
-                      "markers": markers, "psm": layout,
+                      "markers": markers, "sourceImage": source.name, "ocrImage": path.name, "psm": 11,
                       "screenshotSHA256": (proof / "screenshot.sha256").read_text().strip(),
                   }, indent=2) + "\n")
-                  print("Verified both sender rows, link metadata and composer in the original GitHub-hosted simulator screenshot")
+                  print("Verified both sender rows, link metadata and composer within a single screenshot/OCR pass")
                   break
           else:
               raise SystemExit("Could not verify all five required markers on the source screenshot")
