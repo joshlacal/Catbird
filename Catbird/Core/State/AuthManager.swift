@@ -599,15 +599,8 @@ final class AuthenticationManager: AuthProgressDelegate {
   private(set) var biometricType: LABiometryType = .none
   private(set) var lastBiometricError: LAError?
 
-  // OAuth configuration (includes Spaces & Labyrinth scopes per Spec §6.1 / I15)
-  private let oauthConfig = OAuthConfiguration(
-    clientId: "https://catbird.blue/oauth-client-metadata.json",
-    redirectUri: "https://catbird.blue/oauth/callback",
-    scope: (
-      ["atproto", "transition:generic", "transition:chat.bsky"]
-      + MLSAppGroupStorage.requiredSpacesScopes.filter { $0 != "atproto" }
-    ).joined(separator: " ")
-  )
+  // OAuth configuration (centralized in CatbirdOAuthScopes; includes Spaces & Labyrinth scopes per Spec §6.1 / I15)
+  private let oauthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
 
 
   // MARK: - Progressive Gateway Permissions
