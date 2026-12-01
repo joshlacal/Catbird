@@ -106,6 +106,7 @@ struct EncryptedChatBackupsHubView: View {
   @Environment(AppState.self) private var appState: AppState?
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   @State private var activeSheet: HubSheet?
   @State private var didApplyInitialPresentation = false
@@ -512,49 +513,13 @@ struct EncryptedChatBackupsHubView: View {
         accessibilityIdentifier: "labyrinth-generated-recovery-code"
       )
 
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.sm) {
-          Button {
-            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-            viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
-          } label: {
-            Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
-              .fixedSize(horizontal: true, vertical: false)
-          }
-          .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
-
-          ShareLink(
-            item: shareFile,
-            preview: SharePreview(
-              String(localized: "Catbird Recovery Code"),
-              image: Image(systemName: "key.fill")
-            )
-          ) {
-            Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
-              .fixedSize(horizontal: true, vertical: false)
-          }
-          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
-        }
-
+      if dynamicTypeSize.isAccessibilitySize {
         VStack(spacing: Space.sm) {
-          Button {
-            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-            viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
-          } label: {
-            Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
-          }
-          .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
-
-          ShareLink(
-            item: shareFile,
-            preview: SharePreview(
-              String(localized: "Catbird Recovery Code"),
-              image: Image(systemName: "key.fill")
-            )
-          ) {
-            Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
-          }
-          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
+          inlineRecoveryCodeActions(receipt: receipt, shareFile: shareFile)
+        }
+      } else {
+        HStack(spacing: Space.sm) {
+          inlineRecoveryCodeActions(receipt: receipt, shareFile: shareFile)
         }
       }
 
@@ -581,6 +546,33 @@ struct EncryptedChatBackupsHubView: View {
       )
       .accessibilityIdentifier("labyrinth-acknowledge-generated-recovery-code")
     }
+  }
+
+  @ViewBuilder
+  private func inlineRecoveryCodeActions(
+    receipt: AppState.PendingMLSRecoveryCodeReceipt,
+    shareFile: BackupRecoveryCodeFile
+  ) -> some View {
+    Button {
+      BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
+      viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
+    } label: {
+      Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
+        .labelStyle(.titleAndIcon)
+    }
+    .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
+
+    ShareLink(
+      item: shareFile,
+      preview: SharePreview(
+        String(localized: "Catbird Recovery Code"),
+        image: Image(systemName: "key.fill")
+      )
+    ) {
+      Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
+        .labelStyle(.titleAndIcon)
+    }
+    .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
   }
 
   // MARK: - Inline Passkey Update Confirmation Card (Option 2A)
