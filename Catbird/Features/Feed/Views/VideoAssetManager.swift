@@ -118,17 +118,10 @@ final class VideoAssetManager {
   @MainActor
   private func makeHLSPlayer(asset: AVURLAsset) -> AVPlayer {
     let playerItem = AVPlayerItem(asset: asset)
-    playerItem.preferredForwardBufferDuration = 2.0
-    playerItem.preferredPeakBitRate = 1_200_000
-    #if os(iOS)
-    playerItem.preferredMaximumResolution = CGSize(width: 960, height: 540)
-    #endif
     playerItem.audioMix = Self.silentAudioMix
 
     let player = AVPlayer(playerItem: playerItem)
-    player.automaticallyWaitsToMinimizeStalling = false
-    player.volume = 0
-    player.isMuted = true
+    player.configureForFeedPreview()
     player.actionAtItemEnd = .none
     player.preventsDisplaySleepDuringVideoPlayback = false
     return player

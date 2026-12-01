@@ -381,6 +381,26 @@ struct MediaAndImagePerformanceTests {
     )
   }
 
+  @Test("Feed HLS startup waits for data without dropping preview caps")
+  func hlsFeedPreviewWaitsForBuffer() {
+    let url = URL(string: "https://example.invalid/video/playlist.m3u8?session=test")!
+    let item = AVPlayerItem(url: url)
+    let player = AVPlayer(playerItem: item)
+    player.automaticallyWaitsToMinimizeStalling = false
+
+    player.configureForFeedPreview()
+
+    #expect(player.automaticallyWaitsToMinimizeStalling)
+    #expect(player.isMuted)
+    #expect(item.preferredForwardBufferDuration == 2)
+    #expect(item.preferredPeakBitRate == 1_200_000)
+    #expect(item.preferredMaximumResolution == CGSize(width: 960, height: 540))
+
+    let localClip = AVPlayer(url: URL(fileURLWithPath: "/fixture/video.mp4"))
+    localClip.configureForFeedPreview()
+    #expect(!localClip.automaticallyWaitsToMinimizeStalling)
+  }
+
   @Test("Correctness: Commit 9d84272b video/GIF autoplay, manual start, and fullscreen unmute/remute")
   func verifyAutoplayAndMuteSemantics() async throws {
     let coordinator = VideoCoordinator(observeLifecycle: false)
