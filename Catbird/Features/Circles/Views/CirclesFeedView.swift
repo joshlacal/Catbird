@@ -306,7 +306,7 @@ struct CirclesFeedView: View {
           let typed = error as? CircleError
           if (typed == .authRequired || typed == .notAuthorized),
              !authCoordinator.needsAuthorization(for: currentDID) {
-            errorMessage = CircleManagementCopy.consentNotAccepted
+            errorMessage = CircleManagementCopy.feedConsentNotAccepted
           } else {
             errorMessage = error.localizedDescription
           }

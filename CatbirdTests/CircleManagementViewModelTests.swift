@@ -549,30 +549,33 @@ struct CircleManagementViewModelTests {
     let transport = ManagementRecordingCircleTransport()
     await transport.setActivationError(.authRequired)
     let service = CircleService(transport: transport)
-    let model = CircleManagementViewModel(service: service, userDID: ownerDID.didString())
+    let coordinator = CircleAppViewAuthCoordinator()
+    let model = CircleManagementViewModel(
+      service: service,
+      userDID: ownerDID.didString(),
+      authCoordinator: coordinator
+    )
 
     // Seed the coordinator with a grant for ownerDID that the AppView has already honored.
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(ownerDID.didString())")!
-    CircleAppViewAuthCoordinator.shared.invalidate(for: ownerDID.didString())
-    CircleAppViewAuthCoordinator.shared.complete(callback: callbackURL, expectedDID: ownerDID.didString())
-    CircleAppViewAuthCoordinator.shared.confirmGrant(for: ownerDID.didString())
-    #expect(CircleAppViewAuthCoordinator.shared.needsAuthorization(for: ownerDID.didString()) == false)
+    coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
+    coordinator.confirmGrant(for: ownerDID.didString())
+    #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
 
     // Creating Circle where activation encounters an auth error must invalidate cached belief
     _ = try await model.createCircle(name: "Stale Auth Test", memberDIDs: [bobDID])
     #expect(model.state == .activationFailed(message: CircleError.authRequired.localizedDescription))
-    #expect(CircleAppViewAuthCoordinator.shared.needsAuthorization(for: ownerDID.didString()) == true)
+    #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == true)
 
     // Recover authorization and retry activation on existing Space
-    CircleAppViewAuthCoordinator.shared.complete(callback: callbackURL, expectedDID: ownerDID.didString())
-    #expect(CircleAppViewAuthCoordinator.shared.needsAuthorization(for: ownerDID.didString()) == false)
+    coordinator.complete(callback: callbackURL, expectedDID: ownerDID.didString())
+    #expect(coordinator.needsAuthorization(for: ownerDID.didString()) == false)
     await transport.setActivationError(nil)
 
     try await model.retryActivation()
     #expect(model.state == .complete)
     #expect(await transport.createdCircles.count == 1)
     #expect(await transport.activateCircleCalls.count == 2)
-    CircleAppViewAuthCoordinator.shared.invalidate(for: ownerDID.didString())
   }
 
   /// The consent screen is a full sign-in. When the AppView refuses activation straight
@@ -583,9 +586,8 @@ struct CircleManagementViewModelTests {
     await transport.setActivationError(.authRequired)
     let service = CircleService(transport: transport)
     let did = ownerDID.didString()
-    let model = CircleManagementViewModel(service: service, userDID: did)
-    let coordinator = CircleAppViewAuthCoordinator.shared
-    coordinator.invalidate(for: did)
+    let coordinator = CircleAppViewAuthCoordinator()
+    let model = CircleManagementViewModel(service: service, userDID: did, authCoordinator: coordinator)
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
     coordinator.complete(callback: callbackURL, expectedDID: did)
 
@@ -609,18 +611,20 @@ struct CircleManagementViewModelTests {
     // A grant that has worked is asked for again when the AppView later refuses it.
     #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
     #expect(coordinator.needsAuthorization(for: did))
-    coordinator.invalidate(for: did)
   }
 
   @Test func feedLoadAuthRefusalRespectsFreshConsentAndClearsConfirmedGrant() async throws {
     let did = "did:plc:feedconsent001"
-    let coordinator = CircleAppViewAuthCoordinator.shared
-    coordinator.invalidate(for: did)
-    defer { coordinator.invalidate(for: did) }
+    let coordinator = CircleAppViewAuthCoordinator()
 
     let transport = ManagementRecordingCircleTransport(error: .authRequired)
     let service = CircleService(transport: transport)
-    let feedModel = CircleFeedModel(service: service, space: nil, accountDID: did)
+    let feedModel = CircleFeedModel(
+      service: service,
+      space: nil,
+      accountDID: did,
+      authCoordinator: coordinator
+    )
 
     // Fresh unconfirmed consent: a refusal keeps needsAuthorization == false (no loop).
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
@@ -979,8 +983,16 @@ private struct EncryptedManagementHarness {
     )
   }
 
-  func model(_ circle: CircleSummary = Self.encryptedCircle) -> CircleManagementViewModel {
-    CircleManagementViewModel(circle: circle, service: service, userDID: Self.owner.didString())
+  func model(
+    _ circle: CircleSummary = Self.encryptedCircle,
+    authCoordinator: CircleAppViewAuthCoordinator? = nil
+  ) -> CircleManagementViewModel {
+    CircleManagementViewModel(
+      circle: circle,
+      service: service,
+      userDID: Self.owner.didString(),
+      authCoordinator: authCoordinator ?? CircleAppViewAuthCoordinator()
+    )
   }
 
   /// Seeds `v1` locally for `circle` (as if this device created it).
@@ -1468,9 +1480,7 @@ struct EncryptedCircleManagementTests {
   @Test func upgradeActivationRefusedRightAfterConsentDoesNotAskForConsentAgain() async throws {
     let h = H()
     let did = H.owner.didString()
-    let coordinator = CircleAppViewAuthCoordinator.shared
-    coordinator.invalidate(for: did)
-    defer { coordinator.invalidate(for: did) }
+    let coordinator = CircleAppViewAuthCoordinator()
 
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
     coordinator.complete(callback: callbackURL, expectedDID: did)
@@ -1478,7 +1488,7 @@ struct EncryptedCircleManagementTests {
     await h.transport.setRoster(H.plaintextCircle.uri, [H.bob])
     await h.transport.setMetadata(H.plaintextCircle.uri, h.metadata(history: nil, circle: H.plaintextCircle))
     await h.transport.setActivationError(.authRequired)
-    let model = h.model(H.plaintextCircle)
+    let model = h.model(H.plaintextCircle, authCoordinator: coordinator)
     await model.loadMembers()
     await model.prepareUpgrade()
 

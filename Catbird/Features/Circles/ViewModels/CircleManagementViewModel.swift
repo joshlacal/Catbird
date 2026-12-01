@@ -59,6 +59,12 @@ enum CircleManagementCopy {
       comment: "Error when the Circle service still refuses to activate a Circle right after the user approved its permission request."
     )
   }
+  static var feedConsentNotAccepted: String {
+    String(
+      localized: "The Circles service didn’t accept the permission you just gave. Try loading again in a few minutes.",
+      comment: "Error when the Circle service still refuses to load Circles right after the user approved its permission request."
+    )
+  }
   static var encryptionCheckFailed: String {
     String(localized: "Couldn't check whether this Circle can be encrypted. Try again.", comment: "Error when checking encrypted Circle capability fails.")
   }
@@ -197,11 +203,18 @@ final class CircleManagementViewModel {
   let service: CircleService
   let userDID: String
   let isCreating: Bool
+  private let authCoordinator: CircleAppViewAuthCoordinator
 
-  init(circle: CircleSummary, service: CircleService, userDID: String = "") {
+  init(
+    circle: CircleSummary,
+    service: CircleService,
+    userDID: String = "",
+    authCoordinator: CircleAppViewAuthCoordinator? = nil
+  ) {
     self.circle = circle
     self.service = service
     self.userDID = userDID
+    self.authCoordinator = authCoordinator ?? .shared
     self.name = circle.name
     self.isCreating = false
     self.members = []
@@ -209,7 +222,11 @@ final class CircleManagementViewModel {
 
   static let placeholderURIString = "at:space/did:plc:placeholder/blue.catbird.circle/new"
 
-  init(service: CircleService, userDID: String = "") {
+  init(
+    service: CircleService,
+    userDID: String = "",
+    authCoordinator: CircleAppViewAuthCoordinator? = nil
+  ) {
     let placeholderURI = (try? SpaceRef(uriString: Self.placeholderURIString))
       ?? (try! SpaceRef(uriString: Self.placeholderURIString))
     let ownerDID = (try? DID(didString: userDID.isEmpty ? "did:plc:placeholder" : userDID))
@@ -226,6 +243,7 @@ final class CircleManagementViewModel {
     )
     self.service = service
     self.userDID = userDID
+    self.authCoordinator = authCoordinator ?? .shared
     self.isCreating = true
   }
 
@@ -389,7 +407,7 @@ final class CircleManagementViewModel {
     // Step 5: activate with AppView
     do {
       let activated = try await service.activateCircle(space: createdSummary.uri)
-      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
+      authCoordinator.confirmGrant(for: userDID)
       self.circle = activated
       self.state = .complete
       return activated
@@ -407,7 +425,7 @@ final class CircleManagementViewModel {
     state = .submitting
     do {
       let activated = try await service.activateCircle(space: circle.uri)
-      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
+      authCoordinator.confirmGrant(for: userDID)
       self.circle = activated
       self.state = .complete
     } catch {
@@ -423,7 +441,7 @@ final class CircleManagementViewModel {
   private func activationFailureMessage(for error: CircleError, underlying: any Error) -> String {
     switch error {
     case .authRequired, .notAuthorized, .accessExpired:
-      let outcome = CircleAppViewAuthCoordinator.shared.reportRefusal(for: userDID)
+      let outcome = authCoordinator.reportRefusal(for: userDID)
       Self.activationLogger.error(
         "Circle AppView refused activation: \(String(describing: underlying), privacy: .public); consent outcome: \(String(describing: outcome), privacy: .public)"
       )
@@ -809,7 +827,7 @@ final class CircleManagementViewModel {
 
     do {
       circle = try await service.activateCircle(space: upgraded.uri)
-      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
+      authCoordinator.confirmGrant(for: userDID)
       state = .complete
     } catch {
       let cError = circleError(from: error)
