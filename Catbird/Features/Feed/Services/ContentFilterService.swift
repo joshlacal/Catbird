@@ -120,8 +120,16 @@ actor ContentFilterService {
       if settings.hideReposts { return false }
     }
 
+    // Unwrap post record once for reply, quote, language, and link checks
+    let feedPostRecord: AppBskyFeedPost? = {
+      if case .knownType(let record) = post.post.record {
+        return record as? AppBskyFeedPost
+      }
+      return nil
+    }()
+
     // Check reply filtering before text/muted-word scans
-    let isReply = post.reply != nil
+    let isReply = post.reply != nil || feedPostRecord?.reply != nil
     if isReply {
       if settings.hideReplies && authorDID != settings.currentUserDid {
         return false
@@ -129,30 +137,18 @@ actor ContentFilterService {
       if let minLikeCount = settings.hideRepliesByLikeCount, (post.post.likeCount ?? 0) < minLikeCount {
         return false
       }
-      if settings.hideRepliesByUnfollowed {
-        let isOwnReply = authorDID == settings.currentUserDid
-        if !isOwnReply {
-          var followsContext = false
-          if let parent = replyParentPost {
-            followsContext = parent.author.viewer?.following != nil
-              || parent.author.did.didString() == settings.currentUserDid
-          }
-          if !followsContext, let root = replyRootPost {
-            followsContext = root.author.viewer?.following != nil
-              || root.author.did.didString() == settings.currentUserDid
-          }
-          if !followsContext { return false }
+      if settings.hideRepliesByUnfollowed && repostByDID == nil {
+        if !Self.allowsReplyUnderUnfollowedFilter(
+          authorDID: authorDID,
+          parentAuthor: replyParentPost?.author,
+          rootAuthor: replyRootPost?.author,
+          grandparentAuthor: post.reply?.grandparentAuthor,
+          currentUserDid: settings.currentUserDid
+        ) {
+          return false
         }
       }
     }
-
-    // Unwrap post record once for quote, language, and link checks
-    let feedPostRecord: AppBskyFeedPost? = {
-      if case .knownType(let record) = post.post.record {
-        return record as? AppBskyFeedPost
-      }
-      return nil
-    }()
 
     if settings.hideQuotePosts, let embed = feedPostRecord?.embed {
       switch embed {
@@ -195,6 +191,49 @@ actor ContentFilterService {
   /// `contentList` filter of the account's moderation policy for one post.
   nonisolated func isListFiltered(_ post: AppBskyFeedDefs.PostView, settings: FeedTunerSettings) -> Bool {
     settings.moderationPolicy.listFilter(post: post)
+  }
+
+  /// Evaluates whether a non-repost reply passes `hideRepliesByUnfollowed`.
+  ///
+  /// Allowed replies:
+  /// 1. The signed-in user's own replies (`authorDID == currentUserDid`).
+  /// 2. Pure self-threads by a followed author: hydrated `parent` and `root` (and
+  ///    `grandparentAuthor`, if present) are all authored by `authorDID`, and the author
+  ///    is followed or `currentUserDid`.
+  /// 3. Direct replies to another account the viewer follows or to `currentUserDid`:
+  ///    hydrated `parent` exists, `parent.did != authorDID`, and `parent` is followed or
+  ///    `currentUserDid`.
+  ///
+  /// Missing, deleted (`notFoundPost`), or `blockedPost` parents fail closed (`false`).
+  nonisolated static func allowsReplyUnderUnfollowedFilter(
+    authorDID: String,
+    parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    rootAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    currentUserDid: String?
+  ) -> Bool {
+    let normalizedCurrentUserDid = currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    if let currentUserDid = normalizedCurrentUserDid, authorDID == currentUserDid {
+      return true
+    }
+    guard let parentAuthor else {
+      return false
+    }
+    let parentAuthorDID = parentAuthor.did.didString()
+    let isParentFollowedOrSelf = parentAuthor.viewer?.following != nil
+      || (normalizedCurrentUserDid != nil && parentAuthorDID == normalizedCurrentUserDid)
+
+    if parentAuthorDID == authorDID {
+      guard let rootAuthor, rootAuthor.did.didString() == authorDID else {
+        return false
+      }
+      if let grandparentAuthor, grandparentAuthor.did.didString() != authorDID {
+        return false
+      }
+      return isParentFollowedOrSelf
+    }
+
+    return isParentFollowedOrSelf
   }
 
   /// The part of a feed slice the policy filters from lists.

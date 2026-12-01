@@ -116,6 +116,18 @@ enum FetchType: Hashable, Sendable, CustomStringConvertible {
       return false
     }
   }
+
+  /// Whether `app.bsky.actor.defs#feedViewPref.hideRepliesByUnfollowed` applies to this feed.
+  /// Scoped to Following and list feeds so custom feeds (Discover, topic generators)
+  /// and author/likes feeds never hide replies between accounts the viewer does not follow.
+  var appliesUnfollowedReplyFilter: Bool {
+    switch self {
+    case .timeline, .list:
+      return true
+    case .feed, .author, .likes:
+      return false
+    }
+  }
 }
 
 // Extend Equatable for FetchType

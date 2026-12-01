@@ -131,9 +131,13 @@ enum TrendingTopicPreviewPolicy {
             case .appBskyFeedDefsPostView(let root) = reply.root,
             safeContextPost(parent, context: context), safeContextPost(root, context: context) else { return false }
       if context.feedPreference?.hideRepliesByUnfollowed == true,
-         post.author.did.didString() != context.currentUserDID,
-         parent.author.viewer?.following == nil, root.author.viewer?.following == nil,
-         parent.author.did.didString() != context.currentUserDID, root.author.did.didString() != context.currentUserDID { return false }
+         !ContentFilterService.allowsReplyUnderUnfollowedFilter(
+           authorDID: post.author.did.didString(),
+           parentAuthor: parent.author,
+           rootAuthor: root.author,
+           grandparentAuthor: reply.grandparentAuthor,
+           currentUserDid: context.currentUserDID
+         ) { return false }
     }
     return !matchesMutedWord(value, author: post.author, altText: altText(post.embed), context: context)
   }
