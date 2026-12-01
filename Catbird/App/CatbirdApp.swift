@@ -196,7 +196,6 @@ private enum MLSSceneTransitionTracker {
   }
 }
 
-
 /// Owns the production SwiftData schema so app startup and migration tests open
 /// exactly the same store shape.
 enum CatbirdSwiftDataStore {
@@ -229,7 +228,7 @@ enum CatbirdSwiftDataStore {
     FeedContinuityInfo.self, Preferences.self, AppSettingsModel.self, DraftPost.self,
     BackupRecord.self, BackupConfiguration.self, RepositoryRecord.self,
     ParsedATProtocolRecord.self, ParsedPost.self, ParsedProfile.self,
-    ParsedMedia.self, ParsedConnection.self, ParsedUnknownRecord.self,
+    ParsedMedia.self, ParsedConnection.self, ParsedUnknownRecord.self
   ]
 
   static let currentSchemaVersion = 4
@@ -1053,7 +1052,6 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     //      """)
   }
 
-
   #if os(macOS)
   // MARK: - macOS Window Scenes
   @SceneBuilder
@@ -1267,7 +1265,7 @@ private extension CatbirdApp {
   #if DEBUG
   if isCatbirdCatalog,
      let scheme = url.scheme?.lowercased(),
-     (scheme == "blue.catbird" || scheme == "catbird"),
+     scheme == "blue.catbird" || scheme == "catbird",
      url.host?.lowercased() == "catalog" {
     CatbirdCatalogRouteInbox.enqueue(url)
     return
@@ -2221,6 +2219,12 @@ private extension CatbirdApp {
     case "create-conversation":
       await handleCreateConversation(params: params, manager: manager, logger: e2eLogger)
 
+    case "start-direct-chat":
+      await handleStartDirectChat(params: params, manager: manager, logger: e2eLogger)
+
+    case "create-group":
+      await handleCreateGroup(params: params, manager: manager, logger: e2eLogger)
+
     case "accept-conversation":
       await handleAcceptConversation(params: params, manager: manager, logger: e2eLogger)
       
@@ -2295,7 +2299,6 @@ private extension CatbirdApp {
 
     case "open-conversation", "open-request":
       await handleOpenConversation(params: params, manager: manager, logger: e2eLogger)
-
 
     default:
       e2eLogger.warning("[E2E] Unknown command: \(command)")
@@ -2436,6 +2439,93 @@ private extension CatbirdApp {
       "recipientDid": draft.recipientDID,
       "status": "localDraft"
     ])
+  }
+
+  /// Sends the opening message of a one-to-one chat, the way the compose sheet's Send does
+  /// (`MLSDirectDraftConversationView.sendInitialMessage`): recipient capability check, then
+  /// `MLSDirectChatStart.start`, then the local draft is archived. Returns the real
+  /// conversation id; the recipient sees it as an incoming request to accept.
+  private func handleStartDirectChat(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    let command = "start-direct-chat"
+    guard let targetDID = params["targetDID"], let rawText = params["text"] else {
+      await writeE2EResult(command: command, success: false, error: "Missing targetDID or text")
+      return
+    }
+    guard let appState = manager.lifecycle.appState else {
+      await writeE2EResult(command: command, success: false, error: "Not authenticated")
+      return
+    }
+    let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      try MLSDirectComposeDraftStore.validateText(text)
+      let capability = await MLSChatCapabilityResolver.shared.capability(for: targetDID, forceRefresh: true)
+      guard capability.isCapable else {
+        await writeE2EResult(command: command, success: false, error: "Recipient is not capable of encrypted chat: \(capability)")
+        return
+      }
+      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+        await writeE2EResult(command: command, success: false, error: "MLS not initialized")
+        return
+      }
+      let outcome = try await MLSDirectChatStart.start(
+        coordinator: coordinator,
+        sequencerDID: appState.defaultMLSSequencerDID,
+        recipientDID: targetDID,
+        text: text
+      )
+      var data: [String: String] = [
+        "conversationId": outcome.conversationID,
+        "delivery": "\(outcome.delivery)"
+      ]
+      if let messageID = outcome.messageID { data["messageId"] = messageID }
+      guard outcome.delivery.delivered else {
+        await writeE2EResult(command: command, success: false, error: outcome.delivery.notice, data: data)
+        return
+      }
+      MLSDirectComposeDraftStore.archive(
+        MLSDirectComposeDraftStore.open(accountDID: appState.userDID, recipientDID: targetDID))
+      await writeE2EResult(command: command, success: true, data: data)
+    } catch {
+      e2eLogger.error("[E2E] start-direct-chat failed: \(error.localizedDescription)")
+      await writeE2EResult(command: command, success: false, error: error.localizedDescription)
+    }
+  }
+
+  /// Creates an encrypted group with the same `createGroup` call the New Conversation sheet
+  /// makes (`NewConversationView`), with every member invited at creation.
+  private func handleCreateGroup(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+    let command = "create-group"
+    let members = (params["memberDIDs"] ?? params["targetDID"] ?? "")
+      .split(separator: ",")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+    guard !members.isEmpty else {
+      await writeE2EResult(command: command, success: false, error: "Missing memberDIDs")
+      return
+    }
+    guard let appState = manager.lifecycle.appState,
+          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+      await writeE2EResult(command: command, success: false, error: "MLS not initialized")
+      return
+    }
+    let title = params["name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      let created = try await coordinator.createGroup(
+        conversationId: UUID().uuidString.lowercased(),
+        sequencerDid: appState.defaultMLSSequencerDID,
+        memberDids: members,
+        title: (title?.isEmpty ?? true) ? nil : title,
+        description: nil
+      )
+      await appState.reloadMLSConversations()
+      await writeE2EResult(command: command, success: true, data: [
+        "conversationId": created.conversationId,
+        "memberCount": "\(members.count + 1)"
+      ])
+    } catch {
+      e2eLogger.error("[E2E] create-group failed: \(error.localizedDescription)")
+      await writeE2EResult(command: command, success: false, error: error.localizedDescription)
+    }
   }
 
   private func handleCancelDraft(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
@@ -2966,9 +3056,21 @@ private extension CatbirdApp {
       await writeE2EResult(command: "keypackage-state", success: false, error: "Not authenticated")
       return
     }
-    await writeE2EResult(command: "keypackage-state", success: true, data: [
-      "userDid": appState.userDID
-    ])
+    // Clean-Slate: the Rust engine owns key-package inventory and exposes no counts, so the
+    // harness gets an explicit "unavailable" marker plus the readiness facts it can check.
+    var data: [String: String] = [
+      "userDid": appState.userDID,
+      "keyPackageCounts": "unavailable"
+    ]
+    if let coordinator = await appState.getOrOpenMLSCoordinator() {
+      data["mlsReady"] = "true"
+      if let pending = try? await coordinator.isDevicePendingApproval() {
+        data["devicePendingApproval"] = pending ? "true" : "false"
+      }
+    } else {
+      data["mlsReady"] = "false"
+    }
+    await writeE2EResult(command: "keypackage-state", success: true, data: data)
   }
 
   private func handleRequestKeyPackageReplenish(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
