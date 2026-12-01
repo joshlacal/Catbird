@@ -26,6 +26,7 @@ enum ComposerMode: Equatable {
 // MARK: - Composer Delegate
 
 protocol UIKitMLSComposerDelegate: AnyObject {
+  func composerDidFocus(_ composer: UIKitMLSComposerView)
   func composerDidChangeHeight(_ composer: UIKitMLSComposerView, height: CGFloat)
   func composerDidTapSend(_ composer: UIKitMLSComposerView, text: String)
   func composerDidTapAttach(_ composer: UIKitMLSComposerView)
@@ -1007,6 +1008,10 @@ final class UIKitMLSComposerView: UIView, UITextViewDelegate {
   }
 
   // MARK: - UITextViewDelegate
+
+  func textViewDidBeginEditing(_ textView: UITextView) {
+    delegate?.composerDidFocus(self)
+  }
 
   func textViewDidChange(_ textView: UITextView) {
     updatePlaceholderVisibility()

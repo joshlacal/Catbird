@@ -148,6 +148,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var composerBottomConstraint: NSLayoutConstraint?
   private var onComposerSend: ((String) -> Void)?
   private var onComposerAttach: (() -> Void)?
+  private var onComposerFocus: (() -> Void)?
   private var onComposerTypingChanged: ((Bool) -> Void)?
   private var onComposerPhoto: (() -> Void)?
   private var onComposerGif: (() -> Void)?
@@ -783,6 +784,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
     onComposerSend = config.onSend
     onComposerAttach = config.onAttachTapped
+    onComposerFocus = config.onFocus
     onComposerTypingChanged = config.onTypingChanged
     onComposerPhoto = config.onPhotoPicker
     onComposerGif = config.onGifPicker
@@ -828,6 +830,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   func updateComposerCallbacks(config: InlineComposerConfig) {
     onComposerSend = config.onSend
     onComposerAttach = config.onAttachTapped
+    onComposerFocus = config.onFocus
     onComposerTypingChanged = config.onTypingChanged
     onComposerPhoto = config.onPhotoPicker
     onComposerGif = config.onGifPicker
@@ -865,6 +868,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     composerView = nil
     onComposerSend = nil
     onComposerAttach = nil
+    onComposerFocus = nil
     onComposerTypingChanged = nil
     onComposerPhoto = nil
     onComposerGif = nil
@@ -1701,6 +1705,11 @@ private struct TypingIndicatorView: View {
 
 @available(iOS 16.0, *)
 extension ChatCollectionViewController: UIKitMLSComposerDelegate {
+  func composerDidFocus(_ composer: UIKitMLSComposerView) {
+    guard composer === composerView else { return }
+    onComposerFocus?()
+  }
+
   func composerDidChangeHeight(_ composer: UIKitMLSComposerView, height: CGFloat) {
     guard composer === composerView else { return }
     updateComposerInset()
