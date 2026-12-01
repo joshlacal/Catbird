@@ -102,13 +102,15 @@ extension NativeFeedRowSupport {
 // MARK: - Classification
 
 extension NativeFeedRowSupport {
-  /// Renders standard text posts, repost banners, 1–4 image grids, standard web link cards,
-  /// quote post cards (including up to 4 quoted images), and image+quote `recordWithMedia` embeds
-  /// natively. Each check mirrors the condition under which the SwiftUI row shows a feature that
-  /// stays hosted:
+  /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
+  /// 1–4 image grids, standard web link cards, quote post cards (including up to 4 quoted images),
+  /// and image+quote `recordWithMedia` embeds natively. Each check mirrors the condition under
+  /// which the SwiftUI row shows a feature that stays hosted:
   /// - unsupported embeds (video, gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
   ///   moderated/blurred/labeled embeds, non-post/blocked/muted/automated/moderated quotes)
-  /// - pin reasons, replies/reposted replies, and consolidated thread slices
+  /// - pin reasons, reposted replies, replies with a grandparent author or non-post parent
+  ///   (notFound/blocked/unexpected), replies whose parent post is not natively supported, and
+  ///   consolidated thread slices
   /// - Smart Filter and intent states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
@@ -144,39 +146,97 @@ extension NativeFeedRowSupport {
         return .hosted(.reason)
       }
     }
-    if item.reply != nil { return .hosted(.replyContext) }
     if let mode = entry.threadDisplayMode, mode == "expanded" || mode == "collapsed" {
       return .hosted(.threadSlice)
+    }
+    if let reply = item.reply {
+      // Only promote standard 2-post reply rows (no repost/pin reason, no grandparent indicator,
+      // standard `postView` parent that itself passes all native post checks).
+      guard item.reason == nil,
+            reply.grandparentAuthor == nil,
+            case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
+            supportsParentPost(parentPost, settings: settings, policy: policy) else {
+        return .hosted(.replyContext)
+      }
     }
     if entry.intentHiddenRuleText != nil || entry.smartFilterCollapseRuleID != nil {
       return .hosted(.rowFilter)
     }
     if entry.isSmartFilterPending { return .hosted(.pendingClassification) }
-    if showsBlockedCard(for: item.post.author) { return .hosted(.blockedAuthor) }
-    if moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty {
-      return .hosted(.moderation)
-    }
-    if moderation.concealsAvatar { return .hosted(.avatarConcealment) }
-    if item.post.author.status?.isLiveNow == true { return .hosted(.liveStatus) }
-    if item.post.viewer?.pinned == true { return .hosted(.pinned) }
-    if hasCustomFacet(post) { return .hosted(.customFacet) }
-
-    if let langs = post.langs, !langs.isEmpty {
-      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
-      if offersTranslation(text: post.text, languages: languages, settings: settings) {
-        return .hosted(.translationOffered)
-      }
-      if showsLanguageIndicator(languages: languages, settings: settings) { return .hosted(.languageIndicator) }
-    }
-    if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: post.text) != nil {
-      return .hosted(.readingTime)
-    }
-    if post.tags?.isEmpty == false { return .hosted(.tags) }
-    if let pronouns = item.post.author.pronouns, !pronouns.isEmpty { return .hosted(.pronouns) }
-    if AutomationBadge.isSelfDeclared(labels: item.post.author.labels, authorDID: item.post.author.did) {
-      return .hosted(.automated)
+    if let postReason = unsupportedPostReason(
+      postView: item.post, feedPost: post, moderation: moderation, settings: settings,
+      policy: policy, checkPinned: true
+    ) {
+      return .hosted(postReason)
     }
     return .native
+  }
+
+  /// Whether a reply's parent `PostView` passes every native post & moderation check.
+  private static func supportsParentPost(
+    _ parentPost: AppBskyFeedDefs.PostView,
+    settings: Settings,
+    policy: ModerationPolicy?
+  ) -> Bool {
+    guard case .knownType(let record) = parentPost.record,
+          let feedPost = record as? AppBskyFeedPost else {
+      return false
+    }
+    let parentModeration: PostModerationPresentation
+    if let policy {
+      parentModeration = PostModerationPresentation.make(
+        post: parentPost, policy: policy, surface: .contentList, listFilterExemptDID: nil)
+    } else {
+      // Without a policy, conservatively keep any labeled parent post hosted.
+      if !(parentPost.labels ?? []).isEmpty
+          || !(parentPost.author.labels ?? []).isEmpty
+          || !PostModerationPresentation.recordSelfLabelValues(parentPost.record).isEmpty {
+        return false
+      }
+      parentModeration = .empty
+    }
+    if let embed = parentPost.embed, !supportsEmbed(embed, moderation: parentModeration, policy: policy) {
+      return false
+    }
+    return unsupportedPostReason(
+      postView: parentPost, feedPost: feedPost, moderation: parentModeration, settings: settings,
+      policy: policy, checkPinned: false
+    ) == nil
+  }
+
+  private static func unsupportedPostReason(
+    postView: AppBskyFeedDefs.PostView,
+    feedPost: AppBskyFeedPost,
+    moderation: PostModerationPresentation,
+    settings: Settings,
+    policy: ModerationPolicy?,
+    checkPinned: Bool
+  ) -> Reason? {
+    if showsBlockedCard(for: postView.author) { return .blockedAuthor }
+    if moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty {
+      return .moderation
+    }
+    if moderation.concealsAvatar { return .avatarConcealment }
+    if postView.author.status?.isLiveNow == true { return .liveStatus }
+    if checkPinned, postView.viewer?.pinned == true { return .pinned }
+    if hasCustomFacet(feedPost) { return .customFacet }
+
+    if let langs = feedPost.langs, !langs.isEmpty {
+      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
+      if offersTranslation(text: feedPost.text, languages: languages, settings: settings) {
+        return .translationOffered
+      }
+      if showsLanguageIndicator(languages: languages, settings: settings) { return .languageIndicator }
+    }
+    if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
+      return .readingTime
+    }
+    if feedPost.tags?.isEmpty == false { return .tags }
+    if let pronouns = postView.author.pronouns, !pronouns.isEmpty { return .pronouns }
+    if AutomationBadge.isSelfDeclared(labels: postView.author.labels, authorDID: postView.author.did) {
+      return .automated
+    }
+    return nil
   }
 
   // MARK: - Embed Support

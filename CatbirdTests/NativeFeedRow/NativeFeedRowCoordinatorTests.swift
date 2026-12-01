@@ -515,6 +515,18 @@ struct NativeFeedRowCoordinatorTests {
     if case .recordWithMedia(let m, _)? = rwmContent.embed { #expect(m.images.count == 2) }
     else { Issue.record("Expected native recordWithMedia embed") }
 
+    let reply = try FeedRowTestPosts.cachedPost(text: "native reply", langs: ["en"], asReply: true, postKey: "p2-reply")
+    let deepReply = try FeedRowTestPosts.cachedPost(
+      text: "deep reply", langs: ["en"], asReply: true, replyWithGrandparent: true, postKey: "p2-deep")
+    fixture.show([reply, deepReply, video])
+
+    let replyRow = try #require(fixture.coordinator.nativeRow(forPostID: reply.id))
+    let replyContent = try #require(fixture.coordinator.content(for: replyRow, width: 402))
+    #expect(replyContent.parentPost != nil)
+    #expect(replyContent.layout.parentPostLayout != nil)
+    #expect(replyContent.layout.threadLineFrame != nil)
+
+    #expect(fixture.coordinator.nativeRow(forPostID: deepReply.id) == nil)
     #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
   }
 

@@ -16,7 +16,9 @@ enum FeedRowTestPosts {
   static func cachedPost(
     text: String = "Feed fixture", likeCount: Int = 0, displayName: String = "Fixture",
     langs: [String]? = nil, withImageEmbed: Bool = false, embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
-    asReply: Bool = false,
+    asReply: Bool = false, replyWithGrandparent: Bool = false, replyParentNotFound: Bool = false,
+    replyParentBlocked: Bool = false, replyParentEmbed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
+    replyParentSelfDeclaredBot: Bool = false,
     asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, pronouns: String? = nil,
     selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
     authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
@@ -48,11 +50,39 @@ enum FeedRowTestPosts {
 
     var reply: AppBskyFeedDefs.ReplyRef?
     if asReply {
-      let parent = try postView(
-        uri: "at://did:plc:fixture/app.bsky.feed.post/parent", text: "Parent", likeCount: 0,
-        author: author, langs: nil, tags: nil, facets: nil, embed: nil, viewerState: nil,
-        replyCount: 0, repostCount: 0, createdAt: Date(timeIntervalSince1970: 0))
-      reply = AppBskyFeedDefs.ReplyRef(root: .appBskyFeedDefsPostView(parent), parent: .appBskyFeedDefsPostView(parent))
+      let parentURI = "at://did:plc:parent/app.bsky.feed.post/\(postKey)-parent"
+      let parentDID = try DID(didString: "did:plc:parent")
+      let parentLabels = replyParentSelfDeclaredBot
+        ? [ComAtprotoLabelDefs.Label(
+          src: parentDID, uri: URI(uriString: parentDID.didString()), val: "bot",
+          cts: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))]
+        : nil
+      let parentAuthor = AppBskyActorDefs.ProfileViewBasic(
+        did: parentDID, handle: try Handle(handleString: "parent.test"), displayName: "Parent Author",
+        pronouns: nil, avatar: nil, associated: nil, viewer: nil, labels: parentLabels,
+        createdAt: nil, verification: nil, status: nil, debug: nil)
+      let grandparent = replyWithGrandparent ? parentAuthor : nil
+      let parentUnion: AppBskyFeedDefs.ReplyRefParentUnion
+      let rootUnion: AppBskyFeedDefs.ReplyRefRootUnion
+      if replyParentNotFound {
+        let notFound = AppBskyFeedDefs.NotFoundPost(uri: try ATProtocolURI(uriString: parentURI), notFound: true)
+        parentUnion = .appBskyFeedDefsNotFoundPost(notFound)
+        rootUnion = .appBskyFeedDefsNotFoundPost(notFound)
+      } else if replyParentBlocked {
+        let blocked = AppBskyFeedDefs.BlockedPost(
+          uri: try ATProtocolURI(uriString: parentURI), blocked: true,
+          author: AppBskyFeedDefs.BlockedAuthor(did: parentDID, viewer: nil))
+        parentUnion = .appBskyFeedDefsBlockedPost(blocked)
+        rootUnion = .appBskyFeedDefsBlockedPost(blocked)
+      } else {
+        let parent = try postView(
+          uri: parentURI, text: "Parent post body", likeCount: 3,
+          author: parentAuthor, langs: ["en"], tags: nil, facets: nil, embed: replyParentEmbed, viewerState: nil,
+          replyCount: 2, repostCount: 1, createdAt: Date(timeIntervalSince1970: 0))
+        parentUnion = .appBskyFeedDefsPostView(parent)
+        rootUnion = .appBskyFeedDefsPostView(parent)
+      }
+      reply = AppBskyFeedDefs.ReplyRef(root: rootUnion, parent: parentUnion, grandparentAuthor: grandparent)
     }
     var reason: AppBskyFeedDefs.FeedViewPostReasonUnion?
     if asRepost {

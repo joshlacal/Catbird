@@ -191,10 +191,39 @@ struct NativeFeedRowSupportTests {
     #expect(classify(blockedPost) == .hosted(.embed))
   }
 
-  @Test("Replies that show their parent are hosted")
-  func replyHosts() throws {
+  @Test("Standard 2-post replies render natively")
+  func standardTwoPostReplyIsNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "reply", langs: ["en"], asReply: true)
-    #expect(classify(post) == .hosted(.replyContext))
+    #expect(classify(post) == .native)
+
+    let parentWithImages = try FeedRowTestPosts.cachedPost(
+      text: "reply to photo", langs: ["en"], asReply: true,
+      replyParentEmbed: FeedRowTestPosts.imagesEmbed(count: 2))
+    #expect(classify(parentWithImages) == .native)
+  }
+
+  @Test("Replies with grandparent, non-post parent, or unsupported parent stay hosted")
+  func unsupportedReplyContextsHost() throws {
+    let grandparent = try FeedRowTestPosts.cachedPost(
+      text: "deep reply", langs: ["en"], asReply: true, replyWithGrandparent: true)
+    #expect(classify(grandparent) == .hosted(.replyContext))
+
+    let notFound = try FeedRowTestPosts.cachedPost(
+      text: "orphaned", langs: ["en"], asReply: true, replyParentNotFound: true)
+    #expect(classify(notFound) == .hosted(.replyContext))
+
+    let blocked = try FeedRowTestPosts.cachedPost(
+      text: "blocked parent", langs: ["en"], asReply: true, replyParentBlocked: true)
+    #expect(classify(blocked) == .hosted(.replyContext))
+
+    let videoParent = try FeedRowTestPosts.cachedPost(
+      text: "reply to video", langs: ["en"], asReply: true,
+      replyParentEmbed: FeedRowTestPosts.videoEmbed())
+    #expect(classify(videoParent) == .hosted(.replyContext))
+
+    let botParent = try FeedRowTestPosts.cachedPost(
+      text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)
+    #expect(classify(botParent) == .hosted(.replyContext))
   }
 
   @Test("Standard reposts render natively")

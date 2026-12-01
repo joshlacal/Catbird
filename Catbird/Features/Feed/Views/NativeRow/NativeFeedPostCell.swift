@@ -30,13 +30,16 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private let optionsGlyph = UIImageView(image: UIImage(systemName: "ellipsis"))
   private let divider = UIView()
   /// Mirrors hosted `PostView`'s accessibility container frame (`post.<uri>`) when a repost
-  /// banner sits above the post, so VoiceOver and UI tests observe the exact `PostView` bounds.
+  /// banner or parent post sits above the main post, so VoiceOver and UI tests observe the exact
+  /// `PostView` bounds.
   private let postAccessibilityContainer = UIView()
   private var repostBannerView: FeedPostRepostBannerView?
+  private var parentSectionView: FeedPostParentSectionView?
+  private var threadLineView: UIView?
   private var imageGridView: FeedPostImageGridView?
   private var externalEmbedView: FeedPostExternalEmbedView?
   private var quoteCardView: FeedPostQuoteCardView?
-  private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost))
+  private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
   private let shadowObservation = ShadowObservation()
   private var layout: FeedRowLayout?
   private var post: AppBskyFeedDefs.PostView?
@@ -113,6 +116,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   var optionsButtonForTesting: PostOptionsMenuButtonView { optionsButton }
   var dividerForTesting: UIView { divider }
   var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }
+  var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
+  var threadLineViewForTesting: UIView? { threadLineView }
   var imageGridViewForTesting: FeedPostImageGridView? { imageGridView }
   var externalEmbedViewForTesting: FeedPostExternalEmbedView? { externalEmbedView }
   var quoteCardViewForTesting: FeedPostQuoteCardView? { quoteCardView }
@@ -181,6 +186,41 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     reportedMismatchWidth = nil
     let postIdentifier = content.presentation?.contentAccessibilityIdentifier ?? "post.\(uri)"
 
+    // Optional parent post + vertical thread connector line for native 2-post reply context rows.
+    let activeParentSection: FeedPostParentSectionView?
+    if let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout {
+      let section = ensureParentSectionView()
+      section.frame = parentLayout.postContainerFrame
+      section.configure(
+        parentContent,
+        layout: parentLayout,
+        typography: typography,
+        metadataColor: content.metadataColor,
+        cardColors: content.cardColors,
+        largerAltTextBadges: content.largerAltTextBadges,
+        actions: actions,
+        shadowUpdates: shadowUpdates)
+      if section.isHidden { section.isHidden = false }
+      activeParentSection = section
+
+      if let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 {
+        let line = ensureThreadLineView()
+        line.frame = lineFrame
+        if line.isHidden { line.isHidden = false }
+      } else if let line = threadLineView, !line.isHidden {
+        line.isHidden = true
+      }
+    } else {
+      if let section = parentSectionView, !section.isHidden {
+        section.prepareForReuse()
+        section.isHidden = true
+      }
+      if let line = threadLineView, !line.isHidden {
+        line.isHidden = true
+      }
+      activeParentSection = nil
+    }
+
     // Optional repost banner above the post.
     let activeRepostBanner: FeedPostRepostBannerView?
     if let repost = content.repost, content.layout.repostBannerFrame != nil {
@@ -240,16 +280,24 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
     optionsButton.makeItems = optionsMenuProvider
 
-    // Update VoiceOver reading order. When a repost banner is shown, place `post.<uri>` on
-    // `postAccessibilityContainer` (framed to `layout.postContainerFrame`) so the banner stays a
-    // sibling above the post container, matching `EnhancedFeedPost` + `PostView`.
+    // Update VoiceOver reading order. When a repost banner or parent post sits above the main
+    // post, place `post.<uri>` on `postAccessibilityContainer` (framed to `layout.postContainerFrame`)
+    // so each post keeps its exact hosted `PostView` container bounds.
     var postElements: [UIView] = [avatarView, headerView, optionsButton, textView]
     if !activeEmbedViews.isEmpty {
       postElements.append(contentsOf: activeEmbedViews)
     }
     postElements.append(actionBar)
 
-    if let activeRepostBanner {
+    if let activeParentSection {
+      postAccessibilityContainer.frame = content.layout.postContainerFrame
+      postAccessibilityContainer.accessibilityIdentifier = postIdentifier
+      postAccessibilityContainer.accessibilityElements = postElements
+      postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
+      if postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = false }
+      contentView.accessibilityIdentifier = nil
+      contentView.accessibilityElements = [activeParentSection, postAccessibilityContainer]
+    } else if let activeRepostBanner {
       postAccessibilityContainer.frame = content.layout.postContainerFrame
       postAccessibilityContainer.accessibilityIdentifier = postIdentifier
       postAccessibilityContainer.accessibilityElements = postElements
@@ -365,8 +413,29 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private func ensureRepostBannerView() -> FeedPostRepostBannerView {
     if let repostBannerView { return repostBannerView }
     let view = FeedPostRepostBannerView()
-    contentView.addSubview(view)
+    // Keep behind `avatarView` so the banner's expanded vertical touch target never steals taps
+    // aimed at the author's avatar below.
+    contentView.insertSubview(view, belowSubview: avatarView)
     repostBannerView = view
+    return view
+  }
+
+  private func ensureParentSectionView() -> FeedPostParentSectionView {
+    if let parentSectionView { return parentSectionView }
+    let view = FeedPostParentSectionView()
+    contentView.insertSubview(view, belowSubview: avatarView)
+    parentSectionView = view
+    return view
+  }
+
+  private func ensureThreadLineView() -> UIView {
+    if let threadLineView { return threadLineView }
+    let view = UIView()
+    view.backgroundColor = .systemGray4
+    view.isUserInteractionEnabled = false
+    view.isAccessibilityElement = false
+    contentView.insertSubview(view, belowSubview: postAccessibilityContainer)
+    threadLineView = view
     return view
   }
 
@@ -424,6 +493,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     avatarView.prepareForReuse()
     repostBannerView?.prepareForReuse()
     repostBannerView?.isHidden = true
+    parentSectionView?.prepareForReuse()
+    parentSectionView?.isHidden = true
+    threadLineView?.isHidden = true
     imageGridView?.prepareForReuse()
     imageGridView?.isHidden = true
     externalEmbedView?.prepareForReuse()
@@ -454,6 +526,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// shows a post it no longer belongs to.
   func clearContent() {
     textView.attributedText = nil
+    parentSectionView?.clearContent()
   }
 
   /// The name VoiceOver reads for the avatar, as `AuthorAvatarColumn` builds it: the display
@@ -480,7 +553,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   override func layoutSubviews() {
     super.layoutSubviews()
     guard let layout else { return }
-    if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
+    if let parentLayout = layout.parentPostLayout, let parentSectionView, !parentSectionView.isHidden {
+      parentSectionView.frame = parentLayout.postContainerFrame
+      if let lineFrame = layout.threadLineFrame, let threadLineView, !threadLineView.isHidden {
+        threadLineView.frame = lineFrame
+      }
+      postAccessibilityContainer.frame = layout.postContainerFrame
+    } else if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
       repostBannerView.frame = bannerFrame
       postAccessibilityContainer.frame = layout.postContainerFrame
     }
@@ -526,25 +605,35 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
 
   // MARK: - Opening the Post
 
-  /// Whether a tap at `point` (content view coordinates) opens the post. Taps on the avatar,
-  /// repost banner, embeds, controls (action bar buttons, the options button), and text links
-  /// belong to them.
+  /// Whether a tap at `point` (content view coordinates) opens a post (either the parent post or
+  /// the main post). Taps on avatars, repost banner, embeds, controls (action bar buttons, options
+  /// buttons), and text links belong to them.
   func tapOpensPost(at point: CGPoint) -> Bool {
-    guard let hit = contentView.hitTest(point, with: nil) else { return false }
-    if hit.isDescendant(of: avatarView) { return false }
-    if let repostBannerView, !repostBannerView.isHidden, hit.isDescendant(of: repostBannerView) { return false }
-    if let imageGridView, !imageGridView.isHidden, hit.isDescendant(of: imageGridView) { return false }
-    if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return false }
-    if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return false }
+    tapTargetPost(at: point) != nil
+  }
+
+  /// The post opened by a tap at `point` (content view coordinates), or `nil` when the tap belongs
+  /// to an interactive child control, avatar, embed, or text link.
+  func tapTargetPost(at point: CGPoint) -> AppBskyFeedDefs.PostView? {
+    if let parentSectionView, !parentSectionView.isHidden, parentSectionView.frame.contains(point) {
+      let local = contentView.convert(point, to: parentSectionView)
+      return parentSectionView.tapOpensPost(at: local) ? parentSectionView.post : nil
+    }
+    guard let hit = contentView.hitTest(point, with: nil) else { return nil }
+    if hit.isDescendant(of: avatarView) { return nil }
+    if let repostBannerView, !repostBannerView.isHidden, hit.isDescendant(of: repostBannerView) { return nil }
+    if let imageGridView, !imageGridView.isHidden, hit.isDescendant(of: imageGridView) { return nil }
+    if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return nil }
+    if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return nil }
     var view: UIView? = hit
     while let current = view, current !== contentView {
-      if current is UIControl { return false }
+      if current is UIControl { return nil }
       view = current.superview
     }
     if hit.isDescendant(of: textView) {
-      return textView.link(at: contentView.convert(point, to: textView)) == nil
+      return textView.link(at: contentView.convert(point, to: textView)) == nil ? post : nil
     }
-    return true
+    return post
   }
 
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -552,8 +641,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     return tapOpensPost(at: gestureRecognizer.location(in: contentView))
   }
 
-  @objc private func openPost() {
-    _ = performOpenPost()
+  @objc private func openPost(_ recognizer: UITapGestureRecognizer) {
+    guard let target = tapTargetPost(at: recognizer.location(in: contentView)), let actions else { return }
+    actions.openPost(target)
   }
 
   private func performOpenPost() -> Bool {

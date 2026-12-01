@@ -556,7 +556,7 @@ struct NativeFeedRowPreparationTests {
     let decidedHere = [
       try FeedRowTestPosts.cachedPost(text: "native one", postKey: "countnative1"),
       try FeedRowTestPosts.cachedPost(text: "embed", embed: FeedRowTestPosts.videoEmbed(), postKey: "countembed"),
-      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, postKey: "countreply"),
+      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyWithGrandparent: true, postKey: "countreply"),
     ]
     let prepared = [
       try FeedRowTestPosts.cachedPost(text: "native two", postKey: "countnative2"),

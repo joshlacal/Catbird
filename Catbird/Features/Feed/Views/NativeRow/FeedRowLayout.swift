@@ -61,16 +61,29 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   /// Pixels per point of the screen the row is drawn on. The text's height is rounded up to a
   /// whole pixel, as SwiftUI and `UILabel` size text; `1` rounds to whole points.
   let displayScale: CGFloat
+  /// Optional parent post layout input for native 2-post reply context rows (`item.reply != nil`).
+  struct ParentPostInput: @unchecked Sendable {
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let verificationSymbol: String?
+    let text: NSAttributedString
+    let embed: FeedRowEmbedLayoutInput?
+  }
+
   /// Whether the row shows a "Reposted by …" banner above the post.
   let hasRepostBanner: Bool
   /// Optional native embed layout input (`images`, `external`, `quote`, `recordWithMedia`).
   let embed: FeedRowEmbedLayoutInput?
+  /// Optional parent post shown above the main post with a vertical thread connector line.
+  let parentPost: ParentPostInput?
 
   init(
     postID: String, width: CGFloat, typography: FeedRowTypography, displayName: String, handle: String,
     timeText: String, verificationSymbol: String?, text: NSAttributedString,
     contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
-    hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil
+    hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
+    parentPost: ParentPostInput? = nil
   ) {
     self.postID = postID
     self.width = width
@@ -85,6 +98,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.displayScale = max(displayScale, 1)
     self.hasRepostBanner = hasRepostBanner
     self.embed = embed
+    self.parentPost = parentPost
   }
 }
 
@@ -136,10 +150,27 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   }
 }
 
+/// Precomputed sub-frames for one post section inside a native feed row (used for the parent post
+/// in a 2-post reply context row, and internally for the main post).
+struct FeedRowPostSectionLayout: Equatable, Sendable {
+  let postContainerFrame: CGRect
+  let avatarFrame: CGRect
+  let nameFrame: CGRect
+  let badgeFrame: CGRect?
+  let handleFrame: CGRect?
+  let timeFrame: CGRect
+  let optionsButtonFrame: CGRect
+  let textFrame: CGRect
+  let embedLayout: FeedRowEmbedLayout?
+  let actionBarFrame: CGRect
+}
+
 struct FeedRowLayout: Equatable, Sendable {
   let width: CGFloat
   let height: CGFloat
   let repostBannerFrame: CGRect?
+  let parentPostLayout: FeedRowPostSectionLayout?
+  let threadLineFrame: CGRect?
   let postContainerFrame: CGRect
   let avatarFrame: CGRect
   let nameFrame: CGRect
@@ -217,10 +248,31 @@ enum FeedRowLayoutEngine {
     let laneWidth = min(rowWidth, input.maxContentWidth ?? rowWidth)
     let laneX = (rowWidth - laneWidth) / 2
 
-    // Optional repost banner above the post.
+    // Optional parent post (2-post reply context) OR optional repost banner above the main post.
     let repostBannerFrame: CGRect?
+    let parentPostLayout: FeedRowPostSectionLayout?
+    let threadLineFrame: CGRect?
     let postOriginY: CGFloat
-    if input.hasRepostBanner {
+    if let parentInput = input.parentPost {
+      repostBannerFrame = nil
+      let (parentSection, _) = layoutPostSection(
+        originY: m.rowTop, laneX: laneX, laneWidth: laneWidth,
+        displayName: parentInput.displayName, handle: parentInput.handle,
+        timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
+        text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
+      parentPostLayout = parentSection
+      // Mirrors AuthorAvatarColumn.parentPostIndicator: 2pt vertical bar centered under the
+      // parent avatar, starting 6pt below the avatar and extending 3pt into the 6pt inter-post gap.
+      let lineHeight = max(0, parentSection.postContainerFrame.height - m.threadLineBottomTrim)
+      threadLineFrame = CGRect(
+        x: parentSection.avatarFrame.midX - m.threadLineWidth / 2,
+        y: m.rowTop + m.threadLineTopOffset,
+        width: m.threadLineWidth,
+        height: lineHeight)
+      postOriginY = parentSection.postContainerFrame.maxY + m.parentPostBottom
+    } else if input.hasRepostBanner {
+      parentPostLayout = nil
+      threadLineFrame = nil
       repostBannerFrame = CGRect(
         x: laneX + m.rowHorizontal + m.repostBannerHorizontal,
         y: m.rowTop,
@@ -229,16 +281,64 @@ enum FeedRowLayoutEngine {
       postOriginY = m.rowTop + m.repostBannerHeight + m.repostBannerBottom
     } else {
       repostBannerFrame = nil
+      parentPostLayout = nil
+      threadLineFrame = nil
       postOriginY = m.rowTop
     }
+
+    let (mainSection, rowBottom) = layoutPostSection(
+      originY: postOriginY, laneX: laneX, laneWidth: laneWidth,
+      displayName: input.displayName, handle: input.handle,
+      timeText: input.timeText, verificationSymbol: input.verificationSymbol,
+      text: input.text, embed: input.embed, typography: t, scale: scale)
+
+    let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
+    let dividerTop = nearestPixel(rowBottom, scale: scale, tiesUp: false)
+    let dividerBottom = min(
+      height,
+      max(dividerTop + 1 / scale, nearestPixel(rowBottom + m.dividerHeight, scale: scale, tiesUp: true)))
+    let dividerFrame = CGRect(x: 0, y: dividerTop, width: rowWidth, height: dividerBottom - dividerTop)
+    return FeedRowLayout(
+      width: rowWidth, height: height,
+      repostBannerFrame: repostBannerFrame,
+      parentPostLayout: parentPostLayout,
+      threadLineFrame: threadLineFrame,
+      postContainerFrame: mainSection.postContainerFrame,
+      avatarFrame: mainSection.avatarFrame,
+      nameFrame: mainSection.nameFrame,
+      badgeFrame: mainSection.badgeFrame,
+      handleFrame: mainSection.handleFrame,
+      timeFrame: mainSection.timeFrame,
+      optionsButtonFrame: mainSection.optionsButtonFrame,
+      textFrame: mainSection.textFrame,
+      embedLayout: mainSection.embedLayout,
+      actionBarFrame: mainSection.actionBarFrame,
+      dividerFrame: dividerFrame)
+  }
+
+  /// Lays out one `PostView`-equivalent section starting at `originY` within the row's content lane.
+  private static func layoutPostSection(
+    originY: CGFloat,
+    laneX: CGFloat,
+    laneWidth: CGFloat,
+    displayName: String,
+    handle: String,
+    timeText: String,
+    verificationSymbol: String?,
+    text: NSAttributedString,
+    embed: FeedRowEmbedLayoutInput?,
+    typography t: FeedRowTypography,
+    scale: CGFloat
+  ) -> (FeedRowPostSectionLayout, CGFloat) {
+    let m = FeedRowMetrics.self
 
     // The avatar is centered in its column, which sits inside the column's padding.
     let avatarX = laneX + m.rowHorizontal + m.avatarColumnInset + (m.avatarColumnWidth - m.avatarSize) / 2
     let avatarFrame = CGRect(
-      x: avatarX, y: postOriginY + m.avatarColumnInset, width: m.avatarSize, height: m.avatarSize)
+      x: avatarX, y: originY + m.avatarColumnInset, width: m.avatarSize, height: m.avatarSize)
     let contentX = laneX + m.rowHorizontal + m.avatarColumnInset * 2 + m.avatarColumnWidth + m.columnSpacing
     let contentWidth = max(0, laneX + laneWidth - m.rowHorizontal - contentX)
-    let contentTop = postOriginY + m.contentTop
+    let contentTop = originY + m.contentTop
 
     // Header line: name [badge] [handle] · time ............ [options]
     // The line and the options button (the ellipsis glyph and its padding) are top-aligned inside
@@ -253,12 +353,12 @@ enum FeedRowLayoutEngine {
       t.nameLine?.height(lines: 1) ?? t.name.lineHeight, t.metadataLine?.height(lines: 1) ?? t.metadata.lineHeight)
     let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight), scale: scale)
     let headerHeight = max(headerLineHeight, optionsHeight)
-    let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + input.timeText)
+    let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + timeText)
     let timeGap = m.headerSpacing
     let available = max(0, optionsFrame.minX - m.headerSpacing - headerX - timeWidth - timeGap)
-    let badgeSide = input.verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
+    let badgeSide = verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
     let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
-    let nameWidth = min(t.singleLineNameWidth(input.displayName), max(0, available - badgeSpace))
+    let nameWidth = min(t.singleLineNameWidth(displayName), max(0, available - badgeSpace))
     let nameFrame = CGRect(x: headerX, y: contentTop, width: nameWidth, height: lineHeight)
     var cursor = nameFrame.maxX
     var badgeFrame: CGRect?
@@ -268,22 +368,22 @@ enum FeedRowLayoutEngine {
       cursor = badge.maxX
     }
     // HandleFitLayout rule: full width if it fits, truncated if >= minimum, else hidden.
-    let handleIdeal = t.singleLineHandleWidth(input.handle)
-    let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
+    let handleIdeal = t.singleLineHandleWidth(handle)
+    let handleGap = displayName.isEmpty ? 0 : m.headerSpacing
     let handleRoom = available - (cursor - headerX) - handleGap
     var handleFrame: CGRect?
     if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
-      let handle = CGRect(x: cursor + handleGap, y: contentTop, width: min(handleIdeal, handleRoom), height: lineHeight)
-      handleFrame = handle
-      cursor = handle.maxX
+      let handleRect = CGRect(x: cursor + handleGap, y: contentTop, width: min(handleIdeal, handleRoom), height: lineHeight)
+      handleFrame = handleRect
+      cursor = handleRect.maxX
     }
     let timeFrame = CGRect(x: cursor + timeGap, y: contentTop, width: timeWidth, height: lineHeight)
 
     let textWidth = max(0, contentWidth - m.textHorizontal * 2)
-    let measuredTextHeight = pixelCeil(textHeight(input.text, width: textWidth), scale: scale)
+    let measuredTextHeight = pixelCeil(textHeight(text, width: textWidth), scale: scale)
     // A post without text has no text view: its padding is absent above and below the empty frame,
     // while the record text's own padding and the column spacing remain, as in the SwiftUI row.
-    let missingTextInset = input.text.length > 0 ? 0 : m.textHorizontal
+    let missingTextInset = text.length > 0 ? 0 : m.textHorizontal
     let textFrame = CGRect(
       x: contentX + m.textHorizontal, y: contentTop + headerHeight + m.textTop - missingTextInset,
       width: textWidth, height: measuredTextHeight)
@@ -291,7 +391,7 @@ enum FeedRowLayoutEngine {
     let belowTextY = textFrame.maxY + m.textBottom - missingTextInset
     let embedLayout: FeedRowEmbedLayout?
     let actionTop: CGFloat
-    if let embedInput = input.embed {
+    if let embedInput = embed {
       let embedWidth = max(0, contentWidth - m.embedTrailing)
       let computed = layoutEmbed(
         embedInput, origin: CGPoint(x: contentX, y: belowTextY), width: embedWidth,
@@ -305,25 +405,25 @@ enum FeedRowLayoutEngine {
 
     let actionBarFrame = CGRect(x: contentX, y: actionTop, width: contentWidth, height: m.actionBarHeight)
     let contentBottom = actionBarFrame.maxY + m.actionBarBottom
-    let rowBottom = max(contentBottom, avatarFrame.maxY + m.avatarColumnInset)
+    let sectionBottom = max(contentBottom, avatarFrame.maxY + m.avatarColumnInset)
+    let snappedSectionHeight = nearestPixel(max(0, sectionBottom - originY), scale: scale, tiesUp: true)
     let postContainerFrame = CGRect(
       x: laneX + m.rowHorizontal,
-      y: postOriginY,
+      y: originY,
       width: max(0, laneWidth - m.rowHorizontal * 2),
-      height: max(0, rowBottom - postOriginY))
-    let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
-    let dividerTop = nearestPixel(rowBottom, scale: scale, tiesUp: false)
-    let dividerBottom = min(
-      height,
-      max(dividerTop + 1 / scale, nearestPixel(rowBottom + m.dividerHeight, scale: scale, tiesUp: true)))
-    let dividerFrame = CGRect(x: 0, y: dividerTop, width: rowWidth, height: dividerBottom - dividerTop)
-    return FeedRowLayout(
-      width: rowWidth, height: height,
-      repostBannerFrame: repostBannerFrame, postContainerFrame: postContainerFrame,
-      avatarFrame: avatarFrame, nameFrame: nameFrame,
-      badgeFrame: badgeFrame, handleFrame: handleFrame, timeFrame: timeFrame,
-      optionsButtonFrame: optionsFrame, textFrame: textFrame, embedLayout: embedLayout,
-      actionBarFrame: actionBarFrame, dividerFrame: dividerFrame)
+      height: snappedSectionHeight)
+
+    return (FeedRowPostSectionLayout(
+      postContainerFrame: postContainerFrame,
+      avatarFrame: avatarFrame,
+      nameFrame: nameFrame,
+      badgeFrame: badgeFrame,
+      handleFrame: handleFrame,
+      timeFrame: timeFrame,
+      optionsButtonFrame: optionsFrame,
+      textFrame: textFrame,
+      embedLayout: embedLayout,
+      actionBarFrame: actionBarFrame), sectionBottom)
   }
 
   // MARK: - Embed Layouts

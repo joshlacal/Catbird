@@ -70,5 +70,12 @@ enum FeedRowMetrics {
   // MARK: - Record With Media (PostEmbed.recordWithMediaEmbed)
 
   static let recordWithMediaSpacing: CGFloat = 8
+
+  // MARK: - Reply Context Parent Post (EnhancedFeedPost.FeedStandardThread + AuthorAvatarColumn)
+
+  static let parentPostBottom: CGFloat = 6                         // EnhancedFeedPost.baseUnit * 2
+  static let threadLineWidth: CGFloat = 2                          // AuthorAvatarColumn.parentPostIndicator
+  static let threadLineTopOffset: CGFloat = avatarSize + avatarColumnInset * 3    // 48 + 9 = 57
+  static let threadLineBottomTrim: CGFloat = avatarSize + avatarColumnInset * 2   // 48 + 6 = 54
 }
 #endif

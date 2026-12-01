@@ -387,5 +387,32 @@ struct FeedRowLayoutEngineTests {
     #expect(quote.imagesLayout?.slotFrames.count == 1)
     #expect(abs(layout.actionBarFrame.minY - (quote.frame.maxY + FeedRowMetrics.embedToActionBar)) < 0.001)
   }
+
+  @Test("Native 2-post reply context stacks parent above main post with 6pt gap and centered thread line")
+  func twoPostReplyContextLayout() throws {
+    let base = try input(text: "Reply body text", displayScale: 3)
+    let parentBase = try input(text: "Parent body text", displayScale: 3)
+    let parentOnly = FeedRowLayoutEngine.layout(parentBase)
+    let replyOnly = FeedRowLayoutEngine.layout(base)
+    let combinedInput = FeedRowLayoutInput(
+      postID: base.postID, width: base.width, typography: base.typography, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+      contentSignature: base.contentSignature, displayScale: 3,
+      parentPost: .init(
+        displayName: parentBase.displayName, handle: parentBase.handle, timeText: parentBase.timeText,
+        verificationSymbol: nil, text: parentBase.text, embed: nil))
+    let combined = FeedRowLayoutEngine.layout(combinedInput)
+    let parent = try #require(combined.parentPostLayout)
+    let line = try #require(combined.threadLineFrame)
+
+    #expect(parent.postContainerFrame.minY == FeedRowMetrics.rowTop)
+    #expect(abs(parent.postContainerFrame.height - parentOnly.postContainerFrame.height) < 0.001)
+    #expect(abs(combined.postContainerFrame.minY - (parent.postContainerFrame.maxY + FeedRowMetrics.parentPostBottom)) < 0.001)
+    #expect(abs(combined.postContainerFrame.height - replyOnly.postContainerFrame.height) < 0.001)
+    #expect(abs(line.midX - parent.avatarFrame.midX) < 0.001)
+    #expect(line.width == FeedRowMetrics.threadLineWidth)
+    #expect(abs(line.minY - (FeedRowMetrics.rowTop + FeedRowMetrics.threadLineTopOffset)) < 0.001)
+    #expect(abs(line.height - max(0, parent.postContainerFrame.height - FeedRowMetrics.threadLineBottomTrim)) < 0.001)
+  }
 }
 #endif

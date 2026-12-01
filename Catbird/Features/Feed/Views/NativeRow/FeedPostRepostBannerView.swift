@@ -136,10 +136,17 @@ final class FeedPostRepostBannerView: UIView {
   }
 
   /// Expand the vertical touch area to meet `ControlHeight.minHitTarget` (44pt) cleanly without
-  /// stealing taps from the row below.
+  /// overlapping the avatar below (`FeedRowMetrics.repostBannerBottom` gap).
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    let verticalPad = max(0, (ControlHeight.minHitTarget - bounds.height) / 2)
-    let expanded = bounds.insetBy(dx: 0, dy: -verticalPad)
+    let needed = max(0, ControlHeight.minHitTarget - bounds.height)
+    let bottomPad = min(needed / 2, FeedRowMetrics.repostBannerBottom)
+    let topPad = max(0, needed - bottomPad)
+    let expanded = CGRect(
+      x: bounds.minX,
+      y: bounds.minY - topPad,
+      width: bounds.width,
+      height: bounds.height + topPad + bottomPad
+    )
     return expanded.contains(point)
   }
 

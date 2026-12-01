@@ -486,7 +486,114 @@ struct NativeFeedPostCellTests {
     #expect(!card.isHidden)
     #expect(cell.tapOpensPost(at: center(of: card.frame)) == false)
     #expect(card.accessibilityActivate())
-    #expect(recorder.openedPostURIs == [quoteURI.uriString()])
+    #expect(card.accessibilityContainerViewForTesting.accessibilityActivate())
+    #expect(recorder.openedPostURIs == [quoteURI.uriString(), quoteURI.uriString()])
+  }
+
+  @Test("Repost banner sits behind avatarView and clamps downward hit expansion to gap")
+  func repostBannerZOrderAndHitBounds() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "reposted text")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let input = FeedRowLayoutInput(
+      postID: "rp-hit", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, hasRepostBanner: true)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let repost = NativeFeedRowRepostContent(
+      reposterDID: "did:plc:reposter", reposterName: "Reposter", verification: nil,
+      text: "Reposted by Reposter", accessibilityLabel: "Reposted by Reposter")
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, repost: repost)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let banner = try #require(cell.repostBannerViewForTesting)
+    let bannerIndex = try #require(cell.contentView.subviews.firstIndex(of: banner))
+    let avatarIndex = try #require(cell.contentView.subviews.firstIndex(of: cell.avatarViewForTesting))
+    #expect(bannerIndex < avatarIndex)
+
+    // Point at top of avatarView must NOT hit repostBannerView.
+    let avatarTopInBanner = cell.contentView.convert(
+      CGPoint(x: cell.avatarViewForTesting.frame.midX, y: cell.avatarViewForTesting.frame.minY + 1),
+      to: banner)
+    #expect(banner.point(inside: avatarTopInBanner, with: nil) == false)
+    // Point inside the 6pt gap below the banner is still hittable.
+    #expect(banner.point(inside: CGPoint(x: 20, y: banner.bounds.maxY + FeedRowMetrics.repostBannerBottom - 0.5), with: nil))
+  }
+
+  @Test("Native 2-post reply cell renders parent and child independently and routes taps to each post")
+  func twoPostReplyCellLayoutAndTapRouting() throws {
+    let recorder = ActionRecorder()
+    let cached = try FeedRowTestPosts.cachedPost(text: "Child reply text", langs: ["en"], asReply: true, postKey: "child")
+    let item = try cached.feedViewPost
+    guard case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent else {
+      Issue.record("Expected parent post")
+      return
+    }
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let base = try NativeFeedRowTestFactory.content(text: "Child reply text")
+    let parentText = NSAttributedString(string: "Parent post body", attributes: [.font: typography.body])
+    let input = FeedRowLayoutInput(
+      postID: "reply-cell", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3,
+      parentPost: .init(
+        displayName: "Parent Author", handle: "@parent.test", timeText: "10m",
+        verificationSymbol: nil, text: parentText, embed: nil))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let parentState = FeedActionBarState(
+      postURI: parentPost.uri.uriString(), replyCount: 2, isReplyDisabled: false,
+      repostCount: 1, isReposted: false, isQuoteDisabled: false, likeCount: 3, isLiked: false,
+      isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: false,
+      fonts: base.actionBarState.fonts)
+    let parentContent = NativeFeedRowContent.ParentPostContent(
+      post: parentPost, text: parentText, displayName: "Parent Author", handle: "@parent.test",
+      timeText: "10m", timeAccessibilityLabel: "10 minutes ago", verification: nil,
+      actionBarState: parentState, actionBarCounts: nil, avatarURL: nil, embed: nil,
+      presentation: nil)
+    let content = NativeFeedRowContent(
+      post: item.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, parentPost: parentContent)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let parentSection = try #require(cell.parentSectionViewForTesting)
+    let threadLine = try #require(cell.threadLineViewForTesting)
+    let parentLayout = try #require(layout.parentPostLayout)
+    #expect(!parentSection.isHidden)
+    #expect(!threadLine.isHidden)
+    #expect(abs(parentSection.frame.minX - parentLayout.postContainerFrame.minX) < 0.001)
+    #expect(abs(parentSection.frame.minY - parentLayout.postContainerFrame.minY) < 0.001)
+    #expect(abs(parentSection.frame.width - parentLayout.postContainerFrame.width) < 0.001)
+    #expect(abs(parentSection.frame.height - parentLayout.postContainerFrame.height) < 0.001)
+    #expect(parentSection.accessibilityIdentifier == "post.\(parentPost.uri.uriString())")
+    #expect(parentSection.textViewForTesting.accessibilityIdentifier == NativeFeedPostCell.textAccessibilityIdentifier)
+
+    // Tap in parent post text opens parent post; tap in main post text opens main post.
+    let parentTarget = cell.tapTargetPost(at: center(of: parentLayout.textFrame))
+    #expect(parentTarget?.uri == parentPost.uri)
+    let childTarget = cell.tapTargetPost(at: center(of: layout.textFrame))
+    #expect(childTarget?.uri == item.post.uri)
+    // Tap on parent avatar does NOT open post.
+    #expect(cell.tapTargetPost(at: center(of: parentLayout.avatarFrame)) == nil)
+
+    cell.prepareForReuse()
+    #expect(parentSection.isHidden)
+    #expect(threadLine.isHidden)
   }
 
   // MARK: - Helpers

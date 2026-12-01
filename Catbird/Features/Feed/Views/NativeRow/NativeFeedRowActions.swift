@@ -175,6 +175,24 @@ struct NativeFeedRowContent {
   /// Follows the "Larger alt text badges" accessibility preference.
   var largerAltTextBadges: Bool = false
 
+  /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
+  struct ParentPostContent {
+    let post: AppBskyFeedDefs.PostView
+    let text: NSAttributedString
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let timeAccessibilityLabel: String
+    let verification: VerificationBadgeKind?
+    let actionBarState: FeedActionBarState
+    let actionBarCounts: FeedActionBarCounts?
+    let avatarURL: URL?
+    let embed: NativeFeedRowEmbedContent?
+    let presentation: Presentation?
+  }
+  /// Optional parent post rendered above the main post with a vertical thread line.
+  var parentPost: ParentPostContent? = nil
+
   /// Header and accessibility values built with the row before its cell is dequeued.
   struct Presentation {
     let authorDID: String

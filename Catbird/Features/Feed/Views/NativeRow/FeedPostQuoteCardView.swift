@@ -23,7 +23,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var currentURI: ATProtocolURI?
   private var currentColors: NativeFeedRowCardColors = .fallback
   private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
-  private let accessibilityContainerButton = UIButton(type: .custom)
+  private let accessibilityContainerView = QuoteCardAccessibilityElementView()
 
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
@@ -33,6 +33,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var nameLabelForTesting: UILabel { nameLabel }
   var bodyLabelForTesting: UILabel { bodyLabel }
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
+
+  var accessibilityContainerViewForTesting: UIView { accessibilityContainerView }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -65,12 +67,15 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     bodyLabel.isHidden = true
     addSubview(bodyLabel)
 
-    accessibilityContainerButton.isUserInteractionEnabled = false
-    accessibilityContainerButton.isAccessibilityElement = true
-    accessibilityContainerButton.accessibilityTraits = .button
-    accessibilityContainerButton.accessibilityHint = String(
+    accessibilityContainerView.isUserInteractionEnabled = false
+    accessibilityContainerView.isAccessibilityElement = true
+    accessibilityContainerView.accessibilityTraits = .button
+    accessibilityContainerView.accessibilityHint = String(
       localized: "Opens quoted post", comment: "VoiceOver hint for tapping a quoted post card")
-    addSubview(accessibilityContainerButton)
+    accessibilityContainerView.onActivate = { [weak self] in
+      self?.performOpenQuotedPost() ?? false
+    }
+    addSubview(accessibilityContainerView)
 
     cardTap.delegate = self
     addGestureRecognizer(cardTap)
@@ -146,7 +151,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       bodyLabel.isHidden = true
     }
 
-    var a11yElements: [Any] = [accessibilityContainerButton]
+    var a11yElements: [Any] = [accessibilityContainerView]
     if let imagesContent = content.images, let imagesLayout = layout.imagesLayout {
       let grid: FeedPostImageGridView
       if let existing = imagesView {
@@ -188,8 +193,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     if let bodyText = content.bodyAttributedText?.string, !bodyText.isEmpty {
       spokenParts.append(bodyText)
     }
-    accessibilityContainerButton.accessibilityLabel = spokenParts.joined(separator: ". ")
-    accessibilityContainerButton.frame = CGRect(
+    accessibilityContainerView.accessibilityLabel = spokenParts.joined(separator: ". ")
+    accessibilityContainerView.frame = CGRect(
       x: 0, y: 0, width: layout.frame.width,
       height: layout.imagesLayout?.frame.minY ?? layout.frame.height
     )
@@ -206,7 +211,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       imagesView.prepareForReuse()
       if !imagesView.isHidden { imagesView.isHidden = true }
     }
-    accessibilityContainerButton.accessibilityLabel = nil
+    accessibilityContainerView.accessibilityLabel = nil
     accessibilityElements = nil
   }
 
@@ -226,14 +231,26 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   }
 
   @objc private func quoteTapped() {
-    guard let currentURI else { return }
-    onOpenQuotedPost?(currentURI)
+    _ = performOpenQuotedPost()
   }
 
-  override func accessibilityActivate() -> Bool {
+  private func performOpenQuotedPost() -> Bool {
     guard let currentURI, let onOpenQuotedPost else { return false }
     onOpenQuotedPost(currentURI)
     return true
+  }
+
+  override func accessibilityActivate() -> Bool {
+    performOpenQuotedPost()
+  }
+}
+
+/// Non-interactive VoiceOver element for the quote card body whose activation opens the quoted post.
+private final class QuoteCardAccessibilityElementView: UIView {
+  var onActivate: (() -> Bool)?
+
+  override func accessibilityActivate() -> Bool {
+    onActivate?() ?? false
   }
 }
 #endif

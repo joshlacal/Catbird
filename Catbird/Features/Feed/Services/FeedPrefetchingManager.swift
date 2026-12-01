@@ -172,13 +172,23 @@ actor FeedPrefetchingManager {
       )
 
       // Skip embed images if media is blurred or filtered by moderation
-      if isMediaFilteredOrBlurred(post: feedViewPost.post, policy: policy) {
-        continue
+      if !isMediaFilteredOrBlurred(post: feedViewPost.post, policy: policy),
+         let embed = feedViewPost.post.embed {
+        await prefetchEmbedContentOptimized(embed: embed, policy: policy, scale: scale)
       }
 
-      // Prefetch embed images
-      if let embed = feedViewPost.post.embed {
-        await prefetchEmbedContentOptimized(embed: embed, policy: policy, scale: scale)
+      // Prefetch parent post avatar & embeds for 2-post reply context rows
+      if feedViewPost.reason == nil,
+         case .appBskyFeedDefsPostView(let parentPost) = feedViewPost.reply?.parent {
+        await prefetchAvatarImageOptimized(
+          for: parentPost.author,
+          policy: policy,
+          scale: scale
+        )
+        if !isMediaFilteredOrBlurred(post: parentPost, policy: policy),
+           let parentEmbed = parentPost.embed {
+          await prefetchEmbedContentOptimized(embed: parentEmbed, policy: policy, scale: scale)
+        }
       }
     }
   }
@@ -266,6 +276,16 @@ actor FeedPrefetchingManager {
           if !self.isMediaFilteredOrBlurred(post: post.post, policy: policy),
              let embed = post.post.embed {
             await self.prefetchEmbedContentOptimized(embed: embed, policy: policy, scale: scale)
+          }
+
+          // Prefetch parent post avatar & embeds for 2-post reply context rows
+          if post.reason == nil,
+             case .appBskyFeedDefsPostView(let parentPost) = post.reply?.parent {
+            await self.prefetchAvatarImageOptimized(for: parentPost.author, policy: policy, scale: scale)
+            if !self.isMediaFilteredOrBlurred(post: parentPost, policy: policy),
+               let parentEmbed = parentPost.embed {
+              await self.prefetchEmbedContentOptimized(embed: parentEmbed, policy: policy, scale: scale)
+            }
           }
         }
         activeTasks += 1

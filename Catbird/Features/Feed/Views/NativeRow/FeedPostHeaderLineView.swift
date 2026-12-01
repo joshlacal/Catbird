@@ -69,17 +69,37 @@ final class FeedPostHeaderLineView: UIView {
     handleAttributedText: NSAttributedString? = nil,
     timeAttributedText: NSAttributedString? = nil
   ) {
+    configure(
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, handleFrame: layout.handleFrame,
+      timeFrame: layout.timeFrame, displayName: displayName, handle: handle, timeText: timeText,
+      timeAccessibilityLabel: timeAccessibilityLabel, verification: verification, typography: typography,
+      metadataColor: metadataColor, origin: CGPoint(x: originX, y: 0),
+      hideVerificationBadges: hideVerificationBadges, nameAttributedText: nameAttributedText,
+      handleAttributedText: handleAttributedText, timeAttributedText: timeAttributedText)
+  }
+
+  /// Configures the header line using explicit frames offset by `origin`, allowing reuse inside
+  /// nested containers (such as a parent post section).
+  func configure(
+    nameFrame: CGRect, badgeFrame: CGRect?, handleFrame: CGRect?, timeFrame: CGRect,
+    displayName: String, handle: String, timeText: String,
+    timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
+    metadataColor: UIColor, origin: CGPoint, hideVerificationBadges: Bool,
+    nameAttributedText: NSAttributedString? = nil,
+    handleAttributedText: NSAttributedString? = nil,
+    timeAttributedText: NSAttributedString? = nil
+  ) {
     func local(_ frame: CGRect, _ line: AppLineHeightPlacement?) -> CGRect {
-      let frame = frame.offsetBy(dx: -originX, dy: 0)
+      let frame = frame.offsetBy(dx: -origin.x, dy: -origin.y)
       return line?.labelFrame(textFrame: frame) ?? frame
     }
 
     nameLabel.attributedText = nameAttributedText ?? NSAttributedString(
       string: displayName,
       attributes: typography.nameHeaderAttributes)
-    nameLabel.frame = local(layout.nameFrame, typography.nameLine)
+    nameLabel.frame = local(nameFrame, typography.nameLine)
 
-    if let handleFrame = layout.handleFrame {
+    if let handleFrame {
       handleLabel.attributedText = handleAttributedText ?? NSAttributedString(
         string: handle,
         attributes: Self.attributes(
@@ -97,9 +117,9 @@ final class FeedPostHeaderLineView: UIView {
         font: typography.metadata, kerning: 0, color: metadataColor,
         paragraphStyle: typography.timeParagraphStyle))
     timeLabel.accessibilityLabel = timeAccessibilityLabel
-    timeLabel.frame = local(layout.timeFrame, typography.metadataLine)
+    timeLabel.frame = local(timeFrame, typography.metadataLine)
 
-    if let badgeFrame = layout.badgeFrame, let verification, !hideVerificationBadges {
+    if let badgeFrame, let verification, !hideVerificationBadges {
       if badgeKind != verification {
         badgeKind = verification
         badgeView.image = UIImage(systemName: verification.symbolName)

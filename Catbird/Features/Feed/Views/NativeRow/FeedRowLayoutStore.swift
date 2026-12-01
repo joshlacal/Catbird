@@ -34,6 +34,14 @@ final class FeedRowLayoutStore {
     let hasRepostBanner: Bool
     /// Changes with the clock for a quoted post's header time.
     let quoteTimeText: String?
+    /// Whether the row renders a native parent post above the main post.
+    let hasParentPost: Bool
+    /// Changes with the clock for the parent post's header time.
+    let parentTimeText: String?
+    /// Follows hide-verification-badges for the parent post.
+    let parentVerificationSymbol: String?
+    /// Changes with the clock for a quoted post embedded inside the parent post.
+    let parentQuoteTimeText: String?
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -48,6 +56,10 @@ final class FeedRowLayoutStore {
       displayScale = input.displayScale
       hasRepostBanner = input.hasRepostBanner
       quoteTimeText = input.embed?.quoteTimeText
+      hasParentPost = input.parentPost != nil
+      parentTimeText = input.parentPost?.timeText
+      parentVerificationSymbol = input.parentPost?.verificationSymbol
+      parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
     }
   }
 
