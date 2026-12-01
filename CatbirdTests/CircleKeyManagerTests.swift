@@ -129,6 +129,9 @@ actor ScriptedCircleCrypto: CircleCrypto {
   /// Versions whose wrap throws (simulates a mid-way failure).
   var failingVersions: Set<UInt64> = []
   func setFailingVersions(_ value: Set<UInt64>) { failingVersions = value }
+  /// Error every `wrapCircleKey` throws when set (an owner-side failure).
+  var wrapError: (any Error)?
+  func setWrapError(_ value: (any Error)?) { wrapError = value }
   /// Versions whose `openCircleKey` throws (an untrusted or malformed record).
   var throwingOpens: Set<UInt64> = []
   func setThrowingOpens(_ value: Set<UInt64>) { throwingOpens = value }
@@ -148,6 +151,7 @@ actor ScriptedCircleCrypto: CircleCrypto {
     circleID: String, keyVersion: UInt64, spaceURI: String, reason: String,
     memberDIDs: [String], circleKey: Data, createdAt: Date
   ) async throws -> CircleKeyWrapOutcome {
+    if let wrapError { throw wrapError }
     if failingVersions.contains(keyVersion) { throw CircleError.upstreamUnavailable }
     wraps.append(WrapCall(keyVersion: keyVersion, reason: reason, memberDIDs: memberDIDs, createdAt: createdAt))
     let excluded = memberDIDs.compactMap { did in exclusions[did].map { (did: did, reason: $0) } }

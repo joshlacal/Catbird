@@ -17,6 +17,7 @@ protocol LinkCreationDelegate: AnyObject {
 
 #if os(iOS)
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Custom UITextView with Link Menu Support
 
@@ -25,6 +26,16 @@ class LinkEditableTextView: UITextView {
     var requestFocusOnAttach: Bool = false
     var onLayoutWidthChange: ((UITextView) -> Void)?
     private var lastLayoutWidth: CGFloat = 0
+    var onAdaptiveImageInput: ((NSAdaptiveImageGlyph) -> Void)?
+
+    override func insert(_ adaptiveImageGlyph: NSAdaptiveImageGlyph, replacementRange: UITextRange) {
+        if let onAdaptiveImageInput {
+            onAdaptiveImageInput(adaptiveImageGlyph)
+        } else {
+            super.insert(adaptiveImageGlyph, replacementRange: replacementRange)
+        }
+    }
+
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -94,8 +105,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   @Binding var pendingSelectionRange: NSRange?
   
   let placeholder: String
-  let onImagePasted: (UIImage) -> Void
-  let onGenmojiDetected: ([String]) -> Void
+  let onMediaPasted: ([NSItemProvider]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
   var focusOnAppear: Bool = false
@@ -166,6 +176,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   func makeUIView(context: Context) -> UITextView {
     let textView = LinkEditableTextView()
     textView.delegate = context.coordinator
+    textView.onAdaptiveImageInput = { [weak coordinator = context.coordinator] glyph in
+      coordinator?.onMediaPasted([ComposerImageInput.provider(for: glyph)])
+    }
     textView.onLayoutWidthChange = { [weak coordinator = context.coordinator] textView in
       coordinator?.updateHeight(for: textView)
     }
@@ -223,8 +236,10 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         "public.plain-text",
         "public.html",
         "public.url",
-        "public.image",
-        "com.apple.adaptive-image-glyph"
+        UTType.image.identifier,
+        UTType.rtfd.identifier,
+        UTType.flatRTFD.identifier,
+        ComposerImageInput.adaptiveGlyphIdentifier
       ])
       textView.pasteConfiguration = pasteConfiguration
       textView.pasteDelegate = context.coordinator
@@ -251,6 +266,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   }
   
   func updateUIView(_ uiView: UITextView, context: Context) {
+    context.coordinator.onMediaPasted = onMediaPasted
     // Update font if needed
     var fontChanged = false
     let newFont = getAppropriateFont()
@@ -360,6 +376,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   
   class Coordinator: NSObject, UITextViewDelegate, LinkCreationDelegate, UITextPasteDelegate {
     let parent: EnhancedRichTextEditor
+    var onMediaPasted: ([NSItemProvider]) -> Void
   #if targetEnvironment(macCatalyst)
   // Stored on coordinator to keep UIKit ownership semantics
   private weak var catalystToolbarContainer: UIView?
@@ -447,6 +464,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     
     init(_ parent: EnhancedRichTextEditor) {
       self.parent = parent
+      onMediaPasted = parent.onMediaPasted
       super.init()
     }
     
@@ -490,7 +508,8 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         return
       }
       
-      // Store current state without modifying textView
+      guard !isConvertingAttachments else { return }
+      convertInlineAttachments(in: textView)
       let previousSelectedRange = textView.selectedRange
       guard let currentText = textView.attributedText else { return }
 
@@ -506,11 +525,6 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       // Update placeholder visibility
       updatePlaceholder(parent.placeholder, in: textView)
       notifyHeightChange(textView)
-      
-      // Detect Genmoji (adaptive image glyphs) and traditional emoji patterns
-      if !textView.isFirstResponder {
-        detectAdaptiveImageGlyphs(in: currentText)
-      }
       
       // Reset typing attributes if needed (doesn't modify content)
       resetTypingAttributesIfNeeded(textView, at: previousSelectedRange.location)
@@ -550,17 +564,6 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       parent.onLinkCreationRequested(text, range)
     }
     
-    func textView(_ textView: UITextView, shouldInteractWith textAttachment: NSTextAttachment, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
-      if interaction == .invokeDefaultAction {
-        // Handle image paste
-        if let image = textAttachment.image {
-          parent.onImagePasted(image)
-          return false
-        }
-      }
-      return true
-    }
-    
     func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
       if interaction == .invokeDefaultAction {
         // Handle link taps - you might want to open URLs or show edit options
@@ -576,7 +579,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     }
     
     func textViewDidEndEditing(_ textView: UITextView) {
-      // Safe to sanitize when user is done editing
+      if textView.attributedText?.string.contains("\u{FFFC}") == true {
+        textViewDidChange(textView)
+      }
       sanitizeTextViewIfNeeded(textView)
     }
     
@@ -608,38 +613,29 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       _ textPasteConfigurationSupporting: UITextPasteConfigurationSupporting,
       transform item: UITextPasteItem
     ) {
-      // Allow default handling for most paste operations
-      // This includes proper NSAdaptiveImageGlyph (Genmoji) support
-      item.setDefaultResult()
-    }
-    
-    // MARK: - Genmoji Detection
-    
-    private func detectAdaptiveImageGlyphs(in attributedText: NSAttributedString) {
-      guard #available(iOS 18.0, *) else {
-        // Fallback to legacy string-based detection
-        detectGenmoji(in: attributedText.string)
+      let provider = item.itemProvider
+      guard ComposerImageInput.shouldAttachDirectly(provider) else {
+        item.setDefaultResult()
         return
       }
-      
-      var glyphs: [String] = []
-      
-      attributedText.enumerateAttribute(
-        .adaptiveImageGlyph,
-        in: NSRange(location: 0, length: attributedText.length)
-      ) { value, range, stop in
-        if let glyph = value as? NSAdaptiveImageGlyph {
-          // Use content description for accessibility and logging
-          glyphs.append(glyph.contentDescription)
-        }
-      }
-      
-      if !glyphs.isEmpty {
-        parent.onGenmojiDetected(glyphs)
-        rtLogger.debug("Detected \(glyphs.count) adaptive image glyphs: \(glyphs)")
-      }
+      onMediaPasted([provider])
+      item.setNoResult()
     }
-    
+
+    private var isConvertingAttachments = false
+
+    private func convertInlineAttachments(in textView: UITextView) {
+      guard let text = textView.attributedText,
+            let converted = ComposerImageInput.extractAttachments(from: text, selection: textView.selectedRange)
+      else { return }
+
+      isConvertingAttachments = true
+      defer { isConvertingAttachments = false }
+      textView.attributedText = converted.text
+      textView.selectedRange = converted.selection
+      onMediaPasted(converted.providers)
+    }
+
     private func updateLinkFacetsForTextChange(in textView: UITextView) {
       // This would need more sophisticated logic to track text changes
       // and update link facet ranges accordingly
@@ -704,20 +700,6 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         placeholderLabel?.font = currentTypingFont
       }
       placeholderLabel?.isHidden = !textView.text.isEmpty
-    }
-    
-    private func detectGenmoji(in text: String) {
-      // Simple genmoji detection - look for :emoji_name: patterns
-      let pattern = ":[a-zA-Z0-9_]+:"
-      let regex = try? NSRegularExpression(pattern: pattern)
-      let ns = text as NSString
-      let full = NSRange(location: 0, length: ns.length)
-      let matches = regex?.matches(in: text, range: full) ?? []
-      let genmojis = matches.map { ns.substring(with: $0.range) }
-      
-      if !genmojis.isEmpty {
-        parent.onGenmojiDetected(genmojis)
-      }
     }
     
     func updateFontRelatedSettings(in textView: UITextView) {

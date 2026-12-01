@@ -1107,7 +1107,7 @@ struct EncryptedCircleManagementTests {
     let model = h.model()
     model.knownHandles = [H.dave.didString(): "dave.test"]
 
-    guard case .checked(let eligible, let ineligible) = await model.eligibleMembers([H.bob, H.dave]) else {
+    guard case .checked(let eligible, let ineligible) = await model.eligibleMembers([H.bob, H.dave], flow: .addMember) else {
       Issue.record("eligibility check failed")
       return
     }
@@ -1144,7 +1144,7 @@ struct EncryptedCircleManagementTests {
       "addMember:\(H.bob.didString())",
       "addMember:\(H.carol.didString())",
       "putMetadata:migratedTo",
-      "activateCircle",
+      "activateCircle"
     ])
     let created = try #require(await h.transport.createdEncrypted.first)
     #expect(created.circleId == H.plaintextCircle.circleId.description)
@@ -1299,6 +1299,68 @@ struct EncryptedCircleManagementTests {
     #expect(!events.contains("addMember:\(H.dave.didString())"))
     #expect(!events.contains("createSpace"))
     #expect(model.circle.isEncrypted)
+  }
+
+  @Test func failedCreateCheckSaysJoinNotCarriedOver() async throws {
+    let h = H()
+    await h.crypto.setFailingVersions([1])
+    let model = CircleManagementViewModel(service: h.service, userDID: H.owner.didString())
+
+    await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.joinCheckFailed)) {
+      _ = try await model.createCircle(name: "Testers", memberDIDs: [H.bob, H.dave])
+    }
+    #expect(model.state == .failed(message: "Couldn't check which members can join this encrypted Circle. Try again."))
+    #expect(await h.transport.events.isEmpty)
+  }
+
+  @Test func ownerSideRejectionNeedsAttentionInEveryFlow() async throws {
+    let h = H()
+    await h.crypto.setWrapError(CircleCryptoError.untrusted("own epoch chain does not verify"))
+    let creator = CircleManagementViewModel(service: h.service, userDID: H.owner.didString())
+
+    await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.eligibilityNeedsAttention)) {
+      _ = try await creator.createCircle(name: "Testers", memberDIDs: [H.bob])
+    }
+    #expect(creator.state == .failed(message: CircleManagementCopy.eligibilityNeedsAttention))
+
+    await h.transport.setRoster(H.plaintextCircle.uri, [H.bob])
+    await h.transport.setMetadata(H.plaintextCircle.uri, h.metadata(history: nil, circle: H.plaintextCircle))
+    let upgrader = h.model(H.plaintextCircle)
+    await upgrader.loadMembers()
+    await upgrader.prepareUpgrade()
+    #expect(upgrader.upgradeBlockedReason == CircleManagementCopy.eligibilityNeedsAttention)
+    #expect(upgrader.canConfirmUpgrade == false)
+    #expect(await h.transport.events.isEmpty)
+  }
+
+  @Test func eligibilityFailureIsClassifiedByTypeOnly() {
+    let cases: [(error: any Error, expected: CircleEligibilityFailure)] = [
+      (CircleCryptoError.unavailable("own epoch missing"), .temporary),
+      (CircleError.upstreamUnavailable, .temporary),
+      (URLError(.networkConnectionLost), .temporary),
+      (CircleCryptoError.untrusted("bad chain"), .needsAttention),
+      (CircleCryptoError.malformed("bad record"), .needsAttention),
+      (CircleCryptoError.notOpenable("tag"), .needsAttention),
+      (CircleError.ownerMismatch, .needsAttention)
+    ]
+    for (error, expected) in cases {
+      let actual = CircleEligibilityFailure(error)
+      #expect(actual == expected, "\(error)")
+    }
+  }
+
+  @Test func eligibilityFailureCopyFollowsFlow() {
+    let cases: [(CircleEligibilityFailure, CircleEligibilityFlow, String)] = [
+      (.temporary, .upgrade, CircleManagementCopy.eligibilityCheckFailed),
+      (.temporary, .create, CircleManagementCopy.joinCheckFailed),
+      (.temporary, .addMember, CircleManagementCopy.joinCheckFailed),
+      (.needsAttention, .create, CircleManagementCopy.eligibilityNeedsAttention),
+      (.needsAttention, .upgrade, CircleManagementCopy.eligibilityNeedsAttention)
+    ]
+    for (failure, flow, expected) in cases {
+      let actual = CircleManagementCopy.eligibilityFailure(failure, flow: flow)
+      #expect(actual == expected)
+    }
   }
 
   @Test func createStaysPlaintextWhenNotEnrolled() async throws {
