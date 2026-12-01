@@ -12,12 +12,14 @@ struct FloatingGlassSegmentedControlTests {
   func liquidGlassCapsuleConfigurationAndHeight() throws {
     guard #available(iOS 26.0, *) else { return }
 
+    let fontManager = FontManager()
     let view = FloatingGlassSegmentedControlView(frame: CGRect(x: 0, y: 0, width: 358, height: 44))
     view.configure(
       titles: ProfileTab.userTabs.map(\.title),
       selectedIndex: 0,
       accessibilityIdentifier: "profileTabPicker",
-      accessibilityLabel: "Profile sections"
+      accessibilityLabel: "Profile sections",
+      fontManager: fontManager
     )
     view.setNeedsLayout()
     view.layoutIfNeeded()
@@ -39,6 +41,61 @@ struct FloatingGlassSegmentedControlTests {
     #expect(view.bounds.height >= ControlHeight.minHitTarget)
     #expect(view.segmentedControl.accessibilityIdentifier == "profileTabPicker")
     #expect(view.segmentedControl.accessibilityLabel == "Profile sections")
+  }
+
+  @Test("Applies FontManager typography via AppUIFont and refreshes on settings changes")
+  func appliesAppTypographyAndRefreshes() throws {
+    guard #available(iOS 26.0, *) else { return }
+
+    let fontManager = FontManager()
+    fontManager.fontStyle = "system"
+    fontManager.fontSize = "default"
+    fontManager.dynamicTypeEnabled = false
+
+    let view = FloatingGlassSegmentedControlView()
+    view.configure(
+      titles: ProfileTab.userTabs.map(\.title),
+      selectedIndex: 0,
+      accessibilityIdentifier: "profileTabPicker",
+      accessibilityLabel: "Profile sections",
+      fontManager: fontManager
+    )
+
+    let defaultNormalAttrs = try #require(view.segmentedControl.titleTextAttributes(for: .normal))
+    let defaultSelectedAttrs = try #require(view.segmentedControl.titleTextAttributes(for: .selected))
+    let defaultNormalFont = try #require(defaultNormalAttrs[.font] as? UIFont)
+    let defaultSelectedFont = try #require(defaultSelectedAttrs[.font] as? UIFont)
+    // Preserve native Liquid Glass contrast by not hardcoding foregroundColor.
+    #expect(defaultNormalAttrs[.foregroundColor] == nil)
+    #expect(defaultSelectedAttrs[.foregroundColor] == nil)
+    #expect(abs(defaultNormalFont.pointSize - Typography.Size.footnote) < 0.01)
+    #expect(abs(defaultSelectedFont.pointSize - Typography.Size.footnote) < 0.01)
+
+    // Switch to monospaced + extraLarge and verify UIKit title attributes update.
+    fontManager.fontStyle = "monospaced"
+    fontManager.fontSize = "extraLarge"
+    view.applyTypography(fontManager: fontManager)
+
+    let updatedNormalAttrs = try #require(view.segmentedControl.titleTextAttributes(for: .normal))
+    let updatedSelectedAttrs = try #require(view.segmentedControl.titleTextAttributes(for: .selected))
+    let updatedNormalFont = try #require(updatedNormalAttrs[.font] as? UIFont)
+    let updatedSelectedFont = try #require(updatedSelectedAttrs[.font] as? UIFont)
+    let expectedNormal = AppUIFont.font(
+      fontManager,
+      size: Typography.Size.footnote,
+      weight: .medium,
+      textStyle: .footnote
+    )
+    let expectedSelected = AppUIFont.font(
+      fontManager,
+      size: Typography.Size.footnote,
+      weight: .semibold,
+      textStyle: .footnote
+    )
+    #expect(updatedNormalFont == expectedNormal)
+    #expect(updatedSelectedFont == expectedSelected)
+    #expect(updatedNormalFont.pointSize > defaultNormalFont.pointSize)
+    #expect(updatedNormalFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
   }
 
   @Test("Creates user and labeler segments and updates dynamically when profile type changes")
@@ -100,19 +157,24 @@ struct FloatingGlassSegmentedControlTests {
     let segments = ProfileTab.userTabs.map {
       FloatingGlassSegmentedControl.Segment(value: $0, title: $0.title)
     }
+    let fontManager = FontManager()
 
-    let representable = FloatingGlassSegmentedControl(
+    let representable = FloatingGlassSegmentedControlRepresentable(
       segments: segments,
       selection: binding,
       accessibilityIdentifier: "profileTabPicker",
-      accessibilityLabel: "Profile sections"
+      accessibilityLabel: "Profile sections",
+      fontManager: fontManager,
+      typographyGeneration: fontManager.generation,
+      dynamicTypeSize: .large,
+      legibilityWeight: .regular
     )
     let coordinator = representable.makeCoordinator()
     let view = FloatingGlassSegmentedControlView()
     coordinator.container = view
     view.segmentedControl.addTarget(
       coordinator,
-      action: #selector(FloatingGlassSegmentedControl<ProfileTab>.Coordinator.valueChanged(_:)),
+      action: #selector(FloatingGlassSegmentedControlRepresentable<ProfileTab>.Coordinator.valueChanged(_:)),
       for: .valueChanged
     )
 
@@ -121,7 +183,8 @@ struct FloatingGlassSegmentedControlTests {
       titles: segments.map(\.title),
       selectedIndex: segments.firstIndex(where: { $0.value == selectedTab }),
       accessibilityIdentifier: "profileTabPicker",
-      accessibilityLabel: "Profile sections"
+      accessibilityLabel: "Profile sections",
+      fontManager: fontManager
     )
     #expect(view.segmentedControl.selectedSegmentIndex == 0)
 
@@ -131,7 +194,8 @@ struct FloatingGlassSegmentedControlTests {
       titles: segments.map(\.title),
       selectedIndex: mediaIndex,
       accessibilityIdentifier: "profileTabPicker",
-      accessibilityLabel: "Profile sections"
+      accessibilityLabel: "Profile sections",
+      fontManager: fontManager
     )
     #expect(view.segmentedControl.selectedSegmentIndex == mediaIndex)
 
@@ -148,9 +212,14 @@ struct FloatingGlassSegmentedControlTests {
     #expect(selectedTab == .more)
   }
 
-  @Test("ProfileTabSelector hosts FloatingGlassSegmentedControl with >= 44pt height on iOS 26+")
+  @Test("ProfileTabSelector hosts FloatingGlassSegmentedControl and observes live FontManager updates")
   func profileTabSelectorHostsFloatingGlassControl() async throws {
     guard #available(iOS 26.0, *) else { return }
+
+    let fontManager = FontManager()
+    fontManager.fontStyle = "system"
+    fontManager.fontSize = "default"
+    fontManager.dynamicTypeEnabled = false
 
     var selectedTab: ProfileTab = .posts
     var path = NavigationPath()
@@ -160,6 +229,7 @@ struct FloatingGlassSegmentedControlTests {
         selectedTab: Binding(get: { selectedTab }, set: { selectedTab = $0 }),
         isLabeler: false
       )
+      .environment(\.fontManager, fontManager)
     )
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 200))
     window.rootViewController = host
@@ -179,6 +249,18 @@ struct FloatingGlassSegmentedControlTests {
     #expect(glassControl.segmentedControl.accessibilityLabel == "Profile sections")
     #expect(glassControl.bounds.height >= ControlHeight.minHitTarget)
 
+    // Live FontManager update propagates automatically through SwiftUI Observation to UIKit.
+    fontManager.fontStyle = "monospaced"
+    fontManager.fontSize = "large"
+    try await Task.sleep(for: .milliseconds(50))
+    host.view.layoutIfNeeded()
+
+    let liveNormalFont = try #require(
+      glassControl.segmentedControl.titleTextAttributes(for: .normal)?[.font] as? UIFont
+    )
+    #expect(liveNormalFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+    #expect(liveNormalFont.pointSize > Typography.Size.footnote)
+
     // Simulate user tapping Replies inside hosted ProfileTabSelector
     glassControl.segmentedControl.selectedSegmentIndex = 1
     glassControl.segmentedControl.sendActions(for: .valueChanged)
@@ -191,6 +273,7 @@ struct FloatingGlassSegmentedControlTests {
       selectedTab: Binding(get: { selectedTab }, set: { selectedTab = $0 }),
       isLabeler: true
     )
+    .environment(\.fontManager, fontManager)
     host.view.setNeedsLayout()
     host.view.layoutIfNeeded()
     try await Task.sleep(for: .milliseconds(50))
