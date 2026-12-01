@@ -133,6 +133,7 @@ struct ConversationView: View {
     // Applied outside the 600pt width cap so the Dim/Black theme fills the
     // whole detail column on iPad, not just the transcript strip.
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+    .chatConversationHeaderOverhang(onTap: { showingConversationInfo = true })
     .navigationTitle(conversationTitle)
     .toolbarTitleDisplayMode(.inline)
     .toolbar(.hidden, for: .tabBar)

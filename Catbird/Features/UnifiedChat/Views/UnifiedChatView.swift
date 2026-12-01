@@ -53,6 +53,7 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
 
   var body: some View {
     chatContent
+      .chatConversationHeaderOverhang(onTap: headerAvatar == nil ? nil : onHeaderTap)
       .navigationTitle(title)
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)

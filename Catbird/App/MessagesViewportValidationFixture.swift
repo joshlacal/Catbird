@@ -109,6 +109,9 @@ struct MessagesViewportValidationFixture: View {
           .environment(sceneContext)
           .environment(\.fontManager, account.fontManager)
           .environment(\.openURL, OpenURLAction { _ in .discarded })
+          .chatConversationHeaderOverhang(
+            onTap: ProcessInfo.processInfo.arguments.contains("--messages-header") ? { NSLog("Messages fixture: chat header tapped") } : nil
+          )
           .navigationTitle(Text(verbatim: source.messages.count == 2 ? "Short local chat" : "Long local chat"))
           .toolbarTitleDisplayMode(.inline)
           .toolbar {
@@ -116,7 +119,8 @@ struct MessagesViewportValidationFixture: View {
               ToolbarItem(placement: .principal) {
                 ChatConversationHeader(
                   title: "Local peer",
-                  isEncrypted: ProcessInfo.processInfo.arguments.contains("--messages-header-encrypted")
+                  isEncrypted: ProcessInfo.processInfo.arguments.contains("--messages-header-encrypted"),
+                  onTap: { NSLog("Messages fixture: chat header tapped") }
                 ) {
                   ChatProfileAvatarView(profile: nil, size: ChatConversationHeaderMetrics.avatarSize)
                 }

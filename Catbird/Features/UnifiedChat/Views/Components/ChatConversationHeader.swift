@@ -15,6 +15,8 @@ enum ChatConversationHeaderMetrics {
   static let avatarSize: CGFloat = AvatarSize.lg
   /// Widest the name capsule grows before the name truncates.
   static let titleMaxWidth: CGFloat = 220
+  /// How far the name capsule hangs below the navigation bar.
+  static let overhang: CGFloat = Space.xxl
 }
 
 struct ChatConversationHeader<Avatar: View>: View {
@@ -76,6 +78,39 @@ struct ChatConversationHeader<Avatar: View>: View {
       )
     } else {
       Text(verbatim: title)
+    }
+  }
+}
+
+// MARK: - Overhang tap target
+
+extension View {
+  /// Lets taps on the part of a `ChatConversationHeader` that hangs below the
+  /// navigation bar open the conversation's details. UIKit delivers touches to
+  /// a bar's title view only inside the bar's bounds, so the name capsule,
+  /// which sits just under the bar, needs a matching target in the content.
+  /// Apply it to the conversation content, inside the same navigation bar.
+  func chatConversationHeaderOverhang(onTap: (() -> Void)?) -> some View {
+    modifier(ChatConversationHeaderOverhangModifier(onTap: onTap))
+  }
+}
+
+private struct ChatConversationHeaderOverhangModifier: ViewModifier {
+  let onTap: (() -> Void)?
+
+  func body(content: Content) -> some View {
+    content.overlay(alignment: .top) {
+      if let onTap {
+        Color.clear
+          .frame(
+            width: ChatConversationHeaderMetrics.titleMaxWidth,
+            height: ChatConversationHeaderMetrics.overhang
+          )
+          .contentShape(Rectangle())
+          .onTapGesture(perform: onTap)
+          // VoiceOver reaches the header itself, which carries the action.
+          .accessibilityHidden(true)
+      }
     }
   }
 }
