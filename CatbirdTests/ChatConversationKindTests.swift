@@ -341,6 +341,16 @@ struct ChatConversationKindPresentationTests {
     #expect(ChatFailureMessage.serviceRefusalCode(in: "Invalid state: a b") == nil)
   }
 
+  @Test("Group setup exposes only known recovery codes")
+  func groupSetupSupportCodes() {
+    for code in ["CreationStateUnverified", "CreationAttemptsMayStillCommit", "UnverifiableGroupCreationAnswer"] {
+      #expect(ChatFailureMessage.groupSetupSupportCode(code) == code)
+    }
+    #expect(ChatFailureMessage.groupSetupSupportCode(nil) == nil)
+    #expect(ChatFailureMessage.groupSetupSupportCode("UnexpectedOpaqueToken") == nil)
+    #expect(ChatFailureMessage.groupSetupSupportCode("CreationStateUnverified did:plc:private") == nil)
+  }
+
   @Test("Capability answers map to the same lines the new conversation screen shows")
   func capabilityText() {
     #expect(ChatFailureMessage.text(for: .capable) == nil)

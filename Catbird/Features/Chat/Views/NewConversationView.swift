@@ -478,7 +478,7 @@ struct NewConversationView: View {
       Button("Create") {
         creationTask = Task { await createMLSGroup() }
       }
-      .disabled(isCreating)
+      .disabled(isCreating || pendingGroupCreation != nil)
       .fontWeight(.semibold)
     default:
       EmptyView()
@@ -781,6 +781,7 @@ struct NewConversationView: View {
 
   @MainActor
   private func createMLSGroup() async {
+    guard !isCreating, pendingGroupCreation == nil else { return }
     let accountDID = appState.userDID
     let membersSnapshot = Array(selectedDIDs)
     let nameSnapshot = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
