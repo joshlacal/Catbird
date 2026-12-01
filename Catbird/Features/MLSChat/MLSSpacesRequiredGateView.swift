@@ -17,6 +17,7 @@ struct MLSSpacesRequiredGateView: View {
   /// Shows a consent page and returns the URL it finished on.
   typealias AuthorizationPresenter = @MainActor (URL) async throws -> URL
 
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var isRefreshing = false
   @State private var isRequestingPermissions = false
@@ -157,7 +158,7 @@ struct MLSSpacesRequiredGateView: View {
       if let permissionFailure {
         Text(permissionFailure.message)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.red)
+          .foregroundStyle(theme.semantic(.danger))
           .multilineTextAlignment(.center)
           .padding(.horizontal, Space.xxl)
           .accessibilityIdentifier("mls-spaces-permission-failure")
@@ -182,6 +183,10 @@ struct MLSSpacesRequiredGateView: View {
       }
 
       Spacer(minLength: Space.lg)
+    }
+    .onChange(of: eligibility) { _, _ in
+      permissionFailure = nil
+      checkedAgainWithoutChange = false
     }
     .accessibilityIdentifier("mls-spaces-required-gate")
   }
@@ -217,6 +222,7 @@ struct MLSSpacesRequiredGateView: View {
   private func requestPermissions(
     _ action: @escaping (@escaping AuthorizationPresenter) async -> EncryptedChatPermissionFailure?
   ) {
+    guard !isRequestingPermissions, !isRefreshing else { return }
     isRequestingPermissions = true
     permissionFailure = nil
     checkedAgainWithoutChange = false
@@ -248,13 +254,14 @@ struct MLSSpacesRequiredGateView: View {
   }
 
   private func triggerRefresh(_ action: @escaping () async -> Void) {
+    guard !isRefreshing, !isRequestingPermissions else { return }
     isRefreshing = true
     permissionFailure = nil
     checkedAgainWithoutChange = false
     Task { @MainActor in
       await action()
       self.isRefreshing = false
-      self.checkedAgainWithoutChange = true
+      self.checkedAgainWithoutChange = !self.eligibility.eligible
     }
   }
 }

@@ -25,12 +25,13 @@ struct MLSOptInGateView: View {
         }
       )
     } else {
-      VStack(spacing: 24) {
+      VStack(spacing: Space.xxl) {
         Spacer()
 
         Image(systemName: "lock.shield")
-          .font(.system(size: 48))
+          .appFont(size: 48, weight: .regular, relativeTo: .largeTitle)
           .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
 
         Text("Catbird Groups")
           .appFont(AppTextRole.title3)
@@ -40,7 +41,7 @@ struct MLSOptInGateView: View {
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 32)
+          .padding(.horizontal, Space.x3l)
 
         if isOptingIn {
           ProgressView("Enabling Catbird Groups...")
@@ -54,10 +55,11 @@ struct MLSOptInGateView: View {
             }
           )) {
             Text("Enable Catbird Groups")
+              .appFont(AppTextRole.body)
               .fontWeight(.medium)
           }
           .toggleStyle(.switch)
-          .padding(.horizontal, 48)
+          .padding(.horizontal, Space.x5l)
         }
 
         Spacer()
@@ -67,6 +69,7 @@ struct MLSOptInGateView: View {
 
   @MainActor
   private func optIn() async {
+    guard !isOptingIn else { return }
     isOptingIn = true
     defer { isOptingIn = false }
     // Turning this on is the user's choice; a failure or an ineligible account leaves the

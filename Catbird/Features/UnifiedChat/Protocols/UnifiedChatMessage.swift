@@ -12,6 +12,8 @@ protocol UnifiedChatMessage: Identifiable, Hashable, Sendable {
   var diffableID: String { get }
   var text: String { get }
   var attributedText: AttributedString { get }
+  /// Content compared when deciding whether to reconfigure a transcript cell.
+  var renderSignature: String { get }
   var senderID: String { get }
   var senderDisplayName: String? { get }
   var senderAvatarURL: URL? { get }
@@ -138,6 +140,10 @@ extension UnifiedChatMessage {
 
   var attributedText: AttributedString {
     ChatTextRenderer.attributedString(for: text)
+  }
+
+  var renderSignature: String {
+    UnifiedChatRenderSignature.makeSignature(for: self)
   }
 
   var canEdit: Bool { false }

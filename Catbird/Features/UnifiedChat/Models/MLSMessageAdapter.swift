@@ -1,5 +1,6 @@
 import CatbirdMLSCore
 import Foundation
+import os
 import Petrel
 import PetrelCatbird
 
@@ -43,7 +44,7 @@ struct MLSMessageDisplayOrderKey: Comparable, Sendable {
 
 /// Adapter that conforms MLS messages to UnifiedChatMessage
 struct MLSMessageAdapter: UnifiedChatMessage {
-  struct MLSProfileData: Sendable {
+  struct MLSProfileData: Sendable, Equatable {
     let displayName: String?
     let avatarURL: URL?
     let handle: String?
@@ -61,7 +62,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let validationFailureReason: String?
   }
 
-  private struct MessageMetadata: Sendable {
+  private struct MessageMetadata: Sendable, Equatable {
     let id: String
     let convoID: String
     let text: String
@@ -81,6 +82,9 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   private final class Backing: Sendable {
+    // Every change to row content creates a new backing. Position within a group
+    // is computed separately because it also depends on neighboring messages.
+    let renderSignature = OSAllocatedUnfairLock<String?>(initialState: nil)
     let metadata: MessageMetadata
     let diffableID: String
     let currentUserDID: String
@@ -574,6 +578,15 @@ struct MLSMessageAdapter: UnifiedChatMessage {
 
   var text: String { metadata.text }
 
+  var renderSignature: String {
+    backing.renderSignature.withLock { cached in
+      if let cached { return cached }
+      let signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      cached = signature
+      return signature
+    }
+  }
+
   var isSystemMessage: Bool { metadata.isSystemMessage }
 
   var senderID: String { metadata.senderDID }
@@ -633,10 +646,12 @@ struct MLSMessageAdapter: UnifiedChatMessage {
 
   static func == (lhs: MLSMessageAdapter, rhs: MLSMessageAdapter) -> Bool {
     if lhs.backing === rhs.backing { return true }
-    return lhs.id == rhs.id && lhs.text == rhs.text && lhs.isSystemMessage == rhs.isSystemMessage && lhs.sendState == rhs.sendState
-      && lhs.cachedUnifiedReactions == rhs.cachedUnifiedReactions && lhs.isEdited == rhs.isEdited
-      && lhs.editedAt == rhs.editedAt && lhs.isTombstone == rhs.isTombstone
-      && lhs.deletedAt == rhs.deletedAt
+    return lhs.metadata == rhs.metadata
+      && lhs.diffableID == rhs.diffableID
+      && lhs.currentUserDID == rhs.currentUserDID
+      && lhs.senderProfile == rhs.senderProfile
+      && lhs.reactionsList == rhs.reactionsList
+      && lhs.sendState == rhs.sendState
   }
 
   // MARK: - Embed Conversion

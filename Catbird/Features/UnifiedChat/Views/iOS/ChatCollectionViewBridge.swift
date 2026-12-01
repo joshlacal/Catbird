@@ -11,6 +11,7 @@ struct InlineComposerConfig {
   var isSendBlocked: Bool = false
   var onSend: (String) -> Void
   var onAttachTapped: () -> Void
+  var onFocus: (() -> Void)? = nil
   var onTypingChanged: ((Bool) -> Void)?
   var onPhotoPicker: (() -> Void)?
   var onGifPicker: (() -> Void)?

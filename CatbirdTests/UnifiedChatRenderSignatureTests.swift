@@ -8,6 +8,29 @@ import Testing
 @testable import Catbird
 
 struct UnifiedChatRenderSignatureTests {
+    @Test("An MLS message retains its render signature until a new row replaces it")
+    func mlsRenderSignatureFollowsImmutableRowContent() {
+        let original = MLSMessageAdapter(
+            id: "m1",
+            text: "Hello",
+            senderDID: "did:plc:alice",
+            currentUserDID: "did:plc:bob",
+            sentAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let originalSignature = UnifiedChatRenderSignature.messageSignature(for: original)
+        let profiled = original.withUpdatedProfile(.init(displayName: "Alice", avatarURL: nil, handle: nil))
+        let reacted = profiled.withUpdatedReactions([
+            .init(messageId: original.id, reaction: "👍", senderDID: "did:plc:bob", reactedAt: nil)
+        ])
+        let edited = reacted.withEditedText("Edited", editedAt: original.sentAt.addingTimeInterval(10))
+
+        let rows = [original, profiled, reacted, edited]
+        let signatures = rows.map { UnifiedChatRenderSignature.messageSignature(for: $0) }
+        #expect(Set(signatures).count == rows.count)
+        #expect(signatures == rows.map { UnifiedChatRenderSignature.makeSignature(for: $0) })
+        #expect(signatures.first == originalSignature)
+    }
+
     private struct TestMessage: UnifiedChatMessage {
         var id: String
         var text: String

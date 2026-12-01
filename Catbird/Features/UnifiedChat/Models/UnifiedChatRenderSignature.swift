@@ -3,6 +3,10 @@ import Foundation
 /// Helpers for detecting when a chat message needs its cell re-rendered.
 enum UnifiedChatRenderSignature {
   static func messageSignature<Message: UnifiedChatMessage>(for message: Message) -> String {
+    message.renderSignature
+  }
+
+  static func makeSignature<Message: UnifiedChatMessage>(for message: Message) -> String {
     let reactionsSignature = reactionsSignature(for: message.reactions)
     let profileSignature = message.senderDisplayName ?? ""
     let avatarSignature = message.senderAvatarURL?.absoluteString ?? ""
@@ -34,6 +38,8 @@ enum UnifiedChatRenderSignature {
 
     return [
       message.text,
+      message.senderID,
+      message.isFromCurrentUser ? "outgoing" : "incoming",
       reactionsSignature,
       String(describing: message.sendState),
       profileSignature,
