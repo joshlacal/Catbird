@@ -103,6 +103,25 @@ struct FeedPostContentSignature: Hashable {
             && lhs.serializedSliceItems == rhs.serializedSliceItems
             && lhs.serializedPost == rhs.serializedPost
     }
+
+    /// Fast equality check against a live `CachedFeedViewPost` without SipHashing `serializedPost`
+    /// when `Data` shares the same CoW backing buffer.
+    func matches(_ post: CachedFeedViewPost) -> Bool {
+        isPartOfThread == post.isPartOfThread
+            && isIncompleteThread == post.isIncompleteThread
+            && isTemporary == post.isTemporary
+            && isRepost == post.isRepost
+            && isSmartFilterPending == post.isSmartFilterPending
+            && isIntentDemoted == post.isIntentDemoted
+            && threadPostCount == post.threadPostCount
+            && threadHiddenCount == post.threadHiddenCount
+            && repostIndexedAt == post.repostIndexedAt
+            && threadDisplayMode == post.threadDisplayMode
+            && smartFilterCollapseRuleID == post.smartFilterCollapseRuleID
+            && intentHiddenRuleText == post.intentHiddenRuleText
+            && serializedSliceItems == post.serializedSliceItems
+            && serializedPost == post.serializedPost
+    }
 }
 
 @Observable
@@ -156,8 +175,6 @@ final class FeedPostViewModel {
 
         // Initialize bookmark state from preferences
         self.isBookmarked = checkBookmarkState()
-
-        logger.debug("FeedPostViewModel initialized for post: \(post.id)")
     }
 
     /// Accessor for feedViewPost from the cached post's EquatableBox
@@ -174,8 +191,8 @@ final class FeedPostViewModel {
             return
         }
 
+        if contentSignature.matches(newPost) { return }
         let newSignature = FeedPostContentSignature(newPost)
-        guard newSignature != contentSignature else { return }
 
         // Assign the new data before recomputing derived properties. Reading the
         // old post here used to refill the decoded cache with stale viewer state.
@@ -185,8 +202,6 @@ final class FeedPostViewModel {
 
         // Update bookmark state from preferences
         self.isBookmarked = checkBookmarkState()
-        
-        logger.debug("FeedPostViewModel updated for post: \(self.post.id)")
     }
     
     // MARK: - Computed Properties

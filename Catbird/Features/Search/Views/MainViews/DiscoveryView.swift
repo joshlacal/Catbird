@@ -69,58 +69,28 @@ struct DiscoveryView: View {
                 // Trending topics (G06)
                 if let client = appState.atProtoClient,
                    appState.appSettings.showTrendingTopics {
-                    TrendingTopicsSection(
-                        topics: viewModel.trendingTopics,
-                        isLoading: viewModel.isTrendingTopicsLoading || !viewModel.hasLoadedTrendingTopics,
-                        onSelect: { term in
-                            viewModel.searchQuery = term
-                            viewModel.commitSearch(client: client)
-                        },
-                        onSeeAll: {
-                            showAllTrendingTopics = true
-                        },
-                        maxItems: 5
+                    DiscoveryTrendingTopicsContainer(
+                        viewModel: viewModel,
+                        client: client,
+                        showAllTrendingTopics: $showAllTrendingTopics
                     )
                 }
                 
                 // Trending videos (G03)
                 if appState.atProtoClient != nil,
                    appState.appSettings.showTrendingVideos {
-                    TrendingVideosSection(
-                        videos: viewModel.trendingVideos,
-                        isLoading: viewModel.isTrendingVideosLoading,
-                        onSelectPost: { post in
-                            path.append(NavigationDestination.videoFeedStartingAt(post))
-                        },
-                        onSeeAll: {
-                            path.append(NavigationDestination.videoFeed)
-                        },
-                        onNavigateVideo: { destination in
-                            path.append(destination)
-                        }
+                    DiscoveryTrendingVideosContainer(
+                        viewModel: viewModel,
+                        path: $path
                     )
                 }
                 
                 // Suggested Accounts with Interest Tabs (G04)
                 if let client = appState.atProtoClient {
-                    SuggestedProfilesSection(
-                        profiles: viewModel.suggestedProfiles,
-                        selectedCategory: viewModel.selectedSuggestedCategory,
-                        userInterests: viewModel.userInterests,
-                        isLoading: viewModel.isSuggestedProfilesLoading,
-                        onSelectCategory: { category in
-                            Task {
-                                await viewModel.fetchSuggestedUsers(category: category, client: client)
-                            }
-                        },
-                        onSelectProfile: { profile in
-                            path.append(NavigationDestination.profile(profile.did.didString()))
-                        },
-                        onRefresh: {
-                            Task {
-                                await viewModel.refreshSuggestedProfiles(client: client)
-                            }
-                        }
+                    DiscoverySuggestedProfilesContainer(
+                        viewModel: viewModel,
+                        client: client,
+                        path: $path
                     )
                 }
                 // SRCH-007: Quick Actions Section
@@ -164,6 +134,76 @@ struct DiscoveryView: View {
             onExploreFeeds: { showAddFeedSheet = true },
             onOpenTopics: { showAllTrendingTopics = true },
             showsTopics: appState.appSettings.showTrendingTopics
+        )
+    }
+}
+
+private struct DiscoveryTrendingTopicsContainer: View {
+    let viewModel: RefinedSearchViewModel
+    let client: ATProtoClient
+    @Binding var showAllTrendingTopics: Bool
+
+    var body: some View {
+        TrendingTopicsSection(
+            topics: viewModel.trendingTopics,
+            isLoading: viewModel.isTrendingTopicsLoading || !viewModel.hasLoadedTrendingTopics,
+            onSelect: { term in
+                viewModel.searchQuery = term
+                viewModel.commitSearch(client: client)
+            },
+            onSeeAll: {
+                showAllTrendingTopics = true
+            },
+            maxItems: 5
+        )
+    }
+}
+
+private struct DiscoveryTrendingVideosContainer: View {
+    let viewModel: RefinedSearchViewModel
+    @Binding var path: NavigationPath
+
+    var body: some View {
+        TrendingVideosSection(
+            videos: viewModel.trendingVideos,
+            isLoading: viewModel.isTrendingVideosLoading,
+            onSelectPost: { post in
+                path.append(NavigationDestination.videoFeedStartingAt(post))
+            },
+            onSeeAll: {
+                path.append(NavigationDestination.videoFeed)
+            },
+            onNavigateVideo: { destination in
+                path.append(destination)
+            }
+        )
+    }
+}
+
+private struct DiscoverySuggestedProfilesContainer: View {
+    let viewModel: RefinedSearchViewModel
+    let client: ATProtoClient
+    @Binding var path: NavigationPath
+
+    var body: some View {
+        SuggestedProfilesSection(
+            profiles: viewModel.suggestedProfiles,
+            selectedCategory: viewModel.selectedSuggestedCategory,
+            userInterests: viewModel.userInterests,
+            isLoading: viewModel.isSuggestedProfilesLoading,
+            onSelectCategory: { category in
+                Task {
+                    await viewModel.fetchSuggestedUsers(category: category, client: client)
+                }
+            },
+            onSelectProfile: { profile in
+                path.append(NavigationDestination.profile(profile.did.didString()))
+            },
+            onRefresh: {
+                Task {
+                    await viewModel.refreshSuggestedProfiles(client: client)
+                }
+            }
         )
     }
 }

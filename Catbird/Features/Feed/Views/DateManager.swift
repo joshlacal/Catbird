@@ -10,9 +10,20 @@ import Foundation
 /// Compact relative time ("5m", "3h", "2d", "1mo", "1y", "now").
 /// Uses only `Calendar`; no formatter is allocated, so this is safe on hot paths
 /// such as feed-row `body` evaluation.
-func shortTimeAgoString(from date: Date) -> String {
+func shortTimeAgoString(from date: Date, relativeTo now: Date = Date()) -> String {
+    let elapsed = now.timeIntervalSince(date)
+    if elapsed < 60 {
+        return String(localized: "now", comment: "Compact relative time for a post published moments ago")
+    }
+    if elapsed < 3600 {
+        let minutes = Int(elapsed) / 60
+        return String(localized: "\(minutes)m", comment: "Compact relative time in minutes — variable is the number of minutes")
+    }
+    if elapsed < 23 * 3600 {
+        let hours = Int(elapsed) / 3600
+        return String(localized: "\(hours)h", comment: "Compact relative time in hours — variable is the number of hours")
+    }
     let calendar = Calendar.current
-    let now = Date()
     let components = calendar.dateComponents([.minute, .hour, .day, .month, .year], from: date, to: now)
 
     if let years = components.year, years > 0 {
@@ -44,16 +55,16 @@ private enum TimeAgoFormatters {
         return formatter
     }()
 
-    static func accessibilityString(for date: Date) -> String {
+    static func accessibilityString(for date: Date, relativeTo now: Date) -> String {
         accessibilityLock.withLock {
-            accessibilityFormatter.localizedString(for: date, relativeTo: Date())
+            accessibilityFormatter.localizedString(for: date, relativeTo: now)
         }
     }
 }
 
-func formatTimeAgo(from date: Date, forAccessibility: Bool = false) -> String {
+func formatTimeAgo(from date: Date, forAccessibility: Bool = false, relativeTo now: Date = Date()) -> String {
     guard !forAccessibility else {
-        return TimeAgoFormatters.accessibilityString(for: date)
+        return TimeAgoFormatters.accessibilityString(for: date, relativeTo: now)
     }
-    return shortTimeAgoString(from: date)
+    return shortTimeAgoString(from: date, relativeTo: now)
 }

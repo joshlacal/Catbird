@@ -11,16 +11,14 @@ import SwiftUI
 struct TappableTextView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   let attributedString: AttributedString
-    @Environment(AppState.self) private var appState
-    @Environment(\.openURL) private var openURL
+  @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.fontManager) private var fontManager
 
   // Pre-computed flag for emoji-only text scaling
   private let containsOnlyEmojis: Bool
-    
+
   private var textDesign: Font.Design
   private var textWeight: Font.Weight
   private var lineSpacing: CGFloat
@@ -28,7 +26,6 @@ struct TappableTextView: View {
   private var textStyle: Font.TextStyle
   private var textSize: CGFloat?
   private var fontWidth: CGFloat?
-  @State private var animateText = false
 
   // Public initializer
   public init(attributedString: AttributedString) {
@@ -158,10 +155,21 @@ struct TappableTextView: View {
   }
   
   private static func determineIfOnlyEmojis(_ attributedString: AttributedString) -> Bool {
+      var scalars = attributedString.unicodeScalars.makeIterator()
+      guard let first = scalars.next() else { return false }
+      let fv = first.value
+      // Fast exit for 99% of posts starting with ASCII letters, spaces, @, or punctuation
+      if fv < 0x80 && fv != 0x23 && fv != 0x2A && !(0x30...0x39).contains(fv) {
+          return false
+      }
       var hasEmoji = false
-      var scalarCount = 0
-      for scalar in attributedString.unicodeScalars {
-          scalarCount += 1
+      var scalarCount = 1
+      if fv != 0x200D && !(0xFE00...0xFE0F).contains(fv) && !(0xE0020...0xE007F).contains(fv) {
+          guard first.isEmojiScalar else { return false }
+          hasEmoji = true
+      }
+      while let scalar = scalars.next() {
+          scalarCount &+= 1
           if scalarCount > 120 { return false }
           let v = scalar.value
           if v == 0x200D || (0xFE00...0xFE0F).contains(v) || (0xE0020...0xE007F).contains(v) {

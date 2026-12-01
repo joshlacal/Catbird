@@ -373,16 +373,22 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private func updateThemeColors() {
     let currentScheme = getCurrentColorScheme()
     let bgColor = UIColor(Color.dynamicBackground(appState.themeManager, currentScheme: currentScheme))
-    let secondaryBG = UIColor(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: currentScheme))
     let textSecondary = UIColor(Color.dynamicText(appState.themeManager, style: .secondary, currentScheme: currentScheme))
     
-    view.backgroundColor = bgColor
-    collectionView.backgroundColor = bgColor
-    loadingView.backgroundColor = bgColor
+    if view.backgroundColor != bgColor {
+      view.backgroundColor = bgColor
+    }
+    if collectionView.backgroundColor != bgColor {
+      collectionView.backgroundColor = bgColor
+    }
+    if loadingView.backgroundColor != bgColor {
+      loadingView.backgroundColor = bgColor
+    }
     
     // Update loading label color if present
     if let stack = loadingView.subviews.first(where: { $0 is UIStackView }) as? UIStackView,
-       let lbl = stack.arrangedSubviews.compactMap({ $0 as? UILabel }).first {
+       let lbl = stack.arrangedSubviews.compactMap({ $0 as? UILabel }).first,
+       lbl.textColor != textSecondary {
       lbl.textColor = textSecondary
     }
   }
@@ -539,10 +545,14 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     let parentPostsEstimatedHeightFloor: CGFloat = 200
     let mainPostEstimatedHeightFloor: CGFloat = 400
 
-    let computedParentsHeight = self.parentPosts
-      .map { self.heightCalculator.calculateParentPostHeight(for: $0) }
-      .max() ?? parentPostsEstimatedHeightFloor
-    self.parentsEstimatedHeight = max(computedParentsHeight, parentPostsEstimatedHeightFloor)
+    var computedParentsHeight = parentPostsEstimatedHeightFloor
+    for parent in self.parentPosts {
+      let h = self.heightCalculator.calculateParentPostHeight(for: parent)
+      if h > computedParentsHeight {
+        computedParentsHeight = h
+      }
+    }
+    self.parentsEstimatedHeight = computedParentsHeight
 
     let computedMainHeight = self.mainPost.map {
       self.heightCalculator.calculateHeight(for: $0, mode: .mainPost)
@@ -775,14 +785,9 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
       anchorNeedsReconfigure = true
     }
 
-    // Pre-calculate heights for main post and parents
-    if let mainPost = self.mainPost {
-      _ = heightCalculator.calculateHeight(for: mainPost, mode: .mainPost)
-      for parent in parentPosts {
-        _ = heightCalculator.calculateParentPostHeight(for: parent)
-      }
+    if manager.threadData == nil {
+      updateHeightEstimates()
     }
-    updateHeightEstimates()
 
     // Apply snapshot synchronously without animations. The loading view stays up
     // until revealContent() swaps it for the positioned thread.
@@ -966,51 +971,96 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   /// optimistic replies, and settles optimistic replies the server confirmed.
   private func rebuildRows() {
     let serverItems = threadManager?.threadData?.thread ?? []
-    let hiddenItems = (threadManager?.hiddenReplies ?? []).map {
-      AppBskyUnspeccedGetPostThreadV2.ThreadItem(otherItem: $0)
-    }
+    let rawHiddenItems = threadManager?.hiddenReplies ?? []
+    let hiddenItems: [AppBskyUnspeccedGetPostThreadV2.ThreadItem] = rawHiddenItems.isEmpty
+      ? []
+      : rawHiddenItems.map { AppBskyUnspeccedGetPostThreadV2.ThreadItem(otherItem: $0) }
 
     // Optimistic replies the server now returns are confirmed.
-    let serverIDs = Set((serverItems + hiddenItems).map { $0.uri.uriString() })
-    let confirmedURIs = Set(optimisticReplies.map { $0.threadItem.uri.uriString() }).intersection(serverIDs)
-    if !confirmedURIs.isEmpty {
-      optimisticReplies.removeAll { confirmedURIs.contains($0.threadItem.uri.uriString()) }
-      for confirmedURI in confirmedURIs {
-        optimisticRetryTasks[confirmedURI]?.cancel()
-        optimisticRetryTasks.removeValue(forKey: confirmedURI)
+    if !optimisticReplies.isEmpty {
+      var serverIDs = Set<String>(minimumCapacity: serverItems.count + hiddenItems.count)
+      for item in serverItems { serverIDs.insert(item.uri.uriString()) }
+      for item in hiddenItems { serverIDs.insert(item.uri.uriString()) }
+      let confirmedURIs = Set(optimisticReplies.map { $0.threadItem.uri.uriString() }).intersection(serverIDs)
+      if !confirmedURIs.isEmpty {
+        optimisticReplies.removeAll { confirmedURIs.contains($0.threadItem.uri.uriString()) }
+        for confirmedURI in confirmedURIs {
+          optimisticRetryTasks[confirmedURI]?.cancel()
+          optimisticRetryTasks.removeValue(forKey: confirmedURI)
+        }
+        optimisticReplyUris.subtract(confirmedURIs)
+        hasOptimisticUpdates = !optimisticReplyUris.isEmpty
       }
-      optimisticReplyUris.subtract(confirmedURIs)
-      hasOptimisticUpdates = !optimisticReplyUris.isEmpty
-    }
-
-    let pendingItems = optimisticReplies.map {
-      ThreadRowBuilder.Item(
-        uri: $0.threadItem.uri,
-        depth: $0.threadItem.depth,
-        content: .post(recordParentID: $0.parentID, isOpThread: false, moreReplies: 0, moreParents: false)
-      )
     }
 
     var itemsByID: [String: AppBskyUnspeccedGetPostThreadV2.ThreadItem] = [:]
-    for item in serverItems + hiddenItems + optimisticReplies.map(\.threadItem) {
-      itemsByID[item.uri.uriString()] = itemsByID[item.uri.uriString()] ?? item
+    itemsByID.reserveCapacity(serverItems.count + hiddenItems.count + optimisticReplies.count)
+    for item in serverItems {
+      let id = item.uri.uriString()
+      if itemsByID[id] == nil { itemsByID[id] = item }
     }
-    changedRowIDs = Set(itemsByID.compactMap { id, item in
-      threadItemsByID[id].map { $0 != item ? id : nil } ?? nil
-    })
+    for item in hiddenItems {
+      let id = item.uri.uriString()
+      if itemsByID[id] == nil { itemsByID[id] = item }
+    }
+    for optimistic in optimisticReplies {
+      let id = optimistic.threadItem.uri.uriString()
+      if itemsByID[id] == nil { itemsByID[id] = optimistic.threadItem }
+    }
+
+    var changed = Set<String>()
+    if !threadItemsByID.isEmpty {
+      for (id, item) in itemsByID {
+        if let previous = threadItemsByID[id], previous != item {
+          changed.insert(id)
+        }
+      }
+    }
+    changedRowIDs = changed
     threadItemsByID = itemsByID
 
+    let baseBuilderItems = serverItems.map(ThreadRowBuilder.Item.init)
+    let builderItems: [ThreadRowBuilder.Item]
+    if optimisticReplies.isEmpty {
+      builderItems = baseBuilderItems
+    } else {
+      let pendingItems = optimisticReplies.map {
+        ThreadRowBuilder.Item(
+          uri: $0.threadItem.uri,
+          depth: $0.threadItem.depth,
+          content: .post(recordParentID: $0.parentID, isOpThread: false, moreReplies: 0, moreParents: false)
+        )
+      }
+      builderItems = ThreadRowBuilder.inserting(pendingItems, into: baseBuilderItems)
+    }
+
     rows = ThreadRowBuilder.build(
-      items: ThreadRowBuilder.inserting(pendingItems, into: serverItems.map(ThreadRowBuilder.Item.init)),
-      otherItems: hiddenItems.map(ThreadRowBuilder.Item.init),
+      items: builderItems,
+      otherItems: hiddenItems.isEmpty ? [] : hiddenItems.map(ThreadRowBuilder.Item.init),
       mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
       maxIndentLevels: ThreadReplyGeometry.maxIndentLevels(
         isRegularWidth: traitCollection.horizontalSizeClass == .regular),
       showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies
     )
-    parentRows = rows.filter { $0.depth < 0 && $0.kind != .readMoreUp }
-    anchorRow = rows.first { $0.kind == .anchor }
-    replyRows = rows.filter { $0.depth > 0 }
+
+    var newParentRows: [ThreadRow] = []
+    var newAnchorRow: ThreadRow?
+    var newReplyRows: [ThreadRow] = []
+    newReplyRows.reserveCapacity(rows.count)
+    for row in rows {
+      if row.depth < 0 {
+        if row.kind != .readMoreUp {
+          newParentRows.append(row)
+        }
+      } else if row.kind == .anchor {
+        newAnchorRow = row
+      } else if row.depth > 0 {
+        newReplyRows.append(row)
+      }
+    }
+    parentRows = newParentRows
+    anchorRow = newAnchorRow
+    replyRows = newReplyRows
     updateHeightEstimates()
   }
 

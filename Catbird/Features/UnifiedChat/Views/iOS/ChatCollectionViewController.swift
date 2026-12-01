@@ -83,6 +83,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private let embedPrefetchAdmission = ChatEmbedPrefetchAdmission()
   private var embedPrefetchTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
   private var lastMessageSignaturesByID: [String: String] = [:]
+  private var cachedGroupPositionsByID: [String: UnifiedMessageGroupPosition] = [:]
   private var lastSnapshotItems: [Item] = []
   private var lastOldestMessageID: String?
   private var lastMessageCount: Int = 0
@@ -378,7 +379,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
                 self?.onRetryMessage?(messageID)
               },
               showSenderName: (self.dataSource as? BlueskyConversationDataSource)?.isGroupConversation ?? true,
-              groupPosition: UnifiedMessageGrouping.groupPosition(for: messageID, in: self.dataSource.messages)
+              groupPosition: self.cachedGroupPositionsByID[messageID]
+                ?? UnifiedMessageGrouping.groupPosition(for: messageID, in: self.dataSource.messages)
             )
             // Quoted posts and avatars in a bubble read the moderation policy from
             // the environment; without it they would use the fail-closed policy.
@@ -934,8 +936,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   
   private func currentMessageSignaturesByID() -> [String: String] {
     var signatures: [String: String] = [:]
+    var positions: [String: UnifiedMessageGroupPosition] = [:]
     let messages = dataSource.messages
     signatures.reserveCapacity(messages.count)
+    positions.reserveCapacity(messages.count * 2)
     for (index, message) in messages.enumerated() {
       // Group position decides the time-underneath row and avatar visibility,
       // and it changes for NEIGHBORS when a message is appended (the previous
@@ -943,8 +947,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       // those cells reconfigure the moment their grouping changes, not at some
       // later unrelated update.
       let position = UnifiedMessageGrouping.groupPosition(for: index, in: messages)
+      positions[message.diffableID] = position
+      if message.id != message.diffableID {
+        positions[message.id] = position
+      }
       signatures[message.diffableID] = signature(for: message) + "|\(position)"
     }
+    cachedGroupPositionsByID = positions
     return signatures
   }
   

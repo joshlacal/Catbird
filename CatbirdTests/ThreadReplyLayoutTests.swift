@@ -72,6 +72,20 @@ struct ThreadReplyLayoutTests {
 
   // MARK: Tree
 
+  @Test("Large reply counts in separate branches stay independent")
+  func independentReadMoreCounts() {
+    let items = [
+      anchor,
+      post("a", depth: 1, parent: "anchor", moreReplies: .max),
+      post("b", depth: 1, parent: "anchor", moreReplies: 2)
+    ]
+    for mode in [ThreadLayoutMode.linear, .tree] {
+      let rows = build(items, mode: mode)
+      #expect(rows.contains { $0.kind == .readMore(count: .max, target: Self.uri("a")) })
+      #expect(rows.contains { $0.kind == .readMore(count: 2, target: Self.uri("b")) })
+    }
+  }
+
   @Test("Tree: every sibling connects to the parent rail, which ends at the last sibling")
   func treeSiblingsShareParentRail() throws {
     let rows = build(

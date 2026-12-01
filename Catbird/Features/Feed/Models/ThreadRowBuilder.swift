@@ -83,24 +83,45 @@ enum ThreadRowBuilder {
     maxIndentLevels: Int,
     showsOtherRepliesPrompt: Bool = false
   ) -> [ThreadRow] {
-    var seen = Set<String>()
-    let unique = items.filter { seen.insert($0.id).inserted }
-    let uniqueOther = otherItems.filter { $0.depth > 0 && seen.insert($0.id).inserted }
+    var seen = Set<String>(minimumCapacity: items.count + otherItems.count)
+    var indexedAncestors: [(offset: Int, item: Item)] = []
+    var anchor: Item?
+    var replies: [Item] = []
+    replies.reserveCapacity(items.count)
 
-    let ancestors = unique.enumerated()
-      .filter { $0.element.depth < 0 }
-      .sorted { ($0.element.depth, $0.offset) < ($1.element.depth, $1.offset) }
-      .map(\.element)
-    let anchor = unique.first { $0.depth == 0 }
-    let replies = unique.filter { $0.depth > 0 }
+    for (offset, item) in items.enumerated() where seen.insert(item.id).inserted {
+      if item.depth < 0 {
+        indexedAncestors.append((offset, item))
+      } else if item.depth == 0 {
+        if anchor == nil { anchor = item }
+      } else {
+        replies.append(item)
+      }
+    }
+
+    if indexedAncestors.count > 1 {
+      indexedAncestors.sort { ($0.item.depth, $0.offset) < ($1.item.depth, $1.offset) }
+    }
+    let ancestors = indexedAncestors.map(\.item)
+
+    var uniqueOther: [Item] = []
+    if !otherItems.isEmpty {
+      uniqueOther.reserveCapacity(otherItems.count)
+      for item in otherItems where item.depth > 0 && seen.insert(item.id).inserted {
+        uniqueOther.append(item)
+      }
+    }
 
     var rows = ancestorRows(ancestors: ancestors, anchor: anchor, mode: mode)
+    rows.reserveCapacity(rows.count + replies.count + uniqueOther.count + 4)
 
     let emitter = BranchEmitter(mode: mode, maxIndentLevels: max(1, maxIndentLevels))
-    rows += emitter.rows(for: Forest(items: replies, anchorID: anchor?.id))
+    if !replies.isEmpty {
+      emitter.appendRows(for: Forest(items: replies, anchorID: anchor?.id), into: &rows)
+    }
 
     if !uniqueOther.isEmpty {
-      rows += emitter.rows(for: Forest(items: uniqueOther, anchorID: anchor?.id))
+      emitter.appendRows(for: Forest(items: uniqueOther, anchorID: anchor?.id), into: &rows)
     } else if showsOtherRepliesPrompt {
       rows.append(
         ThreadRow(
@@ -125,9 +146,15 @@ enum ThreadRowBuilder {
   /// parent. Replies already present, and replies whose parent is not the
   /// anchor or a loaded reply, are left out.
   static func inserting(_ pending: [Item], into items: [Item]) -> [Item] {
+    guard !pending.isEmpty else { return items }
     var result = items
-    for reply in pending where !result.contains(where: { $0.id == reply.id }) {
+    var seenIDs = Set<String>(minimumCapacity: items.count + pending.count)
+    for item in items {
+      seenIDs.insert(item.id)
+    }
+    for reply in pending where !seenIDs.contains(reply.id) {
       guard let parentID = reply.recordParentID,
+        seenIDs.contains(parentID),
         let parentIndex = result.firstIndex(where: { $0.id == parentID }),
         result[parentIndex].depth >= 0
       else { continue }
@@ -141,6 +168,7 @@ enum ThreadRowBuilder {
         Item(uri: reply.uri, depth: parentDepth + 1, content: reply.content),
         at: insertionIndex
       )
+      seenIDs.insert(reply.id)
     }
     return result
   }
@@ -213,7 +241,8 @@ enum ThreadRowBuilder {
 
   // MARK: Reply forest
 
-  /// Replies arranged by parent, with API order kept among siblings.
+  /// Replies arranged by parent, with API order kept among siblings, and
+  /// preorder intervals so each subtree is a slice of one shared array.
   private struct Forest {
     struct Node {
       let item: Item
@@ -224,11 +253,22 @@ enum ThreadRowBuilder {
 
     private(set) var nodes: [Node] = []
     private(set) var roots: [Int] = []
-
+    /// Pre-order DFS node indices (`dfsOrder[tin[u]..<tout[u]]` is `u` followed by its descendants).
+    private(set) var dfsOrder: [Int] = []
+    private(set) var tin: [Int] = []
+    private(set) var tout: [Int] = []
     init(items: [Item], anchorID: String?) {
-      var indexByID: [String: Int] = [:]
+      let count = items.count
+      guard count > 0 else { return }
+
+      nodes.reserveCapacity(count)
+      var indexByID: [String: Int] = Dictionary(minimumCapacity: count)
       // stack[k] is the most recent node at tree depth k + 1.
       var stack: [Int] = []
+      stack.reserveCapacity(16)
+
+      var pinnedRoots: [Int] = []
+      var otherRoots: [Int] = []
 
       for item in items {
         var parent: Int?
@@ -256,26 +296,66 @@ enum ThreadRowBuilder {
         indexByID[item.id] = index
         if let parent {
           nodes[parent].children.append(index)
+        } else if item.isOpThread {
+          pinnedRoots.append(index)
         } else {
-          roots.append(index)
+          otherRoots.append(index)
         }
-        stack = Array(stack.prefix(depth - 1)) + [index]
+        if stack.count > depth - 1 {
+          stack.removeSubrange((depth - 1)...)
+        }
+        stack.append(index)
       }
 
       // OP self-thread branches are pinned above everyone else's replies.
-      let pinned = roots.filter { nodes[$0].item.isOpThread }
-      let others = roots.filter { !nodes[$0].item.isOpThread }
-      roots = pinned + others
+      roots.reserveCapacity(pinnedRoots.count + otherRoots.count)
+      roots.append(contentsOf: pinnedRoots)
+      roots.append(contentsOf: otherRoots)
+
+      dfsOrder.reserveCapacity(count)
+      tin = Array(repeating: 0, count: count)
+      tout = Array(repeating: 0, count: count)
+      var dfsStack: [(node: Int, nextChild: Int)] = []
+      dfsStack.reserveCapacity(16)
+
+      for root in roots {
+        tin[root] = dfsOrder.count
+        dfsOrder.append(root)
+        dfsStack.append((root, 0))
+
+        while let top = dfsStack.last {
+          let children = nodes[top.node].children
+          if top.nextChild < children.count {
+            dfsStack[dfsStack.count - 1].nextChild = top.nextChild + 1
+            let child = children[top.nextChild]
+            tin[child] = dfsOrder.count
+            dfsOrder.append(child)
+            dfsStack.append((child, 0))
+          } else {
+            tout[top.node] = dfsOrder.count
+            dfsStack.removeLast()
+          }
+        }
+      }
+
+    }
+
+    // Each emitted branch counts a disjoint range of hidden descendants.
+    func readMoreCount(for index: Int, hidden: Range<Int>) -> Int {
+      var count = nodes[index].item.moreReplies
+      for descendant in dfsOrder[hidden] {
+        let additional = nodes[descendant].item.moreReplies
+        guard additional < Int.max - count else { return .max }
+        count += 1 + additional
+      }
+      return count
     }
 
     func isLastSibling(_ index: Int) -> Bool {
-      let siblings = nodes[index].parent.map { nodes[$0].children } ?? roots
-      return siblings.last == index
-    }
-
-    /// The node's descendants in depth-first order.
-    func descendants(of index: Int) -> [Int] {
-      nodes[index].children.flatMap { [$0] + descendants(of: $0) }
+      if let parent = nodes[index].parent {
+        return nodes[parent].children.last == index
+      }
+      return roots.last == index
     }
   }
 
@@ -283,18 +363,21 @@ enum ThreadRowBuilder {
     let mode: ThreadLayoutMode
     let maxIndentLevels: Int
 
-    func rows(for forest: Forest) -> [ThreadRow] {
-      var rows: [ThreadRow] = []
+    func appendRows(for forest: Forest, into rows: inout [ThreadRow]) {
+      var railsBuffer: [Bool] = []
+      if mode == .tree {
+        railsBuffer.reserveCapacity(min(maxIndentLevels, forest.nodes.count))
+      }
       for root in forest.roots {
         switch mode {
-        case .linear: appendLinearBranch(root, forest: forest, into: &rows)
+        case .linear:
+          appendLinearBranch(root, forest: forest, into: &rows)
         case .tree:
           appendTreeNode(
-            root, level: 0, rails: [], isLast: forest.isLastSibling(root),
+            root, level: 0, rails: &railsBuffer, isLast: forest.isLastSibling(root),
             forest: forest, into: &rows)
         }
       }
-      return rows
     }
 
     // MARK: Tree
@@ -302,7 +385,7 @@ enum ThreadRowBuilder {
     private func appendTreeNode(
       _ index: Int,
       level: Int,
-      rails: [Bool],
+      rails: inout [Bool],
       isLast: Bool,
       forest: Forest,
       into rows: inout [ThreadRow]
@@ -316,9 +399,9 @@ enum ThreadRowBuilder {
       if showsChildren {
         readMoreCount = item.moreReplies
       } else {
-        let hidden = forest.descendants(of: index)
-        readMoreCount = hidden.count + item.moreReplies
-          + hidden.reduce(0) { $0 + forest.nodes[$1].item.moreReplies }
+        let start = forest.tin[index]
+        let end = forest.tout[index]
+        readMoreCount = forest.readMoreCount(for: index, hidden: (start + 1)..<end)
       }
       let hasReadMore = readMoreCount > 0
 
@@ -339,12 +422,15 @@ enum ThreadRowBuilder {
 
       for (position, child) in children.enumerated() {
         let childIsLast = position == children.count - 1 && !hasReadMore
+        rails.append(!childIsLast)
         appendTreeNode(
-          child, level: level + 1, rails: rails + [!childIsLast], isLast: childIsLast,
+          child, level: level + 1, rails: &rails, isLast: childIsLast,
           forest: forest, into: &rows)
+        rails.removeLast()
       }
 
       if hasReadMore {
+        rails.append(false)
         rows.append(
           ThreadRow(
             id: ThreadRowBuilder.readMoreID(after: item.id),
@@ -352,24 +438,28 @@ enum ThreadRowBuilder {
             depth: level + 2,
             parentID: item.id,
             indentLevel: level + 1,
-            continuingRails: rails + [false],
+            continuingRails: rails,
             lineIn: true,
             lineOut: false,
             isLastSibling: true,
             startsBranch: false,
             mode: .tree
           ))
+        rails.removeLast()
       }
     }
 
     // MARK: Linear
 
     private func appendLinearBranch(_ root: Int, forest: Forest, into rows: inout [ThreadRow]) {
-      let branch = [root] + forest.descendants(of: root)
+      let branchStart = forest.tin[root]
+      let branchEnd = forest.tout[root]
+      let branch = forest.dfsOrder[branchStart..<branchEnd]
 
       // The OP's own continuation is never truncated; everyone else's
       // replies share the per-branch budget.
       var visible: [Int] = []
+      visible.reserveCapacity(min(branch.count, ThreadReplyGeometry.linearBranchPostLimit + 4))
       var budget = ThreadReplyGeometry.linearBranchPostLimit
       for index in branch {
         if forest.nodes[index].item.isOpThread {
@@ -381,17 +471,18 @@ enum ThreadRowBuilder {
           break
         }
       }
-      let hidden = Array(branch.dropFirst(visible.count))
+
+      let hiddenStart = branchStart + visible.count
+      let firstHidden = hiddenStart < branchEnd ? forest.dfsOrder[hiddenStart] : nil
 
       // Read more opens the post whose thread reveals what was left out, and
       // counts only the replies that post's thread shows.
-      let readMoreTarget = hidden.first.flatMap { forest.nodes[$0].parent } ?? visible.last
+      let readMoreTarget = firstHidden.flatMap { forest.nodes[$0].parent } ?? visible.last
       let readMoreCount: Int
       if let target = readMoreTarget {
-        let revealed = Set(forest.descendants(of: target))
-        let hiddenUnderTarget = hidden.filter { revealed.contains($0) }
-        readMoreCount = hiddenUnderTarget.count + forest.nodes[target].item.moreReplies
-          + hiddenUnderTarget.reduce(0) { $0 + forest.nodes[$1].item.moreReplies }
+        let lo = max(hiddenStart, forest.tin[target] + 1)
+        let hi = min(branchEnd, forest.tout[target])
+        readMoreCount = forest.readMoreCount(for: target, hidden: min(lo, hi)..<hi)
       } else {
         readMoreCount = 0
       }

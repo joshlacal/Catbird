@@ -59,6 +59,10 @@ public final class VideoPlaybackPositionProvider: @unchecked Sendable {
 
 @available(iOS 17.0, *)
 struct ModernVideoPlayerView: View {
+  private static let positionObserverQueue = DispatchQueue(
+    label: "blue.catbird.video.position-observer",
+    qos: .utility
+  )
   private let logger = Logger(subsystem: "blue.catbird", category: "ModernVideoPlayerView")
 
   // MARK: - Properties
@@ -85,7 +89,6 @@ struct ModernVideoPlayerView: View {
 
   // Improved tap gesture tracking
   @GestureState private var isTapped = false
-  @State private var muteButtonFrame = CGRect.zero
 
   // MARK: - Initializers
 
@@ -181,9 +184,7 @@ struct ModernVideoPlayerView: View {
         }
       }
       .contentShape(Rectangle())
-      .onTapGesture { location in
-        handleTap(location: location)
-      }
+      .onTapGesture { handleTap() }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(videoAccessibilityLabel)
       .accessibilityAddTraits(.startsMediaSession)
@@ -213,9 +214,9 @@ struct ModernVideoPlayerView: View {
         }
       }
       .onAppear {
-        // Setup player if needed
+        // The visible player belongs to the active account, so its settings decide autoplay.
+        VideoCoordinator.shared.appSettings = appState.appSettings
         if let player = player {
-          VideoCoordinator.shared.appSettings = appState.appSettings
           VideoCoordinator.shared.register(model, player: player)
         } else if appState.appSettings.autoplayVideos || model.type.isGif {
           Task { await setupPlayer() }
@@ -244,6 +245,9 @@ struct ModernVideoPlayerView: View {
 #endif
       .onChange(of: scenePhase) { oldPhase, newPhase in
         handleScenePhaseChange(from: oldPhase, to: newPhase)
+      }
+      .onChange(of: appState.appSettings.autoplayVideos) { _, _ in
+        VideoCoordinator.shared.autoplayPreferenceDidChange()
       }
       .onChange(of: showFullscreen) { _, isFullscreen in
         VideoCoordinator.shared.setFullscreenActive(isFullscreen, for: model.id)
@@ -345,12 +349,18 @@ struct ModernVideoPlayerView: View {
           scale: displayScale,
           contentMode: .aspectFit
         )
-        LazyImage(request: request) { state in
-          if let image = state.image {
-            image.resizable().scaledToFit()
+        if let request, let cached = ImageLoadingManager.cachedImage(for: request) {
+          Image(platformImage: cached)
+            .resizable()
+            .scaledToFit()
+        } else {
+          LazyImage(request: request) { state in
+            if let image = state.image {
+              image.resizable().scaledToFit()
+            }
           }
+          .pipeline(ImageLoadingManager.shared.pipeline)
         }
-        .pipeline(ImageLoadingManager.shared.pipeline)
       }
     }
   }
@@ -392,23 +402,10 @@ struct ModernVideoPlayerView: View {
   @ViewBuilder
   private func videoControls(player: AVPlayer) -> some View {
     HStack {
-      
       Spacer()
-      
-      // Volume and mute controls
-
-      // Mute button
       MuteButton(player: player, model: model)
     }
     .padding(12)
-    .background(
-      GeometryReader { geo in
-        Color.clear
-          .onAppear {
-            muteButtonFrame = geo.frame(in: .global)
-          }
-      }
-    )
     .allowsHitTesting(true)
     .zIndex(5)
   }
@@ -444,9 +441,7 @@ struct ModernVideoPlayerView: View {
     }
   }
 
-  private func handleTap(location: CGPoint) {
-    guard !muteButtonFrame.contains(location) else { return }
-
+  private func handleTap() {
     if player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
       Task {
         await setupPlayer()
@@ -455,7 +450,7 @@ struct ModernVideoPlayerView: View {
       return
     }
 
-    if !model.isPlaying && !appState.appSettings.autoplayVideos {
+    if !model.isPlaying && (model.type.isGif || !appState.appSettings.autoplayVideos) {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     } else if case .hlsStream = model.type {
       if #available(iOS 18.0, *) {
@@ -513,20 +508,23 @@ struct ModernVideoPlayerView: View {
         self.player = newPlayer
         registerPreparedPlayer(newPlayer)
         
-        // Observe playback time to publish current position for reporting (WS-E / WS-J handoff)
+        // Observe playback time off the main queue so 120Hz scrolling is never interrupted by periodic timers
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        let token = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [model = model, postID = postID] time in
-            let seconds = time.seconds
-            if seconds.isFinite && seconds >= 0 {
-                VideoPlaybackPositionProvider.shared.setPosition(seconds, for: postID)
-                VideoPlaybackPositionProvider.shared.setPosition(seconds, for: model.id)
-                switch model.type {
-                case .hlsStream(_, let cid, _), .bskyGif(_, let cid, _):
-                    VideoPlaybackPositionProvider.shared.setPosition(seconds, for: cid.string)
-                default:
-                    break
-                }
-            }
+        var positionKeys = [postID, model.id]
+        switch model.type {
+        case .hlsStream(_, let cid, _), .bskyGif(_, let cid, _):
+          positionKeys.append(cid.string)
+        default:
+          break
+        }
+        let token = newPlayer.addPeriodicTimeObserver(
+          forInterval: interval, queue: Self.positionObserverQueue
+        ) { [positionKeys] time in
+          let seconds = time.seconds
+          guard seconds.isFinite, seconds >= 0 else { return }
+          for key in positionKeys {
+            VideoPlaybackPositionProvider.shared.setPosition(seconds, for: key)
+          }
         }
         self.timeObserverToken = token
       }
@@ -546,6 +544,7 @@ struct ModernVideoPlayerView: View {
     if let registerPlayer {
       registerPlayer(model, player)
     } else {
+      VideoCoordinator.shared.appSettings = appState.appSettings
       if model.isMuted { AudioSessionManager.shared.configureForSilentPlayback() }
       VideoCoordinator.shared.register(model, player: player)
     }
@@ -610,15 +609,11 @@ struct ModernVideoPlayerView: View {
 
   private func handleVisibilityChange(_ visible: Bool) {
     VideoCoordinator.shared.updateVisibility(visible, for: model.id)
-    if visible {
-      if player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
-        Task { @MainActor in
-          await setupPlayer()
-        }
-      }
+    if visible, appState.appSettings.autoplayVideos || model.type.isGif,
+       player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
+      Task { await setupPlayer() }
     }
   }
-
 }
 
 // MARK: - Player Setup Flight
@@ -663,19 +658,27 @@ struct VideoThumbnailView: View {
       scale: displayScale,
       contentMode: .aspectFill
     )
-    LazyImage(request: request) { state in
-      if let image = state.image {
-        image
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-      } else {
-        Rectangle()
-          .fill(Color.gray.opacity(0.3))
+    if let request, let cached = ImageLoadingManager.cachedImage(for: request) {
+      Image(platformImage: cached)
+        .resizable()
+        .aspectRatio(contentMode: .fill)
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .clipped()
+    } else {
+      LazyImage(request: request) { state in
+        if let image = state.image {
+          image
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+        } else {
+          Rectangle()
+            .fill(Color.gray.opacity(0.3))
+        }
       }
+      .pipeline(ImageLoadingManager.shared.pipeline)
+      .aspectRatio(aspectRatio, contentMode: .fit)
+      .clipped()
     }
-    .pipeline(ImageLoadingManager.shared.pipeline)
-    .aspectRatio(aspectRatio, contentMode: .fit)
-    .clipped()
   }
 }
 

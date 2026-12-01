@@ -11,7 +11,7 @@ extension SceneOnboardingViewModel {
       switch option {
       case .value_calm:
         return String(localized: "~18 voices", comment: "Approximate voice count subtitle for Calm pace option.")
-      case .value_balanced:
+      case .value_balanced, .unknown:
         return String(localized: "~25 voices", comment: "Approximate voice count subtitle for Balanced pace option.")
       case .value_lively:
         return String(localized: "~34 voices", comment: "Approximate voice count subtitle for Lively pace option.")
@@ -22,7 +22,7 @@ extension SceneOnboardingViewModel {
       return originalsOnlyForHeavyReposters
         ? String(localized: "Fewer reposts", comment: "Pace option subtitle when heavy reposters are set to originals-only.")
         : String(localized: "Every post", comment: "Pace option subtitle when all posts and reposts are shown.")
-    case .value_balanced, .value_lively:
+    case .value_balanced, .value_lively, .unknown:
       return String(localized: "Every post", comment: "Pace option subtitle when all posts and reposts are shown.")
     }
   }

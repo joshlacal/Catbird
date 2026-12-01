@@ -95,6 +95,12 @@ struct MLSDeletedForMe {
     return !(payload.text ?? "").isEmpty || payload.embed != nil
   }
 
+  /// Snapshot of all current per-conversation deletion timestamps (seconds since 1970)
+  /// so list hydration reads UserDefaults once per pass instead of once per conversation.
+  func currentMarks() -> [String: Double] {
+    load()
+  }
+
   private func load() -> [String: Double] {
     var marks = defaults.dictionary(forKey: key) as? [String: Double] ?? [:]
     // Deletions saved before times were kept: treat them as made now, so they stay hidden

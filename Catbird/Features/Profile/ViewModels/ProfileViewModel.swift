@@ -19,14 +19,40 @@ import AppKit
   private(set) var profile: AppBskyActorDefs.ProfileViewDetailed?
   // The post tabs render straight from these rows, each boxed once when its page arrives and
   // kept only here. A row id appears at most once per tab (see `appendingUnique`).
-  private(set) var boxedPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = []
+  private(set) var boxedPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = [] {
+    didSet { rebuildDisplayPosts() }
+  }
   private(set) var boxedReplies: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = []
   private(set) var boxedPostsWithMedia: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = []
   private(set) var isLoading = false
   private(set) var error: Error?
   var selectedProfileTab: ProfileTab = .posts
   /// Boxed once per first page, so the list compares the pinned row by pointer.
-  private(set) var pinnedPost: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
+  private(set) var pinnedPost: EquatableBox<AppBskyFeedDefs.FeedViewPost>? {
+    didSet { rebuildDisplayPosts() }
+  }
+
+  /// Precomputed `pinnedPost + boxedPosts` so `UnifiedProfileContentView` reads it in O(1)
+  /// without copying and shifting the array on every `body` pass.
+  @ObservationIgnored private var _displayPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = []
+
+  var displayPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] {
+    _ = boxedPosts.count
+    _ = pinnedPost != nil
+    return _displayPosts
+  }
+
+  private func rebuildDisplayPosts() {
+    guard let pinned = pinnedPost else {
+      _displayPosts = boxedPosts
+      return
+    }
+    var combined: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] = []
+    combined.reserveCapacity(boxedPosts.count + 1)
+    combined.append(pinned)
+    combined.append(contentsOf: boxedPosts)
+    _displayPosts = combined
+  }
 
   // Non-observable properties to reduce metadata cache pressure
   private var _likes: [AppBskyFeedDefs.FeedViewPost] = []
@@ -35,7 +61,7 @@ import AppKit
   private var _starterPacks: [AppBskyGraphDefs.StarterPackViewBasic] = []
   private var _feeds: [AppBskyFeedDefs.GeneratorView] = []
   private var _knownFollowers: [AppBskyActorDefs.ProfileView] = []
-  private var _isLoadingMorePosts = false
+  private var _inFlightFeedTypes: Set<FeedType> = []
   private var _isLoadingLikes = false
   // One flag per More section: the sections share the profile screen's view model, and a
   // page still loading in one (the next page of Lists after the reader went back) must not
@@ -66,7 +92,14 @@ import AppKit
   var starterPacks: [AppBskyGraphDefs.StarterPackViewBasic] { _starterPacks }
   var feeds: [AppBskyFeedDefs.GeneratorView] { _feeds }
   var knownFollowers: [AppBskyActorDefs.ProfileView] { _knownFollowers }
-  var isLoadingMorePosts: Bool { _isLoadingMorePosts }
+  func isLoadingMore(for tab: ProfileTab) -> Bool {
+    switch tab {
+    case .posts: _inFlightFeedTypes.contains(.posts)
+    case .replies: _inFlightFeedTypes.contains(.replies)
+    case .media: _inFlightFeedTypes.contains(.media)
+    default: false
+    }
+  }
   var isLoadingLikes: Bool { _isLoadingLikes }
   var isLoadingLists: Bool { _isLoadingLists }
   var isLoadingStarterPacks: Bool { _isLoadingStarterPacks }
@@ -628,16 +661,17 @@ import AppKit
   /// Load different types of feeds
   private func loadFeed(type: FeedType, resetCursor: Bool) async {
     let actor = profile?.did.didString() ?? userDID
-    guard let client = client, !actor.isEmpty, actor != "fallback", actor != "unknown", !isLoadingMorePosts else { return }
+    guard let client = client, !actor.isEmpty, actor != "fallback", actor != "unknown", !_inFlightFeedTypes.contains(type) else { return }
 
-    _isLoadingMorePosts = true
+    _inFlightFeedTypes.insert(type)
 
     // ProfilePage measures one "load more" request until its rows are applied, and only a
-    // request that really starts (past the shared in-flight guard above).
+    // request that really starts (past the per-tab in-flight guard above).
     let pageSignpost = resetCursor ? nil : PerformanceSignposts.beginProfilePage()
     let rowsBefore = rowCount(for: type)
     var pageApplied = false
     defer {
+      _inFlightFeedTypes.remove(type)
       if let pageSignpost {
         PerformanceSignposts.endProfilePage(
           id: pageSignpost, tab: type.rawValue, added: rowCount(for: type) - rowsBefore,
@@ -780,16 +814,10 @@ import AppKit
       if resetCursor, pageApplied {
         tabsWithFirstPage.insert(type.tab)
       }
-      await MainActor.run {
-        self._isLoadingMorePosts = false
-      }
 
     } catch {
       logger.error(
         "Error loading feed (\(String(describing: type))): \(error.localizedDescription)")
-      await MainActor.run {
-        self._isLoadingMorePosts = false
-      }
     }
   }
 

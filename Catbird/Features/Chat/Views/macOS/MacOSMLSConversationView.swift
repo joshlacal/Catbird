@@ -281,17 +281,32 @@ struct MacOSMLSOrdinaryConversationView: View {
       currentUserDID: appState.userDID,
       appState: appState
     )
+    if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
+       !cachedTitle.isEmpty
+    {
+      groupTitle = cachedTitle
+    }
     dataSource = source
-    await source.loadMessages()
+    async let messagesLoad: Void = source.loadMessages()
+    async let metadataLoad: Void = refreshMacOSMetadata()
+    _ = await (messagesLoad, metadataLoad)
+  }
+
+  @MainActor
+  private func refreshMacOSMetadata() async {
     guard let coordinator = appState.mlsCoordinator else { return }
-    pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-    if let meta = try? await coordinator.getGroupMetadata(conversationId: conversationId),
+    async let pendingTask = coordinator.pendingGroupCreationStatus(conversationId: conversationId)
+    async let metadataTask = coordinator.getGroupMetadata(conversationId: conversationId)
+    async let conversationsTask = coordinator.listConversations(limit: 200)
+
+    pendingCreationStatus = try? await pendingTask
+    if let meta = try? await metadataTask,
        let title = meta.title,
        !title.isEmpty
     {
       groupTitle = title
       groupDescription = meta.description ?? ""
-    } else if let convo = (try? await coordinator.listConversations(limit: 200))?.first(where: { $0.conversationId == conversationId }) {
+    } else if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
       groupTitle = convo.title ?? String(
         localized: "Encrypted Chat",
         comment: "Fallback navigation title for an unnamed encrypted chat"

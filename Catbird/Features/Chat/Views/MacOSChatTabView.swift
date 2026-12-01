@@ -37,6 +37,9 @@ struct MacOSChatContentView: View {
   @State private var selectedConvoId: String?
   @State private var searchText = ""
   @State private var coordinator = UnifiedChatCoordinator()
+  @State private var mlsSummaryCache = MLSConversationSummaryCache()
+  @State private var inFlightMLSListTask: Task<Void, Never>?
+  @State private var needsTrailingMLSListLoad = false
   @State private var mlsPollingTask: Task<Void, Never>?
   @State private var mlsPollCycleCount: Int = 0
   @State private var coordinatorAccountDID: String?
@@ -222,6 +225,24 @@ struct MacOSChatContentView: View {
 
   @MainActor
   private func loadMLSConversations() async {
+    if let existingTask = inFlightMLSListTask {
+      needsTrailingMLSListLoad = true
+      await existingTask.value
+      return
+    }
+    let task = Task { @MainActor in
+      repeat {
+        needsTrailingMLSListLoad = false
+        await performLoadMLSConversations()
+      } while needsTrailingMLSListLoad && !Task.isCancelled
+    }
+    inFlightMLSListTask = task
+    await task.value
+    inFlightMLSListTask = nil
+  }
+
+  @MainActor
+  private func performLoadMLSConversations() async {
     resetUnifiedListForCurrentAccountIfNeeded()
 
     guard mlsChatEnabledForCurrentAccount else {
@@ -241,7 +262,16 @@ struct MacOSChatContentView: View {
     do {
       let rows = try await mlsCoordinator.listConversations(limit: 100)
       let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
+      let deletedForMe = MLSDeletedForMe(accountDID: userDID, defaults: defaults)
+
+      var rawUpdatedAtMsByConvoID: [String: Int64] = [:]
+      rawUpdatedAtMsByConvoID.reserveCapacity(rows.count)
+      var rawLastSeqByConvoID: [String: Int64] = [:]
+      rawLastSeqByConvoID.reserveCapacity(rows.count)
+
       let loadedConversations: [MLSConversationModel] = rows.map { row in
+        rawUpdatedAtMsByConvoID[row.conversationId] = row.updatedAtMs
+        rawLastSeqByConvoID[row.conversationId] = row.lastSeq
         let muteKey = "mls.mutedUntil.\(userDID.lowercased()).\(row.conversationId)"
         let mutedSeconds = defaults.double(forKey: muteKey)
         let mutedUntil = mutedSeconds > 0 ? Date(timeIntervalSince1970: mutedSeconds) : nil
@@ -278,103 +308,66 @@ struct MacOSChatContentView: View {
         canonicalIDs.contains($0.conversationID) && $0.requestState != .pendingInbound
       }
 
-      var unreadCounts: [String: Int] = [:]
-      var lastMessages: [String: MLSLastMessagePreview] = [:]
-      var latestActivityByConvo: [String: Date] = [:]
-      var canonicalMembersByConvoID: [String: [MLSMemberModel]] = [:]
-
-      for conversation in acceptedConversations {
-        let convoID = conversation.conversationID
-        unreadCounts[convoID] = conversation.unreadCount
-        let messageRows = (try? await mlsCoordinator.listMessages(conversationId: convoID, limit: 20)) ?? []
-        let recentMessages = messageRows.map { MLSMessageModel(row: $0, currentUserDID: userDID) }
-
-        if let newest = recentMessages.first {
-          latestActivityByConvo[convoID] = newest.timestamp
-        }
-
-        var seenMemberDIDs = Set<String>()
-        var convoMembers: [MLSMemberModel] = []
-        let treeMembers = (try? await mlsCoordinator.listMembers(conversationId: convoID)) ?? []
-        for memberDID in treeMembers where seenMemberDIDs.insert(memberDID).inserted {
-          convoMembers.append(
-            MLSMemberModel(
-              memberID: "\(convoID):\(memberDID)",
-              conversationID: convoID,
-              currentUserDID: userDID,
-              did: memberDID
-            )
-          )
-        }
-        for message in recentMessages where seenMemberDIDs.insert(message.senderID).inserted {
-          convoMembers.append(
-            MLSMemberModel(
-              memberID: "\(convoID):\(message.senderID)",
-              conversationID: convoID,
-              currentUserDID: userDID,
-              did: message.senderID
-            )
-          )
-        }
-        canonicalMembersByConvoID[convoID] = convoMembers
-
-        for message in recentMessages {
-          guard let payload = message.parsedPayload() else { continue }
-          switch payload.messageType {
-          case .text, .system:
-            if let plaintext = payload.text, !plaintext.isEmpty {
-              lastMessages[convoID] = MLSLastMessagePreview(senderDID: message.senderID, text: plaintext)
-            } else if case .some(.image(_)) = payload.embed {
-              lastMessages[convoID] = MLSLastMessagePreview(
-                senderDID: message.senderID,
-                text: String(localized: "Sent a photo", comment: "Conversation list preview when the last message is a photo")
-              )
-            } else {
-              continue
-            }
-          case .reaction:
-            lastMessages[convoID] = MLSLastMessagePreview(
-              senderDID: message.senderID,
-              text: String(localized: "Reacted to a message", comment: "Conversation list preview when the last activity is an emoji reaction")
-            )
-          case .readReceipt, .typing, .adminRoster, .adminAction, .deliveryAck, .recoveryRequest,
-               .edit, .unknown:
-            continue
-          }
+      if let lastEvent = mlsCoordinator.lastChangeEvent {
+        switch lastEvent {
+        case .messagesUpdated(let changedID), .groupMetadataUpdated(let changedID):
+          mlsSummaryCache.invalidate(conversationID: changedID)
+        default:
           break
         }
       }
 
-      let sortedConversations = acceptedConversations.sorted { lhs, rhs in
-        let lhsDate = latestActivityByConvo[lhs.conversationID] ?? lhs.createdAt
-        let rhsDate = latestActivityByConvo[rhs.conversationID] ?? rhs.createdAt
-        return lhsDate > rhsDate
-      }
+      let hydrated = await mlsSummaryCache.hydrate(
+        acceptedConversations: acceptedConversations,
+        rawUpdatedAtMsByConvoID: rawUpdatedAtMsByConvoID,
+        rawLastSeqByConvoID: rawLastSeqByConvoID,
+        userDID: userDID,
+        deletedForMe: deletedForMe,
+        listMessages: { convoID, beforeSeq, limit in
+          try await mlsCoordinator.listMessages(conversationId: convoID, beforeSeq: beforeSeq, limit: limit)
+        },
+        listMembers: { convoID in
+          try await mlsCoordinator.listMembers(conversationId: convoID)
+        }
+      )
 
       guard coordinatorAccountDID == userDID else {
         logger.debug("Discarding MLS list load for stale account \(userDID)")
         return
       }
 
+      var allDIDs = Set<String>()
+      for (_, members) in hydrated.membersByConvoID {
+        for member in members { allDIDs.insert(member.did) }
+      }
+      let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
+
       var participants: [String: [MLSParticipantViewModel]] = [:]
-      for (convoID, members) in canonicalMembersByConvoID {
+      participants.reserveCapacity(hydrated.membersByConvoID.count)
+      var needsNetworkEnrichment = false
+      for (convoID, members) in hydrated.membersByConvoID {
         participants[convoID] = members.map { member in
-          MLSParticipantViewModel(
+          let canonicalDID = MLSProfileEnricher.canonicalDID(member.did)
+          let cachedProfile = cachedProfiles[canonicalDID]
+          if cachedProfile == nil {
+            needsNetworkEnrichment = true
+          }
+          return MLSParticipantViewModel(
             id: member.did,
-            handle: member.handle ?? member.did.split(separator: ":").last.map(String.init) ?? member.did,
-            displayName: member.displayName,
-            avatarURL: nil
+            handle: cachedProfile?.handle ?? member.handle ?? member.did.split(separator: ":").last.map(String.init) ?? member.did,
+            displayName: cachedProfile?.displayName ?? member.displayName,
+            avatarURL: cachedProfile?.avatarURL
           )
         }
       }
 
       // Single state assignment to avoid flicker
       var newState = MLSConversationListState()
-      newState.conversations = sortedConversations
+      newState.conversations = hydrated.conversations
       newState.participants = participants
-      newState.unreadCounts = unreadCounts
-      newState.lastMessages = lastMessages
-      newState.latestActivity = latestActivityByConvo
+      newState.unreadCounts = hydrated.unreadCounts
+      newState.lastMessages = hydrated.lastMessages
+      newState.latestActivity = hydrated.latestActivity
       newState.isLoading = false
       coordinator.mlsState = newState
 
@@ -384,11 +377,14 @@ struct MacOSChatContentView: View {
       }
 
       // Background: enrich with network profiles
-      Task {
-        await enrichMLSParticipantsFromNetwork(
-          membersByConvoID: canonicalMembersByConvoID,
-          userDID: userDID
-        )
+      if needsNetworkEnrichment {
+        let membersSnapshot = hydrated.membersByConvoID
+        Task {
+          await enrichMLSParticipantsFromNetwork(
+            membersByConvoID: membersSnapshot,
+            userDID: userDID
+          )
+        }
       }
     } catch {
       logger.error("Failed to load MLS conversations: \(error)")
@@ -461,7 +457,7 @@ struct MacOSChatContentView: View {
     mlsPollingTask = Task {
       let bus = appState.stateInvalidationBus
 
-      let stream = AsyncStream<Void> { continuation in
+      let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
         let observer = MacOSMLSListChangeObserver(continuation: continuation)
         bus.subscribe(observer)
         continuation.onTermination = { _ in

@@ -6,6 +6,14 @@ import Petrel
 struct ProfileRowView: View {
     let profile: ProfileDisplayable
     @Binding var path: NavigationPath
+    private let didString: String
+    private let avatarURL: URL?
+    private let labels: [ComAtprotoLabelDefs.Label]?
+    private let initialStatus: ViewerStatus
+    private let showsFollowsBadge: Bool
+    private let descriptionString: String?
+    private let primaryName: String
+
     @Environment(AppState.self) private var appState
     @Environment(\.moderationPolicy) private var moderationPolicy
     @State private var optimisticStatus: ViewerStatus?
@@ -18,25 +26,61 @@ struct ProfileRowView: View {
         case blocking
     }
 
+    init(profile: ProfileDisplayable, path: Binding<NavigationPath>) {
+        self.profile = profile
+        self._path = path
+        self.didString = profile.did.didString()
+        self.avatarURL = profile.finalAvatarURL()
+        self.labels = (profile as? any ModerationAccountSubject)?.moderationLabels
+
+        let display = profile.displayName ?? ""
+        self.primaryName = display.isEmpty ? "@\(profile.handle)" : display
+
+        var viewer: AppBskyActorDefs.ViewerState?
+        var desc: String?
+        if let profileView = profile as? AppBskyActorDefs.ProfileView {
+            viewer = profileView.viewer
+            desc = profileView.description
+        } else if let profileViewBasic = profile as? AppBskyActorDefs.ProfileViewBasic {
+            viewer = profileViewBasic.viewer
+        } else if let profileViewDetailed = profile as? AppBskyActorDefs.ProfileViewDetailed {
+            viewer = profileViewDetailed.viewer
+            desc = profileViewDetailed.description
+        }
+        self.descriptionString = (desc?.isEmpty == false) ? desc : nil
+        self.showsFollowsBadge = viewer?.followedBy != nil
+        if let viewer {
+            if viewer.blocking != nil {
+                self.initialStatus = .blocking
+            } else if viewer.following != nil {
+                self.initialStatus = .following
+            } else {
+                self.initialStatus = .notFollowing
+            }
+        } else {
+            self.initialStatus = .notFollowing
+        }
+    }
+
     private var isSelf: Bool {
-        profile.did.didString() == appState.userDID
+        didString == appState.userDID
     }
 
     private var effectiveStatus: ViewerStatus {
-        optimisticStatus ?? getInitialViewerStatus()
+        optimisticStatus ?? initialStatus
     }
     
     var body: some View {
         Button(action: {
-            path.append(NavigationDestination.profile(profile.did.didString()))
+            path.append(NavigationDestination.profile(didString))
         }) {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.base) {
                 // Profile avatar
                 AsyncProfileImage(
-                    url: profile.finalAvatarURL(),
+                    url: avatarURL,
                     size: DesignTokens.Size.avatarLG,
-                    did: profile.did.didString(),
-                    labels: extractLabels(from: profile)
+                    did: didString,
+                    labels: labels
                 )
 
                 // Profile info
@@ -62,12 +106,12 @@ struct ProfileRowView: View {
         .padding(.vertical, DesignTokens.Spacing.base)
         .padding(.horizontal, DesignTokens.Spacing.lg)
         .entityContext(
-          EntityIdentifier(for: ProfileEntity.self, identifier: profile.did.didString()))
-        .task {
+          EntityIdentifier(for: ProfileEntity.self, identifier: didString))
+        .task(id: didString, priority: .utility) {
             // The persisted resolution store carries the avatar URL, so an
             // author whose avatar stays a placeholder is not seeded (as the
             // feed row does for post authors).
-            if !moderationPolicy.concealsAvatar(did: profile.did.didString(), labels: extractLabels(from: profile)) {
+            if !moderationPolicy.concealsAvatar(did: didString, labels: labels) {
                 await ProfileEntityStore.shared.store(ProfileEntity(displayable: profile))
             }
         }
@@ -90,7 +134,7 @@ struct ProfileRowView: View {
                 VerificationBadgeView(kind: badgeKind)
                     .appFont(AppTextRole.subheadline)
             }
-            if AutomationBadge.isSelfDeclared(labels: extractLabels(from: profile), authorDID: profile.did) {
+            if AutomationBadge.isSelfDeclared(labels: labels, authorDID: profile.did) {
                 AutomationBadgeView()
                     .layoutPriority(1)
             }
@@ -127,9 +171,8 @@ struct ProfileRowView: View {
 
     @ViewBuilder
     private var descriptionText: some View {
-        if let profileView = profile as? AppBskyActorDefs.ProfileView,
-           let description = profileView.description, !description.isEmpty {
-            Text(description)
+        if let descriptionString {
+            Text(descriptionString)
                 .multilineTextAlignment(.leading)
                 .appFont(AppTextRole.subheadline)
                 .fontWeight(.regular)
@@ -138,26 +181,6 @@ struct ProfileRowView: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private var primaryName: String {
-        let display = profile.displayName ?? ""
-        if display.isEmpty {
-            return "@\(profile.handle)"
-        }
-        return display
-    }
-
-    private var showsFollowsBadge: Bool {
-        if let profileView = profile as? AppBskyActorDefs.ProfileView,
-           let viewer = profileView.viewer, viewer.followedBy != nil {
-            return true
-        }
-        if let profileViewBasic = profile as? AppBskyActorDefs.ProfileViewBasic,
-           let viewer = profileViewBasic.viewer, viewer.followedBy != nil {
-            return true
-        }
-        return false
     }
 
     // Follow button with appropriate state
@@ -185,7 +208,7 @@ struct ProfileRowView: View {
                         let previous = effectiveStatus
                         optimisticStatus = .notFollowing
                         do {
-                            _ = try await appState.unblock(did: profile.did.didString())
+                            _ = try await appState.unblock(did: didString)
                         } catch {
                             optimisticStatus = previous
                         }
@@ -204,7 +227,7 @@ struct ProfileRowView: View {
                     let previous = effectiveStatus
                     optimisticStatus = .notFollowing
                     do {
-                        _ = try await appState.unfollow(did: profile.did.didString())
+                        _ = try await appState.unfollow(did: didString)
                     } catch {
                         optimisticStatus = previous
                     }
@@ -217,35 +240,13 @@ struct ProfileRowView: View {
                     let previous = effectiveStatus
                     optimisticStatus = .following
                     do {
-                        _ = try await appState.follow(did: profile.did.didString())
+                        _ = try await appState.follow(did: didString)
                     } catch {
                         optimisticStatus = previous
                     }
                 }
             }
         }
-    }
-
-    private func getInitialViewerStatus() -> ViewerStatus {
-        var viewer: AppBskyActorDefs.ViewerState?
-        
-        if let profileView = profile as? AppBskyActorDefs.ProfileView {
-            viewer = profileView.viewer
-        } else if let profileViewBasic = profile as? AppBskyActorDefs.ProfileViewBasic {
-            viewer = profileViewBasic.viewer
-        } else if let profileViewDetailed = profile as? AppBskyActorDefs.ProfileViewDetailed {
-            viewer = profileViewDetailed.viewer
-        }
-        
-        guard let viewer = viewer else { return .notFollowing }
-        
-        if viewer.blocking != nil { return .blocking }
-        if viewer.following != nil { return .following }
-        return .notFollowing
-    }
-    
-    private func extractLabels(from profile: any ProfileDisplayable) -> [ComAtprotoLabelDefs.Label]? {
-        (profile as? any ModerationAccountSubject)?.moderationLabels
     }
 }
 

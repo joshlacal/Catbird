@@ -922,7 +922,11 @@ struct CatbirdApp: App {
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
     // transport before any client exists (and refuses to launch on an invalid config).
     _ = CatbirdGatewayConfiguration.current
-    // Start auth restore concurrently with startup
+    // Start off-main SwiftData ModelContainer opening AND auth restore concurrently at App.init()
+    // so AppStateManager.waitForModelContainerReady() does not stall behind first-scene LoadingView.task.
+    Task { @MainActor in
+      await Self.ensureModelContainerInitialized(appStateManager: AppStateManager.shared)
+    }
     Task { @MainActor in
       await AppStateManager.shared.initialize()
     }
@@ -973,11 +977,16 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
 
   @MainActor
   private func initializeModelContainer() async {
+    await Self.ensureModelContainerInitialized(appStateManager: appStateManager)
+  }
+
+  @MainActor
+  private static func ensureModelContainerInitialized(appStateManager: AppStateManager) async {
     if case .failed = appStateManager.modelContainerState {
       appStateManager.modelContainerState = .loading
     }
     guard case .loading = appStateManager.modelContainerState else { return }
-    if let inFlight = Self.inFlightModelContainerOpen {
+    if let inFlight = inFlightModelContainerOpen {
       _ = await inFlight.value
       return
     }
@@ -985,9 +994,9 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     let open = Task.detached(priority: .userInitiated) {
       CatbirdSwiftDataStore.openWithRecovery()
     }
-    Self.inFlightModelContainerOpen = open
+    inFlightModelContainerOpen = open
     let result = await open.value
-    Self.inFlightModelContainerOpen = nil
+    inFlightModelContainerOpen = nil
     appStateManager.modelContainerState = result
     if case .ready = result {
       scheduleStableLaunchMarker()
@@ -1001,7 +1010,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
   }
 
   /// Schedules a task to mark the launch as stable after 30 seconds
-  private func scheduleStableLaunchMarker() {
+  private static func scheduleStableLaunchMarker() {
     Task {
       try? await Task.sleep(nanoseconds: 30_000_000_000)  // 30 seconds
       await MainActor.run {
@@ -1756,20 +1765,6 @@ private extension CatbirdApp {
         appState.initializePreferencesManager(with: container.mainContext)
         appState.configureDataServices(modelContainer: container)
       }
-
-      // P001: Dead model-warmup calls removed
-
-      Task {
-        do {
-          if let prefs = try await appState.preferencesManager.loadPreferences(),
-             !prefs.pinnedFeeds.contains(where: { SystemFeedTypes.isTimelineFeed($0) }) {
-            // Reserved for targeted timeline feed repairs if needed.
-          }
-        } catch {
-          logger.error("Error checking timeline feed: \(error)")
-        }
-      }
-
     }
 
     await performInitialBiometricCheck()

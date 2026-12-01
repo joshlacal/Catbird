@@ -5,6 +5,17 @@ import Testing
 
 @Suite("Search Parity Policy Tests (WS-A)")
 struct SearchParityPolicyTests {
+  @MainActor
+  @Test("recent suggestions preserve localized matching and respect the requested limit")
+  func recentSuggestionMatching() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:searchviewer", client: client)
+    let model = RefinedSearchViewModel(appState: appState)
+    model.recentSearchEntries = ["Straße", "Straße photos", "strasse walks"].map { RecentSearchEntry(query: $0) }
+    #expect(model.matchingRecentSearches(for: "strasse", limit: 1).map(\.query) == ["Straße photos"])
+    #expect(model.matchingRecentSearches(for: "strasse", limit: 0).isEmpty)
+  }
+
   @Test("post-only filters expose only Top and Latest while language does not restrict tabs")
   func postOnlyFiltersExposeOnlyTopAndLatestAndLanguageDoesNotRestrictTabs() {
     var state = SearchFilterState()

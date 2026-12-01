@@ -61,6 +61,22 @@ struct FeedRowHeightCachingTests {
     #expect(abs(stored - Self.renderedHeight) < 1)
   }
 
+  @Test("Invalidating and reinserting a row keeps its new height when the old slot is recycled")
+  func reinsertedHeightSurvivesEvictionOfOriginalSlot() throws {
+    let fixture = try Fixture()
+    func store(_ height: CGFloat, postID: String) {
+      fixture.cache.store(height: height, for: postID, width: Self.width, fontGeneration: 0,
+        contentSizeCategory: .large, contentSignature: fixture.signature, revealGeneration: 0)
+    }
+    store(10, postID: fixture.postID)
+    fixture.cache.invalidate(postID: fixture.postID)
+    store(20, postID: fixture.postID)
+    for index in 0..<2047 { store(30, postID: "other-\(index)") }
+    #expect(fixture.cachedHeight() == 20)
+    store(30, postID: "one-more")
+    #expect(fixture.cachedHeight() == nil)
+  }
+
   // MARK: - Fixture
 
   @MainActor

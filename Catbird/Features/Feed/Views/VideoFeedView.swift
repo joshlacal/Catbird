@@ -424,25 +424,26 @@ struct VideoFeedPager<Item: Identifiable, Page: View>: View {
   @ViewBuilder let page: (Item, CGSize) -> Page
 
   var body: some View {
-    GeometryReader { geometry in
-      ScrollView(.vertical) {
-        LazyVStack(spacing: 0) {
-          ForEach(items) { item in
-            page(item, geometry.size)
-              .frame(width: geometry.size.width, height: geometry.size.height)
-              .clipped()
-              .id(item.id)
+    ScrollView(.vertical) {
+      LazyVStack(spacing: 0) {
+        ForEach(items) { item in
+          // Match the scroll view's visible page after bars and safe areas resize.
+          GeometryReader { bounds in
+            page(item, bounds.size)
+              .frame(width: bounds.size.width, height: bounds.size.height)
           }
+          .containerRelativeFrame([.horizontal, .vertical])
+          .clipped()
+          .id(item.id)
         }
-        .scrollTargetLayout()
       }
-      .scrollTargetBehavior(.paging)
-      .scrollPosition(id: $selection, anchor: .top)
-      .scrollIndicators(.hidden)
-      .modifier(VideoFeedScrollEdges())
-      .frame(width: geometry.size.width, height: geometry.size.height)
-      .clipped()
+      .scrollTargetLayout()
     }
+    .scrollTargetBehavior(.paging)
+    .scrollPosition(id: $selection, anchor: .top)
+    .scrollIndicators(.hidden)
+    .modifier(VideoFeedScrollEdges())
+    .clipped()
   }
 }
 

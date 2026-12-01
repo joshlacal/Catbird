@@ -55,7 +55,6 @@ final class BatchUpdateCoordinator {
             return false
         }
         
-        logger.debug("Collection view ready for batch update after \(stableDuration)s stability")
         return true
     }
     
@@ -67,26 +66,20 @@ final class BatchUpdateCoordinator {
     // MARK: - Private Methods
     
     private func hasOngoingAnimations(in collectionView: UICollectionView) -> Bool {
-        // Check collection view layer animations
-        if let layer = collectionView.layer.presentation() {
-            // If presentation layer differs from model layer, animation is active
-            let modelBounds = collectionView.layer.bounds
-            let presentationBounds = layer.bounds
-            
-            if !modelBounds.equalTo(presentationBounds) {
-                return true
-            }
+        // Fast-path: avoid locking CoreAnimation's presentation tree unless keys exist
+        if collectionView.layer.animationKeys()?.isEmpty == false,
+           let layer = collectionView.layer.presentation(),
+           !collectionView.layer.bounds.equalTo(layer.bounds) {
+            return true
         }
         
-        // Check visible cells for animations
+        // Check visible cells for active layer animations
         for cell in collectionView.visibleCells {
-            if let cellLayer = cell.layer.presentation() {
-                let modelFrame = cell.layer.frame
-                let presentationFrame = cellLayer.frame
-                
-                if !modelFrame.equalTo(presentationFrame) {
-                    return true
-                }
+            let modelLayer = cell.layer
+            if modelLayer.animationKeys()?.isEmpty == false,
+               let cellLayer = modelLayer.presentation(),
+               !modelLayer.frame.equalTo(cellLayer.frame) {
+                return true
             }
         }
         
@@ -131,13 +124,6 @@ extension BatchUpdateCoordinator {
     
     /// Checks readiness for specific update scenario
     func isReady(for scenario: UpdateScenario, collectionView: UICollectionView) -> Bool {
-        let previousDuration = stabilityRequiredDuration
-        defer {
-            // Note: In production code, you'd want to make stabilityRequiredDuration mutable
-            // or create separate coordinators for different scenarios
-        }
-        
-        // For now, use the scenario-specific duration for the check
         let currentTime = CACurrentMediaTime()
         let isUserInteracting = collectionView.isTracking || 
                                collectionView.isDragging || 

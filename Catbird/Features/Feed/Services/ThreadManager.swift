@@ -48,7 +48,14 @@ final class ThreadManager {
     guard let userDID, !userDID.isEmpty else { return }
     let key = PrefillKey(userDID: userDID, uri: post.uri.uriString())
     prefillLock.withLock {
-      prefillEntries = prefillEntries.filter { now.timeIntervalSince($0.value.timestamp) < prefillTTL }
+      if !prefillEntries.isEmpty {
+        let keysToRemove = prefillEntries.compactMap { entryKey, entry in
+          now.timeIntervalSince(entry.timestamp) >= prefillTTL ? entryKey : nil
+        }
+        for expiredKey in keysToRemove {
+          prefillEntries.removeValue(forKey: expiredKey)
+        }
+      }
       prefillEntries[key] = PrefillEntry(post: post, timestamp: now)
     }
   }

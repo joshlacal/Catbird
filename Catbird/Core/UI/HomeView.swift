@@ -124,9 +124,11 @@ struct HomeView: View {
         .platformIgnoresSafeArea()
         // Let the navigation content own bar clearance from the first layout.
         .overlay(alignment: .bottomTrailing) {
-          if selectedTab == 0 && isRootView {
-            composeOverlay()
-          }
+          HomeComposeOverlayHost(
+            selectedTab: $selectedTab,
+            isRootView: $isRootView,
+            composeOverlay: composeOverlay
+          )
         }
         .navigationTitle(currentFeedName)
         .ensureNavigationFonts()
@@ -244,13 +246,27 @@ struct HomeView: View {
   }
 
   private func handleNavigationChange(oldCount: Int, newCount: Int) {
-    // Update isRootView based on navigation depth
-    isRootView = (newCount == 0)
+    let expectedIsRoot = (newCount == 0)
+    if isRootView != expectedIsRoot {
+      isRootView = expectedIsRoot
+    }
 
     // Log navigation state changes for debugging
     logger.debug(
       "[\(id)] Navigation changed: oldCount=\(oldCount), newCount=\(newCount), isRootView=\(isRootView)"
     )
+  }
+}
+
+private struct HomeComposeOverlayHost: View {
+  @Binding var selectedTab: Int
+  @Binding var isRootView: Bool
+  let composeOverlay: () -> AnyView
+
+  var body: some View {
+    if selectedTab == 0 && isRootView {
+      composeOverlay()
+    }
   }
 }
 

@@ -10,10 +10,10 @@ enum ModerationPresentation {
     String(localized: "Content Warning", comment: "Generic moderation banner title when content has a warning.")
   }
 
-  private static var builtinStrings: [String: LabelDisplayStrings] {
+  private static let builtinStrings: [String: LabelDisplayStrings] = {
+    let lang = Bundle.main.preferredLocalizations.first ?? "en"
     func entry(_ identifier: String, _ name: String, _ description: String) -> (String, LabelDisplayStrings) {
-      let lang = Bundle.main.preferredLocalizations.first ?? "en"
-      return (identifier, LabelDisplayStrings(lang: lang, name: name, description: description))
+      (identifier, LabelDisplayStrings(lang: lang, name: name, description: description))
     }
     return Dictionary(uniqueKeysWithValues: [
       entry(
@@ -57,7 +57,7 @@ enum ModerationPresentation {
         String(localized: "Explicit or potentially disturbing media.", comment: "Moderation label description for graphic media.")
       ),
     ])
-  }
+  }()
 
   // MARK: - Strings
 

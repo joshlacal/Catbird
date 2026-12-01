@@ -105,6 +105,8 @@ struct CircleNotificationsSection: View {
       // If subject is nil, fail closed: do not navigate
     case .value_invite:
       navigationPath.wrappedValue.append(NavigationDestination.circleDetail(notification.circle))
+    case .unknown:
+      break
     }
   }
 
@@ -214,6 +216,10 @@ struct CircleNotificationRow: View {
       Image(systemName: "person.badge.plus.fill")
         .foregroundColor(.green)
         .appFont(AppTextRole.subheadline)
+    case .unknown:
+      Image(systemName: "bell.fill")
+        .foregroundStyle(.secondary)
+        .appFont(AppTextRole.subheadline)
     }
   }
 
@@ -225,6 +231,8 @@ struct CircleNotificationRow: View {
       return LocalizedStringResource("liked your post in", comment: "Verb phrase after actor name for a Circle like notification (followed by the Circle name pill).")
     case .value_invite:
       return LocalizedStringResource("invited you to", comment: "Verb phrase after actor name for a Circle invitation notification (followed by the Circle name pill).")
+    case .unknown:
+      return LocalizedStringResource("posted activity in", comment: "Fallback verb phrase after actor name for an unknown Circle notification reason (followed by the Circle name pill).")
     }
   }
 
@@ -245,6 +253,11 @@ struct CircleNotificationRow: View {
       return Text(
         "\(actorName) invited you to \(notification.circle.name)",
         comment: "Accessibility label for a Circle invitation notification — %1$@ is the actor's name, %2$@ is the Circle name."
+      )
+    case .unknown:
+      return Text(
+        "\(actorName) posted activity in \(notification.circle.name)",
+        comment: "Fallback accessibility label for an unknown Circle notification reason — %1$@ is the actor's name, %2$@ is the Circle name."
       )
     }
   }

@@ -284,22 +284,29 @@ public final class SearchHistoryManager: @unchecked Sendable {
 enum SearchSuggestion {
     /// Generate intelligent search suggestions based on query
     static func generateSuggestions(for query: String, history: [String] = [], trending: [String] = []) -> [String] {
-        var suggestions: [String] = []
         let lowercaseQuery = query.lowercased()
-        
-        // Add history-based suggestions
-        let historySuggestions = history
-            .filter { $0.lowercased().contains(lowercaseQuery) && $0.lowercased() != lowercaseQuery }
-            .prefix(3)
-        suggestions.append(contentsOf: historySuggestions)
-        
-        // Add trending suggestions that match
-        let trendingSuggestions = trending
-            .filter { $0.lowercased().contains(lowercaseQuery) && !suggestions.contains($0) }
-            .prefix(2)
-        suggestions.append(contentsOf: trendingSuggestions)
-        
-        return Array(suggestions.prefix(5))
+        guard !lowercaseQuery.isEmpty else { return [] }
+        var suggestions: [String] = []
+        suggestions.reserveCapacity(5)
+
+        for item in history {
+            let lower = item.lowercased()
+            if lower != lowercaseQuery && lower.contains(lowercaseQuery) {
+                suggestions.append(item)
+                if suggestions.count == 3 { break }
+            }
+        }
+
+        var trendingAdded = 0
+        for item in trending {
+            if item.lowercased().contains(lowercaseQuery) && !suggestions.contains(item) {
+                suggestions.append(item)
+                trendingAdded += 1
+                if trendingAdded == 2 || suggestions.count == 5 { break }
+            }
+        }
+
+        return suggestions
     }
 }
 
@@ -307,6 +314,13 @@ enum SearchSuggestion {
 
 /// Utility methods for search functionality
 enum SearchUtilities {
+    private static let hashtagRegex = try! NSRegularExpression(pattern: #"#(\w+)"#, options: [])
+    private static let mentionRegex = try! NSRegularExpression(pattern: #"@(\w+(?:\.\w+)*)"#, options: [])
+    private static let disallowedQueryCharacters: CharacterSet = CharacterSet.alphanumerics
+        .union(.whitespaces)
+        .union(CharacterSet(charactersIn: "@#._-"))
+        .inverted
+
     /// Determine if a string is a handle (@username)
     static func isHandle(_ query: String) -> Bool {
         return query.starts(with: "@") && !query.contains(" ")
@@ -324,28 +338,26 @@ enum SearchUtilities {
     
     /// Extract hashtags from text
     static func extractHashtags(from text: String) -> [String] {
-        let pattern = #"#(\w+)"#
-        let regex = try? NSRegularExpression(pattern: pattern, options: [])
+        guard text.utf8.contains(UInt8(ascii: "#")) else { return [] }
         let range = NSRange(text.startIndex..., in: text)
-        
-        return regex?.matches(in: text, options: [], range: range)
-            .compactMap { match in
-                guard let range = Range(match.range(at: 1), in: text) else { return nil }
-                return String(text[range])
-            } ?? []
+        var results: [String] = []
+        hashtagRegex.enumerateMatches(in: text, options: [], range: range) { match, _, _ in
+            guard let match, let swiftRange = Range(match.range(at: 1), in: text) else { return }
+            results.append(String(text[swiftRange]))
+        }
+        return results
     }
     
     /// Extract mentions from text
     static func extractMentions(from text: String) -> [String] {
-        let pattern = #"@(\w+(?:\.\w+)*)"#
-        let regex = try? NSRegularExpression(pattern: pattern, options: [])
+        guard text.utf8.contains(UInt8(ascii: "@")) else { return [] }
         let range = NSRange(text.startIndex..., in: text)
-        
-        return regex?.matches(in: text, options: [], range: range)
-            .compactMap { match in
-                guard let range = Range(match.range(at: 1), in: text) else { return nil }
-                return String(text[range])
-            } ?? []
+        var results: [String] = []
+        mentionRegex.enumerateMatches(in: text, options: [], range: range) { match, _, _ in
+            guard let match, let swiftRange = Range(match.range(at: 1), in: text) else { return }
+            results.append(String(text[swiftRange]))
+        }
+        return results
     }
     
     /// Format a query for appropriate search endpoints
@@ -362,11 +374,7 @@ enum SearchUtilities {
     
     /// Sanitize query for safe API usage
     static func sanitizeQuery(_ query: String) -> String {
-        let allowedCharacters = CharacterSet.alphanumerics
-            .union(.whitespaces)
-            .union(CharacterSet(charactersIn: "@#._-"))
-        
-        return query.components(separatedBy: allowedCharacters.inverted)
+        return query.components(separatedBy: disallowedQueryCharacters)
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

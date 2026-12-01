@@ -62,5 +62,16 @@ struct NativeFeedRowContent {
   let actionBarCounts: FeedActionBarCounts?
   /// The author's avatar, `post.author.finalAvatarURL()`.
   let avatarURL: URL?
+
+  /// Header and accessibility values built with the row before its cell is dequeued.
+  struct Presentation {
+    let authorDID: String
+    let contentAccessibilityIdentifier: String
+    let avatarAccessibilityLabel: String
+    let nameAttributedText: NSAttributedString
+    let handleAttributedText: NSAttributedString
+    let timeAttributedText: NSAttributedString
+  }
+  var presentation: Presentation? = nil
 }
 #endif

@@ -353,7 +353,7 @@ struct NotificationsView: View {
     let navigationPath = sceneContext.navigationManager.pathBinding(for: 2)
     // The view model's list already excludes the groups the policy filters
     // (`NotificationModeration`), so row indexes match its pagination threshold.
-    let indexedGroups = Array(viewModel.groupedNotifications.enumerated())
+    let indexedGroups = viewModel.indexedGroupedNotifications
 
     ScrollViewReader { _ in
       List {
@@ -402,9 +402,9 @@ struct NotificationsView: View {
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         }
         Section {
-          ForEach(indexedGroups, id: \.element.id) { item in
-            let index = item.offset
-            let group = item.element
+          ForEach(indexedGroups) { item in
+            let index = item.index
+            let group = item.group
             NotificationCard(
               group: group,
               onTap: { destination in
@@ -519,23 +519,26 @@ struct NotificationCard: View, Equatable {
   @Binding var path: NavigationPath
 
   static func == (lhs: NotificationCard, rhs: NotificationCard) -> Bool {
-    guard lhs.group.id == rhs.group.id,
+    guard lhs.group.contentFingerprint == rhs.group.contentFingerprint,
+          lhs.group.id == rhs.group.id,
           lhs.group.type == rhs.group.type,
           lhs.group.pageNumber == rhs.group.pageNumber,
           lhs.group.hasUnreadNotifications == rhs.group.hasUnreadNotifications,
+          lhs.group.notifications.count == rhs.group.notifications.count,
           lhs.group.subjectPost?.cid == rhs.group.subjectPost?.cid,
           lhs.group.subjectPost?.viewer?.like == rhs.group.subjectPost?.viewer?.like,
           lhs.group.subjectPost?.viewer?.repost == rhs.group.subjectPost?.viewer?.repost,
           lhs.group.parentPost?.cid == rhs.group.parentPost?.cid,
           lhs.group.parentPost?.viewer?.like == rhs.group.parentPost?.viewer?.like,
-          lhs.group.parentPost?.viewer?.repost == rhs.group.parentPost?.viewer?.repost,
-          lhs.group.notifications.count == rhs.group.notifications.count
+          lhs.group.parentPost?.viewer?.repost == rhs.group.parentPost?.viewer?.repost
     else {
       return false
     }
 
-    for (ln, rn) in zip(lhs.group.notifications, rhs.group.notifications) {
-      if ln.cid != rn.cid || ln.isRead != rn.isRead {
+    let lhsItems = lhs.group.notifications
+    let rhsItems = rhs.group.notifications
+    for index in 0..<lhsItems.count {
+      if lhsItems[index].cid != rhsItems[index].cid || lhsItems[index].isRead != rhsItems[index].isRead {
         return false
       }
     }

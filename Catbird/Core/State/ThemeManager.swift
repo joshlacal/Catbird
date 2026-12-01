@@ -27,6 +27,22 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     var id: String { rawValue }
 
+    var ordinal: Int {
+        switch self {
+        case .catbird: return 0
+        case .twilight: return 1
+        case .lavender: return 2
+        case .sunrise: return 3
+        case .aurora: return 4
+        case .dusk: return 5
+        case .midnight: return 6
+        }
+    }
+
+    private var precomputed: CatbirdThemePaletteTable.AccentEntry {
+        CatbirdThemePaletteTable.accents[ordinal]
+    }
+
     var displayName: String {
         switch self {
         case .catbird: return "Catbird"
@@ -55,123 +71,86 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     /// Raw chrome / fill accent for light mode from `Brand.color`.
     var color: Color {
-        brandColor(fromHex: brandPalette.accentLight) ?? .blue
+        precomputed.rawLightColor
     }
 
     /// Raw chrome / fill accent for dark mode from `Brand.color`.
     var darkColor: Color {
-        brandColor(fromHex: brandPalette.accentDark) ?? .blue
+        precomputed.rawDarkColor
     }
 
     /// Raw text-tier accent for light mode from `Brand.color`.
     var textColor: Color {
-        brandColor(fromHex: brandPalette.accentText) ?? .blue
+        precomputed.rawTextColor
     }
 
     /// Raw text-tier accent for dark mode from `Brand.color`.
     var textDarkColor: Color {
-        brandColor(fromHex: brandPalette.accentTextDark) ?? .blue
+        precomputed.rawTextDarkColor
     }
 
     /// WCAG AA-large (>= 3.0:1 on canvas and card) chrome accent in sRGB.
-    /// Dark mode uses `Brand.color.<palette>.accentDark` verbatim in normal mode (all 7 clear >= 5.15:1).
-    /// Light mode preserves `Brand.color.<palette>.accentLight` whenever it clears 3.05:1 on
-    /// the light card surface (`#F2F2F7`) and darkens along the exact same HSL hue otherwise.
-    /// Under High Contrast (`isHighContrast == true`), solid white-on-accent fills deepen to
-    /// `accentText` (e.g. Catbird `#5192FF` -> `#005EFF`, 5.19:1 vs `#FFFFFF`) so foreground ink
-    /// stays pure white while clearing WCAG AA-normal (>= 4.5:1).
     func chromeSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
-        let hex = colorScheme == .dark ? brandPalette.accentDark : brandPalette.accentLight
-        let raw = CatbirdSRGBColor(hex: hex) ?? CatbirdSRGBColor.catbirdFallbackAccent
-        let base: CatbirdSRGBColor =
-            colorScheme == .dark
-            ? raw
-            : raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 3.05)
-
-        guard isHighContrast else { return base }
-        guard CatbirdSRGBColor.onAccent(for: base) == .pureWhite else { return base }
-        if base.contrastRatio(with: .pureWhite) >= 4.5 {
-            return base
+        let e = precomputed
+        if colorScheme == .dark {
+            return isHighContrast ? e.chromeDarkHighContrastSRGB : e.chromeDarkSRGB
         }
-        let deepCandidate = textAccentSRGB(for: .light)
-        if deepCandidate.contrastRatio(with: .pureWhite) >= 4.5 {
-            if colorScheme == .light || deepCandidate.contrastRatio(with: .dimSurface) >= 3.0 {
-                return deepCandidate
-            }
-        }
-        return base.darkenedToContrast(against: .pureWhite, minimumRatio: 4.55)
+        return isHighContrast ? e.chromeLightHighContrastSRGB : e.chromeLightSRGB
     }
 
     /// WCAG AA-normal (>= 4.5:1 on canvas and card) text accent in sRGB.
-    /// Dark mode uses `Brand.color.<palette>.accentTextDark` verbatim (all 7 clear >= 5.15:1).
-    /// Light mode uses `Brand.color.<palette>.accentText` whenever it already clears >= 4.5:1 on
-    /// `#F2F2F7` (Catbird `#005EFF`, Twilight `#5856D6`, Midnight `#3154A5`, and all palettes once
-    /// `CatbirdBrand` 0.2.0 is tagged). While pinned to `CatbirdBrand` 0.1.0 (where alternate light
-    /// `accentText == accentLight`), bridges to the exact `Color.pkl` 0.2.0 same-hue AA hexes.
     func textAccentSRGB(for colorScheme: ColorScheme) -> CatbirdSRGBColor {
-        let hex = colorScheme == .dark ? brandPalette.accentTextDark : brandPalette.accentText
-        let raw = CatbirdSRGBColor(hex: hex) ?? CatbirdSRGBColor.catbirdFallbackTextAccent
-        if colorScheme == .dark {
-            return raw
-        }
-        if raw.contrastRatio(with: CatbirdSRGBColor.lightCard) >= 4.5 {
-            return raw
-        }
-        if let bridgedHex = Self.accessibleLightTextHexBridge[self],
-           let bridged = CatbirdSRGBColor(hex: bridgedHex),
-           bridged.contrastRatio(with: CatbirdSRGBColor.lightCard) >= 4.5 {
-            return bridged
-        }
-        return raw.darkenedToContrast(against: CatbirdSRGBColor.lightCard, minimumRatio: 4.55)
+        let e = precomputed
+        return colorScheme == .dark ? e.textDarkSRGB : e.textLightSRGB
     }
-
-    /// Exact `docs/brand/tokens/Color.pkl` 0.2.0 same-hue AA-normal light text derivations
-    /// used until `CatbirdBrand` 0.2.0 is released and bumped in `project.pbxproj`.
-    private static let accessibleLightTextHexBridge: [AccentColorOption: String] = [
-        .lavender: "#8553C5",
-        .sunrise: "#C14200",
-        .aurora: "#217877",
-        .dusk: "#C4326F"
-    ]
 
     /// WCAG 2.1 AA UI/Large-Text (>= 3.0:1 normal; >= 4.5:1 High Contrast) foreground
     /// on top of `chromeSRGB(for:isHighContrast:)`: `#FFFFFF` or `#0B0D12`.
     func onAccentSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
-        CatbirdSRGBColor.onAccent(for: chromeSRGB(for: colorScheme, isHighContrast: isHighContrast))
+        let e = precomputed
+        if colorScheme == .dark {
+            return isHighContrast ? e.onAccentDarkHighContrastSRGB : e.onAccentDarkSRGB
+        }
+        return isHighContrast ? e.onAccentLightHighContrastSRGB : e.onAccentLightSRGB
     }
 
     func chromeColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
-        chromeSRGB(for: colorScheme, isHighContrast: isHighContrast).swiftUIColor
+        let e = precomputed
+        if colorScheme == .dark {
+            return isHighContrast ? e.chromeDarkHighContrastColor : e.chromeDarkColor
+        }
+        return isHighContrast ? e.chromeLightHighContrastColor : e.chromeLightColor
     }
 
     func textAccentColor(for colorScheme: ColorScheme) -> Color {
-        textAccentSRGB(for: colorScheme).swiftUIColor
+        let e = precomputed
+        return colorScheme == .dark ? e.textDarkColor : e.textLightColor
     }
 
     func onAccentColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
-        onAccentSRGB(for: colorScheme, isHighContrast: isHighContrast).swiftUIColor
+        let e = precomputed
+        if colorScheme == .dark {
+            return isHighContrast ? e.onAccentDarkHighContrastColor : e.onAccentDarkColor
+        }
+        return isHighContrast ? e.onAccentLightHighContrastColor : e.onAccentLightColor
     }
 
     #if os(iOS)
     var uiColor: UIColor {
-        UIColor(chromeColor(for: .light))
+        precomputed.uiLightColor
     }
 
     var uiDarkColor: UIColor {
-        UIColor(chromeColor(for: .dark))
+        precomputed.uiDarkColor
     }
 
     func uiColor(for colorScheme: ColorScheme) -> UIColor {
-        colorScheme == .dark ? uiDarkColor : uiColor
+        colorScheme == .dark ? precomputed.uiDarkColor : precomputed.uiLightColor
     }
 
     /// Trait-adaptive UIKit tint color that follows light/dark transitions automatically.
     var dynamicUIColor: UIColor {
-        let light = uiColor
-        let dark = uiDarkColor
-        return UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .dark ? dark : light
-        }
+        precomputed.dynamicUIColor
     }
     #endif
 }
@@ -251,10 +230,11 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     ///   - darkThemeMode: dim/black preference
     ///   - forceImmediateNavigationTypography: when true, navigation title fonts are applied right away to avoid the initial width flicker before the debounced pass runs
     func applyTheme(theme: String, darkThemeMode: String, accentColor: String = "default", forceImmediateNavigationTypography: Bool = false) {
-        // Update accent color
         let newAccent = AccentColorOption(rawValue: accentColor) ?? .catbird
         let accentChanged = newAccent != currentAccentColor
-        currentAccentColor = newAccent
+        if accentChanged {
+            currentAccentColor = newAccent
+        }
 
         // Skip if settings haven't changed
         if theme == currentTheme && darkThemeMode == currentDarkThemeMode && !accentChanged {
@@ -268,18 +248,23 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         currentDarkThemeMode = darkThemeMode
 
         // Update dark theme mode
-        self.darkThemeMode = (darkThemeMode == "black") ? .black : .dim
+        let resolvedDarkMode: DarkThemeMode = (darkThemeMode == "black") ? .black : .dim
+        if self.darkThemeMode != resolvedDarkMode {
+            self.darkThemeMode = resolvedDarkMode
+        }
 
         // Update color scheme override
+        let resolvedOverride: ColorScheme?
         switch theme {
         case "light":
-            colorSchemeOverride = .light
+            resolvedOverride = .light
         case "dark":
-            colorSchemeOverride = .dark
-        case "system":
-            colorSchemeOverride = nil
+            resolvedOverride = .dark
         default:
-            colorSchemeOverride = nil
+            resolvedOverride = nil
+        }
+        if self.colorSchemeOverride != resolvedOverride {
+            self.colorSchemeOverride = resolvedOverride
         }
 
         // Invalidate font cache when theme changes (fonts may need regeneration)

@@ -40,7 +40,7 @@ final class NativeFeedRowPreparer {
   typealias Runner = @Sendable (NativeFeedRowPreparation.Batch) async -> [NativeFeedRowPreparation.Prepared]
 
   /// Posts that may wait to be prepared at once; posts asked for long ago are behind the reader.
-  static let maximumQueued = NativeFeedRowPreparation.batchSize * 2
+  static let maximumQueued = NativeFeedRowPreparation.batchSize * 6
 
   weak var delegate: (any NativeFeedRowPreparerDelegate)?
   /// Changes whenever prepared results stop applying. A batch of an earlier generation is dropped.
@@ -51,6 +51,7 @@ final class NativeFeedRowPreparer {
   private var width: CGFloat?
   /// Posts waiting to be prepared, in the order they were asked for.
   private var queue: [String] = []
+  private var queueHead = 0
   /// Posts a batch asked for again (changed meanwhile, or not reached before a cancellation). They
   /// are prepared before `queue` and never trimmed: a batch holds at most `batchSize` posts.
   private var retries: [String] = []
@@ -96,9 +97,10 @@ final class NativeFeedRowPreparer {
     task?.cancel()
     task = nil
     inFlight = nil
-    queue.removeAll()
-    retries.removeAll()
-    queued.removeAll()
+    queue.removeAll(keepingCapacity: true)
+    queueHead = 0
+    retries.removeAll(keepingCapacity: true)
+    queued.removeAll(keepingCapacity: true)
     stamps.removeAll(keepingCapacity: true)
     generation &+= 1
   }
@@ -110,8 +112,10 @@ final class NativeFeedRowPreparer {
     guard let delegate else { return }
     let isGone = { (postID: String) in delegate.preparationSignature(forPostID: postID) == nil }
     stamps = stamps.filter { !isGone($0.key) }
-    if queue.contains(where: isGone) || retries.contains(where: isGone) {
-      queue.removeAll(where: isGone)
+    let activeQueue = queueHead < queue.count ? queue[queueHead...] : [][...]
+    if activeQueue.contains(where: isGone) || retries.contains(where: isGone) {
+      queue = activeQueue.filter { !isGone($0) }
+      queueHead = 0
       retries.removeAll(where: isGone)
       queued = Set(queue + retries)
     }
@@ -149,10 +153,17 @@ final class NativeFeedRowPreparer {
       added = true
     }
     guard added else { return }
-    let excess = queue.count - Self.maximumQueued
+    let activeCount = queue.count - queueHead
+    let excess = activeCount - Self.maximumQueued
     if excess > 0 {
-      queue.prefix(excess).forEach { queued.remove($0) }
-      queue.removeFirst(excess)
+      for idx in queueHead..<(queueHead + excess) {
+        queued.remove(queue[idx])
+      }
+      queueHead += excess
+    }
+    if queueHead > 64 && queueHead * 2 >= queue.count {
+      queue.removeFirst(queueHead)
+      queueHead = 0
     }
     startPreparing()
   }
@@ -168,7 +179,7 @@ final class NativeFeedRowPreparer {
   // MARK: - Batches
 
   private func startPreparing() {
-    guard task == nil, !queue.isEmpty || !retries.isEmpty else { return }
+    guard task == nil, queueHead < queue.count || !retries.isEmpty else { return }
     taskID &+= 1
     let id = taskID
     let run = self.run
@@ -190,18 +201,23 @@ final class NativeFeedRowPreparer {
   /// The next posts to prepare, captured from the snapshot.
   private func nextBatch() -> NativeFeedRowPreparation.Batch? {
     guard let delegate, let settings = delegate.preparationSettings, let width else {
-      queue.removeAll()
-      retries.removeAll()
-      queued.removeAll()
+      queue.removeAll(keepingCapacity: true)
+      queueHead = 0
+      retries.removeAll(keepingCapacity: true)
+      queued.removeAll(keepingCapacity: true)
       return nil
     }
     var entries: [NativeFeedRowPreparation.Entry] = []
+    entries.reserveCapacity(NativeFeedRowPreparation.batchSize)
+    var retryHead = 0
     while entries.count < NativeFeedRowPreparation.batchSize {
       let postID: String
-      if !retries.isEmpty {
-        postID = retries.removeFirst()
-      } else if !queue.isEmpty {
-        postID = queue.removeFirst()
+      if retryHead < retries.count {
+        postID = retries[retryHead]
+        retryHead += 1
+      } else if queueHead < queue.count {
+        postID = queue[queueHead]
+        queueHead += 1
       } else {
         break
       }
@@ -211,6 +227,17 @@ final class NativeFeedRowPreparer {
         let entry = delegate.preparationEntry(forPostID: postID, signature: signature)
       else { continue }
       entries.append(entry)
+    }
+    if retryHead > 0 {
+      if retryHead >= retries.count {
+        retries.removeAll(keepingCapacity: true)
+      } else {
+        retries.removeFirst(retryHead)
+      }
+    }
+    if queueHead >= queue.count {
+      queue.removeAll(keepingCapacity: true)
+      queueHead = 0
     }
     guard !entries.isEmpty else { return nil }
     batchCount &+= 1

@@ -16,7 +16,7 @@ extension AVPlayer {
     /// Mute is the caller's responsibility — `VideoCoordinator` and `setUnmuted`
     /// own that decision. Forcing mute here breaks the in-feed unmute on loop.
     func safePlay() {
-        self.preventsDisplaySleepDuringVideoPlayback = false
+        if preventsDisplaySleepDuringVideoPlayback { preventsDisplaySleepDuringVideoPlayback = false }
         // Respect existing buffering strategy configured by the coordinator
         if self.rate == 0 {
             if self.automaticallyWaitsToMinimizeStalling {
@@ -46,22 +46,25 @@ extension AVPlayer {
         if volume != 0 { volume = 0 }
         
         // Favor responsive start over deep buffering
-        automaticallyWaitsToMinimizeStalling = false
-        item.preferredForwardBufferDuration = 2.0
+        if automaticallyWaitsToMinimizeStalling { automaticallyWaitsToMinimizeStalling = false }
+        if item.preferredForwardBufferDuration != 2.0 { item.preferredForwardBufferDuration = 2.0 }
         
         // Cap quality for small, in-feed rendering to reduce CPU/GPU work
         // ~1.2 Mbps is usually plenty for thumbnail-sized playback
-        item.preferredPeakBitRate = 1_200_000
+        if item.preferredPeakBitRate != 1_200_000 { item.preferredPeakBitRate = 1_200_000 }
         
         // Cap resolution when available (keeps decoder load down for feed tiles)
         #if os(iOS)
         if #available(iOS 15.0, *) {
-            item.preferredMaximumResolution = preferredMaximumResolution ?? CGSize(width: 960, height: 540) // ~540p cap
+            let resolution = preferredMaximumResolution ?? CGSize(width: 960, height: 540)
+            if item.preferredMaximumResolution != resolution { item.preferredMaximumResolution = resolution }
         }
         #endif
         
         // When paused or offscreen, disallow network for live streams
-        item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+        if item.canUseNetworkResourcesForLiveStreamingWhilePaused {
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+        }
     }
     
     /// Configure player/item for an engaged experience (e.g., top visible, fullscreen, or unmuted)
@@ -70,21 +73,23 @@ extension AVPlayer {
         guard let item = currentItem else { return }
         
         // Restore stalling minimization for smoother long-form playback
-        automaticallyWaitsToMinimizeStalling = true
-        item.preferredForwardBufferDuration = 5.0
+        if !automaticallyWaitsToMinimizeStalling { automaticallyWaitsToMinimizeStalling = true }
+        if item.preferredForwardBufferDuration != 5.0 { item.preferredForwardBufferDuration = 5.0 }
         
         // Let ABR choose the optimal variant; 0 clears manual cap
-        item.preferredPeakBitRate = 0
+        if item.preferredPeakBitRate != 0 { item.preferredPeakBitRate = 0 }
         
         #if os(iOS)
         if #available(iOS 15.0, *) {
             // .zero removes the cap and allows full resolution
-            item.preferredMaximumResolution = .zero
+            if item.preferredMaximumResolution != .zero { item.preferredMaximumResolution = .zero }
         }
         #endif
         
         // When actively watched, allow network while paused (e.g., fast resume)
-        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        if !item.canUseNetworkResourcesForLiveStreamingWhilePaused {
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        }
         
         // Respect requested audio state
         if isUnmuted {

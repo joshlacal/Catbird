@@ -595,22 +595,22 @@ struct RefinedSearchView: View {
     /// Recent searches that contain the typed text, excluding an exact repeat of it.
     private var matchingRecentSearches: [RecentSearchEntry] {
         guard appState.atProtoClient != nil else { return [] }
-        let query = trimmedSearchText
-        return Array(viewModel.recentSearchEntries.filter {
-            $0.query.localizedCaseInsensitiveContains(query)
-                && $0.query.compare(query, options: .caseInsensitive) != .orderedSame
-        }.prefix(3))
+        return viewModel.matchingRecentSearches(for: trimmedSearchText, limit: 3)
     }
 
     @ViewBuilder
     private var typeaheadSuggestions: some View {
+        let trimmed = trimmedSearchText
+        let matchingRecent = matchingRecentSearches
+        let profiles = viewModel.typeaheadProfiles
+
         VStack(spacing: 0) {
             Button {
                 commitSearch()
             } label: {
                 SearchSuggestionRow(systemImage: "magnifyingglass", tint: .accentColor) {
                     Text(
-                        "Search for “\(trimmedSearchText)”",
+                        "Search for “\(trimmed)”",
                         comment: "Search suggestion row to submit the typed query — variable is the user's typed text"
                     )
                         .fontWeight(.medium)
@@ -620,7 +620,7 @@ struct RefinedSearchView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("search.suggestion.submit")
 
-            if !matchingRecentSearches.isEmpty || !viewModel.typeaheadProfiles.isEmpty {
+            if !matchingRecent.isEmpty || !profiles.isEmpty {
                 Rectangle()
                     .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
                     .frame(height: 0.5)
@@ -629,7 +629,7 @@ struct RefinedSearchView: View {
         }
         .modifier(SearchSuggestionRowModifier())
 
-        ForEach(matchingRecentSearches) { entry in
+        ForEach(matchingRecent) { entry in
             VStack(spacing: 0) {
                 Button {
                     applyRecentSearch(entry)
@@ -650,9 +650,10 @@ struct RefinedSearchView: View {
             .modifier(SearchSuggestionRowModifier())
         }
 
-        if !viewModel.typeaheadProfiles.isEmpty {
+        if !profiles.isEmpty {
             // Keep header and profile rows in one suggestion block so XCUITest and VoiceOver
             // expose individual profile staticTexts while giving each row generous height.
+            let lastProfileDID = profiles.last?.did
             VStack(alignment: .leading, spacing: 0) {
                 Text("Profiles")
                     .appFont(AppTextRole.subheadline)
@@ -663,8 +664,7 @@ struct RefinedSearchView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 6)
 
-                let profiles = viewModel.typeaheadProfiles
-                ForEach(Array(profiles.enumerated()), id: \.element.did) { index, profile in
+                ForEach(profiles, id: \.did) { profile in
                     VStack(spacing: 0) {
                         Button {
                             handleProfileSelection(profile)
@@ -674,7 +674,7 @@ struct RefinedSearchView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if index < profiles.count - 1 {
+                        if profile.did != lastProfileDID {
                             Rectangle()
                                 .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
                                 .frame(height: 0.5)

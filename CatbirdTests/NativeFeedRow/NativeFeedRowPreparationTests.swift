@@ -502,61 +502,42 @@ struct NativeFeedRowPreparationTests {
     }
   }
 
-  /// The prepared spoken time is reused while the shown time stays the same (`RowTime.isCurrent`).
-  /// That holds only if, from a minute up, the spoken time never changes inside a bucket of the
-  /// shown time: minutes, hours (an hour and a half still reads "1 hour ago"), days, months, years.
-  @Test("The spoken time changes with the shown time from a minute up, in every bucket and language",
-    arguments: ["en_US", "de_DE", "ja_JP"])
-  func timeStringsChangeTogether(localeIdentifier: String) {
-    let formatter = Self.spokenFormatter(locale: Locale(identifier: localeIdentifier))
-    let minute: TimeInterval = 60
-    let hour = 60 * minute
-    let day = 24 * hour
-    // Every 13 s for the first hour, so each minute bucket is sampled four or five times; then every
-    // minute up to two days, then every hour for more than two years. The minute and hour steps sit
-    // 7 s past each boundary; the 13 s steps are half a second off whole seconds.
-    let ages = Array(stride(from: minute + 0.5, to: hour, by: 13))
-      + Array(stride(from: hour + 7, to: 2 * day, by: minute))
-      + Array(stride(from: 2 * day + 7, to: 800 * day, by: hour))
-    var previous: (age: TimeInterval, shown: String, spoken: String)?
-    var buckets = Set<String>()
-    var minuteBucketPairs = 0
-    for age in ages {
-      let now = Date()
-      let date = now.addingTimeInterval(-age)
-      let shown = shortTimeAgoString(from: date)
-      let spoken = formatter.localizedString(for: date, relativeTo: now)
-      if let previous, previous.shown == shown {
-        if age < hour { minuteBucketPairs += 1 }
-        if previous.spoken != spoken {
-          Issue.record(
-            "\(localeIdentifier): \(previous.age) s and \(age) s both show \(shown) but read \(previous.spoken) and \(spoken)")
-        }
-      }
-      buckets.insert(shown)
-      previous = (age, shown, spoken)
+  @Test("Only recent timestamps are reused, and only until the next minute")
+  func timeCacheExpires() {
+    let createdAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    for age: TimeInterval in [60.5, 3_607, 82_797] {
+      let now = createdAt.addingTimeInterval(age)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
+      let boundary = createdAt.addingTimeInterval((floor(age / 60) + 1) * 60)
+      #expect(time.isStillValid(for: createdAt, at: now))
+      #expect(time.isStillValid(for: createdAt, at: boundary.addingTimeInterval(-0.01)))
+      #expect(!time.isStillValid(for: createdAt, at: boundary))
+      #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(-1)))
     }
-    // Inside the minute buckets, pairs such as 1m05s and 1m50s were compared.
-    #expect(minuteBucketPairs > 100)
-    // The sweep went through every kind of bucket.
-    for bucket in ["1m", "59m", "1h", "23h", "1d", "29d", "1mo", "11mo", "1y", "2y"] {
-      #expect(buckets.contains(bucket))
+    for age: TimeInterval in [5, 23 * 3600, 2 * 86_400, 23_756_407] {
+      let now = createdAt.addingTimeInterval(age)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
+      #expect(!time.isStillValid(for: createdAt, at: now))
+      #expect(time.accessibilityLabel == Self.spokenFormatter(locale: .current).localizedString(for: createdAt, relativeTo: now))
     }
-    // An hour and a half reads as an hour, as the shown "1h" says.
-    let now = Date()
-    let hourAndAHalf = now.addingTimeInterval(-(hour + 30 * minute))
-    #expect(shortTimeAgoString(from: hourAndAHalf) == "1h")
-    #expect(
-      formatter.localizedString(for: hourAndAHalf, relativeTo: now)
-        == formatter.localizedString(for: now.addingTimeInterval(-(hour + 7)), relativeTo: now))
   }
 
-  @Test("Below a minute the spoken time is never reused, since it counts seconds while \"now\" shows")
-  func nowIsNeverReused() {
-    let recent = Date().addingTimeInterval(-5)
-    let time = NativeFeedRowPreparation.RowTime(createdAt: recent)
-    #expect(time.text == "now")
-    #expect(!time.isCurrent(createdAt: recent, timeText: "now"))
+  @Test("Reusable timestamps keep their spoken label across locales", arguments: ["en_US", "de_DE", "ja_JP"])
+  func spokenTimeDuringCacheWindow(localeIdentifier: String) {
+    let now = Date(timeIntervalSince1970: 1_796_071_387)
+    let formatter = Self.spokenFormatter(locale: Locale(identifier: localeIdentifier))
+    for age: TimeInterval in [60.5, 3_607, 82_797, 23_756_407] {
+      let createdAt = now.addingTimeInterval(-age)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
+      let spoken = formatter.localizedString(for: createdAt, relativeTo: now)
+      for delta: TimeInterval in [0.5, 5, 30, 59, 3_600] {
+        let later = now.addingTimeInterval(delta)
+        if time.isStillValid(for: createdAt, at: later) {
+          #expect(spoken == formatter.localizedString(for: createdAt, relativeTo: later))
+          #expect(time.text == shortTimeAgoString(from: createdAt, relativeTo: later))
+        }
+      }
+    }
   }
 
   // MARK: - Decision Counts

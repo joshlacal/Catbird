@@ -86,10 +86,6 @@ enum FeedRowLayoutEngine {
     ceil(value * scale - 0.0001) / scale
   }
 
-  private static func singleLineWidth(_ string: String, font: UIFont, kerning: CGFloat) -> CGFloat {
-    ceil((string as NSString).size(withAttributes: [.font: font, .kern: kerning]).width)
-  }
-
   static func layout(_ input: FeedRowLayoutInput) -> FeedRowLayout {
     let m = FeedRowMetrics.self
     let t = input.typography
@@ -122,7 +118,7 @@ enum FeedRowLayoutEngine {
       t.nameLine?.height(lines: 1) ?? t.name.lineHeight, t.metadataLine?.height(lines: 1) ?? t.metadata.lineHeight)
     let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight), scale: input.displayScale)
     let headerHeight = max(headerLineHeight, optionsHeight)
-    let timeWidth = singleLineWidth("·  " + input.timeText, font: t.metadata, kerning: 0)
+    let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + input.timeText)
     // `PostHeaderView` spaces the time from the name and handle by its stack spacing, and the
     // header's `Spacer` keeps at least that much room before the options button. Both are part of
     // what the name and handle cannot use, so the time never reaches the options button.
@@ -130,7 +126,7 @@ enum FeedRowLayoutEngine {
     let available = max(0, optionsFrame.minX - m.headerSpacing - headerX - timeWidth - timeGap)
     let badgeSide = input.verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
     let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
-    let nameWidth = min(singleLineWidth(input.displayName, font: t.name, kerning: 0), max(0, available - badgeSpace))
+    let nameWidth = min(t.singleLineNameWidth(input.displayName), max(0, available - badgeSpace))
     let nameFrame = CGRect(x: headerX, y: contentTop, width: nameWidth, height: lineHeight)
     var cursor = nameFrame.maxX
     var badgeFrame: CGRect?
@@ -140,7 +136,7 @@ enum FeedRowLayoutEngine {
       cursor = badge.maxX
     }
     // HandleFitLayout rule: full width if it fits, truncated if ≥ minimum, else hidden.
-    let handleIdeal = singleLineWidth(input.handle, font: t.metadata, kerning: t.kerning)
+    let handleIdeal = t.singleLineHandleWidth(input.handle)
     // Without a display name the handle starts the line, with no gap before it.
     let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
     let handleRoom = available - (cursor - headerX) - handleGap

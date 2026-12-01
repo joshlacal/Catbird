@@ -366,6 +366,7 @@ final class AppState {
     /// Chat mode preference, scoped per-account
     var chatMode: String {
         didSet {
+            guard chatMode != oldValue else { return }
             UserDefaults.standard.set(chatMode, forKey: scopedStandardDefaultsKey("chatMode"))
         }
     }
@@ -466,9 +467,17 @@ final class AppState {
     /// settings edit; bumping the counter when fonts did not change rebuilds every feed controller.
     @ObservationIgnored private var appliedFontSignature: String?
 
+    /// Theme settings last pushed through `themeDidChange` so non-theme settings edits (autoplay, haptics)
+    /// do not invalidate theme-observing subtrees.
+    @ObservationIgnored private var appliedThemeSignature: String?
+
     private var currentFontSignature: String {
         "\(appSettings.fontStyle)|\(appSettings.fontSize)|\(appSettings.lineSpacing)|\(appSettings.letterSpacing)|"
             + "\(appSettings.dynamicTypeEnabled)|\(appSettings.maxDynamicTypeSize)"
+    }
+
+    private var currentThemeSignature: String {
+        "\(appSettings.theme)|\(appSettings.darkThemeMode)|\(appSettings.accentColor)|\(appSettings.increaseContrast)"
     }
 
     /// Public access to theme manager
@@ -1170,6 +1179,7 @@ final class AppState {
         // Seed accept-labelers from the stored confirmed preferences before any feed request.
         // No-op until `initializePreferencesManager` has configured the account's row.
         await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+        liveEventService.start()
         // P128: notification-client setup moved off launch critical path
         accountServiceWork.start { [self] in
             await notificationManager.updateClient(client)
@@ -1194,10 +1204,11 @@ final class AppState {
         setupChatObservers()
         startMLSIfEnabled()
 
-        // Apply current theme settings (this will now use SwiftData if available, UserDefaults fallback otherwise)
+        // Apply current theme settings (including persisted accentColor so custom palettes don't flash default)
         _themeManager.applyTheme(
             theme: appSettings.theme,
             darkThemeMode: appSettings.darkThemeMode,
+            accentColor: appSettings.accentColor,
             forceImmediateNavigationTypography: true
         )
 
@@ -1207,9 +1218,11 @@ final class AppState {
 
         if isAuthenticated {
             accountServiceWork.start { [self] in
-                // Load current user profile for optimistic updates, concurrently with the preferences
-                // fetch: the feed's moderation policy and accept-labelers header wait on preferences.
+                // Load current user profile, account list, and activity subscriptions concurrently with
+                // preferences sync so none serialize the launch background work.
                 async let profileLoad: Void = self.loadCurrentUserProfile(did: userDID)
+                async let accountsRefresh: Void = AppStateManager.shared.authentication.refreshAvailableAccounts()
+                async let subscriptionsRefresh: Void = self.activitySubscriptionService.refreshSubscriptions()
 
                 // Synchronize server preferences with app settings
                 do {
@@ -1221,10 +1234,7 @@ final class AppState {
                     logger.error("Failed to synchronize preferences: \(error.localizedDescription)")
                 }
 
-                await profileLoad
-                await AppStateManager.shared.authentication.refreshAvailableAccounts()
-
-                await self.activitySubscriptionService.refreshSubscriptions()
+                _ = await (profileLoad, accountsRefresh, subscriptionsRefresh)
                 self.nuxPresenter.evaluateAndPresentIfNeeded(
                     isWelcomeShowing: self.onboardingManager.showWelcomeSheet
                 )
@@ -1273,6 +1283,7 @@ final class AppState {
         // The shared client still carries the previous account's labelers; seed this account's
         // confirmed ones before the feed load below.
         await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+        liveEventService.start()
         // P128: notification-client setup moved off account-switch critical path
         accountServiceWork.start { [self] in
             await notificationManager.updateClient(client)
@@ -3610,6 +3621,7 @@ final class AppState {
             maxDynamicTypeSize: appSettings.maxDynamicTypeSize
         )
         if appliedFontSignature == nil { appliedFontSignature = currentFontSignature }
+        if appliedThemeSignature == nil { appliedThemeSignature = currentThemeSignature }
 
         // Set up proper reactive observation for settings changes
         setupSettingsObservation()
@@ -3732,17 +3744,24 @@ final class AppState {
                     maxDynamicTypeSize: self.appSettings.maxDynamicTypeSize
                 )
 
-                // Trigger SwiftUI updates. ThemeManager posts ThemeChanged itself when the theme
-                // really changed; fonts only rebuild views when their settings moved.
-                self.themeDidChange += 1
+                // Trigger SwiftUI updates only when theme or font settings actually moved.
+                let themeSignature = self.currentThemeSignature
+                if themeSignature != self.appliedThemeSignature {
+                    self.appliedThemeSignature = themeSignature
+                    self.themeDidChange += 1
+                }
                 let fontSignature = self.currentFontSignature
                 if fontSignature != self.appliedFontSignature {
                     self.appliedFontSignature = fontSignature
                     self.fontDidChange += 1
                 }
 
-                // Update VideoCoordinator with new autoplay preference
-                VideoCoordinator.shared.appSettings = self.appSettings
+                // Only the active account's settings drive feed playback; cached accounts
+                // apply settings changes in the background too.
+                if AppStateManager.shared.lifecycle.appState === self {
+                    VideoCoordinator.shared.appSettings = self.appSettings
+                    VideoCoordinator.shared.autoplayPreferenceDidChange()
+                }
 
                 self.logger.debug(
                     "Applied debounced settings changes - theme: \(self.appSettings.theme), font: \(self.appSettings.fontStyle)"

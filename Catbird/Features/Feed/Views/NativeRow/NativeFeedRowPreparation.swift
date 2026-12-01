@@ -112,25 +112,32 @@ enum NativeFeedRowPreparation {
     let createdAt: Date
     let text: String
     let accessibilityLabel: String
+    private let validRange: Range<Date>?
 
-    init(createdAt: Date) {
+    init(createdAt: Date, now: Date = Date()) {
       self.createdAt = createdAt
-      text = shortTimeAgoString(from: createdAt)
-      accessibilityLabel = formatTimeAgo(from: createdAt, forAccessibility: true)
+      text = shortTimeAgoString(from: createdAt, relativeTo: now)
+      accessibilityLabel = formatTimeAgo(from: createdAt, forAccessibility: true, relativeTo: now)
+
+      let age = now.timeIntervalSince(createdAt)
+      // Recently published rows change at elapsed-minute boundaries. Older dates can
+      // cross a spoken calendar boundary while their compact month or day stays the same.
+      if age >= 60, age < 23 * 3600 {
+        let nextMinute = floor(age / 60) + 1
+        validRange = now..<createdAt.addingTimeInterval(nextMinute * 60)
+      } else {
+        validRange = nil
+      }
     }
 
-    init(createdAt: Date, text: String, accessibilityLabel: String) {
-      self.createdAt = createdAt
-      self.text = text
-      self.accessibilityLabel = accessibilityLabel
+    func isStillValid(for createdAt: Date, at now: Date = Date()) -> Bool {
+      self.createdAt == createdAt && validRange?.contains(now) == true
     }
 
-    /// Whether these are still the strings for a post created at `createdAt` whose header now
-    /// shows `timeText`. Both strings change at the same minute, hour, day, month and year
-    /// boundaries, except below a minute: the header shows "now" while the spoken label counts
-    /// seconds, so "now" is never reused.
-    func isCurrent(createdAt: Date, timeText: String) -> Bool {
-      self.createdAt == createdAt && text == timeText && Date().timeIntervalSince(createdAt) >= 60 && timeText != "now"
+    static func == (lhs: RowTime, rhs: RowTime) -> Bool {
+      lhs.createdAt == rhs.createdAt
+        && lhs.text == rhs.text
+        && lhs.accessibilityLabel == rhs.accessibilityLabel
     }
   }
 }
