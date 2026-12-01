@@ -536,4 +536,261 @@ struct TileRuntimeAndBridgeTests {
     #expect((report["windowOpenIsNull"] as? Bool) == true, "window.open must return null: \(report)")
     #endif
   }
+
+  // MARK: - Horizontal Overflow Auto-Fit
+
+  @Test("TileViewportZoomCalculator scales overflowing content within [minZoom, 1.0] and ignores fitting or invalid metrics")
+  func viewportZoomCalculatorHandlesOverflowFitAndBounds() {
+    // Zero, negative, tiny, and non-finite inputs safely return nil.
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 0, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 2, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: -10, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 0) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 0, viewportWidth: 370, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: .nan, viewportWidth: 370, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: .infinity, contentWidth: 440) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: .nan) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 440, minZoom: 0) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 440, minZoom: 1.2) == nil)
+
+    // Responsive content within viewportWidth + 1 stays untouched.
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 320) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 370) == nil)
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 371) == nil)
+
+    // Micro-overflow with delta <= 0.01 is ignored to avoid jitter.
+    #expect(TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 400, contentWidth: 402) == nil)
+
+    // Minesweeper inline (~436px in 370pt) and expanded sheet (~436px in 402pt).
+    let inlineZoom = TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 436)
+    #expect(inlineZoom != nil)
+    if let inlineZoom {
+      #expect(abs(inlineZoom - (368.0 / 436.0)) < 0.0001)
+      // Once zoomed so innerWidth >= contentWidth, re-measuring returns nil (no loop).
+      #expect(
+        TileViewportZoomCalculator.targetZoom(
+          currentZoom: inlineZoom,
+          viewportWidth: 370.0 / inlineZoom,
+          contentWidth: 436
+        ) == nil
+      )
+    }
+
+    let sheetZoom = TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 402, contentWidth: 436)
+    #expect(sheetZoom != nil)
+    if let sheetZoom {
+      #expect(abs(sheetZoom - (400.0 / 436.0)) < 0.0001)
+    }
+
+    // Extreme overflow clamps cleanly to minZoom and stays idempotent at the floor.
+    let floored = TileViewportZoomCalculator.targetZoom(currentZoom: 1.0, viewportWidth: 370, contentWidth: 2400)
+    #expect(floored == TileViewportZoomCalculator.defaultMinZoom)
+    #expect(
+      TileViewportZoomCalculator.targetZoom(
+        currentZoom: TileViewportZoomCalculator.defaultMinZoom,
+        viewportWidth: 370.0 / TileViewportZoomCalculator.defaultMinZoom,
+        contentWidth: 2400
+      ) == nil
+    )
+
+    // Untrusted huge finite CSS values (e.g. margin: 1e25px or .greatestFiniteMagnitude) never trap Int(...)
+    // and clamp viewport width safely to maxTargetViewportWidth.
+    let hugePlan = TileViewportZoomCalculator.scalePlan(
+      currentZoom: 1.0, boundsWidth: 370, viewportWidth: 370, contentWidth: 1e25
+    )
+    #expect(hugePlan?.zoom == TileViewportZoomCalculator.defaultMinZoom)
+    #expect(hugePlan?.targetViewportWidth == TileViewportZoomCalculator.maxTargetViewportWidth)
+
+    let maxFloatPlan = TileViewportZoomCalculator.scalePlan(
+      currentZoom: 1.0, boundsWidth: 370, viewportWidth: 370, contentWidth: .greatestFiniteMagnitude
+    )
+    #expect(maxFloatPlan?.zoom == TileViewportZoomCalculator.defaultMinZoom)
+    #expect(maxFloatPlan?.targetViewportWidth == TileViewportZoomCalculator.maxTargetViewportWidth)
+    #expect(TileViewportZoomCalculator.clampedTargetViewportWidth(contentWidth: 1_000_000, boundsWidth: 370) == TileViewportZoomCalculator.maxTargetViewportWidth)
+    #expect(TileViewportZoomCalculator.clampedTargetViewportWidth(contentWidth: .infinity, boundsWidth: 370) == nil)
+    #expect(TileViewportZoomCalculator.clampedTargetViewportWidth(contentWidth: .nan, boundsWidth: 370) == nil)
+
+    // Viewport-less iOS tiles (default desktop viewport innerWidth == 980 in a 370pt frame):
+    // - contentWidth <= 981 stays untouched (WebKit auto-scales desktop layout natively).
+    #expect(
+      TileViewportZoomCalculator.scalePlan(
+        currentZoom: 1.0, boundsWidth: 370, viewportWidth: 980, contentWidth: 980
+      ) == nil
+    )
+    // - contentWidth > 981 scales against physical boundsWidth (370), never zooming IN against 980.
+    let desktop1000 = TileViewportZoomCalculator.scalePlan(
+      currentZoom: 1.0, boundsWidth: 370, viewportWidth: 980, contentWidth: 1000
+    )
+    #expect(desktop1000 != nil)
+    if let desktop1000 {
+      #expect(abs(desktop1000.zoom - (368.0 / 1000.0)) < 0.0001)
+      #expect(desktop1000.targetViewportWidth == 1000)
+    }
+    let desktop1200 = TileViewportZoomCalculator.scalePlan(
+      currentZoom: 1.0, boundsWidth: 370, viewportWidth: 980, contentWidth: 1200
+    )
+    #expect(desktop1200?.zoom == TileViewportZoomCalculator.defaultMinZoom)
+    #expect(desktop1200?.targetViewportWidth == 1200)
+  }
+
+  @Test("Live TileWebView scales fixed-width 440px tile and 8x8 Minesweeper flex grid without wrapping while keeping responsive tile at 1.0")
+  func liveWebViewAutoFitsFixedWidthOverflowWithoutShrinkingResponsiveTile() async throws {
+    #if os(iOS)
+    guard
+      let windowScene = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first,
+      let hostWindow = windowScene.windows.first(where: { $0.isKeyWindow }) ?? windowScene.windows.first
+    else {
+      Issue.record("No active iOS window available for live WKWebView overflow test")
+      return
+    }
+
+    // 1. Fixed-width desktop tile matching Minesweeper's 400px + 10px border + 8*(48px + 1px border) flex grid
+    //    inside a 370pt viewport (~436px total width with default 8px body margins).
+    let fixedHTML = Data("""
+      <!doctype html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          body { text-align: center; }
+          #board { width: 400px; height: 400px; border: 10px solid darkgray; margin: 0 auto; display: flex; flex-wrap: wrap; }
+          #board div { width: 48px; height: 48px; border: 1px solid whitesmoke; }
+        </style>
+      </head>
+      <body>
+        <div id="board"></div>
+        <script>
+          const b = document.getElementById('board');
+          for (let i = 0; i < 64; i++) { b.appendChild(document.createElement('div')); }
+        </script>
+      </body>
+      </html>
+      """.utf8)
+
+    let fixedEntry = Self.makeBlobEntry(data: fixedHTML, contentType: "text/html; charset=utf-8")
+    let fixedManifest = TileManifest(name: "Fixed Width Tile", resources: ["/": fixedEntry.resource])
+    let fixedLoader = Self.makeLoader(blobsByCID: [fixedEntry.cid: fixedHTML])
+
+    var fixedStates: [TileWebViewLoadState] = []
+    var fixedWebView: WKWebView?
+
+    let fixedTileView = TileWebView(
+      manifest: fixedManifest,
+      authorDID: Self.testAuthorDID,
+      pdsURL: Self.testPDSURL,
+      limits: TileSizeLimits(minWidth: 370, minHeight: 48, maxWidth: 370, maxHeight: 560),
+      isScrollEnabled: false,
+      resourceLoader: fixedLoader,
+      onLoadStateChange: { state in fixedStates.append(state) },
+      onWebViewCreated: { webView in fixedWebView = webView }
+    )
+
+    let fixedHostVC = UIHostingController(rootView: fixedTileView)
+    fixedHostVC.view.frame = CGRect(x: 0, y: 0, width: 370, height: 520)
+    fixedHostVC.view.isHidden = true
+    hostWindow.addSubview(fixedHostVC.view)
+    fixedHostVC.view.layoutIfNeeded()
+    defer { fixedHostVC.view.removeFromSuperview() }
+
+    let fixedDeadline = Date().addingTimeInterval(15.0)
+    while (!fixedStates.contains(.ready) || (fixedWebView?.scrollView.zoomScale ?? 1.0) >= 0.99) && Date() < fixedDeadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+
+    let overflowWebView = try #require(fixedWebView)
+    #expect(fixedStates.contains(.ready), "Fixed tile never reached .ready; states=\(fixedStates)")
+    #expect(overflowWebView.scrollView.zoomScale < 1.0, "Expected zoomScale < 1.0 for 436px tile in 370pt view, got \(overflowWebView.scrollView.zoomScale)")
+    #expect(overflowWebView.scrollView.zoomScale >= TileViewportZoomCalculator.defaultMinZoom)
+    #expect(abs(overflowWebView.pageZoom - 1.0) < 0.001, "pageZoom should remain 1.0 on iOS to preserve exact CSS border/flex math")
+
+    // Verify rendered DOM fits horizontally AND all 8 cells of row 0 stay on row 0 (zero flex wrapping).
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    let rawMetrics = try await overflowWebView.callAsyncJavaScript(
+      """
+      const cells = Array.from(document.querySelectorAll('#board div'));
+      const row0Tops = cells.slice(0, 8).map((c) => Math.round(c.getBoundingClientRect().top));
+      const allRow0Aligned = row0Tops.length === 8 && row0Tops.every((t) => Math.abs(t - row0Tops[0]) <= 1) ? 1 : 0;
+      return [document.documentElement.scrollWidth, window.innerWidth, allRow0Aligned];
+      """,
+      arguments: [:],
+      in: nil,
+      contentWorld: .defaultClient
+    )
+    let metrics = try #require(rawMetrics as? [NSNumber])
+    #expect(metrics.count == 3)
+    let scrollWidth = metrics[0].doubleValue
+    let innerWidth = metrics[1].doubleValue
+    #expect(scrollWidth <= innerWidth + 1.0, "Expected scrollWidth (\(scrollWidth)) <= innerWidth + 1 (\(innerWidth + 1.0))")
+    #expect(metrics[2].intValue == 1, "All 8 columns in row 0 must remain aligned on row 0 without wrapping")
+
+    // Expanding the container width past the fixed content restores zoomScale back to 1.0.
+    fixedHostVC.view.frame = CGRect(x: 0, y: 0, width: 520, height: 520)
+    fixedHostVC.view.setNeedsLayout()
+    fixedHostVC.view.layoutIfNeeded()
+
+    let expandDeadline = Date().addingTimeInterval(5.0)
+    while abs(overflowWebView.scrollView.zoomScale - 1.0) > 0.01 && Date() < expandDeadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    #expect(abs(overflowWebView.scrollView.zoomScale - 1.0) < 0.01, "Expected zoomScale reset to 1.0 after expanding to 520pt, got \(overflowWebView.scrollView.zoomScale)")
+
+    // 2. Responsive 100%-wide tile must remain at zoomScale == 1.0 and pageZoom == 1.0.
+    let responsiveHTML = Data("""
+      <!doctype html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          html, body { margin: 0; padding: 0; width: 100%; }
+          .stage { width: 100%; height: 220px; box-sizing: border-box; padding: 12px; }
+        </style>
+      </head>
+      <body>
+        <div class="stage">Responsive tile</div>
+      </body>
+      </html>
+      """.utf8)
+
+    let responsiveEntry = Self.makeBlobEntry(data: responsiveHTML, contentType: "text/html; charset=utf-8")
+    let responsiveManifest = TileManifest(name: "Responsive Tile", resources: ["/": responsiveEntry.resource])
+    let responsiveLoader = Self.makeLoader(blobsByCID: [responsiveEntry.cid: responsiveHTML])
+
+    var responsiveStates: [TileWebViewLoadState] = []
+    var responsiveWebView: WKWebView?
+
+    let responsiveTileView = TileWebView(
+      manifest: responsiveManifest,
+      authorDID: Self.testAuthorDID,
+      pdsURL: Self.testPDSURL,
+      limits: TileSizeLimits(minWidth: 370, minHeight: 48, maxWidth: 370, maxHeight: 560),
+      isScrollEnabled: false,
+      resourceLoader: responsiveLoader,
+      onLoadStateChange: { state in responsiveStates.append(state) },
+      onWebViewCreated: { webView in responsiveWebView = webView }
+    )
+
+    let responsiveHostVC = UIHostingController(rootView: responsiveTileView)
+    responsiveHostVC.view.frame = CGRect(x: 0, y: 0, width: 370, height: 320)
+    responsiveHostVC.view.isHidden = true
+    hostWindow.addSubview(responsiveHostVC.view)
+    responsiveHostVC.view.layoutIfNeeded()
+    defer { responsiveHostVC.view.removeFromSuperview() }
+
+    let responsiveDeadline = Date().addingTimeInterval(15.0)
+    while (!responsiveStates.contains(.ready) || responsiveWebView == nil) && Date() < responsiveDeadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+
+    let fitWebView = try #require(responsiveWebView)
+    #expect(responsiveStates.contains(.ready), "Responsive tile never reached .ready; states=\(responsiveStates)")
+    try? await Task.sleep(nanoseconds: 250_000_000)
+    #expect(abs(fitWebView.scrollView.zoomScale - 1.0) < 0.001, "Responsive tile must remain at zoomScale 1.0, got \(fitWebView.scrollView.zoomScale)")
+    #expect(abs(fitWebView.pageZoom - 1.0) < 0.001, "Responsive tile must remain at pageZoom 1.0, got \(fitWebView.pageZoom)")
+    #endif
+  }
 }
