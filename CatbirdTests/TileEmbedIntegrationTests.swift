@@ -175,6 +175,84 @@ struct TileEmbedIntegrationTests {
     #expect(extractedRecord?.1?.tile.name == "Minesweeper")
   }
 
+  @Test("RecordEmbedView.quotedTileModerationPresentation preserves content and media warning labels on quoted tiles")
+  func quotedTileModerationPreservesContentAndMediaLabels() throws {
+    let tileURIString = "at://did:plc:izttpdp3l6vss5crelt5kcux/ing.dasl.masl/3mcjwwoqjqs2v"
+    let tileURI = try ATProtocolURI(uriString: tileURIString)
+    let author = AppBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: "did:plc:izttpdp3l6vss5crelt5kcux"),
+      handle: try Handle(handleString: "tile.example")
+    )
+
+    let contentLabel = try RenderingFixtures.label("custom", uri: tileURIString, src: RenderingFixtures.customLabelerDID)
+    let contentLabeledRecord = AppBskyEmbedRecord.ViewRecord(
+      uri: tileURI,
+      cid: CIDString(CID.fromBlob(Data("content-labeled-tile".utf8))),
+      author: author,
+      value: .object([:]),
+      labels: [contentLabel],
+      replyCount: nil,
+      repostCount: nil,
+      likeCount: nil,
+      quoteCount: nil,
+      embeds: nil,
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    let contentPolicy = RenderingFixtures.customLabelerPolicy(blurs: "content", severity: "alert")
+    let contentModeration = try #require(
+      RecordEmbedView.quotedTileModerationPresentation(
+        for: .appBskyEmbedRecordViewRecord(contentLabeledRecord),
+        policy: contentPolicy
+      )
+    )
+    #expect(contentModeration.body.blur == true)
+
+    let mediaLabel = try RenderingFixtures.label("nudity", uri: tileURIString)
+    let mediaLabeledRecord = AppBskyEmbedRecord.ViewRecord(
+      uri: tileURI,
+      cid: CIDString(CID.fromBlob(Data("media-labeled-tile".utf8))),
+      author: author,
+      value: .object([:]),
+      labels: [mediaLabel],
+      replyCount: nil,
+      repostCount: nil,
+      likeCount: nil,
+      quoteCount: nil,
+      embeds: nil,
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    let mediaPolicy = RenderingFixtures.policy(adult: true, labels: ["nudity": "warn"])
+    let mediaModeration = try #require(
+      RecordEmbedView.quotedTileModerationPresentation(
+        for: .appBskyEmbedRecordViewRecord(mediaLabeledRecord),
+        policy: mediaPolicy
+      )
+    )
+    #expect(mediaModeration.media.blur == true)
+
+    let cleanRecord = AppBskyEmbedRecord.ViewRecord(
+      uri: tileURI,
+      cid: CIDString(CID.fromBlob(Data("clean-tile".utf8))),
+      author: author,
+      value: .object([:]),
+      labels: nil,
+      replyCount: nil,
+      repostCount: nil,
+      likeCount: nil,
+      quoteCount: nil,
+      embeds: nil,
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    let cleanModeration = try #require(
+      RecordEmbedView.quotedTileModerationPresentation(
+        for: .appBskyEmbedRecordViewRecord(cleanRecord),
+        policy: mediaPolicy
+      )
+    )
+    #expect(cleanModeration.body.blur == false)
+    #expect(cleanModeration.media.blur == false)
+  }
+
   @Test("TileLiveView link confirmation message preserves full un-truncated URL and host")
   func tileLiveViewLinkConfirmationPreservesFullURL() throws {
     let url = try #require(

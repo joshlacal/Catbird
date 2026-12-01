@@ -2,6 +2,115 @@ import OSLog
 import Petrel
 import SwiftUI
 
+// MARK: - TileEmbedPhase & Resolution Controller
+
+enum TileEmbedPhase: Equatable {
+  case idle
+  case loading
+  case inlineLive(ResolvedTile)
+  case blocked(String)
+  case moderationWarning(String)
+  case unavailable(String)
+  case error(String)
+  case webViewDisabledNotice
+}
+
+@MainActor
+@Observable
+final class TileResolutionController {
+  var phase: TileEmbedPhase = .idle
+  private(set) var resolveTask: Task<Void, Never>?
+  private(set) var resolveGeneration: UInt64 = 0
+
+  private let logger = Logger(subsystem: "blue.catbird", category: "TileEmbedView")
+
+  func startResolution(
+    reference: TileReference,
+    client: ATProtoClient?,
+    moderationPolicy: ModerationPolicy,
+    enclosingAuthorDID: String?,
+    bypassWarning: Bool,
+    resolver: TileRecordResolver,
+    transition: @escaping @MainActor (TileEmbedPhase, MotionIntent) -> Void,
+    onResolved: @escaping @MainActor (ResolvedTile) -> Void,
+    onErrorPhaseEntered: @escaping @MainActor () -> Void
+  ) {
+    resolveGeneration &+= 1
+    let generation = resolveGeneration
+    resolveTask?.cancel()
+    transition(.loading, .instant)
+
+    resolveTask = Task { @MainActor [weak self] in
+      do {
+        let resolved = try await resolver.resolve(
+          reference,
+          client: client,
+          moderationPolicy: moderationPolicy,
+          enclosingAuthorDID: enclosingAuthorDID,
+          bypassWarning: bypassWarning
+        )
+        guard let self, self.resolveGeneration == generation, !Task.isCancelled else { return }
+        self.resolveTask = nil
+        onResolved(resolved)
+      } catch is CancellationError {
+        guard let self, self.resolveGeneration == generation else { return }
+        self.resolveTask = nil
+        transition(.idle, .exit)
+      } catch let error as TileResolveError {
+        guard let self, self.resolveGeneration == generation, !Task.isCancelled else { return }
+        self.resolveTask = nil
+        self.handleResolveError(error, transition: transition, onErrorPhaseEntered: onErrorPhaseEntered)
+      } catch {
+        guard let self, self.resolveGeneration == generation, !Task.isCancelled else { return }
+        self.resolveTask = nil
+        self.logger.error("Unexpected tile resolve failure: \(error.localizedDescription, privacy: .public)")
+        transition(.error(error.localizedDescription), .enter)
+        onErrorPhaseEntered()
+      }
+    }
+  }
+
+  func cancelLoading(transition: @MainActor (TileEmbedPhase, MotionIntent) -> Void) {
+    resolveGeneration &+= 1
+    resolveTask?.cancel()
+    resolveTask = nil
+    transition(.idle, .exit)
+  }
+
+  func invalidateAndReset(transition: @MainActor (TileEmbedPhase, MotionIntent) -> Void) {
+    resolveGeneration &+= 1
+    resolveTask?.cancel()
+    resolveTask = nil
+    transition(.idle, .exit)
+  }
+
+  func teardown() {
+    resolveGeneration &+= 1
+    resolveTask?.cancel()
+    resolveTask = nil
+    if phase != .idle { phase = .idle }
+  }
+
+  private func handleResolveError(
+    _ error: TileResolveError,
+    transition: @MainActor (TileEmbedPhase, MotionIntent) -> Void,
+    onErrorPhaseEntered: @MainActor () -> Void
+  ) {
+    switch error {
+    case .blockedAuthor(let reason):
+      transition(.blocked(reason), .enter)
+    case .moderationWarning(let reason):
+      transition(.moderationWarning(reason), .enter)
+    case .recordNotFound:
+      transition(.unavailable(error.localizedDescription), .enter)
+    default:
+      logger.error("Tile resolution failed: \(error.localizedDescription, privacy: .public)")
+      transition(.error(error.localizedDescription), .enter)
+    }
+    onErrorPhaseEntered()
+  }
+}
+
 // MARK: - TileEmbedView
 
 /// Top-level tap-to-load DASL Web Tile embed orchestrator.
@@ -14,17 +123,6 @@ struct TileEmbedView: View {
   private enum Source {
     case reference(TileReference)
     case embedData(TileEmbedData)
-  }
-
-  fileprivate enum Phase: Equatable {
-    case idle
-    case loading
-    case inlineLive(ResolvedTile)
-    case blocked(String)
-    case moderationWarning(String)
-    case unavailable(String)
-    case error(String)
-    case webViewDisabledNotice
   }
 
   private struct SheetPresentation: Identifiable {
@@ -48,11 +146,8 @@ struct TileEmbedView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(ActiveTileCoordinator.self) private var fallbackTileCoordinator: ActiveTileCoordinator?
 
-  @State private var phase: Phase = .idle
-  @State private var resolveTask: Task<Void, Never>?
+  @State private var resolutionController = TileResolutionController()
   @State private var sheetPresentation: SheetPresentation?
-
-  private let logger = Logger(subsystem: "blue.catbird", category: "TileEmbedView")
 
   init(
     reference: TileReference,
@@ -111,17 +206,17 @@ struct TileEmbedView: View {
         )
       }
       .onChange(of: activeTileCoordinator?.activeInlineTileID) { _, activeID in
-        if case .inlineLive = phase, activeID != instanceID {
+        if case .inlineLive = resolutionController.phase, activeID != instanceID {
           collapseInlineTile(notifyCoordinator: false)
         }
       }
-      .onChange(of: postID) { _, _ in teardownInline() }
+      .onChange(of: instanceID) { _, _ in teardownInline() }
       .onDisappear { teardownInline() }
   }
 
   @ViewBuilder
   private var phaseContent: some View {
-    switch phase {
+    switch resolutionController.phase {
     case .idle:
       idleCard
     case .loading:
@@ -301,38 +396,22 @@ private extension TileEmbedView {
       return
     }
 
-    resolveTask?.cancel()
-    setPhase(.loading, intent: .instant)
-
     let client = appState?.atProtoClient
     let policy = moderationPolicy
     let authorFilter = enclosingAuthorDID
     let activeResolver = resolver
 
-    resolveTask = Task { @MainActor in
-      do {
-        let resolved = try await activeResolver.resolve(
-          reference,
-          client: client,
-          moderationPolicy: policy,
-          enclosingAuthorDID: authorFilter,
-          bypassWarning: bypassWarning
-        )
-        guard !Task.isCancelled else { return }
-        resolveTask = nil
-        activate(resolved: resolved, presentInSheet: presentInSheet)
-      } catch is CancellationError {
-        resolveTask = nil
-        setPhase(.idle, intent: .exit)
-      } catch let error as TileResolveError {
-        resolveTask = nil
-        handleResolveError(error)
-      } catch {
-        resolveTask = nil
-        logger.error("Unexpected tile resolve failure: \(error.localizedDescription, privacy: .public)")
-        setPhase(.error(error.localizedDescription), intent: .enter)
-      }
-    }
+    resolutionController.startResolution(
+      reference: reference,
+      client: client,
+      moderationPolicy: policy,
+      enclosingAuthorDID: authorFilter,
+      bypassWarning: bypassWarning,
+      resolver: activeResolver,
+      transition: { next, intent in setPhase(next, intent: intent) },
+      onResolved: { resolved in activate(resolved: resolved, presentInSheet: presentInSheet) },
+      onErrorPhaseEntered: { invalidateFeedRowHeight?() }
+    )
   }
 
   func activate(resolved: ResolvedTile, presentInSheet: Bool) {
@@ -346,49 +425,30 @@ private extension TileEmbedView {
     }
   }
 
-  func handleResolveError(_ error: TileResolveError) {
-    switch error {
-    case .blockedAuthor(let reason):
-      setPhase(.blocked(reason), intent: .enter)
-    case .moderationWarning(let reason):
-      setPhase(.moderationWarning(reason), intent: .enter)
-    case .recordNotFound:
-      setPhase(.unavailable(error.localizedDescription), intent: .enter)
-    default:
-      logger.error("Tile resolution failed: \(error.localizedDescription, privacy: .public)")
-      setPhase(.error(error.localizedDescription), intent: .enter)
-    }
-    invalidateFeedRowHeight?()
-  }
-
   func expandToSheet(_ resolved: ResolvedTile) {
     activeTileCoordinator?.deactivate(instanceID)
-    setPhase(.idle, intent: .exit)
+    resolutionController.invalidateAndReset { next, intent in setPhase(next, intent: intent) }
     invalidateFeedRowHeight?()
     sheetPresentation = SheetPresentation(resolved: resolved)
   }
 
   func collapseInlineTile(notifyCoordinator: Bool = true) {
     if notifyCoordinator { activeTileCoordinator?.deactivate(instanceID) }
-    setPhase(.idle, intent: .exit)
+    resolutionController.invalidateAndReset { next, intent in setPhase(next, intent: intent) }
     invalidateFeedRowHeight?()
   }
 
   func cancelLoading() {
-    resolveTask?.cancel()
-    resolveTask = nil
-    setPhase(.idle, intent: .exit)
+    resolutionController.cancelLoading { next, intent in setPhase(next, intent: intent) }
   }
 
   func teardownInline() {
-    resolveTask?.cancel()
-    resolveTask = nil
+    resolutionController.teardown()
     activeTileCoordinator?.deactivate(instanceID)
-    if phase != .idle { phase = .idle }
   }
 
-  func setPhase(_ next: Phase, intent: MotionIntent) {
-    Motion.withAnimation(intent, reduceMotion: reduceMotion) { phase = next }
+  func setPhase(_ next: TileEmbedPhase, intent: MotionIntent) {
+    Motion.withAnimation(intent, reduceMotion: reduceMotion) { resolutionController.phase = next }
   }
 
   func openExternalBrowser(_ url: URL) {

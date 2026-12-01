@@ -71,6 +71,18 @@ struct RecordEmbedView: View {
         }
     }
 
+    /// Returns the quoted-record moderation presentation for an `ing.dasl.masl` `ViewRecord`
+    /// so tile previews and interactive embeds honor record-level content and media labels.
+    static func quotedTileModerationPresentation(
+        for record: AppBskyEmbedRecord.ViewRecordUnion,
+        policy: ModerationPolicy
+    ) -> PostModerationPresentation? {
+        guard case .appBskyEmbedRecordViewRecord(let viewRecord) = record,
+              tileReference(for: record) != nil
+        else { return nil }
+        return PostModerationPresentation.make(quoted: viewRecord, policy: policy)
+    }
+
     /// A quoted record carries its own labels, which the policy reads from the
     /// record; callers pass none.
     init(
@@ -86,21 +98,7 @@ struct RecordEmbedView: View {
     }
 
     var body: some View {
-        if let (tileRef, preloadedRecord) = Self.tileReference(for: record) {
-            if isReadOnlyPreview {
-                TileCardView(reference: tileRef, onActivate: nil)
-            } else {
-                TileEmbedView(
-                    reference: tileRef,
-                    postID: postID,
-                    enclosingAuthorDID: enclosingAuthorDID,
-                    presentationMode: .inlineWithSheetExpand,
-                    preloadedRecord: preloadedRecord
-                )
-            }
-        } else {
-            standardRecordBody
-        }
+        standardRecordBody
     }
 
     @ViewBuilder
@@ -116,7 +114,11 @@ struct RecordEmbedView: View {
                 postView(post)
             }
         case .appBskyEmbedRecordViewNotFound:
-            notFoundView
+            if let (tileRef, _) = Self.tileReference(for: record) {
+                tileEmbedContent(reference: tileRef, preloadedRecord: nil)
+            } else {
+                notFoundView
+            }
         case .appBskyEmbedRecordViewBlocked(let blocked):
             blockedView(blocked)
         case .appBskyEmbedRecordViewDetached(let detached):
@@ -158,8 +160,17 @@ struct RecordEmbedView: View {
             } else {
                 let moderation = PostModerationPresentation.make(quoted: post, policy: moderationPolicy)
                 ModerationContentGate(ui: moderation.body) {
-                    quotedPostView(post, moderation: moderation)
+                    if let (tileRef, preloadedRecord) = Self.tileReference(for: record) {
+                        quotedTileView(
+                            reference: tileRef,
+                            preloadedRecord: preloadedRecord,
+                            moderation: moderation
+                        )
                         .postRevealFade(isEnabled: showsMutedQuote(post))
+                    } else {
+                        quotedPostView(post, moderation: moderation)
+                            .postRevealFade(isEnabled: showsMutedQuote(post))
+                    }
                 }
                 // The quote's body and media gates remember reveals for the quoted
                 // post, so showing the parent never opens the quote's own warning.
@@ -172,6 +183,40 @@ struct RecordEmbedView: View {
         .onChange(of: postID) { _, _ in
             revealedMutedQuote = nil
             mutedQuoteMeasurement = nil
+        }
+    }
+
+    @ViewBuilder
+    private func quotedTileView(
+        reference: TileReference,
+        preloadedRecord: TileRecord?,
+        moderation: PostModerationPresentation
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if !moderation.chips.isEmpty {
+                ContentLabelView(causes: moderation.chips)
+            }
+            ModerationMediaGate(ui: moderation.media) {
+                tileEmbedContent(reference: reference, preloadedRecord: preloadedRecord)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tileEmbedContent(
+        reference: TileReference,
+        preloadedRecord: TileRecord?
+    ) -> some View {
+        if isReadOnlyPreview {
+            TileCardView(reference: reference, onActivate: nil)
+        } else {
+            TileEmbedView(
+                reference: reference,
+                postID: postID,
+                enclosingAuthorDID: enclosingAuthorDID,
+                presentationMode: .inlineWithSheetExpand,
+                preloadedRecord: preloadedRecord
+            )
         }
     }
 
