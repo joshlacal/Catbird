@@ -10,6 +10,7 @@ struct RecoveryMethodsView: View {
 
   @Environment(AppState.self) private var appState: AppState?
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   @State private var isLoadingMethods = false
   @State private var showRevokedMethods = false
@@ -161,41 +162,81 @@ struct RecoveryMethodsView: View {
     }
   }
 
+  @ViewBuilder
   private func activeMethodRow(_ method: LabyrinthRecoveryMethodInfo) -> some View {
-    HStack(spacing: Space.md) {
-      Image(systemName: methodSymbol(method))
-        .catbirdSymbol(.row, weight: .semibold)
-        .foregroundStyle(catbirdTheme.accentText)
-        .frame(width: IconSize.lg)
-        .accessibilityHidden(true)
-
-      VStack(alignment: .leading, spacing: Space.hairline) {
+    if dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: Space.sm) {
         HStack(spacing: Space.sm) {
+          Image(systemName: methodSymbol(method))
+            .catbirdSymbol(.row, weight: .semibold)
+            .foregroundStyle(catbirdTheme.accentText)
+            .accessibilityHidden(true)
+
           Text(methodDisplayName(method))
             .appFont(AppTextRole.body.weight(.semibold))
             .foregroundStyle(catbirdTheme.text(.primary))
-
-          if method.staleNow {
-            CatbirdBadge("Update Recommended", tone: .warning)
-          } else {
-            CatbirdBadge("Active", tone: .success)
-          }
+            .fixedSize(horizontal: false, vertical: true)
         }
+
+        methodStatusBadge(method)
+          .fixedSize(horizontal: true, vertical: false)
 
         Text(methodDateSummary(method))
           .appFont(AppTextRole.footnote)
           .foregroundStyle(catbirdTheme.text(.secondary))
-      }
+          .fixedSize(horizontal: false, vertical: true)
 
-      Spacer(minLength: Space.sm)
-
-      Button(String(localized: "Remove"), role: .destructive) {
-        methodPendingRemoval = method
+        Button(String(localized: "Remove"), role: .destructive) {
+          methodPendingRemoval = method
+        }
+        .buttonStyle(.catbird(.destructive, size: .sm, fullWidth: true))
+        .disabled(viewModel.isWorking)
       }
-      .buttonStyle(.catbird(.quiet, size: .sm))
-      .disabled(viewModel.isWorking)
+      .padding(.vertical, Space.xs)
+    } else {
+      HStack(alignment: .top, spacing: Space.md) {
+        Image(systemName: methodSymbol(method))
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .frame(width: IconSize.lg)
+          .padding(.top, Space.hairline)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(methodDisplayName(method))
+            .appFont(AppTextRole.body.weight(.semibold))
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .fixedSize(horizontal: false, vertical: true)
+
+          methodStatusBadge(method)
+            .fixedSize(horizontal: true, vertical: false)
+
+          Text(methodDateSummary(method))
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Spacer(minLength: Space.sm)
+
+        Button(String(localized: "Remove"), role: .destructive) {
+          methodPendingRemoval = method
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(viewModel.isWorking)
+      }
+      .padding(.vertical, Space.xs)
     }
-    .padding(.vertical, Space.hairline)
+  }
+
+  @ViewBuilder
+  private func methodStatusBadge(_ method: LabyrinthRecoveryMethodInfo) -> some View {
+    if method.staleNow {
+      CatbirdBadge("Update Recommended", tone: .warning)
+    } else {
+      CatbirdBadge("Active", tone: .success)
+    }
   }
 
   private var addMethodSection: some View {
@@ -221,30 +262,66 @@ struct RecoveryMethodsView: View {
         isExpanded: $showRevokedMethods
       ) {
         ForEach(viewModel.revokedRecoveryMethods, id: \.vdeviceId) { method in
-          HStack(spacing: Space.md) {
-            Image(systemName: methodSymbol(method))
-              .catbirdSymbol(.row)
-              .foregroundStyle(catbirdTheme.text(.tertiary))
-              .frame(width: IconSize.lg)
-              .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Text(methodDisplayName(method))
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(catbirdTheme.text(.secondary))
-              Text(methodDateSummary(method))
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(catbirdTheme.text(.tertiary))
-            }
-
-            Spacer(minLength: Space.sm)
-
-            CatbirdBadge("Removed", tone: .neutral)
-          }
+          revokedMethodRow(method)
         }
       }
       .appFont(AppTextRole.subheadline.weight(.semibold))
       .foregroundStyle(catbirdTheme.text(.secondary))
+    }
+  }
+
+  @ViewBuilder
+  private func revokedMethodRow(_ method: LabyrinthRecoveryMethodInfo) -> some View {
+    if dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: methodSymbol(method))
+            .catbirdSymbol(.row)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+            .accessibilityHidden(true)
+
+          Text(methodDisplayName(method))
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        CatbirdBadge("Removed", tone: .neutral)
+          .fixedSize(horizontal: true, vertical: false)
+
+        Text(methodDateSummary(method))
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.vertical, Space.xs)
+    } else {
+      HStack(alignment: .top, spacing: Space.md) {
+        Image(systemName: methodSymbol(method))
+          .catbirdSymbol(.row)
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .frame(width: IconSize.lg)
+          .padding(.top, Space.hairline)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(methodDisplayName(method))
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+
+          CatbirdBadge("Removed", tone: .neutral)
+            .fixedSize(horizontal: true, vertical: false)
+
+          Text(methodDateSummary(method))
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Spacer(minLength: Space.sm)
+      }
+      .padding(.vertical, Space.xs)
     }
   }
 
@@ -340,6 +417,7 @@ private struct PasskeyRekeyConfirmationSheet: View {
 
   @Environment(AppState.self) private var appState: AppState?
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.dismiss) private var dismiss
 
   @State private var didConfirm = false

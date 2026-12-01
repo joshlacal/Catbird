@@ -446,22 +446,44 @@ struct LinkNewDeviceStepView: View {
             }
           }
 
-          HStack(spacing: Space.sm) {
-            Button {
-              Task { @MainActor in await pollOnce(manual: true) }
-            } label: {
-              Label(String(localized: "Check Now"), systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: isChecking))
-            .disabled(isChecking || isStarting || isExpired)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.sm) {
+              Button {
+                Task { @MainActor in await pollOnce(manual: true) }
+              } label: {
+                Label(String(localized: "Check Now"), systemImage: "arrow.clockwise")
+                  .fixedSize(horizontal: true, vertical: false)
+              }
+              .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: isChecking))
+              .disabled(isChecking || isStarting || isExpired)
 
-            Button {
-              Task { @MainActor in await startFreshPairing() }
-            } label: {
-              Label(String(localized: "Get New Code"), systemImage: "qrcode")
+              Button {
+                Task { @MainActor in await startFreshPairing() }
+              } label: {
+                Label(String(localized: "Get New Code"), systemImage: "qrcode")
+                  .fixedSize(horizontal: true, vertical: false)
+              }
+              .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+              .disabled(isStarting)
             }
-            .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-            .disabled(isStarting)
+
+            VStack(spacing: Space.sm) {
+              Button {
+                Task { @MainActor in await pollOnce(manual: true) }
+              } label: {
+                Label(String(localized: "Check Now"), systemImage: "arrow.clockwise")
+              }
+              .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: isChecking))
+              .disabled(isChecking || isStarting || isExpired)
+
+              Button {
+                Task { @MainActor in await startFreshPairing() }
+              } label: {
+                Label(String(localized: "Get New Code"), systemImage: "qrcode")
+              }
+              .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+              .disabled(isStarting)
+            }
           }
         }
         .frame(maxWidth: .infinity)

@@ -512,25 +512,50 @@ struct EncryptedChatBackupsHubView: View {
         accessibilityIdentifier: "labyrinth-generated-recovery-code"
       )
 
-      HStack(spacing: Space.sm) {
-        Button {
-          BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
-          viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
-        } label: {
-          Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
-        }
-        .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Space.sm) {
+          Button {
+            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
+            viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
+          } label: {
+            Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
+              .fixedSize(horizontal: true, vertical: false)
+          }
+          .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
 
-        ShareLink(
-          item: shareFile,
-          preview: SharePreview(
-            String(localized: "Catbird Recovery Code"),
-            image: Image(systemName: "key.fill")
-          )
-        ) {
-          Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
+          ShareLink(
+            item: shareFile,
+            preview: SharePreview(
+              String(localized: "Catbird Recovery Code"),
+              image: Image(systemName: "key.fill")
+            )
+          ) {
+            Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
+              .fixedSize(horizontal: true, vertical: false)
+          }
+          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
         }
-        .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
+
+        VStack(spacing: Space.sm) {
+          Button {
+            BackupClipboard.copy(RecoveryCodeFormatting.format10x4(receipt.recoveryCode))
+            viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
+          } label: {
+            Label(String(localized: "Copy Code"), systemImage: "doc.on.doc")
+          }
+          .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
+
+          ShareLink(
+            item: shareFile,
+            preview: SharePreview(
+              String(localized: "Catbird Recovery Code"),
+              image: Image(systemName: "key.fill")
+            )
+          ) {
+            Label(String(localized: "Save .txt"), systemImage: "square.and.arrow.up")
+          }
+          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
+        }
       }
 
       if receipt.requiresDeviceSafetyConfirmation {
