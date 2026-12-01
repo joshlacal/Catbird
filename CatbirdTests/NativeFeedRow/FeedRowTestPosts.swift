@@ -15,7 +15,8 @@ enum FeedRowTestPosts {
   /// `postKey` is the record key of the post's URI, so tests can tell two fixture posts apart.
   static func cachedPost(
     text: String = "Feed fixture", likeCount: Int = 0, displayName: String = "Fixture",
-    langs: [String]? = nil, withImageEmbed: Bool = false, asReply: Bool = false,
+    langs: [String]? = nil, withImageEmbed: Bool = false, embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
+    asReply: Bool = false,
     asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, pronouns: String? = nil,
     selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
     authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
@@ -37,10 +38,11 @@ enum FeedRowTestPosts {
       did: did, handle: try Handle(handleString: handle), displayName: displayName,
       pronouns: pronouns, avatar: avatar.map { URI(uriString: $0) }, associated: nil, viewer: viewer, labels: labels,
       createdAt: nil, verification: nil, status: status, debug: nil)
+    let resolvedEmbed = embed ?? (withImageEmbed ? imageEmbed : nil)
     let post = try postView(
       uri: "at://did:plc:fixture/app.bsky.feed.post/\(postKey)", text: text, likeCount: likeCount,
       author: author, langs: langs, tags: tags, facets: facets,
-      embed: withImageEmbed ? imageEmbed : nil,
+      embed: resolvedEmbed,
       viewerState: viewerState(liked: liked, reposted: reposted, pinned: pinned, postKey: postKey, bookmarked: bookmarked),
       replyCount: replyCount, repostCount: repostCount, createdAt: createdAt)
 
@@ -91,13 +93,120 @@ enum FeedRowTestPosts {
       bookmarked: bookmarked, pinned: pinned ? true : nil)
   }
 
-  private static let imageEmbed: AppBskyFeedDefs.PostViewEmbedUnion = .appBskyEmbedImagesView(
-    AppBskyEmbedImages.View(images: [
+  static let imageEmbed: AppBskyFeedDefs.PostViewEmbedUnion = imagesEmbed(count: 1)
+
+  static func imagesEmbed(count: Int, alt: String = "An image") -> AppBskyFeedDefs.PostViewEmbedUnion {
+    let images = (0..<count).map { index in
       AppBskyEmbedImages.ViewImage(
-        thumb: URI(uriString: "https://cdn.example.test/thumb.jpg"),
-        fullsize: URI(uriString: "https://cdn.example.test/full.jpg"),
-        alt: "An image", aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3))
-    ]))
+        thumb: URI(uriString: "https://cdn.example.test/thumb-\(index).jpg"),
+        fullsize: URI(uriString: "https://cdn.example.test/full-\(index).jpg"),
+        alt: alt,
+        aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3)
+      )
+    }
+    return .appBskyEmbedImagesView(AppBskyEmbedImages.View(images: images))
+  }
+
+  static func videoEmbed() -> AppBskyFeedDefs.PostViewEmbedUnion {
+    .appBskyEmbedVideoView(
+      AppBskyEmbedVideo.View(
+        cid: CIDString(CID.fromDAGCBOR(Data("video-fixture".utf8))),
+        playlist: URI(uriString: "https://video.example.test/playlist.m3u8"),
+        thumbnail: URI(uriString: "https://video.example.test/thumb.jpg"),
+        alt: nil,
+        aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 16, height: 9),
+        presentation: nil
+      )
+    )
+  }
+
+  static func externalEmbed(
+    uri: String = "https://example.com/article/1",
+    title: String = "Example Article Title",
+    description: String = "A concise summary of the linked article.",
+    thumb: String? = "https://cdn.example.test/link-thumb.jpg",
+    labels: [ComAtprotoLabelDefs.Label]? = nil
+  ) -> AppBskyFeedDefs.PostViewEmbedUnion {
+    .appBskyEmbedExternalView(
+      AppBskyEmbedExternal.View(
+        external: AppBskyEmbedExternal.ViewExternal(
+          uri: URI(uriString: uri),
+          title: title,
+          description: description,
+          thumb: thumb.map { URI(uriString: $0) },
+          labels: labels
+        )
+      )
+    )
+  }
+
+  static func quoteEmbed(
+    text: String = "Quoted post body text",
+    authorDisplayName: String = "Quoted Author",
+    authorHandle: String = "quoted.test",
+    mutedAuthor: Bool = false,
+    withImage: Bool = false,
+    withVideo: Bool = false,
+    labels: [ComAtprotoLabelDefs.Label]? = nil
+  ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+    let did = try DID(didString: "did:plc:quotedauthor")
+    let author = AppBskyActorDefs.ProfileViewBasic(
+      did: did,
+      handle: try Handle(handleString: authorHandle),
+      displayName: authorDisplayName,
+      pronouns: nil, avatar: nil, associated: nil,
+      viewer: mutedAuthor ? AppBskyActorDefs.ViewerState(muted: true) : nil,
+      labels: nil, createdAt: nil, verification: nil, status: nil, debug: nil
+    )
+    let record = AppBskyFeedPost(
+      text: text, entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil,
+      tags: nil, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
+    var nestedEmbeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]?
+    if withVideo {
+      nestedEmbeds = [.appBskyEmbedVideoView(
+        AppBskyEmbedVideo.View(
+          cid: CIDString(CID.fromDAGCBOR(Data("quoted-video".utf8))),
+          playlist: URI(uriString: "https://video.example.test/q.m3u8"),
+          thumbnail: nil, alt: nil, aspectRatio: nil, presentation: nil))]
+    } else if withImage {
+      nestedEmbeds = [.appBskyEmbedImagesView(
+        AppBskyEmbedImages.View(images: [
+          AppBskyEmbedImages.ViewImage(
+            thumb: URI(uriString: "https://cdn.example.test/quoted-thumb.jpg"),
+            fullsize: URI(uriString: "https://cdn.example.test/quoted-full.jpg"),
+            alt: "Quoted photo", aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3))
+        ]))]
+    }
+    let viewRecord = AppBskyEmbedRecord.ViewRecord(
+      uri: try ATProtocolURI(uriString: "at://did:plc:quotedauthor/app.bsky.feed.post/q1"),
+      cid: CIDString(CID.fromDAGCBOR(Data("quoted-cid".utf8))),
+      author: author,
+      value: .knownType(record),
+      labels: labels,
+      replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: 0,
+      embeds: nestedEmbeds,
+      indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0))
+    )
+    return .appBskyEmbedRecordView(
+      AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewRecord(viewRecord))
+    )
+  }
+
+  static func recordWithMediaEmbed(
+    imageCount: Int = 1,
+    quoteText: String = "Quoted alongside media"
+  ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+    guard case .appBskyEmbedImagesView(let imagesView) = imagesEmbed(count: imageCount),
+          case .appBskyEmbedRecordView(let recordView) = try quoteEmbed(text: quoteText) else {
+      fatalError("Failed to construct recordWithMedia fixture")
+    }
+    return .appBskyEmbedRecordWithMediaView(
+      AppBskyEmbedRecordWithMedia.View(
+        record: recordView,
+        media: .appBskyEmbedImagesView(imagesView)
+      )
+    )
+  }
 
   private static func postView(
     uri: String, text: String, likeCount: Int, author: AppBskyActorDefs.ProfileViewBasic,

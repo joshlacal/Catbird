@@ -60,6 +60,8 @@ enum NativeFeedRowPreparation {
     let layout: FeedRowLayoutStore.Prepared?
     /// The native row's time strings, from the same instant as the layout's time text.
     let time: RowTime?
+    /// The quoted post's time strings, if the row carries a native quote embed.
+    let quoteTime: RowTime?
   }
 
   // MARK: - Running
@@ -93,15 +95,17 @@ enum NativeFeedRowPreparation {
       }
       guard case .native(let row) = decision else {
         prepared.append(Prepared(
-          postID: entry.postID, signature: entry.signature, decision: decision, layout: nil, time: nil))
+          postID: entry.postID, signature: entry.signature, decision: decision,
+          layout: nil, time: nil, quoteTime: nil))
         continue
       }
       let time = RowTime(createdAt: row.createdAt)
+      let quoteTime = row.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
       let input = NativeFeedRowCoordinator.layoutInput(
-        for: row, width: batch.width, timeText: time.text, settings: batch.settings)
+        for: row, width: batch.width, timeText: time.text, quoteTimeText: quoteTime?.text, settings: batch.settings)
       prepared.append(Prepared(
         postID: entry.postID, signature: entry.signature, decision: decision,
-        layout: FeedRowLayoutStore.Prepared(input), time: time))
+        layout: FeedRowLayoutStore.Prepared(input), time: time, quoteTime: quoteTime))
     }
     return prepared
   }

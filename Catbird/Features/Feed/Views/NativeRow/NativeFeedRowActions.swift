@@ -12,10 +12,16 @@ import UIKit
 struct NativeFeedRowActions {
   /// A tap on the row outside its controls and links, or VoiceOver's "Open post" action.
   let openPost: (AppBskyFeedDefs.PostView) -> Void
-  /// A tap on the avatar, with the author's DID.
+  /// A tap on a quoted post card, with the quoted post's AT URI.
+  let openPostURI: (ATProtocolURI) -> Void
+  /// A tap on the avatar or repost banner, with the actor's DID.
   let openProfile: (String) -> Void
-  /// A tap on a mention, hashtag or link run of the post's text.
+  /// A tap on a mention, hashtag, link run, or external link card.
   let openLink: (URL) -> Void
+  /// A tap on an image inside a native image grid (post or quote), opening `EnhancedImageViewer`.
+  let openImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void
+  /// A tap on an `ALT` badge on an image, presenting the alt text sheet/popover.
+  let showAltText: (String) -> Void
   /// The reply, repost, quote, like and share handlers of the post's action bar.
   let actionBar: (AppBskyFeedDefs.PostView) -> FeedActionBarActions
   /// The options menu's items, built each time the menu opens (`PostOptionsMenuBuilder`).
@@ -26,6 +32,104 @@ struct NativeFeedRowActions {
   /// layout or self-sizing, so the handler must schedule the reconfigure rather than lay out
   /// synchronously.
   let layoutWidthChanged: (AppBskyFeedDefs.PostView, CGFloat) -> Void
+
+  init(
+    openPost: @escaping (AppBskyFeedDefs.PostView) -> Void,
+    openPostURI: @escaping (ATProtocolURI) -> Void = { _ in },
+    openProfile: @escaping (String) -> Void,
+    openLink: @escaping (URL) -> Void,
+    openImages: @escaping ([AppBskyEmbedImages.ViewImage], Int) -> Void = { _, _ in },
+    showAltText: @escaping (String) -> Void = { _ in },
+    actionBar: @escaping (AppBskyFeedDefs.PostView) -> FeedActionBarActions,
+    optionsMenu: @escaping (AppBskyFeedDefs.PostView) -> [UIMenuElement],
+    layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void
+  ) {
+    self.openPost = openPost
+    self.openPostURI = openPostURI
+    self.openProfile = openProfile
+    self.openLink = openLink
+    self.openImages = openImages
+    self.showAltText = showAltText
+    self.actionBar = actionBar
+    self.optionsMenu = optionsMenu
+    self.layoutWidthChanged = layoutWidthChanged
+  }
+}
+
+// MARK: - Native Feed Row Embed Content
+
+/// Resolved surface & chrome colors for native cards, media placeholders, and badges.
+struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
+  let text: UIColor
+  let metadata: UIColor
+  let cardSurface: UIColor
+  let cardBorder: UIColor
+  let cardBorderWidth: CGFloat
+  let mediaPlaceholder: UIColor
+  let mediaBadgeBackground: UIColor
+  let mediaBadgeForeground: UIColor
+  let accentChrome: UIColor
+
+  static let fallback = NativeFeedRowCardColors(
+    text: .label,
+    metadata: .secondaryLabel,
+    cardSurface: .secondarySystemBackground,
+    cardBorder: .separator,
+    cardBorderWidth: 1,
+    mediaPlaceholder: .tertiarySystemFill,
+    mediaBadgeBackground: UIColor.label.withAlphaComponent(0.7),
+    mediaBadgeForeground: .systemBackground,
+    accentChrome: .tintColor
+  )
+}
+
+/// Resolved repost banner content for a native row.
+struct NativeFeedRowRepostContent: Sendable {
+  let reposterDID: String
+  let reposterName: String
+  let verification: VerificationBadgeKind?
+  let text: String
+  let accessibilityLabel: String
+}
+
+/// Resolved native embed content rendered by `NativeFeedPostCell`.
+enum NativeFeedRowEmbedContent: @unchecked Sendable {
+  case images(ImagesContent)
+  case external(ExternalContent)
+  case quote(QuoteContent)
+  case recordWithMedia(media: ImagesContent, quote: QuoteContent)
+
+  struct ImagesContent: Sendable {
+    let images: [AppBskyEmbedImages.ViewImage]
+    let aspectRatio: CGFloat
+  }
+
+  struct ExternalContent: @unchecked Sendable {
+    let url: URL
+    let authority: String
+    let thumbURL: URL?
+    let title: String
+    let description: String
+    let authorityAttributedText: NSAttributedString
+    let titleAttributedText: NSAttributedString?
+    let descriptionAttributedText: NSAttributedString?
+  }
+
+  struct QuoteContent: @unchecked Sendable {
+    let uri: ATProtocolURI
+    let authorDID: String
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let timeAccessibilityLabel: String
+    let verification: VerificationBadgeKind?
+    let avatarURL: URL?
+    let nameAttributedText: NSAttributedString
+    let handleAttributedText: NSAttributedString
+    let timeAttributedText: NSAttributedString
+    let bodyAttributedText: NSAttributedString?
+    let images: ImagesContent?
+  }
 }
 
 // MARK: - Native Feed Row Content
@@ -62,6 +166,14 @@ struct NativeFeedRowContent {
   let actionBarCounts: FeedActionBarCounts?
   /// The author's avatar, `post.author.finalAvatarURL()`.
   let avatarURL: URL?
+  /// Optional repost attribution banner above the post.
+  var repost: NativeFeedRowRepostContent? = nil
+  /// Optional native embed drawn below the post text.
+  var embed: NativeFeedRowEmbedContent? = nil
+  /// Theme-aware card, border, placeholder, and badge colors.
+  var cardColors: NativeFeedRowCardColors = .fallback
+  /// Follows the "Larger alt text badges" accessibility preference.
+  var largerAltTextBadges: Bool = false
 
   /// Header and accessibility values built with the row before its cell is dequeued.
   struct Presentation {

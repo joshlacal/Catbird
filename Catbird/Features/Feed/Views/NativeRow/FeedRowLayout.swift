@@ -1,7 +1,43 @@
 #if os(iOS)
+import CoreText
 import UIKit
 
 // MARK: - Layout Types
+
+/// Precomputed layout inputs for native embeds (image grids, external link cards, quote cards,
+/// and `recordWithMedia` stacks).
+enum FeedRowEmbedLayoutInput: @unchecked Sendable {
+  case images(aspectRatio: CGFloat, count: Int)
+  case external(ExternalInput)
+  case quote(QuoteInput)
+  case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
+
+  struct ExternalInput: @unchecked Sendable {
+    let hasThumbnail: Bool
+    let authorityText: NSAttributedString
+    let titleText: NSAttributedString?
+    let descriptionText: NSAttributedString?
+  }
+
+  struct QuoteInput: @unchecked Sendable {
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let verificationSymbol: String?
+    let text: NSAttributedString?
+    let mediaAspectRatio: CGFloat?
+    let mediaCount: Int
+  }
+
+  var quoteTimeText: String? {
+    switch self {
+    case .quote(let quote), .recordWithMedia(_, _, let quote):
+      return quote.timeText
+    case .images, .external:
+      return nil
+    }
+  }
+}
 
 /// Everything the layout engine needs to place one row.
 /// `@unchecked Sendable`: `NSAttributedString` and `UIFont` are immutable once built, and the
@@ -25,11 +61,16 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   /// Pixels per point of the screen the row is drawn on. The text's height is rounded up to a
   /// whole pixel, as SwiftUI and `UILabel` size text; `1` rounds to whole points.
   let displayScale: CGFloat
+  /// Whether the row shows a "Reposted by …" banner above the post.
+  let hasRepostBanner: Bool
+  /// Optional native embed layout input (`images`, `external`, `quote`, `recordWithMedia`).
+  let embed: FeedRowEmbedLayoutInput?
 
   init(
     postID: String, width: CGFloat, typography: FeedRowTypography, displayName: String, handle: String,
     timeText: String, verificationSymbol: String?, text: NSAttributedString,
-    contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1
+    contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
+    hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil
   ) {
     self.postID = postID
     self.width = width
@@ -42,12 +83,64 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.contentSignature = contentSignature
     self.maxContentWidth = maxContentWidth
     self.displayScale = max(displayScale, 1)
+    self.hasRepostBanner = hasRepostBanner
+    self.embed = embed
+  }
+}
+
+/// Precomputed sub-frames for native embeds.
+enum FeedRowEmbedLayout: Equatable, Sendable {
+  case images(ImagesLayout)
+  case external(ExternalLayout)
+  case quote(QuoteLayout)
+  case recordWithMedia(media: ImagesLayout, quote: QuoteLayout)
+
+  var frame: CGRect {
+    switch self {
+    case .images(let images): return images.frame
+    case .external(let external): return external.frame
+    case .quote(let quote): return quote.frame
+    case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
+    }
+  }
+
+  struct ImagesLayout: Equatable, Sendable {
+    let frame: CGRect
+    /// Individual image slot rects in local coordinates of `frame` (1–4 slots).
+    let slotFrames: [CGRect]
+  }
+
+  struct ExternalLayout: Equatable, Sendable {
+    let frame: CGRect
+    /// Local to `frame` when the card has a thumbnail.
+    let thumbnailFrame: CGRect?
+    /// Local to `frame` when the card has no thumbnail.
+    let noThumbIconFrame: CGRect?
+    let noThumbAuthorityFrame: CGRect?
+    /// Local to `frame`.
+    let titleFrame: CGRect?
+    let descriptionFrame: CGRect?
+  }
+
+  struct QuoteLayout: Equatable, Sendable {
+    let frame: CGRect
+    /// All sub-frames below are in local coordinates of `frame`.
+    let avatarFrame: CGRect
+    let nameFrame: CGRect
+    let badgeFrame: CGRect?
+    let handleFrame: CGRect?
+    let timeFrame: CGRect
+    let textFrame: CGRect?
+    /// Nested 1–4 image grid frame in local coordinates of `frame`, if present.
+    let imagesLayout: ImagesLayout?
   }
 }
 
 struct FeedRowLayout: Equatable, Sendable {
   let width: CGFloat
   let height: CGFloat
+  let repostBannerFrame: CGRect?
+  let postContainerFrame: CGRect
   let avatarFrame: CGRect
   let nameFrame: CGRect
   let badgeFrame: CGRect?
@@ -55,6 +148,7 @@ struct FeedRowLayout: Equatable, Sendable {
   let timeFrame: CGRect         // includes the leading "· "
   let optionsButtonFrame: CGRect
   let textFrame: CGRect         // .zero height when the post has no text
+  let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
   let dividerFrame: CGRect
 }
@@ -63,10 +157,37 @@ struct FeedRowLayout: Equatable, Sendable {
 
 enum FeedRowLayoutEngine {
   /// The text's exact typographic height. Uses NSString drawing measurement, which is thread-safe
-  /// and matches how `UILabel` lays out the same attributed string. The layout rounds it up to a
-  /// whole pixel of the input's display scale, as `UILabel` and SwiftUI's `Text` report it.
-  static func textHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+  /// and matches how `UILabel` lays out the same attributed string. When `maxLines` is set, CoreText
+  /// clamps measurement to at most `maxLines` lines off the main actor.
+  static func textHeight(_ text: NSAttributedString, width: CGFloat, maxLines: Int? = nil) -> CGFloat {
     guard text.length > 0, width > 0 else { return 0 }
+    if let maxLines, maxLines > 0 {
+      let framesetter = CTFramesetterCreateWithAttributedString(text)
+      let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
+      let frame = CTFramesetterCreateFrame(framesetter, CFRange(), path, nil)
+      let rawLines = CTFrameGetLines(frame)
+      let lineCount = CFArrayGetCount(rawLines)
+      guard lineCount > 0 else { return 0 }
+      if lineCount > maxLines {
+        let lastLine = unsafeBitCast(CFArrayGetValueAtIndex(rawLines, maxLines - 1), to: CTLine.self)
+        let range = CTLineGetStringRange(lastLine)
+        var prefixLength = min(text.length, range.location + range.length)
+        let nsString = text.string as NSString
+        while prefixLength > 0 {
+          let ch = nsString.character(at: prefixLength - 1)
+          if ch == 0x0A || ch == 0x0D || ch == 0x20 || ch == 0x09 {
+            prefixLength -= 1
+          } else {
+            break
+          }
+        }
+        guard prefixLength > 0 else { return 0 }
+        let prefix = text.attributedSubstring(from: NSRange(location: 0, length: prefixLength))
+        return prefix.boundingRect(
+          with: CGSize(width: width, height: .greatestFiniteMagnitude),
+          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+      }
+    }
     let rect = text.boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
@@ -89,17 +210,35 @@ enum FeedRowLayoutEngine {
   static func layout(_ input: FeedRowLayoutInput) -> FeedRowLayout {
     let m = FeedRowMetrics.self
     let t = input.typography
+    let scale = input.displayScale
     let rowWidth = input.width
     // The lane the row's content occupies: the full width, or at most `maxContentWidth` centered
     // in it. Only the divider spans the whole row.
     let laneWidth = min(rowWidth, input.maxContentWidth ?? rowWidth)
     let laneX = (rowWidth - laneWidth) / 2
+
+    // Optional repost banner above the post.
+    let repostBannerFrame: CGRect?
+    let postOriginY: CGFloat
+    if input.hasRepostBanner {
+      repostBannerFrame = CGRect(
+        x: laneX + m.rowHorizontal + m.repostBannerHorizontal,
+        y: m.rowTop,
+        width: max(0, laneWidth - m.rowHorizontal * 2 - m.repostBannerHorizontal * 2),
+        height: m.repostBannerHeight)
+      postOriginY = m.rowTop + m.repostBannerHeight + m.repostBannerBottom
+    } else {
+      repostBannerFrame = nil
+      postOriginY = m.rowTop
+    }
+
     // The avatar is centered in its column, which sits inside the column's padding.
     let avatarX = laneX + m.rowHorizontal + m.avatarColumnInset + (m.avatarColumnWidth - m.avatarSize) / 2
-    let avatarFrame = CGRect(x: avatarX, y: m.rowTop + m.avatarColumnInset, width: m.avatarSize, height: m.avatarSize)
+    let avatarFrame = CGRect(
+      x: avatarX, y: postOriginY + m.avatarColumnInset, width: m.avatarSize, height: m.avatarSize)
     let contentX = laneX + m.rowHorizontal + m.avatarColumnInset * 2 + m.avatarColumnWidth + m.columnSpacing
     let contentWidth = max(0, laneX + laneWidth - m.rowHorizontal - contentX)
-    let contentTop = m.rowTop + m.contentTop
+    let contentTop = postOriginY + m.contentTop
 
     // Header line: name [badge] [handle] · time ............ [options]
     // The line and the options button (the ellipsis glyph and its padding) are top-aligned inside
@@ -110,18 +249,11 @@ enum FeedRowLayoutEngine {
     let optionsFrame = CGRect(
       x: contentX + contentWidth - m.headerHorizontal - optionsWidth, y: contentTop,
       width: optionsWidth, height: optionsHeight)
-    // The header's labels are as tall as its tallest line. The SwiftUI header top-aligns its
-    // texts, each as tall as its line rounded up to a whole pixel, the "·" separator (in the
-    // system body style) among them; the header is as tall as the tallest text or the options
-    // button. At "Tight" every line has the constant line height.
     let lineHeight = max(
       t.nameLine?.height(lines: 1) ?? t.name.lineHeight, t.metadataLine?.height(lines: 1) ?? t.metadata.lineHeight)
-    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight), scale: input.displayScale)
+    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight), scale: scale)
     let headerHeight = max(headerLineHeight, optionsHeight)
     let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + input.timeText)
-    // `PostHeaderView` spaces the time from the name and handle by its stack spacing, and the
-    // header's `Spacer` keeps at least that much room before the options button. Both are part of
-    // what the name and handle cannot use, so the time never reaches the options button.
     let timeGap = m.headerSpacing
     let available = max(0, optionsFrame.minX - m.headerSpacing - headerX - timeWidth - timeGap)
     let badgeSide = input.verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
@@ -135,9 +267,8 @@ enum FeedRowLayoutEngine {
       badgeFrame = badge
       cursor = badge.maxX
     }
-    // HandleFitLayout rule: full width if it fits, truncated if ≥ minimum, else hidden.
+    // HandleFitLayout rule: full width if it fits, truncated if >= minimum, else hidden.
     let handleIdeal = t.singleLineHandleWidth(input.handle)
-    // Without a display name the handle starts the line, with no gap before it.
     let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
     let handleRoom = available - (cursor - headerX) - handleGap
     var handleFrame: CGRect?
@@ -149,23 +280,37 @@ enum FeedRowLayoutEngine {
     let timeFrame = CGRect(x: cursor + timeGap, y: contentTop, width: timeWidth, height: lineHeight)
 
     let textWidth = max(0, contentWidth - m.textHorizontal * 2)
-    let textHeight = pixelCeil(textHeight(input.text, width: textWidth), scale: input.displayScale)
+    let measuredTextHeight = pixelCeil(textHeight(input.text, width: textWidth), scale: scale)
     // A post without text has no text view: its padding is absent above and below the empty frame,
     // while the record text's own padding and the column spacing remain, as in the SwiftUI row.
     let missingTextInset = input.text.length > 0 ? 0 : m.textHorizontal
     let textFrame = CGRect(
       x: contentX + m.textHorizontal, y: contentTop + headerHeight + m.textTop - missingTextInset,
-      width: textWidth, height: textHeight)
-    let actionTop = textFrame.maxY + m.textBottom - missingTextInset
+      width: textWidth, height: measuredTextHeight)
+
+    let belowTextY = textFrame.maxY + m.textBottom - missingTextInset
+    let embedLayout: FeedRowEmbedLayout?
+    let actionTop: CGFloat
+    if let embedInput = input.embed {
+      let embedWidth = max(0, contentWidth - m.embedTrailing)
+      let computed = layoutEmbed(
+        embedInput, origin: CGPoint(x: contentX, y: belowTextY), width: embedWidth,
+        typography: t, displayScale: scale)
+      embedLayout = computed
+      actionTop = computed.frame.maxY + m.embedToActionBar
+    } else {
+      embedLayout = nil
+      actionTop = belowTextY
+    }
+
     let actionBarFrame = CGRect(x: contentX, y: actionTop, width: contentWidth, height: m.actionBarHeight)
     let contentBottom = actionBarFrame.maxY + m.actionBarBottom
     let rowBottom = max(contentBottom, avatarFrame.maxY + m.avatarColumnInset)
-    // The hosted row's divider is a half-point `Rectangle`; SwiftUI rounds each of its edges to the
-    // nearest pixel, a tie rounding outwards (the top up the screen, the bottom down). On the pixel
-    // grid that covers two pixels at 3x and one at 2x; off the grid it can cover one pixel at 3x.
-    // The row is still as tall as the nominal half point, rounded up to a whole pixel as a
-    // self-sizing SwiftUI row reports it.
-    let scale = input.displayScale
+    let postContainerFrame = CGRect(
+      x: laneX + m.rowHorizontal,
+      y: postOriginY,
+      width: max(0, laneWidth - m.rowHorizontal * 2),
+      height: max(0, rowBottom - postOriginY))
     let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
     let dividerTop = nearestPixel(rowBottom, scale: scale, tiesUp: false)
     let dividerBottom = min(
@@ -174,10 +319,246 @@ enum FeedRowLayoutEngine {
     let dividerFrame = CGRect(x: 0, y: dividerTop, width: rowWidth, height: dividerBottom - dividerTop)
     return FeedRowLayout(
       width: rowWidth, height: height,
+      repostBannerFrame: repostBannerFrame, postContainerFrame: postContainerFrame,
       avatarFrame: avatarFrame, nameFrame: nameFrame,
       badgeFrame: badgeFrame, handleFrame: handleFrame, timeFrame: timeFrame,
-      optionsButtonFrame: optionsFrame, textFrame: textFrame, actionBarFrame: actionBarFrame,
-      dividerFrame: dividerFrame)
+      optionsButtonFrame: optionsFrame, textFrame: textFrame, embedLayout: embedLayout,
+      actionBarFrame: actionBarFrame, dividerFrame: dividerFrame)
+  }
+
+  // MARK: - Embed Layouts
+
+  private static func layoutEmbed(
+    _ input: FeedRowEmbedLayoutInput,
+    origin: CGPoint,
+    width: CGFloat,
+    typography: FeedRowTypography,
+    displayScale: CGFloat
+  ) -> FeedRowEmbedLayout {
+    switch input {
+    case .images(let aspectRatio, let count):
+      return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
+
+    case .external(let external):
+      return .external(layoutExternal(
+        external, origin: origin, width: width, displayScale: displayScale))
+
+    case .quote(let quote):
+      return .quote(layoutQuote(
+        quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
+
+    case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
+      let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
+      let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
+    }
+  }
+
+  /// Mirrors `ViewImageGridView`: `aspectRatio` fit height and `Space.hairline` (2pt) grid gaps.
+  static func layoutImages(
+    origin: CGPoint, width: CGFloat, aspectRatio: CGFloat, count: Int
+  ) -> FeedRowEmbedLayout.ImagesLayout {
+    let safeWidth = max(0, width)
+    let safeRatio = max(aspectRatio, 0.1)
+    let height = safeWidth > 0 ? safeWidth / safeRatio : 0
+    let frame = CGRect(x: origin.x, y: origin.y, width: safeWidth, height: height)
+    let gap = Space.hairline
+    let clampedCount = min(max(count, 0), 4)
+    var slots: [CGRect] = []
+    slots.reserveCapacity(clampedCount)
+
+    switch clampedCount {
+    case 1:
+      slots.append(CGRect(x: 0, y: 0, width: safeWidth, height: height))
+    case 2:
+      let halfW = max(0, (safeWidth - gap) / 2)
+      slots.append(CGRect(x: 0, y: 0, width: halfW, height: height))
+      slots.append(CGRect(x: halfW + gap, y: 0, width: max(0, safeWidth - halfW - gap), height: height))
+    case 3:
+      let halfW = max(0, (safeWidth - gap) / 2)
+      let halfH = max(0, (height - gap) / 2)
+      slots.append(CGRect(x: 0, y: 0, width: halfW, height: height))
+      slots.append(CGRect(x: halfW + gap, y: 0, width: max(0, safeWidth - halfW - gap), height: halfH))
+      slots.append(CGRect(
+        x: halfW + gap, y: halfH + gap,
+        width: max(0, safeWidth - halfW - gap), height: max(0, height - halfH - gap)))
+    case 4:
+      let halfW = max(0, (safeWidth - gap) / 2)
+      let halfH = max(0, (height - gap) / 2)
+      let rightW = max(0, safeWidth - halfW - gap)
+      let bottomH = max(0, height - halfH - gap)
+      slots.append(CGRect(x: 0, y: 0, width: halfW, height: halfH))
+      slots.append(CGRect(x: halfW + gap, y: 0, width: rightW, height: halfH))
+      slots.append(CGRect(x: 0, y: halfH + gap, width: halfW, height: bottomH))
+      slots.append(CGRect(x: halfW + gap, y: halfH + gap, width: rightW, height: bottomH))
+    default:
+      break
+    }
+
+    return FeedRowEmbedLayout.ImagesLayout(frame: frame, slotFrames: slots)
+  }
+
+  /// Mirrors `ExternalEmbedView.linkCardContent()` (`VStack(spacing: 3)` inside `.padding(6)`).
+  private static func layoutExternal(
+    _ input: FeedRowEmbedLayoutInput.ExternalInput,
+    origin: CGPoint,
+    width: CGFloat,
+    displayScale: CGFloat
+  ) -> FeedRowEmbedLayout.ExternalLayout {
+    let m = FeedRowMetrics.self
+    let pad = m.externalCardPadding
+    let innerWidth = max(0, width - pad * 2)
+    var cursorY = pad
+
+    let thumbnailFrame: CGRect?
+    let noThumbIconFrame: CGRect?
+    let noThumbAuthorityFrame: CGRect?
+
+    if input.hasThumbnail {
+      let thumbH = innerWidth > 0 ? innerWidth / m.externalThumbAspectRatio : 0
+      thumbnailFrame = CGRect(x: pad, y: cursorY, width: innerWidth, height: thumbH)
+      noThumbIconFrame = nil
+      noThumbAuthorityFrame = nil
+      cursorY += thumbH
+    } else {
+      thumbnailFrame = nil
+      let headerPad = m.externalCardPadding
+      let iconSize = m.externalNoThumbIconSize
+      let textX = pad + headerPad + iconSize + m.externalNoThumbSpacing
+      let textW = max(0, innerWidth - headerPad * 2 - iconSize - m.externalNoThumbSpacing)
+      let authH = pixelCeil(textHeight(input.authorityText, width: textW), scale: displayScale)
+      let rowH = max(iconSize, authH)
+      noThumbIconFrame = CGRect(
+        x: pad + headerPad, y: cursorY + headerPad + (rowH - iconSize) / 2,
+        width: iconSize, height: iconSize)
+      noThumbAuthorityFrame = CGRect(
+        x: textX, y: cursorY + headerPad + (rowH - authH) / 2,
+        width: textW, height: authH)
+      cursorY += headerPad + rowH + headerPad
+    }
+
+    // VStack spacing between thumbnailImageContent and linkDetails.
+    cursorY += m.externalCardInnerSpacing
+
+    // linkDetails: VStack(alignment: .leading, spacing: 3) inside .padding(6).
+    let detailsPad = m.externalDetailsPadding
+    let detailsTextX = pad + detailsPad
+    let detailsTextW = max(0, innerWidth - detailsPad * 2)
+    cursorY += detailsPad
+
+    var titleFrame: CGRect?
+    var descriptionFrame: CGRect?
+
+    if let titleText = input.titleText, titleText.length > 0 {
+      let titleH = pixelCeil(textHeight(titleText, width: detailsTextW, maxLines: 3), scale: displayScale)
+      titleFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: titleH)
+      cursorY += titleH
+    }
+    if let descText = input.descriptionText, descText.length > 0 {
+      if titleFrame != nil { cursorY += m.externalCardInnerSpacing }
+      let descH = pixelCeil(textHeight(descText, width: detailsTextW, maxLines: 2), scale: displayScale)
+      descriptionFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: descH)
+      cursorY += descH
+    }
+
+    cursorY += detailsPad + pad
+    let frame = CGRect(x: origin.x, y: origin.y, width: width, height: cursorY)
+    return FeedRowEmbedLayout.ExternalLayout(
+      frame: frame,
+      thumbnailFrame: thumbnailFrame,
+      noThumbIconFrame: noThumbIconFrame,
+      noThumbAuthorityFrame: noThumbAuthorityFrame,
+      titleFrame: titleFrame,
+      descriptionFrame: descriptionFrame)
+  }
+
+  /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(12)`).
+  private static func layoutQuote(
+    _ input: FeedRowEmbedLayoutInput.QuoteInput,
+    origin: CGPoint,
+    width: CGFloat,
+    typography: FeedRowTypography,
+    displayScale: CGFloat
+  ) -> FeedRowEmbedLayout.QuoteLayout {
+    let m = FeedRowMetrics.self
+    let pad = m.quoteCardPadding
+    let innerWidth = max(0, width - pad * 2)
+
+    // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }
+    let qLineHeight = max(
+      typography.quoteNameLine?.height(lines: 1) ?? typography.quoteName.lineHeight,
+      typography.quoteMetadataLine?.height(lines: 1) ?? typography.quoteMetadata.lineHeight)
+    let qHeaderTextHeight = pixelCeil(max(qLineHeight, typography.quoteSeparatorLineHeight), scale: displayScale)
+    let headerRowHeight = max(m.quoteAvatarSize, qHeaderTextHeight)
+
+    let avatarY = pad + (headerRowHeight - m.quoteAvatarSize) / 2
+    let avatarFrame = CGRect(x: pad, y: avatarY, width: m.quoteAvatarSize, height: m.quoteAvatarSize)
+
+    let headerTextX = avatarFrame.maxX + m.quoteHeaderSpacing
+    let headerTextY = pad + (headerRowHeight - qHeaderTextHeight) / 2
+    let timeWidth = typography.singleLineQuoteMetadataZeroKernWidth("·  " + input.timeText)
+    let timeGap = m.headerSpacing
+    let available = max(0, pad + innerWidth - headerTextX - timeWidth - timeGap)
+    let badgeSide = input.verificationSymbol == nil ? 0 : ceil(typography.quoteMetadata.pointSize * 0.85)
+    let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
+    let nameWidth = min(typography.singleLineQuoteNameWidth(input.displayName), max(0, available - badgeSpace))
+    let nameFrame = CGRect(x: headerTextX, y: headerTextY, width: nameWidth, height: qLineHeight)
+    var cursorX = nameFrame.maxX
+    var badgeFrame: CGRect?
+    if badgeSide > 0 {
+      let badge = CGRect(
+        x: cursorX + 4, y: headerTextY + (qLineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
+      badgeFrame = badge
+      cursorX = badge.maxX
+    }
+    let handleIdeal = typography.singleLineQuoteHandleWidth(input.handle)
+    let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
+    let handleRoom = available - (cursorX - headerTextX) - handleGap
+    var handleFrame: CGRect?
+    if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
+      let handle = CGRect(
+        x: cursorX + handleGap, y: headerTextY, width: min(handleIdeal, handleRoom), height: qLineHeight)
+      handleFrame = handle
+      cursorX = handle.maxX
+    }
+    let timeFrame = CGRect(x: cursorX + timeGap, y: headerTextY, width: timeWidth, height: qLineHeight)
+
+    var cursorY = pad + headerRowHeight
+
+    let textFrame: CGRect?
+    if let quoteText = input.text, quoteText.length > 0 {
+      cursorY += m.quoteCardSpacing
+      let textH = pixelCeil(textHeight(quoteText, width: innerWidth), scale: displayScale)
+      textFrame = CGRect(x: pad, y: cursorY, width: innerWidth, height: textH)
+      cursorY += textH
+    } else {
+      textFrame = nil
+    }
+
+    let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
+    if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
+      cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+      let nested = layoutImages(
+        origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: aspectRatio, count: input.mediaCount)
+      imagesLayout = nested
+      cursorY = nested.frame.maxY
+    } else {
+      imagesLayout = nil
+    }
+
+    let totalHeight = cursorY + pad
+    let frame = CGRect(x: origin.x, y: origin.y, width: width, height: totalHeight)
+    return FeedRowEmbedLayout.QuoteLayout(
+      frame: frame,
+      avatarFrame: avatarFrame,
+      nameFrame: nameFrame,
+      badgeFrame: badgeFrame,
+      handleFrame: handleFrame,
+      timeFrame: timeFrame,
+      textFrame: textFrame,
+      imagesLayout: imagesLayout)
   }
 }
 #endif

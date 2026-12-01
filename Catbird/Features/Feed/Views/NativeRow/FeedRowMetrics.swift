@@ -35,5 +35,40 @@ enum FeedRowMetrics {
   static let dividerHeight: CGFloat = 0.5
   /// EnhancedFeedPost's content width in a regular horizontal size class; the row is centered.
   static let maxRegularWidthContent: CGFloat = 600
+
+  // MARK: - Repost Banner (EnhancedFeedPost.FeedRepostHeader)
+
+  static let repostBannerHeight: CGFloat = 24       // baseUnit * 8
+  static let repostBannerHorizontal: CGFloat = 6    // baseUnit * 2
+  static let repostBannerBottom: CGFloat = 6        // baseUnit * 2
+  static let repostBannerLeadInset: CGFloat = 3     // RepostHeaderView .padding(.leading, 3)
+
+  // MARK: - Embeds (PostModeratedBody / PostEmbed)
+
+  static let embedTrailing: CGFloat = 6             // PostView.baseUnit * 2
+  static let embedBottom: CGFloat = 3               // PostView.baseUnit
+  /// Bottom of embed to top of action bar: embedBottom (3) + postContentColumn VStack spacing (3).
+  static let embedToActionBar: CGFloat = 3 + 3
+
+  // MARK: - External Link Card (ExternalEmbedView.linkCardContent)
+
+  static let externalCardPadding: CGFloat = 6
+  static let externalCardInnerSpacing: CGFloat = 3
+  static let externalThumbAspectRatio: CGFloat = 1.91
+  static let externalNoThumbIconSize: CGFloat = 20
+  static let externalNoThumbSpacing: CGFloat = 8
+  static let externalDetailsPadding: CGFloat = 6
+
+  // MARK: - Quote Post Card (RecordEmbedView.quotedPostView)
+
+  static let quoteCardPadding: CGFloat = 12
+  static let quoteCardSpacing: CGFloat = 8
+  static let quoteAvatarSize: CGFloat = 20
+  static let quoteHeaderSpacing: CGFloat = 8
+  static let quoteNestedMediaTopPadding: CGFloat = 6
+
+  // MARK: - Record With Media (PostEmbed.recordWithMediaEmbed)
+
+  static let recordWithMediaSpacing: CGFloat = 8
 }
 #endif

@@ -162,13 +162,14 @@ actor ImageLoadingManager {
         processingQueue.maxConcurrentOperationCount = 2
         config.imageProcessingQueue = processingQueue
 
-        // Force bitmap decompression off the main thread so CoreAnimation never decodes JPEGs/WebPs
-        // during an 8.33ms 120Hz commit.
+        // Force bitmap decompression off the main thread at `.utility` QoS so CoreAnimation
+        // never decodes JPEGs/WebPs during an 8.33ms 120Hz commit and decompression never
+        // preempts main-thread frame rendering or `.userInitiated` row preparation.
         #if canImport(UIKit)
         config.isDecompressionEnabled = true
         let decompressionQueue = OperationQueue()
         decompressionQueue.name = "blue.catbird.nuke.decompression"
-        decompressionQueue.qualityOfService = .userInitiated
+        decompressionQueue.qualityOfService = .utility
         decompressionQueue.maxConcurrentOperationCount = 2
         config.imageDecompressingQueue = decompressionQueue
         #endif

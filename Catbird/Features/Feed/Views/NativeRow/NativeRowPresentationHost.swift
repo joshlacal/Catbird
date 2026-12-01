@@ -119,8 +119,22 @@ final class NativeRowPostModels {
 
 // MARK: - Presentation Model
 
+/// Fullscreen image viewer request presented by `NativeRowPresentationHost` when a native image
+/// grid (in a post or quoted post) is tapped.
+struct NativeRowImageViewerRequest: Identifiable {
+  let id = UUID()
+  let images: [AppBskyEmbedImages.ViewImage]
+  var currentIndex: Int
+}
+
+/// Alt text sheet payload presented when a native image's `ALT` badge is tapped.
+struct NativeRowAltTextItem: Identifiable {
+  let id = UUID()
+  let altText: String
+}
+
 /// What the native rows of one feed are presenting: the options-menu presentations of the post
-/// whose menu was opened last, and a share sheet.
+/// whose menu was opened last, a share sheet, the fullscreen image viewer, and alt text previews.
 @MainActor
 @Observable
 final class NativeRowPresentationModel {
@@ -129,6 +143,10 @@ final class NativeRowPresentationModel {
   /// The post a share destination was chosen for.
   private(set) var sharePost: EquatableBox<AppBskyFeedDefs.PostView>?
   var shareDestination: PostShareDestination?
+  /// The image viewer currently presented from a native image grid.
+  var imageViewer: NativeRowImageViewerRequest?
+  /// The alt text preview sheet currently presented from a native `ALT` badge.
+  var altTextItem: NativeRowAltTextItem?
 
   /// Makes `models` the post whose presentations are shown. Ignored while another post's sheet or
   /// alert is up, which a menu cannot open over anyway.
@@ -144,6 +162,19 @@ final class NativeRowPresentationModel {
     shareDestination = destination
   }
 
+  /// Presents `EnhancedImageViewer` on `images` starting at `initialIndex`.
+  func presentImages(_ images: [AppBskyEmbedImages.ViewImage], initialIndex: Int) {
+    guard !images.isEmpty else { return }
+    let clamped = min(max(0, initialIndex), images.count - 1)
+    imageViewer = NativeRowImageViewerRequest(images: images, currentIndex: clamped)
+  }
+
+  /// Presents `AltTextPreviewView` for `altText`.
+  func presentAltText(_ altText: String) {
+    guard !altText.isEmpty else { return }
+    altTextItem = NativeRowAltTextItem(altText: altText)
+  }
+
   /// Forgets the active post if it is not presenting anything, for example after it left the feed.
   func deactivate(unless keep: (NativeRowPostModels) -> Bool) {
     guard let active, !active.postState.hasPresentation, !keep(active) else { return }
@@ -153,16 +184,16 @@ final class NativeRowPresentationModel {
 
 // MARK: - Presentation Host
 
-/// The invisible SwiftUI view that presents native rows' sheets and alerts. A feed controller
-/// hosts it once, at zero size and hidden from accessibility, so the options menu's Report, Add to
-/// List, Block, Mute, Delete, Interaction Settings, Labels, Copilot and thread-summary items and the
-/// share menu present exactly what the hosted row presents (`PostPresentationsModifier`,
-/// `postShareSheet`).
+/// The invisible SwiftUI view that presents native rows' sheets, fullscreen image viewer, and
+/// alerts. A feed controller hosts it once, at zero size and hidden from accessibility, so the
+/// options menu, share menu, image viewer, and alt-text sheet present exactly what the hosted row
+/// presents.
 ///
 /// The environment must provide `AppState` and `SceneNavigationContext`.
 struct NativeRowPresentationHost: View {
   @Environment(AppState.self) private var appState
   @Bindable var model: NativeRowPresentationModel
+  @Namespace private var imageViewerNamespace
 
   var body: some View {
     ZStack {
@@ -177,6 +208,37 @@ struct NativeRowPresentationHost: View {
         Color.clear
           .postShareSheet(destination: $model.shareDestination, post: sharePost, appState: appState)
       }
+    }
+    .fullScreenCover(item: $model.imageViewer) { request in
+      let initialID = request.images.indices.contains(request.currentIndex)
+        ? request.images[request.currentIndex].id
+        : (request.images.first?.id ?? "")
+      NavigationStack {
+        EnhancedImageViewer(
+          images: request.images,
+          initialImageId: initialID,
+          currentIndex: Binding(
+            get: { model.imageViewer?.currentIndex ?? request.currentIndex },
+            set: { newIndex in model.imageViewer?.currentIndex = newIndex }
+          ),
+          isPresented: Binding(
+            get: { model.imageViewer != nil },
+            set: { newValue in
+              if !newValue {
+                DispatchQueue.main.async {
+                  model.imageViewer = nil
+                }
+              }
+            }
+          ),
+          namespace: imageViewerNamespace
+        )
+      }
+      .ignoresSafeArea()
+    }
+    .sheet(item: $model.altTextItem) { item in
+      AltTextPreviewView(altText: item.altText)
+        .presentationDetents([.medium, .large])
     }
     .frame(width: 0, height: 0)
     .accessibilityHidden(true)

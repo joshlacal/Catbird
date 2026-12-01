@@ -276,5 +276,116 @@ struct FeedRowLayoutEngineTests {
     #expect(wide.dividerFrame.minX == 0)
     #expect(wide.dividerFrame.width == 1000)
   }
+
+  // MARK: - Phase 2: Reposts, Image Grids, External Link Cards, Quote Cards, RecordWithMedia
+
+  @Test("A repost banner shifts avatar, header, text, action bar, and total height down by exactly 30pt")
+  func repostBannerShiftsPostDownByExactMetric() throws {
+    let base = try input(text: "hello world", displayScale: 3)
+    let reposted = FeedRowLayoutInput(
+      postID: base.postID, width: base.width, typography: base.typography, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+      contentSignature: base.contentSignature, displayScale: 3, hasRepostBanner: true)
+    let plainLayout = FeedRowLayoutEngine.layout(base)
+    let repostLayout = FeedRowLayoutEngine.layout(reposted)
+    let shift = FeedRowMetrics.repostBannerHeight + FeedRowMetrics.repostBannerBottom
+    #expect(shift == 30)
+    let banner = try #require(repostLayout.repostBannerFrame)
+    #expect(banner.minY == FeedRowMetrics.rowTop)
+    #expect(banner.height == FeedRowMetrics.repostBannerHeight)
+    #expect(abs(repostLayout.avatarFrame.minY - (plainLayout.avatarFrame.minY + shift)) < 0.001)
+    #expect(abs(repostLayout.textFrame.minY - (plainLayout.textFrame.minY + shift)) < 0.001)
+    #expect(abs(repostLayout.actionBarFrame.minY - (plainLayout.actionBarFrame.minY + shift)) < 0.001)
+    #expect(abs(repostLayout.height - (plainLayout.height + shift)) < 0.001)
+  }
+
+  @Test("Image grid layout produces 1–4 non-overlapping slots with exact aspect-ratio height", arguments: [1, 2, 3, 4])
+  func imageGridSlotsAndHeight(count: Int) throws {
+    let base = try input(text: "photo post", displayScale: 3)
+    let ratio: CGFloat = count == 1 ? (4.0 / 3.0) : 1.667
+    let withImages = FeedRowLayoutInput(
+      postID: base.postID, width: base.width, typography: base.typography, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+      contentSignature: base.contentSignature, displayScale: 3, embed: .images(aspectRatio: ratio, count: count))
+    let layout = FeedRowLayoutEngine.layout(withImages)
+    guard case .images(let images)? = layout.embedLayout else {
+      Issue.record("Expected images embed layout")
+      return
+    }
+    #expect(images.slotFrames.count == count)
+    #expect(abs(images.frame.height - images.frame.width / ratio) < 0.001)
+    #expect(images.frame.width == layout.actionBarFrame.width - FeedRowMetrics.embedTrailing)
+    #expect(abs(layout.actionBarFrame.minY - (images.frame.maxY + FeedRowMetrics.embedToActionBar)) < 0.001)
+    for slot in images.slotFrames {
+      #expect(slot.width > 0 && slot.height > 0)
+      #expect(slot.maxX <= images.frame.width + 0.01)
+      #expect(slot.maxY <= images.frame.height + 0.01)
+    }
+  }
+
+  @Test("External link card clamps title to 3 lines and description to 2 lines")
+  func externalLinkCardClampsLines() throws {
+    let base = try input(text: "link post", displayScale: 3)
+    let t = base.typography
+    let authAttr = NSAttributedString(
+      string: "example.com",
+      attributes: [.font: t.caption, .kern: t.kerning, .paragraphStyle: t.captionParagraphStyle])
+    let longTitle = NSAttributedString(
+      string: String(repeating: "Very long headline words ", count: 16),
+      attributes: [.font: t.name, .kern: t.kerning, .paragraphStyle: t.linkTitleParagraphStyle])
+    let longDesc = NSAttributedString(
+      string: String(repeating: "Very long summary description text ", count: 16),
+      attributes: [.font: t.subheadline, .kern: t.kerning, .paragraphStyle: t.linkDescriptionParagraphStyle])
+
+    let extInput = FeedRowEmbedLayoutInput.ExternalInput(
+      hasThumbnail: true, authorityText: authAttr, titleText: longTitle, descriptionText: longDesc)
+    let withLink = FeedRowLayoutInput(
+      postID: base.postID, width: base.width, typography: t, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+      contentSignature: base.contentSignature, displayScale: 3, embed: .external(extInput))
+    let layout = FeedRowLayoutEngine.layout(withLink)
+    guard case .external(let ext)? = layout.embedLayout else {
+      Issue.record("Expected external embed layout")
+      return
+    }
+    let thumb = try #require(ext.thumbnailFrame)
+    let title = try #require(ext.titleFrame)
+    let desc = try #require(ext.descriptionFrame)
+    #expect(abs(thumb.height - thumb.width / FeedRowMetrics.externalThumbAspectRatio) < 0.001)
+    let unlimitedTitle = FeedRowLayoutEngine.textHeight(longTitle, width: title.width)
+    let unlimitedDesc = FeedRowLayoutEngine.textHeight(longDesc, width: desc.width)
+    #expect(title.height < unlimitedTitle)
+    #expect(desc.height < unlimitedDesc)
+    #expect(abs(layout.actionBarFrame.minY - (ext.frame.maxY + FeedRowMetrics.embedToActionBar)) < 0.001)
+  }
+
+  @Test("Quote card and recordWithMedia stack media above quote with exact spacing")
+  func quoteAndRecordWithMediaLayout() throws {
+    let base = try input(text: "commentary", displayScale: 3)
+    let t = base.typography
+    let quoteText = NSAttributedString(
+      string: "Original post being quoted here.",
+      attributes: [.font: t.body, .kern: t.kerning, .paragraphStyle: t.bodyParagraphStyle])
+    let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "Bob", handle: "@bob.test", timeText: "10m", verificationSymbol: nil,
+      text: quoteText, mediaAspectRatio: 4.0 / 3.0, mediaCount: 1)
+
+    let rwmInput = FeedRowLayoutInput(
+      postID: base.postID, width: base.width, typography: t, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+      contentSignature: base.contentSignature, displayScale: 3,
+      embed: .recordWithMedia(mediaAspectRatio: 1.667, mediaCount: 2, quote: quoteInput))
+    let layout = FeedRowLayoutEngine.layout(rwmInput)
+    guard case .recordWithMedia(let media, let quote)? = layout.embedLayout else {
+      Issue.record("Expected recordWithMedia embed layout")
+      return
+    }
+    #expect(media.slotFrames.count == 2)
+    #expect(abs(quote.frame.minY - (media.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)) < 0.001)
+    #expect(quote.avatarFrame.size == CGSize(width: FeedRowMetrics.quoteAvatarSize, height: FeedRowMetrics.quoteAvatarSize))
+    #expect(quote.textFrame != nil)
+    #expect(quote.imagesLayout?.slotFrames.count == 1)
+    #expect(abs(layout.actionBarFrame.minY - (quote.frame.maxY + FeedRowMetrics.embedToActionBar)) < 0.001)
+  }
 }
 #endif

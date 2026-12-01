@@ -76,6 +76,24 @@ extension View {
   }
 }
 
+#if canImport(UIKit)
+import UIKit
+
+extension UIView {
+  /// Applies a Catbird continuous corner radius token to this view's layer.
+  func applyCatbirdCornerRadius(_ radius: Radius) {
+    layer.cornerRadius = radius.value
+    layer.cornerCurve = .continuous
+  }
+
+  /// Applies a capsule (pill) corner radius (`bounds.height / 2`) with `.continuous` curve.
+  func applyCatbirdCapsuleRadius() {
+    layer.cornerRadius = bounds.height / 2
+    layer.cornerCurve = .continuous
+  }
+}
+#endif
+
 // MARK: - Control sizes
 
 /// Visual control heights. Hit targets are always at least 44pt regardless.

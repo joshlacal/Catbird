@@ -1,0 +1,239 @@
+#if os(iOS)
+import Petrel
+import UIKit
+
+// MARK: - Feed Post Quote Card View
+
+/// Pure UIKit quoted post card for native feed rows (`app.bsky.embed.record#view` with
+/// `viewRecord`, and the quote half of `recordWithMedia#view`).
+/// Mirrors `RecordEmbedView.quotedPostView` with `.catbirdCard(.embed)` surface & border tokens,
+/// 20pt circular avatar, secondary-scaled author header line, quoted body text, optional nested
+/// 1–4 image grid (`FeedPostImageGridView`), and tap-to-open-quoted-post routing.
+final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
+  private let avatarView = FeedPostAvatarView()
+  private let nameLabel = UILabel()
+  private let badgeView = UIImageView()
+  private let handleLabel = UILabel()
+  private let timeLabel = UILabel()
+  private let bodyLabel = UILabel()
+  private var imagesView: FeedPostImageGridView?
+
+  private var badgeKind: VerificationBadgeKind?
+  private var badgeSymbolSide: CGFloat = 0
+  private var currentURI: ATProtocolURI?
+  private var currentColors: NativeFeedRowCardColors = .fallback
+  private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
+  private let accessibilityContainerButton = UIButton(type: .custom)
+
+  var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
+  var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
+  var onShowAltText: ((String) -> Void)?
+
+  var avatarViewForTesting: FeedPostAvatarView { avatarView }
+  var nameLabelForTesting: UILabel { nameLabel }
+  var bodyLabelForTesting: UILabel { bodyLabel }
+  var imagesViewForTesting: FeedPostImageGridView? { imagesView }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    clipsToBounds = true
+    applyCatbirdCornerRadius(.md)
+
+    // Tapping anywhere on the quote card (including the mini avatar) opens the quoted post,
+    // matching RecordEmbedView's Button wrapping the whole card.
+    avatarView.isUserInteractionEnabled = false
+    avatarView.isAccessibilityElement = false
+    addSubview(avatarView)
+
+    for label in [nameLabel, handleLabel, timeLabel] {
+      label.numberOfLines = 1
+      label.isAccessibilityElement = false
+      addSubview(label)
+    }
+    nameLabel.lineBreakMode = .byTruncatingTail
+    handleLabel.lineBreakMode = .byTruncatingTail
+    timeLabel.lineBreakMode = .byClipping
+
+    badgeView.contentMode = .scaleAspectFit
+    badgeView.isAccessibilityElement = false
+    badgeView.isHidden = true
+    addSubview(badgeView)
+
+    bodyLabel.numberOfLines = 0
+    bodyLabel.lineBreakMode = .byWordWrapping
+    bodyLabel.isAccessibilityElement = false
+    bodyLabel.isHidden = true
+    addSubview(bodyLabel)
+
+    accessibilityContainerButton.isUserInteractionEnabled = false
+    accessibilityContainerButton.isAccessibilityElement = true
+    accessibilityContainerButton.accessibilityTraits = .button
+    accessibilityContainerButton.accessibilityHint = String(
+      localized: "Opens quoted post", comment: "VoiceOver hint for tapping a quoted post card")
+    addSubview(accessibilityContainerButton)
+
+    cardTap.delegate = self
+    addGestureRecognizer(cardTap)
+
+    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+      [weak self] (_: FeedPostQuoteCardView, _: UITraitCollection) in
+      self?.applyBorderColor()
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func configure(
+    _ content: NativeFeedRowEmbedContent.QuoteContent,
+    layout: FeedRowEmbedLayout.QuoteLayout,
+    typography: FeedRowTypography,
+    colors: NativeFeedRowCardColors,
+    largerAltTextBadges: Bool
+  ) {
+    currentURI = content.uri
+    currentColors = colors
+
+    backgroundColor = colors.cardSurface
+    layer.borderWidth = colors.cardBorderWidth
+    applyBorderColor()
+
+    avatarView.frame = layout.avatarFrame
+    avatarView.configure(
+      url: content.avatarURL,
+      pointSize: FeedRowMetrics.quoteAvatarSize,
+      scale: traitCollection.displayScale,
+      accessibilityName: content.displayName.isEmpty ? content.handle : content.displayName
+    )
+
+    nameLabel.attributedText = content.nameAttributedText
+    nameLabel.frame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
+
+    if let badgeFrame = layout.badgeFrame, let verification = content.verification {
+      if badgeKind != verification {
+        badgeKind = verification
+        badgeView.image = UIImage(systemName: verification.symbolName)
+      }
+      if badgeSymbolSide != badgeFrame.height {
+        badgeSymbolSide = badgeFrame.height
+        badgeView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: badgeFrame.height)
+      }
+      if badgeView.tintColor !== colors.accentChrome {
+        badgeView.tintColor = colors.accentChrome
+      }
+      badgeView.frame = badgeFrame
+      if badgeView.isHidden { badgeView.isHidden = false }
+    } else if !badgeView.isHidden {
+      badgeView.isHidden = true
+    }
+
+    if let handleFrame = layout.handleFrame {
+      handleLabel.attributedText = content.handleAttributedText
+      handleLabel.frame = typography.quoteMetadataLine?.labelFrame(textFrame: handleFrame) ?? handleFrame
+      if handleLabel.isHidden { handleLabel.isHidden = false }
+    } else if !handleLabel.isHidden {
+      handleLabel.isHidden = true
+    }
+
+    timeLabel.attributedText = content.timeAttributedText
+    timeLabel.frame = typography.quoteMetadataLine?.labelFrame(textFrame: layout.timeFrame) ?? layout.timeFrame
+
+    if let textFrame = layout.textFrame, let bodyAttr = content.bodyAttributedText {
+      bodyLabel.attributedText = bodyAttr
+      bodyLabel.frame = typography.bodyLine?.labelFrame(textFrame: textFrame) ?? textFrame
+      if bodyLabel.isHidden { bodyLabel.isHidden = false }
+    } else if !bodyLabel.isHidden {
+      bodyLabel.isHidden = true
+    }
+
+    var a11yElements: [Any] = [accessibilityContainerButton]
+    if let imagesContent = content.images, let imagesLayout = layout.imagesLayout {
+      let grid: FeedPostImageGridView
+      if let existing = imagesView {
+        grid = existing
+      } else {
+        let created = FeedPostImageGridView()
+        addSubview(created)
+        imagesView = created
+        grid = created
+      }
+      grid.frame = imagesLayout.frame
+      if grid.isHidden { grid.isHidden = false }
+      grid.configure(
+        images: imagesContent.images,
+        layout: imagesLayout,
+        typography: typography,
+        colors: colors,
+        largerAltTextBadges: largerAltTextBadges
+      )
+      grid.onSelectImage = { [weak self] index in
+        self?.onSelectQuotedImage?(imagesContent.images, index)
+      }
+      grid.onShowAltText = { [weak self] alt in
+        self?.onShowAltText?(alt)
+      }
+      a11yElements.append(grid)
+    } else if let existing = imagesView, !existing.isHidden {
+      existing.prepareForReuse()
+      existing.isHidden = true
+    }
+
+    let authorTitle = content.displayName.isEmpty ? content.handle : content.displayName
+    var spokenParts = [
+      String(
+        localized: "Quoted post by \(authorTitle), \(content.timeAccessibilityLabel)",
+        comment: "VoiceOver prefix for a quoted post card"
+      )
+    ]
+    if let bodyText = content.bodyAttributedText?.string, !bodyText.isEmpty {
+      spokenParts.append(bodyText)
+    }
+    accessibilityContainerButton.accessibilityLabel = spokenParts.joined(separator: ". ")
+    accessibilityContainerButton.frame = CGRect(
+      x: 0, y: 0, width: layout.frame.width,
+      height: layout.imagesLayout?.frame.minY ?? layout.frame.height
+    )
+    accessibilityElements = a11yElements
+  }
+
+  func prepareForReuse() {
+    currentURI = nil
+    onOpenQuotedPost = nil
+    onSelectQuotedImage = nil
+    onShowAltText = nil
+    avatarView.prepareForReuse()
+    if let imagesView {
+      imagesView.prepareForReuse()
+      if !imagesView.isHidden { imagesView.isHidden = true }
+    }
+    accessibilityContainerButton.accessibilityLabel = nil
+    accessibilityElements = nil
+  }
+
+  private func applyBorderColor() {
+    layer.borderColor = currentColors.cardBorder.resolvedColor(with: traitCollection).cgColor
+  }
+
+  /// Let taps inside nested quoted images reach `FeedPostImageGridView` instead of opening the
+  /// quoted post.
+  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === cardTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+    if let imagesView, !imagesView.isHidden {
+      let pt = gestureRecognizer.location(in: self)
+      if imagesView.frame.contains(pt) { return false }
+    }
+    return true
+  }
+
+  @objc private func quoteTapped() {
+    guard let currentURI else { return }
+    onOpenQuotedPost?(currentURI)
+  }
+
+  override func accessibilityActivate() -> Bool {
+    guard let currentURI, let onOpenQuotedPost else { return false }
+    onOpenQuotedPost(currentURI)
+    return true
+  }
+}
+#endif

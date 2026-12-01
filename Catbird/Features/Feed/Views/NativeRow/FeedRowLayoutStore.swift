@@ -31,6 +31,9 @@ final class FeedRowLayoutStore {
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
+    let hasRepostBanner: Bool
+    /// Changes with the clock for a quoted post's header time.
+    let quoteTimeText: String?
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -43,6 +46,8 @@ final class FeedRowLayoutStore {
       signature = input.contentSignature
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
+      hasRepostBanner = input.hasRepostBanner
+      quoteTimeText = input.embed?.quoteTimeText
     }
   }
 

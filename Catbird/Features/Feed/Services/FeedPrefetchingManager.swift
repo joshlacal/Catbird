@@ -282,6 +282,7 @@ actor FeedPrefetchingManager {
   /// Optimized avatar image prefetching with display-size request and moderation gating
   private func prefetchAvatarImageOptimized(
     for profile: AppBskyActorDefs.ProfileViewBasic,
+    pointSize: CGFloat = FeedPrefetchingManager.feedRowAvatarSize,
     policy: ModerationPolicy?,
     scale: CGFloat
   ) async {
@@ -294,7 +295,7 @@ actor FeedPrefetchingManager {
     let rawURL = profile.finalAvatarURL() ?? profile.avatar.flatMap { URL(string: $0.uriString()) }
     guard let rawURL else { return }
 
-    guard let request = ImageRequestFactory.avatar(rawURL, pointSize: Self.feedRowAvatarSize, scale: scale) else {
+    guard let request = ImageRequestFactory.avatar(rawURL, pointSize: pointSize, scale: scale) else {
       return
     }
 
@@ -396,13 +397,24 @@ actor FeedPrefetchingManager {
 
     case .appBskyEmbedExternalView(let externalView):
       if let thumbURL = externalView.external.thumb.flatMap({ URL(string: $0.uriString()) }) {
-        await ImageLoadingManager.shared.startPrefetching(urls: [thumbURL])
+        if let request = ImageRequestFactory.image(
+          thumbURL,
+          pointSize: CGSize(width: 400, height: 210),
+          scale: scale,
+          contentMode: .aspectFill
+        ), ImageLoadingManager.shared.pipeline.cache[request] == nil {
+          await ImageLoadingManager.shared.startPrefetching(requests: [request])
+        } else {
+          await ImageLoadingManager.shared.startPrefetching(urls: [thumbURL])
+        }
       }
 
     case .appBskyEmbedRecordView(let recordView):
       switch recordView.record {
       case .appBskyEmbedRecordViewRecord(let record):
         await prefetchAvatarImageOptimized(for: record.author, policy: policy, scale: scale)
+        await prefetchAvatarImageOptimized(
+          for: record.author, pointSize: 20, policy: policy, scale: scale)
       default:
         break
       }
@@ -421,6 +433,10 @@ actor FeedPrefetchingManager {
         }
       default:
         break
+      }
+      if case .appBskyEmbedRecordViewRecord(let record) = recordWithMediaView.record.record {
+        await prefetchAvatarImageOptimized(
+          for: record.author, pointSize: 20, policy: policy, scale: scale)
       }
 
     case .appBskyEmbedVideoView(let videoView):

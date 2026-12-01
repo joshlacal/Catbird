@@ -471,6 +471,53 @@ struct NativeFeedRowCoordinatorTests {
     #expect(sourceTerminated == true)
   }
 
+  // MARK: - Phase 2 Native Embeds & Reposts
+
+  @Test("Coordinator resolves native content and layout for reposts, image grids, links, quotes, and recordWithMedia")
+  func resolvesPhase2NativeContent() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let repost = try FeedRowTestPosts.cachedPost(text: "reposted", asRepost: true, postKey: "p2-repost")
+    let images = try FeedRowTestPosts.cachedPost(
+      text: "photos", embed: FeedRowTestPosts.imagesEmbed(count: 4), postKey: "p2-images")
+    let external = try FeedRowTestPosts.cachedPost(
+      text: "article", embed: FeedRowTestPosts.externalEmbed(), postKey: "p2-link")
+    let quote = try FeedRowTestPosts.cachedPost(
+      text: "quote", embed: try FeedRowTestPosts.quoteEmbed(withImage: true), postKey: "p2-quote")
+    let rwm = try FeedRowTestPosts.cachedPost(
+      text: "both", embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2), postKey: "p2-rwm")
+    let video = try FeedRowTestPosts.cachedPost(
+      text: "video", embed: FeedRowTestPosts.videoEmbed(), postKey: "p2-video")
+    fixture.show([repost, images, external, quote, rwm, video])
+
+    let repostRow = try #require(fixture.coordinator.nativeRow(forPostID: repost.id))
+    let repostContent = try #require(fixture.coordinator.content(for: repostRow, width: 402))
+    #expect(repostContent.repost != nil)
+    #expect(repostContent.layout.repostBannerFrame != nil)
+
+    let imagesRow = try #require(fixture.coordinator.nativeRow(forPostID: images.id))
+    let imagesContent = try #require(fixture.coordinator.content(for: imagesRow, width: 402))
+    if case .images(let img)? = imagesContent.embed { #expect(img.images.count == 4) }
+    else { Issue.record("Expected native images embed") }
+
+    let linkRow = try #require(fixture.coordinator.nativeRow(forPostID: external.id))
+    let linkContent = try #require(fixture.coordinator.content(for: linkRow, width: 402))
+    if case .external(let ext)? = linkContent.embed { #expect(ext.authority == "example.com") }
+    else { Issue.record("Expected native external embed") }
+
+    let quoteRow = try #require(fixture.coordinator.nativeRow(forPostID: quote.id))
+    let quoteContent = try #require(fixture.coordinator.content(for: quoteRow, width: 402))
+    if case .quote(let q)? = quoteContent.embed { #expect(q.images?.images.count == 1) }
+    else { Issue.record("Expected native quote embed") }
+
+    let rwmRow = try #require(fixture.coordinator.nativeRow(forPostID: rwm.id))
+    let rwmContent = try #require(fixture.coordinator.content(for: rwmRow, width: 402))
+    if case .recordWithMedia(let m, _)? = rwmContent.embed { #expect(m.images.count == 2) }
+    else { Issue.record("Expected native recordWithMedia embed") }
+
+    #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
+  }
+
   /// `operation`'s result, or `nil` if it has not finished within two seconds, so a stream that
   /// never ends fails the test instead of hanging it.
   private static func withTimeout<Result: Sendable>(

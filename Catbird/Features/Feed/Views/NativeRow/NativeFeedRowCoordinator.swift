@@ -69,6 +69,40 @@ final class NativeFeedRowCoordinator {
     let canCopyLink: Bool
     /// The author's avatar (`finalAvatarURL()`).
     let avatarURL: URL?
+    /// Optional repost attribution banner resolved off the main actor.
+    let repost: NativeFeedRowRepostContent?
+    /// Optional native embed payload resolved off the main actor.
+    let embed: PreparedEmbed?
+
+    /// Clock-independent embed payload resolved in `decide`. Quote relative times are applied when
+    /// building layout inputs and cell content.
+    enum PreparedEmbed: @unchecked Sendable {
+      case images(NativeFeedRowEmbedContent.ImagesContent)
+      case external(NativeFeedRowEmbedContent.ExternalContent)
+      case quote(PreparedQuote)
+      case recordWithMedia(media: NativeFeedRowEmbedContent.ImagesContent, quote: PreparedQuote)
+
+      var quoteIndexedAt: Date? {
+        switch self {
+        case .quote(let quote), .recordWithMedia(_, let quote): return quote.indexedAt
+        case .images, .external: return nil
+        }
+      }
+    }
+
+    struct PreparedQuote: @unchecked Sendable {
+      let uri: ATProtocolURI
+      let authorDID: String
+      let displayName: String
+      let handle: String
+      let indexedAt: Date
+      let verification: VerificationBadgeKind?
+      let avatarURL: URL?
+      let nameAttributedText: NSAttributedString
+      let handleAttributedText: NSAttributedString
+      let bodyAttributedText: NSAttributedString?
+      let images: NativeFeedRowEmbedContent.ImagesContent?
+    }
   }
 
   // MARK: - State
@@ -121,16 +155,29 @@ final class NativeFeedRowCoordinator {
   private let preparationSource = PreparationSource()
   /// Each native post's time strings as last computed, by preparation or configuration.
   private var rowTimes: [String: NativeFeedRowPreparation.RowTime] = [:]
+  /// Each native post's quoted-post time strings as last computed.
+  private var quoteRowTimes: [String: NativeFeedRowPreparation.RowTime] = [:]
   /// Cached attributed header time strings (`"·  3m"`) under the current `settings`.
   private var timeAttributedStrings: [String: NSAttributedString] = [:]
+  /// Cached attributed quote-header time strings (`"·  3m"`) under the current `settings`.
+  private var quoteTimeAttributedStrings: [String: NSAttributedString] = [:]
   private lazy var sharedOpenPost: (AppBskyFeedDefs.PostView) -> Void = { [weak self] post in
     self?.openPost(post)
+  }
+  private lazy var sharedOpenPostURI: (ATProtocolURI) -> Void = { [weak self] uri in
+    self?.navigationPath.wrappedValue.append(NavigationDestination.post(uri))
   }
   private lazy var sharedOpenProfile: (String) -> Void = { [weak self] did in
     self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did))
   }
   private lazy var sharedOpenLink: (URL) -> Void = { [weak self] url in
     self?.openLink(url)
+  }
+  private lazy var sharedOpenImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void = { [weak self] images, index in
+    self?.presentationModel.presentImages(images, initialIndex: index)
+  }
+  private lazy var sharedShowAltText: (String) -> Void = { [weak self] altText in
+    self?.presentationModel.presentAltText(altText)
   }
   /// How many decisions were made on the main actor, because no preparation had made them yet.
   private(set) var mainActorDecisionCount = 0
@@ -178,7 +225,9 @@ final class NativeFeedRowCoordinator {
       decisionCounter.reset()
       decisions.removeAll()
       rowTimes.removeAll()
+      quoteRowTimes.removeAll()
       timeAttributedStrings.removeAll(keepingCapacity: true)
+      quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
       mergedPosts.removeAll()
       rowPostIDsByURI.removeAll()
       postModels.values.forEach { $0.cancel() }
@@ -224,6 +273,7 @@ final class NativeFeedRowCoordinator {
     pendingReconfigure = pendingReconfigure.filter { posts[$0] != nil }
     requestedCellWidths = requestedCellWidths.filter { posts[$0.key.postID] != nil }
     rowTimes = rowTimes.filter { posts[$0.key] != nil }
+    quoteRowTimes = quoteRowTimes.filter { posts[$0.key] != nil }
     preparer.snapshotDidChange()
 
     guard !rowPostIDsByURI.isEmpty else { return }
@@ -304,32 +354,78 @@ final class NativeFeedRowCoordinator {
   func content(for row: Row, width: CGFloat) -> NativeFeedRowContent? {
     guard let settings else { return nil }
     let time = currentTime(for: row)
+    let quoteTime = row.embed?.quoteIndexedAt.map { currentQuoteTime(for: row.postID, indexedAt: $0) }
     let layout = layoutStore.layout(
-      for: Self.layoutInput(for: row, width: width, timeText: time.text, settings: settings))
+      for: Self.layoutInput(
+        for: row, width: width, timeText: time.text, quoteTimeText: quoteTime?.text, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
     let displayed = mergedPosts.isEmpty
       ? row.post
       : displayedPost(uri: row.postURIString, fallback: row.post)
-    let timeAttr: NSAttributedString
-    if let cachedTimeAttr = timeAttributedStrings[time.text] {
-      timeAttr = cachedTimeAttr
-    } else {
-      if timeAttributedStrings.count >= 256 {
-        timeAttributedStrings.removeAll(keepingCapacity: true)
+    let timeAttr = attributedTime(time.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
+    let embedContent = row.embed.map { preparedEmbed -> NativeFeedRowEmbedContent in
+      switch preparedEmbed {
+      case .images(let images):
+        return .images(images)
+      case .external(let external):
+        return .external(external)
+      case .quote(let quote):
+        let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
+        let qTimeAttr = attributedTime(
+          qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
+        return .quote(Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
+      case .recordWithMedia(let media, let quote):
+        let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
+        let qTimeAttr = attributedTime(
+          qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
+        return .recordWithMedia(
+          media: media, quote: Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
       }
-      let created = NSAttributedString(string: "·  " + time.text, attributes: settings.timeHeaderAttributes)
-      timeAttributedStrings[time.text] = created
-      timeAttr = created
     }
     return NativeFeedRowContent(
       post: row.post, layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
       timeText: time.text, timeAccessibilityLabel: time.accessibilityLabel,
       verification: row.verification, actionBarState: actionBarState(for: displayed, row: row, settings: settings),
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
+      repost: row.repost, embed: embedContent, cardColors: settings.colors.cardColors,
+      largerAltTextBadges: settings.largerAltTextBadges,
       presentation: .init(
         authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
         avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
         handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr))
+  }
+
+  private func attributedTime(
+    _ timeText: String,
+    in cache: inout [String: NSAttributedString],
+    attributes: [NSAttributedString.Key: Any]
+  ) -> NSAttributedString {
+    if let cached = cache[timeText] { return cached }
+    if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+    let created = NSAttributedString(string: "·  " + timeText, attributes: attributes)
+    cache[timeText] = created
+    return created
+  }
+
+  private static func resolvedQuoteContent(
+    _ quote: Row.PreparedQuote,
+    time: NativeFeedRowPreparation.RowTime,
+    timeAttributedText: NSAttributedString
+  ) -> NativeFeedRowEmbedContent.QuoteContent {
+    NativeFeedRowEmbedContent.QuoteContent(
+      uri: quote.uri,
+      authorDID: quote.authorDID,
+      displayName: quote.displayName,
+      handle: quote.handle,
+      timeText: time.text,
+      timeAccessibilityLabel: time.accessibilityLabel,
+      verification: quote.verification,
+      avatarURL: quote.avatarURL,
+      nameAttributedText: quote.nameAttributedText,
+      handleAttributedText: quote.handleAttributedText,
+      timeAttributedText: timeAttributedText,
+      bodyAttributedText: quote.bodyAttributedText,
+      images: quote.images)
   }
 
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
@@ -343,14 +439,58 @@ final class NativeFeedRowCoordinator {
     return time
   }
 
+  private func currentQuoteTime(for postID: String, indexedAt: Date) -> NativeFeedRowPreparation.RowTime {
+    if let known = quoteRowTimes[postID], known.isStillValid(for: indexedAt) {
+      return known
+    }
+    let time = NativeFeedRowPreparation.RowTime(createdAt: indexedAt)
+    quoteRowTimes[postID] = time
+    return time
+  }
+
   nonisolated static func layoutInput(
-    for row: Row, width: CGFloat, timeText: String, settings: Settings
+    for row: Row, width: CGFloat, timeText: String, quoteTimeText: String? = nil, settings: Settings
   ) -> FeedRowLayoutInput {
-    FeedRowLayoutInput(
+    let embedInput: FeedRowEmbedLayoutInput? = row.embed.map { prepared in
+      switch prepared {
+      case .images(let images):
+        return .images(aspectRatio: images.aspectRatio, count: images.images.count)
+      case .external(let external):
+        return .external(.init(
+          hasThumbnail: external.thumbURL != nil,
+          authorityText: external.authorityAttributedText,
+          titleText: external.titleAttributedText,
+          descriptionText: external.descriptionAttributedText))
+      case .quote(let quote):
+        let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
+        return .quote(.init(
+          displayName: quote.displayName,
+          handle: quote.handle,
+          timeText: qTime,
+          verificationSymbol: quote.verification?.symbolName,
+          text: quote.bodyAttributedText,
+          mediaAspectRatio: quote.images?.aspectRatio,
+          mediaCount: quote.images?.images.count ?? 0))
+      case .recordWithMedia(let media, let quote):
+        let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
+        return .recordWithMedia(
+          mediaAspectRatio: media.aspectRatio,
+          mediaCount: media.images.count,
+          quote: .init(
+            displayName: quote.displayName,
+            handle: quote.handle,
+            timeText: qTime,
+            verificationSymbol: quote.verification?.symbolName,
+            text: quote.bodyAttributedText,
+            mediaAspectRatio: quote.images?.aspectRatio,
+            mediaCount: quote.images?.images.count ?? 0))
+      }
+    }
+    return FeedRowLayoutInput(
       postID: row.postID, width: width, typography: settings.typography, displayName: row.displayName,
       handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName, text: row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
-      displayScale: settings.displayScale)
+      displayScale: settings.displayScale, hasRepostBanner: row.repost != nil, embed: embedInput)
   }
 
   /// The action bar's state for `post`, the row's post or its shadow-merged copy (same author and
@@ -416,8 +556,11 @@ final class NativeFeedRowCoordinator {
     let postID = row.postID
     return NativeFeedRowActions(
       openPost: sharedOpenPost,
+      openPostURI: sharedOpenPostURI,
       openProfile: sharedOpenProfile,
       openLink: sharedOpenLink,
+      openImages: sharedOpenImages,
+      showAltText: sharedShowAltText,
       actionBar: { [weak self] post in
         self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
       },
@@ -706,6 +849,7 @@ final class NativeFeedRowCoordinator {
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
     timeAttributedStrings.removeAll(keepingCapacity: true)
+    quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     layoutStore.invalidateAll()
     onSettingsChanged?()
   }
@@ -725,6 +869,7 @@ final class NativeFeedRowCoordinator {
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
     timeAttributedStrings.removeAll(keepingCapacity: true)
+    quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     return true
   }
 
@@ -738,7 +883,9 @@ final class NativeFeedRowCoordinator {
     guard let item = entry.item else { return .hosted(.decodeFailed) }
     let moderation = PostModerationPresentation.make(
       post: item.post, policy: settings.policy, surface: .contentList, listFilterExemptDID: nil)
-    if case .hosted(let reason) = NativeFeedRowSupport.classify(entry, moderation: moderation, settings: settings.support) {
+    if case .hosted(let reason) = NativeFeedRowSupport.classify(
+      entry, moderation: moderation, settings: settings.support, policy: settings.policy
+    ) {
       return .hosted(reason)
     }
     guard case .knownType(let record) = item.post.record, let feedPost = record as? AppBskyFeedPost else {
@@ -766,6 +913,36 @@ final class NativeFeedRowCoordinator {
       string: resolvedDisplayName, attributes: settings.typography.nameHeaderAttributes)
     let handleAttributedText = NSAttributedString(
       string: handle, attributes: settings.handleHeaderAttributes)
+
+    let repostContent: NativeFeedRowRepostContent?
+    if case .appBskyFeedDefsReasonRepost(let reasonRepost)? = item.reason {
+      let reposter = reasonRepost.by
+      let reposterName = reposter.displayName ?? reposter.handle.description
+      let reposterVerification = VerificationBadge.kind(
+        for: reposter.verification, did: reposter.did, hideBadges: settings.hideBadges)
+      let textString = String(
+        localized: "Reposted by \(reposterName)",
+        comment: "Repost attribution header — variable is the reposter's display name or handle")
+      let a11yLabel: String
+      if let reposterVerification {
+        a11yLabel = String(
+          localized: "Reposted by \(reposterName), \(reposterVerification.accessibilityLabel)",
+          comment: "Accessibility label for repost attribution with verification badge")
+      } else {
+        a11yLabel = textString
+      }
+      repostContent = NativeFeedRowRepostContent(
+        reposterDID: reposter.did.didString(),
+        reposterName: reposterName,
+        verification: reposterVerification,
+        text: textString,
+        accessibilityLabel: a11yLabel)
+    } else {
+      repostContent = nil
+    }
+
+    let preparedEmbed = item.post.embed.flatMap { prepareEmbed($0, settings: settings) }
+
     return .native(Row(
       postID: postID, post: post, postURIString: postURIString, authorDIDString: authorDIDString,
       contentAccessibilityIdentifier: "post.\(postURIString)",
@@ -778,7 +955,152 @@ final class NativeFeedRowCoordinator {
       counts: FeedActionBarCounts(
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
         fonts: settings.actionBarFonts),
-      canCopyLink: ActionButtonViewModel.shareURL(for: post) != nil, avatarURL: author.finalAvatarURL()))
+      canCopyLink: ActionButtonViewModel.shareURL(for: post) != nil, avatarURL: author.finalAvatarURL(),
+      repost: repostContent, embed: preparedEmbed))
+  }
+
+  private nonisolated static func prepareEmbed(
+    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    settings: Settings
+  ) -> Row.PreparedEmbed? {
+    switch embed {
+    case .appBskyEmbedImagesView(let imagesView):
+      return .images(prepareImages(imagesView))
+
+    case .appBskyEmbedExternalView(let externalView):
+      guard let external = prepareExternal(externalView.external, settings: settings) else { return nil }
+      return .external(external)
+
+    case .appBskyEmbedRecordView(let recordView):
+      guard case .appBskyEmbedRecordViewRecord(let quoted) = recordView.record,
+            let preparedQuote = prepareQuote(quoted, settings: settings) else { return nil }
+      return .quote(preparedQuote)
+
+    case .appBskyEmbedRecordWithMediaView(let rwm):
+      guard case .appBskyEmbedImagesView(let imagesView) = rwm.media,
+            case .appBskyEmbedRecordViewRecord(let quoted) = rwm.record.record,
+            let preparedQuote = prepareQuote(quoted, settings: settings) else { return nil }
+      return .recordWithMedia(media: prepareImages(imagesView), quote: preparedQuote)
+
+    case .appBskyEmbedVideoView, .appBskyEmbedGalleryView, .unexpected:
+      return nil
+    }
+  }
+
+  private nonisolated static func prepareImages(
+    _ imagesView: AppBskyEmbedImages.View
+  ) -> NativeFeedRowEmbedContent.ImagesContent {
+    let images = Array(imagesView.images.prefix(4))
+    let aspectRatio = ViewImageGridView.layoutAspectRatio(for: images)
+    return NativeFeedRowEmbedContent.ImagesContent(images: images, aspectRatio: aspectRatio)
+  }
+
+  private nonisolated static func prepareExternal(
+    _ external: AppBskyEmbedExternal.ViewExternal,
+    settings: Settings
+  ) -> NativeFeedRowEmbedContent.ExternalContent? {
+    guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else { return nil }
+    let t = settings.typography
+    let authority = external.uri.authority
+    let authorityAttrs: [NSAttributedString.Key: Any] = [
+      .font: t.caption,
+      .foregroundColor: settings.colors.metadata,
+      .kern: t.kerning,
+      .paragraphStyle: t.captionParagraphStyle,
+    ]
+    let authorityAttr = NSAttributedString(string: authority, attributes: authorityAttrs)
+
+    let titleAttr: NSAttributedString?
+    if !external.title.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: t.name,
+        .foregroundColor: settings.colors.text,
+        .kern: t.kerning,
+        .paragraphStyle: t.linkTitleParagraphStyle,
+      ]
+      titleAttr = NSAttributedString(string: external.title, attributes: attrs)
+    } else {
+      titleAttr = nil
+    }
+
+    let descAttr: NSAttributedString?
+    if !external.description.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: t.subheadline,
+        .foregroundColor: settings.colors.metadata,
+        .kern: t.kerning,
+        .paragraphStyle: t.linkDescriptionParagraphStyle,
+      ]
+      descAttr = NSAttributedString(string: external.description, attributes: attrs)
+    } else {
+      descAttr = nil
+    }
+
+    return NativeFeedRowEmbedContent.ExternalContent(
+      url: url,
+      authority: authority,
+      thumbURL: external.thumb?.url,
+      title: external.title,
+      description: external.description,
+      authorityAttributedText: authorityAttr,
+      titleAttributedText: titleAttr,
+      descriptionAttributedText: descAttr)
+  }
+
+  private nonisolated static func prepareQuote(
+    _ quoted: AppBskyEmbedRecord.ViewRecord,
+    settings: Settings
+  ) -> Row.PreparedQuote? {
+    guard case .knownType(let value) = quoted.value, let feedPost = value as? AppBskyFeedPost else {
+      return nil
+    }
+    let author = quoted.author
+    let handleBase = author.handle.description
+    let handle = "@\(handleBase)"
+    let name = author.displayName ?? handleBase
+    let isBlank = !name.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
+    let resolvedDisplayName = isBlank ? "" : name
+    let verification = isBlank
+      ? nil
+      : VerificationBadge.metadataKind(for: author.verification, hideBadges: settings.hideBadges)
+
+    let nameAttr = NSAttributedString(
+      string: resolvedDisplayName, attributes: settings.typography.quoteNameHeaderAttributes)
+    let handleAttr = NSAttributedString(
+      string: handle, attributes: settings.quoteHandleHeaderAttributes)
+
+    let bodyAttr: NSAttributedString?
+    if !feedPost.text.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: settings.typography.body,
+        .foregroundColor: settings.colors.text,
+        .kern: settings.typography.kerning,
+        .paragraphStyle: settings.typography.bodyParagraphStyle,
+      ]
+      bodyAttr = NSAttributedString(string: feedPost.text, attributes: attrs)
+    } else {
+      bodyAttr = nil
+    }
+
+    var nestedImages: NativeFeedRowEmbedContent.ImagesContent?
+    if let embeds = quoted.embeds, embeds.count == 1,
+       case .appBskyEmbedImagesView(let imagesView) = embeds[0],
+       !imagesView.images.isEmpty {
+      nestedImages = prepareImages(imagesView)
+    }
+
+    return Row.PreparedQuote(
+      uri: quoted.uri,
+      authorDID: author.did.didString(),
+      displayName: resolvedDisplayName,
+      handle: handle,
+      indexedAt: quoted.indexedAt.date,
+      verification: verification,
+      avatarURL: author.finalAvatarURL(),
+      nameAttributedText: nameAttr,
+      handleAttributedText: handleAttr,
+      bodyAttributedText: bodyAttr,
+      images: nestedImages)
   }
 }
 
@@ -826,6 +1148,7 @@ extension NativeFeedRowCoordinator {
     }
     if let layout = prepared.layout { layoutStore.insert(layout) }
     if let time = prepared.time { rowTimes[prepared.postID] = time }
+    if let quoteTime = prepared.quoteTime { quoteRowTimes[prepared.postID] = quoteTime }
   }
 }
 
@@ -872,6 +1195,7 @@ extension NativeFeedRowCoordinator {
     let typography: FeedRowTypography
     let linkStyle: PostLinkPresentationStyle
     let hideBadges: Bool
+    let largerAltTextBadges: Bool
     /// `FeedRowMetrics.maxRegularWidthContent` unless the horizontal size class is compact.
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
@@ -880,6 +1204,8 @@ extension NativeFeedRowCoordinator {
     let reduceMotion: Bool
     let handleHeaderAttributes: [NSAttributedString.Key: Any]
     let timeHeaderAttributes: [NSAttributedString.Key: Any]
+    let quoteHandleHeaderAttributes: [NSAttributedString.Key: Any]
+    let quoteTimeHeaderAttributes: [NSAttributedString.Key: Any]
 
     init(
       support: NativeFeedRowSupport.Settings,
@@ -887,6 +1213,7 @@ extension NativeFeedRowCoordinator {
       typography: FeedRowTypography,
       linkStyle: PostLinkPresentationStyle,
       hideBadges: Bool,
+      largerAltTextBadges: Bool = false,
       maxContentWidth: CGFloat?,
       displayScale: CGFloat,
       colors: RowColors,
@@ -898,6 +1225,7 @@ extension NativeFeedRowCoordinator {
       self.typography = typography
       self.linkStyle = linkStyle
       self.hideBadges = hideBadges
+      self.largerAltTextBadges = largerAltTextBadges
       self.maxContentWidth = maxContentWidth
       self.displayScale = displayScale
       self.colors = colors
@@ -923,6 +1251,26 @@ extension NativeFeedRowCoordinator {
         timeAttrs[.paragraphStyle] = timePara
       }
       self.timeHeaderAttributes = timeAttrs
+
+      var qHandleAttrs: [NSAttributedString.Key: Any] = [
+        .font: typography.quoteMetadata,
+        .kern: typography.kerning,
+        .foregroundColor: colors.metadata,
+      ]
+      if let qHandlePara = typography.quoteHandleParagraphStyle {
+        qHandleAttrs[.paragraphStyle] = qHandlePara
+      }
+      self.quoteHandleHeaderAttributes = qHandleAttrs
+
+      var qTimeAttrs: [NSAttributedString.Key: Any] = [
+        .font: typography.quoteMetadata,
+        .kern: CGFloat(0),
+        .foregroundColor: colors.metadata,
+      ]
+      if let qTimePara = typography.quoteTimeParagraphStyle {
+        qTimeAttrs[.paragraphStyle] = qTimePara
+      }
+      self.quoteTimeHeaderAttributes = qTimeAttrs
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
@@ -931,6 +1279,7 @@ extension NativeFeedRowCoordinator {
         && lhs.typography == rhs.typography
         && lhs.linkStyle == rhs.linkStyle
         && lhs.hideBadges == rhs.hideBadges
+        && lhs.largerAltTextBadges == rhs.largerAltTextBadges
         && lhs.maxContentWidth == rhs.maxContentWidth
         && lhs.displayScale == rhs.displayScale
         && lhs.colors == rhs.colors
@@ -958,6 +1307,7 @@ extension NativeFeedRowCoordinator {
         linkStyle: PostLinkPresentationStyle.resolve(
           highlightLinks: appSettings.highlightLinks, linkStyle: appSettings.linkStyle),
         hideBadges: appState.preferencesManager.hideVerificationBadges,
+        largerAltTextBadges: appSettings.largerAltTextBadges,
         maxContentWidth: traits.horizontalSizeClass == .compact ? nil : FeedRowMetrics.maxRegularWidthContent,
         displayScale: traits.displayScale,
         colors: RowColors(themeManager: appState.themeManager, increaseContrast: appSettings.effectiveIncreaseContrast),
@@ -989,6 +1339,8 @@ extension NativeFeedRowCoordinator {
     /// colour: with highlighting off and with the underline-only style the hosted row's links are
     /// still tinted.
     let tintLink: UIColor
+    /// Theme-resolved card, border, placeholder, and badge colors for native embed cards.
+    let cardColors: NativeFeedRowCardColors
 
     /// The style and colour that draw links as the hosted row's `Text` does for `style`.
     func linkPresentation(for style: PostLinkPresentationStyle) -> (style: PostLinkPresentationStyle, color: UIColor) {
@@ -1022,6 +1374,39 @@ extension NativeFeedRowCoordinator {
       let lightAccentChrome = UIColor(themeManager.activeAccentChrome(for: .light))
       let darkAccentChrome = UIColor(themeManager.activeAccentChrome(for: .dark))
       tintLink = UIColor { $0.userInterfaceStyle == .dark ? darkAccentChrome : lightAccentChrome }
+
+      let lightTheme = CatbirdThemeColors(
+        colorScheme: .light, darkThemeMode: themeManager.darkThemeMode,
+        accentOption: themeManager.currentAccentColor, isHighContrast: increaseContrast)
+      let darkTheme = CatbirdThemeColors(
+        colorScheme: .dark, darkThemeMode: themeManager.darkThemeMode,
+        accentOption: themeManager.currentAccentColor, isHighContrast: increaseContrast)
+      let lightCardSurface = UIColor(lightTheme.surface(.card))
+      let darkCardSurface = UIColor(darkTheme.surface(.card))
+      let cardSurface = UIColor { $0.userInterfaceStyle == .dark ? darkCardSurface : lightCardSurface }
+
+      let borderRole: CatbirdBorderRole = increaseContrast ? .prominent : .subtle
+      let lightCardBorder = UIColor(lightTheme.border(borderRole))
+      let darkCardBorder = UIColor(darkTheme.border(borderRole))
+      let cardBorder = UIColor { $0.userInterfaceStyle == .dark ? darkCardBorder : lightCardBorder }
+
+      let lightPlaceholder = UIColor(lightTheme.surface(.grouped))
+      let darkPlaceholder = UIColor(darkTheme.surface(.grouped))
+      let mediaPlaceholder = UIColor { $0.userInterfaceStyle == .dark ? darkPlaceholder : lightPlaceholder }
+
+      let scrimBg = UIColor(darkTheme.surface(.canvas)).withAlphaComponent(0.72)
+      let scrimFg = UIColor(darkTheme.text(.primary))
+
+      cardColors = NativeFeedRowCardColors(
+        text: text,
+        metadata: metadata,
+        cardSurface: cardSurface,
+        cardBorder: cardBorder,
+        cardBorderWidth: increaseContrast ? 1.5 : 1,
+        mediaPlaceholder: mediaPlaceholder,
+        mediaBadgeBackground: scrimBg,
+        mediaBadgeForeground: scrimFg,
+        accentChrome: tintLink)
     }
 
     static func == (lhs: RowColors, rhs: RowColors) -> Bool { lhs.key == rhs.key }
@@ -1070,6 +1455,7 @@ extension NativeFeedRowCoordinator {
   /// Keep in step with `Settings.resolve` and `SettingsInputs`.
   fileprivate struct SettingsFingerprint: Equatable {
     let hideBadges: Bool
+    let largerAltTextBadges: Bool
     let highlightLinks: Bool
     let linkStyle: String
     let contentLanguages: [String]
@@ -1085,6 +1471,7 @@ extension NativeFeedRowCoordinator {
     init(appState: AppState) {
       let appSettings = appState.appSettings
       hideBadges = appState.preferencesManager.hideVerificationBadges
+      largerAltTextBadges = appSettings.largerAltTextBadges
       highlightLinks = appSettings.highlightLinks
       linkStyle = appSettings.linkStyle
       contentLanguages = appSettings.contentLanguages
