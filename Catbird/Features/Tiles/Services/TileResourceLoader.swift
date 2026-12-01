@@ -35,12 +35,12 @@ actor TileResourceLoader {
 
     try await withThrowingTaskGroup(of: (String, CachedTileResource).self) { group in
       for (path, resource) in manifest.resources {
-        guard let cid = resource.src.ref?.link else { continue }
+        guard let cid = resource.src.cidString else { continue }
 
         group.addTask {
           let cached = try await self.loadResource(
             cid: cid,
-            contentType: resource.contentType,
+            contentType: resource.resolvedContentType(for: path),
             expectedSize: resource.src.size,
             authorDID: authorDID,
             pdsHost: pdsHost
