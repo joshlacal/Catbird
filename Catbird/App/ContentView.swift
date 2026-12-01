@@ -376,7 +376,11 @@ struct MainContentView: View {
       set: { newValue in
         if selectedTab == newValue {
           logger.debug("📱 TabView: Same tab tapped again: \(newValue)")
-          lastTappedTab = newValue
+          if navigationManager.popToRootForTabReselection(newValue) {
+            lastTappedTab = nil
+          } else {
+            lastTappedTab = newValue
+          }
         }
         selectedTab = newValue
 
