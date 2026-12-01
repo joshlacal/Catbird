@@ -452,7 +452,7 @@ struct PostComposerViewUIKit: View {
                       refresh: { await vm.refreshEncryptedKeys(circle: $0) }
                     )
                     .padding(.horizontal, 16)
-                  } else if appState.circlePermissionNeeded {
+                  } else if appState.circleSetupOffered {
                     EnableCirclesButton()
                       .padding(.horizontal, Space.lg)
                   }

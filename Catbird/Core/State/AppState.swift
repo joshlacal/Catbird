@@ -1094,6 +1094,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
 
         Task {
             await coordinator?.close()
@@ -1265,6 +1266,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
         #if DEBUG
         if let transport = e2eCircleTransport { installE2ECircleFixture(transport: transport) }
         #endif
@@ -1457,6 +1459,7 @@ final class AppState {
             if circleCapability != .supported { circleSupportsImages = false }
             // Each answer about Circles replaces this; the probe sets it after its answer.
             circlePermissionNeeded = false
+            if circleCapability != .unknown { circleEnablementUnconfirmed = false }
         }
     }
     private(set) var circleSupportsImages = false
@@ -1466,7 +1469,18 @@ final class AppState {
     private(set) var circlePermissionNeeded = false
     /// Circles entry points show when Circles work, or when only the permission is missing,
     /// so the user can grant it where they look for Circles.
-    var circlesOffered: Bool { circlesEnabled || circlePermissionNeeded }
+    var circlesOffered: Bool { circlesEnabled || circleSetupOffered }
+    /// The user granted the permission here, but no check has confirmed Circles yet.
+    /// Kept until a check answers supported or unsupported, so the user can retry.
+    private(set) var circleEnablementUnconfirmed = false
+    /// Circles are not working yet, but the user can grant the permission or check again.
+    var circleSetupOffered: Bool { circlePermissionNeeded || circleEnablementUnconfirmed }
+
+    /// Records that a user-started enablement ended without an answer about Circles.
+    func noteCircleEnablementUnconfirmed() {
+        guard circleCapability == .unknown else { return }
+        circleEnablementUnconfirmed = true
+    }
     /// Whether this account's capability probe has run. Surfaces waiting on an unknown
     /// capability stop waiting once a probe finishes without an answer.
     private(set) var circleCapabilityProbeState: CircleCapabilityProbeState = .notStarted
@@ -4340,6 +4354,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
         _circleService = nil
         circleEncryptionCache.reset()
         circleOpenerCache.reset()

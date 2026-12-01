@@ -20,7 +20,11 @@ struct EnableCirclesButton: View {
       Button {
         Task { await enable() }
       } label: {
-        Label("Turn On Circles", systemImage: "person.2.circle")
+        if appState.circleEnablementUnconfirmed {
+          Label("Check Circles Again", systemImage: "arrow.clockwise")
+        } else {
+          Label("Turn On Circles", systemImage: "person.2.circle")
+        }
       }
       .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isWorking))
       .disabled(isWorking)

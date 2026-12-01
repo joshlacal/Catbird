@@ -64,7 +64,9 @@ enum CircleEnablement {
     switch appState.circleCapability {
     case .supported: return .enabled
     case .unsupported: return .unavailable
-    case .unknown: return .unconfirmed
+    case .unknown:
+      appState.noteCircleEnablementUnconfirmed()
+      return .unconfirmed
     }
   }
 
