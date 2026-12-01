@@ -26,7 +26,7 @@ struct TileReference: Hashable, Sendable {
 
   private static let appmosphereHosts: Set<String> = [
     "appmosphe.re",
-    "www.appmosphe.re",
+    "www.appmosphe.re"
   ]
 
   private static let reservedFirstSegments: Set<String> = [
@@ -41,16 +41,14 @@ struct TileReference: Hashable, Sendable {
     "img",
     "static",
     "js",
-    "index",
+    "index"
   ]
 
   private static let appmosphereTitleSuffix = " · appmosphe.re"
 
   let authority: TileAuthority
   let rkey: String
-  /// Original web URL if discovered via an external link (e.g. `https://appmosphe.re/@handle/rkey`)
   let sourceURL: URL?
-  /// Optional pre-populated metadata from Bluesky's external link card
   let previewTitle: String?
   let previewDescription: String?
   let previewThumbnailURL: URL?
@@ -115,9 +113,7 @@ struct TileReference: Hashable, Sendable {
               let authority = parseAuthority(ref.uri.authority),
               let rkey = ref.uri.recordKey,
               isValidRkey(rkey)
-        else {
-          continue
-        }
+        else { continue }
 
         return TileReference(
           authority: authority,
@@ -146,6 +142,7 @@ struct TileReference: Hashable, Sendable {
     description: String? = nil,
     thumbnailURL: URL? = nil
   ) -> TileReference? {
+    let safeThumb = thumbnailURL.flatMap { safeHTTPURL(from: $0.absoluteString) }
     if url.scheme?.lowercased() == "at" {
       guard let parsed = detect(atURI: url.absoluteString) else { return nil }
       return TileReference(
@@ -154,10 +151,46 @@ struct TileReference: Hashable, Sendable {
         sourceURL: nil,
         previewTitle: cleanedPreviewTitle(title),
         previewDescription: nonEmptyTrimmed(description),
-        previewThumbnailURL: thumbnailURL.flatMap { safeHTTPURL(from: $0.absoluteString) }
+        previewThumbnailURL: safeThumb
       )
     }
 
+    guard let components = validatedAppmosphereComponents(from: url),
+          let (authority, rkey) = parseAppmospherePath(components.path)
+    else { return nil }
+
+    return TileReference(
+      authority: authority,
+      rkey: rkey,
+      sourceURL: url,
+      previewTitle: cleanedPreviewTitle(title),
+      previewDescription: nonEmptyTrimmed(description),
+      previewThumbnailURL: safeThumb
+    )
+  }
+
+  /// Detect a Web Tile from a direct AT URI (`at://<did-or-handle>/ing.dasl.masl/<rkey>`).
+  static func detect(atURI: String) -> TileReference? {
+    let trimmed = atURI.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.lowercased().hasPrefix("at://"),
+          !trimmed.contains("?"),
+          !trimmed.contains("#")
+    else { return nil }
+
+    let body = String(trimmed.dropFirst("at://".count))
+    let segments = body.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    guard segments.count == 3,
+          segments[1] == Self.collection,
+          let authority = parseAuthority(segments[0]),
+          isValidRkey(segments[2])
+    else { return nil }
+
+    return TileReference(authority: authority, rkey: segments[2])
+  }
+
+  // MARK: - Validation Helpers
+
+  private static func validatedAppmosphereComponents(from url: URL) -> URLComponents? {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           let scheme = components.scheme?.lowercased(),
           scheme == "https" || scheme == "http",
@@ -165,89 +198,44 @@ struct TileReference: Hashable, Sendable {
           components.password == nil,
           let host = components.host?.lowercased(),
           appmosphereHosts.contains(host)
-    else {
-      return nil
-    }
+    else { return nil }
+    return components
+  }
 
-    var trimmedPath = components.path
-    if trimmedPath.hasPrefix("/") {
-      trimmedPath.removeFirst()
-    }
-    if trimmedPath.hasSuffix("/") {
-      trimmedPath.removeLast()
-    }
+  private static func parseAppmospherePath(_ path: String) -> (TileAuthority, String)? {
+    var trimmedPath = path
+    if trimmedPath.hasPrefix("/") { trimmedPath.removeFirst() }
+    if trimmedPath.hasSuffix("/") { trimmedPath.removeLast() }
 
     let segments = trimmedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     guard segments.count == 2 else { return nil }
 
     let actorSegment = segments[0]
     let rkeySegment = segments[1]
-
     guard !actorSegment.isEmpty,
-          !rkeySegment.isEmpty,
           !reservedFirstSegments.contains(actorSegment.lowercased()),
-          isValidRkey(rkeySegment)
-    else {
-      return nil
-    }
+          isValidRkey(rkeySegment),
+          let authority = parseAppmosphereActor(actorSegment)
+    else { return nil }
+    return (authority, rkeySegment)
+  }
 
-    let authority: TileAuthority
+  private static func parseAppmosphereActor(_ actorSegment: String) -> TileAuthority? {
     if actorSegment.hasPrefix("@") {
       let rawHandle = String(actorSegment.dropFirst())
       guard let validatedHandle = try? Handle(handleString: rawHandle) else { return nil }
-      authority = .handle(validatedHandle.value)
-    } else if actorSegment.hasPrefix("did:") {
-      guard isValidDID(actorSegment) else { return nil }
-      authority = .did(actorSegment)
-    } else {
-      return nil
+      return .handle(validatedHandle.value)
     }
-
-    return TileReference(
-      authority: authority,
-      rkey: rkeySegment,
-      sourceURL: url,
-      previewTitle: cleanedPreviewTitle(title),
-      previewDescription: nonEmptyTrimmed(description),
-      previewThumbnailURL: thumbnailURL.flatMap { safeHTTPURL(from: $0.absoluteString) }
-    )
+    if actorSegment.hasPrefix("did:") {
+      return isValidDID(actorSegment) ? .did(actorSegment) : nil
+    }
+    return nil
   }
-
-  /// Detect a Web Tile from a direct AT URI (`at://<did-or-handle>/ing.dasl.masl/<rkey>`).
-  static func detect(atURI: String) -> TileReference? {
-    let trimmed = atURI.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.hasPrefix("at://"),
-          !trimmed.contains("?"),
-          !trimmed.contains("#")
-    else {
-      return nil
-    }
-
-    let body = String(trimmed.dropFirst("at://".count))
-    let segments = body.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-    guard segments.count == 3 else { return nil }
-
-    let rawAuthority = segments[0]
-    let collection = segments[1]
-    let rkey = segments[2]
-
-    guard collection == Self.collection,
-          let authority = parseAuthority(rawAuthority),
-          isValidRkey(rkey)
-    else {
-      return nil
-    }
-
-    return TileReference(authority: authority, rkey: rkey)
-  }
-
-  // MARK: - Validation Helpers
 
   private static func parseAuthority(_ raw: String) -> TileAuthority? {
     guard !raw.isEmpty else { return nil }
     if raw.hasPrefix("did:") {
-      guard isValidDID(raw) else { return nil }
-      return .did(raw)
+      return isValidDID(raw) ? .did(raw) : nil
     }
     guard let handle = try? Handle(handleString: raw) else { return nil }
     return .handle(handle.value)
@@ -259,9 +247,7 @@ struct TileReference: Hashable, Sendable {
   }
 
   private static func isValidRkey(_ value: String) -> Bool {
-    guard !value.isEmpty, value.count <= 512, value != ".", value != ".." else {
-      return false
-    }
+    guard !value.isEmpty, value.count <= 512, value != ".", value != ".." else { return false }
     return (try? RecordKey(keyString: value)) != nil
   }
 
@@ -272,9 +258,7 @@ struct TileReference: Hashable, Sendable {
           let host = components.host, !host.isEmpty,
           components.user == nil,
           components.password == nil
-    else {
-      return nil
-    }
+    else { return nil }
     return components.url
   }
 

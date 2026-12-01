@@ -260,6 +260,21 @@ struct TileModelsAndReferenceTests {
     #expect(handleRef.rkey == "bad")
     #expect(handleRef.canonicalATURI == "at://robin.berjon.com/ing.dasl.masl/bad")
 
+    // Uppercase scheme AT:// handled consistently both directly and via detect(url:)
+    let upperRef = try #require(TileReference.detect(atURI: "AT://did:plc:abc/ing.dasl.masl/3m123"))
+    #expect(upperRef.authority == .did("did:plc:abc"))
+    #expect(upperRef.rkey == "3m123")
+    let upperURL = try #require(URL(string: "AT://robin.berjon.com/ing.dasl.masl/bad"))
+    #expect(TileReference.detect(url: upperURL)?.canonicalATURI == "at://robin.berjon.com/ing.dasl.masl/bad")
+
+    // CRLF control-character injection in manifest content-type falls back safely to extension inference
+    let crlfResource = TileResource(
+      src: TileResourceSource(directLink: "bafkreidirectcidlink123456"),
+      contentType: "text/html\r\nX-Injected: evil"
+    )
+    #expect(crlfResource.resolvedContentType(for: "/") == "text/html")
+    #expect(crlfResource.resolvedContentType(for: "/app.wasm") == "application/wasm")
+
     #expect(TileReference.detect(atURI: "at://did:plc:abc/app.bsky.feed.post/3m123") == nil)
     #expect(TileReference.detect(atURI: "at://did:plc:abc/ing.dasl.masl/3m123/extra") == nil)
     #expect(TileReference.detect(atURI: "at://did:plc:abc/ing.dasl.masl/..") == nil)

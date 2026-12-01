@@ -58,13 +58,15 @@ struct TileSizeGrant: Equatable, Sendable {
 enum TileSizeResolver {
   /// Hard minimum dimension in CSS pixels so a running tile can never hide itself.
   static let sizeFloor: Int = 48
+  /// Hard finite ceiling in CSS pixels to prevent integer-overflow traps from hostile JS payloads.
+  static let maxSafeDimension: Int = 1_000_000
 
   /// Returns the effective host limits with `sizeFloor` enforced and no max below its min.
   static func effectiveLimits(_ limits: TileSizeLimits = TileSizeLimits()) -> TileEffectiveLimits {
-    let minWidth = max(sizeFloor, positiveInt(limits.minWidth) ?? 0)
-    let minHeight = max(sizeFloor, positiveInt(limits.minHeight) ?? 0)
-    let maxWidth = positiveInt(limits.maxWidth).map { max(minWidth, $0) }
-    let maxHeight = positiveInt(limits.maxHeight).map { max(minHeight, $0) }
+    let minWidth = min(maxSafeDimension, max(sizeFloor, positiveInt(limits.minWidth) ?? 0))
+    let minHeight = min(maxSafeDimension, max(sizeFloor, positiveInt(limits.minHeight) ?? 0))
+    let maxWidth = positiveInt(limits.maxWidth).map { min(maxSafeDimension, max(minWidth, $0)) }
+    let maxHeight = positiveInt(limits.maxHeight).map { min(maxSafeDimension, max(minHeight, $0)) }
 
     return TileEffectiveLimits(
       minWidth: minWidth,
@@ -157,8 +159,8 @@ enum TileSizeResolver {
     if let hostMax {
       value = min(value, Double(hostMax))
     }
-    value = max(value, Double(hostMin))
-    return max(sizeFloor, Int(value.rounded()))
+    value = min(max(value, Double(hostMin)), Double(maxSafeDimension))
+    return min(maxSafeDimension, max(sizeFloor, Int(value.rounded())))
   }
 }
 

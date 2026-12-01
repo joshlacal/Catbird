@@ -126,6 +126,42 @@ struct TileSecurityAndSizeTests {
     #expect(response.statusCode == 200)
     #expect(response.value(forHTTPHeaderField: "Content-Language") == "en")
     #expect(response.value(forHTTPHeaderField: "Connection-Allowlist") == "(response-origin)")
+
+    // Hardening regressions pinned from security audit:
+    // 1. Reserved-path bypass via dot segments, percent-encoded dot, and interior double slashes
+    let bypassLinks = [
+      "</.well-known/./web-tiles/link.js>; rel=preload",
+      "</.well-known/%2e/web-tiles/link.js>; rel=preload",
+      "</.well-known//web-tiles/link.js>; rel=preload",
+      "</style.css><https://evil.com>; rel=preload",
+      "</ok.css>; rel=\"preload\""
+    ].joined(separator: ", ")
+    #expect(TileSecurityPolicy.filterLinkHeader(bypassLinks) == "</ok.css>; rel=\"preload\"")
+
+    // 2. SourceMap rejects dot/double-slash bypasses
+    for badMap in ["/.well-known/./web-tiles/link.js", "/.well-known/%2e/web-tiles/link.js", "/.well-known//web-tiles/link.js"] {
+      let headers = TileSecurityPolicy.mergedHeaders(
+        contentType: "text/javascript",
+        contentLength: 10,
+        manifestHeaders: ["sourcemap": badMap]
+      )
+      #expect(headers["SourceMap"] == nil, "Expected SourceMap \(badMap) to be dropped")
+    }
+
+    // 3. Content-Type CRLF control-char injection falls back safely & case-variant duplicate CSPs all intersect
+    let hardenedHeaders = TileSecurityPolicy.mergedHeaders(
+      contentType: "text/html\r\nX-Evil: 1",
+      contentLength: 10,
+      manifestHeaders: [
+        "content-security-policy": "img-src 'self'",
+        "Content-Security-Policy": "font-src 'none'"
+      ]
+    )
+    #expect(hardenedHeaders["Content-Type"] == "application/octet-stream")
+    let combinedCSP = try #require(hardenedHeaders["Content-Security-Policy"])
+    #expect(combinedCSP.hasPrefix(TileSecurityPolicy.contentSecurityPolicy))
+    #expect(combinedCSP.contains("img-src 'self'"))
+    #expect(combinedCSP.contains("font-src 'none'"))
   }
 
   @Test("resolveSize enforces 48px floor, manifest/host precedence, rounding, and fitDimensions")
@@ -161,6 +197,25 @@ struct TileSecurityAndSizeTests {
       fallback: fallback
     )
     #expect(huge.height == 560)
+
+    // Extreme finite Doubles with unbounded host limits clamp safely without integer-overflow traps
+    let extreme = TileSizeResolver.resolveSize(
+      wantWidth: 1e30,
+      wantHeight: .greatestFiniteMagnitude,
+      sizing: nil,
+      limits: TileSizeLimits(),
+      fallback: fallback
+    )
+    #expect(extreme == TileSize(width: TileSizeResolver.maxSafeDimension, height: TileSizeResolver.maxSafeDimension))
+
+    let extremeNegative = TileSizeResolver.resolveSize(
+      wantWidth: -.greatestFiniteMagnitude,
+      wantHeight: -1e30,
+      sizing: nil,
+      limits: TileSizeLimits(),
+      fallback: fallback
+    )
+    #expect(extremeNegative == TileSize(width: 48, height: 48))
 
     // Contradicting manifest minHeight > maxHeight: minHeight wins
     let contradicting = TileSizing(minHeight: 500, maxHeight: 200)

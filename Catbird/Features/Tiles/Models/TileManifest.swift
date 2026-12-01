@@ -16,37 +16,16 @@ enum TileFitMode: String, Codable, Hashable, Sendable {
 /// Represents a DASL Web Tile manifest (MASL metadata, Nov 2026 `ing.dasl.masl#masl`).
 /// See: https://dasl.ing/tiles.html
 struct TileManifest: Codable, Hashable, Sendable {
-  /// The name for the tile (app name or title)
   let name: String
-
-  /// Short overview of the content
   let description: String?
-
-  /// Tags categorizing the tile
   let categories: [String]?
-
-  /// Background color for the tile
   let backgroundColor: String?
-
-  /// Icons for the tile
   let icons: [TileIcon]?
-
-  /// Screenshots for card/banner images
   let screenshots: [TileScreenshot]?
-
-  /// Requested sizing for the content
   let sizing: TileSizing?
-
-  /// Resource map: path -> TileResource
   let resources: [String: TileResource]
-
-  /// Short name fallback
   let shortName: String?
-
-  /// Theme color
   let themeColor: String?
-
-  /// CID link to the previous version of this tile
   let prev: TileResourceRef?
 
   enum CodingKeys: String, CodingKey {
@@ -122,14 +101,11 @@ struct TileManifest: Codable, Hashable, Sendable {
   }
 }
 
-// MARK: - TileIcon
+// MARK: - TileIcon & TileScreenshot
 
 struct TileIcon: Codable, Hashable, Sendable {
-  /// Path to icon resource (must be in resources map)
   let src: String
-  /// Icon sizes (e.g., "192x192")
   let sizes: String?
-  /// Icon purpose (e.g., "maskable")
   let purpose: String?
 
   init(src: String, sizes: String? = nil, purpose: String? = nil) {
@@ -139,14 +115,9 @@ struct TileIcon: Codable, Hashable, Sendable {
   }
 }
 
-// MARK: - TileScreenshot
-
 struct TileScreenshot: Codable, Hashable, Sendable {
-  /// Path to screenshot resource
   let src: String
-  /// Screenshot dimensions
   let sizes: String?
-  /// Accessibility label
   let label: String?
 
   init(src: String, sizes: String? = nil, label: String? = nil) {
@@ -220,12 +191,39 @@ struct TileSizing: Codable, Hashable, Sendable {
 
 /// A single resource in a tile's resource map
 struct TileResource: Codable, Hashable, Sendable {
-  /// The blob source (contains CID reference)
   let src: TileResourceSource
-  /// HTTP content-type for this resource, if declared in the manifest
   let contentType: String?
-  /// Additional lowercased HTTP response headers declared on the resource entry
   let headers: [String: String]
+
+  private static let extensionMIMETypes: [String: String] = [
+    "html": "text/html",
+    "htm": "text/html",
+    "css": "text/css",
+    "js": "text/javascript",
+    "mjs": "text/javascript",
+    "json": "application/json",
+    "map": "application/json",
+    "wasm": "application/wasm",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "svg": "image/svg+xml",
+    "webp": "image/webp",
+    "avif": "image/avif",
+    "ico": "image/x-icon",
+    "woff": "font/woff",
+    "woff2": "font/woff2",
+    "ttf": "font/ttf",
+    "otf": "font/otf",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mp3": "audio/mpeg",
+    "ogg": "audio/ogg",
+    "wav": "audio/wav",
+    "txt": "text/plain",
+    "xml": "application/xml"
+  ]
 
   private struct DynamicCodingKey: CodingKey {
     var stringValue: String
@@ -299,10 +297,11 @@ struct TileResource: Codable, Hashable, Sendable {
   }
 
   /// Resolves the effective HTTP `Content-Type` for this resource at `path`,
-  /// falling back to path-extension inference when the manifest omits `content-type`.
+  /// rejecting control characters (CRLF injection) and falling back to extension inference.
   func resolvedContentType(for path: String) -> String {
     if let declared = contentType?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !declared.isEmpty {
+       !declared.isEmpty,
+       !Self.containsControlChars(declared) {
       return declared
     }
 
@@ -316,58 +315,27 @@ struct TileResource: Codable, Hashable, Sendable {
     }
 
     let ext = (cleanPath as NSString).pathExtension.lowercased()
-    switch ext {
-    case "html", "htm": return "text/html"
-    case "css": return "text/css"
-    case "js", "mjs": return "text/javascript"
-    case "json", "map": return "application/json"
-    case "wasm": return "application/wasm"
-    case "png": return "image/png"
-    case "jpg", "jpeg": return "image/jpeg"
-    case "gif": return "image/gif"
-    case "svg": return "image/svg+xml"
-    case "webp": return "image/webp"
-    case "avif": return "image/avif"
-    case "ico": return "image/x-icon"
-    case "woff": return "font/woff"
-    case "woff2": return "font/woff2"
-    case "ttf": return "font/ttf"
-    case "otf": return "font/otf"
-    case "mp4": return "video/mp4"
-    case "webm": return "video/webm"
-    case "mp3": return "audio/mpeg"
-    case "ogg": return "audio/ogg"
-    case "wav": return "audio/wav"
-    case "txt": return "text/plain"
-    case "xml": return "application/xml"
-    default: return "application/octet-stream"
-    }
+    return Self.extensionMIMETypes[ext] ?? "application/octet-stream"
+  }
+
+  private static func containsControlChars(_ value: String) -> Bool {
+    value.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
   }
 }
 
-// MARK: - TileResourceSource
+// MARK: - TileResourceSource & TileResourceRef
 
 /// Source reference for a tile resource (AT Protocol blob or direct CID link)
 struct TileResourceSource: Codable, Hashable, Sendable {
-  /// Blob type identifier (e.g. "blob")
   let type: String?
-  /// Nested CID link reference (standard AT Protocol blob)
   let ref: TileResourceRef?
-  /// Size in bytes
   let size: Int?
-  /// MIME type (often application/octet-stream for PDS compatibility)
   let mimeType: String?
-  /// Direct `$link` CID when a manifest uses a bare CID link instead of a blob envelope
   private let directLink: String?
 
-  /// Canonical CID string extracted from either `ref.$link` or direct `$link`.
   var cidString: String? {
-    if let link = ref?.link, !link.isEmpty {
-      return link
-    }
-    if let directLink, !directLink.isEmpty {
-      return directLink
-    }
+    if let link = ref?.link, !link.isEmpty { return link }
+    if let directLink, !directLink.isEmpty { return directLink }
     return nil
   }
 
@@ -411,17 +379,10 @@ struct TileResourceSource: Codable, Hashable, Sendable {
   }
 }
 
-// MARK: - TileResourceRef
-
 struct TileResourceRef: Codable, Hashable, Sendable {
-  /// The CID link
   let link: String
 
   enum CodingKeys: String, CodingKey {
     case link = "$link"
-  }
-
-  init(link: String) {
-    self.link = link
   }
 }
