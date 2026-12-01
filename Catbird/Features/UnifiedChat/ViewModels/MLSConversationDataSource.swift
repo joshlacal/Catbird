@@ -41,6 +41,20 @@ struct PendingMLSSend: Identifiable, Equatable, Sendable {
   }
 }
 
+/// The delivery acknowledgment and the durable read-state write can succeed independently.
+struct MLSRemoteReadProgress {
+  private(set) var acknowledgedThrough: Int64 = 0
+  private(set) var readThrough: Int64 = 0
+
+  mutating func recordAcknowledgment(through sequence: Int64) {
+    acknowledgedThrough = max(acknowledgedThrough, sequence)
+  }
+
+  mutating func recordReadAdvance(through sequence: Int64) {
+    readThrough = max(readThrough, sequence)
+  }
+}
+
 struct MLSMessageActionPerformer {
   let edit: @MainActor (_ conversationID: String, _ messageID: String, _ text: String) async throws -> Void
   let unsend: @MainActor (_ conversationID: String, _ messageID: String) async throws -> Void
@@ -145,7 +159,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var oldestLoadedSeq: Int64?
   @ObservationIgnored private var remoteReadCutoff: (epoch: Int64, sequenceNumber: Int64)?
   @ObservationIgnored private var lastMarkedReadSeq: Int64 = 0
-  @ObservationIgnored private var lastAcknowledgedSeq: Int64 = 0
+  @ObservationIgnored private var remoteReadProgress = MLSRemoteReadProgress()
   @ObservationIgnored private var hasFetchedInitialReadState = false
 
   @ObservationIgnored private var observationID = UUID()
@@ -918,24 +932,32 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   ) async {
     guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
     if maxSeq > 0 {
-      guard maxSeq > lastAcknowledgedSeq else { return }
-      do {
-        try await coordinator.acknowledgeEntriesUpTo(conversationId: conversationId, upToSeq: maxSeq)
-        lastAcknowledgedSeq = max(lastAcknowledgedSeq, maxSeq)
-      } catch {
-        logger.debug("Deferred MLS entry acknowledgment at seq \(maxSeq): \(error.localizedDescription)")
+      if maxSeq > remoteReadProgress.acknowledgedThrough {
+        do {
+          try await coordinator.acknowledgeEntriesUpTo(conversationId: conversationId, upToSeq: maxSeq)
+          guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
+          remoteReadProgress.recordAcknowledgment(through: maxSeq)
+        } catch {
+          logger.debug("Deferred MLS entry acknowledgment at seq \(maxSeq): \(error.localizedDescription)")
+        }
       }
-      guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
+      guard self.observationID == observationID, !coordinator.isHandleClosed,
+            maxSeq > remoteReadProgress.readThrough
+      else { return }
       if let advanced = try? await coordinator.advanceReadState(
         conversationId: conversationId,
         candidateSeq: UInt64(maxSeq)
       ) {
-        remoteReadCutoff = (epoch: 0, sequenceNumber: Int64(clamping: advanced.readThroughSeq))
+        guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
+        remoteReadProgress.recordReadAdvance(through: Int64(clamping: advanced.readThroughSeq))
+        remoteReadCutoff = (epoch: 0, sequenceNumber: remoteReadProgress.readThrough)
       }
     } else if !hasFetchedInitialReadState {
       hasFetchedInitialReadState = true
       if let readState = try? await coordinator.getReadState(conversationId: conversationId) {
-        remoteReadCutoff = (epoch: 0, sequenceNumber: Int64(clamping: readState.readThroughSeq))
+        guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
+        remoteReadProgress.recordReadAdvance(through: Int64(clamping: readState.readThroughSeq))
+        remoteReadCutoff = (epoch: 0, sequenceNumber: remoteReadProgress.readThrough)
       }
     }
   }

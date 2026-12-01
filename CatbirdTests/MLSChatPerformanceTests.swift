@@ -498,6 +498,24 @@ struct MLSChatPerformanceTests {
     print(listSummary)
   }
 
+  @Test("A successful entry acknowledgment does not clear a pending read-state retry")
+  func remoteReadProgressTracksAcknowledgmentAndReadStateIndependently() {
+    let newest: Int64 = 9
+    var progress = MLSRemoteReadProgress()
+
+    progress.recordAcknowledgment(through: newest)
+    #expect(newest <= progress.acknowledgedThrough)
+    #expect(newest > progress.readThrough)
+
+    progress.recordReadAdvance(through: newest)
+    #expect(newest <= progress.readThrough)
+
+    progress.recordAcknowledgment(through: 7)
+    progress.recordReadAdvance(through: 8)
+    #expect(progress.acknowledgedThrough == newest)
+    #expect(progress.readThrough == newest)
+  }
+
   @Test("MLSConversationDataSource coalesces concurrent loadMessages and deduplicates acknowledgeEntriesUpTo")
   func dataSourceCoalescesLoadsAndDeduplicatesRemoteReadAcks() async throws {
     let network = NativeArchiveMockNetwork()
