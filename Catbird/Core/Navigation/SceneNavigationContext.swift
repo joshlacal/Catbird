@@ -46,6 +46,7 @@ final class SceneNavigationContext {
   let urlHandler: URLHandler
   let composerEditingSession: SceneComposerEditingSession
   let feedViewportStore = FeedViewportStore()
+  let activeTileCoordinator = ActiveTileCoordinator()
 
   var pendingSearchRequest: AppState.SearchRequest?
   var tabTappedAgain: Int?
@@ -105,6 +106,7 @@ final class SceneNavigationContext {
     composerEditingSession.invalidate()
     PendingChatShareStore.shared.discard(sceneID: sceneID, accountDID: accountDID)
     ChatDraftHandoff.shared.invalidate(sceneID: sceneID, accountDID: accountDID)
+    activeTileCoordinator.clear()
     urlHandler.invalidate()
     navigationManager.tabSelection = nil
     navigationManager.settingsPresenter = nil

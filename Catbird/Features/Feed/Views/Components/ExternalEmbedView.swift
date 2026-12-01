@@ -27,6 +27,8 @@ struct ExternalEmbedView: View {
     let external: AppBskyEmbedExternal.ViewExternal
     let shouldBlur: Bool
     let postID: String
+    let enclosingAuthorDID: String?
+    let presentationMode: TilePresentationMode
     @State private var isBlurred: Bool
     @State private var userTappedToShowEmbed = false
     @State private var showingConsentDialog = false
@@ -53,6 +55,7 @@ struct ExternalEmbedView: View {
         let url: URL?
         let isAllowed: Bool
         let isStandardSite: Bool
+        let isTile: Bool
         let attempt: Int
     }
 
@@ -130,11 +133,20 @@ struct ExternalEmbedView: View {
     private let detectedProvider: ExternalMediaProvider?
     private let isGifURL: Bool
     private let standardSiteCard: StandardSiteCard?
+    private let tileReference: TileReference?
 
-    init(external: AppBskyEmbedExternal.ViewExternal, shouldBlur: Bool, postID: String) {
+    init(
+        external: AppBskyEmbedExternal.ViewExternal,
+        shouldBlur: Bool,
+        postID: String,
+        enclosingAuthorDID: String? = nil,
+        presentationMode: TilePresentationMode = .inlineWithSheetExpand
+    ) {
         self.external = external
         self.shouldBlur = shouldBlur
         self.postID = postID
+        self.enclosingAuthorDID = enclosingAuthorDID
+        self.presentationMode = presentationMode
         self._isBlurred = State(initialValue: shouldBlur)
 
         let url = external.uri.url ?? URL(string: external.uri.uriString())
@@ -154,6 +166,7 @@ struct ExternalEmbedView: View {
             self._gifAspectRatio = State(initialValue: 1.0)
         }
         self.standardSiteCard = StandardSiteCard(external)
+        self.tileReference = TileReference.detect(external: external)
     }
     private var mediaMaximumHeight: CGFloat {
         #if os(iOS)
@@ -187,8 +200,9 @@ struct ExternalEmbedView: View {
                          return result
                      })
                 .task(id: ValidationIdentity(url: destinationURL, isAllowed: isGifProviderAllowed,
-                                            isStandardSite: standardSiteCard != nil, attempt: retryAttempt)) {
-                    if standardSiteCard == nil { await setupVideo() }
+                                            isStandardSite: standardSiteCard != nil,
+                                            isTile: tileReference != nil, attempt: retryAttempt)) {
+                    if standardSiteCard == nil && tileReference == nil { await setupVideo() }
                 }
                 // Fixed sizing to prevent layout jumps
                 .fixedSize(horizontal: false, vertical: true)
@@ -249,6 +263,13 @@ struct ExternalEmbedView: View {
     private var content: some View {
         if let card = standardSiteCard {
             StandardSiteEmbedView(card: card)
+        } else if let tileReference {
+            TileEmbedView(
+                reference: tileReference,
+                postID: postID,
+                enclosingAuthorDID: enclosingAuthorDID,
+                presentationMode: presentationMode
+            )
         } else if let videoModel = videoModel {
             videoPlayerContent(videoModel: videoModel)
         } else if let gifError = gifError {
