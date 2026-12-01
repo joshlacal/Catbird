@@ -77,6 +77,8 @@ enum NativeFeedRowPreparation {
 
   /// Prepares `batch` on the calling thread.
   static func prepare(_ batch: Batch) -> [Prepared] {
+    let interval = PerformanceSignposts.beginInterval("FeedRowPrepareBatch")
+    defer { PerformanceSignposts.endInterval("FeedRowPrepareBatch", interval) }
     var prepared: [Prepared] = []
     prepared.reserveCapacity(batch.entries.count)
     for entry in batch.entries {

@@ -75,7 +75,10 @@ final class FeedRowLayoutStore {
   func layout(for input: FeedRowLayoutInput) -> FeedRowLayout {
     let key = Key(input)
     if let cached = layouts[key] { return cached }
+    // A miss: the row was not prepared ahead, so its text is laid out on the calling thread.
+    let interval = PerformanceSignposts.beginInterval("FeedRowLayoutOnDemand")
     let layout = FeedRowLayoutEngine.layout(input)
+    PerformanceSignposts.endInterval("FeedRowLayoutOnDemand", interval)
     computedOnCallCount += 1
     store(layout, for: key)
     return layout

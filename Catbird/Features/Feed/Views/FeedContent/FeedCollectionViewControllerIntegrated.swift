@@ -223,7 +223,10 @@ import os
         }
       }
 
+      // The hosted SwiftUI row is laid out here: the measured cost of a hosted row scrolling in.
+      let fitInterval = PerformanceSignposts.beginInterval("FeedRowFitHosted")
       let attrs = super.preferredLayoutAttributesFitting(layoutAttributes)
+      PerformanceSignposts.endInterval("FeedRowFitHosted", fitInterval)
       if let postID {
         if hasTransientLayoutState {
           heightCache?.invalidate(postID: postID)
@@ -960,7 +963,11 @@ import os
       let postRegistration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, String> {
         [weak self] cell, indexPath, postId in
         let signpostId = PerformanceSignposts.beginCellConfiguration(postId: postId)
-        defer { PerformanceSignposts.endCellConfiguration(id: signpostId) }
+        let hostedInterval = PerformanceSignposts.beginInterval("FeedRowConfigHosted")
+        defer {
+          PerformanceSignposts.endInterval("FeedRowConfigHosted", hostedInterval)
+          PerformanceSignposts.endCellConfiguration(id: signpostId)
+        }
         
         guard let self = self,
           let post = self.postsByID[postId]
@@ -1253,6 +1260,10 @@ import os
         hasSkippedBackgroundUpdate = true
         return
       }
+      // Everything a feed change costs the main thread: signatures, row decisions, the snapshot
+      // and the layout pass after it.
+      let applyInterval = PerformanceSignposts.beginInterval("FeedApplyState")
+      defer { PerformanceSignposts.endInterval("FeedApplyState", applyInterval) }
       guard let dataSource, let collectionView else { return }
       let generation = feedGeneration
       let manager = stateManager
@@ -1824,7 +1835,11 @@ import os
 
     private func configureNativeCell(_ cell: NativeFeedPostCell, row: NativeFeedRowCoordinator.Row) {
       let signpostId = PerformanceSignposts.beginCellConfiguration(postId: row.postID)
-      defer { PerformanceSignposts.endCellConfiguration(id: signpostId) }
+      let nativeInterval = PerformanceSignposts.beginInterval("FeedRowConfigNative")
+      defer {
+        PerformanceSignposts.endInterval("FeedRowConfigNative", nativeInterval)
+        PerformanceSignposts.endCellConfiguration(id: signpostId)
+      }
       let width = nativeRows.layoutWidth(forBoundsWidth: collectionView.bounds.width)
       // A row is only native once a snapshot resolved the row settings, so both exist here.
       guard let typography = nativeRows.typography, let content = nativeRows.content(for: row, width: width) else {
