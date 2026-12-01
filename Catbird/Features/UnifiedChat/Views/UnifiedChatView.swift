@@ -12,6 +12,11 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   var title: String = String(localized: "Chat", comment: "Default navigation title for a chat conversation")
   /// The conversation kind; an encrypted chat shows a lock beside its title.
   var kind: ChatConversationKind = .bluesky
+  /// Avatar for the Messages-style header. When set, the title shows as a glass
+  /// capsule under this avatar instead of plain navigation bar text.
+  var headerAvatar: AnyView? = nil
+  /// Called when the header is tapped (for example, to open chat details).
+  var onHeaderTap: (() -> Void)? = nil
   #if os(iOS)
   var composerConfig: InlineComposerConfig? = nil
   #endif
@@ -48,12 +53,19 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
 
   var body: some View {
     chatContent
+      .chatConversationHeaderOverhang(onTap: headerAvatar == nil ? nil : onHeaderTap)
       .navigationTitle(title)
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
       #endif
       .toolbar {
-        if kind.showsLock {
+        if let headerAvatar {
+          ToolbarItem(placement: .principal) {
+            ChatConversationHeader(title: title, isEncrypted: kind.showsLock, onTap: onHeaderTap) {
+              headerAvatar
+            }
+          }
+        } else if kind.showsLock {
           ToolbarItem(placement: .principal) {
             HStack(spacing: 4) {
               Image(systemName: "lock.fill")

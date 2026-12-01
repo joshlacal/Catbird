@@ -4,6 +4,7 @@ import Petrel
 import SwiftData
 import SwiftUI
 import TipKit
+import AuthenticationServices
 #if os(iOS)
 import UIKit
 #endif
@@ -112,6 +113,8 @@ struct FeedsStartPage: View {
   @State private var showProtectedSystemFeedAlert = false
   @State private var lastProtectedFeedAction: String = ""
   @State private var showErrorAlert = false
+  @State private var isEnablingCircles = false
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var errorAlertMessage = ""
   // Preview state
   
@@ -476,14 +479,17 @@ struct FeedsStartPage: View {
 
   @ViewBuilder
   private var circlesFeedEntry: some View {
-    if appState.circlesEnabled {
+    if appState.circlesOffered {
       Button {
-        guard !isEditingFeeds else { return }
+        guard !isEditingFeeds, !isEnablingCircles else { return }
         #if os(iOS)
         PlatformHaptics.rigid()
         #endif
-        sceneContext.navigationManager.navigate(to: .circlesFeed)
-        isDrawerOpen = false
+        if appState.circlesEnabled {
+          openCirclesFeed()
+        } else {
+          Task { await enableCirclesThenOpen() }
+        }
       } label: {
         HStack(spacing: 21) {
           ZStack {
@@ -499,7 +505,7 @@ struct FeedsStartPage: View {
                   .foregroundStyle(drawerPrimaryTextColor)
                   .multilineTextAlignment(.leading)
                   .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Private feeds and spaces")
+                (appState.circlesEnabled ? Text("Private feeds and spaces") : Text("Turn on private feeds and spaces"))
                   .padding(.leading, 6)
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(drawerSecondaryTextColor)
@@ -509,9 +515,13 @@ struct FeedsStartPage: View {
 
               Spacer()
 
-              Image(systemName: "chevron.forward")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(drawerSecondaryTextColor)
+              if isEnablingCircles {
+                ProgressView()
+              } else {
+                Image(systemName: "chevron.forward")
+                  .appFont(AppTextRole.caption)
+                  .foregroundColor(drawerSecondaryTextColor)
+              }
             }
           }
           .padding(12)
@@ -528,8 +538,36 @@ struct FeedsStartPage: View {
       .buttonStyle(PlainButtonStyle())
       .padding(.vertical, 4)
       .accessibilityLabel("Circles")
-      .accessibilityHint("Opens Circles feed and closes drawer")
+      .accessibilityHint(
+        appState.circlesEnabled
+          ? Text("Opens Circles feed and closes drawer")
+          : Text("Asks permission to use Circles, then opens Circles feed")
+      )
       .accessibilityAddTraits(.isButton)
+    }
+  }
+
+  private func openCirclesFeed() {
+    sceneContext.navigationManager.navigate(to: .circlesFeed)
+    isDrawerOpen = false
+  }
+
+  /// This account never granted the Circle Spaces permission: ask for it, then open Circles.
+  @MainActor
+  private func enableCirclesThenOpen() async {
+    isEnablingCircles = true
+    defer { isEnablingCircles = false }
+    do {
+      let outcome = try await CircleEnablement.enable(appState: appState, using: webAuthenticationSession)
+      if outcome == .enabled {
+        openCirclesFeed()
+      } else if let message = CircleEnablement.message(for: outcome) {
+        errorAlertMessage = message
+        showErrorAlert = true
+      }
+    } catch {
+      errorAlertMessage = error.localizedDescription
+      showErrorAlert = true
     }
   }
 

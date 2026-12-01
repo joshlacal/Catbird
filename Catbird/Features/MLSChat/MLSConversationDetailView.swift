@@ -19,7 +19,7 @@ private struct MLSModerationTarget: Identifiable {
   let did: String
   let handle: String?
   let displayName: String?
-  var messageId: String? = nil
+  var messageId: String?
 }
 
 private struct MLSReactionInspectionTarget: Identifiable {
@@ -146,6 +146,8 @@ struct MLSOrdinaryConversationDetailView: View {
           navigationPath: chatNavigationPath,
           title: groupTitle ?? String(localized: "Encrypted Chat", comment: "Fallback navigation title for an unnamed MLS encrypted chat"),
           kind: .encrypted,
+          headerAvatar: AnyView(headerAvatar),
+          onHeaderTap: { showingGroupInfo = true },
           composerConfig: makeComposerConfig(for: dataSource),
           onEditMessage: { message in
             guard message.canEdit else { return }
@@ -273,8 +275,7 @@ struct MLSOrdinaryConversationDetailView: View {
       MLSPostPickerView { post in
         let postText: String
         if case let .knownType(record) = post.record,
-           let feedPost = record as? AppBskyFeedPost
-        {
+           let feedPost = record as? AppBskyFeedPost {
           postText = feedPost.text
         } else {
           postText = ""
@@ -333,8 +334,7 @@ struct MLSOrdinaryConversationDetailView: View {
         ) {
           dataSource?.attachedEmbed = .image(embed)
           if let data = try? await newItem.loadTransferable(type: Data.self),
-             let image = PlatformImage(data: data)
-          {
+             let image = PlatformImage(data: data) {
             let size = CGSize(width: 64, height: 64)
             let renderer = CrossPlatformImageRenderer(size: size)
             embedPreviewUIImage = renderer.image { context in
@@ -565,6 +565,39 @@ struct MLSOrdinaryConversationDetailView: View {
       combined.append(candidate)
     }
     return combined
+  }
+
+  /// Participants other than this account, with whatever profile data has loaded.
+  private var headerParticipants: [MLSParticipantViewModel] {
+    nonSelfParticipantDIDs.map { did in
+      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
+      return MLSParticipantViewModel(
+        id: did,
+        handle: profile?.handle ?? did,
+        displayName: profile?.displayName,
+        avatarURL: profile?.avatarURL
+      )
+    }
+  }
+
+  @ViewBuilder
+  private var headerAvatar: some View {
+    let participants = headerParticipants
+    if participants.count == 1, let peer = participants.first {
+      CatbirdAvatar(
+        url: peer.avatarURL,
+        displayName: peer.displayName,
+        handle: peer.handle,
+        size: ChatConversationHeaderMetrics.avatarSize,
+        did: peer.id
+      )
+    } else {
+      MLSGroupAvatarView(
+        participants: participants,
+        size: ChatConversationHeaderMetrics.avatarSize,
+        currentUserDID: appState.userDID
+      )
+    }
   }
 
   @ViewBuilder
@@ -892,8 +925,7 @@ struct MLSOrdinaryConversationDetailView: View {
       appState: appState
     )
     if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
-       !cachedTitle.isEmpty
-    {
+       !cachedTitle.isEmpty {
       groupTitle = cachedTitle
     }
     dataSource = source

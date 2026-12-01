@@ -445,7 +445,7 @@
     },
     "Catbird/Features/Chat/Views/ConversationView.swift" : {
       "raw_animation" : 1,
-      "raw_spacing" : 7
+      "raw_spacing" : 6
     },
     "Catbird/Features/Chat/Views/GroupAdministrationViews.swift" : {
       "raw_animation" : 1,
@@ -2193,7 +2193,7 @@
     "raw_color" : 1151,
     "raw_corner_radius" : 374,
     "raw_font" : 523,
-    "raw_spacing" : 2119,
+    "raw_spacing" : 2118,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 69,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2206,5 +2206,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 6196
+  "totalViolations" : 6195
 }
