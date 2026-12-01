@@ -145,8 +145,8 @@ actor FeedPrefetchingManager {
   /// - Parameter posts: Array of cached posts to prefetch assets for
   func prefetchAssets(for posts: [CachedFeedViewPost]) async {
     guard !posts.isEmpty, !Task.isCancelled else { return }
-    let (decodedPosts, policy, scale) = await MainActor.run { () -> ([AppBskyFeedDefs.FeedViewPost], ModerationPolicy?, CGFloat) in
-      let decoded = posts.compactMap { try? $0.feedViewPost }
+    let (decodedBoxes, policy, scale) = await MainActor.run { () -> ([EquatableBox<AppBskyFeedDefs.FeedViewPost>], ModerationPolicy?, CGFloat) in
+      let decoded = posts.compactMap { try? $0.feedViewPostBox }
       let policy = AppStateManager.shared.lifecycle.appState?.moderationPolicy
       #if os(iOS)
       let scale = UIScreen.main.scale
@@ -161,25 +161,25 @@ actor FeedPrefetchingManager {
       cachedDisplayScale = scale
     }
 
-    for feedViewPost in decodedPosts {
+    for box in decodedBoxes {
       guard !Task.isCancelled else { return }
 
       // Prefetch avatar the row actually displays (ImageRequestFactory.avatar at 48pt)
       await prefetchAvatarImageOptimized(
-        for: feedViewPost.post.author,
+        for: box.value.post.author,
         policy: policy,
         scale: scale
       )
 
       // Skip embed images if media is blurred or filtered by moderation
-      if !isMediaFilteredOrBlurred(post: feedViewPost.post, policy: policy),
-         let embed = feedViewPost.post.embed {
+      if !isMediaFilteredOrBlurred(post: box.value.post, policy: policy),
+         let embed = box.value.post.embed {
         await prefetchEmbedContentOptimized(embed: embed, policy: policy, scale: scale)
       }
 
       // Prefetch parent post avatar & embeds for 2-post reply context rows
-      if feedViewPost.reason == nil,
-         case .appBskyFeedDefsPostView(let parentPost) = feedViewPost.reply?.parent {
+      if box.value.reason == nil,
+         case .appBskyFeedDefsPostView(let parentPost) = box.value.reply?.parent {
         await prefetchAvatarImageOptimized(
           for: parentPost.author,
           policy: policy,
@@ -189,6 +189,27 @@ actor FeedPrefetchingManager {
            let parentEmbed = parentPost.embed {
           await prefetchEmbedContentOptimized(embed: parentEmbed, policy: policy, scale: scale)
         }
+      }
+    }
+  }
+
+  /// Prefetch additional data for a specific boxed post without copying `FeedViewPost` across actors.
+  func prefetchPostData(postBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>, client: ATProtoClient) async {
+    guard !Task.isCancelled else { return }
+    let (policy, scale) = await currentPrefetchContext()
+    await prefetchAvatarImageOptimized(for: postBox.value.post.author, policy: policy, scale: scale)
+
+    if !isMediaFilteredOrBlurred(post: postBox.value.post, policy: policy),
+       let embed = postBox.value.post.embed {
+      await prefetchEmbedContentOptimized(embed: embed, policy: policy, scale: scale)
+    }
+
+    if let reply = postBox.value.reply {
+      switch reply.parent {
+      case .appBskyFeedDefsPostView(let parentPost):
+        await prefetchAvatarImageOptimized(for: parentPost.author, policy: policy, scale: scale)
+      default:
+        break
       }
     }
   }

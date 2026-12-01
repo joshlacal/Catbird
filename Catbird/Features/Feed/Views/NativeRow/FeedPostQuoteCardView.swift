@@ -17,6 +17,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private let timeLabel = UILabel()
   private let bodyLabel = UILabel()
   private var imagesView: FeedPostImageGridView?
+  private var externalView: FeedPostExternalEmbedView?
 
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
@@ -28,11 +29,13 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
   var onShowAltText: ((String) -> Void)?
+  var onOpenLink: ((URL) -> Void)?
 
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
   var nameLabelForTesting: UILabel { nameLabel }
   var bodyLabelForTesting: UILabel { bodyLabel }
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
+  var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
 
   var accessibilityContainerViewForTesting: UIView { accessibilityContainerView }
 
@@ -115,13 +118,11 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     nameLabel.frame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
 
     if let badgeFrame = layout.badgeFrame, let verification = content.verification {
-      if badgeKind != verification {
+      if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
         badgeKind = verification
-        badgeView.image = UIImage(systemName: verification.symbolName)
-      }
-      if badgeSymbolSide != badgeFrame.height {
         badgeSymbolSide = badgeFrame.height
-        badgeView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: badgeFrame.height)
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgeFrame.height)
       }
       if badgeView.tintColor !== colors.accentChrome {
         badgeView.tintColor = colors.accentChrome
@@ -183,20 +184,36 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       existing.isHidden = true
     }
 
-    let authorTitle = content.displayName.isEmpty ? content.handle : content.displayName
-    var spokenParts = [
-      String(
-        localized: "Quoted post by \(authorTitle), \(content.timeAccessibilityLabel)",
-        comment: "VoiceOver prefix for a quoted post card"
-      )
-    ]
-    if let bodyText = content.bodyAttributedText?.string, !bodyText.isEmpty {
-      spokenParts.append(bodyText)
+    if let extContent = content.external, let extLayout = layout.externalLayout {
+      let card: FeedPostExternalEmbedView
+      if let existing = externalView {
+        card = existing
+      } else {
+        let created = FeedPostExternalEmbedView()
+        addSubview(created)
+        externalView = created
+        card = created
+      }
+      card.frame = extLayout.frame
+      if card.isHidden { card.isHidden = false }
+      card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
+      card.onOpenLink = { [weak self] url in
+        self?.onOpenLink?(url)
+      }
+      a11yElements.append(card)
+    } else if let existing = externalView, !existing.isHidden {
+      existing.prepareForReuse()
+      existing.isHidden = true
     }
-    accessibilityContainerView.accessibilityLabel = spokenParts.joined(separator: ". ")
+
+    let authorTitle = content.displayName.isEmpty ? content.handle : content.displayName
+    accessibilityContainerView.configureAccessibility(
+      authorTitle: authorTitle,
+      timeAccessibilityLabel: content.timeAccessibilityLabel,
+      bodyText: content.bodyAttributedText?.string)
     accessibilityContainerView.frame = CGRect(
       x: 0, y: 0, width: layout.frame.width,
-      height: layout.imagesLayout?.frame.minY ?? layout.frame.height
+      height: layout.imagesLayout?.frame.minY ?? layout.externalLayout?.frame.minY ?? layout.frame.height
     )
     accessibilityElements = a11yElements
   }
@@ -206,12 +223,17 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     onOpenQuotedPost = nil
     onSelectQuotedImage = nil
     onShowAltText = nil
+    onOpenLink = nil
     avatarView.prepareForReuse()
     if let imagesView {
       imagesView.prepareForReuse()
       if !imagesView.isHidden { imagesView.isHidden = true }
     }
-    accessibilityContainerView.accessibilityLabel = nil
+    if let externalView {
+      externalView.prepareForReuse()
+      if !externalView.isHidden { externalView.isHidden = true }
+    }
+    accessibilityContainerView.resetAccessibility()
     accessibilityElements = nil
   }
 
@@ -219,13 +241,16 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     layer.borderColor = currentColors.cardBorder.resolvedColor(with: traitCollection).cgColor
   }
 
-  /// Let taps inside nested quoted images reach `FeedPostImageGridView` instead of opening the
-  /// quoted post.
+  /// Let taps inside nested quoted media or link cards reach their own views instead of opening
+  /// the quoted post.
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === cardTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-    if let imagesView, !imagesView.isHidden {
-      let pt = gestureRecognizer.location(in: self)
-      if imagesView.frame.contains(pt) { return false }
+    let pt = gestureRecognizer.location(in: self)
+    if let imagesView, !imagesView.isHidden, imagesView.frame.contains(pt) {
+      return false
+    }
+    if let externalView, !externalView.isHidden, externalView.frame.contains(pt) {
+      return false
     }
     return true
   }
@@ -246,8 +271,50 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
 }
 
 /// Non-interactive VoiceOver element for the quote card body whose activation opens the quoted post.
+/// Computes its localized spoken label lazily so scroll-time cell configuration allocates nothing.
 private final class QuoteCardAccessibilityElementView: UIView {
   var onActivate: (() -> Bool)?
+  private var authorTitle: String?
+  private var timeAccessibilityLabel: String?
+  private var bodyText: String?
+  private var cachedLabel: String?
+
+  func configureAccessibility(authorTitle: String, timeAccessibilityLabel: String, bodyText: String?) {
+    self.authorTitle = authorTitle
+    self.timeAccessibilityLabel = timeAccessibilityLabel
+    self.bodyText = bodyText
+    self.cachedLabel = nil
+  }
+
+  func resetAccessibility() {
+    authorTitle = nil
+    timeAccessibilityLabel = nil
+    bodyText = nil
+    cachedLabel = nil
+  }
+
+  override var accessibilityLabel: String? {
+    get {
+      if let cachedLabel { return cachedLabel }
+      guard let authorTitle, let timeAccessibilityLabel else { return nil }
+      let prefix = String(
+        localized: "Quoted post by \(authorTitle), \(timeAccessibilityLabel)",
+        comment: "VoiceOver prefix for a quoted post card"
+      )
+      let resolved: String
+      if let bodyText, !bodyText.isEmpty {
+        resolved = "\(prefix). \(bodyText)"
+      } else {
+        resolved = prefix
+      }
+      cachedLabel = resolved
+      return resolved
+    }
+    set {
+      cachedLabel = newValue
+      super.accessibilityLabel = newValue
+    }
+  }
 
   override func accessibilityActivate() -> Bool {
     onActivate?() ?? false

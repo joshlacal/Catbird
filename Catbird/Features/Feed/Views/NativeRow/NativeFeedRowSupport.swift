@@ -82,15 +82,17 @@ extension NativeFeedRowSupport {
   /// filter state. Captured on the main actor, where the SwiftData model is read, so the entry
   /// can be classified off it.
   struct Entry: Sendable {
-    /// The decoded feed entry; `nil` when it does not decode.
-    let item: AppBskyFeedDefs.FeedViewPost?
+    /// The decoded feed entry, boxed by reference so capturing on the main actor and moving into
+    /// off-main preparation batches avoids copying the ~7.5 KB `FeedViewPost` struct.
+    let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
+    var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
     let threadDisplayMode: String?
     let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
     init(_ cached: CachedFeedViewPost) {
-      item = try? cached.feedViewPost
+      itemBox = try? cached.feedViewPostBox
       threadDisplayMode = cached.threadDisplayMode
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
@@ -150,12 +152,18 @@ extension NativeFeedRowSupport {
       return .hosted(.threadSlice)
     }
     if let reply = item.reply {
-      // Only promote standard 2-post reply rows (no repost/pin reason, no grandparent indicator,
-      // standard `postView` parent that itself passes all native post checks).
-      guard item.reason == nil,
-            reply.grandparentAuthor == nil,
-            case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
-            supportsParentPost(parentPost, settings: settings, policy: policy) else {
+      if item.reason == nil {
+        // Standard 2-post reply row (including optional grandparent "In reply to @handle" banner
+        // on the parent post). Non-post or unsupported parents remain hosted.
+        guard case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
+              supportsParentPost(parentPost, settings: settings, policy: policy) else {
+          return .hosted(.replyContext)
+        }
+      } else if case .appBskyFeedDefsReasonRepost = item.reason {
+        // Reposted replies show no parent post row (`EnhancedFeedPost.FeedStandardThread`);
+        // they render the repost banner plus an optional "In reply to @parentHandle" line when
+        // `reply.parent` is a `postView`.
+      } else {
         return .hosted(.replyContext)
       }
     }
@@ -232,7 +240,6 @@ extension NativeFeedRowSupport {
       return .readingTime
     }
     if feedPost.tags?.isEmpty == false { return .tags }
-    if let pronouns = postView.author.pronouns, !pronouns.isEmpty { return .pronouns }
     if AutomationBadge.isSelfDeclared(labels: postView.author.labels, authorDID: postView.author.did) {
       return .automated
     }
@@ -292,6 +299,9 @@ extension NativeFeedRowSupport {
       if mediaUI.blur || mediaUI.filter { return false }
     }
     if StandardSiteCard(external) != nil {
+      return false
+    }
+    if TileReference.detect(external: external) != nil {
       return false
     }
     guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else {
@@ -355,9 +365,13 @@ extension NativeFeedRowSupport {
       }
     }
     if let embeds = quoted.embeds, !embeds.isEmpty {
-      guard embeds.count == 1,
-            case .appBskyEmbedImagesView(let imagesView) = embeds[0],
-            supportsImages(imagesView) else {
+      guard embeds.count == 1 else { return false }
+      switch embeds[0] {
+      case .appBskyEmbedImagesView(let imagesView):
+        guard supportsImages(imagesView) else { return false }
+      case .appBskyEmbedExternalView(let externalView):
+        guard supportsExternal(externalView.external, policy: policy) else { return false }
+      default:
         return false
       }
     }

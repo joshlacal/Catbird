@@ -92,6 +92,13 @@ struct NativeFeedRowRepostContent: Sendable {
   let accessibilityLabel: String
 }
 
+/// Resolved "In reply to @handle" indicator content for a parent post or reposted reply.
+struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
+  let targetDID: String
+  let targetHandle: String
+  let attributedText: NSAttributedString
+}
+
 /// Resolved native embed content rendered by `NativeFeedPostCell`.
 enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case images(ImagesContent)
@@ -129,6 +136,39 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let timeAttributedText: NSAttributedString
     let bodyAttributedText: NSAttributedString?
     let images: ImagesContent?
+    let external: ExternalContent?
+
+    init(
+      uri: ATProtocolURI,
+      authorDID: String,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      avatarURL: URL?,
+      nameAttributedText: NSAttributedString,
+      handleAttributedText: NSAttributedString,
+      timeAttributedText: NSAttributedString,
+      bodyAttributedText: NSAttributedString?,
+      images: ImagesContent?,
+      external: ExternalContent? = nil
+    ) {
+      self.uri = uri
+      self.authorDID = authorDID
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.timeAccessibilityLabel = timeAccessibilityLabel
+      self.verification = verification
+      self.avatarURL = avatarURL
+      self.nameAttributedText = nameAttributedText
+      self.handleAttributedText = handleAttributedText
+      self.timeAttributedText = timeAttributedText
+      self.bodyAttributedText = bodyAttributedText
+      self.images = images
+      self.external = external
+    }
   }
 }
 
@@ -168,6 +208,10 @@ struct NativeFeedRowContent {
   let avatarURL: URL?
   /// Optional repost attribution banner above the post.
   var repost: NativeFeedRowRepostContent? = nil
+  /// Optional author pronouns pill shown beside display name in the header.
+  var pronouns: String? = nil
+  /// Optional "In reply to @handle" indicator below the header (e.g. reposted reply).
+  var replyIndicator: NativeFeedRowReplyIndicatorContent? = nil
   /// Optional native embed drawn below the post text.
   var embed: NativeFeedRowEmbedContent? = nil
   /// Theme-aware card, border, placeholder, and badge colors.
@@ -184,6 +228,8 @@ struct NativeFeedRowContent {
     let timeText: String
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
+    var pronouns: String? = nil
+    var replyIndicator: NativeFeedRowReplyIndicatorContent? = nil
     let actionBarState: FeedActionBarState
     let actionBarCounts: FeedActionBarCounts?
     let avatarURL: URL?

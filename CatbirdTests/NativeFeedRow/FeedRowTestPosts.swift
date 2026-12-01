@@ -61,7 +61,16 @@ enum FeedRowTestPosts {
         did: parentDID, handle: try Handle(handleString: "parent.test"), displayName: "Parent Author",
         pronouns: nil, avatar: nil, associated: nil, viewer: nil, labels: parentLabels,
         createdAt: nil, verification: nil, status: nil, debug: nil)
-      let grandparent = replyWithGrandparent ? parentAuthor : nil
+      let grandparent: AppBskyActorDefs.ProfileViewBasic?
+      if replyWithGrandparent {
+        let grandparentDID = try DID(didString: "did:plc:grandparent")
+        grandparent = AppBskyActorDefs.ProfileViewBasic(
+          did: grandparentDID, handle: try Handle(handleString: "grandparent.test"), displayName: "Grandparent Author",
+          pronouns: nil, avatar: nil, associated: nil, viewer: nil, labels: nil,
+          createdAt: nil, verification: nil, status: nil, debug: nil)
+      } else {
+        grandparent = nil
+      }
       let parentUnion: AppBskyFeedDefs.ReplyRefParentUnion
       let rootUnion: AppBskyFeedDefs.ReplyRefRootUnion
       if replyParentNotFound {
@@ -176,6 +185,7 @@ enum FeedRowTestPosts {
     authorHandle: String = "quoted.test",
     mutedAuthor: Bool = false,
     withImage: Bool = false,
+    withExternal: Bool = false,
     withVideo: Bool = false,
     labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
@@ -206,6 +216,15 @@ enum FeedRowTestPosts {
             fullsize: URI(uriString: "https://cdn.example.test/quoted-full.jpg"),
             alt: "Quoted photo", aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3))
         ]))]
+    } else if withExternal {
+      nestedEmbeds = [.appBskyEmbedExternalView(
+        AppBskyEmbedExternal.View(
+          external: AppBskyEmbedExternal.ViewExternal(
+            uri: URI(uriString: "https://example.org/quoted-article"),
+            title: "Quoted External Article",
+            description: "Summary inside a quoted link card.",
+            thumb: URI(uriString: "https://cdn.example.test/quoted-link-thumb.jpg")
+          )))]
     }
     let viewRecord = AppBskyEmbedRecord.ViewRecord(
       uri: try ATProtocolURI(uriString: "at://did:plc:quotedauthor/app.bsky.feed.post/q1"),

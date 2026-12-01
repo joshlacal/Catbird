@@ -34,6 +34,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// `PostView` bounds.
   private let postAccessibilityContainer = UIView()
   private var repostBannerView: FeedPostRepostBannerView?
+  private var replyIndicatorView: FeedPostReplyIndicatorView?
   private var parentSectionView: FeedPostParentSectionView?
   private var threadLineView: UIView?
   private var imageGridView: FeedPostImageGridView?
@@ -46,6 +47,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private var currentPostURI: String?
   private var currentAuthorDID: String?
   private var currentReposterDID: String?
+  private var currentReplyTargetDID: String?
   private var currentPrimaryImages: [AppBskyEmbedImages.ViewImage]?
   private var actions: NativeFeedRowActions?
   private var cachedActionBarActions: FeedActionBarActions?
@@ -65,6 +67,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   }
   private lazy var repostTapHandler: () -> Void = { [weak self] in
     guard let self, let did = self.currentReposterDID, let actions = self.actions else { return }
+    actions.openProfile(did)
+  }
+  private lazy var replyIndicatorTapHandler: () -> Void = { [weak self] in
+    guard let self, let did = self.currentReplyTargetDID, let actions = self.actions else { return }
     actions.openProfile(did)
   }
   private lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
@@ -105,10 +111,45 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     return resolved
   }
 
+  /// Reuse identifier for direct `UICollectionView` registration (avoids `CellRegistration`
+  /// Objective-C bridging overhead on every native cell dequeue).
+  static let reuseIdentifier = "NativeFeedPostCell"
+
   /// The post text's accessibility identifier; only native rows have it.
   static let textAccessibilityIdentifier = "feedRow.native.text"
 
   var postURI: String? { currentPostURI ?? post?.uri.uriString() }
+  var parentPostURI: String? {
+    guard let section = parentSectionView, !section.isHidden else { return nil }
+    return section.postURI
+  }
+
+  /// Returns the source `PostView` currently displayed by this cell (main post or parent post)
+  /// matching `uri`, for coordinator-pushed shadow updates.
+  func postForShadowUpdate(uri: String) -> AppBskyFeedDefs.PostView? {
+    if currentPostURI == uri { return post }
+    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+      return section.post
+    }
+    return nil
+  }
+
+  /// Applies a live optimistic shadow update directly to the matching action bar without spawning
+  /// per-cell async streams or relayouting the row.
+  func applyShadowUpdate(uri: String, merged: AppBskyFeedDefs.PostView) {
+    if currentPostURI == uri, var state = barState {
+      state.likeCount = merged.likeCount ?? 0
+      state.isLiked = merged.viewer?.like != nil
+      state.repostCount = merged.repostCount ?? 0
+      state.isReposted = merged.viewer?.repost != nil
+      state.replyCount = merged.replyCount ?? 0
+      barState = state
+      actionBar.apply(state, counts: barCounts)
+    }
+    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+      section.applyShadowUpdate(merged: merged)
+    }
+  }
   var textViewForTesting: FeedPostTextView { textView }
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
   var headerViewForTesting: FeedPostHeaderLineView { headerView }
@@ -116,6 +157,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   var optionsButtonForTesting: PostOptionsMenuButtonView { optionsButton }
   var dividerForTesting: UIView { divider }
   var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }
+  var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { replyIndicatorView }
   var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
   var threadLineViewForTesting: UIView? { threadLineView }
   var imageGridViewForTesting: FeedPostImageGridView? { imageGridView }
@@ -172,7 +214,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
 
   func configure(
     _ content: NativeFeedRowContent, typography: FeedRowTypography, actions: NativeFeedRowActions,
-    shadowUpdates: @escaping @Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>
+    shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
   ) {
     layout = content.layout
     post = content.post
@@ -180,6 +222,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     currentPostURI = uri
     currentAuthorDID = content.presentation?.authorDID ?? content.post.author.did.didString()
     currentReposterDID = content.repost?.reposterDID
+    currentReplyTargetDID = content.replyIndicator?.targetDID
     currentPrimaryImages = nil
     self.actions = actions
     cachedActionBarActions = nil
@@ -256,12 +299,30 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       content.layout, displayName: content.displayName, handle: content.handle, timeText: content.timeText,
       timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
       typography: typography, metadataColor: content.metadataColor, originX: 0, hideVerificationBadges: false,
+      pronouns: content.pronouns,
       nameAttributedText: content.presentation?.nameAttributedText,
       handleAttributedText: content.presentation?.handleAttributedText,
       timeAttributedText: content.presentation?.timeAttributedText)
     if optionsGlyph.tintColor !== content.metadataColor {
       optionsGlyph.tintColor = content.metadataColor
     }
+
+    let activeReplyIndicator: FeedPostReplyIndicatorView?
+    if let indicator = content.replyIndicator, let indicatorFrame = content.layout.replyIndicatorFrame {
+      let view = ensureReplyIndicatorView()
+      view.frame = indicatorFrame
+      view.configure(indicator, typography: typography, metadataColor: content.metadataColor)
+      view.onTap = replyIndicatorTapHandler
+      if view.isHidden { view.isHidden = false }
+      activeReplyIndicator = view
+    } else {
+      if let view = replyIndicatorView, !view.isHidden {
+        view.prepareForReuse()
+        view.isHidden = true
+      }
+      activeReplyIndicator = nil
+    }
+
     textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
     textView.onOpenLink = actions.openLink
@@ -283,7 +344,11 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     // Update VoiceOver reading order. When a repost banner or parent post sits above the main
     // post, place `post.<uri>` on `postAccessibilityContainer` (framed to `layout.postContainerFrame`)
     // so each post keeps its exact hosted `PostView` container bounds.
-    var postElements: [UIView] = [avatarView, headerView, optionsButton, textView]
+    var postElements: [UIView] = [avatarView, headerView, optionsButton]
+    if let activeReplyIndicator {
+      postElements.append(activeReplyIndicator)
+    }
+    postElements.append(textView)
     if !activeEmbedViews.isEmpty {
       postElements.append(contentsOf: activeEmbedViews)
     }
@@ -313,19 +378,25 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       contentView.accessibilityElements = postElements
     }
 
-    // Live like/repost counts, as ActionButtonsView's shadow loop does; never relayouts the row.
-    shadowObservation.replace(with: Task { [weak self] in
-      for await merged in await shadowUpdates(uri) {
-        guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
-        state.likeCount = merged.likeCount ?? 0
-        state.isLiked = merged.viewer?.like != nil
-        state.repostCount = merged.repostCount ?? 0
-        state.isReposted = merged.viewer?.repost != nil
-        state.replyCount = merged.replyCount ?? 0
-        self.barState = state
-        self.actionBar.apply(state, counts: self.barCounts)
-      }
-    })
+    // Live like/repost counts. When the coordinator drives shadow updates directly (`shadowUpdates == nil`),
+    // zero Tasks or AsyncStreams are allocated during scrolling; tests or standalone hosts may still
+    // pass a per-cell stream.
+    if let shadowUpdates {
+      shadowObservation.replace(with: Task { [weak self] in
+        for await merged in await shadowUpdates(uri) {
+          guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
+          state.likeCount = merged.likeCount ?? 0
+          state.isLiked = merged.viewer?.like != nil
+          state.repostCount = merged.repostCount ?? 0
+          state.isReposted = merged.viewer?.repost != nil
+          state.replyCount = merged.replyCount ?? 0
+          self.barState = state
+          self.actionBar.apply(state, counts: self.barCounts)
+        }
+      })
+    } else {
+      shadowObservation.replace(with: nil)
+    }
     setNeedsLayout()
   }
 
@@ -373,6 +444,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -397,6 +469,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
       if card.isHidden { card.isHidden = false }
 
       active.append(grid)
@@ -417,6 +490,14 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     // aimed at the author's avatar below.
     contentView.insertSubview(view, belowSubview: avatarView)
     repostBannerView = view
+    return view
+  }
+
+  private func ensureReplyIndicatorView() -> FeedPostReplyIndicatorView {
+    if let replyIndicatorView { return replyIndicatorView }
+    let view = FeedPostReplyIndicatorView()
+    contentView.insertSubview(view, belowSubview: textView)
+    replyIndicatorView = view
     return view
   }
 
@@ -493,6 +574,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     avatarView.prepareForReuse()
     repostBannerView?.prepareForReuse()
     repostBannerView?.isHidden = true
+    replyIndicatorView?.prepareForReuse()
+    replyIndicatorView?.isHidden = true
     parentSectionView?.prepareForReuse()
     parentSectionView?.isHidden = true
     threadLineView?.isHidden = true
@@ -514,6 +597,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     currentPostURI = nil
     currentAuthorDID = nil
     currentReposterDID = nil
+    currentReplyTargetDID = nil
     currentPrimaryImages = nil
     layout = nil
     actions = nil
@@ -565,6 +649,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     }
     avatarView.frame = layout.avatarFrame
     headerView.frame = contentView.bounds
+    if let indicatorFrame = layout.replyIndicatorFrame, let replyIndicatorView, !replyIndicatorView.isHidden {
+      replyIndicatorView.frame = indicatorFrame
+    }
     textView.frame = layout.textFrame
     if let embedLayout = layout.embedLayout {
       switch embedLayout {
@@ -622,6 +709,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     guard let hit = contentView.hitTest(point, with: nil) else { return nil }
     if hit.isDescendant(of: avatarView) { return nil }
     if let repostBannerView, !repostBannerView.isHidden, hit.isDescendant(of: repostBannerView) { return nil }
+    if let replyIndicatorView, !replyIndicatorView.isHidden, hit.isDescendant(of: replyIndicatorView) { return nil }
     if let imageGridView, !imageGridView.isHidden, hit.isDescendant(of: imageGridView) { return nil }
     if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return nil }
     if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return nil }

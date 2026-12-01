@@ -135,11 +135,32 @@ enum NativeFeedRowPreparation {
       accessibilityLabel = formatTimeAgo(from: createdAt, forAccessibility: true, relativeTo: now)
 
       let age = now.timeIntervalSince(createdAt)
-      // Recently published rows change at elapsed-minute boundaries. Older dates can
-      // cross a spoken calendar boundary while their compact month or day stays the same.
+      // Recently published rows change at elapsed-minute boundaries. Older dates change either at
+      // local midnight (for RelativeDateTimeFormatter's named day boundaries) or at an elapsed
+      // hour/day boundary (with a 1-hour DST safety margin for multi-day dates).
       if age >= 60, age < 23 * 3600 {
         let nextMinute = floor(age / 60) + 1
         validRange = now..<createdAt.addingTimeInterval(nextMinute * 60)
+      } else if age >= 23 * 3600 {
+        let calendar = Calendar.current
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+          ?? now.addingTimeInterval(3600)
+        let nextElapsed: Date
+        if age < 25 * 3600 {
+          let nextHour = floor(age / 3600) + 1
+          nextElapsed = createdAt.addingTimeInterval(nextHour * 3600)
+        } else {
+          let nextDay = floor(age / 86_400) + 1
+          let safeDayBoundary = createdAt.addingTimeInterval(nextDay * 86_400 - 3600)
+          if safeDayBoundary > now {
+            nextElapsed = safeDayBoundary
+          } else {
+            let nextMinute = floor(age / 60) + 1
+            nextElapsed = createdAt.addingTimeInterval(nextMinute * 60)
+          }
+        }
+        let upper = min(nextMidnight, nextElapsed)
+        validRange = upper > now ? (now..<upper) : nil
       } else {
         validRange = nil
       }

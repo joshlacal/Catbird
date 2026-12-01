@@ -2,6 +2,47 @@
 import Synchronization
 import UIKit
 
+// MARK: - SF Symbol Cache
+
+/// Caches configured SF Symbol `UIImage`s for native feed row glyphs (verification badges,
+/// repost/reply icons) so vector glyph lookup and rasterization occur once per process instead
+/// of per dequeued cell.
+@MainActor
+enum NativeRowSymbolCache {
+  private struct PointSizeKey: Hashable {
+    let name: String
+    let pointSize: CGFloat
+  }
+
+  private struct FontKey: Hashable {
+    let name: String
+    let font: UIFont
+  }
+
+  private static var byPointSize: [PointSizeKey: UIImage] = [:]
+  private static var byFont: [FontKey: UIImage] = [:]
+
+  static func image(systemName: String, pointSize: CGFloat) -> UIImage? {
+    let key = PointSizeKey(name: systemName, pointSize: pointSize)
+    if let hit = byPointSize[key] { return hit }
+    let config = UIImage.SymbolConfiguration(pointSize: pointSize)
+    guard let image = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
+    if byPointSize.count >= 64 { byPointSize.removeAll(keepingCapacity: true) }
+    byPointSize[key] = image
+    return image
+  }
+
+  static func image(systemName: String, font: UIFont) -> UIImage? {
+    let key = FontKey(name: systemName, font: font)
+    if let hit = byFont[key] { return hit }
+    let config = UIImage.SymbolConfiguration(font: font)
+    guard let image = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
+    if byFont.count >= 64 { byFont.removeAll(keepingCapacity: true) }
+    byFont[key] = image
+    return image
+  }
+}
+
 // MARK: - Single-Line Width Cache
 
 private final class SingleLineWidthCache: Sendable {
@@ -12,6 +53,8 @@ private final class SingleLineWidthCache: Sendable {
     var quoteName: [String: CGFloat] = [:]
     var quoteMetadataZeroKern: [String: CGFloat] = [:]
     var quoteMetadataKern: [String: CGFloat] = [:]
+    var captionZeroKern: [String: CGFloat] = [:]
+    var repostTextZeroKern: [String: CGFloat] = [:]
   }
 
   private static let capacity = 1024
@@ -82,6 +125,28 @@ private final class SingleLineWidthCache: Sendable {
     }
     return measured
   }
+
+  func captionZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+    if text.isEmpty { return 0 }
+    if let hit = state.withLock({ $0.captionZeroKern[text] }) { return hit }
+    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
+    state.withLock {
+      if $0.captionZeroKern.count >= Self.capacity { $0.captionZeroKern.removeAll(keepingCapacity: true) }
+      $0.captionZeroKern[text] = measured
+    }
+    return measured
+  }
+
+  func repostTextZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+    if text.isEmpty { return 0 }
+    if let hit = state.withLock({ $0.repostTextZeroKern[text] }) { return hit }
+    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
+    state.withLock {
+      if $0.repostTextZeroKern.count >= Self.capacity { $0.repostTextZeroKern.removeAll(keepingCapacity: true) }
+      $0.repostTextZeroKern[text] = measured
+    }
+    return measured
+  }
 }
 
 // MARK: - Feed Row Typography
@@ -148,6 +213,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   private let quoteNameMeasureAttributes: [NSAttributedString.Key: Any]
   private let quoteMetadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
   private let quoteMetadataKernMeasureAttributes: [NSAttributedString.Key: Any]
+  private let captionMeasureAttributes: [NSAttributedString.Key: Any]
+  private let repostTextMeasureAttributes: [NSAttributedString.Key: Any]
   private let widthCache = SingleLineWidthCache()
 
   init(
@@ -301,6 +368,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     self.quoteNameMeasureAttributes = [.font: resolvedQuoteName, .kern: CGFloat(0)]
     self.quoteMetadataZeroKernMeasureAttributes = [.font: resolvedQuoteMetadata, .kern: CGFloat(0)]
     self.quoteMetadataKernMeasureAttributes = [.font: resolvedQuoteMetadata, .kern: kerning]
+    self.captionMeasureAttributes = [.font: resolvedCaption, .kern: CGFloat(0)]
+    self.repostTextMeasureAttributes = [.font: self.repostText, .kern: CGFloat(0)]
   }
 
   func singleLineNameWidth(_ text: String) -> CGFloat {
@@ -329,6 +398,18 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     kerning == 0
       ? widthCache.quoteMetadataZeroKernWidth(text, attributes: quoteMetadataZeroKernMeasureAttributes)
       : widthCache.quoteMetadataKernWidth(text, attributes: quoteMetadataKernMeasureAttributes)
+  }
+
+  func singleLineCaptionWidth(_ text: String) -> CGFloat {
+    widthCache.captionZeroKernWidth(text, attributes: captionMeasureAttributes)
+  }
+
+  func singleLinePronounsWidth(_ text: String) -> CGFloat {
+    widthCache.repostTextZeroKernWidth(text, attributes: repostTextMeasureAttributes)
+  }
+
+  func singleLineRepostTextWidth(_ text: String) -> CGFloat {
+    widthCache.repostTextZeroKernWidth(text, attributes: repostTextMeasureAttributes)
   }
 
   static func == (lhs: FeedRowTypography, rhs: FeedRowTypography) -> Bool {

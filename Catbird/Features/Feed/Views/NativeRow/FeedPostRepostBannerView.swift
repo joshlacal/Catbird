@@ -13,6 +13,8 @@ final class FeedPostRepostBannerView: UIView {
   private var badgeKind: VerificationBadgeKind?
   private var currentIconFont: UIFont?
   private var currentBadgePointSize: CGFloat = 0
+  private var currentTypography: FeedRowTypography?
+  private var currentText: String = ""
 
   var onTap: (() -> Void)?
 
@@ -52,9 +54,12 @@ final class FeedPostRepostBannerView: UIView {
     metadataColor: UIColor,
     accentColor: UIColor
   ) {
+    currentTypography = typography
+    currentText = content.text
     if currentIconFont !== typography.subheadline {
       currentIconFont = typography.subheadline
-      iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: typography.subheadline)
+      iconView.image = NativeRowSymbolCache.image(
+        systemName: "arrow.2.squarepath", font: typography.subheadline)
     }
     if iconView.tintColor !== metadataColor {
       iconView.tintColor = metadataColor
@@ -70,14 +75,12 @@ final class FeedPostRepostBannerView: UIView {
     }
 
     if let verification = content.verification {
-      if badgeKind != verification {
-        badgeKind = verification
-        badgeView.image = UIImage(systemName: verification.symbolName)
-      }
       let badgePointSize = typography.altBadgeRegular.pointSize
-      if currentBadgePointSize != badgePointSize {
+      if badgeKind != verification || currentBadgePointSize != badgePointSize {
+        badgeKind = verification
         currentBadgePointSize = badgePointSize
-        badgeView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: badgePointSize)
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgePointSize)
       }
       if badgeView.tintColor !== accentColor {
         badgeView.tintColor = accentColor
@@ -94,12 +97,13 @@ final class FeedPostRepostBannerView: UIView {
   func prepareForReuse() {
     onTap = nil
     accessibilityLabel = nil
+    currentText = ""
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     let lead = FeedRowMetrics.repostBannerLeadInset
-    let iconSize = iconView.intrinsicContentSize
+    let iconSize = iconView.image?.size ?? iconView.intrinsicContentSize
     let iconW = max(0, iconSize.width)
     let iconH = max(0, iconSize.height)
     iconView.frame = CGRect(
@@ -110,13 +114,21 @@ final class FeedPostRepostBannerView: UIView {
     )
 
     let hasBadge = !badgeView.isHidden
-    let badgeSize = hasBadge ? badgeView.intrinsicContentSize : .zero
+    let badgeSize = hasBadge ? (badgeView.image?.size ?? badgeView.intrinsicContentSize) : .zero
     let badgeReserved = hasBadge ? (Space.xs + badgeSize.width) : 0
     let textX = iconView.frame.maxX + Space.xs
     let maxTextWidth = max(0, bounds.width - textX - badgeReserved)
-    let textFit = label.sizeThatFits(CGSize(width: maxTextWidth, height: bounds.height))
-    let textW = min(maxTextWidth, ceil(textFit.width))
-    let textH = ceil(textFit.height)
+    let measuredW: CGFloat
+    let textH: CGFloat
+    if let currentTypography {
+      measuredW = currentTypography.singleLineRepostTextWidth(currentText)
+      textH = ceil(currentTypography.repostText.lineHeight)
+    } else {
+      let textFit = label.sizeThatFits(CGSize(width: maxTextWidth, height: bounds.height))
+      measuredW = ceil(textFit.width)
+      textH = ceil(textFit.height)
+    }
+    let textW = min(maxTextWidth, measuredW)
     // Mirrors RepostHeaderView's `.offset(y: -2)` vertical optical alignment.
     label.frame = CGRect(
       x: textX,

@@ -17,6 +17,8 @@ final class FeedPostHeaderLineView: UIView {
   private let handleLabel = UILabel()
   private let timeLabel = UILabel()
   private let badgeView = UIImageView()
+  private var pronounsPill: UIView?
+  private var pronounsLabel: UILabel?
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
 
@@ -24,6 +26,7 @@ final class FeedPostHeaderLineView: UIView {
   var handleLabelForTesting: UILabel { handleLabel }
   var timeLabelForTesting: UILabel { timeLabel }
   var badgeViewForTesting: UIImageView { badgeView }
+  var pronounsLabelForTesting: UILabel? { pronounsLabel }
 
   /// Custom actions VoiceOver offers on the name element, such as the row's "Open post".
   var nameAccessibilityActions: [UIAccessibilityCustomAction] {
@@ -65,14 +68,16 @@ final class FeedPostHeaderLineView: UIView {
     _ layout: FeedRowLayout, displayName: String, handle: String, timeText: String,
     timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
     metadataColor: UIColor, originX: CGFloat, hideVerificationBadges: Bool,
+    pronouns: String? = nil,
     nameAttributedText: NSAttributedString? = nil,
     handleAttributedText: NSAttributedString? = nil,
     timeAttributedText: NSAttributedString? = nil
   ) {
     configure(
-      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, handleFrame: layout.handleFrame,
-      timeFrame: layout.timeFrame, displayName: displayName, handle: handle, timeText: timeText,
-      timeAccessibilityLabel: timeAccessibilityLabel, verification: verification, typography: typography,
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, pronounsFrame: layout.pronounsFrame,
+      handleFrame: layout.handleFrame, timeFrame: layout.timeFrame, displayName: displayName,
+      handle: handle, timeText: timeText, timeAccessibilityLabel: timeAccessibilityLabel,
+      verification: verification, pronouns: pronouns, typography: typography,
       metadataColor: metadataColor, origin: CGPoint(x: originX, y: 0),
       hideVerificationBadges: hideVerificationBadges, nameAttributedText: nameAttributedText,
       handleAttributedText: handleAttributedText, timeAttributedText: timeAttributedText)
@@ -81,9 +86,10 @@ final class FeedPostHeaderLineView: UIView {
   /// Configures the header line using explicit frames offset by `origin`, allowing reuse inside
   /// nested containers (such as a parent post section).
   func configure(
-    nameFrame: CGRect, badgeFrame: CGRect?, handleFrame: CGRect?, timeFrame: CGRect,
+    nameFrame: CGRect, badgeFrame: CGRect?, pronounsFrame: CGRect? = nil, handleFrame: CGRect?, timeFrame: CGRect,
     displayName: String, handle: String, timeText: String,
-    timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
+    timeAccessibilityLabel: String, verification: VerificationBadgeKind?, pronouns: String? = nil,
+    typography: FeedRowTypography,
     metadataColor: UIColor, origin: CGPoint, hideVerificationBadges: Bool,
     nameAttributedText: NSAttributedString? = nil,
     handleAttributedText: NSAttributedString? = nil,
@@ -120,20 +126,69 @@ final class FeedPostHeaderLineView: UIView {
     timeLabel.frame = local(timeFrame, typography.metadataLine)
 
     if let badgeFrame, let verification, !hideVerificationBadges {
-      if badgeKind != verification {
+      if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
         badgeKind = verification
-        badgeView.image = UIImage(systemName: verification.symbolName)
-        badgeView.accessibilityLabel = verification.accessibilityLabel
-      }
-      if badgeSymbolSide != badgeFrame.height {
         badgeSymbolSide = badgeFrame.height
-        badgeView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: badgeFrame.height)
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgeFrame.height)
+        badgeView.accessibilityLabel = verification.accessibilityLabel
       }
       badgeView.frame = local(badgeFrame, nil)
       if badgeView.isHidden { badgeView.isHidden = false }
     } else if !badgeView.isHidden {
       badgeView.isHidden = true
     }
+
+    if let pronounsFrame, let pronouns, !pronouns.isEmpty {
+      let (pill, label) = ensurePronounsPill()
+      pill.frame = local(pronounsFrame, nil)
+      if label.font !== typography.repostText {
+        label.font = typography.repostText
+      }
+      label.textColor = metadataColor.withAlphaComponent(0.9)
+      if label.text != pronouns {
+        label.text = pronouns
+      }
+      let padH = FeedRowMetrics.pronounsHorizontalPadding
+      let padTop = FeedRowMetrics.pronounsTopPadding
+      let padBottom = FeedRowMetrics.pronounsBottomPadding
+      label.frame = CGRect(
+        x: padH,
+        y: padTop,
+        width: max(0, pill.bounds.width - padH * 2),
+        height: max(0, pill.bounds.height - padTop - padBottom)
+      )
+      if pill.isHidden {
+        pill.isHidden = false
+        accessibilityElements = [nameLabel, badgeView, label, handleLabel, timeLabel]
+      }
+    } else if let pill = pronounsPill, !pill.isHidden {
+      pill.isHidden = true
+      accessibilityElements = [nameLabel, badgeView, handleLabel, timeLabel]
+    }
+  }
+
+  private func ensurePronounsPill() -> (UIView, UILabel) {
+    if let pronounsPill, let pronounsLabel {
+      return (pronounsPill, pronounsLabel)
+    }
+    let pill = UIView()
+    pill.clipsToBounds = true
+    pill.applyCatbirdCornerRadius(.md)
+    pill.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.1)
+    pill.isUserInteractionEnabled = false
+    pill.isHidden = true
+
+    let label = UILabel()
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
+    label.isAccessibilityElement = true
+    pill.addSubview(label)
+    addSubview(pill)
+
+    pronounsPill = pill
+    pronounsLabel = label
+    return (pill, label)
   }
 
   /// A header label's attributes. At "Tight" (`paragraphStyle`) they carry the constant line height

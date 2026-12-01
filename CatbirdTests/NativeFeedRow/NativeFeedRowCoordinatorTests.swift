@@ -526,8 +526,83 @@ struct NativeFeedRowCoordinatorTests {
     #expect(replyContent.layout.parentPostLayout != nil)
     #expect(replyContent.layout.threadLineFrame != nil)
 
-    #expect(fixture.coordinator.nativeRow(forPostID: deepReply.id) == nil)
+    let deepRow = try #require(fixture.coordinator.nativeRow(forPostID: deepReply.id))
+    let deepContent = try #require(fixture.coordinator.content(for: deepRow, width: 402))
+    #expect(deepContent.parentPost?.replyIndicator?.targetHandle == "grandparent.test")
+    #expect(deepContent.layout.parentPostLayout?.replyIndicatorFrame != nil)
+
     #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
+  }
+
+  @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")
+  func expandedNativeCoverageAndImagePrefetch() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let pronounsPost = try FeedRowTestPosts.cachedPost(
+      text: "hello pronouns", langs: ["en"], pronouns: "they/them", postKey: "exp-pronouns")
+    let repostedReply = try FeedRowTestPosts.cachedPost(
+      text: "reposted reply", langs: ["en"], asReply: true, asRepost: true, postKey: "exp-rt-reply")
+    let quotedExternal = try FeedRowTestPosts.cachedPost(
+      text: "check this link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true),
+      postKey: "exp-q-ext")
+    let imagesPost = try FeedRowTestPosts.cachedPost(
+      text: "photos", langs: ["en"], embed: FeedRowTestPosts.imagesEmbed(count: 2), postKey: "exp-imgs")
+    fixture.show([pronounsPost, repostedReply, quotedExternal, imagesPost])
+
+    let pRow = try #require(fixture.coordinator.nativeRow(forPostID: pronounsPost.id))
+    let pContent = try #require(fixture.coordinator.content(for: pRow, width: 402))
+    #expect(pContent.pronouns == "they/them")
+    #expect(pContent.layout.pronounsFrame != nil)
+
+    let rtRow = try #require(fixture.coordinator.nativeRow(forPostID: repostedReply.id))
+    let rtContent = try #require(fixture.coordinator.content(for: rtRow, width: 402))
+    #expect(rtContent.repost != nil)
+    #expect(rtContent.parentPost == nil)
+    #expect(rtContent.replyIndicator?.targetHandle == "parent.test")
+    #expect(rtContent.layout.replyIndicatorFrame != nil)
+
+    let qRow = try #require(fixture.coordinator.nativeRow(forPostID: quotedExternal.id))
+    let qContent = try #require(fixture.coordinator.content(for: qRow, width: 402))
+    if case .quote(let q)? = qContent.embed, case .quote(let qLayout)? = qContent.layout.embedLayout {
+      #expect(q.external?.authority == "example.org")
+      #expect(qLayout.externalLayout != nil)
+    } else {
+      Issue.record("Expected native quote with nested external embed")
+    }
+    let qRequests = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: qRow, layout: qContent.layout, scale: 3)
+    #expect(qRequests.contains { $0.url?.absoluteString == "https://cdn.example.test/quoted-link-thumb.jpg" })
+
+    let imgRow = try #require(fixture.coordinator.nativeRow(forPostID: imagesPost.id))
+    let imgContent = try #require(fixture.coordinator.content(for: imgRow, width: 402))
+    let imgRequests = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: imgRow, layout: imgContent.layout, scale: 3)
+    #expect(imgRequests.count >= 2)
+    #expect(imgRequests.allSatisfy { !$0.processors.isEmpty || $0.userInfo[.thumbnailKey] != nil })
+  }
+
+  @Test("Frame-0 content reads synchronous shadow state and RowTime stays cached for older posts")
+  func synchronousShadowAndOlderRowTimeCaching() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let post = try FeedRowTestPosts.cachedPost(likeCount: 4, postKey: "syncshadow", liked: false)
+    fixture.show([post])
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
+    let uri = row.postURIString
+
+    await fixture.appState.postShadowManager.setLiked(postUri: uri, isLiked: true)
+    let content = try #require(fixture.coordinator.content(for: row, width: 402))
+    #expect(content.actionBarState.isLiked)
+    #expect(content.actionBarState.likeCount == 5)
+
+    // Older posts (>= 23h) cache RowTime across repeated scroll checks instead of reformatting.
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let threeDaysAgo = now.addingTimeInterval(-3 * 86_400 - 3600 * 5)
+    let rowTime = NativeFeedRowPreparation.RowTime(createdAt: threeDaysAgo, now: now)
+    #expect(rowTime.isStillValid(for: threeDaysAgo, at: now.addingTimeInterval(30)))
+    #expect(rowTime.isStillValid(for: threeDaysAgo, at: now.addingTimeInterval(600)))
   }
 
   /// `operation`'s result, or `nil` if it has not finished within two seconds, so a stream that

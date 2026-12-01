@@ -28,6 +28,8 @@ final class FeedRowLayoutStore {
     let timeText: String
     /// Follows the hide-verification-badges preference and decides whether a badge frame exists.
     let verificationSymbol: String?
+    let pronouns: String?
+    let hasReplyIndicator: Bool
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
@@ -40,6 +42,8 @@ final class FeedRowLayoutStore {
     let parentTimeText: String?
     /// Follows hide-verification-badges for the parent post.
     let parentVerificationSymbol: String?
+    let parentPronouns: String?
+    let parentHasReplyIndicator: Bool
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
 
@@ -51,6 +55,8 @@ final class FeedRowLayoutStore {
       handle = input.handle
       timeText = input.timeText
       verificationSymbol = input.verificationSymbol
+      pronouns = input.pronouns
+      hasReplyIndicator = input.hasReplyIndicator
       signature = input.contentSignature
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
@@ -59,6 +65,8 @@ final class FeedRowLayoutStore {
       hasParentPost = input.parentPost != nil
       parentTimeText = input.parentPost?.timeText
       parentVerificationSymbol = input.parentPost?.verificationSymbol
+      parentPronouns = input.parentPost?.pronouns
+      parentHasReplyIndicator = input.parentPost?.hasReplyIndicator ?? false
       parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
     }
   }

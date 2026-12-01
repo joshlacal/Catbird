@@ -596,6 +596,54 @@ struct NativeFeedPostCellTests {
     #expect(threadLine.isHidden)
   }
 
+  @Test("Pronouns pill, reply indicator, direct shadow push, and lazy action bar labels work cleanly")
+  func pronounsReplyIndicatorAndDirectShadowPush() throws {
+    let recorder = ActionRecorder()
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let base = try NativeFeedRowTestFactory.content(text: "hello world", postKey: "directpush")
+    let replyAttr = NSAttributedString(string: "In reply to @grandparent.test")
+    let indicator = NativeFeedRowReplyIndicatorContent(
+      targetDID: "did:plc:grandparent", targetHandle: "grandparent.test", attributedText: replyAttr)
+    let input = FeedRowLayoutInput(
+      postID: "directpush", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, pronouns: "she/her", hasReplyIndicator: true)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL,
+      pronouns: "she/her", replyIndicator: indicator)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
+    layOut(cell, content)
+
+    #expect(cell.headerViewForTesting.pronounsLabelForTesting?.text == "she/her")
+    let indicatorView = try #require(cell.replyIndicatorViewForTesting)
+    #expect(!indicatorView.isHidden)
+    #expect(indicatorView.accessibilityActivate())
+    #expect(recorder.openedProfiles == ["did:plc:grandparent"])
+    if let indFrame = layout.replyIndicatorFrame {
+      #expect(cell.tapOpensPost(at: center(of: indFrame)) == false)
+    }
+
+    // Lazy accessibility labels resolve accurately when queried.
+    let likeButton = try #require(cell.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "likeButton" })
+    #expect(likeButton.accessibilityLabel?.contains("Like") == true)
+
+    // Coordinator-pushed shadow update updates action bar without per-cell async streams.
+    let updated = try liked(base.post, likeCount: 42)
+    cell.applyShadowUpdate(uri: base.post.uri.uriString(), merged: updated)
+    #expect(likeButton.accessibilityLabel?.contains("Unlike") == true)
+    #expect(likeButton.accessibilityLabel?.contains("42") == true)
+
+    cell.prepareForReuse()
+    #expect(indicatorView.isHidden)
+  }
+
   // MARK: - Helpers
 
   private func layOut(_ cell: NativeFeedPostCell, _ content: NativeFeedRowContent) {

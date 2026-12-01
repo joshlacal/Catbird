@@ -18,6 +18,7 @@ final class FeedPostParentSectionView: UIView {
   private let actionBar = FeedActionBarView.dequeueReusable()
   private let optionsButton = PostOptionsMenuButtonView.dequeueReusable()
   private let optionsGlyph = UIImageView(image: UIImage(systemName: "ellipsis"))
+  private var replyIndicatorView: FeedPostReplyIndicatorView?
   private var imageGridView: FeedPostImageGridView?
   private var externalEmbedView: FeedPostExternalEmbedView?
   private var quoteCardView: FeedPostQuoteCardView?
@@ -27,6 +28,7 @@ final class FeedPostParentSectionView: UIView {
   private(set) var post: AppBskyFeedDefs.PostView?
   private var currentPostURI: String?
   private var currentAuthorDID: String?
+  private var currentReplyTargetDID: String?
   private var currentPrimaryImages: [AppBskyEmbedImages.ViewImage]?
   private var actions: NativeFeedRowActions?
   private var cachedActionBarActions: FeedActionBarActions?
@@ -36,6 +38,10 @@ final class FeedPostParentSectionView: UIView {
 
   private lazy var avatarTapHandler: () -> Void = { [weak self] in
     guard let self, let did = self.currentAuthorDID, let actions = self.actions else { return }
+    actions.openProfile(did)
+  }
+  private lazy var replyIndicatorTapHandler: () -> Void = { [weak self] in
+    guard let self, let did = self.currentReplyTargetDID, let actions = self.actions else { return }
     actions.openProfile(did)
   }
   private lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
@@ -76,11 +82,25 @@ final class FeedPostParentSectionView: UIView {
     return resolved
   }
 
+  var postURI: String? { currentPostURI ?? post?.uri.uriString() }
+
+  func applyShadowUpdate(merged: AppBskyFeedDefs.PostView) {
+    guard var state = barState else { return }
+    state.likeCount = merged.likeCount ?? 0
+    state.isLiked = merged.viewer?.like != nil
+    state.repostCount = merged.repostCount ?? 0
+    state.isReposted = merged.viewer?.repost != nil
+    state.replyCount = merged.replyCount ?? 0
+    barState = state
+    actionBar.apply(state, counts: barCounts)
+  }
+
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
   var headerViewForTesting: FeedPostHeaderLineView { headerView }
   var textViewForTesting: FeedPostTextView { textView }
   var actionBarForTesting: FeedActionBarView { actionBar }
   var optionsButtonForTesting: PostOptionsMenuButtonView { optionsButton }
+  var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { replyIndicatorView }
   var imageGridViewForTesting: FeedPostImageGridView? { imageGridView }
   var externalEmbedViewForTesting: FeedPostExternalEmbedView? { externalEmbedView }
   var quoteCardViewForTesting: FeedPostQuoteCardView? { quoteCardView }
@@ -121,13 +141,14 @@ final class FeedPostParentSectionView: UIView {
     cardColors: NativeFeedRowCardColors,
     largerAltTextBadges: Bool,
     actions: NativeFeedRowActions,
-    shadowUpdates: @escaping @Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>
+    shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
   ) {
     sectionLayout = layout
     post = content.post
     let uri = content.actionBarState.postURI
     currentPostURI = uri
     currentAuthorDID = content.presentation?.authorDID ?? content.post.author.did.didString()
+    currentReplyTargetDID = content.replyIndicator?.targetDID
     currentPrimaryImages = nil
     self.actions = actions
     cachedActionBarActions = nil
@@ -144,10 +165,11 @@ final class FeedPostParentSectionView: UIView {
     avatarView.onTap = avatarTapHandler
 
     headerView.configure(
-      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, handleFrame: layout.handleFrame,
-      timeFrame: layout.timeFrame, displayName: content.displayName, handle: content.handle,
-      timeText: content.timeText, timeAccessibilityLabel: content.timeAccessibilityLabel,
-      verification: content.verification, typography: typography, metadataColor: metadataColor,
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, pronounsFrame: layout.pronounsFrame,
+      handleFrame: layout.handleFrame, timeFrame: layout.timeFrame, displayName: content.displayName,
+      handle: content.handle, timeText: content.timeText,
+      timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
+      pronouns: content.pronouns, typography: typography, metadataColor: metadataColor,
       origin: origin, hideVerificationBadges: false,
       nameAttributedText: content.presentation?.nameAttributedText,
       handleAttributedText: content.presentation?.handleAttributedText,
@@ -156,6 +178,23 @@ final class FeedPostParentSectionView: UIView {
     if optionsGlyph.tintColor !== metadataColor {
       optionsGlyph.tintColor = metadataColor
     }
+
+    let activeReplyIndicator: FeedPostReplyIndicatorView?
+    if let indicator = content.replyIndicator, let indicatorFrame = layout.replyIndicatorFrame {
+      let view = ensureReplyIndicatorView()
+      view.frame = indicatorFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+      view.configure(indicator, typography: typography, metadataColor: metadataColor)
+      view.onTap = replyIndicatorTapHandler
+      if view.isHidden { view.isHidden = false }
+      activeReplyIndicator = view
+    } else {
+      if let view = replyIndicatorView, !view.isHidden {
+        view.prepareForReuse()
+        view.isHidden = true
+      }
+      activeReplyIndicator = nil
+    }
+
     textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
     textView.onOpenLink = actions.openLink
@@ -174,31 +213,41 @@ final class FeedPostParentSectionView: UIView {
     actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
     optionsButton.makeItems = optionsMenuProvider
 
-    var elements: [UIView] = [avatarView, headerView, optionsButton, textView]
+    var elements: [UIView] = [avatarView, headerView, optionsButton]
+    if let activeReplyIndicator {
+      elements.append(activeReplyIndicator)
+    }
+    elements.append(textView)
     if !activeEmbedViews.isEmpty {
       elements.append(contentsOf: activeEmbedViews)
     }
     elements.append(actionBar)
     accessibilityElements = elements
 
-    shadowObservation.replace(with: Task { [weak self] in
-      for await merged in await shadowUpdates(uri) {
-        guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
-        state.likeCount = merged.likeCount ?? 0
-        state.isLiked = merged.viewer?.like != nil
-        state.repostCount = merged.repostCount ?? 0
-        state.isReposted = merged.viewer?.repost != nil
-        state.replyCount = merged.replyCount ?? 0
-        self.barState = state
-        self.actionBar.apply(state, counts: self.barCounts)
-      }
-    })
+    if let shadowUpdates {
+      shadowObservation.replace(with: Task { [weak self] in
+        for await merged in await shadowUpdates(uri) {
+          guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
+          state.likeCount = merged.likeCount ?? 0
+          state.isLiked = merged.viewer?.like != nil
+          state.repostCount = merged.repostCount ?? 0
+          state.isReposted = merged.viewer?.repost != nil
+          state.replyCount = merged.replyCount ?? 0
+          self.barState = state
+          self.actionBar.apply(state, counts: self.barCounts)
+        }
+      })
+    } else {
+      shadowObservation.replace(with: nil)
+    }
     setNeedsLayout()
   }
 
   func prepareForReuse() {
     shadowObservation.replace(with: nil)
     avatarView.prepareForReuse()
+    replyIndicatorView?.prepareForReuse()
+    replyIndicatorView?.isHidden = true
     imageGridView?.prepareForReuse()
     imageGridView?.isHidden = true
     externalEmbedView?.prepareForReuse()
@@ -213,6 +262,7 @@ final class FeedPostParentSectionView: UIView {
     post = nil
     currentPostURI = nil
     currentAuthorDID = nil
+    currentReplyTargetDID = nil
     currentPrimaryImages = nil
     sectionLayout = nil
     actions = nil
@@ -234,6 +284,9 @@ final class FeedPostParentSectionView: UIView {
 
     avatarView.frame = local(layout.avatarFrame)
     headerView.frame = bounds
+    if let indicatorFrame = layout.replyIndicatorFrame, let replyIndicatorView, !replyIndicatorView.isHidden {
+      replyIndicatorView.frame = local(indicatorFrame)
+    }
     textView.frame = local(layout.textFrame)
     if let embedLayout = layout.embedLayout {
       switch embedLayout {
@@ -259,6 +312,7 @@ final class FeedPostParentSectionView: UIView {
   func tapOpensPost(at point: CGPoint) -> Bool {
     guard let hit = hitTest(point, with: nil) else { return false }
     if hit.isDescendant(of: avatarView) { return false }
+    if let replyIndicatorView, !replyIndicatorView.isHidden, hit.isDescendant(of: replyIndicatorView) { return false }
     if let imageGridView, !imageGridView.isHidden, hit.isDescendant(of: imageGridView) { return false }
     if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return false }
     if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return false }
@@ -328,6 +382,7 @@ final class FeedPostParentSectionView: UIView {
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -352,6 +407,7 @@ final class FeedPostParentSectionView: UIView {
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
       if card.isHidden { card.isHidden = false }
 
       active.append(grid)
@@ -363,6 +419,14 @@ final class FeedPostParentSectionView: UIView {
       hideQuoteCardIfNeeded()
     }
     return active
+  }
+
+  private func ensureReplyIndicatorView() -> FeedPostReplyIndicatorView {
+    if let replyIndicatorView { return replyIndicatorView }
+    let view = FeedPostReplyIndicatorView()
+    insertSubview(view, belowSubview: textView)
+    replyIndicatorView = view
+    return view
   }
 
   private func ensureImageGridView() -> FeedPostImageGridView {

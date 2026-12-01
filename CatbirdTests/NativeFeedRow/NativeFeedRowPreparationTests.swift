@@ -509,7 +509,7 @@ struct NativeFeedRowPreparationTests {
     }
   }
 
-  @Test("Only recent timestamps are reused, and only until the next minute")
+  @Test("Sub-minute timestamps do not cache; minute and older timestamps expire at their next boundary")
   func timeCacheExpires() {
     let createdAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
     for age: TimeInterval in [60.5, 3_607, 82_797] {
@@ -521,10 +521,18 @@ struct NativeFeedRowPreparationTests {
       #expect(!time.isStillValid(for: createdAt, at: boundary))
       #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(-1)))
     }
-    for age: TimeInterval in [5, 23 * 3600, 2 * 86_400, 23_756_407] {
-      let now = createdAt.addingTimeInterval(age)
+    do {
+      let now = createdAt.addingTimeInterval(5)
       let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
       #expect(!time.isStillValid(for: createdAt, at: now))
+      #expect(time.accessibilityLabel == Self.spokenFormatter(locale: .current).localizedString(for: createdAt, relativeTo: now))
+    }
+    for age: TimeInterval in [23 * 3600, 2 * 86_400, 23_756_407] {
+      let now = createdAt.addingTimeInterval(age)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
+      #expect(time.isStillValid(for: createdAt, at: now))
+      #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(-1)))
+      #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(86_401)))
       #expect(time.accessibilityLabel == Self.spokenFormatter(locale: .current).localizedString(for: createdAt, relativeTo: now))
     }
   }
@@ -556,7 +564,7 @@ struct NativeFeedRowPreparationTests {
     let decidedHere = [
       try FeedRowTestPosts.cachedPost(text: "native one", postKey: "countnative1"),
       try FeedRowTestPosts.cachedPost(text: "embed", embed: FeedRowTestPosts.videoEmbed(), postKey: "countembed"),
-      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyWithGrandparent: true, postKey: "countreply"),
+      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyParentNotFound: true, postKey: "countreply"),
     ]
     let prepared = [
       try FeedRowTestPosts.cachedPost(text: "native two", postKey: "countnative2"),

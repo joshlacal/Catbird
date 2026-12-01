@@ -141,6 +141,14 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .hosted(.embed))
   }
 
+  @Test("Web Tile external links stay hosted")
+  func webTileExternalHosts() throws {
+    let tilePost = try FeedRowTestPosts.cachedPost(
+      text: "play this tile", langs: ["en"],
+      embed: FeedRowTestPosts.externalEmbed(uri: "https://appmosphe.re/did:plc:z72i7hdynmk6r22z27h6tvur/3lbx2x2x2x2"))
+    #expect(classify(tilePost) == .hosted(.embed))
+  }
+
   @Test("System-labeled external links stay hosted")
   func labeledExternalEmbedHosts() throws {
     let warn = try F.label("!warn")
@@ -149,7 +157,7 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .hosted(.embed))
   }
 
-  @Test("Standard quote posts (with 0 or 1 image) and image+quote recordWithMedia render natively")
+  @Test("Standard quote posts (with 0, image, or web link embed) and image+quote recordWithMedia render natively")
   func quoteAndRecordWithMediaAreNative() throws {
     let plainQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed())
@@ -158,6 +166,10 @@ struct NativeFeedRowSupportTests {
     let imageQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting photo", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withImage: true))
     #expect(classify(imageQuote) == .native)
+
+    let externalQuote = try FeedRowTestPosts.cachedPost(
+      text: "quoting link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true))
+    #expect(classify(externalQuote) == .native)
 
     let rwm = try FeedRowTestPosts.cachedPost(
       text: "media + quote", langs: ["en"], embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2))
@@ -191,10 +203,14 @@ struct NativeFeedRowSupportTests {
     #expect(classify(blockedPost) == .hosted(.embed))
   }
 
-  @Test("Standard 2-post replies render natively")
+  @Test("Standard 2-post replies (including grandparent reply indicator) render natively")
   func standardTwoPostReplyIsNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "reply", langs: ["en"], asReply: true)
     #expect(classify(post) == .native)
+
+    let grandparent = try FeedRowTestPosts.cachedPost(
+      text: "deep reply", langs: ["en"], asReply: true, replyWithGrandparent: true)
+    #expect(classify(grandparent) == .native)
 
     let parentWithImages = try FeedRowTestPosts.cachedPost(
       text: "reply to photo", langs: ["en"], asReply: true,
@@ -202,12 +218,8 @@ struct NativeFeedRowSupportTests {
     #expect(classify(parentWithImages) == .native)
   }
 
-  @Test("Replies with grandparent, non-post parent, or unsupported parent stay hosted")
+  @Test("Replies with non-post parent or unsupported parent stay hosted")
   func unsupportedReplyContextsHost() throws {
-    let grandparent = try FeedRowTestPosts.cachedPost(
-      text: "deep reply", langs: ["en"], asReply: true, replyWithGrandparent: true)
-    #expect(classify(grandparent) == .hosted(.replyContext))
-
     let notFound = try FeedRowTestPosts.cachedPost(
       text: "orphaned", langs: ["en"], asReply: true, replyParentNotFound: true)
     #expect(classify(notFound) == .hosted(.replyContext))
@@ -226,16 +238,13 @@ struct NativeFeedRowSupportTests {
     #expect(classify(botParent) == .hosted(.replyContext))
   }
 
-  @Test("Standard reposts render natively")
+  @Test("Standard reposts and reposted replies render natively")
   func repostIsNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "rt", langs: ["en"], asRepost: true)
     #expect(classify(post) == .native)
-  }
 
-  @Test("A reposted reply is hosted for its reply context")
-  func repostedReplyHosts() throws {
-    let post = try FeedRowTestPosts.cachedPost(text: "rt", langs: ["en"], asReply: true, asRepost: true)
-    #expect(classify(post) == .hosted(.replyContext))
+    let repostedReply = try FeedRowTestPosts.cachedPost(text: "rt", langs: ["en"], asReply: true, asRepost: true)
+    #expect(classify(repostedReply) == .native)
   }
 
   @Test("Pins from the feed are hosted")
@@ -448,10 +457,10 @@ struct NativeFeedRowSupportTests {
     #expect(classify(long) == .native, "with the setting off the label is not shown")
   }
 
-  @Test("Authors with pronouns are hosted")
-  func pronounsHost() throws {
+  @Test("Authors with pronouns render natively")
+  func pronounsAreNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], pronouns: "they/them")
-    #expect(classify(post) == .hosted(.pronouns))
+    #expect(classify(post) == .native)
   }
 
   @Test("Empty pronouns show nothing")

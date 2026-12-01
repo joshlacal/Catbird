@@ -1,4 +1,5 @@
 #if os(iOS)
+import Nuke
 import OSLog
 import Petrel
 import SwiftUI
@@ -42,10 +43,12 @@ final class NativeFeedRowCoordinator {
 
   /// A post the native cell supports, with everything that does not change with the clock or the
   /// width already resolved.
-  /// `@unchecked Sendable`: an immutable value; the attributed text, with its fonts and colours,
-  /// is never mutated after `decide` builds it, so a row decided off the main actor can be handed
-  /// to it.
-  struct Row: @unchecked Sendable {
+  /// Reference type (`final class`, immutable) so passing `Row` across `Decision`, dictionary
+  /// lookups, cell dequeue, and `content(for:)` copies an 8-byte pointer instead of multi-KB
+  /// `AppBskyFeedDefs.PostView` value structs.
+  /// `@unchecked Sendable`: every stored property is immutable and thread-safe once `decide`
+  /// builds it, so a row decided off the main actor can be handed to it.
+  final class Row: @unchecked Sendable {
     let postID: String
     let post: AppBskyFeedDefs.PostView
     let postURIString: String
@@ -60,6 +63,8 @@ final class NativeFeedRowCoordinator {
     let handleAttributedText: NSAttributedString
     /// `nil` for a blank display name and when badges are hidden, as on the hosted row.
     let verification: VerificationBadgeKind?
+    let pronouns: String?
+    let replyIndicator: NativeFeedRowReplyIndicatorContent?
     let text: NSAttributedString
     let signature: FeedPostContentSignature
     /// The post's reply, repost and like counts as the action bar draws them.
@@ -76,8 +81,56 @@ final class NativeFeedRowCoordinator {
     /// Optional parent post resolved off the main actor for 2-post reply context rows.
     let parentPost: PreparedParentPost?
 
+    init(
+      postID: String,
+      post: AppBskyFeedDefs.PostView,
+      postURIString: String,
+      authorDIDString: String,
+      contentAccessibilityIdentifier: String,
+      avatarAccessibilityLabel: String,
+      createdAt: Date,
+      displayName: String,
+      handle: String,
+      nameAttributedText: NSAttributedString,
+      handleAttributedText: NSAttributedString,
+      verification: VerificationBadgeKind?,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      text: NSAttributedString,
+      signature: FeedPostContentSignature,
+      counts: FeedActionBarCounts,
+      canCopyLink: Bool,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent?,
+      embed: PreparedEmbed?,
+      parentPost: PreparedParentPost?
+    ) {
+      self.postID = postID
+      self.post = post
+      self.postURIString = postURIString
+      self.authorDIDString = authorDIDString
+      self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
+      self.avatarAccessibilityLabel = avatarAccessibilityLabel
+      self.createdAt = createdAt
+      self.displayName = displayName
+      self.handle = handle
+      self.nameAttributedText = nameAttributedText
+      self.handleAttributedText = handleAttributedText
+      self.verification = verification
+      self.pronouns = pronouns
+      self.replyIndicator = replyIndicator
+      self.text = text
+      self.signature = signature
+      self.counts = counts
+      self.canCopyLink = canCopyLink
+      self.avatarURL = avatarURL
+      self.repost = repost
+      self.embed = embed
+      self.parentPost = parentPost
+    }
+
     /// Clock-independent parent post payload resolved in `decide`.
-    struct PreparedParentPost: @unchecked Sendable {
+    final class PreparedParentPost: @unchecked Sendable {
       let post: AppBskyFeedDefs.PostView
       let postURIString: String
       let authorDIDString: String
@@ -89,11 +142,53 @@ final class NativeFeedRowCoordinator {
       let nameAttributedText: NSAttributedString
       let handleAttributedText: NSAttributedString
       let verification: VerificationBadgeKind?
+      let pronouns: String?
+      let replyIndicator: NativeFeedRowReplyIndicatorContent?
       let text: NSAttributedString
       let counts: FeedActionBarCounts
       let canCopyLink: Bool
       let avatarURL: URL?
       let embed: PreparedEmbed?
+
+      init(
+        post: AppBskyFeedDefs.PostView,
+        postURIString: String,
+        authorDIDString: String,
+        contentAccessibilityIdentifier: String,
+        avatarAccessibilityLabel: String,
+        createdAt: Date,
+        displayName: String,
+        handle: String,
+        nameAttributedText: NSAttributedString,
+        handleAttributedText: NSAttributedString,
+        verification: VerificationBadgeKind?,
+        pronouns: String? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        text: NSAttributedString,
+        counts: FeedActionBarCounts,
+        canCopyLink: Bool,
+        avatarURL: URL?,
+        embed: PreparedEmbed?
+      ) {
+        self.post = post
+        self.postURIString = postURIString
+        self.authorDIDString = authorDIDString
+        self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
+        self.avatarAccessibilityLabel = avatarAccessibilityLabel
+        self.createdAt = createdAt
+        self.displayName = displayName
+        self.handle = handle
+        self.nameAttributedText = nameAttributedText
+        self.handleAttributedText = handleAttributedText
+        self.verification = verification
+        self.pronouns = pronouns
+        self.replyIndicator = replyIndicator
+        self.text = text
+        self.counts = counts
+        self.canCopyLink = canCopyLink
+        self.avatarURL = avatarURL
+        self.embed = embed
+      }
     }
 
     /// Clock-independent embed payload resolved in `decide`. Quote relative times are applied when
@@ -124,6 +219,7 @@ final class NativeFeedRowCoordinator {
       let handleAttributedText: NSAttributedString
       let bodyAttributedText: NSAttributedString?
       let images: NativeFeedRowEmbedContent.ImagesContent?
+      let external: NativeFeedRowEmbedContent.ExternalContent?
     }
   }
 
@@ -163,6 +259,8 @@ final class NativeFeedRowCoordinator {
   private var requestedCellWidths: [WidthRequest: CGFloat] = [:]
   private var settingsObserver: UIKitStateObserver<AppState>?
   private var policyObserver: NSObjectProtocol?
+  private var shadowObserverTask: Task<Void, Never>?
+  private var pendingImagePrefetchRequests: [ImageRequest] = []
   private var observedFingerprint: SettingsFingerprint?
   /// The inputs the current settings were resolved from.
   private var settingsInputs: SettingsInputs?
@@ -232,6 +330,7 @@ final class NativeFeedRowCoordinator {
   }
 
   isolated deinit {
+    shadowObserverTask?.cancel()
     postModels.values.forEach { $0.cancel() }
     if let policyObserver { NotificationCenter.default.removeObserver(policyObserver) }
   }
@@ -248,6 +347,7 @@ final class NativeFeedRowCoordinator {
     if accountChanged {
       resolveSettingsIfNeeded()
       preparer.discardAll()
+      pendingImagePrefetchRequests.removeAll(keepingCapacity: true)
       decisionCounter.reset()
       decisions.removeAll()
       rowTimes.removeAll()
@@ -260,6 +360,7 @@ final class NativeFeedRowCoordinator {
       rowPostIDsByURI.removeAll()
       postModels.values.forEach { $0.cancel() }
       postModels.removeAll()
+      restartShadowObserver()
       startObservingSettings()
     }
     if accountChanged || sceneChanged { refreshPresentationHost() }
@@ -278,16 +379,18 @@ final class NativeFeedRowCoordinator {
     resolveSettingsIfNeeded()
     self.posts = posts
     self.signatures = signatures
+    ensureShadowObserverStarted()
     // Only models already requested by a menu/action need reconciliation. Refresh them now,
     // including when an action is suspended waiting for the previous payload's actor hop.
     for (uri, models) in postModels {
       for postID in rowPostIDsByURI[uri, default: []].sorted() {
-        guard let cached = posts[postID], let item = try? cached.feedViewPost else { continue }
-        if item.post.uri.uriString() == uri, item.post.cid == models.cid {
-          models.refresh(post: item.post, displayed: displayedPost(uri: uri, fallback: item.post), appState: appState)
+        guard let cached = posts[postID], let itemBox = try? cached.feedViewPostBox else { continue }
+        if itemBox.value.post.uri.uriString() == uri, itemBox.value.post.cid == models.cid {
+          let post = itemBox.value.post
+          models.refresh(post: post, displayed: displayedPost(uri: uri, fallback: post), appState: appState)
           break
         }
-        if case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent,
+        if case .appBskyFeedDefsPostView(let parentPost) = itemBox.value.reply?.parent,
            parentPost.uri.uriString() == uri, parentPost.cid == models.cid {
           models.refresh(post: parentPost, displayed: displayedPost(uri: uri, fallback: parentPost), appState: appState)
           break
@@ -399,17 +502,13 @@ final class NativeFeedRowCoordinator {
         for: row, width: width, timeText: time.text, quoteTimeText: quoteTime?.text,
         parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
-    let displayed = mergedPosts.isEmpty
-      ? row.post
-      : displayedPost(uri: row.postURIString, fallback: row.post)
+    let displayed = liveDisplayedPost(for: row.post, uri: row.postURIString)
     let timeAttr = attributedTime(time.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
     let embedContent = row.embed.map { resolveEmbedContent($0, quoteTime: quoteTime, settings: settings) }
 
     let parentContent: NativeFeedRowContent.ParentPostContent?
     if let parent = row.parentPost, let pTime = parentTime {
-      let parentDisplayed = mergedPosts.isEmpty
-        ? parent.post
-        : displayedPost(uri: parent.postURIString, fallback: parent.post)
+      let parentDisplayed = liveDisplayedPost(for: parent.post, uri: parent.postURIString)
       let pTimeAttr = attributedTime(
         pTime.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
       let parentEmbedContent = parent.embed.map {
@@ -423,6 +522,8 @@ final class NativeFeedRowCoordinator {
         timeText: pTime.text,
         timeAccessibilityLabel: pTime.accessibilityLabel,
         verification: parent.verification,
+        pronouns: parent.pronouns,
+        replyIndicator: parent.replyIndicator,
         actionBarState: actionBarState(
           for: parentDisplayed, postURIString: parent.postURIString,
           canCopyLink: parent.canCopyLink, settings: settings),
@@ -447,7 +548,8 @@ final class NativeFeedRowCoordinator {
       actionBarState: actionBarState(
         for: displayed, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings),
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
-      repost: row.repost, embed: embedContent, cardColors: settings.colors.cardColors,
+      repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
+      embed: embedContent, cardColors: settings.colors.cardColors,
       largerAltTextBadges: settings.largerAltTextBadges, parentPost: parentContent,
       presentation: .init(
         authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
@@ -509,7 +611,8 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: quote.handleAttributedText,
       timeAttributedText: timeAttributedText,
       bodyAttributedText: quote.bodyAttributedText,
-      images: quote.images)
+      images: quote.images,
+      external: quote.external)
   }
 
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
@@ -563,6 +666,8 @@ final class NativeFeedRowCoordinator {
         handle: parent.handle,
         timeText: pTime,
         verificationSymbol: parent.verification?.symbolName,
+        pronouns: parent.pronouns,
+        hasReplyIndicator: parent.replyIndicator != nil,
         text: parent.text,
         embed: pEmbed)
     }
@@ -570,8 +675,19 @@ final class NativeFeedRowCoordinator {
       postID: row.postID, width: width, typography: settings.typography, displayName: row.displayName,
       handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName, text: row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
-      displayScale: settings.displayScale, hasRepostBanner: row.repost != nil, embed: embedInput,
-      parentPost: parentInput)
+      displayScale: settings.displayScale, pronouns: row.pronouns,
+      hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
+      embed: embedInput, parentPost: parentInput)
+  }
+
+  private nonisolated static func externalLayoutInput(
+    _ external: NativeFeedRowEmbedContent.ExternalContent
+  ) -> FeedRowEmbedLayoutInput.ExternalInput {
+    FeedRowEmbedLayoutInput.ExternalInput(
+      hasThumbnail: external.thumbURL != nil,
+      authorityText: external.authorityAttributedText,
+      titleText: external.titleAttributedText,
+      descriptionText: external.descriptionAttributedText)
   }
 
   private nonisolated static func embedLayoutInput(
@@ -582,11 +698,7 @@ final class NativeFeedRowCoordinator {
     case .images(let images):
       return .images(aspectRatio: images.aspectRatio, count: images.images.count)
     case .external(let external):
-      return .external(.init(
-        hasThumbnail: external.thumbURL != nil,
-        authorityText: external.authorityAttributedText,
-        titleText: external.titleAttributedText,
-        descriptionText: external.descriptionAttributedText))
+      return .external(externalLayoutInput(external))
     case .quote(let quote):
       let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .quote(.init(
@@ -596,7 +708,8 @@ final class NativeFeedRowCoordinator {
         verificationSymbol: quote.verification?.symbolName,
         text: quote.bodyAttributedText,
         mediaAspectRatio: quote.images?.aspectRatio,
-        mediaCount: quote.images?.images.count ?? 0))
+        mediaCount: quote.images?.images.count ?? 0,
+        external: quote.external.map(externalLayoutInput)))
     case .recordWithMedia(let media, let quote):
       let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .recordWithMedia(
@@ -609,7 +722,8 @@ final class NativeFeedRowCoordinator {
           verificationSymbol: quote.verification?.symbolName,
           text: quote.bodyAttributedText,
           mediaAspectRatio: quote.images?.aspectRatio,
-          mediaCount: quote.images?.images.count ?? 0))
+          mediaCount: quote.images?.images.count ?? 0,
+          external: quote.external.map(externalLayoutInput)))
     }
   }
 
@@ -647,7 +761,10 @@ final class NativeFeedRowCoordinator {
   /// decision counts start over. Cached decisions and layouts stay; they are keyed by everything
   /// they depend on.
   func feedDidReset() {
+    shadowObserverTask?.cancel()
+    shadowObserverTask = nil
     preparer.discardAll()
+    pendingImagePrefetchRequests.removeAll(keepingCapacity: true)
     decisionCounter.reset()
   }
 
@@ -810,9 +927,20 @@ final class NativeFeedRowCoordinator {
     return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
   }
 
+  private func liveDisplayedPost(
+    for source: AppBskyFeedDefs.PostView, uri: String
+  ) -> AppBskyFeedDefs.PostView {
+    if let shadow = appState.postShadowManager.getShadow(forUri: uri), shadow.hasModifications {
+      return appState.postShadowManager.mergeShadow(post: source)
+    }
+    if !mergedPosts.isEmpty, let merged = mergedPosts[uri], merged.source == source {
+      return merged.displayed
+    }
+    return source
+  }
+
   private func displayedPost(uri: String, fallback: AppBskyFeedDefs.PostView) -> AppBskyFeedDefs.PostView {
-    guard let merged = mergedPosts[uri], merged.source == fallback else { return fallback }
-    return merged.displayed
+    liveDisplayedPost(for: fallback, uri: uri)
   }
 
   /// The models of the post a row shows, created on first use from the latest raw snapshot
@@ -843,9 +971,9 @@ final class NativeFeedRowCoordinator {
   private func authoritativePost(
     forPostID postID: String, fallback: AppBskyFeedDefs.PostView
   ) -> AppBskyFeedDefs.PostView {
-    guard let cached = posts[postID], let current = try? cached.feedViewPost else { return fallback }
-    if current.post.uri == fallback.uri { return current.post }
-    if case .appBskyFeedDefsPostView(let parentPost) = current.reply?.parent,
+    guard let cached = posts[postID], let currentBox = try? cached.feedViewPostBox else { return fallback }
+    if currentBox.value.post.uri == fallback.uri { return currentBox.value.post }
+    if case .appBskyFeedDefsPostView(let parentPost) = currentBox.value.reply?.parent,
        parentPost.uri == fallback.uri {
       return parentPost
     }
@@ -861,6 +989,55 @@ final class NativeFeedRowCoordinator {
   var activeMenuModels: NativeRowPostModels? { presentationModel.active }
 
   // MARK: - Live Counts
+
+  private func ensureShadowObserverStarted() {
+    guard shadowObserverTask == nil else { return }
+    restartShadowObserver()
+  }
+
+  private func restartShadowObserver() {
+    shadowObserverTask?.cancel()
+    let manager = appState.postShadowManager
+    shadowObserverTask = Task { [weak self] in
+      let stream = await manager.allShadowUpdates()
+      for await (uri, shadow) in stream {
+        guard !Task.isCancelled, let self else { break }
+        self.applyCoordinatedShadowUpdate(uri: uri, shadow: shadow)
+      }
+    }
+  }
+
+  private func applyCoordinatedShadowUpdate(uri: String, shadow: PostShadow?) {
+    if uri.isEmpty {
+      mergedPosts.removeAll()
+      guard let visibleCells = collectionView?.visibleCells else { return }
+      for case let cell as NativeFeedPostCell in visibleCells {
+        if let mainURI = cell.postURI, let mainSource = cell.postForShadowUpdate(uri: mainURI) {
+          cell.applyShadowUpdate(uri: mainURI, merged: mainSource)
+        }
+        if let parentURI = cell.parentPostURI, let parentSource = cell.postForShadowUpdate(uri: parentURI) {
+          cell.applyShadowUpdate(uri: parentURI, merged: parentSource)
+        }
+      }
+      return
+    }
+
+    let hasModifications = shadow?.hasModifications == true
+    if !hasModifications {
+      mergedPosts.removeValue(forKey: uri)
+    }
+
+    guard let visibleCells = collectionView?.visibleCells else { return }
+    let manager = appState.postShadowManager
+    for case let cell as NativeFeedPostCell in visibleCells {
+      guard let source = cell.postForShadowUpdate(uri: uri) else { continue }
+      let merged = hasModifications ? manager.mergeShadow(post: source) : source
+      if hasModifications {
+        mergedPosts[uri] = (source, merged)
+      }
+      cell.applyShadowUpdate(uri: uri, merged: merged)
+    }
+  }
 
   /// For each shadow change of a post in `row` (main post or parent post), its shadow-merged copy;
   /// finishes when the shadow stream finishes or the consumer stops listening.
@@ -909,10 +1086,10 @@ final class NativeFeedRowCoordinator {
   private func record(
     merged: AppBskyFeedDefs.PostView, source: AppBskyFeedDefs.PostView, uri: String, postID: String
   ) -> Bool {
-    guard let cached = posts[postID], let item = try? cached.feedViewPost else { return false }
-    let matchesMain = item.post == source
+    guard let cached = posts[postID], let itemBox = try? cached.feedViewPostBox else { return false }
+    let matchesMain = itemBox.value.post == source
     let matchesParent: Bool
-    if case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent {
+    if case .appBskyFeedDefsPostView(let parentPost) = itemBox.value.reply?.parent {
       matchesParent = parentPost == source
     } else {
       matchesParent = false
@@ -1036,7 +1213,15 @@ final class NativeFeedRowCoordinator {
     guard case .knownType(let record) = item.post.record, let feedPost = record as? AppBskyFeedPost else {
       return .hosted(.recordNotPost)
     }
-    let mainPrepared = preparePost(item.post, feedPost: feedPost, settings: settings)
+    let repostedParentAuthor: AppBskyActorDefs.ProfileViewBasic?
+    if case .appBskyFeedDefsReasonRepost = item.reason,
+       case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent {
+      repostedParentAuthor = parentPost.author
+    } else {
+      repostedParentAuthor = nil
+    }
+    let mainPrepared = preparePost(
+      item.post, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
     if item.reason == nil,
@@ -1044,7 +1229,8 @@ final class NativeFeedRowCoordinator {
        case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
        case .knownType(let parentRecord) = parentPost.record,
        let parentFeedPost = parentRecord as? AppBskyFeedPost {
-      preparedParent = preparePost(parentPost, feedPost: parentFeedPost, settings: settings)
+      preparedParent = preparePost(
+        parentPost, feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor, settings: settings)
     } else {
       preparedParent = nil
     }
@@ -1084,7 +1270,8 @@ final class NativeFeedRowCoordinator {
       createdAt: mainPrepared.createdAt, displayName: mainPrepared.displayName,
       handle: mainPrepared.handle, nameAttributedText: mainPrepared.nameAttributedText,
       handleAttributedText: mainPrepared.handleAttributedText,
-      verification: mainPrepared.verification, text: mainPrepared.text, signature: signature,
+      verification: mainPrepared.verification, pronouns: mainPrepared.pronouns,
+      replyIndicator: mainPrepared.replyIndicator, text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, repost: repostContent, embed: mainPrepared.embed,
       parentPost: preparedParent))
@@ -1093,6 +1280,7 @@ final class NativeFeedRowCoordinator {
   private nonisolated static func preparePost(
     _ post: AppBskyFeedDefs.PostView,
     feedPost: AppBskyFeedPost,
+    replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
     settings: Settings
   ) -> Row.PreparedParentPost {
     let author = post.author
@@ -1101,6 +1289,7 @@ final class NativeFeedRowCoordinator {
     let name = author.displayName ?? handleBase
     let isBlank = !name.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
     let resolvedDisplayName = isBlank ? "" : name
+    let resolvedPronouns: String? = (!isBlank && !(author.pronouns ?? "").isEmpty) ? author.pronouns : nil
     let link = settings.colors.linkPresentation(for: settings.linkStyle)
     let text = FeedPostTextBuilder.build(
       post: feedPost, typography: settings.typography, linkStyle: link.style,
@@ -1116,6 +1305,7 @@ final class NativeFeedRowCoordinator {
       string: resolvedDisplayName, attributes: settings.typography.nameHeaderAttributes)
     let handleAttributedText = NSAttributedString(
       string: handle, attributes: settings.handleHeaderAttributes)
+    let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
     let preparedEmbed = post.embed.flatMap { prepareEmbed($0, settings: settings) }
     return Row.PreparedParentPost(
       post: post,
@@ -1130,6 +1320,8 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: handleAttributedText,
       verification: isBlank
         ? nil : VerificationBadge.kind(for: author.verification, did: author.did, hideBadges: settings.hideBadges),
+      pronouns: resolvedPronouns,
+      replyIndicator: replyIndicator,
       text: text,
       counts: FeedActionBarCounts(
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
@@ -1137,6 +1329,34 @@ final class NativeFeedRowCoordinator {
       canCopyLink: ActionButtonViewModel.shareURL(for: post) != nil,
       avatarURL: author.finalAvatarURL(),
       embed: preparedEmbed)
+  }
+
+  private nonisolated static func prepareReplyIndicator(
+    for author: AppBskyActorDefs.ProfileViewBasic,
+    settings: Settings
+  ) -> NativeFeedRowReplyIndicatorContent {
+    let targetHandle = author.handle.description
+    let handleToken = "@\(targetHandle)"
+    let localized = String(
+      localized: "In reply to \(handleToken)",
+      comment: "Reply indicator showing who a post replies to — variable is the @handle"
+    )
+    let attr = NSMutableAttributedString(
+      string: localized,
+      attributes: [
+        .font: settings.typography.repostText,
+        .foregroundColor: settings.colors.metadata,
+      ]
+    )
+    let handleRange = (localized as NSString).range(of: handleToken)
+    if handleRange.location != NSNotFound {
+      attr.addAttribute(.foregroundColor, value: settings.colors.accentLink, range: handleRange)
+    }
+    return NativeFeedRowReplyIndicatorContent(
+      targetDID: author.did.didString(),
+      targetHandle: targetHandle,
+      attributedText: attr
+    )
   }
 
   private nonisolated static func prepareEmbed(
@@ -1263,10 +1483,16 @@ final class NativeFeedRowCoordinator {
     }
 
     var nestedImages: NativeFeedRowEmbedContent.ImagesContent?
-    if let embeds = quoted.embeds, embeds.count == 1,
-       case .appBskyEmbedImagesView(let imagesView) = embeds[0],
-       !imagesView.images.isEmpty {
-      nestedImages = prepareImages(imagesView)
+    var nestedExternal: NativeFeedRowEmbedContent.ExternalContent?
+    if let embeds = quoted.embeds, embeds.count == 1 {
+      switch embeds[0] {
+      case .appBskyEmbedImagesView(let imagesView) where !imagesView.images.isEmpty:
+        nestedImages = prepareImages(imagesView)
+      case .appBskyEmbedExternalView(let externalView):
+        nestedExternal = prepareExternal(externalView.external, settings: settings)
+      default:
+        break
+      }
     }
 
     return Row.PreparedQuote(
@@ -1280,7 +1506,8 @@ final class NativeFeedRowCoordinator {
       nameAttributedText: nameAttr,
       handleAttributedText: handleAttr,
       bodyAttributedText: bodyAttr,
-      images: nestedImages)
+      images: nestedImages,
+      external: nestedExternal)
   }
 }
 
@@ -1319,18 +1546,127 @@ extension NativeFeedRowCoordinator {
     func store(_ prepared: NativeFeedRowPreparation.Prepared) {
       coordinator?.store(prepared)
     }
+
+    func didFinishStoringPreparedBatch() {
+      coordinator?.flushPendingImagePrefetches()
+    }
   }
 
-  /// Keeps a prepared post: its decision, layout and time strings.
+  /// Keeps a prepared post: its decision, layout and time strings, and queues its exact
+  /// display-sized image requests for off-main Nuke memory-cache warming.
   fileprivate func store(_ prepared: NativeFeedRowPreparation.Prepared) {
     if decisions[prepared.postID]?.signature != prepared.signature {
       record(prepared.decision, forPostID: prepared.postID, signature: prepared.signature)
     }
-    if let layout = prepared.layout { layoutStore.insert(layout) }
+    if let layout = prepared.layout {
+      layoutStore.insert(layout)
+      if collectionView != nil, case .native(let row) = prepared.decision, let settings {
+        let requests = Self.imagePrefetchRequests(
+          for: row, layout: layout.layout, scale: settings.displayScale)
+        if !requests.isEmpty {
+          pendingImagePrefetchRequests.append(contentsOf: requests)
+        }
+      }
+    }
     if let time = prepared.time { rowTimes[prepared.postID] = time }
     if let quoteTime = prepared.quoteTime { quoteRowTimes[prepared.postID] = quoteTime }
     if let parentTime = prepared.parentTime { parentRowTimes[prepared.postID] = parentTime }
     if let parentQuoteTime = prepared.parentQuoteTime { parentQuoteRowTimes[prepared.postID] = parentQuoteTime }
+  }
+
+  fileprivate func flushPendingImagePrefetches() {
+    guard !pendingImagePrefetchRequests.isEmpty else { return }
+    let batch = pendingImagePrefetchRequests
+    pendingImagePrefetchRequests.removeAll(keepingCapacity: true)
+    Task(priority: .utility) {
+      await ImageLoadingManager.shared.startPrefetching(requests: batch)
+    }
+  }
+
+  /// Builds the exact Nuke `ImageRequest`s that `NativeFeedPostCell` and its embed views look up
+  /// synchronously on frame 0 (`ImageLoadingManager.cachedImage(for:)`) for `row` at `layout`,
+  /// skipping any request already decoded in memory cache.
+  nonisolated static func imagePrefetchRequests(
+    for row: Row, layout: FeedRowLayout, scale: CGFloat
+  ) -> [ImageRequest] {
+    let safeScale = max(scale, 1)
+    let cache = ImageLoadingManager.shared.pipeline.cache
+    var requests: [ImageRequest] = []
+    requests.reserveCapacity(6)
+
+    func appendIfUncached(_ request: ImageRequest?) {
+      guard let request, cache[request] == nil else { return }
+      requests.append(request)
+    }
+
+    func appendEmbedRequests(
+      _ embed: Row.PreparedEmbed?, embedLayout: FeedRowEmbedLayout?
+    ) {
+      guard let embed, let embedLayout else { return }
+      switch (embed, embedLayout) {
+      case (.images(let images), .images(let imagesLayout)):
+        appendImageGridRequests(images.images, slotFrames: imagesLayout.slotFrames)
+      case (.external(let external), .external(let extLayout)):
+        if extLayout.thumbnailFrame != nil, let thumbURL = external.thumbURL {
+          appendIfUncached(ImageRequestFactory.image(
+            thumbURL,
+            pointSize: CGSize(width: 400, height: 210),
+            scale: safeScale,
+            contentMode: .aspectFill))
+        }
+      case (.quote(let quote), .quote(let quoteLayout)):
+        appendQuoteRequests(quote, quoteLayout: quoteLayout)
+      case (.recordWithMedia(let media, let quote), .recordWithMedia(let mediaLayout, let quoteLayout)):
+        appendImageGridRequests(media.images, slotFrames: mediaLayout.slotFrames)
+        appendQuoteRequests(quote, quoteLayout: quoteLayout)
+      default:
+        break
+      }
+    }
+
+    func appendImageGridRequests(
+      _ images: [AppBskyEmbedImages.ViewImage], slotFrames: [CGRect]
+    ) {
+      let count = min(images.count, slotFrames.count)
+      for idx in 0..<count {
+        let size = slotFrames[idx].size
+        guard size.width > 0, size.height > 0,
+              let thumbURL = URL(string: images[idx].thumb.uriString()) else { continue }
+        let safeSize = CGSize(width: max(1, size.width), height: max(1, size.height))
+        appendIfUncached(ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: safeSize))
+      }
+    }
+
+    func appendQuoteRequests(
+      _ quote: Row.PreparedQuote, quoteLayout: FeedRowEmbedLayout.QuoteLayout
+    ) {
+      appendIfUncached(ImageRequestFactory.avatar(
+        quote.avatarURL, pointSize: FeedRowMetrics.quoteAvatarSize, scale: safeScale))
+      if let nestedImages = quote.images, let imagesLayout = quoteLayout.imagesLayout {
+        appendImageGridRequests(nestedImages.images, slotFrames: imagesLayout.slotFrames)
+      }
+      if let nestedExternal = quote.external,
+         quoteLayout.externalLayout?.thumbnailFrame != nil,
+         let thumbURL = nestedExternal.thumbURL {
+        appendIfUncached(ImageRequestFactory.image(
+          thumbURL,
+          pointSize: CGSize(width: 400, height: 210),
+          scale: safeScale,
+          contentMode: .aspectFill))
+      }
+    }
+
+    appendIfUncached(ImageRequestFactory.avatar(
+      row.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+    appendEmbedRequests(row.embed, embedLayout: layout.embedLayout)
+
+    if let parent = row.parentPost, let parentLayout = layout.parentPostLayout {
+      appendIfUncached(ImageRequestFactory.avatar(
+        parent.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
+      appendEmbedRequests(parent.embed, embedLayout: parentLayout.embedLayout)
+    }
+
+    return requests
   }
 }
 

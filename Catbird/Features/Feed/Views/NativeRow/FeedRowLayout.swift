@@ -27,6 +27,27 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let text: NSAttributedString?
     let mediaAspectRatio: CGFloat?
     let mediaCount: Int
+    let external: ExternalInput?
+
+    init(
+      displayName: String,
+      handle: String,
+      timeText: String,
+      verificationSymbol: String?,
+      text: NSAttributedString?,
+      mediaAspectRatio: CGFloat?,
+      mediaCount: Int,
+      external: ExternalInput? = nil
+    ) {
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.verificationSymbol = verificationSymbol
+      self.text = text
+      self.mediaAspectRatio = mediaAspectRatio
+      self.mediaCount = mediaCount
+      self.external = external
+    }
   }
 
   var quoteTimeText: String? {
@@ -67,10 +88,36 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let handle: String
     let timeText: String
     let verificationSymbol: String?
+    let pronouns: String?
+    let hasReplyIndicator: Bool
     let text: NSAttributedString
     let embed: FeedRowEmbedLayoutInput?
+
+    init(
+      displayName: String,
+      handle: String,
+      timeText: String,
+      verificationSymbol: String?,
+      pronouns: String? = nil,
+      hasReplyIndicator: Bool = false,
+      text: NSAttributedString,
+      embed: FeedRowEmbedLayoutInput?
+    ) {
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.verificationSymbol = verificationSymbol
+      self.pronouns = pronouns
+      self.hasReplyIndicator = hasReplyIndicator
+      self.text = text
+      self.embed = embed
+    }
   }
 
+  /// Optional author pronouns pill shown beside the display name in the header.
+  let pronouns: String?
+  /// Whether the main post shows an "In reply to @handle" indicator below its header.
+  let hasReplyIndicator: Bool
   /// Whether the row shows a "Reposted by …" banner above the post.
   let hasRepostBanner: Bool
   /// Optional native embed layout input (`images`, `external`, `quote`, `recordWithMedia`).
@@ -82,6 +129,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     postID: String, width: CGFloat, typography: FeedRowTypography, displayName: String, handle: String,
     timeText: String, verificationSymbol: String?, text: NSAttributedString,
     contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
+    pronouns: String? = nil, hasReplyIndicator: Bool = false,
     hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
     parentPost: ParentPostInput? = nil
   ) {
@@ -96,6 +144,8 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.contentSignature = contentSignature
     self.maxContentWidth = maxContentWidth
     self.displayScale = max(displayScale, 1)
+    self.pronouns = pronouns
+    self.hasReplyIndicator = hasReplyIndicator
     self.hasRepostBanner = hasRepostBanner
     self.embed = embed
     self.parentPost = parentPost
@@ -147,6 +197,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let textFrame: CGRect?
     /// Nested 1–4 image grid frame in local coordinates of `frame`, if present.
     let imagesLayout: ImagesLayout?
+    /// Nested web link card frame in local coordinates of `frame`, if present.
+    let externalLayout: ExternalLayout?
   }
 }
 
@@ -157,9 +209,11 @@ struct FeedRowPostSectionLayout: Equatable, Sendable {
   let avatarFrame: CGRect
   let nameFrame: CGRect
   let badgeFrame: CGRect?
+  let pronounsFrame: CGRect?
   let handleFrame: CGRect?
   let timeFrame: CGRect
   let optionsButtonFrame: CGRect
+  let replyIndicatorFrame: CGRect?
   let textFrame: CGRect
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
@@ -175,9 +229,11 @@ struct FeedRowLayout: Equatable, Sendable {
   let avatarFrame: CGRect
   let nameFrame: CGRect
   let badgeFrame: CGRect?
+  let pronounsFrame: CGRect?
   let handleFrame: CGRect?      // nil when the handle does not fit (HandleFitLayout rule)
   let timeFrame: CGRect         // includes the leading "· "
   let optionsButtonFrame: CGRect
+  let replyIndicatorFrame: CGRect?
   let textFrame: CGRect         // .zero height when the post has no text
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
@@ -259,6 +315,7 @@ enum FeedRowLayoutEngine {
         originY: m.rowTop, laneX: laneX, laneWidth: laneWidth,
         displayName: parentInput.displayName, handle: parentInput.handle,
         timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
+        pronouns: parentInput.pronouns, hasReplyIndicator: parentInput.hasReplyIndicator,
         text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
       parentPostLayout = parentSection
       // Mirrors AuthorAvatarColumn.parentPostIndicator: 2pt vertical bar centered under the
@@ -290,6 +347,7 @@ enum FeedRowLayoutEngine {
       originY: postOriginY, laneX: laneX, laneWidth: laneWidth,
       displayName: input.displayName, handle: input.handle,
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
+      pronouns: input.pronouns, hasReplyIndicator: input.hasReplyIndicator,
       text: input.text, embed: input.embed, typography: t, scale: scale)
 
     let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
@@ -307,9 +365,11 @@ enum FeedRowLayoutEngine {
       avatarFrame: mainSection.avatarFrame,
       nameFrame: mainSection.nameFrame,
       badgeFrame: mainSection.badgeFrame,
+      pronounsFrame: mainSection.pronounsFrame,
       handleFrame: mainSection.handleFrame,
       timeFrame: mainSection.timeFrame,
       optionsButtonFrame: mainSection.optionsButtonFrame,
+      replyIndicatorFrame: mainSection.replyIndicatorFrame,
       textFrame: mainSection.textFrame,
       embedLayout: mainSection.embedLayout,
       actionBarFrame: mainSection.actionBarFrame,
@@ -325,6 +385,8 @@ enum FeedRowLayoutEngine {
     handle: String,
     timeText: String,
     verificationSymbol: String?,
+    pronouns: String?,
+    hasReplyIndicator: Bool,
     text: NSAttributedString,
     embed: FeedRowEmbedLayoutInput?,
     typography t: FeedRowTypography,
@@ -340,7 +402,7 @@ enum FeedRowLayoutEngine {
     let contentWidth = max(0, laneX + laneWidth - m.rowHorizontal - contentX)
     let contentTop = originY + m.contentTop
 
-    // Header line: name [badge] [handle] · time ............ [options]
+    // Header line: name [badge] [pronouns] [handle] · time ............ [options]
     // The line and the options button (the ellipsis glyph and its padding) are top-aligned inside
     // the header's horizontal padding; the header is as tall as the taller of the two.
     let headerX = contentX + m.headerHorizontal
@@ -358,7 +420,23 @@ enum FeedRowLayoutEngine {
     let available = max(0, optionsFrame.minX - m.headerSpacing - headerX - timeWidth - timeGap)
     let badgeSide = verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
     let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
-    let nameWidth = min(t.singleLineNameWidth(displayName), max(0, available - badgeSpace))
+
+    // Mirrors PostHeaderView: pronouns pill renders inside the name HStack only when displayName
+    // is non-empty.
+    let activePronouns: String? = (!displayName.isEmpty && !(pronouns ?? "").isEmpty) ? pronouns : nil
+    let pronounsPillWidth: CGFloat
+    let pronounsSpace: CGFloat
+    if let activePronouns {
+      let rawPillW = t.singleLinePronounsWidth(activePronouns) + m.pronounsHorizontalPadding * 2
+      let maxPillW = max(0, (available - badgeSpace) * 0.45)
+      pronounsPillWidth = min(rawPillW, maxPillW)
+      pronounsSpace = pronounsPillWidth > 0 ? pronounsPillWidth + m.pronounsSpacing : 0
+    } else {
+      pronounsPillWidth = 0
+      pronounsSpace = 0
+    }
+
+    let nameWidth = min(t.singleLineNameWidth(displayName), max(0, available - badgeSpace - pronounsSpace))
     let nameFrame = CGRect(x: headerX, y: contentTop, width: nameWidth, height: lineHeight)
     var cursor = nameFrame.maxX
     var badgeFrame: CGRect?
@@ -366,6 +444,17 @@ enum FeedRowLayoutEngine {
       let badge = CGRect(x: cursor + 4, y: contentTop + (lineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
       badgeFrame = badge
       cursor = badge.maxX
+    }
+    var pronounsFrame: CGRect?
+    if pronounsPillWidth > 0 {
+      let pillH = min(lineHeight, ceil(t.repostText.lineHeight) + m.pronounsTopPadding + m.pronounsBottomPadding)
+      let pill = CGRect(
+        x: cursor + m.pronounsSpacing,
+        y: contentTop + (lineHeight - pillH) / 2,
+        width: pronounsPillWidth,
+        height: pillH)
+      pronounsFrame = pill
+      cursor = pill.maxX
     }
     // HandleFitLayout rule: full width if it fits, truncated if >= minimum, else hidden.
     let handleIdeal = t.singleLineHandleWidth(handle)
@@ -379,13 +468,31 @@ enum FeedRowLayoutEngine {
     }
     let timeFrame = CGRect(x: cursor + timeGap, y: contentTop, width: timeWidth, height: lineHeight)
 
+    let replyIndicatorFrame: CGRect?
+    let afterHeaderY: CGFloat
+    if hasReplyIndicator {
+      let indicatorH = pixelCeil(t.repostText.lineHeight, scale: scale)
+      let indicatorY = contentTop + headerHeight + m.replyIndicatorTop
+      let indicatorW = max(0, contentWidth - m.replyIndicatorLeading - m.headerHorizontal)
+      let frame = CGRect(
+        x: contentX + m.replyIndicatorLeading,
+        y: indicatorY,
+        width: indicatorW,
+        height: indicatorH)
+      replyIndicatorFrame = frame
+      afterHeaderY = frame.maxY
+    } else {
+      replyIndicatorFrame = nil
+      afterHeaderY = contentTop + headerHeight
+    }
+
     let textWidth = max(0, contentWidth - m.textHorizontal * 2)
     let measuredTextHeight = pixelCeil(textHeight(text, width: textWidth), scale: scale)
     // A post without text has no text view: its padding is absent above and below the empty frame,
     // while the record text's own padding and the column spacing remain, as in the SwiftUI row.
     let missingTextInset = text.length > 0 ? 0 : m.textHorizontal
     let textFrame = CGRect(
-      x: contentX + m.textHorizontal, y: contentTop + headerHeight + m.textTop - missingTextInset,
+      x: contentX + m.textHorizontal, y: afterHeaderY + m.textTop - missingTextInset,
       width: textWidth, height: measuredTextHeight)
 
     let belowTextY = textFrame.maxY + m.textBottom - missingTextInset
@@ -418,9 +525,11 @@ enum FeedRowLayoutEngine {
       avatarFrame: avatarFrame,
       nameFrame: nameFrame,
       badgeFrame: badgeFrame,
+      pronounsFrame: pronounsFrame,
       handleFrame: handleFrame,
       timeFrame: timeFrame,
       optionsButtonFrame: optionsFrame,
+      replyIndicatorFrame: replyIndicatorFrame,
       textFrame: textFrame,
       embedLayout: embedLayout,
       actionBarFrame: actionBarFrame), sectionBottom)
@@ -638,14 +747,24 @@ enum FeedRowLayoutEngine {
     }
 
     let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
+    let externalLayout: FeedRowEmbedLayout.ExternalLayout?
     if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutImages(
         origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: aspectRatio, count: input.mediaCount)
       imagesLayout = nested
+      externalLayout = nil
+      cursorY = nested.frame.maxY
+    } else if let extInput = input.external {
+      cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+      let nested = layoutExternal(
+        extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, displayScale: displayScale)
+      imagesLayout = nil
+      externalLayout = nested
       cursorY = nested.frame.maxY
     } else {
       imagesLayout = nil
+      externalLayout = nil
     }
 
     let totalHeight = cursorY + pad
@@ -658,7 +777,8 @@ enum FeedRowLayoutEngine {
       handleFrame: handleFrame,
       timeFrame: timeFrame,
       textFrame: textFrame,
-      imagesLayout: imagesLayout)
+      imagesLayout: imagesLayout,
+      externalLayout: externalLayout)
   }
 }
 #endif

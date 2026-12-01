@@ -152,11 +152,6 @@ import os
     /// configuration, and its Show or Hide moved the store's generation, so that
     /// configuration's height is measured and cached under the new generation.
     private var hasTransientLayoutState = false
-    /// Set when SwiftUI content genuinely invalidates its intrinsic size after configuration,
-    /// avoiding a redundant second `UIHostingContentView.systemLayoutSizeFitting` pass during
-    /// `UICollectionViewListCell` layout/separator confirmation when the cached height still holds.
-    private var needsRealFit = false
-    private var isApplyingContentConfiguration = false
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -179,9 +174,6 @@ import os
     }
 
     override func invalidateIntrinsicContentSize() {
-      if !isApplyingContentConfiguration {
-        needsRealFit = true
-      }
       UIView.performWithoutAnimation {
         super.invalidateIntrinsicContentSize()
       }
@@ -190,19 +182,11 @@ import os
     func markConfigured() {
       isFreshlyConfigured = true
       hasTransientLayoutState = false
-      needsRealFit = false
-    }
-
-    func applyHostedContentConfiguration(_ configuration: UIContentConfiguration?) {
-      isApplyingContentConfiguration = true
-      contentConfiguration = configuration
-      isApplyingContentConfiguration = false
     }
 
     func markHeightNeedsRecalculation() {
       isFreshlyConfigured = false
       hasTransientLayoutState = true
-      needsRealFit = true
       if let postID {
         heightCache?.invalidate(postID: postID)
       }
@@ -214,20 +198,17 @@ import os
       contentSignature = nil
       isFreshlyConfigured = false
       hasTransientLayoutState = false
-      needsRealFit = false
-      isApplyingContentConfiguration = false
     }
 
     override func preferredLayoutAttributesFitting(
       _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
       let width = Int(layoutAttributes.size.width)
-      // Serve a cached height whenever the cell has not received an intrinsic-size invalidation or
-      // explicit recalculation request since configuration. This eliminates the redundant second
-      // `UIHostingContentView.systemLayoutSizeFitting` pass triggered by `UICollectionViewListCell`
-      // layout/separator confirmation while still running a real fit the moment SwiftUI content
-      // changes size (reveals, translation, async hydration).
-      if !hasTransientLayoutState, !needsRealFit,
+      // Serve a cached height only for the first measurement after configuration. Every later
+      // self-sizing pass is a real fit: the hosted SwiftUI content may have changed size since
+      // (async text styling, reveals, link hydration), and masking that pass with a cached value
+      // leaves the row at a stale height, which shows as blank gaps or rows drawing over each other.
+      if isFreshlyConfigured, !hasTransientLayoutState,
          let postID, let contentSignature, width > 0,
          let cached = heightCache?.height(
            for: postID,
@@ -244,7 +225,6 @@ import os
       }
 
       isFreshlyConfigured = false
-      needsRealFit = false
       // The hosted SwiftUI row is laid out here: the measured cost of a hosted row scrolling in.
       let fitInterval = PerformanceSignposts.beginInterval("FeedRowFitHosted")
       let attrs = super.preferredLayoutAttributesFitting(layoutAttributes)
@@ -475,7 +455,7 @@ import os
         native: {
           // Time Profiler attributes the remaining native first-use scan to AppIntents' UIKit
           // annotation, rather than to row classification or layout. Use the same concrete type.
-          self.annotateNativeCell(NativeFeedPostCell(frame: .zero), post: post)
+          self.annotateNativeCell(NativeFeedPostCell(frame: .zero), postURI: post?.postURIString)
         },
         trending: {
           TrendingInterstitialCell.prepareFirstDisplay(
@@ -1031,7 +1011,7 @@ import os
           hasFeedback: interactionTarget != nil
         )
         let viewportSize = self.embedViewportSize
-        cell.applyHostedContentConfiguration(UIHostingConfiguration {
+        cell.contentConfiguration = UIHostingConfiguration {
           FeedPostRow(
             viewModel: viewModel,
             navigationPath: self.navigationPath,
@@ -1065,7 +1045,7 @@ import os
           .environment(\.feedInteractionTarget, interactionTarget)
           .environment(\.containerViewportSize, viewportSize)
         }
-        .margins(.all, 0))
+        .margins(.all, 0)
         cell.markConfigured()
 
         // Annotate the cell so Siri's 'View AppIntents Payload' walk can collect
@@ -1084,11 +1064,6 @@ import os
 
         // Remove cell state handler to reduce memory overhead
         cell.configurationUpdateHandler = nil
-      }
-      // Registration for posts the native cell supports
-      let nativePostRegistration = UICollectionView.CellRegistration<NativeFeedPostCell, NativeFeedRowCoordinator.Row> {
-        [weak self] cell, _, row in
-        self?.configureNativeCell(cell, row: row)
       }
       // Registration for live event cell
       let liveEventRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
@@ -1117,10 +1092,12 @@ import os
         .margins(.all, 0)
       }
 
-      // The header, the trending interstitial and the pagination footer are registered by reuse
-      // identifier: a `CellRegistration` bridges its item to Objective-C on every dequeue, and the
-      // first bridge of a `Void` item costs about 5 ms (`FeedPaginationFooterCell.reuseIdentifier`).
+      // The header, native feed post, trending interstitial and pagination footer are registered by
+      // reuse identifier: a `CellRegistration` bridges its item to Objective-C on every dequeue,
+      // and bridging a `Row` or `Void` item adds avoidable per-dequeue overhead.
       collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: Self.headerReuseIdentifier)
+      collectionView.register(
+        NativeFeedPostCell.self, forCellWithReuseIdentifier: NativeFeedPostCell.reuseIdentifier)
       // The trending interstitial is a native cell, since a hosted SwiftUI cell costs more than a
       // 120 Hz frame allows each time it scrolls in.
       collectionView.register(
@@ -1156,8 +1133,12 @@ import os
         case .post(_, _, let id):
           if let row = self?.nativeRows.nativeRow(forPostID: id) {
             self?.nativeRows.recordDequeue(postID: id, native: true)
-            return collectionView.dequeueConfiguredReusableCell(
-              using: nativePostRegistration, for: indexPath, item: row)
+            let cell = collectionView.dequeueReusableCell(
+              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier, for: indexPath)
+            if let nativeCell = cell as? NativeFeedPostCell {
+              self?.configureNativeCell(nativeCell, row: row)
+            }
+            return cell
           }
           self?.nativeRows.recordDequeue(postID: id, native: false)
           return collectionView.dequeueConfiguredReusableCell(
@@ -1873,17 +1854,17 @@ import os
       updateDiagnostics?.postConfigurations += 1
       cell.configure(
         content, typography: typography, actions: nativeRows.actions(for: row),
-        shadowUpdates: nativeRows.shadowUpdates(for: row))
+        shadowUpdates: nil)
 
-      annotateNativeCell(cell, post: postsByID[row.postID])
+      annotateNativeCell(cell, postURI: row.postURIString)
       cell.configurationUpdateHandler = nil
     }
 
     /// The same annotation is exercised on an offscreen cell during idle first-use preparation.
-    private func annotateNativeCell(_ cell: NativeFeedPostCell, post: CachedFeedViewPost?) {
+    private func annotateNativeCell(_ cell: NativeFeedPostCell, postURI: String?) {
 #if compiler(>=6.4)
       if #available(anyAppleOS 26.0, *) {
-        if let post, let entityURI = AppEntityAnnotationIdentifiers.postURI(for: post) {
+        if let postURI, let entityURI = AppEntityAnnotationIdentifiers.postURI(postURI) {
           cell.appEntityIdentifier = EntityIdentifier(for: PostEntity.self, identifier: entityURI)
         } else {
           cell.appEntityIdentifier = nil
@@ -1927,7 +1908,7 @@ import os
         else { continue }
         cell.configure(
           content, typography: typography, actions: nativeRows.actions(for: row),
-          shadowUpdates: nativeRows.shadowUpdates(for: row))
+          shadowUpdates: nil)
       }
     }
   }
@@ -2015,7 +1996,7 @@ import os
               case .post(_, _, let id) = item,
               prefetchTasks[id] == nil,
               let cached = postsByID[id],
-              let feedViewPost = try? cached.feedViewPost else { continue }
+              let feedViewPostBox = try? cached.feedViewPostBox else { continue }
 
         // A cancelled prefetch can finish after a new one for the same post was scheduled;
         // the token keeps it from removing its replacement.
@@ -2027,11 +2008,11 @@ import os
             }
           }
           guard !Task.isCancelled else { return }
-          await FeedPrefetchingManager.shared.prefetchPostData(post: feedViewPost, client: client)
+          await FeedPrefetchingManager.shared.prefetchPostData(postBox: feedViewPostBox, client: client)
           guard !Task.isCancelled, autoplayVideos else { return }
-          if case .appBskyEmbedVideoView(let video)? = feedViewPost.post.embed,
+          if case .appBskyEmbedVideoView(let video)? = feedViewPostBox.value.post.embed,
              let url = video.playlist.url {
-            let media = policy.decide(post: feedViewPost.post).ui(.contentMedia)
+            let media = policy.decide(post: feedViewPostBox.value.post).ui(.contentMedia)
             if !media.filter, !media.blur {
               let model = VideoModel(
                 id: url.absoluteString, url: url,

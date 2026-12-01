@@ -100,6 +100,7 @@ actor PostShadowManager {
     // MARK: - Properties
 
     private var continuations: [String: [UUID: AsyncStream<PostShadow?>.Continuation]] = [:]
+    private var allShadowContinuations: [UUID: AsyncStream<(uri: String, shadow: PostShadow?)>.Continuation] = [:]
 
     // Ordered map of URI -> Shadow state for O(1) lookup and deterministic FIFO eviction
     private var shadows: OrderedDictionary<String, PostShadow> = [:]
@@ -205,6 +206,21 @@ actor PostShadowManager {
         }
     }
 
+    /// Streams only actual shadow mutations across all posts (`(uri, shadow)`).
+    /// Unlike `shadowUpdates(forUri:)`, subscribers do not receive an initial value and do not
+    /// need a per-cell stream or actor hop during scrolling.
+    func allShadowUpdates() -> AsyncStream<(uri: String, shadow: PostShadow?)> {
+        AsyncStream { continuation in
+            let id = UUID()
+            allShadowContinuations[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task { [weak self] in
+                    await self?.removeAllShadowContinuation(id: id)
+                }
+            }
+        }
+    }
+
     private func removeContinuation(id: UUID, forUri uri: String) {
         continuations[uri]?.removeValue(forKey: id)
         if continuations[uri]?.isEmpty == true {
@@ -212,10 +228,20 @@ actor PostShadowManager {
         }
     }
 
+    private func removeAllShadowContinuation(id: UUID) {
+        allShadowContinuations.removeValue(forKey: id)
+    }
+
     private func notifyObservers(uri: String, shadow: PostShadow?) {
-        guard let observers = continuations[uri] else { return }
-        for continuation in observers.values {
-            continuation.yield(shadow)
+        if let observers = continuations[uri] {
+            for continuation in observers.values {
+                continuation.yield(shadow)
+            }
+        }
+        if !allShadowContinuations.isEmpty {
+            for continuation in allShadowContinuations.values {
+                continuation.yield((uri, shadow))
+            }
         }
     }
 
@@ -427,6 +453,9 @@ actor PostShadowManager {
             }
         }
         continuations.removeAll()
+        for continuation in allShadowContinuations.values {
+            continuation.yield(("", nil))
+        }
         logger.debug("Shadow state cleared successfully")
     }
 }

@@ -26,12 +26,34 @@ final class FeedPostExternalEmbedView: UIView {
   private var titleLinePlacement: AppLineHeightPlacement?
   private var descriptionLinePlacement: AppLineHeightPlacement?
   private var captionLinePlacement: AppLineHeightPlacement?
+  private var a11yTitle: String?
+  private var a11yDescription: String?
+  private var a11yAuthority: String?
+  private var cachedAccessibilityLabel: String?
 
   var onOpenLink: ((URL) -> Void)?
 
   var thumbnailImageForTesting: UIImage? { thumbnailImageView.image }
   var titleLabelForTesting: UILabel { titleLabel }
   var descriptionLabelForTesting: UILabel { descriptionLabel }
+
+  override var accessibilityLabel: String? {
+    get {
+      if let cachedAccessibilityLabel { return cachedAccessibilityLabel }
+      guard a11yTitle != nil || a11yDescription != nil || a11yAuthority != nil else { return nil }
+      var parts: [String] = []
+      if let a11yTitle, !a11yTitle.isEmpty { parts.append(a11yTitle) }
+      if let a11yDescription, !a11yDescription.isEmpty { parts.append(a11yDescription) }
+      if let a11yAuthority, !a11yAuthority.isEmpty { parts.append(a11yAuthority) }
+      let resolved = parts.joined(separator: ", ")
+      cachedAccessibilityLabel = resolved
+      return resolved
+    }
+    set {
+      cachedAccessibilityLabel = newValue
+      super.accessibilityLabel = newValue
+    }
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -123,8 +145,13 @@ final class FeedPostExternalEmbedView: UIView {
         thumbAuthorityLabel.font = typography.caption
       }
       thumbAuthorityLabel.textColor = colors.mediaBadgeForeground
-      thumbAuthorityLabel.text = content.authority
-      layoutAuthorityPill(in: thumbnailContainer.bounds)
+      if thumbAuthorityLabel.text != content.authority {
+        thumbAuthorityLabel.text = content.authority
+      }
+      layoutAuthorityPill(
+        in: thumbnailContainer.bounds,
+        authority: content.authority,
+        typography: typography)
 
       // Match ExternalEmbedView's exact Nuke thumbnail cache key (400x210 aspectFill).
       let scale = max(traitCollection.displayScale, 1)
@@ -177,11 +204,10 @@ final class FeedPostExternalEmbedView: UIView {
       descriptionLabel.isHidden = true
     }
 
-    var parts: [String] = []
-    if !content.title.isEmpty { parts.append(content.title) }
-    if !content.description.isEmpty { parts.append(content.description) }
-    if !content.authority.isEmpty { parts.append(content.authority) }
-    accessibilityLabel = parts.joined(separator: ", ")
+    a11yTitle = content.title
+    a11yDescription = content.description
+    a11yAuthority = content.authority
+    cachedAccessibilityLabel = nil
   }
 
   func prepareForReuse() {
@@ -192,21 +218,26 @@ final class FeedPostExternalEmbedView: UIView {
     currentLayout = nil
     onOpenLink = nil
     thumbnailImageView.image = nil
-    accessibilityLabel = nil
+    a11yTitle = nil
+    a11yDescription = nil
+    a11yAuthority = nil
+    cachedAccessibilityLabel = nil
   }
 
   private func applyBorderColor() {
     layer.borderColor = currentColors.cardBorder.resolvedColor(with: traitCollection).cgColor
   }
 
-  private func layoutAuthorityPill(in containerBounds: CGRect) {
+  private func layoutAuthorityPill(
+    in containerBounds: CGRect, authority: String, typography: FeedRowTypography
+  ) {
     let inset = Space.sm
     let padH = Space.sm
     let padV = Space.xs
     let maxLabelWidth = max(0, containerBounds.width - inset * 2 - padH * 2)
-    let fit = thumbAuthorityLabel.sizeThatFits(CGSize(width: maxLabelWidth, height: containerBounds.height))
-    let labelW = min(maxLabelWidth, ceil(fit.width))
-    let labelH = ceil(fit.height)
+    let measuredW = typography.singleLineCaptionWidth(authority)
+    let labelW = min(maxLabelWidth, measuredW)
+    let labelH = ceil(typography.caption.lineHeight)
     let pillW = labelW + padH * 2
     let pillH = labelH + padV * 2
     thumbAuthorityPill.frame = CGRect(

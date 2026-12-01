@@ -121,12 +121,50 @@ final class FeedPostImageGridView: UIView {
     private var requestToken = 0
     private var altInset: CGFloat = Space.xs
     private var largerAltBadge = false
+    private var slotIndex = 0
+    private var slotTotalCount = 0
+    private var trimmedAltText: String?
+    private var isConfigured = false
+    private var cachedAltActions: [UIAccessibilityCustomAction]?
 
     var onTapImage: (() -> Void)?
     var onTapAlt: (() -> Void)?
 
     var displayedImage: UIImage? { imageView.image }
     var isAltBadgeVisible: Bool { !altButton.isHidden }
+
+    override var accessibilityLabel: String? {
+      get {
+        guard isConfigured else { return nil }
+        if let trimmedAltText, !trimmedAltText.isEmpty {
+          return trimmedAltText
+        }
+        return String(
+          localized: "Image \(slotIndex + 1) of \(slotTotalCount)",
+          comment: "Fallback accessibility label for an image without alt text"
+        )
+      }
+      set { super.accessibilityLabel = newValue }
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+      get {
+        guard isConfigured, let trimmedAltText, !trimmedAltText.isEmpty else { return nil }
+        if let cachedAltActions { return cachedAltActions }
+        let actions = [
+          UIAccessibilityCustomAction(
+            name: String(localized: "View alt text", comment: "VoiceOver custom action to view image alt text")
+          ) { [weak self] _ in
+            guard let onTapAlt = self?.onTapAlt else { return false }
+            onTapAlt()
+            return true
+          }
+        ]
+        cachedAltActions = actions
+        return actions
+      }
+      set { super.accessibilityCustomActions = newValue }
+    }
 
     init(index: Int) {
       self.index = index
@@ -187,16 +225,15 @@ final class FeedPostImageGridView: UIView {
         errorGlyph.tintColor = colors.metadata
       }
 
+      self.slotIndex = index
+      self.slotTotalCount = totalCount
+      self.isConfigured = true
       let trimmedAlt = image.alt.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmedAlt.isEmpty {
-        accessibilityLabel = String(
-          localized: "Image \(index + 1) of \(totalCount)",
-          comment: "Fallback accessibility label for an image without alt text"
-        )
+        trimmedAltText = nil
         if !altButton.isHidden { altButton.isHidden = true }
-        accessibilityCustomActions = nil
       } else {
-        accessibilityLabel = trimmedAlt
+        trimmedAltText = trimmedAlt
         if altButton.titleLabel?.font !== altFont {
           altButton.titleLabel?.font = altFont
         }
@@ -205,15 +242,6 @@ final class FeedPostImageGridView: UIView {
           altButton.backgroundColor = colors.mediaBadgeBackground
         }
         if altButton.isHidden { altButton.isHidden = false }
-        accessibilityCustomActions = [
-          UIAccessibilityCustomAction(
-            name: String(localized: "View alt text", comment: "VoiceOver custom action to view image alt text")
-          ) { [weak self] _ in
-            guard let onTapAlt = self?.onTapAlt else { return false }
-            onTapAlt()
-            return true
-          }
-        ]
       }
 
       task?.cancel()
@@ -259,8 +287,8 @@ final class FeedPostImageGridView: UIView {
       imageView.image = nil
       if !errorGlyph.isHidden { errorGlyph.isHidden = true }
       if !altButton.isHidden { altButton.isHidden = true }
-      accessibilityLabel = nil
-      accessibilityCustomActions = nil
+      isConfigured = false
+      trimmedAltText = nil
     }
 
     override func layoutSubviews() {
