@@ -790,7 +790,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         await updateSignedRequestPushRegistration()
       }
     } else {
-      await cleanupNotifications(previousClient: previousClient)
+      await cleanupNotifications(previousClient: previousClient, departingDID: currentAccountDID)
     }
   }
 
@@ -1322,9 +1322,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     notificationLogger.info("Started background notification checking")
   }
 
+  /// Returns whether push unregistration may be sent using a client currently authorized as `clientDID`
+  /// for an account sign-out targeting `departingDID`.
+  ///
+  /// When `departingDID` is known, push unregistration proceeds only when the client's current DID matches it
+  /// so a concurrent account switch cannot unregister push for the wrong account. When `departingDID` is nil,
+  /// preserves the legacy behavior of unregistering whenever `clientDID` is non-nil.
+  static func shouldUnregisterPush(clientDID: String?, departingDID: String?) -> Bool {
+    guard let clientDID, !clientDID.isEmpty else { return false }
+    guard let departingDID else { return true }
+    return clientDID == departingDID
+  }
+
   /// Cleanup notifications when user logs out
   @MainActor
-  func cleanupNotifications(previousClient: ATProtoClient? = nil) async {
+  func cleanupNotifications(previousClient: ATProtoClient? = nil, departingDID: String? = nil) async {
     notificationLogger.info("Cleaning up notifications after logout")
     clientGeneration &+= 1
     preferenceMutationGeneration &+= 1
@@ -1344,9 +1356,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     if let deviceToken = deviceToken {
       do {
         let didSource = previousClient ?? client
-        if let did = try await didSource?.getDid() {
+        let clientDID = try await didSource?.getDid()
+        if Self.shouldUnregisterPush(clientDID: clientDID, departingDID: departingDID),
+           let did = clientDID {
           await unregisterDeviceToken(deviceToken, did: did, using: didSource)
           await unregisterMLSDeviceToken(deviceToken, expectedAccount: did)
+        } else if let departingDID {
+          notificationLogger.info(
+            "Skipping push unregistration: client DID \(clientDID ?? "nil") does not match departing DID \(departingDID)"
+          )
         }
       } catch {
         notificationLogger.error(
