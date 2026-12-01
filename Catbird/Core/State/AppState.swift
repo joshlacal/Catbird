@@ -628,7 +628,7 @@ final class AppState {
     /// True from the moment a local chat reset closes the coordinator until its files are
     /// erased. `getOrOpenMLSCoordinator` opens nothing while it is set: a coordinator opened in
     /// that window would hold the database that is about to be deleted.
-    @ObservationIgnored private var isErasingLocalMLSStorage = false
+    @ObservationIgnored var isErasingLocalMLSStorage = false
 
     /// Default home sequencer DID for creating new groups (`D1`)
     var defaultMLSSequencerDID: String {
@@ -3361,6 +3361,18 @@ final class AppState {
     @MainActor
     func clearRetainedPasskeyRekeyReceipt() throws {
         try Self.clearPendingMLSPasskeyRekeyReceipt(forDID: userDID)
+        pendingMLSPasskeyRekeyReceipt = nil
+    }
+
+    /// Clears all pending recovery receipts from Keychain and memory without touching the device
+    /// identity or signing key. Called after "Start fresh" replaces the backup chain.
+    @MainActor
+    func clearPendingMLSRecoveryReceipts() {
+        try? Self.clearPendingMLSDeviceRevocationReceipt(forDID: userDID)
+        try? Self.clearPendingMLSRecoveryCodeReceipt(forDID: userDID)
+        try? Self.clearPendingMLSPasskeyRekeyReceipt(forDID: userDID)
+        pendingMLSDeviceRevocationReceipt = nil
+        pendingMLSRecoveryCodeReceipt = nil
         pendingMLSPasskeyRekeyReceipt = nil
     }
 

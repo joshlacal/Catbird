@@ -20,6 +20,7 @@ struct BackupCatalogPreviewSurface: View {
     case protect = "protect"
     case protectCode = "protect-code"
     case restore = "restore"
+    case restorePending = "restore-pending"
     case restoreCode = "restore-code"
     case linkQR = "link-qr"
     case linkApprove = "link-approve"
@@ -39,6 +40,7 @@ struct BackupCatalogPreviewSurface: View {
       case .protect: return "Protect · Choose"
       case .protectCode: return "Protect · Save Code"
       case .restore: return "Restore · Choose"
+      case .restorePending: return "Restore · Pending + Start Fresh"
       case .restoreCode: return "Restore · Enter Code"
       case .linkQR: return "Link · New Device QR"
       case .linkApprove: return "Link · Approve Device"
@@ -148,6 +150,11 @@ struct BackupCatalogPreviewSurface: View {
     case .restore:
       RestoreBackupSheet(
         viewModel: Self.makeSettingUpViewModel(),
+        initialStep: .chooseMethod
+      )
+    case .restorePending:
+      RestoreBackupSheet(
+        viewModel: Self.makePendingRestoreViewModel(),
         initialStep: .chooseMethod
       )
     case .restoreCode:
@@ -373,6 +380,33 @@ struct BackupCatalogPreviewSurface: View {
         archiveEstablished: false,
         hasRecoveryCode: false,
         hasPasskeyPrf: false
+      ),
+      registeredDevices: sampleRegisteredDevices,
+      lastFlushOutcome: nil,
+      pendingQueueCount: 0
+    )
+  }
+
+  private static func makePendingRestoreViewModel() -> BackupHubViewModel {
+    let quietApprover = DeviceApprovalPeer(
+      deviceId: "0d6cc9bc-2141-4a77-94df-8a9b3c10f201",
+      displayName: "MacBook Pro",
+      name: "MacBook Pro",
+      addedAt: Date().addingTimeInterval(-30 * 86_400),
+      lastActiveAt: Date().addingTimeInterval(-96 * 3600)
+    )
+    return BackupHubViewModel(
+      previewHasCoordinator: true,
+      previewAccountHandle: "@josh.uno",
+      status: makeStatus(
+        archiveEstablished: false,
+        hasRecoveryCode: false,
+        hasPasskeyPrf: false
+      ),
+      isPendingDeviceApproval: true,
+      approvalState: .approversQuiet(
+        approvers: [quietApprover],
+        selfApprovesAt: Date().addingTimeInterval(-3600)
       ),
       registeredDevices: sampleRegisteredDevices,
       lastFlushOutcome: nil,

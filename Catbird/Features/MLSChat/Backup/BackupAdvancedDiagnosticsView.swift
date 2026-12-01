@@ -25,6 +25,8 @@ struct BackupAdvancedDiagnosticsView: View {
   @State private var showManualConversationInput = false
   @State private var manualConversationId: String = ""
   @State private var copiedSupportDetails = false
+  @State private var startFreshPrompt: StartFreshBackupPrompt?
+  @State private var startFreshFeedback: String?
 
   private var activeConversationId: String {
     let manual = manualConversationId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,6 +41,7 @@ struct BackupAdvancedDiagnosticsView: View {
       syncAndQueueSection
       conversationHistorySection
       pairingFallbackSection
+      startFreshSection
       supportDetailsSection
     }
     .navigationTitle(String(localized: "Advanced & Diagnostics"))
@@ -53,6 +56,12 @@ struct BackupAdvancedDiagnosticsView: View {
       guard !newValue.isEmpty else { return }
       Task { @MainActor in
         await loadHistoryBackupFlag(for: newValue)
+      }
+    }
+    .startFreshBackupConfirmation($startFreshPrompt) {
+      startFreshFeedback = await viewModel.startFreshBackup(appState: appState)
+      if startFreshFeedback != nil {
+        await loadDiagnosticsData()
       }
     }
   }
@@ -267,6 +276,47 @@ struct BackupAdvancedDiagnosticsView: View {
         }
         .frame(minHeight: ControlHeight.minHitTarget)
       }
+    }
+  }
+
+  // MARK: - Start Fresh
+
+  private var startFreshSection: some View {
+    Section {
+      if let startFreshFeedback {
+        CatbirdNotice(tone: .success, message: Text(startFreshFeedback))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+
+      if let error = viewModel.errorMessage {
+        CatbirdNotice(tone: .danger, message: Text(error))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+
+      Button {
+        viewModel.errorMessage = nil
+        startFreshFeedback = nil
+        startFreshPrompt = StartFreshBackupPrompt(
+          isPendingDeviceApproval: viewModel.isPendingDeviceApproval,
+          approvalState: viewModel.approvalState
+        )
+      } label: {
+        Label(String(localized: "Start Fresh Backup"), systemImage: "trash.slash")
+      }
+      .buttonStyle(.catbird(.destructive, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
+      .disabled(viewModel.isWorking || viewModel.isDeviceIdentityMismatch || viewModel.coordinator == nil)
+      .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.xs, trailing: Space.md))
+      .listRowBackground(Color.clear)
+      .accessibilityIdentifier("labyrinth-advanced-start-fresh-button")
+    } header: {
+      Text("Reset Backup")
+    } footer: {
+      Text(
+        "Permanently deletes your old encrypted chat backup and starts a brand-new empty backup on this device. Use this only if you’ve lost your passkey, recovery code, and linked devices."
+      )
+      .appFont(AppTextRole.footnote)
     }
   }
 

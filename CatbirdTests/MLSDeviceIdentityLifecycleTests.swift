@@ -1,6 +1,7 @@
 import CatbirdMLS
 import CatbirdMLSCore
 import Foundation
+import Petrel
 import Security
 import Testing
 @testable import Catbird
@@ -601,5 +602,18 @@ struct MLSDeviceIdentityLifecycleTests {
 
     let deviceResults = SettingsCatalog.search("Authorized Devices")
     #expect(deviceResults.contains { $0.target == SettingsTarget(screen: .accountSecurity, control: .init(rawValue: "account.mlsDevices")) })
+  }
+
+  @Test("Reset open-gate: getOrOpenMLSCoordinator returns nil while local MLS storage erase is active")
+  @MainActor
+  func coordinatorOpenDeferredWhileLocalStorageEraseInFlight() async {
+    let client = await ATProtoClient(baseURL: URL(string: "https://reset-open-gate.invalid")!)
+    let appState = AppState(userDID: "did:plc:resetopengatetest01", client: client)
+
+    appState.isErasingLocalMLSStorage = true
+    defer { appState.isErasingLocalMLSStorage = false }
+
+    let coordinator = await appState.getOrOpenMLSCoordinator()
+    #expect(coordinator == nil, "no coordinator may open while a local chat reset is erasing files")
   }
 }

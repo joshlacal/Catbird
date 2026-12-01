@@ -950,4 +950,150 @@ struct EncryptedChatBackupsTests {
       ) == nil
     )
   }
+
+  @Test("Start fresh clears old recovery receipts and transitions pending device to fresh unprotected backup")
+  @MainActor
+  func startFreshClearsReceiptsAndUpdatesHealthState() async throws {
+    let accountDid = "did:plc:startfreshtest01"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+    let keychain = InMemoryKeychainBackend()
+    let suiteName = "EncryptedChatBackupsStartFresh-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    try AppState.storePendingMLSRecoveryCodeReceipt(
+      .init(recoveryCode: "OLD-CODE", accountDidHash: didHash, recoveryGeneration: 2),
+      backend: keychain,
+      purgeDefaults: defaults
+    )
+    try AppState.storePendingMLSPasskeyRekeyReceipt(
+      .init(recoveryGeneration: 3, rekeyedPasskeyCount: 1, accountDidHash: didHash),
+      backend: keychain,
+      purgeDefaults: defaults
+    )
+
+    let vm = BackupHubViewModel(
+      previewHasCoordinator: true,
+      status: Self.makeStatus(
+        archiveEstablished: false,
+        hasRecoveryCode: false,
+        hasPasskeyPrf: false,
+        recoveryNeedsAttention: true,
+        recoveryGeneration: 3
+      ),
+      isPendingDeviceApproval: true,
+      approvalState: .noApprover(holdEndsAt: Date().addingTimeInterval(-3600)),
+      keychainBackend: keychain,
+      purgeDefaults: defaults
+    )
+
+    let freshStatus = LabyrinthBackupStatus(
+      backupEnabled: true,
+      archiveEstablished: true,
+      mailboxSpaceUri: "at:space/\(accountDid)/mailbox",
+      hasRecoveryCode: false,
+      hasPasskeyPrf: false,
+      recoveryNeedsAttention: false,
+      recoveryGeneration: 0,
+      epochSeq: 2,
+      activeDeviceIds: ["dev-1"],
+      recoveryMethodStale: false,
+      rotationExclusions: [],
+      pendingDirectoryEpoch: nil,
+      directoryPublicationStalled: false,
+      directoryPublicationRetryCount: 0,
+      directoryPublicationError: nil
+    )
+
+    let outcome = await vm.startFreshBackup(
+      appState: nil,
+      accountDid: accountDid,
+      runner: { freshStatus }
+    )
+
+    #expect(outcome != nil)
+    #expect(vm.errorMessage == nil)
+    #expect(vm.status == freshStatus)
+    #expect(vm.status?.epochSeq == 2)
+    #expect(!vm.isPendingDeviceApproval)
+    #expect(vm.healthState == .needsProtection)
+    #expect(vm.recoveryMethods.isEmpty)
+    #expect(vm.recoveryCodeReceipt == nil)
+    #expect(vm.passkeyRekeyReceipt == nil)
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(
+        forDID: accountDid,
+        backend: keychain,
+        purgeDefaults: defaults
+      ) == nil
+    )
+    #expect(
+      try AppState.loadPendingMLSPasskeyRekeyReceipt(
+        forDID: accountDid,
+        backend: keychain,
+        purgeDefaults: defaults
+      ) == nil
+    )
+  }
+
+  @Test("Start fresh translates 72-hour hold and active-sibling server refusals into plain language without mutating state")
+  @MainActor
+  func startFreshErrorMappingAndFailClosedBehavior() async throws {
+    let approver = DeviceApprovalPeer(
+      deviceId: "dev-mac",
+      displayName: "MacBook Pro",
+      name: "MacBook Pro",
+      addedAt: Date().addingTimeInterval(-86_400 * 10),
+      lastActiveAt: Date().addingTimeInterval(-3600)
+    )
+    let holdDate = Date().addingTimeInterval(48 * 3600)
+    let askApproverState = DeviceApprovalState.askApprover(approvers: [approver], selfApprovesAt: holdDate)
+
+    let siblingError = CatbirdMLS.MlsError.Internal(
+      message: "purgeMailbox refused (HTTP 401 NotAuthorized): active sibling device seen within 72h"
+    )
+    let siblingCopy = BackupHubViewModel.startFreshErrorMessage(for: siblingError, approvalState: askApproverState)
+    #expect(siblingCopy.contains("72 hours"))
+    #expect(!siblingCopy.lowercased().contains("labyrinth"))
+    #expect(!siblingCopy.lowercased().contains("epoch"))
+
+    let holdError = CatbirdMLS.MlsError.Internal(
+      message: "purgeMailbox refused (HTTP 401 NotAuthorized): pending device notice hold incomplete"
+    )
+    let holdCopy = BackupHubViewModel.startFreshErrorMessage(for: holdError, approvalState: askApproverState)
+    #expect(holdCopy.contains("72-hour"))
+    #expect(!holdCopy.lowercased().contains("labyrinth"))
+
+    let rawProtocolError = CatbirdMLS.MlsError.Internal(
+      message: "deleteSpace failed before Labyrinth epoch 2 OwnerMailbox initialization"
+    )
+    let sanitizedCopy = BackupHubViewModel.startFreshErrorMessage(for: rawProtocolError, approvalState: nil)
+    #expect(sanitizedCopy.contains("Couldn’t start a fresh backup"))
+    #expect(!sanitizedCopy.lowercased().contains("labyrinth"))
+    #expect(!sanitizedCopy.lowercased().contains("epoch"))
+    #expect(!sanitizedCopy.lowercased().contains("ownermailbox"))
+    #expect(!sanitizedCopy.lowercased().contains("deletespace"))
+
+    let vm = BackupHubViewModel(
+      previewHasCoordinator: true,
+      status: Self.makeStatus(archiveEstablished: false, hasRecoveryCode: false, hasPasskeyPrf: false),
+      isPendingDeviceApproval: true,
+      approvalState: askApproverState
+    )
+    let result = await vm.startFreshBackup(
+      appState: nil,
+      accountDid: "did:plc:startfreshrefused01",
+      runner: { throw holdError }
+    )
+    #expect(result == nil)
+    #expect(vm.errorMessage == holdCopy)
+    #expect(vm.isPendingDeviceApproval)
+
+    let prompt = StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: askApproverState)
+    #expect(prompt.message.contains("MacBook Pro"))
+    #expect(prompt.message.contains("72 hours"))
+    #expect(prompt.message.contains("can’t be undone"))
+    #expect(!prompt.message.lowercased().contains("labyrinth"))
+    #expect(!prompt.message.lowercased().contains("epoch"))
+  }
 }

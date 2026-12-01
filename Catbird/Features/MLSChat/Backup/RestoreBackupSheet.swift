@@ -17,10 +17,12 @@ struct RestoreBackupSheet: View {
     case enterCode
     case linkFromOtherDevice
     case restored(String)
+    case startedFresh(String)
   }
 
   @State private var step: Step = .chooseMethod
   @State private var rawCodeInput: String = ""
+  @State private var startFreshPrompt: StartFreshBackupPrompt?
 
   init(viewModel: BackupHubViewModel, initialStep: Step = .chooseMethod) {
     self.viewModel = viewModel
@@ -50,6 +52,8 @@ struct RestoreBackupSheet: View {
             )
           case .restored(let message):
             restoredContent(message: message)
+          case .startedFresh(let message):
+            startedFreshContent(message: message)
           }
         }
         .padding(Space.screenMargin)
@@ -69,6 +73,11 @@ struct RestoreBackupSheet: View {
           }
         }
       }
+      .startFreshBackupConfirmation($startFreshPrompt) {
+        if let outcome = await viewModel.startFreshBackup(appState: appState) {
+          step = .startedFresh(outcome)
+        }
+      }
     }
     .catbirdSheetChrome(detents: [.large])
   }
@@ -83,6 +92,8 @@ struct RestoreBackupSheet: View {
       return String(localized: "Link from Another Device")
     case .restored:
       return String(localized: "Backup Restored")
+    case .startedFresh:
+      return String(localized: "Fresh Backup Ready")
     }
   }
 
@@ -192,6 +203,52 @@ struct RestoreBackupSheet: View {
         }
         .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
         .disabled(viewModel.isWorking)
+      }
+      .padding(Space.lg)
+      .catbirdCard(.embed, radius: .lg)
+
+      // Option 4: Start Fresh (clear old backup chain when all recovery secrets are lost)
+      VStack(alignment: .leading, spacing: Space.md) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "arrow.counterclockwise.circle")
+            .catbirdSymbol(.row, weight: .semibold)
+            .foregroundStyle(catbirdTheme.semantic(.warning))
+            .accessibilityHidden(true)
+
+          Text("Lost Your Passkey and Recovery Code?")
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Text(
+          "If you can’t access your passkey, recovery code, or another linked device, you can delete your old backup and start a brand-new one. Older backed-up chat history will be permanently lost."
+        )
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+
+        if viewModel.isPendingDeviceApproval {
+          Text(
+            "For your account’s safety, starting fresh on a new device requires completing the 72-hour waiting period with no other device active."
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Button {
+          viewModel.errorMessage = nil
+          startFreshPrompt = StartFreshBackupPrompt(
+            isPendingDeviceApproval: viewModel.isPendingDeviceApproval,
+            approvalState: viewModel.approvalState
+          )
+        } label: {
+          Label(String(localized: "Start Fresh"), systemImage: "trash.slash")
+        }
+        .buttonStyle(.catbird(.outline, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
+        .disabled(viewModel.isWorking || viewModel.isDeviceIdentityMismatch)
+        .accessibilityIdentifier("labyrinth-start-fresh-button")
       }
       .padding(Space.lg)
       .catbirdCard(.embed, radius: .lg)
@@ -321,6 +378,38 @@ struct RestoreBackupSheet: View {
           )
         )
       }
+
+      Button {
+        dismiss()
+      } label: {
+        Text("Done")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+    }
+  }
+
+  // MARK: - Step 3B: Started Fresh Outcome
+
+  private func startedFreshContent(message: String) -> some View {
+    VStack(spacing: Space.xl) {
+      VStack(spacing: Space.md) {
+        Image(systemName: "checkmark.shield.fill")
+          .catbirdSymbol(.hero, weight: .semibold, renderingMode: .hierarchical)
+          .foregroundStyle(catbirdTheme.semantic(.success))
+          .accessibilityHidden(true)
+
+        Text("Fresh Backup Ready")
+          .appFont(AppTextRole.title2.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+
+        Text(message)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.top, Space.lg)
 
       Button {
         dismiss()

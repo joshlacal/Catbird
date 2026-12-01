@@ -1026,9 +1026,10 @@ final class BackupHubViewModel {
   func applyRecoveryStatus(
     _ latest: LabyrinthBackupStatus,
     accountDid: String,
-    appState: AppState?
+    appState: AppState?,
+    allowGenerationReset: Bool = false
   ) {
-    guard latest.recoveryGeneration >= (status?.recoveryGeneration ?? 0) else { return }
+    guard allowGenerationReset || latest.recoveryGeneration >= (status?.recoveryGeneration ?? 0) else { return }
     status = latest
     reloadReceiptsFromStorage(accountDid: accountDid, status: latest, appState: appState)
   }
@@ -1644,6 +1645,193 @@ final class BackupHubViewModel {
     }
     errorMessage = nil
     await refreshDeviceListDetectingMismatch(appState: appState)
+  }
+
+  // MARK: - Start Fresh (Clear Old Backup Chain)
+
+  nonisolated static func startFreshErrorMessage(
+    for error: Error,
+    approvalState: DeviceApprovalState?
+  ) -> String {
+    let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    if raw.contains("sibling") || raw.contains("recently active") || raw.contains("active device") {
+      return String(
+        localized: "Another device on your account was active within the last 72 hours. Restore from that device, or wait until no other device has been active for 72 hours before starting fresh."
+      )
+    }
+    if raw.contains("72") || raw.contains("hold") || raw.contains("notice") {
+      if let date = approvalState?.selfApprovalDate, date > Date() {
+        let formatted = date.formatted(date: .abbreviated, time: .shortened)
+        return String(
+          localized: "This device is still in its 72-hour waiting period. You can approve it from another device now, or start fresh after \(formatted)."
+        )
+      }
+      return String(
+        localized: "This device is still in its 72-hour waiting period. Approve it from another device, or wait until the hold finishes before starting fresh."
+      )
+    }
+    if approvalState?.isPending == true,
+       raw.contains("notauthorized") || raw.contains("not authorized") || raw.contains("401") || raw.contains("forbidden")
+    {
+      if case .askApprover(let approvers, let date) = approvalState {
+        let name = approvers.first?.displayName ?? String(localized: "another device")
+        let formatted = date.formatted(date: .abbreviated, time: .shortened)
+        return String(
+          localized: "Starting fresh isn’t available yet because \(name) was active recently. Restore from that device, or try again after \(formatted)."
+        )
+      }
+      if let date = approvalState?.selfApprovalDate, date > Date() {
+        let formatted = date.formatted(date: .abbreviated, time: .shortened)
+        return String(
+          localized: "Starting fresh isn’t available until this device’s 72-hour waiting period finishes (around \(formatted))."
+        )
+      }
+      return String(
+        localized: "Starting fresh isn’t available for this device yet. Make sure the 72-hour waiting period has finished and no other device has been active recently."
+      )
+    }
+    let internalTerms = [
+      "labyrinth",
+      "epoch",
+      "ownermailbox",
+      "purgemailbox",
+      "deletespace",
+      "createspace",
+      "mlserror",
+      "uniffi",
+    ]
+    let fallback = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    let fallbackLower = fallback.lowercased()
+    if fallback.isEmpty || internalTerms.contains(where: { fallbackLower.contains($0) || raw.contains($0) }) {
+      return String(
+        localized: "Couldn’t start a fresh backup right now. Check your connection and try again."
+      )
+    }
+    return fallback
+  }
+
+  /// Destructively clears the account's old encrypted backup chain and starts a fresh empty backup
+  /// on this device, keeping this device's identity intact so a pending device can self-promote
+  /// once the 72-hour hold is complete.
+  func startFreshBackup(
+    appState: AppState?,
+    accountDid overrideAccountDid: String? = nil,
+    runner: (@MainActor () async throws -> LabyrinthBackupStatus)? = nil
+  ) async -> String? {
+    let targetAccountDid = overrideAccountDid ?? coordinator?.accountDid
+    guard let targetAccountDid else { return nil }
+
+    let executeStartFresh: @MainActor () async throws -> LabyrinthBackupStatus
+    if let runner {
+      executeStartFresh = runner
+    } else if let coordinator {
+      executeStartFresh = {
+        try await coordinator.startFreshLabyrinthBackup()
+      }
+    } else {
+      return nil
+    }
+
+    isWorking = true
+    workingMessage = String(localized: "Deleting old backup and starting fresh…")
+    errorMessage = nil
+    statusBanner = nil
+    defer { isWorking = false }
+
+    do {
+      let restarted = try await executeStartFresh()
+      if let appState {
+        appState.clearPendingMLSRecoveryReceipts()
+      } else {
+        try? AppState.clearPendingMLSDeviceRevocationReceipt(
+          forDID: targetAccountDid,
+          backend: keychainBackend
+        )
+        try? AppState.clearPendingMLSRecoveryCodeReceipt(
+          forDID: targetAccountDid,
+          backend: keychainBackend
+        )
+        try? AppState.clearPendingMLSPasskeyRekeyReceipt(
+          forDID: targetAccountDid,
+          backend: keychainBackend
+        )
+      }
+
+      recoveryMethods = []
+      pendingOtcSessions = []
+      serverHasPasskey = false
+      revocationReceipt = nil
+      recoveryCodeReceipt = nil
+      passkeyRekeyReceipt = nil
+      hasUnversionedReceipt = false
+      confirmedRevokedDeviceSecured = false
+      confirmedPasskeyRekeyDeviceSecured = false
+      needsRestoreAfterPasskeyPreflight = false
+
+      applyRecoveryStatus(
+        restarted,
+        accountDid: targetAccountDid,
+        appState: appState,
+        allowGenerationReset: true
+      )
+      if let coordinator {
+        lastFlushOutcome = coordinator.lastBackupFlushOutcome
+        if let pending = try? await coordinator.isDevicePendingApproval() {
+          isPendingDeviceApproval = pending
+        }
+        approvalState = await appState?.loadDeviceApprovalState()
+        await refreshDeviceListDetectingMismatch(appState: appState)
+        if let queue = try? await coordinator.listPendingLabyrinthQueue(limit: 100) {
+          pendingQueueCount = queue.count
+        }
+      } else {
+        isPendingDeviceApproval = false
+        approvalState = nil
+        pendingQueueCount = 0
+      }
+
+      warningBanner = nil
+      errorMessage = nil
+      let message = String(
+        localized: "Started a fresh encrypted backup. Add a passkey or recovery code to protect it."
+      )
+      statusBanner = message
+      return message
+    } catch {
+      let mappedError = Self.startFreshErrorMessage(for: error, approvalState: approvalState)
+      if let coordinator {
+        if let refreshed = try? await coordinator.labyrinthStatus() {
+          applyRecoveryStatus(
+            refreshed,
+            accountDid: targetAccountDid,
+            appState: appState,
+            allowGenerationReset: true
+          )
+          if !refreshed.archiveEstablished {
+            recoveryMethods = []
+            serverHasPasskey = false
+            pendingOtcSessions = []
+          }
+        }
+        if let methods = try? await coordinator.listRecoveryMethods() {
+          recoveryMethods = methods
+          serverHasPasskey = methods.contains { $0.mechanism == "passkey" && !$0.revoked }
+        }
+        if let sessions = try? await coordinator.listPendingOtcSessions() {
+          pendingOtcSessions = sessions
+        }
+        if let pending = try? await coordinator.isDevicePendingApproval() {
+          isPendingDeviceApproval = pending
+        }
+        approvalState = await appState?.loadDeviceApprovalState()
+        await refreshDeviceListDetectingMismatch(appState: appState)
+        if let queue = try? await coordinator.listPendingLabyrinthQueue(limit: 100) {
+          pendingQueueCount = queue.count
+        }
+      }
+      errorMessage = mappedError
+      return nil
+    }
   }
 
   // MARK: - Device Friendly Name Lookup for Pending Pairing Sessions
