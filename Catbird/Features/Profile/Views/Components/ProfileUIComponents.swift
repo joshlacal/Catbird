@@ -5,56 +5,80 @@ import SwiftUI
 // MARK: - Profile Tab Selector
 
 struct ProfileTabSelector: View {
-    @Binding var path: NavigationPath
-    @Binding var selectedTab: ProfileTab
-    var onTabChange: ((ProfileTab) -> Void)?
-    let isLabeler: Bool
+  @Binding var path: NavigationPath
+  @Binding var selectedTab: ProfileTab
+  var onTabChange: ((ProfileTab) -> Void)?
+  let isLabeler: Bool
 
-    // Define the picker sections based on profile type
-    private var sections: [ProfileTab] {
-        isLabeler ? ProfileTab.labelerTabs : ProfileTab.userTabs
-    }
-    
-    var body: some View {
-        // Named for VoiceOver; the segments are the visible labels.
-        Picker("Profile sections", selection: $selectedTab) {
-            ForEach(sections, id: \.self) { section in
-                if section == .more {
-                    Text("More", comment: "Profile tab title for additional profile sections (Likes, Lists, Starter Packs, Feeds).")
-                        .tag(ProfileTab.more)
-                } else {
-                    Text(section.title).tag(section)
-                }
-            }
-        }
-        .labelsHidden()
-        // labelsHidden() also takes the name off the segmented control's accessibility element.
-        .accessibilityLabel("Profile sections")
-        .profileTabPickerStyle()
-        .accessibilityIdentifier("profileTabPicker")
-        .onChange(of: selectedTab) { _, newValue in
-            if newValue != .more {
-                onTabChange?(newValue)
-            }
-        }
-    }
-}
+  // Define the picker sections based on profile type
+  private var sections: [ProfileTab] {
+    isLabeler ? ProfileTab.labelerTabs : ProfileTab.userTabs
+  }
 
-private extension View {
-    /// The tabs picker style on iOS 27 and later; the segmented control before that,
-    /// and on macOS, whose profile is unchanged.
-    @ViewBuilder
-    func profileTabPickerStyle() -> some View {
-        #if os(iOS) && compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-            pickerStyle(.tabs)
+  private static func segmentTitle(for section: ProfileTab) -> String {
+    if section == .more {
+      return String(
+        localized: "More",
+        comment: "Profile tab title for additional profile sections (Likes, Lists, Starter Packs, Feeds)."
+      )
+    }
+    return section.title
+  }
+
+  private static var pickerAccessibilityLabel: String {
+    String(localized: "Profile sections", comment: "Accessibility label for the profile section switcher.")
+  }
+
+  var body: some View {
+    pickerContent
+      .onChange(of: selectedTab) { _, newValue in
+        if newValue != .more {
+          onTabChange?(newValue)
+        }
+      }
+  }
+
+  @ViewBuilder
+  private var pickerContent: some View {
+    #if os(iOS) && compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      FloatingGlassSegmentedControl(
+        segments: sections.map { section in
+          FloatingGlassSegmentedControl.Segment(
+            value: section,
+            title: Self.segmentTitle(for: section)
+          )
+        },
+        selection: $selectedTab,
+        accessibilityIdentifier: "profileTabPicker",
+        accessibilityLabel: Self.pickerAccessibilityLabel
+      )
+    } else {
+      legacySegmentedPicker
+    }
+    #else
+    legacySegmentedPicker
+    #endif
+  }
+
+  private var legacySegmentedPicker: some View {
+    // Named for VoiceOver; the segments are the visible labels.
+    Picker("Profile sections", selection: $selectedTab) {
+      ForEach(sections, id: \.self) { section in
+        if section == .more {
+          Text("More", comment: "Profile tab title for additional profile sections (Likes, Lists, Starter Packs, Feeds).")
+            .tag(ProfileTab.more)
         } else {
-            pickerStyle(.segmented)
+          Text(section.title).tag(section)
         }
-        #else
-        pickerStyle(.segmented)
-        #endif
+      }
     }
+    .labelsHidden()
+    // labelsHidden() also takes the name off the segmented control's accessibility element.
+    .accessibilityLabel("Profile sections")
+    .pickerStyle(.segmented)
+    .accessibilityIdentifier("profileTabPicker")
+  }
 }
 
 // MARK: - List Row
