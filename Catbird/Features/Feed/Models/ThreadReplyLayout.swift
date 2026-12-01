@@ -141,6 +141,46 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   /// First row of a top-level reply branch; drawn with a divider above it.
   let startsBranch: Bool
   let mode: ThreadLayoutMode
+  private let cachedHash: Int
+
+  init(
+    id: String,
+    kind: Kind,
+    depth: Int,
+    parentID: String?,
+    indentLevel: Int,
+    continuingRails: [Bool],
+    lineIn: Bool,
+    lineOut: Bool,
+    isLastSibling: Bool,
+    startsBranch: Bool,
+    mode: ThreadLayoutMode
+  ) {
+    self.id = id
+    self.kind = kind
+    self.depth = depth
+    self.parentID = parentID
+    self.indentLevel = indentLevel
+    self.continuingRails = continuingRails
+    self.lineIn = lineIn
+    self.lineOut = lineOut
+    self.isLastSibling = isLastSibling
+    self.startsBranch = startsBranch
+    self.mode = mode
+
+    var hasher = Hasher()
+    hasher.combine(id)
+    hasher.combine(kind)
+    hasher.combine(depth)
+    hasher.combine(parentID)
+    hasher.combine(indentLevel)
+    hasher.combine(continuingRails)
+    hasher.combine(lineIn)
+    hasher.combine(lineOut)
+    hasher.combine(startsBranch)
+    hasher.combine(mode)
+    self.cachedHash = hasher.finalize()
+  }
 
   var isPost: Bool {
     switch kind {
@@ -160,6 +200,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   }
 
   static func == (lhs: ThreadRow, rhs: ThreadRow) -> Bool {
+    lhs.cachedHash == rhs.cachedHash &&
     lhs.id == rhs.id &&
     lhs.kind == rhs.kind &&
     lhs.depth == rhs.depth &&
@@ -173,97 +214,85 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   }
 
   func hash(into hasher: inout Hasher) {
-    hasher.combine(id)
-    hasher.combine(kind)
-    hasher.combine(depth)
-    hasher.combine(parentID)
-    hasher.combine(indentLevel)
-    hasher.combine(continuingRails)
-    hasher.combine(lineIn)
-    hasher.combine(lineOut)
-    hasher.combine(startsBranch)
-    hasher.combine(mode)
+    hasher.combine(cachedHash)
   }
 }
 
-/// Frames and connector endpoints for one row, derived from its `ThreadRow`.
+/// Frames and connector endpoints for one row, derived once from its `ThreadRow`.
 struct ThreadRowMetrics: Equatable, Sendable {
   let row: ThreadRow
+  let topPadding: CGFloat
+  let bottomPadding: CGFloat
+  /// Diameter of the avatar, or height of the box a connector points at in
+  /// rows without an avatar.
+  let markerSize: CGFloat
+  /// Leading edge of the avatar (or of the label/card in non-post rows).
+  let markerLeading: CGFloat
+  let markerTop: CGFloat
+  let markerCenterY: CGFloat
+  /// Leading edge of the row's content view. `PostView` insets its own avatar,
+  /// so post rows start that much earlier.
+  let contentLeading: CGFloat
+  /// x of the line that leaves this row towards its children.
+  let outgoingLineX: CGFloat
+  /// x of the line that enters this row from its parent.
+  let incomingLineX: CGFloat
+  /// Whether the incoming line bends into the marker instead of dropping
+  /// straight onto it.
+  let incomingLineBends: Bool
+  /// Tombstone cards span the row, so linear lines meet their top edge.
+  private let isCardRow: Bool
 
   init(row: ThreadRow) {
     self.row = row
-  }
-
-  var topPadding: CGFloat {
-    row.lineIn || row.startsBranch
+    let isPost = row.isPost
+    let usesTree = row.usesTreeGeometry
+    let topPad = (row.lineIn || row.startsBranch)
       ? ThreadReplyGeometry.connectedTopSpacing
       : ThreadReplyGeometry.rowSpacing
-  }
+    self.topPadding = topPad
+    self.bottomPadding = ThreadReplyGeometry.rowSpacing
 
-  var bottomPadding: CGFloat { ThreadReplyGeometry.rowSpacing }
-
-  /// Diameter of the avatar, or height of the box a connector points at in
-  /// rows without an avatar.
-  var markerSize: CGFloat {
+    let mSize: CGFloat
     switch row.kind {
     case .readMore, .readMoreUp, .showOtherReplies:
-      ThreadReplyGeometry.readMoreHeight
+      mSize = ThreadReplyGeometry.readMoreHeight
     case .ancestor, .anchor, .reply, .tombstone:
-      row.usesTreeGeometry ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
+      mSize = usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
     }
-  }
+    self.markerSize = mSize
 
-  /// Leading edge of the avatar (or of the label/card in non-post rows).
-  var markerLeading: CGFloat {
-    if row.usesTreeGeometry {
-      return ThreadReplyGeometry.rowInset + CGFloat(row.indentLevel) * ThreadReplyGeometry.indentStep
+    let mLeading: CGFloat
+    if usesTree {
+      mLeading = ThreadReplyGeometry.rowInset + CGFloat(row.indentLevel) * ThreadReplyGeometry.indentStep
+    } else {
+      switch row.kind {
+      case .readMore, .readMoreUp:
+        mLeading = ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
+          + ThreadReplyGeometry.postTextSpacing
+      case .ancestor, .anchor, .reply, .tombstone, .showOtherReplies:
+        mLeading = ThreadReplyGeometry.rowInset
+      }
     }
-    switch row.kind {
-    case .readMore, .readMoreUp:
-      // Linear read-more labels align with the text column of the posts above.
-      return ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
-        + ThreadReplyGeometry.postTextSpacing
-    case .ancestor, .anchor, .reply, .tombstone, .showOtherReplies:
-      return ThreadReplyGeometry.rowInset
-    }
-  }
+    self.markerLeading = mLeading
 
-  var markerTop: CGFloat {
-    row.isPost ? topPadding + ThreadReplyGeometry.postAvatarTopInset : topPadding
-  }
-
-  var markerCenterY: CGFloat { markerTop + markerSize / 2 }
-
-  /// Leading edge of the row's content view. `PostView` insets its own avatar,
-  /// so post rows start that much earlier.
-  var contentLeading: CGFloat {
-    row.isPost ? markerLeading - ThreadReplyGeometry.postAvatarLeadingInset : markerLeading
-  }
-
-  /// x of the line that leaves this row towards its children.
-  var outgoingLineX: CGFloat {
-    row.usesTreeGeometry
+    let mTop = isPost ? topPad + ThreadReplyGeometry.postAvatarTopInset : topPad
+    self.markerTop = mTop
+    self.markerCenterY = mTop + mSize / 2
+    self.contentLeading = isPost ? mLeading - ThreadReplyGeometry.postAvatarLeadingInset : mLeading
+    self.outgoingLineX = usesTree
       ? ThreadReplyGeometry.railX(level: row.indentLevel)
       : ThreadReplyGeometry.linearLineX
-  }
-
-  /// x of the line that enters this row from its parent.
-  var incomingLineX: CGFloat {
-    row.usesTreeGeometry && row.indentLevel > 0
+    let inLineX = (usesTree && row.indentLevel > 0)
       ? ThreadReplyGeometry.railX(level: row.indentLevel - 1)
       : ThreadReplyGeometry.linearLineX
-  }
-
-  /// Whether the incoming line bends into the marker instead of dropping
-  /// straight onto it.
-  var incomingLineBends: Bool {
-    abs(incomingLineX - (markerLeading + markerSize / 2)) > 0.5
-  }
-
-  /// Tombstone cards span the row, so linear lines meet their top edge.
-  private var isCardRow: Bool {
-    if case .tombstone = row.kind { return true }
-    return false
+    self.incomingLineX = inLineX
+    self.incomingLineBends = abs(inLineX - (mLeading + mSize / 2)) > 0.5
+    if case .tombstone = row.kind {
+      self.isCardRow = true
+    } else {
+      self.isCardRow = false
+    }
   }
 
   /// y where the outgoing line starts, given the row's rendered height.

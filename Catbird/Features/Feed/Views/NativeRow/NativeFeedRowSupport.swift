@@ -46,6 +46,32 @@ enum NativeFeedRowSupport: Equatable {
     let preferredContentLanguages: Set<String>
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
+    fileprivate let lowercasedDeviceLanguageCode: String
+    fileprivate let lowercasedPreferredLanguages: Set<String>
+
+    init(
+      isEnabled: Bool,
+      deviceLanguageCode: String,
+      preferredContentLanguages: Set<String>,
+      showLanguageIndicators: Bool,
+      showReadingTimeEstimates: Bool
+    ) {
+      self.isEnabled = isEnabled
+      self.deviceLanguageCode = deviceLanguageCode
+      self.preferredContentLanguages = preferredContentLanguages
+      self.showLanguageIndicators = showLanguageIndicators
+      self.showReadingTimeEstimates = showReadingTimeEstimates
+      self.lowercasedDeviceLanguageCode = deviceLanguageCode.lowercased()
+      self.lowercasedPreferredLanguages = Set(preferredContentLanguages.map { $0.lowercased() })
+    }
+
+    static func == (lhs: Settings, rhs: Settings) -> Bool {
+      lhs.isEnabled == rhs.isEnabled
+        && lhs.deviceLanguageCode == rhs.deviceLanguageCode
+        && lhs.preferredContentLanguages == rhs.preferredContentLanguages
+        && lhs.showLanguageIndicators == rhs.showLanguageIndicators
+        && lhs.showReadingTimeEstimates == rhs.showReadingTimeEstimates
+    }
   }
 }
 
@@ -121,11 +147,13 @@ extension NativeFeedRowSupport {
     if item.post.viewer?.pinned == true { return .hosted(.pinned) }
     if hasCustomFacet(post) { return .hosted(.customFacet) }
 
-    let languages = (post.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
-    if offersTranslation(text: post.text, languages: languages, settings: settings) {
-      return .hosted(.translationOffered)
+    if let langs = post.langs, !langs.isEmpty {
+      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
+      if offersTranslation(text: post.text, languages: languages, settings: settings) {
+        return .hosted(.translationOffered)
+      }
+      if showsLanguageIndicator(languages: languages, settings: settings) { return .hosted(.languageIndicator) }
     }
-    if showsLanguageIndicator(languages: languages, settings: settings) { return .hosted(.languageIndicator) }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: post.text) != nil {
       return .hosted(.readingTime)
     }
@@ -162,8 +190,10 @@ extension NativeFeedRowSupport {
   /// whose base code differs from the device's. A language with no base code
   /// counts as different.
   private static func offersTranslation(text: String, languages: [String?], settings: Settings) -> Bool {
-    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-    let device = settings.deviceLanguageCode.lowercased()
+    guard text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) else {
+      return false
+    }
+    let device = settings.lowercasedDeviceLanguageCode
     return languages.contains { ($0 ?? "") != device }
   }
 
@@ -173,8 +203,8 @@ extension NativeFeedRowSupport {
     guard
       PostLanguageIndicators.shouldShow(isEnabled: settings.showLanguageIndicators, languageCount: languages.count)
     else { return false }
-    let device = settings.deviceLanguageCode.lowercased()
-    let preferred = Set(settings.preferredContentLanguages.map { $0.lowercased() })
+    let device = settings.lowercasedDeviceLanguageCode
+    let preferred = settings.lowercasedPreferredLanguages
     return languages.contains { code in
       guard let code else { return false }
       return code != device && !preferred.contains(code)

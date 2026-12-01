@@ -90,10 +90,22 @@ class PostHeightCalculator {
     
     // Cache for text size calculations to avoid repeated expensive operations
     private var textSizeCache = NSCache<NSString, NSValue>()
+    private var textAttributes: [NSAttributedString.Key: Any] = [:]
     
     init(config: Config) {
         self.config = config
+        rebuildTextAttributes()
         setupCacheConfiguration()
+    }
+
+    private func rebuildTextAttributes() {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = config.lineSpacing
+        textAttributes = [
+            .font: config.textFont,
+            .paragraphStyle: paragraphStyle.copy() as? NSParagraphStyle ?? paragraphStyle,
+            .kern: config.letterSpacing
+        ]
     }
 
     /// Configure cache settings for optimal memory usage
@@ -179,6 +191,7 @@ class PostHeightCalculator {
             || updated.textFont != config.textFont
             || updated.galleryCarouselHeight != config.galleryCarouselHeight else { return false }
         config = updated
+        rebuildTextAttributes()
         invalidateCache()
         return true
     }
@@ -425,16 +438,7 @@ class PostHeightCalculator {
             return height
         }
         
-        // Calculate text size if not cached
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = config.lineSpacing
-        
-        let textAttributes: [NSAttributedString.Key: Any] = [
-            .font: config.textFont,
-            .paragraphStyle: paragraphStyle,
-            .kern: config.letterSpacing
-        ]
-        
+        // Calculate text size if not cached using prebuilt attributes
         let textRect = post.text.boundingRect(
             with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],

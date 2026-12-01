@@ -8,9 +8,13 @@
 import AVKit
 import Foundation
 import Observation
-import SwiftUI
-import OSLog
+import os
 import os.log
+import OSLog
+import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Manages video playback and state across the app
 
@@ -19,6 +23,7 @@ final class VideoCoordinator {
   static let shared = VideoCoordinator()
 
   // MARK: - Properties
+  private var playbackUpdateScheduled = false
   private(set) var activeVideos:
     [String: (model: VideoModel, player: AVPlayer, lastPlaybackTime: CMTime)] = [:]
   internal var visibleVideoIDs: Set<String> = []
@@ -35,7 +40,7 @@ final class VideoCoordinator {
   // MARK: - Loop Observers & LRU
   private var loopObserverTokens: [String: NSObjectProtocol] = [:]
   private var lastVisibleTimes: [String: Date] = [:]
-  private let maxNonVisibleVideos = 6
+  private let maxNonVisibleVideos = 2
   private var fullscreenActiveVideoIDs: Set<String> = []
   private let signposter = OSSignposter(subsystem: "blue.catbird.performance", category: "VideoRegistry")
 
@@ -59,7 +64,7 @@ final class VideoCoordinator {
   // MARK: - Stream Preservation
   private var preservedStreams: [String: Date] = [:]
   private var markedForCleanup: Set<String> = []
-  private let streamPreservationTime: TimeInterval = 30.0  // Keep streams for 30 seconds
+  private let streamPreservationTime: TimeInterval = 3.0  // Evict offscreen players promptly to avoid accumulation
 
   // MARK: - Picture in Picture
   private var pipActiveVideoIDs: Set<String> = []
@@ -69,14 +74,20 @@ final class VideoCoordinator {
   private var pipRetainedObjects: [String: [AnyObject]] = [:]
 
   // MARK: - Initialization
-  private init() {
-    setupBackgroundHandling()
+  init(observeLifecycle: Bool = true) {
+    if observeLifecycle { setupBackgroundHandling() }
 
     // Don't configure audio session at init - let it stay ambient
     // Only configure when we actually need to play unmuted audio
   }
 
   // MARK: - Autoplay Check
+
+  /// Re-applies playback after the "Autoplay Videos" setting changes on the current settings
+  /// object; assigning `appSettings` only refreshes when the object itself changes.
+  func autoplayPreferenceDidChange() {
+    updatePlaybackStates()
+  }
 
   /// Check if videos should autoplay based on user settings
   private func shouldAutoplayVideos() -> Bool {
@@ -231,19 +242,21 @@ final class VideoCoordinator {
 
   /// Mark a video for potential cleanup instead of immediate destruction
   func markForCleanup(_ modelId: String) {
+    visibleVideoIDs.remove(modelId)
+    guard activeVideos[modelId] != nil else { return }
     markedForCleanup.insert(modelId)
     preservedStreams[modelId] = Date()
+    enforceLRUCap()
 
-    // Schedule cleanup after preservation time
-    Task { @MainActor in
-      try? await Task.sleep(nanoseconds: UInt64(streamPreservationTime * 1_000_000_000))
+    // Schedule cleanup after brief preservation window
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      try? await Task.sleep(nanoseconds: UInt64(self.streamPreservationTime * 1_000_000_000))
 
-      // Only clean up if still marked, not visible, and not playing in PiP or Fullscreen
-      if markedForCleanup.contains(modelId) && !visibleVideoIDs.contains(modelId)
-        && !pipActiveVideoIDs.contains(modelId) && !fullscreenActiveVideoIDs.contains(modelId)
+      if self.markedForCleanup.contains(modelId) && !self.visibleVideoIDs.contains(modelId)
+        && !self.pipActiveVideoIDs.contains(modelId) && !self.fullscreenActiveVideoIDs.contains(modelId)
       {
-        logger.debug("⏰ Delayed cleanup triggered for \(modelId)")
-        forceUnregister(modelId)
+        self.forceUnregister(modelId)
       }
     }
   }
@@ -418,64 +431,54 @@ final class VideoCoordinator {
     loopObserverTokens[modelId] = token
   }
 
-  /// Update the playback state of all managed videos
+  /// Coalesced update of playback state across managed videos (at most one pass per MainActor turn).
   private func updatePlaybackStates() {
-    Task { @MainActor in
-      guard !Task.isCancelled, isApplicationActive else { return }
-      defer { updateAudioSessionOwnership() }
+    guard !playbackUpdateScheduled else { return }
+    playbackUpdateScheduled = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.playbackUpdateScheduled = false
+      guard !Task.isCancelled, self.isApplicationActive else { return }
+      defer { self.updateAudioSessionOwnership() }
 
-      let autoplayEnabled = shouldAutoplayVideos()
+      let autoplayEnabled = self.shouldAutoplayVideos()
+      let visibleActiveIDs = self.visibleVideoIDs.filter { self.activeVideos[$0] != nil }
 
-      // Only inspect currently visible active videos (stops walking all registered players)
-      let visibleActiveIDs = visibleVideoIDs.filter { activeVideos[$0] != nil }
-
-      logger.debug(
-        "🎮 updatePlaybackStates - autoplay enabled: \(autoplayEnabled), visible videos: \(visibleActiveIDs.count), total active: \(self.activeVideos.count)"
-      )
-
-      // Find the top visible video with improved prioritization
+      let isGif = { (id: String) in self.activeVideos[id]?.model.type.isGif ?? false }
       let topVideoId = visibleActiveIDs
+        .filter { !isGif($0) }
         .sorted { id1, id2 in
-          // First priority: videos that are currently playing (timeControlStatus != .paused)
-          let isPlaying1 = activeVideos[id1]?.player.timeControlStatus != .paused
-          let isPlaying2 = activeVideos[id2]?.player.timeControlStatus != .paused
+          let isPlaying1 = self.activeVideos[id1]?.player.timeControlStatus != .paused
+          let isPlaying2 = self.activeVideos[id2]?.player.timeControlStatus != .paused
           if isPlaying1 != isPlaying2 {
             return isPlaying1
           }
-
-          // Second priority: GIFs over regular videos (for auto-start)
-          let isGif1 = activeVideos[id1]?.model.type.isGif ?? false
-          let isGif2 = activeVideos[id2]?.model.type.isGif ?? false
-          if isGif1 != isGif2 {
-            return isGif1
-          }
-
-          return id1 < id2  // Stable sort for same types
+          return id1 < id2
         }
         .first
 
-      if let topVideoId = topVideoId {
-        let isGif = activeVideos[topVideoId]?.model.type.isGif ?? false
-        logger.debug("🎯 Top visible video: \(topVideoId) - isGIF: \(isGif)")
-      } else {
-        logger.debug("🎯 No visible videos")
+      // If previous playing video is no longer top, pause it and restore preview config
+      if let oldPlayingId = self.currentlyPlayingVideoId, oldPlayingId != topVideoId {
+        if isGif(oldPlayingId) {
+          self.currentlyPlayingVideoId = nil
+        } else if !self.pipActiveVideoIDs.contains(oldPlayingId) && !self.fullscreenActiveVideoIDs.contains(oldPlayingId) {
+          self.pauseVideo(oldPlayingId)
+          self.activeVideos[oldPlayingId]?.player.configureForFeedPreview()
+        }
       }
 
-      // If previous playing video is no longer top, pause it and restore preview config
-      if let oldPlayingId = currentlyPlayingVideoId, oldPlayingId != topVideoId {
-        if !pipActiveVideoIDs.contains(oldPlayingId) && !fullscreenActiveVideoIDs.contains(oldPlayingId) {
-          pauseVideo(oldPlayingId)
-          activeVideos[oldPlayingId]?.player.configureForFeedPreview()
-        }
+      // GIFs don't hold the playback slot, so pause the ones that scrolled away here.
+      for (id, entry) in self.activeVideos
+      where entry.model.type.isGif && entry.model.isPlaying && !self.visibleVideoIDs.contains(id)
+        && !self.pipActiveVideoIDs.contains(id) && !self.fullscreenActiveVideoIDs.contains(id) {
+        self.pauseVideo(id)
       }
 
       // Update visible players only
       for id in visibleActiveIDs {
-        // Leave PiP and Fullscreen owned players alone
-        if pipActiveVideoIDs.contains(id) || fullscreenActiveVideoIDs.contains(id) { continue }
-        guard let (model, player, lastPlaybackTime) = activeVideos[id] else { continue }
+        if self.pipActiveVideoIDs.contains(id) || self.fullscreenActiveVideoIDs.contains(id) { continue }
+        guard let (model, player, lastPlaybackTime) = self.activeVideos[id] else { continue }
 
-        // Mirror model.isMuted onto the player
         if model.isMuted {
           if player.isMuted == false { player.isMuted = true }
           if player.volume != 0 { player.volume = 0 }
@@ -484,38 +487,34 @@ final class VideoCoordinator {
           if player.volume == 0 { player.volume = 1.0 }
         }
 
-        if id == topVideoId {
-          // Engaged playback config only when unmuted; capped bitrate/buffer for muted autoplay
+        if model.type.isGif {
+          if !model.isPlaying {
+            player.seek(to: lastPlaybackTime)
+            player.safePlay()
+            self.activeVideos[id]?.model.isPlaying = true
+          }
+        } else if id == topVideoId {
           if !model.isMuted {
             player.configureForEngagedPlayback(isUnmuted: true)
           } else {
             player.configureForFeedPreview()
           }
 
-          // For GIFs, always autoplay regardless of autoplay setting since they're silent
-          // For regular videos, respect the autoplay setting
-          let shouldPlay = model.type.isGif || autoplayEnabled
+          let shouldPlay = autoplayEnabled
 
           if !model.isPlaying && shouldPlay {
-            logger.debug(
-              "▶️ Starting playback for top visible \(model.type.isGif ? "GIF" : "video"): \(id)")
             player.seek(to: lastPlaybackTime)
             player.safePlay()
 
-            // Update states
-            activeVideos[id]?.model.isPlaying = true
-            currentlyPlayingVideoId = id
-          } else if !shouldPlay && model.isPlaying {
-            // If autoplay is disabled for regular videos but video is playing, pause it
-            logger.debug("⏸️ Pausing video due to autoplay disabled: \(id)")
-            pauseVideo(id)
+            self.activeVideos[id]?.model.isPlaying = true
+            self.currentlyPlayingVideoId = id
+          } else if !shouldPlay && model.isPlaying && self.currentlyPlayingVideoId != id {
+            self.pauseVideo(id)
           }
         } else {
-          // Non-top visible videos should not play. Keep them lightweight.
           player.configureForFeedPreview()
           if model.isPlaying {
-            logger.debug("⏸️ Pausing non-top visible \(model.type.isGif ? "GIF" : "video"): \(id)")
-            pauseVideo(id)
+            self.pauseVideo(id)
           }
         }
       }
@@ -581,10 +580,11 @@ final class VideoCoordinator {
       NotificationCenter.default.removeObserver(token)
     }
 
-    // Pause and remove the video
-    if let (_, player, _) = activeVideos[modelId] {
+    playbackObservers.removeValue(forKey: modelId)?.invalidate()
+
+    // Detach the item so offscreen views release decoder resources.
+    if let (_, player, _) = activeVideos.removeValue(forKey: modelId) {
       player.pause()
-      // Actually clean up the player item now
       player.replaceCurrentItem(with: nil)
 
       if currentlyPlayingVideoId == modelId {
@@ -592,8 +592,6 @@ final class VideoCoordinator {
       }
     }
 
-    activeVideos.removeValue(forKey: modelId)
-    playbackObservers.removeValue(forKey: modelId)?.invalidate()
     visibleVideoIDs.remove(modelId)
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)

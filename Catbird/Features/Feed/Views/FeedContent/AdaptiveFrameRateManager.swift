@@ -19,6 +19,7 @@ import os
 @available(iOS 18.0, *)
 @MainActor
 final class AdaptiveFrameRateManager {
+    static let shared = AdaptiveFrameRateManager()
     
     // MARK: - Types
     
@@ -35,7 +36,7 @@ final class AdaptiveFrameRateManager {
             case .scrollRestoration:
                 return CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             case .liveScrolling:
-                return CAFrameRateRange(minimum: 60, maximum: 120, preferred: 90)
+                return CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             case .staticContent:
                 return CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             case .backgroundRefresh:
@@ -48,19 +49,17 @@ final class AdaptiveFrameRateManager {
     
     /// Battery level considerations for frame rate optimization
     enum BatteryOptimization {
-        case high      // > 50%
-        case medium    // 20-50%
-        case low       // < 20%
-        case charging  // Plugged in
+        case high      // >= 50%
+        case medium    // 15-50% (keep ProMotion 120Hz unless Low Power Mode is active)
+        case low       // < 15% or Low Power Mode
+        case charging  // Plugged in or simulator/unknown
         
         var frameRateMultiplier: Float {
             switch self {
-            case .high, .charging:
+            case .high, .medium, .charging:
                 return 1.0
-            case .medium:
-                return 0.8
             case .low:
-                return 0.6
+                return 0.75
             }
         }
     }
@@ -78,21 +77,12 @@ final class AdaptiveFrameRateManager {
                 return CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
             }
             
-            // ProMotion adaptive frame rates based on scroll velocity
-            switch absVelocity {
-            case 0...100:
-                // Slow scrolling - optimize for power
-                return CAFrameRateRange(minimum: 60, maximum: 80, preferred: 60)
-            case 100...500:
-                // Medium scrolling - balanced performance
-                return CAFrameRateRange(minimum: 80, maximum: 90, preferred: 80)
-            case 500...1000:
-                // Fast scrolling - prioritize smoothness
-                return CAFrameRateRange(minimum: 90, maximum: 120, preferred: 90)
-            default:
-                // Very fast scrolling - maximum smoothness
+            // Lock ProMotion scrolling at 80..120 (preferred 120) across all active
+            // drag and deceleration velocities so momentum never steps down to 60/80/90Hz.
+            if absVelocity > 600 {
                 return CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
             }
+            return CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         }
     }
     
@@ -109,7 +99,7 @@ final class AdaptiveFrameRateManager {
     #endif
     
     /// Thermal state monitoring
-    private var thermalState: ProcessInfo.ThermalState = .nominal
+    private var thermalState = ProcessInfo.processInfo.thermalState
     
     /// Memory pressure monitoring
     private var isUnderMemoryPressure: Bool = false
@@ -156,8 +146,6 @@ final class AdaptiveFrameRateManager {
         if isUnderMemoryPressure {
             frameRate = applyMemoryPressureScaling(frameRate)
         }
-        
-        logger.debug("📊 Optimal frame rate for \(String(describing: context)): \(String(describing: frameRate.minimum))-\(String(describing: frameRate.maximum)) (preferred: \(String(describing: frameRate.preferred))")
         
         return frameRate
     }
@@ -211,6 +199,12 @@ final class AdaptiveFrameRateManager {
     
     private func getBatteryOptimization(batteryLevel: Float) -> BatteryOptimization {
         #if os(iOS)
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return .low
+        }
+        if batteryLevel < 0 {
+            return .charging
+        }
         let batteryState = PlatformDeviceInfo.batteryState
         
         if batteryState == .charging || batteryState == .full {
@@ -222,9 +216,9 @@ final class AdaptiveFrameRateManager {
         return .charging
         #endif
         
-        if batteryLevel > 0.5 {
+        if batteryLevel >= 0.5 {
             return .high
-        } else if batteryLevel > 0.2 {
+        } else if batteryLevel >= 0.15 {
             return .medium
         } else {
             return .low
@@ -287,11 +281,14 @@ final class AdaptiveFrameRateManager {
         primary: CAFrameRateRange,
         secondary: CAFrameRateRange
     ) -> CAFrameRateRange {
-        // Take the more conservative range for stability
+        let validMax = min(primary.maximum, secondary.maximum)
+        let validMin = min(validMax, max(primary.minimum, secondary.minimum))
+        let desiredPreferred = max(primary.preferred ?? primary.maximum, secondary.preferred ?? secondary.maximum)
+        let validPreferred = max(validMin, min(validMax, desiredPreferred))
         return CAFrameRateRange(
-            minimum: min(primary.minimum, secondary.minimum),
-            maximum: min(primary.maximum, secondary.maximum),
-            preferred: min(primary.preferred ?? primary.maximum, secondary.preferred ?? secondary.maximum)
+            minimum: validMin,
+            maximum: validMax,
+            preferred: validPreferred
         )
     }
 }

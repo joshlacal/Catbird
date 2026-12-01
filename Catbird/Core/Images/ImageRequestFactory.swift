@@ -5,33 +5,6 @@
 //  Central image request builder enforcing a unified display-size decoding policy
 //  and URL rewriting across all image loading surfaces.
 //
-//  ### Policy & Conventions:
-//  1. Display-Size Downsampling:
-//     Images must not be decoded at full source/CDN resolution (which can exceed
-//     1000x1000 for avatars or 3000x1000 for banners, consuming 4-12 MB of RAM each).
-//     Requests created here attach an `ImageProcessors.Resize` processor configured with
-//     exact target pixel dimensions (`pointSize * scale`).
-//
-//  2. Processor & Cache Key Identity:
-//     `ImageProcessors.Resize` is initialized with `unit: .pixels`. Nuke hashes processor
-//     identifiers directly into its memory and disk cache keys. The identifier format
-//     `com.github.kean/nuke/resize?s=(width, height),cm=...` explicitly includes pixel
-//     dimensions, ensuring that:
-//     - Different display sizes or screen scales produce distinct cache entries without collisions.
-//     - Downsampling occurs at decode time, protecting the 100 MB Nuke ImageCache from thrashing.
-//
-//  3. Avatar URL Rewriting:
-//     For Bluesky CDN avatars (`cdn.bsky.app`), URLs matching `/img/avatar/plain/` are
-//     rewritten to `/img/avatar_thumbnail/plain/` prior to building the request, mirroring
-//     `ProfileViewBasic+Extensions.swift`. This avoids fetching high-resolution CDN assets
-//     when displaying small avatar circles. Non-Bluesky CDN URLs, already-thumbnail URLs,
-//     query parameters, and fragments are preserved.
-//
-//  4. Safe Nil & Geometry Handling:
-//     Passing `nil` for a URL cleanly returns `nil`. Scales <= 0 default to 1.0, and
-//     computed pixel dimensions are clamped to a minimum of 1 pixel to prevent invalid
-//     zero-size decode requests.
-//
 
 import CoreGraphics
 import Foundation
@@ -39,18 +12,67 @@ import Nuke
 
 public enum ImageRequestFactory: Sendable {
 
+  // MARK: - Pre-boxed Processor Tables (Zero Existential Array Allocation on Hot Path)
+
+  private static let maxCachedPixelDimension = 384
+
+  private static let cachedAspectFillProcessors: [[any ImageProcessing]] = (0...maxCachedPixelDimension).map { px in
+    let dim = CGFloat(max(1, px))
+    return [
+      ImageProcessors.Resize(
+        size: CGSize(width: dim, height: dim),
+        unit: .pixels,
+        contentMode: .aspectFill,
+        crop: false,
+        upscale: false
+      )
+    ]
+  }
+
+  private static let cachedAspectFitProcessors: [[any ImageProcessing]] = (0...maxCachedPixelDimension).map { px in
+    let dim = CGFloat(max(1, px))
+    return [
+      ImageProcessors.Resize(
+        size: CGSize(width: dim, height: dim),
+        unit: .pixels,
+        contentMode: .aspectFit,
+        crop: false,
+        upscale: false
+      )
+    ]
+  }
+
+  /// Returns a pre-allocated `[any ImageProcessing]` resize array for standard square pixel sizes,
+  /// avoiding existential array heap allocation on every avatar/icon cell configuration.
+  public static func squareProcessors(
+    pixelDimension: CGFloat,
+    contentMode: ImageProcessingOptions.ContentMode = .aspectFill
+  ) -> [any ImageProcessing] {
+    let clamped = max(1, pixelDimension.rounded(.toNearestOrAwayFromZero))
+    if clamped <= CGFloat(maxCachedPixelDimension) {
+      let intPx = Int(clamped)
+      switch contentMode {
+      case .aspectFill:
+        return cachedAspectFillProcessors[intPx]
+      case .aspectFit:
+        return cachedAspectFitProcessors[intPx]
+      }
+    }
+    return [
+      ImageProcessors.Resize(
+        size: CGSize(width: clamped, height: clamped),
+        unit: .pixels,
+        contentMode: contentMode,
+        crop: false,
+        upscale: false
+      )
+    ]
+  }
+
   // MARK: - Avatar Requests
 
   /// Rewrites `/img/avatar/plain/` → `/img/avatar_thumbnail/plain/` for Bluesky CDN URLs
   /// and downsamples at decode to `pointSize * scale` pixels.
-  ///
-  /// - Parameters:
-  ///   - url: The source avatar URL, or `nil`.
-  ///   - pointSize: The target display size in points (width and height).
-  ///   - scale: The display scale factor (e.g. from `@Environment(\.displayScale)`).
-  ///   - contentMode: Image content mode, defaults to `.aspectFill` for circular avatars.
-  ///   - priority: Loading priority, defaults to `.high` for avatars.
-  /// - Returns: A configured `ImageRequest`, or `nil` if `url` is `nil`.
   public static func avatar(
     _ url: URL?,
     pointSize: CGFloat,
@@ -62,32 +84,15 @@ public enum ImageRequestFactory: Sendable {
 
     let effectiveScale = scale > 0 ? scale : 1.0
     let pixelDimension = max(1, (pointSize * effectiveScale).rounded(.toNearestOrAwayFromZero))
-    let pixelSize = CGSize(width: pixelDimension, height: pixelDimension)
-
-    let processor = ImageProcessors.Resize(
-      size: pixelSize,
-      unit: .pixels,
-      contentMode: contentMode,
-      crop: false,
-      upscale: false
-    )
-
+    let processors = squareProcessors(pixelDimension: pixelDimension, contentMode: contentMode)
     let finalURL = rewriteAvatarURL(url)
-    return ImageRequest(url: finalURL, processors: [processor], priority: priority)
+    return ImageRequest(url: finalURL, processors: processors, priority: priority)
   }
 
   // MARK: - Generic Image Requests
 
   /// Generic downsample-at-decode for banners, embed thumbnails, posters, and icons.
   /// Fits within `pointSize * scale` pixels.
-  ///
-  /// - Parameters:
-  ///   - url: The source image URL, or `nil`.
-  ///   - pointSize: Target bounding size in points.
-  ///   - scale: The display scale factor (e.g. from `@Environment(\.displayScale)`).
-  ///   - contentMode: Image content mode, defaults to `.aspectFit` (fits within bounds).
-  ///   - priority: Loading priority, defaults to `.normal`.
-  /// - Returns: A configured `ImageRequest`, or `nil` if `url` is `nil`.
   public static func image(
     _ url: URL?,
     pointSize: CGSize,
@@ -100,8 +105,13 @@ public enum ImageRequestFactory: Sendable {
     let effectiveScale = scale > 0 ? scale : 1.0
     let pixelWidth = max(1, (pointSize.width * effectiveScale).rounded(.toNearestOrAwayFromZero))
     let pixelHeight = max(1, (pointSize.height * effectiveScale).rounded(.toNearestOrAwayFromZero))
-    let pixelSize = CGSize(width: pixelWidth, height: pixelHeight)
 
+    if pixelWidth == pixelHeight {
+      let processors = squareProcessors(pixelDimension: pixelWidth, contentMode: contentMode)
+      return ImageRequest(url: url, processors: processors, priority: priority)
+    }
+
+    let pixelSize = CGSize(width: pixelWidth, height: pixelHeight)
     let processor = ImageProcessors.Resize(
       size: pixelSize,
       unit: .pixels,
@@ -114,7 +124,6 @@ public enum ImageRequestFactory: Sendable {
   }
 
   /// Convenience square overload for icons and square embed thumbnails.
-  /// Fits within `pointSize * scale` pixels.
   public static func image(
     _ url: URL?,
     pointSize: CGFloat,
@@ -122,22 +131,31 @@ public enum ImageRequestFactory: Sendable {
     contentMode: ImageProcessingOptions.ContentMode = .aspectFit,
     priority: ImageRequest.Priority = .normal
   ) -> ImageRequest? {
-    image(
-      url,
-      pointSize: CGSize(width: pointSize, height: pointSize),
-      scale: scale,
-      contentMode: contentMode,
-      priority: priority
-    )
+    guard let url else { return nil }
+    let effectiveScale = scale > 0 ? scale : 1.0
+    let pixelDimension = max(1, (pointSize * effectiveScale).rounded(.toNearestOrAwayFromZero))
+    let processors = squareProcessors(pixelDimension: pixelDimension, contentMode: contentMode)
+    return ImageRequest(url: url, processors: processors, priority: priority)
   }
 
   // MARK: - URL Rewriting Helpers
 
+  private static let bskyAvatarHTTPSPrefix = "https://cdn.bsky.app/img/avatar/plain/"
+  private static let bskyAvatarThumbnailHTTPSPrefix = "https://cdn.bsky.app/img/avatar_thumbnail/plain/"
+
   /// Rewrites Bluesky CDN avatar URLs from full-size `/img/avatar/plain/` to `/img/avatar_thumbnail/plain/`.
   /// Preserves non-Bluesky-CDN URLs, non-avatar URLs, query parameters, and fragments.
   public static func rewriteAvatarURL(_ url: URL) -> URL {
+    let raw = url.absoluteString
+    if raw.hasPrefix(bskyAvatarHTTPSPrefix) {
+      let suffix = raw.dropFirst(bskyAvatarHTTPSPrefix.count)
+      return URL(string: bskyAvatarThumbnailHTTPSPrefix + suffix) ?? url
+    }
+    if raw.hasPrefix(bskyAvatarThumbnailHTTPSPrefix) {
+      return url
+    }
     if url.host == "cdn.bsky.app" && url.path.contains("/img/avatar/plain/") {
-      let finalURLString = url.absoluteString.replacingOccurrences(
+      let finalURLString = raw.replacingOccurrences(
         of: "/img/avatar/plain/",
         with: "/img/avatar_thumbnail/plain/"
       )

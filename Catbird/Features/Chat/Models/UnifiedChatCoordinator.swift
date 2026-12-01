@@ -13,17 +13,26 @@ final class UnifiedChatCoordinator {
 
   /// Set by ChatTabView from `appState.chatManager.acceptedConversations`
   var blueskyConversations: [ChatBskyConvoDefs.ConvoView] = [] {
-    didSet { recompute() }
+    didSet {
+      guard blueskyConversations != oldValue else { return }
+      recompute()
+    }
   }
 
   /// Set by ChatTabView after MLS polling builds a complete state struct
   var mlsState: MLSConversationListState = .init() {
-    didSet { recompute() }
+    didSet {
+      guard mlsState != oldValue else { return }
+      recompute()
+    }
   }
 
   /// Whether MLS is enabled for the current account. When false, only Bluesky convos appear.
   var mlsEnabled: Bool = false {
-    didSet { recompute() }
+    didSet {
+      guard mlsEnabled != oldValue else { return }
+      recompute()
+    }
   }
 
   func reset() {

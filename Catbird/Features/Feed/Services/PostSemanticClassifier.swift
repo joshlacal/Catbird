@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 protocol PostSemanticClassifying: Sendable {
     func features(for post: FeedFilterCandidate) async throws -> PostSemanticFeatures
@@ -22,32 +23,63 @@ actor PostSemanticFeatureCache {
 
     private struct Entry: Sendable {
         let features: PostSemanticFeatures
-        var lastAccessed: Date
+        var lastAccessed: TimeInterval
     }
 
-    private var entries: [Key: Entry] = [:]
-    private let maximumEntries = 10_000
-    private let maximumAge: TimeInterval = 30 * 24 * 60 * 60
+    private struct StorageState: Sendable {
+        var entries: [Key: Entry] = [:]
+        var ring: [Key?]
+        var ringIndex: Int = 0
 
-    func features(for key: Key) -> PostSemanticFeatures? {
-        pruneExpired()
-        guard var entry = entries[key] else { return nil }
-        entry.lastAccessed = Date()
-        entries[key] = entry
-        return entry.features
-    }
-
-    func insert(_ features: PostSemanticFeatures, for key: Key) {
-        entries[key] = Entry(features: features, lastAccessed: Date())
-        if entries.count > maximumEntries,
-           let oldest = entries.min(by: { $0.value.lastAccessed < $1.value.lastAccessed })?.key {
-            entries.removeValue(forKey: oldest)
+        init(capacity: Int) {
+            self.entries = Dictionary(minimumCapacity: min(capacity, 1024))
+            self.ring = Array(repeating: nil, count: capacity)
         }
     }
 
-    private func pruneExpired() {
-        let cutoff = Date().addingTimeInterval(-maximumAge)
-        entries = entries.filter { $0.value.lastAccessed >= cutoff }
+    private static let defaultMaximumEntries = 10_000
+    private static let maximumAge: TimeInterval = 30 * 24 * 60 * 60
+
+    private let maximumEntries: Int
+    private let stateLock: OSAllocatedUnfairLock<StorageState>
+
+    init(maximumEntries: Int = PostSemanticFeatureCache.defaultMaximumEntries) {
+        self.maximumEntries = maximumEntries
+        self.stateLock = OSAllocatedUnfairLock(initialState: StorageState(capacity: maximumEntries))
+    }
+
+    /// Synchronous lock-protected read for batch/hot-path SmartFilter evaluation without actor hops.
+    nonisolated func cachedFeatures(for key: Key) -> PostSemanticFeatures? {
+        let now = Date().timeIntervalSinceReferenceDate
+        return stateLock.withLock { state in
+            guard var entry = state.entries[key] else { return nil }
+            if now - entry.lastAccessed > Self.maximumAge {
+                state.entries.removeValue(forKey: key)
+                return nil
+            }
+            entry.lastAccessed = now
+            state.entries[key] = entry
+            return entry.features
+        }
+    }
+
+    func features(for key: Key) -> PostSemanticFeatures? {
+        cachedFeatures(for: key)
+    }
+
+    func insert(_ features: PostSemanticFeatures, for key: Key) {
+        let now = Date().timeIntervalSinceReferenceDate
+        let cap = maximumEntries
+        stateLock.withLock { state in
+            if state.entries[key] == nil {
+                if let evicted = state.ring[state.ringIndex] {
+                    state.entries.removeValue(forKey: evicted)
+                }
+                state.ring[state.ringIndex] = key
+                state.ringIndex = (state.ringIndex + 1) % cap
+            }
+            state.entries[key] = Entry(features: features, lastAccessed: now)
+        }
     }
 }
 

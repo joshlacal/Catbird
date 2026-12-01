@@ -18,10 +18,10 @@ struct MLSConversationRowView: View {
   private var lastMessageSenderName: String {
     guard let lastMessage, !lastMessage.isSystemMessage else { return "" }
     let did = lastMessage.senderDID
-    if did.lowercased() == appState.userDID.lowercased() {
+    if did.caseInsensitiveCompare(appState.userDID) == .orderedSame {
       return String(localized: "You")
     }
-    if let participant = participants.first(where: { $0.id.lowercased() == did.lowercased() }) {
+    if let participant = participants.first(where: { $0.id.caseInsensitiveCompare(did) == .orderedSame }) {
       if let name = participant.displayName, !name.isEmpty { return name }
       if !participant.handle.isEmpty { return participant.handle }
     }
@@ -157,8 +157,7 @@ struct MLSConversationRowView: View {
 
     // For 1:1 conversations, show the other participant's name
     let currentUserDID = appState.userDID
-    let others = participants.filter { $0.id.lowercased() != currentUserDID.lowercased() }
-    if let other = others.first {
+    if let other = participants.first(where: { $0.id.caseInsensitiveCompare(currentUserDID) != .orderedSame }) {
       return other.displayName ?? other.handle
     }
 
@@ -166,16 +165,44 @@ struct MLSConversationRowView: View {
   }
 
   private func formatTimestamp(_ date: Date) -> String {
-    let calendar = Calendar.current
-    if calendar.isDateInToday(date) {
-      return date.formatted(date: .omitted, time: .shortened)
-    } else if calendar.isDateInYesterday(date) {
-      return String(localized: "Yesterday", comment: "Relative date label for messages sent yesterday")
-    } else if calendar.dateComponents([.day], from: date, to: Date()).day! < 7 {
-      return date.formatted(.dateTime.weekday(.wide))
-    } else {
-      return date.formatted(date: .numeric, time: .omitted)
+    MLSRowTimestampFormatter.format(date)
+  }
+}
+
+@MainActor
+private enum MLSRowTimestampFormatter {
+  private static var cachedDayBucket: Int = -1
+  private static var cacheByMinute: [Int: String] = [:]
+
+  static func format(_ date: Date, now: Date = Date()) -> String {
+    let calendar = Calendar.autoupdatingCurrent
+    let todayStart = Int(calendar.startOfDay(for: now).timeIntervalSince1970)
+    if todayStart != cachedDayBucket {
+      cachedDayBucket = todayStart
+      cacheByMinute.removeAll(keepingCapacity: true)
     }
+
+    let minuteKey = Int(date.timeIntervalSince1970 / 60)
+    if let cached = cacheByMinute[minuteKey] {
+      return cached
+    }
+
+    let formatted: String
+    if calendar.isDateInToday(date) {
+      formatted = date.formatted(date: .omitted, time: .shortened)
+    } else if calendar.isDateInYesterday(date) {
+      formatted = String(localized: "Yesterday", comment: "Relative date label for messages sent yesterday")
+    } else if let dayDiff = calendar.dateComponents([.day], from: date, to: now).day, dayDiff >= 0, dayDiff < 7 {
+      formatted = date.formatted(.dateTime.weekday(.wide))
+    } else {
+      formatted = date.formatted(date: .numeric, time: .omitted)
+    }
+
+    if cacheByMinute.count >= 512 {
+      cacheByMinute.removeAll(keepingCapacity: true)
+    }
+    cacheByMinute[minuteKey] = formatted
+    return formatted
   }
 }
 

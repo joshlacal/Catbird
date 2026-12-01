@@ -127,6 +127,16 @@ final class NotificationParityTests: XCTestCase {
     XCTAssertTrue(types.contains(.contactMatch))
   }
 
+  func testDuplicateMentionAppearsOnce() async {
+    let notification = makeNotification(
+      uriString: "at://did:plc:author1/app.bsky.feed.post/mention", reason: "mention"
+    )
+    let groups = await NotificationsViewModel(client: nil)
+      .groupNotifications([notification, notification], pageNumber: 0)
+    XCTAssertEqual(groups.count, 1)
+    XCTAssertEqual(groups.first?.notifications.count, 1)
+  }
+
   func testFeedGeneratorLikeIsDerivedFromLikeReasonSubject() {
     let viewModel = NotificationsViewModel(client: nil)
 

@@ -33,16 +33,38 @@ final class StateInvalidationBus {
     weak var value: (any StateInvalidationSubscriber)?
   }
 
+  /// Zero-allocation throttle key avoiding String interpolation on hot event bursts.
+  private enum ThrottleKey: Hashable {
+    case postCreated
+    case replyCreated
+    case postLiked
+    case postUnliked
+    case postReposted
+    case postUnreposted
+    case accountSwitched
+    case authenticationCompleted
+    case feedUpdated(String)
+    case profileUpdated(String)
+    case threadUpdated(String)
+    case chatMessageReceived
+    case notificationsUpdated
+    case feedListChanged
+    case mlsConversationListChanged
+  }
+
   /// Subscribers to state invalidation events
   private var subscribers: [WeakSubscriber] = []
   
-  /// Event history for debugging (keep last 50 events)
-  private var eventHistory: [StateInvalidationEvent] = []
+  /// Bounded ring buffer of recent events for debugging (keep last 50 events without O(N) front shifts)
   private let maxHistorySize = 50
+  private var historyRing: [StateInvalidationEvent?] = Array(repeating: nil, count: 50)
+  private var historyWriteIndex = 0
+  private var historyCount = 0
   
-  /// Throttling to prevent overeager invalidation
-  private var lastEventTimes: [String: Date] = [:]
-  private let throttleInterval: TimeInterval = 0.5 // 500ms throttle
+  /// Monotonic throttling to prevent overeager invalidation
+  private let clock = ContinuousClock()
+  private var lastEventTimes: [ThrottleKey: ContinuousClock.Instant] = Dictionary(minimumCapacity: 32)
+  private let throttleDuration: Duration = .milliseconds(500)
   
   // MARK: - Subscription Management
   
@@ -72,39 +94,42 @@ final class StateInvalidationBus {
   /// Notify all subscribers of a state invalidation event
   @MainActor
   func notify(_ event: StateInvalidationEvent) {
-    compact()
-    let eventKey = self.eventKey(event)
-    let now = Date()
+    let key = throttleKey(event)
+    let now = clock.now
     
     // Check if we should throttle this event
-    if let lastTime = lastEventTimes[eventKey],
-       now.timeIntervalSince(lastTime) < throttleInterval {
-      logger.debug("Throttling event: \(self.eventDescription(event)) (last fired \(String(format: "%.3f", now.timeIntervalSince(lastTime)))s ago)")
+    if let lastTime = lastEventTimes[key],
+       lastTime.duration(to: now) < throttleDuration {
+      logger.debug("Throttling event: \(self.eventDescription(event))")
       return
     }
     
-    lastEventTimes[eventKey] = now
-    logger.info("Broadcasting event: \(self.eventDescription(event))")
+    lastEventTimes[key] = now
+    logger.debug("Broadcasting event: \(self.eventDescription(event))")
     
-    // Add to history
-    eventHistory.append(event)
-    if eventHistory.count > maxHistorySize {
-      eventHistory.removeFirst()
+    // Record in O(1) ring buffer
+    historyRing[historyWriteIndex] = event
+    historyWriteIndex = (historyWriteIndex + 1) % maxHistorySize
+    if historyCount < maxHistorySize {
+      historyCount += 1
     }
     
-    // Only notify subscribers that are interested in this event
-    var interestedCount = 0
+    // Notify interested subscribers and track dead weak slots in a single pass
+    var hasNilSubscriber = false
     for entry in subscribers {
-      guard let subscriber = entry.value else { continue }
+      guard let subscriber = entry.value else {
+        hasNilSubscriber = true
+        continue
+      }
       if subscriber.isInterestedIn(event) {
-        interestedCount += 1
         Task { @MainActor in
           await subscriber.handleStateInvalidation(event)
         }
       }
     }
-    
-    logger.debug("Event broadcast to \(interestedCount) of \(self.subscribers.count) subscribers")
+    if hasNilSubscriber {
+      compact()
+    }
   }
   
   // MARK: - Convenience Methods
@@ -155,7 +180,17 @@ final class StateInvalidationBus {
   
   /// Get recent event history for debugging
   func getEventHistory() -> [StateInvalidationEvent] {
-    return eventHistory
+    guard historyCount > 0 else { return [] }
+    var ordered: [StateInvalidationEvent] = []
+    ordered.reserveCapacity(historyCount)
+    let startIndex = historyCount == maxHistorySize ? historyWriteIndex : 0
+    for offset in 0..<historyCount {
+      let idx = (startIndex + offset) % maxHistorySize
+      if let event = historyRing[idx] {
+        ordered.append(event)
+      }
+    }
+    return ordered
   }
   
   /// Get current subscriber count
@@ -166,51 +201,54 @@ final class StateInvalidationBus {
   
   /// Clear event history
   func clearHistory() {
-    eventHistory.removeAll()
+    for idx in 0..<maxHistorySize {
+      historyRing[idx] = nil
+    }
+    historyWriteIndex = 0
+    historyCount = 0
     logger.debug("Event history cleared")
   }
   
   /// Clear throttle cache (useful for testing)
   func clearThrottleCache() {
-    lastEventTimes.removeAll()
-    logger.debug("Throttle cache cleared")
+    lastEventTimes.removeAll(keepingCapacity: true)
   }
   
   // MARK: - Private Helpers
   
-  /// Generate a key for throttling similar events
-  private func eventKey(_ event: StateInvalidationEvent) -> String {
+  /// Generate a zero-allocation key for throttling similar events
+  private func throttleKey(_ event: StateInvalidationEvent) -> ThrottleKey {
     switch event {
     case .postCreated:
-      return "postCreated"
+      return .postCreated
     case .replyCreated:
-      return "replyCreated"
+      return .replyCreated
     case .postLiked:
-      return "postLiked"
+      return .postLiked
     case .postUnliked:
-      return "postUnliked"
+      return .postUnliked
     case .postReposted:
-      return "postReposted"
+      return .postReposted
     case .postUnreposted:
-      return "postUnreposted"
+      return .postUnreposted
     case .accountSwitched:
-      return "accountSwitched"
+      return .accountSwitched
     case .authenticationCompleted:
-      return "authenticationCompleted"
+      return .authenticationCompleted
     case .feedUpdated(let fetchType):
-      return "feedUpdated_\(fetchType.identifier)"
+      return .feedUpdated(fetchType.identifier)
     case .profileUpdated(let did):
-      return "profileUpdated_\(did)"
+      return .profileUpdated(did)
     case .threadUpdated(let rootUri):
-      return "threadUpdated_\(rootUri)"
+      return .threadUpdated(rootUri)
     case .chatMessageReceived:
-      return "chatMessageReceived"
+      return .chatMessageReceived
     case .notificationsUpdated:
-      return "notificationsUpdated"
+      return .notificationsUpdated
     case .feedListChanged:
-      return "feedListChanged"
+      return .feedListChanged
     case .mlsConversationListChanged:
-      return "mlsConversationListChanged"
+      return .mlsConversationListChanged
     }
   }
 
@@ -271,11 +309,12 @@ extension StateInvalidationSubscriber {
 extension StateInvalidationBus {
   /// Generate a debug report of the current state
   func generateDebugReport() -> String {
+    let history = getEventHistory()
     var report = "=== StateInvalidationBus Debug Report ===\n"
     report += "Subscribers: \(subscriberCount)\n"
-    report += "Recent Events (\(eventHistory.count)):\n"
+    report += "Recent Events (\(history.count)):\n"
     
-    for (index, event) in eventHistory.enumerated() {
+    for (index, event) in history.enumerated() {
       report += "  \(index + 1). \(eventDescription(event))\n"
     }
     

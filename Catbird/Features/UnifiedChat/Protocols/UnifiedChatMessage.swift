@@ -163,9 +163,58 @@ enum ChatTextRenderer {
   private static let linkDetector = try? NSDataDetector(
     types: NSTextCheckingResult.CheckingType.link.rawValue
   )
+  private static let cacheLock = NSLock()
+  private static let maxCachedEntries = 1024
+  nonisolated(unsafe) private static var cache: [String: AttributedString] = [:]
+
+  /// Fast UTF-8 scan rejecting strings that cannot contain any URL, scheme, or domain.
+  /// Every `NSDataDetector(.link)` match requires either `:` (e.g. `https://`, `mailto:`)
+  /// or `.` followed immediately by a non-whitespace byte (e.g. `catbird.blue`).
+  /// Sentence-ending periods followed by whitespace or end-of-string skip regex evaluation.
+  static func mayContainLink(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    var iterator = utf8.makeIterator()
+    var prevWasDot = false
+    var hasNonASCII = false
+    while let byte = iterator.next() {
+      if byte == UInt8(ascii: ":") {
+        return true
+      }
+      if prevWasDot {
+        if byte != UInt8(ascii: " ")
+          && byte != UInt8(ascii: "\n")
+          && byte != UInt8(ascii: "\r")
+          && byte != UInt8(ascii: "\t")
+        {
+          return true
+        }
+        prevWasDot = false
+      }
+      if byte == UInt8(ascii: ".") {
+        prevWasDot = true
+      } else if byte >= 0x80 {
+        hasNonASCII = true
+      }
+    }
+    if hasNonASCII && (text.contains("。") || text.contains("．")) {
+      return true
+    }
+    return false
+  }
 
   static func attributedString(for text: String) -> AttributedString {
     guard !text.isEmpty else { return AttributedString() }
+
+    if !mayContainLink(text) {
+      return AttributedString(text)
+    }
+
+    cacheLock.lock()
+    if let cached = cache[text] {
+      cacheLock.unlock()
+      return cached
+    }
+    cacheLock.unlock()
 
     var attributed = AttributedString(text)
     let nsText = text as NSString
@@ -188,6 +237,37 @@ enum ChatTextRenderer {
       attributed[attributedRange].underlineStyle = .single
     }
 
+    if text.utf8.count <= 4096 {
+      cacheLock.lock()
+      if cache.count >= maxCachedEntries {
+        cache.removeAll(keepingCapacity: true)
+      }
+      cache[text] = attributed
+      cacheLock.unlock()
+    }
+
     return attributed
+  }
+}
+
+extension UnifiedMessageGrouping {
+  /// Computes grouping positions for an entire transcript in a single O(N) pass,
+  /// keyed by both `diffableID` and `id` so cell configuration avoids O(N) scans per cell.
+  static func groupPositions<Message: UnifiedChatMessage>(
+    for messages: [Message],
+    maxGap: TimeInterval = 5 * 60
+  ) -> [String: UnifiedMessageGroupPosition] {
+    guard !messages.isEmpty else { return [:] }
+    var positions: [String: UnifiedMessageGroupPosition] = [:]
+    positions.reserveCapacity(messages.count * 2)
+    for index in messages.indices {
+      let pos = groupPosition(for: index, in: messages, maxGap: maxGap)
+      let msg = messages[index]
+      positions[msg.diffableID] = pos
+      if msg.id != msg.diffableID {
+        positions[msg.id] = pos
+      }
+    }
+    return positions
   }
 }

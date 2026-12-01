@@ -170,14 +170,16 @@ struct ActionButtonsView: View {
       _ = await markInitialLoad
     }
     .onChange(of: postBox) { _, newPost in
-      if viewModel.postId != newPost.value.uri.uriString() {
+      let newURI = newPost.value.uri.uriString()
+      if viewModel.postId != newURI {
         viewModel = ActionButtonViewModel(
-          postId: newPost.value.uri.uriString(),
+          postId: newURI,
           postViewModel: postViewModel,
           appState: postViewModel.appState
         )
       }
-      Task { await refreshState() }
+      // Update synchronously from the already-supplied postBox; `.task(id: postBox)` handles shadow merge.
+      interactionState.update(from: newPost.value)
     }
     .deferredPresentations(when: showingCircleReplyComposer) { anchor in
       anchor.sheet(isPresented: $showingCircleReplyComposer) {
@@ -249,7 +251,7 @@ struct ActionButtonsView: View {
       isLiked: interactionState.isLiked,
       isShareEnabled: isValidShareOrigin && viewModel.capabilities.canPublicShare,
       canSendViaChat: appState.isAuthenticated && viewModel.capabilities.canPublicShare,
-      canCopyLink: viewModel.capabilities.canPublicShare && ActionButtonViewModel.shareURL(for: post) != nil,
+      canCopyLink: viewModel.capabilities.canPublicShare && ActionButtonViewModel.canShareURL(for: post),
       reduceMotion: appState.appSettings.effectiveReduceMotion,
       fonts: .resolved(
         fontManager: fontManager,

@@ -407,23 +407,37 @@ struct ExternalEmbedView: View {
     @ViewBuilder
     private var thumbnailImageContent: some View {
         if let thumbURL = external.thumb?.url {
+            let request = ImageRequestFactory.image(
+                thumbURL,
+                pointSize: CGSize(width: 400, height: 210),
+                scale: displayScale,
+                contentMode: .aspectFill
+            )
             ZStack(alignment: .bottomLeading) {
-                // Same as existing thumbnailImage implementation
-                // but without the blur modifier (moved to parent)
                 RoundedRectangle(cornerRadius: 7, style: .circular)
                     .fill(Color.clear)
                     .aspectRatio(1.91 / 1, contentMode: .fit)
                     .overlay(
-                        LazyImage(request: ImageRequestFactory.image(thumbURL, pointSize: CGSize(width: 400, height: 210), scale: displayScale)) { state in
-                            if let image = state.image {
-                                image
+                        Group {
+                            if let request, let cached = ImageLoadingManager.cachedImage(for: request) {
+                                Image(platformImage: cached)
                                     .resizable()
                                     .scaledToFill()
                                     .frame(maxWidth: .infinity)
                                     .clipped()
                             } else {
-                                // Don't show spinner for chat embeds - just use empty view
-                                EmptyView()
+                                LazyImage(request: request) { state in
+                                    if let image = state.image {
+                                        image
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(maxWidth: .infinity)
+                                            .clipped()
+                                    } else {
+                                        EmptyView()
+                                    }
+                                }
+                                .pipeline(ImageLoadingManager.shared.pipeline)
                             }
                         }
                         .cornerRadius(7)

@@ -11,7 +11,6 @@ struct ContentView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @State private var selectedTab = 0
   @State private var lastTappedTab: Int?
-  @State private var hasRestoredState = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ContentView")
 
@@ -231,7 +230,7 @@ struct MainContentView: View {
   @State private var isDrawerOpen = false
   @State private var isRootView = true
   @State private var selectedFeed: FetchType = .timeline
-  @State private var currentFeedName: String = ""
+  @State private var currentFeedName: String = MainContentView.timelineFeedTitle
 
   // Add state for showing post composer
   @State private var showingPostComposer = false
@@ -244,7 +243,6 @@ struct MainContentView: View {
   @State private var showingOnboarding = false
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
-  @State private var hasRestoredState = false
   @State private var isRestoringFeed = false // Prevent saving during account switch
   @State private var drawerNavigationPath = NavigationPath()
   // Snapshot the draft at presentation time so autosave mutations don't recreate the sheet content
@@ -300,38 +298,30 @@ struct MainContentView: View {
     logger.debug("💾 Saved last feed for account \(userDID): \(selectedFeed.identifier)")
   }
 
-  /// Restore the last selected feed for the current account
-  private func restoreLastFeedForAccount() async {
-    isRestoringFeed = true
-    defer { isRestoringFeed = false }
-
+  /// Synchronously seed the saved feed & display title if available in UserDefaults so the
+  /// first rendered frame shows the target feed without a second-frame state thrash.
+  /// Returns `true` when resolved synchronously, or `false` when async fallback is required.
+  @discardableResult
+  private func seedSavedFeedSynchronouslyIfAvailable() -> Bool {
     let userDID = appState.userDID
-    // userDID is always present for authenticated AppState
-
     let key = "lastSelectedFeed_\(userDID)"
     guard let savedFeedIdentifier = UserDefaults.standard.string(forKey: key) else {
-      // No saved feed for this account, use first pinned feed or timeline
-      await loadDefaultFeed()
-      return
+      return false
     }
-    
-    logger.debug("📂 Restoring last feed for account \(userDID): \(savedFeedIdentifier)")
-    
-    // Parse the saved feed identifier and restore it
     if savedFeedIdentifier == "timeline" {
-      selectedFeed = .timeline
-      currentFeedName = Self.timelineFeedTitle
+      if selectedFeed != .timeline { selectedFeed = .timeline }
+      if currentFeedName != Self.timelineFeedTitle { currentFeedName = Self.timelineFeedTitle }
+      return true
     } else if savedFeedIdentifier.hasPrefix("feed:") {
-      // Saved as "feed:<at-uri>"
       let uriString = String(savedFeedIdentifier.dropFirst("feed:".count))
       if let uri = try? ATProtocolURI(uriString: uriString) {
-        selectedFeed = .feed(uri)
-        currentFeedName = FetchType.feed(uri).displayName // Will be updated by task(id: selectedFeed)
-      } else {
-        await loadDefaultFeed()
+        let target: FetchType = .feed(uri)
+        if selectedFeed != target { selectedFeed = target }
+        let resolvedName = FetchType.lookupCachedGeneratorName(for: uri) ?? target.displayName
+        if currentFeedName != resolvedName { currentFeedName = resolvedName }
+        return true
       }
     } else if savedFeedIdentifier.hasPrefix("list:") {
-      // Saved as "list:<at-uri>" (compat: may include trailing name suffix in older formats)
       let remainder = String(savedFeedIdentifier.dropFirst("list:".count))
       let candidate: String
       if let range = remainder.range(of: "at://") {
@@ -340,15 +330,25 @@ struct MainContentView: View {
         candidate = remainder
       }
       if let uri = try? ATProtocolURI(uriString: candidate) {
-        selectedFeed = .list(uri)
-        currentFeedName = FetchType.list(uri).displayName // Will be updated elsewhere if needed
-      } else {
-        await loadDefaultFeed()
+        let target: FetchType = .list(uri)
+        if selectedFeed != target { selectedFeed = target }
+        let resolvedName = FetchType.lookupCachedGeneratorName(for: uri) ?? target.displayName
+        if currentFeedName != resolvedName { currentFeedName = resolvedName }
+        return true
       }
-    } else {
-      // Unknown format, fall back to default
-      await loadDefaultFeed()
     }
+    return false
+  }
+
+  /// Restore the last selected feed for the current account
+  private func restoreLastFeedForAccount() async {
+    isRestoringFeed = true
+    defer { isRestoringFeed = false }
+
+    if seedSavedFeedSynchronouslyIfAvailable() {
+      return
+    }
+    await loadDefaultFeed()
   }
   
   /// Load the default feed (first pinned feed or timeline)
@@ -536,23 +536,15 @@ struct MainContentView: View {
       .scrollDismissesKeyboard(.interactively)
       .toastContainer(using: appState.toastManager)
       .onAppear {
-        // Theme is already applied during AppState initialization - no need to reapply here
-        
-        // Restore UI state
-        Task {
-          await restoreUIState()
-        }
-        
-        // Note: Theme change updates are now handled by @Observable system in AppState
-        // No need for NotificationCenter observers that conflict with SwiftUI observation
-          
-        Task {
-          // Only initialize feed on first load
-          if !hasInitializedFeed {
-            hasInitializedFeed = true
-            
-            // Restore last feed for current account
-            await restoreLastFeedForAccount()
+        if !hasInitializedFeed {
+          hasInitializedFeed = true
+          isRestoringFeed = true
+          let resolvedSync = seedSavedFeedSynchronouslyIfAvailable()
+          isRestoringFeed = false
+          if !resolvedSync {
+            Task {
+              await restoreLastFeedForAccount()
+            }
           }
         }
           
@@ -751,7 +743,7 @@ struct MainContentView: View {
         // button and SideDrawer canOpen stay in sync.
         if isDrawerOpen && newPath.count > 0 {
           isRootView = false
-        } else if newPath.count == 0 && sceneContext.navigationManager.tabPaths[0]?.count == 0 {
+        } else if newPath.count == 0 && !sceneContext.navigationManager.hasItems(in: 0) {
           isRootView = true
         }
       }
@@ -972,12 +964,6 @@ extension MainContentView {
         showingOnboarding = showing
       }
     )
-  }
-
-  @MainActor
-  func restoreUIState() async {
-    guard !hasRestoredState else { return }
-    hasRestoredState = true
   }
 
   private func openComposerResumingDraft() {
@@ -1310,14 +1296,15 @@ private struct MainProfileTab: TabContent {
   let composeOverlay: AnyView
 
   var body: some TabContent<Int> {
+    let profilePath = sceneContext.navigationManager.pathBinding(for: 3)
     Tab("Profile", systemImage: "person", value: 3) {
-      NavigationStack(path: sceneContext.navigationManager.pathBinding(for: 3)) {
+      NavigationStack(path: profilePath) {
         PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_profile_\(appState.userDID)") {
           UnifiedProfileView(
             appState: appState,
             selectedTab: $selectedTab,
             lastTappedTab: $lastTappedTab,
-            path: sceneContext.navigationManager.pathBinding(for: 3)
+            path: profilePath
           )
           .id(appState.userDID)
         }
@@ -1325,20 +1312,33 @@ private struct MainProfileTab: TabContent {
         .navigationDestination(for: NavigationDestination.self) { destination in
           NavigationHandler.viewForDestination(
             destination,
-            path: sceneContext.navigationManager.pathBinding(for: 3),
+            path: profilePath,
             appState: appState,
             selectedTab: $selectedTab
           )
         }
       }
       .overlay(alignment: .bottomTrailing) {
-        if selectedTab == 3 && appState.ageAccess.allows(.generalContent) {
-          composeOverlay
-        }
+        ProfileComposeOverlayHost(
+          selectedTab: $selectedTab,
+          composeOverlay: composeOverlay
+        )
       }
     }
     .hidden(horizontalSizeClass != .regular)
     .accessibilityIdentifier("tab_profile")
+  }
+}
+
+private struct ProfileComposeOverlayHost: View {
+  @Environment(AppState.self) private var appState
+  @Binding var selectedTab: Int
+  let composeOverlay: AnyView
+
+  var body: some View {
+    if selectedTab == 3 && appState.ageAccess.allows(.generalContent) {
+      composeOverlay
+    }
   }
 }
 

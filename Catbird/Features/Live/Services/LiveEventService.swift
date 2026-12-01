@@ -112,8 +112,12 @@ final class LiveEventService {
 
     func configure(with appState: AppState) {
         self.appState = appState
-        self.previousHiddenFeedIds = nil
-        self.previousHideAllFeeds = nil
+    }
+
+    /// Account construction can precede activation. Start network work only when the
+    /// account's stored preferences and client are ready and its work can be drained.
+    func start() {
+        guard let appState, !appState.isAccountSwitchSuspended else { return }
         if foregroundObserver == nil {
             #if os(iOS)
             foregroundObserver = NotificationCenter.default.addObserver(
@@ -121,9 +125,7 @@ final class LiveEventService {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    await self?.handleAppForeground()
-                }
+                MainActor.assumeIsolated { self?.scheduleForegroundRefresh() }
             }
             #elseif os(macOS)
             foregroundObserver = NotificationCenter.default.addObserver(
@@ -131,26 +133,25 @@ final class LiveEventService {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    await self?.handleAppForeground()
-                }
+                MainActor.assumeIsolated { self?.scheduleForegroundRefresh() }
             }
             #endif
         }
 
-        Task {
-            await loadPreferences()
-            await fetchLiveEvents()
+        appState.startAccountTask { [weak self] in
+            await self?.loadPreferences()
+            await self?.fetchLiveEvents()
         }
     }
 
-    func handleAppForeground() async {
-        logger.debug("App returned to foreground; checking live events")
-        await fetchLiveEvents(force: false)
+    private func scheduleForegroundRefresh() {
+        appState?.startAccountTask { [weak self] in
+            await self?.fetchLiveEvents()
+        }
     }
 
     var activeEvents: [LiveEventFeed] {
-        guard CatbirdFeatures.live, !hideAllFeeds else { return [] }
+        guard CatbirdFeatures.live, !hideAllFeeds, !rawFeeds.isEmpty, appState?.isAccountSwitchSuspended != true else { return [] }
 
         let mutedWords = (try? appState?.preferencesManager.getLocalPreferences())?.mutedWords.map { $0.value.lowercased() } ?? []
         return rawFeeds.filter { feed in
@@ -173,7 +174,7 @@ final class LiveEventService {
     }
 
     func fetchLiveEvents(force: Bool = false) async {
-        guard CatbirdFeatures.live else { return }
+        guard CatbirdFeatures.live, !Task.isCancelled, appState?.isAccountSwitchSuspended != true else { return }
         if !force, let last = lastFetchDate, Date().timeIntervalSince(last) < 300 {
             logger.debug("Skipping fetch; cooldown active")
             return
@@ -191,6 +192,7 @@ final class LiveEventService {
             request.setValue("application/json", forHTTPHeaderField: "Accept")
 
             let (data, response) = try await urlSession.data(for: request)
+            guard !Task.isCancelled, appState?.isAccountSwitchSuspended != true else { return }
             guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
                 logger.warning("Live events worker returned non-2xx response")
                 return
@@ -211,6 +213,7 @@ final class LiveEventService {
     }
 
     func loadPreferences() async {
+        guard !Task.isCancelled, appState?.isAccountSwitchSuspended != true else { return }
         guard let client = appState?.atProtoClient else {
             self.hiddenFeedIds = []
             self.hideAllFeeds = false
@@ -221,6 +224,7 @@ final class LiveEventService {
         let previousActiveEventIds = activeEvents.map(\.id)
         do {
             let (_, prefs) = try await client.app.bsky.actor.getPreferences(input: .init())
+            guard !Task.isCancelled, appState?.isAccountSwitchSuspended != true else { return }
             var loadedHidden = Set<String>()
             var loadedHideAll = false
             if let items = prefs?.preferences.items {

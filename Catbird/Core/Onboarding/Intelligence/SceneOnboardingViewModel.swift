@@ -231,7 +231,7 @@ public final class SceneOnboardingViewModel {
   public var targetBundleSize: Int {
     switch pace {
     case .value_calm: 18
-    case .value_balanced: 25
+    case .value_balanced, .unknown: 25
     case .value_lively: 34
     }
   }

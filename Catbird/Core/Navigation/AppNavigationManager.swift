@@ -8,19 +8,42 @@
 import Observation
 import SwiftUI
 
+@Observable
+private final class TabPathSlot {
+    var path: NavigationPath
+
+    init(_ path: NavigationPath = NavigationPath()) {
+        self.path = path
+    }
+}
+
 @Observable class AppNavigationManager {
     /// Canonical tab index for the Chat / Messages tab
     static let chatTabIndex: Int = 4
 
-    // One path per tab
-    var tabPaths: [Int: NavigationPath] = [
-        0: NavigationPath(),
-        1: NavigationPath(),
-        2: NavigationPath(),
-        3: NavigationPath(),
-        4: NavigationPath() // Add path for Chat tab
-    ]
-    
+    // Each stack observes its slot. A push on another tab leaves that slot untouched.
+    private var slots = Dictionary(uniqueKeysWithValues: (0..<5).map { ($0, TabPathSlot()) })
+
+    var tabPaths: [Int: NavigationPath] {
+        get { slots.mapValues(\.path) }
+        set {
+            for index in slots.keys where newValue[index] == nil {
+                slots.removeValue(forKey: index)
+            }
+            for (index, path) in newValue {
+                setPath(path, for: index)
+            }
+        }
+    }
+
+    private func setPath(_ path: NavigationPath, for index: Int) {
+        if let existing = slots[index] {
+            if existing.path != path { existing.path = path }
+        } else {
+            slots[index] = TabPathSlot(path)
+        }
+    }
+
     // Track the current tab index
     private(set) var currentTabIndex: Int = 0
     var tabSelection: ((Int) -> Void)?
@@ -69,6 +92,7 @@ import SwiftUI
 
     // Set the current tab index - called when the user switches tabs
     func updateCurrentTab(_ index: Int) {
+        guard currentTabIndex != index else { return }
         currentTabIndex = index
     }
 
@@ -97,7 +121,7 @@ import SwiftUI
             // This properly handles the NavigationSplitView architecture
             targetConversationId = convoId
             // Clear the navigation path to ensure clean navigation state
-            tabPaths[targetTab] = NavigationPath()
+            clearPath(for: targetTab)
             return
         }
         
@@ -107,29 +131,29 @@ import SwiftUI
             // This properly handles the NavigationSplitView architecture
             targetMLSConversationId = convoId
             // Clear the navigation path to ensure clean navigation state
-            tabPaths[targetTab] = NavigationPath()
+            clearPath(for: targetTab)
             return
         }
         #endif
         
-        tabPaths[targetTab]?.append(destination)
+        slots[targetTab]?.path.append(destination)
     }
     
     // Clear the navigation path for a tab
     func clearPath(for tabIndex: Int) {
-        tabPaths[tabIndex] = NavigationPath()
+        setPath(NavigationPath(), for: tabIndex)
     }
     
     // Check if a tab has any navigation path items
     func hasItems(in tabIndex: Int) -> Bool {
-        return (tabPaths[tabIndex]?.count ?? 0) > 0
+        slots[tabIndex]?.path.isEmpty == false
     }
     
     // Get a binding to the navigation path for a tab
     func pathBinding(for tabIndex: Int) -> Binding<NavigationPath> {
         Binding(
-            get: { self.tabPaths[tabIndex] ?? NavigationPath() },
-            set: { self.tabPaths[tabIndex] = $0 }
+            get: { self.slots[tabIndex]?.path ?? NavigationPath() },
+            set: { self.setPath($0, for: tabIndex) }
         )
     }
     

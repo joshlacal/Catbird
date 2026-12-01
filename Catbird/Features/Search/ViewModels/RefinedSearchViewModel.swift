@@ -57,9 +57,13 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public var searchError: Error?
   public var loadMoreError: Error?
   // MARK: - Discovery Content (G03, G04, G05, G06)
-  public var recentSearchEntries: [RecentSearchEntry] = []
+  public var recentSearchEntries: [RecentSearchEntry] = [] {
+    didSet { rebuildNormalizedHistoryTerms() }
+  }
   var recentProfileSearches: [RecentProfileSearch] = []
-  public var trendingTopics: [AppBskyUnspeccedDefs.TrendView] = []
+  public var trendingTopics: [AppBskyUnspeccedDefs.TrendView] = [] {
+    didSet { rebuildNormalizedTrendingTerms() }
+  }
   public var suggestedProfiles: [AppBskyActorDefs.ProfileView] = []
   public var selectedSuggestedCategory: String? = nil
   public var isSuggestedProfilesLoading: Bool = false
@@ -96,8 +100,10 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   private var requestGeneration = SearchRequestGeneration()
   private var activeSearchRequest: SearchRequestSnapshot?
   private var suggestedUsersGeneration: UInt64 = 0
-  private let searchDebounceTime: TimeInterval = 0.25
+  private let searchDebounceTime: TimeInterval = 0.15
   private var lastFetchedTypeaheadTerm: String?
+  @ObservationIgnored private var normalizedHistoryTerms: [(term: String, lowercased: String)] = []
+  @ObservationIgnored private var normalizedTrendingTerms: [(term: String, lowercased: String)] = []
   private var lastTrendingTopicsFetch: Date?
   private var hasLoadedLocalPreferencesAndStoredSearches = false
   private var isSubscribed = false
@@ -140,6 +146,52 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     if let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID), !cachedVideos.videos.isEmpty {
       self.trendingVideos = TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy)
     }
+    rebuildNormalizedTrendingTerms()
+  }
+
+  private func rebuildNormalizedHistoryTerms() {
+    normalizedHistoryTerms = recentSearchEntries.map { ($0.query, $0.query.lowercased()) }
+  }
+
+  private func rebuildNormalizedTrendingTerms() {
+    normalizedTrendingTerms = trendingTopics.compactMap { trend in
+      let topic = trend.topic
+      return topic.isEmpty ? nil : (topic, topic.lowercased())
+    }
+  }
+
+  public func matchingRecentSearches(for trimmedQuery: String, limit: Int = 3) -> [RecentSearchEntry] {
+    guard !trimmedQuery.isEmpty, limit > 0 else { return [] }
+    var matches: [RecentSearchEntry] = []
+    matches.reserveCapacity(min(limit, recentSearchEntries.count))
+    for entry in recentSearchEntries where entry.query.localizedCaseInsensitiveContains(trimmedQuery)
+      && entry.query.compare(trimmedQuery, options: .caseInsensitive) != .orderedSame {
+      matches.append(entry)
+      if matches.count == limit { break }
+    }
+    return matches
+  }
+
+  private func computeTypeaheadSuggestions(for query: String) -> [String] {
+    let lowerQuery = query.lowercased()
+    guard !lowerQuery.isEmpty else { return [] }
+    var suggestions: [String] = []
+    suggestions.reserveCapacity(5)
+    for item in normalizedHistoryTerms {
+      if item.lowercased != lowerQuery && item.lowercased.contains(lowerQuery) {
+        suggestions.append(item.term)
+        if suggestions.count == 3 { break }
+      }
+    }
+    var trendingAdded = 0
+    for item in normalizedTrendingTerms {
+      if item.lowercased.contains(lowerQuery) && !suggestions.contains(item.term) {
+        suggestions.append(item.term)
+        trendingAdded += 1
+        if trendingAdded == 2 || suggestions.count == 5 { break }
+      }
+    }
+    return suggestions
   }
 
   public func ensureLocalPreferencesAndStoredSearchesLoaded() {
@@ -404,10 +456,10 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty {
-      searchState = .idle
-      typeaheadProfiles = []
-      typeaheadSuggestions = []
-      isCommittedSearch = false
+      if searchState != .idle { searchState = .idle }
+      if !typeaheadProfiles.isEmpty { typeaheadProfiles = [] }
+      if !typeaheadSuggestions.isEmpty { typeaheadSuggestions = [] }
+      if isCommittedSearch { isCommittedSearch = false }
       lastFetchedTypeaheadTerm = nil
       return
     }
@@ -416,15 +468,14 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       searchState = .searching
     }
 
-    isCommittedSearch = false
+    if isCommittedSearch {
+      isCommittedSearch = false
+    }
 
-    let trendingTerms = trendingTopics.compactMap { $0.topic }.filter { !$0.isEmpty }
-    let recentTerms = recentSearchEntries.map { $0.query }
-    typeaheadSuggestions = SearchSuggestion.generateSuggestions(
-      for: query,
-      history: recentTerms,
-      trending: trendingTerms
-    )
+    let newSuggestions = computeTypeaheadSuggestions(for: query)
+    if typeaheadSuggestions != newSuggestions {
+      typeaheadSuggestions = newSuggestions
+    }
 
     if trimmed == lastFetchedTypeaheadTerm && !typeaheadProfiles.isEmpty {
       return
@@ -505,8 +556,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
     clearSearchResults()
 
-    typeaheadProfiles = []
-    typeaheadSuggestions = []
+    if !typeaheadProfiles.isEmpty { typeaheadProfiles = [] }
+    if !typeaheadSuggestions.isEmpty { typeaheadSuggestions = [] }
   }
 
   public func refreshSearch(client: ATProtoClient, displayScale: CGFloat) async {
@@ -1059,7 +1110,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       guard !Task.isCancelled, query == searchQuery, !isCommittedSearch else { return }
       lastFetchedTypeaheadTerm = trimmed
       if let profiles = profileResponse?.actors {
-        typeaheadProfiles = profiles
+        if typeaheadProfiles != profiles {
+          typeaheadProfiles = profiles
+        }
       }
     } catch {
       logger.error("Error fetching typeahead: \(error.localizedDescription)")
@@ -1143,8 +1196,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   }
 
   private func applyLanguageFiltering(to posts: [AppBskyFeedDefs.PostView]) -> [AppBskyFeedDefs.PostView] {
-    let preferredLanguages = appState.appSettings.contentLanguages
+    let preferredSet = Set(appState.appSettings.contentLanguages)
     var filteredPosts: [AppBskyFeedDefs.PostView] = []
+    filteredPosts.reserveCapacity(posts.count)
 
     for post in posts {
       guard case .knownType(let record) = post.record,
@@ -1160,12 +1214,10 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       }
 
       let hasPreferredLanguage = postLanguages.contains { postLangContainer in
-        preferredLanguages.contains { prefLang in
-          let postLangCode =
-            postLangContainer.lang.languageCode?.identifier
-            ?? postLangContainer.lang.minimalIdentifier
-          return postLangCode == prefLang
-        }
+        let postLangCode =
+          postLangContainer.lang.languageCode?.identifier
+          ?? postLangContainer.lang.minimalIdentifier
+        return preferredSet.contains(postLangCode)
       }
 
       if hasPreferredLanguage {
@@ -1191,6 +1243,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     switch event {
     case .accountSwitched:
       await MainActor.run {
+        searchTask?.cancel()
+        lastFetchedTypeaheadTerm = nil
+        typeaheadProfiles = []
         loadRecentSearches()
         loadRecentProfileSearches()
         loadSavedSearches()

@@ -62,7 +62,7 @@ import os
     }
   }
 
-  /// Thread-safe row height cache keyed by post ID + width + font generation + content size category + content signature + reveal generation (P068 / feed-perf step 1)
+  /// Row height cache keyed by post ID + width + font generation + content size category + content signature + reveal generation (P068 / feed-perf step 1)
   final class FeedRowHeightCache {
     struct Key: Hashable {
       let postID: String
@@ -73,50 +73,46 @@ import os
       /// `ModerationRevealStore.generation` when the row was configured.
       let revealGeneration: Int
     }
-    private let capacity: Int = 1000
-    private var cache: [Key: CGFloat] = [:]
+    private let capacity = 2048
+    private var cache: [Key: (height: CGFloat, slot: Int)] = [:]
     private var postIDsToKeys: [String: Set<Key>] = [:]
-    private var keyAccessTimes: [Key: UInt64] = [:]
-    private var accessCounter: UInt64 = 0
+    // A bounded FIFO also bounds retention of old serialized post signatures after invalidation.
+    private var slots: [Key?] = []
+    private var nextSlot = 0
 
     func height(for postID: String, width: Int, fontGeneration: Int, contentSizeCategory: UIContentSizeCategory, contentSignature: FeedPostContentSignature, revealGeneration: Int) -> CGFloat? {
       let key = Key(postID: postID, width: width, fontGeneration: fontGeneration, contentSizeCategory: contentSizeCategory, contentSignature: contentSignature, revealGeneration: revealGeneration)
-      guard let height = cache[key] else { return nil }
-      accessCounter &+= 1
-      keyAccessTimes[key] = accessCounter
-      return height
+      return cache[key]?.height
     }
 
     func store(height: CGFloat, for postID: String, width: Int, fontGeneration: Int, contentSizeCategory: UIContentSizeCategory, contentSignature: FeedPostContentSignature, revealGeneration: Int) {
       guard height > 0 else { return }
       let key = Key(postID: postID, width: width, fontGeneration: fontGeneration, contentSizeCategory: contentSizeCategory, contentSignature: contentSignature, revealGeneration: revealGeneration)
-      accessCounter &+= 1
-      keyAccessTimes[key] = accessCounter
-      cache[key] = height
-      postIDsToKeys[postID, default: []].insert(key)
-      if cache.count > capacity {
-        evictOldest()
+      if let existing = cache[key] {
+        cache[key] = (height, existing.slot)
+        return
       }
-    }
-
-    private func evictOldest() {
-      let sortedKeys = keyAccessTimes.sorted { $0.value < $1.value }
-      let toRemove = max(1, sortedKeys.count - (capacity * 9 / 10))
-      for (key, _) in sortedKeys.prefix(toRemove) {
-        cache.removeValue(forKey: key)
-        keyAccessTimes.removeValue(forKey: key)
-        postIDsToKeys[key.postID]?.remove(key)
-        if postIDsToKeys[key.postID]?.isEmpty == true {
-          postIDsToKeys.removeValue(forKey: key.postID)
+      if nextSlot == slots.count {
+        slots.append(key)
+      } else {
+        if let evicted = slots[nextSlot] {
+          cache.removeValue(forKey: evicted)
+          postIDsToKeys[evicted.postID]?.remove(evicted)
+          if postIDsToKeys[evicted.postID]?.isEmpty == true {
+            postIDsToKeys.removeValue(forKey: evicted.postID)
+          }
         }
+        slots[nextSlot] = key
       }
+      cache[key] = (height, nextSlot)
+      postIDsToKeys[postID, default: []].insert(key)
+      nextSlot = (nextSlot + 1) % capacity
     }
 
     func invalidate(postID: String) {
       if let keys = postIDsToKeys.removeValue(forKey: postID) {
         for key in keys {
-          cache.removeValue(forKey: key)
-          keyAccessTimes.removeValue(forKey: key)
+          if let entry = cache.removeValue(forKey: key) { slots[entry.slot] = nil }
         }
       }
     }
@@ -124,8 +120,16 @@ import os
     func removeAll() {
       cache.removeAll(keepingCapacity: true)
       postIDsToKeys.removeAll(keepingCapacity: true)
-      keyAccessTimes.removeAll(keepingCapacity: true)
+      slots.removeAll(keepingCapacity: true)
+      nextSlot = 0
     }
+  }
+
+  private struct HostedPostRowIdentity: Hashable {
+    let accountID: String
+    let feedID: String
+    let postID: String
+    let hasFeedback: Bool
   }
 
   /// Custom list cell that intercepts self-sizing to return cached heights directly (P068 / feed-perf step 1)
@@ -151,12 +155,20 @@ import os
 
     override init(frame: CGRect) {
       super.init(frame: frame)
-      CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
+      configureCellChrome()
     }
 
     required init?(coder: NSCoder) {
       super.init(coder: coder)
+      configureCellChrome()
+    }
+
+    private func configureCellChrome() {
       CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
+      layoutMargins = .zero
+      directionalLayoutMargins = .zero
+      backgroundConfiguration = UIBackgroundConfiguration.clear()
+      selectedBackgroundView = nil
     }
 
     override func invalidateIntrinsicContentSize() {
@@ -253,6 +265,10 @@ import os
 
     var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    #if DEBUG
+      var trendingIndexPathForBenchmark: IndexPath? { dataSource?.indexPath(for: .trendingInterstitial) }
+    #endif
+
     #if !targetEnvironment(macCatalyst)
       private var refreshControl: UIRefreshControl!
     #endif
@@ -354,6 +370,9 @@ import os
     private var firstUsePreparationGeneration = 0
     private var firstContentVisibleSince: TimeInterval?
     private var lastScrollAt: TimeInterval = 0
+    #if !targetEnvironment(macCatalyst)
+    private var scrollUpdateLink: UIUpdateLink?
+    #endif
     var nativeRowsForTesting: NativeFeedRowCoordinator { nativeRows }
     #if DEBUG
     private var lastLayoutGeometry: FeedLayoutGeometry?
@@ -411,10 +430,11 @@ import os
     }
 
     private func prepareFirstUseIfIdle(
-      warmup: FeedFirstUseWarmup = .shared,
+      warmup: FeedFirstUseWarmup? = nil,
       now: TimeInterval = ProcessInfo.processInfo.systemUptime,
       visibleSince: TimeInterval? = nil
     ) {
+      let warmup = warmup ?? .shared
       guard !isAppInBackground, let collectionView, collectionView.window != nil, collectionView.bounds.width > 0,
         appliedSnapshotGeneration != nil, !postIDsInOrder.isEmpty else { return }
       let post = postIDsInOrder.first.flatMap { postsByID[$0] }
@@ -648,6 +668,7 @@ import os
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+      setScrollHighFrameRateActive(false)
       // Capture before navigation changes the outgoing view's effective insets.
       captureCurrentScrollPosition()
       viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
@@ -812,6 +833,27 @@ import os
       // Fix 5: scrollsToTop
       // Ensure this is the primary scroll view for status bar tapping
       collectionView.scrollsToTop = true
+
+      #if !targetEnvironment(macCatalyst)
+      let link = UIUpdateLink(view: collectionView)
+      link.isEnabled = false
+      scrollUpdateLink = link
+      #endif
+    }
+
+    private func setScrollHighFrameRateActive(_ active: Bool, velocity: CGFloat = 0) {
+      #if !targetEnvironment(macCatalyst)
+      guard let link = scrollUpdateLink else { return }
+      if active, let screen = collectionView.window?.windowScene?.screen {
+        link.preferredFrameRateRange = AdaptiveFrameRateManager.shared.getOptimalFrameRate(
+          for: .liveScrolling,
+          isProMotionDisplay: PlatformScreenInfo.supportsProMotion(screen),
+          scrollVelocity: velocity,
+          batteryLevel: PlatformDeviceInfo.batteryLevel
+        )
+      }
+      link.isEnabled = active
+      #endif
     }
 
     private func createLayout() -> UICollectionViewLayout {
@@ -931,14 +973,6 @@ import os
 
         self.updateDiagnostics?.postConfigurations += 1
 
-        // Reset cell margins
-        cell.layoutMargins = .zero
-        cell.directionalLayoutMargins = NSDirectionalEdgeInsets.zero
-
-        // Remove selection background
-        cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
-        cell.selectedBackgroundView = nil
-
         // Set up cell properties for row height caching
         cell.heightCache = self.rowHeightCache
         let appState = self.stateManager.appState
@@ -956,16 +990,23 @@ import os
         // Configure cell with UIHostingConfiguration and inject required environment.
         // The identity must include the post: a reused cell otherwise keeps the previous post's
         // SwiftUI state (reveals, blur, translation, measured sizes) for its first layout pass,
-        // and that pass is the one that gets measured and cached.
+        // and that pass is the one that gets measured and cached. Placing `.id` directly on
+        // `FeedPostRow` resets row state while keeping outer environment writers alive across reuse.
         let accountID = appState.userDID ?? "unknown-account"
         let feedID = self.stateManager.currentFeedType.identifier
-        let hostingIdentity = "\(accountID)-\(feedID)-\(postId)"
+        let interactionTarget = self.stateManager.feedInteractionTarget
+        let hostingIdentity = HostedPostRowIdentity(
+          accountID: accountID,
+          feedID: feedID,
+          postID: postId,
+          hasFeedback: interactionTarget != nil
+        )
         let viewportSize = self.embedViewportSize
         cell.contentConfiguration = UIHostingConfiguration {
           FeedPostRow(
             viewModel: viewModel,
             navigationPath: self.navigationPath,
-            feedTypeIdentifier: self.stateManager.currentFeedType.identifier,
+            feedTypeIdentifier: feedID,
             tracksVisibilityForFeedback: false,
             onHeightInvalidated: { [weak self, weak cell] in
               let duplicateVisibleCells = (self?.collectionView.visibleCells ?? [])
@@ -987,15 +1028,13 @@ import os
               }
             }
           )
+          .id(hostingIdentity)
           .trackingModerationPolicy(of: appState)
           .applyAppStateEnvironment(appState)
           .environment(self.sceneContext)
           .environment(\.fontManager, appState.fontManager)
-          .environment(\.feedInteractionTarget, self.stateManager.feedInteractionTarget)
+          .environment(\.feedInteractionTarget, interactionTarget)
           .environment(\.containerViewportSize, viewportSize)
-          .id(hostingIdentity)
-          .padding(0)
-          .background(Color.clear)
         }
         .margins(.all, 0)
 
@@ -1224,9 +1263,22 @@ import os
       }
 
       let capturedPosts = manager.posts
-      let capturedPostsByID = Dictionary(
-        capturedPosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-      let capturedSignatures = capturedPostsByID.mapValues(FeedPostContentSignature.init)
+      var capturedPostsByID: [String: CachedFeedViewPost] = [:]
+      capturedPostsByID.reserveCapacity(capturedPosts.count)
+      var capturedSignatures: [String: FeedPostContentSignature] = [:]
+      capturedSignatures.reserveCapacity(capturedPosts.count)
+      var changedSignatureIDs: Set<String> = []
+      for post in capturedPosts {
+        let id = post.id
+        guard capturedPostsByID[id] == nil else { continue }
+        capturedPostsByID[id] = post
+        if let existing = appliedPostSignatures[id], existing.matches(post) {
+          capturedSignatures[id] = existing
+        } else {
+          capturedSignatures[id] = FeedPostContentSignature(post)
+          changedSignatureIDs.insert(id)
+        }
+      }
       nativeRows.update(
         appState: manager.appState, sceneContext: sceneContext, feedInteractionTarget: manager.feedInteractionTarget)
       nativeRows.beginSnapshot(
@@ -1238,7 +1290,11 @@ import os
       let accountID = manager.appState.userDID ?? "unknown-account"
       let feedID = manager.currentFeedType.identifier
 
-      var items: [Item] = capturedHeaderPresent ? [.header] : []
+      var items: [Item] = []
+      items.reserveCapacity(capturedPosts.count + 4)
+      if capturedHeaderPresent {
+        items.append(.header)
+      }
       let isDiscoverFeed = feedID.contains("whats-hot") || feedID.contains("discover")
       if isDiscoverFeed, let liveEvent = manager.appState.liveEventService.activeEvents.first {
         items.append(.liveEvent(id: liveEvent.id))
@@ -1255,13 +1311,20 @@ import os
       }
 
       let currentItems = dataSource.snapshot().itemIdentifiers
-      let existingItems = Set(currentItems)
-      let reconfiguredItems = items.filter { item in
-        guard existingItems.contains(item) else { return false }
+      let itemsUnchanged = (currentItems == items)
+      let hasAnyContentInvalidation = shouldReconfigureAllOnce
+        || !changedSignatureIDs.isEmpty
+        || nativeRows.hasPendingReconfigure
+        || appliedTrendingContent != capturedTrendingContent
+        || appliedFooterState != capturedFooterState
+
+      let existingItems: Set<Item>? = itemsUnchanged ? nil : Set(currentItems)
+      let reconfiguredItems: [Item] = hasAnyContentInvalidation ? items.filter { item in
+        if let existingItems, !existingItems.contains(item) { return false }
         if shouldReconfigureAllOnce { return true }
         switch item {
         case .post(_, _, let id):
-          let changed = appliedPostSignatures[id] != capturedSignatures[id]
+          let changed = changedSignatureIDs.contains(id)
           if changed {
             rowHeightCache.invalidate(postID: id)
           }
@@ -1274,14 +1337,16 @@ import os
         case .header, .liveEvent:
           return false
         }
-      }
+      } : []
       postsByID = capturedPostsByID
-      postIndicesByID = Dictionary(
-        capturedPosts.enumerated().map { ($1.id, $0) },
-        uniquingKeysWith: { first, _ in first }
-      )
-      postIDsInOrder = capturedPosts.map(\.id)
-      guard shouldReloadDataOnce || currentItems != items || !reconfiguredItems.isEmpty else {
+      if !itemsUnchanged || postIDsInOrder.count != capturedPosts.count {
+        postIndicesByID = Dictionary(
+          capturedPosts.enumerated().map { ($1.id, $0) },
+          uniquingKeysWith: { first, _ in first }
+        )
+        postIDsInOrder = capturedPosts.map(\.id)
+      }
+      guard shouldReloadDataOnce || !itemsUnchanged || !reconfiguredItems.isEmpty else {
         updateDiagnostics?.skippedSnapshots += 1
         restoreScrollPositionIfReady()
         updateBackgroundState()
@@ -1646,6 +1711,7 @@ import os
     private func handleAppDidEnterBackground() {
       controllerLogger.debug("📱 App entering background")
       isAppInBackground = true
+      setScrollHighFrameRateActive(false)
       cancelPendingLoadMoreRequest()
     }
 
@@ -1767,7 +1833,6 @@ import os
         return
       }
       updateDiagnostics?.postConfigurations += 1
-      cell.selectedBackgroundView = nil
       cell.configure(
         content, typography: typography, actions: nativeRows.actions(for: row),
         shadowUpdates: nativeRows.shadowUpdates(for: row))
@@ -1846,25 +1911,31 @@ import os
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
       scrollRestoration.cancel()
       viewportInteractionGeneration += 1
+      setScrollHighFrameRateActive(true, velocity: abs(scrollView.panGestureRecognizer.velocity(in: scrollView).y))
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
       if !decelerate {
+        setScrollHighFrameRateActive(false)
         captureCurrentScrollPosition()
       }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+      setScrollHighFrameRateActive(false)
       captureCurrentScrollPosition()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+      setScrollHighFrameRateActive(false)
       captureCurrentScrollPosition()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
       guard !CollectionViewCellResizeAnchor.isPerformingResize else { return }
-      lastScrollAt = ProcessInfo.processInfo.systemUptime
+      if firstUsePreparationTask != nil {
+        lastScrollAt = ProcessInfo.processInfo.systemUptime
+      }
       onScrollOffsetChanged?(scrollView.contentOffset.y)
     }
 

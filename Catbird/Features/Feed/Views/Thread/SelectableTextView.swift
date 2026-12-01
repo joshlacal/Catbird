@@ -14,11 +14,26 @@ import AppKit
 #endif
 
 #if os(iOS)
+fileprivate struct SelectableTextRenderKey: Equatable {
+  let attributedString: AttributedString
+  let textSize: CGFloat?
+  let textStyle: Font.TextStyle
+  let textDesign: Font.Design
+  let textWeight: Font.Weight
+  let fontWidth: CGFloat?
+  let lineSpacing: CGFloat
+  let letterSpacing: CGFloat
+  let dynamicTypeSize: DynamicTypeSize
+  let fontGeneration: Int
+}
+
 // Custom UITextView that properly sizes itself and allows text selection
 class SelectableSelfSizingTextView: UITextView {
   private var cachedMeasurementWidth: CGFloat = -1
   private var cachedMeasurementHeight: CGFloat = -1
   private var cachedMeasurementLength: Int = -1
+  fileprivate weak var renderedFontManager: FontManager?
+  fileprivate var currentRenderKey: SelectableTextRenderKey?
 
   func invalidateMeasurement() {
     cachedMeasurementWidth = -1
@@ -244,19 +259,33 @@ struct SelectableTextView: UIViewRepresentable {
   }
   
   func updateUIView(_ uiView: SelectableSelfSizingTextView, context: Context) {
-    // Check for emoji-only content
-    let plainText = extractPlainText(from: attributedString)
-    let isEmojiOnly = plainText.containsOnlyEmojis
-    
-    // Create NSAttributedString with proper font attributes
-    let (nsAttributedString, linePlacement) = createNSAttributedString(from: attributedString, isEmojiOnly: isEmojiOnly)
-    
-    UIView.performWithoutAnimation {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      defer { CATransaction.commit() }
+    let renderKey = SelectableTextRenderKey(
+      attributedString: attributedString,
+      textSize: textSize,
+      textStyle: textStyle,
+      textDesign: textDesign,
+      textWeight: textWeight,
+      fontWidth: fontWidth,
+      lineSpacing: lineSpacing,
+      letterSpacing: letterSpacing,
+      dynamicTypeSize: dynamicTypeSize,
+      fontGeneration: fontManager.generation
+    )
 
-      Self.show(nsAttributedString, linePlacement: linePlacement, in: uiView)
+    if uiView.renderedFontManager !== fontManager || uiView.currentRenderKey != renderKey {
+      let rendered = createNSAttributedString(
+        from: attributedString, isEmojiOnly: extractPlainText(from: attributedString).containsOnlyEmojis
+      )
+
+      UIView.performWithoutAnimation {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        Self.show(rendered.text, linePlacement: rendered.linePlacement, in: uiView)
+      }
+      uiView.renderedFontManager = fontManager
+      uiView.currentRenderKey = renderKey
     }
     
     // Apply theme colors only when changed
@@ -287,6 +316,7 @@ struct SelectableTextView: UIViewRepresentable {
     let textChanged = textView.attributedText != text
     let insetChanged = textView.textContainerInset != inset
     guard textChanged || insetChanged else { return }
+    textView.currentRenderKey = nil
     if textChanged {
       textView.attributedText = text
     }
@@ -335,9 +365,7 @@ struct SelectableTextView: UIViewRepresentable {
   // MARK: - Helper Functions
   
   private func extractPlainText(from attributedString: AttributedString) -> String {
-    return String(attributedString.characters.reduce("") { result, char in
-      result + String(char)
-    })
+    String(attributedString.characters)
   }
   
   /// The text to show, and where its lines draw when they have a constant line height ("Tight").

@@ -32,7 +32,7 @@ struct AddFeedSheet: View {
             searchModel: searchModel,
             onSelectFeed: { path.append(FeedProductRoute(feed: $0)) },
             onSeeAllShelf: { path.append($0) },
-            onOpenFeed: open,
+            onOpenFeed: showFeed,
             onOpenSceneExplorer: { isShowingSceneExplorer = true }
           )
           .id(sessionIdentity)
@@ -66,7 +66,7 @@ struct AddFeedSheet: View {
             feed: route.feed,
             preview: previewModel,
             path: $path,
-            onOpen: open
+            onOpen: showFeed
           )
         }
       }
@@ -76,7 +76,7 @@ struct AddFeedSheet: View {
             destination: destination,
             storefront: storefrontModel,
             onSelectFeed: { path.append(FeedProductRoute(feed: $0)) },
-            onOpenFeed: open
+            onOpenFeed: showFeed
           )
         }
       }
@@ -92,7 +92,8 @@ struct AddFeedSheet: View {
           .navigationTitle(route.feed.displayName)
           .toolbar {
             ToolbarItem(placement: .primaryAction) {
-              Button("Open Feed") { open(route.feed) }
+              Button("Show in Home", systemImage: "house") { showInHome(route.feed) }
+                .accessibilityIdentifier("feed.discovery.showInHome")
             }
           }
       }
@@ -175,7 +176,14 @@ struct AddFeedSheet: View {
     )
   }
 
-  private func open(_ feed: AppBskyFeedDefs.GeneratorView) {
+  /// Opens the feed inside this sheet's stack, where its description and the
+  /// add, like and report actions stay reachable.
+  private func showFeed(_ feed: AppBskyFeedDefs.GeneratorView) {
+    path.append(FeedPreviewRoute(feed: feed))
+  }
+
+  /// Leaves discovery and shows the feed in the main feed view.
+  private func showInHome(_ feed: AppBskyFeedDefs.GeneratorView) {
     if let onOpen {
       onOpen(feed)
     } else {

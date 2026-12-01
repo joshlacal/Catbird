@@ -48,10 +48,16 @@ final class NativeFeedRowCoordinator {
   struct Row: @unchecked Sendable {
     let postID: String
     let post: AppBskyFeedDefs.PostView
+    let postURIString: String
+    let authorDIDString: String
+    let contentAccessibilityIdentifier: String
+    let avatarAccessibilityLabel: String
     let createdAt: Date
     /// Empty when the author's display name is blank (`PostHeaderView` then shows only the handle).
     let displayName: String
     let handle: String
+    let nameAttributedText: NSAttributedString
+    let handleAttributedText: NSAttributedString
     /// `nil` for a blank display name and when badges are hidden, as on the hosted row.
     let verification: VerificationBadgeKind?
     let text: NSAttributedString
@@ -115,6 +121,17 @@ final class NativeFeedRowCoordinator {
   private let preparationSource = PreparationSource()
   /// Each native post's time strings as last computed, by preparation or configuration.
   private var rowTimes: [String: NativeFeedRowPreparation.RowTime] = [:]
+  /// Cached attributed header time strings (`"·  3m"`) under the current `settings`.
+  private var timeAttributedStrings: [String: NSAttributedString] = [:]
+  private lazy var sharedOpenPost: (AppBskyFeedDefs.PostView) -> Void = { [weak self] post in
+    self?.openPost(post)
+  }
+  private lazy var sharedOpenProfile: (String) -> Void = { [weak self] did in
+    self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did))
+  }
+  private lazy var sharedOpenLink: (URL) -> Void = { [weak self] url in
+    self?.openLink(url)
+  }
   /// How many decisions were made on the main actor, because no preparation had made them yet.
   private(set) var mainActorDecisionCount = 0
   /// How the current feed's posts render, for the device's reason distribution.
@@ -161,6 +178,7 @@ final class NativeFeedRowCoordinator {
       decisionCounter.reset()
       decisions.removeAll()
       rowTimes.removeAll()
+      timeAttributedStrings.removeAll(keepingCapacity: true)
       mergedPosts.removeAll()
       rowPostIDsByURI.removeAll()
       postModels.values.forEach { $0.cancel() }
@@ -263,6 +281,9 @@ final class NativeFeedRowCoordinator {
     return wasNative != (nativeRow(forPostID: postID) != nil)
   }
 
+  /// Whether any native row has a pending reconfigure request.
+  var hasPendingReconfigure: Bool { !pendingReconfigure.isEmpty }
+
   /// Whether a native row asked to be reconfigured since the last snapshot; clears the request.
   func takeReconfigureRequest(postID: String) -> Bool {
     pendingReconfigure.remove(postID) != nil
@@ -286,24 +307,38 @@ final class NativeFeedRowCoordinator {
     let layout = layoutStore.layout(
       for: Self.layoutInput(for: row, width: width, timeText: time.text, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
-    let displayed = displayedPost(uri: row.post.uri.uriString(), fallback: row.post)
+    let displayed = mergedPosts.isEmpty
+      ? row.post
+      : displayedPost(uri: row.postURIString, fallback: row.post)
+    let timeAttr: NSAttributedString
+    if let cachedTimeAttr = timeAttributedStrings[time.text] {
+      timeAttr = cachedTimeAttr
+    } else {
+      if timeAttributedStrings.count >= 256 {
+        timeAttributedStrings.removeAll(keepingCapacity: true)
+      }
+      let created = NSAttributedString(string: "·  " + time.text, attributes: settings.timeHeaderAttributes)
+      timeAttributedStrings[time.text] = created
+      timeAttr = created
+    }
     return NativeFeedRowContent(
       post: row.post, layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
       timeText: time.text, timeAccessibilityLabel: time.accessibilityLabel,
       verification: row.verification, actionBarState: actionBarState(for: displayed, row: row, settings: settings),
-      metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL)
+      metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
+      presentation: .init(
+        authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
+        avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
+        handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr))
   }
 
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
   /// otherwise.
   private func currentTime(for row: Row) -> NativeFeedRowPreparation.RowTime {
-    let timeText = shortTimeAgoString(from: row.createdAt)
-    if let known = rowTimes[row.postID], known.isCurrent(createdAt: row.createdAt, timeText: timeText) {
+    if let known = rowTimes[row.postID], known.isStillValid(for: row.createdAt) {
       return known
     }
-    let time = NativeFeedRowPreparation.RowTime(
-      createdAt: row.createdAt, text: timeText,
-      accessibilityLabel: formatTimeAgo(from: row.createdAt, forAccessibility: true))
+    let time = NativeFeedRowPreparation.RowTime(createdAt: row.createdAt)
     rowTimes[row.postID] = time
     return time
   }
@@ -322,7 +357,7 @@ final class NativeFeedRowCoordinator {
   /// URI, so the row's share link applies).
   private func actionBarState(for post: AppBskyFeedDefs.PostView, row: Row, settings: Settings) -> FeedActionBarState {
     FeedActionBarState(
-      postURI: post.uri.uriString(), replyCount: post.replyCount ?? 0,
+      postURI: row.postURIString, replyCount: post.replyCount ?? 0,
       isReplyDisabled: post.viewer?.replyDisabled ?? false, repostCount: post.repostCount ?? 0,
       isReposted: post.viewer?.repost != nil, isQuoteDisabled: post.viewer?.embeddingDisabled ?? false,
       likeCount: post.likeCount ?? 0, isLiked: post.viewer?.like != nil, isShareEnabled: isValidShareOrigin,
@@ -380,9 +415,9 @@ final class NativeFeedRowCoordinator {
   func actions(for row: Row) -> NativeFeedRowActions {
     let postID = row.postID
     return NativeFeedRowActions(
-      openPost: { [weak self] post in self?.openPost(post) },
-      openProfile: { [weak self] did in self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did)) },
-      openLink: { [weak self] url in self?.openLink(url) },
+      openPost: sharedOpenPost,
+      openProfile: sharedOpenProfile,
+      openLink: sharedOpenLink,
       actionBar: { [weak self] post in
         self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
       },
@@ -670,6 +705,7 @@ final class NativeFeedRowCoordinator {
     resolveSettingsIfNeeded()
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
+    timeAttributedStrings.removeAll(keepingCapacity: true)
     layoutStore.invalidateAll()
     onSettingsChanged?()
   }
@@ -688,6 +724,7 @@ final class NativeFeedRowCoordinator {
     settings = resolved
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
+    timeAttributedStrings.removeAll(keepingCapacity: true)
     return true
   }
 
@@ -708,16 +745,33 @@ final class NativeFeedRowCoordinator {
       return .hosted(.recordNotPost)
     }
     let author = item.post.author
-    let name = author.displayName ?? author.handle.description
-    let isBlank = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let handleBase = author.handle.description
+    let handle = "@\(handleBase)"
+    let name = author.displayName ?? handleBase
+    let isBlank = !name.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) })
+    let resolvedDisplayName = isBlank ? "" : name
     let link = settings.colors.linkPresentation(for: settings.linkStyle)
     let text = FeedPostTextBuilder.build(
       post: feedPost, typography: settings.typography, linkStyle: link.style,
       textColor: settings.colors.text, linkColor: link.color)
     let post = item.post
+    let postURIString = post.uri.uriString()
+    let authorDIDString = author.did.didString()
+    let avatarName = author.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? handle
+    let avatarAccessibilityLabel = String(
+      localized: "\(avatarName), view profile",
+      comment: "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
+    )
+    let nameAttributedText = NSAttributedString(
+      string: resolvedDisplayName, attributes: settings.typography.nameHeaderAttributes)
+    let handleAttributedText = NSAttributedString(
+      string: handle, attributes: settings.handleHeaderAttributes)
     return .native(Row(
-      postID: postID, post: post, createdAt: feedPost.createdAt.date, displayName: isBlank ? "" : name,
-      handle: "@\(author.handle.description)",
+      postID: postID, post: post, postURIString: postURIString, authorDIDString: authorDIDString,
+      contentAccessibilityIdentifier: "post.\(postURIString)",
+      avatarAccessibilityLabel: avatarAccessibilityLabel,
+      createdAt: feedPost.createdAt.date, displayName: resolvedDisplayName,
+      handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
       verification: isBlank
         ? nil : VerificationBadge.kind(for: author.verification, did: author.did, hideBadges: settings.hideBadges),
       text: text, signature: signature,
@@ -824,6 +878,65 @@ extension NativeFeedRowCoordinator {
     let colors: RowColors
     let actionBarFonts: FeedActionBarFonts
     let reduceMotion: Bool
+    let handleHeaderAttributes: [NSAttributedString.Key: Any]
+    let timeHeaderAttributes: [NSAttributedString.Key: Any]
+
+    init(
+      support: NativeFeedRowSupport.Settings,
+      policy: ModerationPolicy,
+      typography: FeedRowTypography,
+      linkStyle: PostLinkPresentationStyle,
+      hideBadges: Bool,
+      maxContentWidth: CGFloat?,
+      displayScale: CGFloat,
+      colors: RowColors,
+      actionBarFonts: FeedActionBarFonts,
+      reduceMotion: Bool
+    ) {
+      self.support = support
+      self.policy = policy
+      self.typography = typography
+      self.linkStyle = linkStyle
+      self.hideBadges = hideBadges
+      self.maxContentWidth = maxContentWidth
+      self.displayScale = displayScale
+      self.colors = colors
+      self.actionBarFonts = actionBarFonts
+      self.reduceMotion = reduceMotion
+
+      var handleAttrs: [NSAttributedString.Key: Any] = [
+        .font: typography.metadata,
+        .kern: typography.kerning,
+        .foregroundColor: colors.metadata,
+      ]
+      if let handlePara = typography.handleParagraphStyle {
+        handleAttrs[.paragraphStyle] = handlePara
+      }
+      self.handleHeaderAttributes = handleAttrs
+
+      var timeAttrs: [NSAttributedString.Key: Any] = [
+        .font: typography.metadata,
+        .kern: CGFloat(0),
+        .foregroundColor: colors.metadata,
+      ]
+      if let timePara = typography.timeParagraphStyle {
+        timeAttrs[.paragraphStyle] = timePara
+      }
+      self.timeHeaderAttributes = timeAttrs
+    }
+
+    static func == (lhs: Settings, rhs: Settings) -> Bool {
+      lhs.support == rhs.support
+        && lhs.policy == rhs.policy
+        && lhs.typography == rhs.typography
+        && lhs.linkStyle == rhs.linkStyle
+        && lhs.hideBadges == rhs.hideBadges
+        && lhs.maxContentWidth == rhs.maxContentWidth
+        && lhs.displayScale == rhs.displayScale
+        && lhs.colors == rhs.colors
+        && lhs.actionBarFonts == rhs.actionBarFonts
+        && lhs.reduceMotion == rhs.reduceMotion
+    }
 
     @MainActor
     static func resolve(appState: AppState, traits: UITraitCollection) -> Settings {

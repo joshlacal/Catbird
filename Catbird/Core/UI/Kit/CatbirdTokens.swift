@@ -277,30 +277,14 @@ extension View {
 /// computed in sRGB so both stops preserve `onAccent` contrast (>= 3.0:1 normal, >= 4.5:1 High Contrast).
 /// Use sparingly: hero buttons, brand moments (`CatbirdButtonKind.brand`).
 enum BrandGradient {
-  private static func palette(for option: AccentColorOption) -> Palette {
-    switch option {
-    case .catbird: return Brand.color.catbird
-    case .twilight: return Brand.color.twilight
-    case .lavender: return Brand.color.lavender
-    case .sunrise: return Brand.color.sunrise
-    case .aurora: return Brand.color.aurora
-    case .dusk: return Brand.color.dusk
-    case .midnight: return Brand.color.midnight
-    }
-  }
-
-  private typealias Palette = catbird_Color.Palette
-
   static let startPoint = UnitPoint.topLeading
   static let endPoint = UnitPoint.bottomTrailing
 
   /// True when the palette's gradient start and partner are identical in `scheme`
   /// (common in Dark mode), so callers can render a solid fill without 1-LSB gradient dithering.
   static func isSolid(for option: AccentColorOption, scheme: ColorScheme) -> Bool {
-    let p = palette(for: option)
-    let startHex = (scheme == .dark ? p.accentDark : p.accentLight).uppercased()
-    let partnerHex = p.gradientPartner.uppercased()
-    return startHex == partnerHex
+    let entry = CatbirdThemePaletteTable.accents[option.ordinal]
+    return scheme == .dark ? entry.isSolidDark : entry.isSolidLight
   }
 
   /// Start and end sRGB stops for an accent palette, guaranteed to keep `onAccent` legible
@@ -310,35 +294,11 @@ enum BrandGradient {
     scheme: ColorScheme,
     isHighContrast: Bool = false
   ) -> (start: CatbirdSRGBColor, end: CatbirdSRGBColor) {
-    let paletteValue = palette(for: option)
-    let start = option.chromeSRGB(for: scheme, isHighContrast: isHighContrast)
-    let partner = CatbirdSRGBColor(hex: paletteValue.gradientPartner) ?? start
-    let ink = CatbirdSRGBColor.onAccent(for: start)
-    let minRatio = isHighContrast ? 4.55 : 3.05
-
-    if ink == .darkInk {
-      return (start, start.blended(with: partner, by: 0.5))
+    let entry = CatbirdThemePaletteTable.accents[option.ordinal]
+    if scheme == .dark {
+      return isHighContrast ? entry.gradDarkHCStopsSRGB : entry.gradDarkStopsSRGB
     }
-
-    // White-ink palettes: blend toward the lighter gradientPartner only when white stays legible;
-    // otherwise deepen slightly along the same hue so white text gains contrast across the button.
-    let towardPartner = start.blended(with: partner, by: 0.25)
-    if towardPartner.contrastRatio(with: .pureWhite) >= minRatio {
-      return (start, towardPartner)
-    }
-
-    let deepAccent = option.textAccentSRGB(for: .light)
-    let candidate: CatbirdSRGBColor
-    if deepAccent.contrastRatio(with: .pureWhite) > start.contrastRatio(with: .pureWhite) + 0.3 {
-      candidate = start.blended(with: deepAccent, by: 0.45)
-    } else {
-      candidate = start.darkened(byLightnessDelta: 0.08)
-    }
-    let safeEnd =
-      candidate.contrastRatio(with: .pureWhite) >= minRatio
-      ? candidate
-      : candidate.darkenedToContrast(against: .pureWhite, minimumRatio: minRatio)
-    return (start, safeEnd)
+    return isHighContrast ? entry.gradLightHCStopsSRGB : entry.gradLightStopsSRGB
   }
 
   /// Start and end colours for an accent palette in sRGB.
@@ -347,29 +307,28 @@ enum BrandGradient {
     scheme: ColorScheme,
     isHighContrast: Bool = false
   ) -> (start: Color, end: Color) {
-    let stops = srgbStops(for: option, scheme: scheme, isHighContrast: isHighContrast)
-    return (stops.start.swiftUIColor, stops.end.swiftUIColor)
+    let entry = CatbirdThemePaletteTable.accents[option.ordinal]
+    if scheme == .dark {
+      return isHighContrast ? entry.gradDarkHCColors : entry.gradDarkColors
+    }
+    return isHighContrast ? entry.gradLightHCColors : entry.gradLightColors
   }
 
   /// Gradient for an explicit resolved `CatbirdThemeColors`.
   static func current(theme: CatbirdThemeColors) -> LinearGradient {
-    let stops = colors(for: theme.accentOption, scheme: theme.colorScheme, isHighContrast: theme.isHighContrast)
-    return LinearGradient(colors: [stops.start, stops.end], startPoint: startPoint, endPoint: endPoint)
+    theme.brandLinearGradient
   }
 
   /// Gradient for the active theme accent.
   static func current(themeManager: ThemeManager?, scheme: ColorScheme = .light) -> LinearGradient {
     guard let themeManager else { return fallback }
     let effective = themeManager.effectiveColorScheme(for: scheme)
-    let c = colors(for: themeManager.currentAccentColor, scheme: effective)
-    return LinearGradient(colors: [c.start, c.end], startPoint: startPoint, endPoint: endPoint)
+    let entry = CatbirdThemePaletteTable.accents[themeManager.currentAccentColor.ordinal]
+    return effective == .dark ? entry.gradDarkLinear : entry.gradLightLinear
   }
 
   /// Environment-free fallback: accent colour to a lighter tint of itself.
-  static var fallback: LinearGradient {
-    let c = colors(for: .catbird, scheme: .light)
-    return LinearGradient(colors: [c.start, c.end], startPoint: startPoint, endPoint: endPoint)
-  }
+  static let fallback: LinearGradient = CatbirdThemePaletteTable.accents[AccentColorOption.catbird.ordinal].gradLightLinear
 }
 
 /// Fills its frame with the brand gradient for the active theme.

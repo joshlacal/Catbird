@@ -1,200 +1,191 @@
 import Foundation
-import Petrel
 import OSLog
+import Petrel
 
 /// Centralized service for applying content filtering across all views
 /// Ensures consistent filtering in feeds, threads, profiles, and search results
 actor ContentFilterService {
   private let logger = Logger(subsystem: "blue.catbird.app", category: "ContentFilterService")
-  
-  // MARK: - Public API
-  
-  /// Filter an array of FeedViewPost based on user preferences
-  func filterFeedViewPosts(_ posts: [AppBskyFeedDefs.FeedViewPost], settings: FeedTunerSettings) -> [AppBskyFeedDefs.FeedViewPost] {
-    var filtered: [AppBskyFeedDefs.FeedViewPost] = []
-    
-    for post in posts {
-      if shouldShowFeedViewPost(post, settings: settings) {
-        filtered.append(post)
-      }
-    }
-    
-    logger.debug("Filtered \(posts.count) FeedViewPosts to \(filtered.count)")
-    return filtered
-  }
-  
-  /// Filter an array of PostView based on user preferences
-  func filterPostViews(_ posts: [AppBskyFeedDefs.PostView], settings: FeedTunerSettings) -> [AppBskyFeedDefs.PostView] {
-    var filtered: [AppBskyFeedDefs.PostView] = []
-    
-    for post in posts {
-      if shouldShowPostView(post, settings: settings) {
-        filtered.append(post)
-      }
-    }
-    
-    logger.debug("Filtered \(posts.count) PostViews to \(filtered.count)")
-    return filtered
-  }
-  
-  // MARK: - Individual Post Filtering
-  
-  /// Check if a FeedViewPost should be shown based on filtering rules
-  nonisolated func shouldShowFeedViewPost(_ post: AppBskyFeedDefs.FeedViewPost, settings: FeedTunerSettings) -> Bool {
-    // Check if post is hidden (strongest filter after blocking)
-    let postURI = post.post.uri.uriString()
-    if settings.hiddenPosts.contains(postURI) {
-      logger.debug("Filtered: hidden post \(postURI)")
-      return false
-    }
-    
-    // Check if post author is blocked (strongest filter)
-    let authorDID = post.post.author.did.didString()
-    if settings.blockedUsers.contains(authorDID) {
-      logger.debug("Filtered: blocked user \(post.post.author.handle)")
-      return false
-    }
-    
-    // Check if post author is muted
-    if settings.mutedUsers.contains(authorDID) {
-      logger.debug("Filtered: muted user \(post.post.author.handle)")
-      return false
-    }
-    
-    // Check if root post author is blocked/muted (for replies)
-    if let reply = post.reply,
-       case .appBskyFeedDefsPostView(let rootPost) = reply.root {
-      let rootAuthorDID = rootPost.author.did.didString()
-      if settings.blockedUsers.contains(rootAuthorDID) {
-        logger.debug("Filtered: reply to blocked user \(rootPost.author.handle)")
-        return false
-      }
-      if settings.mutedUsers.contains(rootAuthorDID) {
-        logger.debug("Filtered: reply to muted user \(rootPost.author.handle)")
-        return false
-      }
-    }
-    
-    // Check if parent post author is blocked/muted
-    if let reply = post.reply,
-       case .appBskyFeedDefsPostView(let parentPost) = reply.parent {
-      let parentAuthorDID = parentPost.author.did.didString()
-      if settings.blockedUsers.contains(parentAuthorDID) {
-        logger.debug("Filtered: reply to blocked parent \(parentPost.author.handle)")
-        return false
-      }
-      if settings.mutedUsers.contains(parentAuthorDID) {
-        logger.debug("Filtered: reply to muted parent \(parentPost.author.handle)")
-        return false
-      }
-    }
-    
-    if settings.compiledMutedWords.matches(feedPost: post) { return false }
-    if !passesLocalPostType(post.post, settings: settings) { return false }
 
-    // Check reply filtering
-    let isReply = post.reply != nil
-    if settings.hideReplies && isReply && authorDID != settings.currentUserDid {
-      logger.debug("Filtered: reply post (hideReplies enabled)")
+  // MARK: - Public API
+
+  /// Filter an array of FeedViewPost based on user preferences
+  func filterFeedViewPosts(
+    _ posts: [AppBskyFeedDefs.FeedViewPost],
+    settings: FeedTunerSettings
+  ) -> [AppBskyFeedDefs.FeedViewPost] {
+    filterFeedViewPostsSync(posts, settings: settings)
+  }
+
+  /// Synchronous nonisolated batch filter avoiding actor hops from `FeedTuner` or `@MainActor`.
+  nonisolated func filterFeedViewPostsSync(
+    _ posts: [AppBskyFeedDefs.FeedViewPost],
+    settings: FeedTunerSettings
+  ) -> [AppBskyFeedDefs.FeedViewPost] {
+    guard !posts.isEmpty else { return [] }
+    var filtered: [AppBskyFeedDefs.FeedViewPost] = []
+    filtered.reserveCapacity(posts.count)
+
+    for post in posts where shouldShowFeedViewPost(post, settings: settings) {
+      filtered.append(post)
+    }
+    return filtered
+  }
+
+  /// Filter an array of PostView based on user preferences
+  func filterPostViews(
+    _ posts: [AppBskyFeedDefs.PostView],
+    settings: FeedTunerSettings
+  ) -> [AppBskyFeedDefs.PostView] {
+    filterPostViewsSync(posts, settings: settings)
+  }
+
+  /// Synchronous nonisolated batch PostView filter.
+  nonisolated func filterPostViewsSync(
+    _ posts: [AppBskyFeedDefs.PostView],
+    settings: FeedTunerSettings
+  ) -> [AppBskyFeedDefs.PostView] {
+    guard !posts.isEmpty else { return [] }
+    var filtered: [AppBskyFeedDefs.PostView] = []
+    filtered.reserveCapacity(posts.count)
+
+    for post in posts where shouldShowPostView(post, settings: settings) {
+      filtered.append(post)
+    }
+    return filtered
+  }
+
+  // MARK: - Individual Post Filtering
+
+  /// Check if a FeedViewPost should be shown based on filtering rules
+  nonisolated func shouldShowFeedViewPost(
+    _ post: AppBskyFeedDefs.FeedViewPost,
+    settings: FeedTunerSettings
+  ) -> Bool {
+    let postURI = post.post.uri.uriString()
+    let cid = post.post.cid.string
+
+    var replyParentPost: AppBskyFeedDefs.PostView?
+    var replyRootPost: AppBskyFeedDefs.PostView?
+    if let reply = post.reply {
+      if case .appBskyFeedDefsPostView(let parentPost) = reply.parent {
+        replyParentPost = parentPost
+      }
+      if case .appBskyFeedDefsPostView(let rootPost) = reply.root {
+        replyRootPost = rootPost
+      }
+    }
+
+    var repostByDID: String?
+    if case .appBskyFeedDefsReasonRepost(let repostReason) = post.reason {
+      repostByDID = repostReason.by.did.didString()
+    }
+
+    let hasAnySliceLabels = ModerationPolicy.hasAnyLabels(post.post)
+      || (replyParentPost.map(ModerationPolicy.hasAnyLabels) ?? false)
+      || (replyRootPost.map(ModerationPolicy.hasAnyLabels) ?? false)
+
+    // Check if post is hidden (strongest filter after blocking)
+    if !settings.hiddenPosts.isEmpty && settings.hiddenPosts.contains(postURI) {
       return false
     }
-    
-    // Check reply like count filtering (if reply doesn't have enough likes, hide it)
-    if let minLikeCount = settings.hideRepliesByLikeCount, isReply {
-      let likeCount = post.post.likeCount ?? 0
-      if likeCount < minLikeCount {
-        logger.debug("Filtered: reply with \(likeCount) likes (minimum: \(minLikeCount))")
-        return false
+
+    let hasBlocked = !settings.blockedUsers.isEmpty
+    let hasMuted = !settings.mutedUsers.isEmpty
+
+    // Check if post author is blocked or muted
+    let authorDID = post.post.author.did.didString()
+    if hasBlocked && settings.blockedUsers.contains(authorDID) { return false }
+    if hasMuted && settings.mutedUsers.contains(authorDID) { return false }
+
+    if hasBlocked || hasMuted {
+      if let rootPost = replyRootPost {
+        let rootAuthorDID = rootPost.author.did.didString()
+        if hasBlocked && settings.blockedUsers.contains(rootAuthorDID) { return false }
+        if hasMuted && settings.mutedUsers.contains(rootAuthorDID) { return false }
+      }
+      if let parentPost = replyParentPost {
+        let parentAuthorDID = parentPost.author.did.didString()
+        if hasBlocked && settings.blockedUsers.contains(parentAuthorDID) { return false }
+        if hasMuted && settings.mutedUsers.contains(parentAuthorDID) { return false }
       }
     }
-    
-    // Check repost filtering
-    let isRepost = post.reason != nil
-    if isRepost {
-      // Check if reposter is blocked/muted
-      if case .appBskyFeedDefsReasonRepost(let repostReason) = post.reason {
-        let reposterDID = repostReason.by.did.didString()
-        if settings.blockedUsers.contains(reposterDID) {
-          logger.debug("Filtered: repost by blocked user \(repostReason.by.handle)")
-          return false
-        }
-        if settings.mutedUsers.contains(reposterDID) {
-          logger.debug("Filtered: repost by muted user \(repostReason.by.handle)")
-          return false
-        }
+
+    // Check repost filtering early before heavier text/record inspection
+    if post.reason != nil {
+      if let reposterDID = repostByDID {
+        if hasBlocked && settings.blockedUsers.contains(reposterDID) { return false }
+        if hasMuted && settings.mutedUsers.contains(reposterDID) { return false }
       }
-      
-      if settings.hideReposts {
-        logger.debug("Filtered: repost (hideReposts enabled)")
+      if settings.hideReposts { return false }
+    }
+
+    // Check reply filtering before text/muted-word scans
+    let isReply = post.reply != nil
+    if isReply {
+      if settings.hideReplies && authorDID != settings.currentUserDid {
         return false
       }
+      if let minLikeCount = settings.hideRepliesByLikeCount, (post.post.likeCount ?? 0) < minLikeCount {
+        return false
+      }
+      if settings.hideRepliesByUnfollowed {
+        let isOwnReply = authorDID == settings.currentUserDid
+        if !isOwnReply {
+          var followsContext = false
+          if let parent = replyParentPost {
+            followsContext = parent.author.viewer?.following != nil
+              || parent.author.did.didString() == settings.currentUserDid
+          }
+          if !followsContext, let root = replyRootPost {
+            followsContext = root.author.viewer?.following != nil
+              || root.author.did.didString() == settings.currentUserDid
+          }
+          if !followsContext { return false }
+        }
+      }
     }
+
+    // Unwrap post record once for quote, language, and link checks
+    let feedPostRecord: AppBskyFeedPost? = {
+      if case .knownType(let record) = post.post.record {
+        return record as? AppBskyFeedPost
+      }
+      return nil
+    }()
+
+    if settings.hideQuotePosts, let embed = feedPostRecord?.embed {
+      switch embed {
+      case .appBskyEmbedRecord, .appBskyEmbedRecordWithMedia:
+        return false
+      default:
+        break
+      }
+    }
+
+    if !passesLocalPostType(post.post, record: feedPostRecord, settings: settings) {
+      return false
+    }
+
+    if settings.compiledMutedWords.matches(feedPost: post) {
+      return false
+    }
+
     // Declared and detected languages use the same account-local reading rules.
     if settings.hideNonPreferredLanguages,
-       case .knownType(let record) = post.post.record,
-       let feedPost = record as? AppBskyFeedPost,
+       let feedPost = feedPostRecord,
        !ReadingLanguagePolicy.allows(
-         declaredLanguages: feedPost.langs?.map(\.languageTag) ?? [],
+         declaredLanguageContainers: feedPost.langs,
          preferredBaseCodes: settings.preferredBaseCodes,
-         uri: post.post.uri.uriString(),
-         cid: post.post.cid.string,
+         uri: postURI,
+         cid: cid,
          text: feedPost.text
        ) {
       return false
     }
 
-    // Check quote post filtering
-    let isQuotePost: Bool = {
-      guard case .knownType(let record) = post.post.record,
-            let feedPost = record as? AppBskyFeedPost else {
-        return false
-      }
-      
-      if let embed = feedPost.embed {
-        switch embed {
-        case .appBskyEmbedRecord, .appBskyEmbedRecordWithMedia:
-          return true
-        default:
-          break
-        }
-      }
-      return false
-    }()
-    
-    if settings.hideQuotePosts && isQuotePost {
-      logger.debug("Filtered: quote post (hideQuotePosts enabled)")
-      return false
-    }
-    
-    // Evaluate the authors of the original context, including a followed
-    // author's self-thread. Following only an unrelated reply author is not enough.
-    if settings.hideRepliesByUnfollowed && isReply {
-      let isOwnReply = post.post.author.did.didString() == settings.currentUserDid
-      var followsContext = false
-      if let reply = post.reply {
-        if case .appBskyFeedDefsPostView(let parent) = reply.parent {
-          followsContext = parent.author.viewer?.following != nil
-            || parent.author.did.didString() == settings.currentUserDid
-        }
-        if case .appBskyFeedDefsPostView(let root) = reply.root {
-          followsContext = followsContext || root.author.viewer?.following != nil
-            || root.author.did.didString() == settings.currentUserDid
-        }
-      }
-      if !isOwnReply && !followsContext {
-        logger.debug("Filtered: reply to unfollowed thread")
-        return false
-      }
-    }
-
-    // Label moderation: the slice is dropped when the post, its parent or its
-    // root is filtered from lists (post-feed.ts drops the whole slice).
-    if let subject = Self.listFilterSubject(of: post, policy: settings.moderationPolicy) {
-      switch subject {
-      case .post: logger.debug("Filtered: moderation policy hides post")
-      case .replyParent: logger.debug("Filtered: moderation policy hides reply parent")
-      case .replyRoot: logger.debug("Filtered: moderation policy hides reply root")
-      }
+    // Label moderation: only run when at least one post/author in the slice carries labels.
+    if hasAnySliceLabels, Self.listFilterSubject(of: post, policy: settings.moderationPolicy) != nil {
       return false
     }
 
@@ -234,27 +225,22 @@ actor ContentFilterService {
 
   /// Check if a PostView should be shown based on filtering rules
   nonisolated func shouldShowPostView(_ post: AppBskyFeedDefs.PostView, settings: FeedTunerSettings) -> Bool {
-    // Check if post author is blocked (strongest filter)
     let authorDID = post.author.did.didString()
-    if settings.blockedUsers.contains(authorDID) {
-      logger.debug("Filtered: blocked user \(post.author.handle)")
+    if !settings.blockedUsers.isEmpty && settings.blockedUsers.contains(authorDID) {
       return false
     }
-    
-    // Check if post author is muted
-    if settings.mutedUsers.contains(authorDID) {
-      logger.debug("Filtered: muted user \(post.author.handle)")
+    if !settings.mutedUsers.isEmpty && settings.mutedUsers.contains(authorDID) {
       return false
     }
-    
-    if settings.compiledMutedWords.matches(post: post) { return false }
+    if settings.compiledMutedWords.matches(post: post) {
+      return false
+    }
 
-    // Declared and detected languages use the same account-local reading rules.
     if settings.hideNonPreferredLanguages,
        case .knownType(let record) = post.record,
        let feedPost = record as? AppBskyFeedPost,
        !ReadingLanguagePolicy.allows(
-         declaredLanguages: feedPost.langs?.map(\.languageTag) ?? [],
+         declaredLanguageContainers: feedPost.langs,
          preferredBaseCodes: settings.preferredBaseCodes,
          uri: post.uri.uriString(),
          cid: post.cid.string,
@@ -264,13 +250,20 @@ actor ContentFilterService {
     }
 
     if isListFiltered(post, settings: settings) {
-      logger.debug("Filtered: moderation policy hides post")
       return false
     }
 
     return true
   }
-  private nonisolated func passesLocalPostType(_ post: AppBskyFeedDefs.PostView, settings: FeedTunerSettings) -> Bool {
+
+  private nonisolated func passesLocalPostType(
+    _ post: AppBskyFeedDefs.PostView,
+    record: AppBskyFeedPost?,
+    settings: FeedTunerSettings
+  ) -> Bool {
+    if !settings.onlyTextPosts && !settings.onlyMediaPosts && !settings.hideLinks {
+      return true
+    }
     if settings.onlyTextPosts && post.embed != nil { return false }
     if settings.onlyMediaPosts {
       let hasMedia: Bool
@@ -295,13 +288,14 @@ actor ContentFilterService {
         default: break
         }
       }
-      if case .knownType(let record) = post.record, let value = record as? AppBskyFeedPost {
-        for facet in value.facets ?? [] {
-          if facet.features.contains(where: { if case .appBskyRichtextFacetLink = $0 { return true }; return false }) { return false }
+      if let facets = record?.facets {
+        for facet in facets {
+          for feature in facet.features {
+            if case .appBskyRichtextFacetLink = feature { return false }
+          }
         }
       }
     }
     return true
   }
-
 }

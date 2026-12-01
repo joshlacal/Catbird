@@ -58,7 +58,7 @@ final class FeedRowLayoutStore {
   }
 
   /// `nonisolated` so `init`'s default argument, evaluated outside the main actor, can read it.
-  nonisolated static let defaultCapacity = 1000
+  nonisolated static let defaultCapacity = 2048
 
   private var layouts: [Key: FeedRowLayout] = [:]
   private let capacity: Int

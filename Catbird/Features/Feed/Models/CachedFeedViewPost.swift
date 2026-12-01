@@ -1,10 +1,117 @@
+import Darwin
 import Foundation
-import SwiftData
-import Petrel
-import OSLog
 import NaturalLanguage
+import os
+import OSLog
+import Petrel
+import SwiftData
 
 private let cachedPostLogger = Logger(subsystem: "blue.catbird.Catbird", category: "CachedFeedViewPost")
+
+/// Pooled JSON codecs so constructing or decoding 400 `CachedFeedViewPost` items
+/// never allocates hundreds of `JSONEncoder` / `JSONDecoder` instances.
+private enum CachedFeedJSONCodecPool {
+    private static let encoderLock = OSAllocatedUnfairLock(initialState: [JSONEncoder]())
+    private static let decoderLock = OSAllocatedUnfairLock(initialState: [JSONDecoder]())
+    private static let maxPoolSize = 8
+
+    @inline(__always)
+    static func encode<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = encoderLock.withLock { $0.popLast() } ?? JSONEncoder()
+        defer {
+            encoderLock.withLock { pool in
+                if pool.count < maxPoolSize { pool.append(encoder) }
+            }
+        }
+        return try encoder.encode(value)
+    }
+
+    @inline(__always)
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = decoderLock.withLock { $0.popLast() } ?? JSONDecoder()
+        defer {
+            decoderLock.withLock { pool in
+                if pool.count < maxPoolSize { pool.append(decoder) }
+            }
+        }
+        return try decoder.decode(type, from: data)
+    }
+}
+
+/// Memoized decoded representations derived from one `FeedViewPost` payload so hot-path
+/// scroll/filter/layout reads avoid re-decoding, 7.5 KB struct copies, and repeated record casts.
+private final class DecodedFeedEntryMemo: @unchecked Sendable {
+    let box: EquatableBox<AppBskyFeedDefs.FeedViewPost>
+    let sourceData: Data
+    let postURIString: String
+    let mainFeedPost: AppBskyFeedPost?
+    private let ancillaryLock = OSAllocatedUnfairLock<[AppBskyFeedPost]?>(initialState: nil)
+
+    var ancillaryPosts: [AppBskyFeedPost] {
+        if let cached = ancillaryLock.withLock({ $0 }) {
+            return cached
+        }
+        let computed = Self.extractAncillary(from: box.value)
+        ancillaryLock.withLock { $0 = computed }
+        return computed
+    }
+
+    init(
+        box: EquatableBox<AppBskyFeedDefs.FeedViewPost>,
+        sourceData: Data,
+        precomputedURIString: String? = nil,
+        precomputedMainPost: AppBskyFeedPost? = nil,
+        hasPrecomputedMainPost: Bool = false
+    ) {
+        self.box = box
+        self.sourceData = sourceData
+        self.postURIString = precomputedURIString ?? box.value.post.uri.uriString()
+
+        if hasPrecomputedMainPost {
+            self.mainFeedPost = precomputedMainPost
+        } else if case .knownType(let record) = box.value.post.record,
+                  let post = record as? AppBskyFeedPost {
+            self.mainFeedPost = post
+        } else {
+            self.mainFeedPost = nil
+        }
+    }
+
+    private static func extractAncillary(from fvp: AppBskyFeedDefs.FeedViewPost) -> [AppBskyFeedPost] {
+        var ancillary: [AppBskyFeedPost] = []
+        if let reply = fvp.reply {
+            if case .appBskyFeedDefsPostView(let parent) = reply.parent,
+               case .knownType(let rec) = parent.record,
+               let p = rec as? AppBskyFeedPost {
+                ancillary.append(p)
+            }
+            if case .appBskyFeedDefsPostView(let root) = reply.root,
+               case .knownType(let rec) = root.record,
+               let r = rec as? AppBskyFeedPost {
+                ancillary.append(r)
+            }
+        }
+        if let embed = fvp.post.embed {
+            switch embed {
+            case .appBskyEmbedRecordView(let recordView):
+                if case .appBskyEmbedRecordViewRecord(let vr) = recordView.record,
+                   case .knownType(let rec) = vr.value,
+                   let qp = rec as? AppBskyFeedPost {
+                    ancillary.append(qp)
+                }
+            case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
+                if case .appBskyEmbedRecordViewRecord(let vr) = recordWithMedia.record.record,
+                   case .knownType(let rec) = vr.value,
+                   let qp = rec as? AppBskyFeedPost {
+                    ancillary.append(qp)
+                }
+            default:
+                break
+            }
+        }
+        return ancillary
+    }
+}
 
 /// A model class for caching feed posts in SwiftData
 @Model
@@ -12,25 +119,25 @@ final class CachedFeedViewPost: Identifiable {
     /// Globally unique feed-entry identifier. `feedType` is encoded into this
     /// value so the deployed v4 store constraint remains migration-compatible.
     @Attribute(.unique) var id: String
-    
+
     /// The feed type this post belongs to
     var feedType: String
-    
+
     /// Serialized FeedViewPost data
     var serializedPost: Data
-    
+
     /// Cursor value for pagination
     var cursor: String?
-    
+
     /// Timestamp when the post was cached
     var cachedAt: Date
-    
+
     /// The post's creation timestamp for sorting
     var createdAt: Date
-    
+
     /// The original order position from the feed API (used to preserve pinned post order)
     var feedOrder: Int?
-    
+
     /// Thread metadata (optional, for enhanced thread display)
     var threadDisplayMode: String?
     var threadPostCount: Int?
@@ -41,10 +148,10 @@ final class CachedFeedViewPost: Identifiable {
     /// Repost metadata extracted at cache time for cheap filtering.
     var isRepost: Bool
     var repostIndexedAt: Date?
-    
+
     /// Serialized slice items for thread display (stores all posts in the thread)
     var serializedSliceItems: Data?
-    
+
     /// Indicates if this is a temporary/optimistic post that hasn't been confirmed by the server
     @Transient var isTemporary: Bool = false
 
@@ -57,38 +164,96 @@ final class CachedFeedViewPost: Identifiable {
     @Transient var intentHiddenRuleText: String?
     @Transient var isIntentDemoted: Bool = false
 
-    /// Cached decoded FeedViewPost to avoid repeated JSON decoding. Boxed so feed
-    /// rows that hold it keep one stable, pointer-sized reference.
-    @Transient private var _cachedFeedViewPost: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
-    // SwiftData replaces persisted-property setters, so didSet is not a cache
-    // invalidation boundary. Validate against the bytes that produced each cache.
-    // Data's copy-on-write storage lets primed values retain those bytes cheaply.
-    @Transient private var _cachedFeedViewPostData: Data?
+    /// Memoized decoded entry + derived post fields, validated against `serializedPost` bytes.
+    @Transient private var _decodedMemo: DecodedFeedEntryMemo?
     @Transient private var _cachedSliceItems: [FeedSliceItem]?
     @Transient private var _cachedSliceItemsData: Data?
     @Transient private var _hasDecodedSliceItems: Bool = false
 
-    private static let idDateFormatter: ISO8601DateFormatter = {
+    private static let idDateFormatterLock = NSLock()
+    private static let fallbackIdDateFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
+    /// Fast thread-safe ISO-8601 UTC fractional-millisecond formatter matching `ISO8601DateFormatter`
+    /// (`[.withInternetDateTime, .withFractionalSeconds]`) without Foundation formatter locking/allocation.
+    private static func formatRepostTimestampUTC(_ date: Date) -> String {
+        let interval = date.timeIntervalSince1970
+        guard interval.isFinite, interval >= 0, interval < 253_402_300_800 else {
+            idDateFormatterLock.lock()
+            defer { idDateFormatterLock.unlock() }
+            return fallbackIdDateFormatter.string(from: date)
+        }
+        // ISO8601DateFormatter rounds fractional seconds to milliseconds
+        let totalMillis = Int64((interval * 1000.0).rounded())
+        var secs = time_t(totalMillis / 1000)
+        let millis = Int(totalMillis % 1000)
+        var tmVal = tm()
+        guard gmtime_r(&secs, &tmVal) != nil else {
+            idDateFormatterLock.lock()
+            defer { idDateFormatterLock.unlock() }
+            return fallbackIdDateFormatter.string(from: date)
+        }
+        let year = Int(tmVal.tm_year) + 1900
+        let month = Int(tmVal.tm_mon) + 1
+        let day = Int(tmVal.tm_mday)
+        let hour = Int(tmVal.tm_hour)
+        let min = Int(tmVal.tm_min)
+        let sec = Int(tmVal.tm_sec)
+
+        var buf: [UInt8] = Array(repeating: 0, count: 24)
+        @inline(__always) func put2(_ idx: Int, _ val: Int) {
+            buf[idx] = UInt8(0x30 + (val / 10) % 10)
+            buf[idx + 1] = UInt8(0x30 + (val % 10))
+        }
+        buf[0] = UInt8(0x30 + (year / 1000) % 10)
+        buf[1] = UInt8(0x30 + (year / 100) % 10)
+        buf[2] = UInt8(0x30 + (year / 10) % 10)
+        buf[3] = UInt8(0x30 + (year % 10))
+        buf[4] = 0x2D // '-'
+        put2(5, month)
+        buf[7] = 0x2D // '-'
+        put2(8, day)
+        buf[10] = 0x54 // 'T'
+        put2(11, hour)
+        buf[13] = 0x3A // ':'
+        put2(14, min)
+        buf[16] = 0x3A // ':'
+        put2(17, sec)
+        buf[19] = 0x2E // '.'
+        buf[20] = UInt8(0x30 + (millis / 100) % 10)
+        buf[21] = UInt8(0x30 + (millis / 10) % 10)
+        buf[22] = UInt8(0x30 + (millis % 10))
+        buf[23] = 0x5A // 'Z'
+        return String(decoding: buf, as: UTF8.self)
+    }
+
     /// Returns the stable identity of one feed entry. Repost attribution is part
     /// of the entry, so it must not share an identity with the organic variant.
     static func computeId(
         for feedViewPost: AppBskyFeedDefs.FeedViewPost,
-        feedType: String
+        feedType: String,
+        precomputedURI: String? = nil
     ) -> String {
-        let prefix = entryIdPrefix(
-            for: feedViewPost.post.uri.uriString(),
-            feedType: feedType
-        )
-        let base = "\(prefix)\(feedViewPost.post.cid)"
+        let uri = precomputedURI ?? feedViewPost.post.uri.uriString()
+        let cid = feedViewPost.post.cid.string
+        let prefix = entryIdPrefix(for: uri, feedType: feedType)
         if case .appBskyFeedDefsReasonRepost(let repost) = feedViewPost.reason {
-            return "\(base)-repost-\(repost.by.did.didString())-\(idDateFormatter.string(from: repost.indexedAt.date))"
+            let byDID = repost.by.did.didString()
+            let ts = formatRepostTimestampUTC(repost.indexedAt.date)
+            var out = ""
+            out.reserveCapacity(prefix.utf8.count + cid.utf8.count + 9 + byDID.utf8.count + ts.utf8.count)
+            out.append(prefix)
+            out.append(cid)
+            out.append("-repost-")
+            out.append(byDID)
+            out.append("-")
+            out.append(ts)
+            return out
         }
-        return base
+        return prefix + cid
     }
 
     /// Prefix shared by construction and URI-based lookups. Length delimiters
@@ -96,73 +261,39 @@ final class CachedFeedViewPost: Identifiable {
     static func entryIdPrefix(for uri: String, feedType: String) -> String {
         "\(feedType.utf8.count):\(feedType)|\(uri.utf8.count):\(uri)|"
     }
-    
+
     /// Initializer from a FeedViewPost with backwards compatibility
-    init?(feedViewPost: AppBskyFeedDefs.FeedViewPost) {
-        let feedType = "timeline" // Default feed type for compatibility
-        self.feedType = feedType
-        self.id = Self.computeId(for: feedViewPost, feedType: feedType)
-        do {
-            self.serializedPost = try JSONEncoder().encode(feedViewPost)
-        } catch {
-            cachedPostLogger.error("Failed to encode feedViewPost: \(error)")
-            return nil
-        }
-        self.cursor = nil
-        self.cachedAt = Date()
-
-        // Extract creation date for sorting
-        if case .knownType(let record) = feedViewPost.post.record,
-           let feedPost = record as? AppBskyFeedPost {
-            self.createdAt = feedPost.createdAt.date
-        } else {
-            self.createdAt = feedViewPost.post.indexedAt.date
-        }
-
-        // Initialize thread metadata with defaults
-        self.threadDisplayMode = nil
-        self.threadPostCount = nil
-        self.threadHiddenCount = nil
-        self.isPartOfThread = false
-        self.isIncompleteThread = false
-        self.serializedSliceItems = nil
-        self.isTemporary = false // Default to false for cached posts
-        self.feedOrder = nil
-
-        // Extract repost metadata for efficient ID computation
-        if case .appBskyFeedDefsReasonRepost(let reasonRepost) = feedViewPost.reason {
-            self.isRepost = true
-            self.repostIndexedAt = reasonRepost.indexedAt.date
-        } else {
-            self.isRepost = false
-            self.repostIndexedAt = nil
-        }
-        self._cachedFeedViewPost = EquatableBox(feedViewPost)
-        self._cachedFeedViewPostData = self.serializedPost
+    convenience init?(feedViewPost: AppBskyFeedDefs.FeedViewPost) {
+        self.init(from: feedViewPost, cursor: nil, feedType: "timeline", feedOrder: nil)
     }
-    
+
     /// Full initializer with all parameters
     init?(from feedViewPost: AppBskyFeedDefs.FeedViewPost, cursor: String? = nil, feedType: String, feedOrder: Int? = nil) {
-        self.feedType = feedType
-        self.id = Self.computeId(for: feedViewPost, feedType: feedType)
+        let encoded: Data
         do {
-            self.serializedPost = try JSONEncoder().encode(feedViewPost)
+            encoded = try CachedFeedJSONCodecPool.encode(feedViewPost)
         } catch {
             cachedPostLogger.error("Failed to encode feedViewPost: \(error)")
             return nil
         }
+
+        let uriString = feedViewPost.post.uri.uriString()
+        self.feedType = feedType
+        self.id = Self.computeId(for: feedViewPost, feedType: feedType, precomputedURI: uriString)
+        self.serializedPost = encoded
         self.cursor = cursor
         self.cachedAt = Date()
 
-        // Extract creation date for sorting
+        let resolvedMainPost: AppBskyFeedPost?
         if case .knownType(let record) = feedViewPost.post.record,
            let feedPost = record as? AppBskyFeedPost {
             self.createdAt = feedPost.createdAt.date
+            resolvedMainPost = feedPost
         } else {
             self.createdAt = feedViewPost.post.indexedAt.date
+            resolvedMainPost = nil
         }
 
-        // Initialize thread metadata with defaults
         self.threadDisplayMode = nil
         self.threadPostCount = nil
         self.threadHiddenCount = nil
@@ -170,8 +301,8 @@ final class CachedFeedViewPost: Identifiable {
         self.isIncompleteThread = false
         self.serializedSliceItems = nil
         self.isTemporary = false
+        self.feedOrder = feedOrder
 
-        // Extract repost metadata for efficient ID computation
         if case .appBskyFeedDefsReasonRepost(let reasonRepost) = feedViewPost.reason {
             self.isRepost = true
             self.repostIndexedAt = reasonRepost.indexedAt.date
@@ -179,25 +310,35 @@ final class CachedFeedViewPost: Identifiable {
             self.isRepost = false
             self.repostIndexedAt = nil
         }
-        self._cachedFeedViewPost = EquatableBox(feedViewPost)
-        self._cachedFeedViewPostData = self.serializedPost
+        self._decodedMemo = DecodedFeedEntryMemo(
+            box: EquatableBox(feedViewPost),
+            sourceData: encoded,
+            precomputedURIString: uriString,
+            precomputedMainPost: resolvedMainPost,
+            hasPrecomputedMainPost: true
+        )
+        self._cachedSliceItems = nil
+        self._cachedSliceItemsData = nil
+        self._hasDecodedSliceItems = true
     }
-    
+
     /// Initializer with thread metadata
     init?(from enhanced: EnhancedCachedFeedViewPost, feedType: String = "timeline") {
         let feedViewPost = enhanced.feedViewPost
-        self.feedType = feedType
-        self.id = Self.computeId(for: feedViewPost, feedType: feedType)
+        let encoded: Data
         do {
-            self.serializedPost = try JSONEncoder().encode(feedViewPost)
+            encoded = try CachedFeedJSONCodecPool.encode(feedViewPost)
         } catch {
             cachedPostLogger.error("Failed to encode feedViewPost: \(error)")
             return nil
         }
+
+        self.feedType = feedType
+        self.id = Self.computeId(for: feedViewPost, feedType: feedType)
+        self.serializedPost = encoded
         self.cursor = nil
         self.cachedAt = Date()
 
-        // Extract creation date for sorting
         if case .knownType(let record) = feedViewPost.post.record,
            let feedPost = record as? AppBskyFeedPost {
             self.createdAt = feedPost.createdAt.date
@@ -205,7 +346,6 @@ final class CachedFeedViewPost: Identifiable {
             self.createdAt = feedViewPost.post.indexedAt.date
         }
 
-        // Set thread metadata
         self.isPartOfThread = enhanced.isPartOfLargerThread
         self.isIncompleteThread = false
 
@@ -233,7 +373,6 @@ final class CachedFeedViewPost: Identifiable {
         self.isTemporary = false
         self.feedOrder = nil
 
-        // Extract repost metadata for efficient ID computation
         if case .appBskyFeedDefsReasonRepost(let reasonRepost) = feedViewPost.reason {
             self.isRepost = true
             self.repostIndexedAt = reasonRepost.indexedAt.date
@@ -241,8 +380,10 @@ final class CachedFeedViewPost: Identifiable {
             self.isRepost = false
             self.repostIndexedAt = nil
         }
-        self._cachedFeedViewPost = EquatableBox(feedViewPost)
-        self._cachedFeedViewPostData = self.serializedPost
+        self._decodedMemo = DecodedFeedEntryMemo(box: EquatableBox(feedViewPost), sourceData: encoded)
+        self._cachedSliceItems = nil
+        self._cachedSliceItemsData = nil
+        self._hasDecodedSliceItems = true
     }
 
     /// Compatibility path for individual callers. Feed page preparation uses
@@ -261,31 +402,23 @@ final class CachedFeedViewPost: Identifiable {
         self.serializedPost = prepared.serializedPost
         self.cursor = nil
         self.cachedAt = Date()
-
-        // Extract creation date for sorting
         self.createdAt = prepared.createdAt
-
-        // Store slice items for thread rendering
         self.serializedSliceItems = prepared.serializedSliceItems
 
-        // Set thread metadata from slice
         self.isPartOfThread = slice.shouldShowAsThread
         self.isIncompleteThread = slice.isIncompleteThread
 
         if slice.items.count > 1 {
             if slice.isIncompleteThread && slice.items.count >= 3 {
-                // Collapsed thread mode (like React Native)
                 self.threadDisplayMode = "collapsed"
                 self.threadPostCount = slice.items.count
                 self.threadHiddenCount = max(0, slice.items.count - 3)
             } else {
-                // Expanded thread mode
                 self.threadDisplayMode = "expanded"
                 self.threadPostCount = slice.items.count
                 self.threadHiddenCount = 0
             }
         } else {
-            // Standard mode
             self.threadDisplayMode = "standard"
             self.threadPostCount = 1
             self.threadHiddenCount = 0
@@ -294,7 +427,6 @@ final class CachedFeedViewPost: Identifiable {
         self.isTemporary = false
         self.feedOrder = nil
 
-        // Extract repost metadata for efficient ID computation
         if case .appBskyFeedDefsReasonRepost(let reasonRepost) = slice.reason {
             self.isRepost = true
             self.repostIndexedAt = reasonRepost.indexedAt.date
@@ -302,8 +434,10 @@ final class CachedFeedViewPost: Identifiable {
             self.isRepost = false
             self.repostIndexedAt = nil
         }
-        self._cachedFeedViewPost = EquatableBox(feedViewPost)
-        self._cachedFeedViewPostData = prepared.serializedPost
+        self._decodedMemo = DecodedFeedEntryMemo(
+            box: EquatableBox(feedViewPost),
+            sourceData: prepared.serializedPost
+        )
         self._cachedSliceItems = slice.items
         self._cachedSliceItemsData = prepared.serializedSliceItems
         self._hasDecodedSliceItems = true
@@ -337,8 +471,7 @@ final class CachedFeedViewPost: Identifiable {
     ) {
         self.init(record: record)
         if let postBox {
-            self._cachedFeedViewPost = postBox
-            self._cachedFeedViewPostData = record.serializedPost
+            self._decodedMemo = DecodedFeedEntryMemo(box: postBox, sourceData: record.serializedPost)
         }
         if let sliceItems {
             self._cachedSliceItems = sliceItems
@@ -351,10 +484,40 @@ final class CachedFeedViewPost: Identifiable {
         }
     }
 
+    @inline(__always)
+    private func resolvedMemo() throws -> DecodedFeedEntryMemo {
+        let data = serializedPost
+        if let memo = _decodedMemo, memo.sourceData == data {
+            return memo
+        }
+
+        do {
+            let decoded = try CachedFeedJSONCodecPool.decode(AppBskyFeedDefs.FeedViewPost.self, from: data)
+            let memo = DecodedFeedEntryMemo(box: EquatableBox(decoded), sourceData: data)
+            _decodedMemo = memo
+            return memo
+        } catch let DecodingError.keyNotFound(key, context) {
+            let path = context.codingPath.map { $0.stringValue }.joined(separator: ".")
+            let isNestedEmbedIssue = path.contains("embed") && path.contains("record") && path.components(separatedBy: "record").count > 2
+
+            if isNestedEmbedIssue {
+                cachedPostLogger.warning("Cached post has malformed deeply nested embed at \(path), key '\(key.stringValue)' missing - this post has complex nesting that can't be decoded")
+                cachedPostLogger.debug("Full error context: \(context.debugDescription)")
+                throw DecodingError.keyNotFound(key, context)
+            } else {
+                cachedPostLogger.error("Failed to decode cached post at \(path): \(String(describing: DecodingError.keyNotFound(key, context)))")
+                throw DecodingError.keyNotFound(key, context)
+            }
+        } catch let decodingError {
+            cachedPostLogger.error("Failed to decode cached post: \(String(describing: decodingError))")
+            throw decodingError
+        }
+    }
+
     /// Reconstructs the original FeedViewPost, caching the result to avoid repeated JSON decoding
     var feedViewPost: AppBskyFeedDefs.FeedViewPost {
         get throws {
-            try feedViewPostBox.value
+            try resolvedMemo().box.value
         }
     }
 
@@ -363,98 +526,66 @@ final class CachedFeedViewPost: Identifiable {
     /// of unchanged rows is a pointer comparison.
     var feedViewPostBox: EquatableBox<AppBskyFeedDefs.FeedViewPost> {
         get throws {
-            let data = serializedPost
-            if let cached = _cachedFeedViewPost, _cachedFeedViewPostData == data {
-                return cached
-            }
-
-            let decoder = JSONDecoder()
-            
-            // First, try standard decoding
-            do {
-                let result = try EquatableBox(decoder.decode(AppBskyFeedDefs.FeedViewPost.self, from: data))
-                _cachedFeedViewPost = result
-                _cachedFeedViewPostData = data
-                return result
-            } catch let DecodingError.keyNotFound(key, context) {
-                // Check if this is a deeply nested embed issue
-                let path = context.codingPath.map { $0.stringValue }.joined(separator: ".")
-                let isNestedEmbedIssue = path.contains("embed") && path.contains("record") && path.components(separatedBy: "record").count > 2
-                
-                if isNestedEmbedIssue {
-                    cachedPostLogger.warning("Cached post has malformed deeply nested embed at \(path), key '\(key.stringValue)' missing - this post has complex nesting that can't be decoded")
-                    cachedPostLogger.debug("Full error context: \(context.debugDescription)")
-                    
-                    // These posts were cached with bad data - they need to be removed from cache
-                    // The `try?` pattern where this is called will cause them to be skipped
-                    throw DecodingError.keyNotFound(key, context)
-                } else {
-                    cachedPostLogger.error("Failed to decode cached post at \(path): \(String(describing: DecodingError.keyNotFound(key, context)))")
-                    throw DecodingError.keyNotFound(key, context)
-                }
-            } catch let decodingError {
-                cachedPostLogger.error("Failed to decode cached post: \(String(describing: decodingError))")
-                throw decodingError
-            }
+            try resolvedMemo().box
         }
     }
-    
+
     /// Accessor for post URI (for compatibility with existing code)
     var uri: ATProtocolURI? {
-        try? feedViewPostBox.value.post.uri
+        (try? resolvedMemo())?.box.value.post.uri
     }
 
     /// Accessor for post viewer state (for compatibility)
     var viewer: AppBskyFeedDefs.ViewerState? {
-        try? feedViewPostBox.value.post.viewer
+        (try? resolvedMemo())?.box.value.post.viewer
     }
 
     /// Accessor for post URI string avoiding by-value FeedViewPost copies
     var postURIString: String? {
-        try? feedViewPostBox.value.post.uri.uriString()
+        (try? resolvedMemo())?.postURIString
     }
-    
+
     /// Reconstructs the slice items for thread rendering
     var sliceItems: [FeedSliceItem]? {
         let data = serializedSliceItems
         if _hasDecodedSliceItems, _cachedSliceItemsData == data { return _cachedSliceItems }
         _cachedSliceItems = data.flatMap {
-            try? JSONDecoder().decode([FeedSliceItem].self, from: $0)
+            try? CachedFeedJSONCodecPool.decode([FeedSliceItem].self, from: $0)
         }
         _cachedSliceItemsData = data
         _hasDecodedSliceItems = true
         return _cachedSliceItems
     }
-    
+
     /// Computed property to check if this cached post represents a thread slice
     var isThreadSlice: Bool {
         return (sliceItems?.count ?? 0) > 1
     }
+
     /// Computed property to get the thread slice representation
     var threadSlice: FeedSlice? {
         guard let items = sliceItems, !items.isEmpty else { return nil }
-        guard let fvp = try? feedViewPost else { return nil }
+        guard let memo = try? resolvedMemo() else { return nil }
+        let box = memo.box
 
-        // Reconstruct FeedSlice from cached data
         let rootUri: String
-        if let reply = fvp.reply,
+        if let reply = box.value.reply,
            case .appBskyFeedDefsPostView(let rootPost) = reply.root {
             rootUri = rootPost.uri.uriString()
         } else {
-            rootUri = fvp.post.uri.uriString()
+            rootUri = memo.postURIString
         }
 
         return FeedSlice(
             items: items,
             isIncompleteThread: isIncompleteThread,
             rootUri: rootUri,
-            feedPostUri: fvp.post.uri.uriString(),
-            reason: fvp.reason,
-            feedContext: fvp.feedContext,
-            reqId: fvp.reqId
+            feedPostUri: memo.postURIString,
+            reason: box.value.reason,
+            feedContext: box.value.feedContext,
+            reqId: box.value.reqId
         )
     }
-    
 }
 
 // MARK: - Embedding helpers
@@ -462,49 +593,12 @@ final class CachedFeedViewPost: Identifiable {
 extension CachedFeedViewPost {
     /// Extract the primary AppBskyFeedPost contained in this cached item (the main visible post/reply).
     var mainFeedPost: AppBskyFeedPost? {
-        guard let fvp = try? self.feedViewPost else { return nil }
-        if case let .knownType(record) = fvp.post.record, let post = record as? AppBskyFeedPost {
-            return post
-        }
-        return nil
+        (try? resolvedMemo())?.mainFeedPost
     }
 
     /// Extract ancillary AppBskyFeedPost objects referenced by this feed row (parent/root/quoted if available).
     func ancillaryFeedPosts() -> [AppBskyFeedPost] {
-        var results: [AppBskyFeedPost] = []
-        guard let fvp = try? self.feedViewPost else { return results }
-
-        // Parent
-        if let reply = fvp.reply {
-            if case .appBskyFeedDefsPostView(let parent) = reply.parent,
-               case let .knownType(rec) = parent.record,
-               let p = rec as? AppBskyFeedPost {
-                results.append(p)
-            }
-            // Root
-            if case .appBskyFeedDefsPostView(let root) = reply.root,
-               case let .knownType(rec) = root.record,
-               let r = rec as? AppBskyFeedPost {
-                results.append(r)
-            }
-        }
-
-        // Quoted record (if any)
-        if let embed = fvp.post.embed {
-            switch embed {
-            case .appBskyEmbedRecordView(let recordView):
-                if case .appBskyEmbedRecordViewRecord(let vr) = recordView.record,
-                   case let .knownType(rec) = vr.value,
-                   let qp = rec as? AppBskyFeedPost { results.append(qp) }
-            case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
-                if case .appBskyEmbedRecordViewRecord(let vr) = recordWithMedia.record.record,
-                   case let .knownType(rec) = vr.value,
-                   let qp = rec as? AppBskyFeedPost { results.append(qp) }
-            default: break
-            }
-        }
-
-        return results
+        (try? resolvedMemo())?.ancillaryPosts ?? []
     }
 }
 
@@ -514,11 +608,7 @@ extension CachedFeedViewPost {
     /// Updates this cached post with values from another instance.
     /// Used for upsert operations to update existing records in place,
     /// avoiding SwiftData unique constraint violations.
-    ///
-    /// - Parameter source: The source post to copy values from
     func update(from source: CachedFeedViewPost) {
-        // SwiftData may return the same registered object during persistence of
-        // retained rows. Reassigning its bytes would invalidate its own caches.
         guard source !== self else { return }
         guard feedType == source.feedType else {
             cachedPostLogger.error(
@@ -527,8 +617,7 @@ extension CachedFeedViewPost {
             return
         }
         self.serializedPost = source.serializedPost
-        self._cachedFeedViewPost = source._cachedFeedViewPost
-        self._cachedFeedViewPostData = source._cachedFeedViewPostData
+        self._decodedMemo = source._decodedMemo
         self.cursor = source.cursor
         self.cachedAt = source.cachedAt
         self.createdAt = source.createdAt
@@ -544,8 +633,38 @@ extension CachedFeedViewPost {
         self._cachedSliceItems = source._cachedSliceItems
         self._cachedSliceItemsData = source._cachedSliceItemsData
         self._hasDecodedSliceItems = source._hasDecodedSliceItems
-        // Note: id is not updated as it's the unique key
-        // Note: isTemporary is @Transient and not persisted
+    }
+
+    /// Updates persisted fields in place from a `Sendable` `CachedFeedRecord` without
+    /// sharing `PersistentModel` instances across actor / `ModelContext` boundaries.
+    func update(fromRecord record: CachedFeedRecord) {
+        guard feedType == record.feedType else {
+            cachedPostLogger.error(
+                "Refusing cross-feed record update from \(record.feedType, privacy: .public) to \(self.feedType, privacy: .public)"
+            )
+            return
+        }
+        if self.serializedPost != record.serializedPost {
+            self.serializedPost = record.serializedPost
+            self._decodedMemo = nil
+        }
+        self.cursor = record.cursor
+        self.cachedAt = record.cachedAt
+        self.createdAt = record.createdAt
+        self.feedOrder = record.feedOrder
+        self.threadDisplayMode = record.threadDisplayMode
+        self.threadPostCount = record.threadPostCount
+        self.threadHiddenCount = record.threadHiddenCount
+        self.isPartOfThread = record.isPartOfThread
+        self.isIncompleteThread = record.isIncompleteThread
+        self.isRepost = record.isRepost
+        self.repostIndexedAt = record.repostIndexedAt
+        if self.serializedSliceItems != record.serializedSliceItems {
+            self.serializedSliceItems = record.serializedSliceItems
+            self._cachedSliceItems = nil
+            self._cachedSliceItemsData = nil
+            self._hasDecodedSliceItems = false
+        }
     }
 }
 
@@ -559,6 +678,10 @@ struct PreparedFeedSlice: Sendable {
     let createdAt: Date
 
     init?(slice: FeedSlice) {
+        self.init(slice: slice, encoder: nil)
+    }
+
+    fileprivate init?(slice: FeedSlice, encoder: JSONEncoder?) {
         guard let mainItem = slice.items.last else { return nil }
         let feedViewPost = AppBskyFeedDefs.FeedViewPost(
             post: mainItem.post,
@@ -568,14 +691,19 @@ struct PreparedFeedSlice: Sendable {
             reqId: slice.reqId
         )
         do {
-            self.serializedPost = try JSONEncoder().encode(feedViewPost)
+            if let encoder {
+                self.serializedPost = try encoder.encode(feedViewPost)
+                self.serializedSliceItems = try? encoder.encode(slice.items)
+            } else {
+                self.serializedPost = try CachedFeedJSONCodecPool.encode(feedViewPost)
+                self.serializedSliceItems = try? CachedFeedJSONCodecPool.encode(slice.items)
+            }
         } catch {
             cachedPostLogger.error("Failed to encode feedViewPost: \(error)")
             return nil
         }
         self.slice = slice
         self.feedViewPost = feedViewPost
-        self.serializedSliceItems = try? JSONEncoder().encode(slice.items)
         self.createdAt = mainItem.record.createdAt.date
     }
 
@@ -584,11 +712,16 @@ struct PreparedFeedSlice: Sendable {
         let signpostID = PerformanceSignposts.beginFeedPreparation(itemCount: slices.count)
         defer { PerformanceSignposts.endFeedPreparation(id: signpostID, itemCount: slices.count) }
         try Task.checkCancellation()
+        guard !slices.isEmpty else { return [] }
+
+        let sharedEncoder = JSONEncoder()
         var prepared: [PreparedFeedSlice] = []
         prepared.reserveCapacity(slices.count)
         for slice in slices {
             try Task.checkCancellation()
-            if let value = PreparedFeedSlice(slice: slice) { prepared.append(value) }
+            if let value = PreparedFeedSlice(slice: slice, encoder: sharedEncoder) {
+                prepared.append(value)
+            }
         }
         try Task.checkCancellation()
         return prepared
@@ -597,19 +730,13 @@ struct PreparedFeedSlice: Sendable {
     /// Creates ReplyRef from slice items (reconstructing the thread structure)
     private static func createReplyRefFromSlice(_ slice: FeedSlice) -> AppBskyFeedDefs.ReplyRef? {
         guard slice.items.count > 1 else { return nil }
-        
-        // Find parent (second to last item) and root (first item)
-        let parentItem = slice.items.count > 1 ? slice.items[slice.items.count - 2] : nil
-        let rootItem = slice.items.first
-        
-        guard let parentItem = parentItem, let rootItem = rootItem else { return nil }
-        
+        let parentItem = slice.items[slice.items.count - 2]
+        guard let rootItem = slice.items.first else { return nil }
+
         let parent = AppBskyFeedDefs.ReplyRefParentUnion.appBskyFeedDefsPostView(parentItem.post)
         let root = AppBskyFeedDefs.ReplyRefRootUnion.appBskyFeedDefsPostView(rootItem.post)
-        
-        // Use grandparent author if available
         let grandparentAuthor = slice.items.count > 2 ? slice.items[slice.items.count - 3].post.author : nil
-        
+
         return AppBskyFeedDefs.ReplyRef(
             root: root,
             parent: parent,

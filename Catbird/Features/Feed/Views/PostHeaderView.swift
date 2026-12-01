@@ -65,7 +65,7 @@ struct PostHeaderView: View {
         let metaColor = metadataColor
         let shortTimeAgo = shortTimeAgoString(from: timeAgo)
         let accessibleTimeAgo = voiceOverEnabled ? formatTimeAgo(from: timeAgo, forAccessibility: true) : shortTimeAgo
-        let hasDisplayName = !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasDisplayName = displayName.contains(where: { !$0.isWhitespace })
 
         HStack(alignment: .top) {
             // Main Content. Spacing lives on the handle and badge so a hidden

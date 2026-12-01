@@ -10,24 +10,26 @@ class PostHidingManager {
     private let logger = Logger(subsystem: "blue.catbird.app", category: "PostHidingManager")
     private var preferencesManager: PreferencesManager?
     private var accountDID: String?
-    
+
     // MARK: - State
-    
+
     private(set) var hiddenPosts: Set<String> = []
     private(set) var isSyncing = false
     private(set) var lastSyncError: Error?
-    
+
     // MARK: - Initialization
-    
+
     nonisolated init() {}
-    
+
     // MARK: - Public API
-    
-    /// Check if a post is hidden
+
+    /// Check if a post is hidden without hashing URI strings when no posts are hidden.
+    @inline(__always)
     func isHidden(_ postURI: String) -> Bool {
-        hiddenPosts.contains(postURI)
+        guard !hiddenPosts.isEmpty else { return false }
+        return hiddenPosts.contains(postURI)
     }
-    
+
     /// Hide a post and save it to the account's preferences.
     /// Returns false (and restores the previous state) when the change couldn't be saved.
     @discardableResult
@@ -37,11 +39,11 @@ class PostHidingManager {
             logger.error("Cannot hide post: preferences are not available")
             return false
         }
-        
+
         hiddenPosts.insert(postURI)
         isSyncing = true
         defer { isSyncing = false }
-        
+
         do {
             try await preferencesManager.hidePost(postURI, expectedAccountDID: accountDID)
             lastSyncError = nil
@@ -54,7 +56,7 @@ class PostHidingManager {
             return false
         }
     }
-    
+
     /// Unhide a post and save the change to the account's preferences.
     /// Returns false (and restores the previous state) when the change couldn't be saved.
     @discardableResult
@@ -64,11 +66,11 @@ class PostHidingManager {
             logger.error("Cannot unhide post: preferences are not available")
             return false
         }
-        
+
         hiddenPosts.remove(postURI)
         isSyncing = true
         defer { isSyncing = false }
-        
+
         do {
             try await preferencesManager.unhidePost(postURI, expectedAccountDID: accountDID)
             lastSyncError = nil
@@ -81,29 +83,32 @@ class PostHidingManager {
             return false
         }
     }
-    
+
     /// Load hidden posts from the account's preferences
     func loadFromPreferences() async {
         guard let preferencesManager = preferencesManager else {
             logger.warning("PreferencesManager not available")
             return
         }
-        
+
         do {
             let preferences = try await preferencesManager.getPreferences()
-            hiddenPosts = Set(preferences.hiddenPosts)
+            let updated = Set(preferences.hiddenPosts)
+            if hiddenPosts != updated {
+                hiddenPosts = updated
+            }
             logger.info("Loaded \(self.hiddenPosts.count) hidden posts from preferences")
         } catch {
             lastSyncError = error
             logger.error("Failed to load hidden posts from preferences: \(error.localizedDescription)")
         }
     }
-    
+
     /// Get count of hidden posts
     var count: Int {
         hiddenPosts.count
     }
-    
+
     /// Connect the preferences manager for the account this manager belongs to.
     /// Hidden posts are loaded with `loadFromPreferences()` once preferences have been fetched.
     func updatePreferencesManager(_ manager: PreferencesManager?, accountDID: String?) {

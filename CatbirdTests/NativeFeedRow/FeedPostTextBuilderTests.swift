@@ -63,6 +63,28 @@ struct FeedPostTextBuilderTests {
     #expect(built.attribute(.feedLink, at: 0, effectiveRange: nil) == nil)
   }
 
+  @Test("Partial graphemes, overlapping facets and invalid offsets agree with Petrel")
+  func malformedAndOverlappingFacets() throws {
+    let text = "a👩🏽‍💻b\r\nz"
+    let record = post(text, facets: [
+      try mention("did:plc:later", start: 4, end: 5),
+      try mention("did:plc:earlier", start: 0, end: 9),
+      try mention("did:plc:outside", start: -1, end: 5),
+      try mention("did:plc:inverted", start: 3, end: 1),
+      try mention("did:plc:large", start: 16, end: Int.max),
+      try mention("did:plc:end", start: text.utf8.count - 3, end: text.utf8.count - 2),
+    ])
+    let built = FeedPostTextBuilder.build(
+      post: record, typography: typography, linkStyle: .color, textColor: .label, linkColor: .systemBlue)
+    let reference = record.facetsAsAttributedString
+    for run in reference.runs {
+      let range = NSRange(run.range, in: reference)
+      for index in range.location..<NSMaxRange(range) {
+        #expect((built.attribute(.feedLink, at: index, effectiveRange: nil) as? URL) == run.link)
+      }
+    }
+  }
+
   @Test("Link style controls color and underline")
   func linkStyles() throws {
     let facet = try mention("did:plc:alice", start: 0, end: 6)

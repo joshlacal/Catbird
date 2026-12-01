@@ -16,7 +16,11 @@ struct EmbeddedAuthorNameView: View {
   }
 
   private var badgeKind: VerificationBadgeKind? {
-    VerificationBadge.metadataKind(
+    guard let verification else { return nil }
+    guard verification.trustedVerifierStatus == "valid" || verification.verifiedStatus == "valid" else {
+      return nil
+    }
+    return VerificationBadge.metadataKind(
       for: verification,
       hideBadges: appState?.preferencesManager.hideVerificationBadges ?? false
     )

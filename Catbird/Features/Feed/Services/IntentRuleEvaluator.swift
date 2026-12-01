@@ -276,16 +276,11 @@ actor IntentRuleEvaluator {
     #endif
 
     private func postURI(from post: CachedFeedViewPost) -> String {
-        (try? post.feedViewPost.post.uri.uriString()) ?? post.id
+        post.postURIString ?? post.id
     }
 
     private func postText(from post: CachedFeedViewPost) -> String {
-        guard let fvp = try? post.feedViewPost,
-              case .knownType(let record) = fvp.post.record,
-              let postRecord = record as? AppBskyFeedPost else {
-            return ""
-        }
-        return postRecord.text
+        post.mainFeedPost?.text ?? ""
     }
 }
 
@@ -326,7 +321,7 @@ final class IntentControlCoordinator {
         for post in posts {
             post.intentHiddenRuleText = nil
             post.isIntentDemoted = false
-            let uri = (try? post.feedViewPost.post.uri.uriString()) ?? post.id
+            let uri = post.postURIString ?? post.id
             if let matchingRule = verdicts[uri] {
                 switch matchingRule.action {
                 case .hide:

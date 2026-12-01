@@ -7,7 +7,9 @@ actor SmartFilterCoordinator {
     private let ruleStore = SmartFilterRuleStore.shared
     private let cache = PostSemanticFeatureCache.shared
     private var inFlightCIDs: Set<String> = []
+    private var queuedCIDs: Set<String> = []
     private var queuedJobs: [(FeedFilterCandidate, PostSemanticFeatureCache.Key)] = []
+    private var queuedHeadIndex: Int = 0
     private let modelGeneration = ProcessInfo.processInfo.operatingSystemVersionString
 
     func decisions(
@@ -15,28 +17,75 @@ actor SmartFilterCoordinator {
         accountDID: String
     ) async -> [String: FeedFilterDecision] {
         guard IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled else { return [:] }
-        let rules = await ruleStore.rules(for: accountDID)
-        guard !rules.isEmpty else { return [:] }
+        return evaluateDecisions(
+            for: slices,
+            accountDID: accountDID,
+            ruleStore: ruleStore,
+            featureCache: cache,
+            scheduleSemanticWork: IntelligenceFeatureFlags.smartFilterSemanticRulesEnabled
+        )
+    }
 
-        let rulesByActor = Dictionary(grouping: rules) { $0.targetActorDID }
+    func evaluateDecisions(
+        for slices: [FeedSlice],
+        accountDID: String,
+        ruleStore: SmartFilterRuleStore,
+        featureCache: PostSemanticFeatureCache,
+        scheduleSemanticWork: Bool = false
+    ) -> [String: FeedFilterDecision] {
+        let compiled = ruleStore.compiledRules(for: accountDID)
+        guard !compiled.rulesByActor.isEmpty else { return [:] }
+
+        let rulesByActor = compiled.rulesByActor
         var decisions: [String: FeedFilterDecision] = [:]
+        decisions.reserveCapacity(min(slices.count, 32))
 
         for slice in slices {
-            guard let candidate = Self.candidate(from: slice) else { continue }
-            var relevantRules = rulesByActor[candidate.authorDID] ?? []
-            if let repostActorDID = candidate.repostActorDID {
-                relevantRules.append(contentsOf: rulesByActor[repostActorDID] ?? [])
+            guard let item = slice.items.last else { continue }
+            let authorDID = item.post.author.did.didString()
+            var repostActorDID: String?
+            if case .appBskyFeedDefsReasonRepost(let reason) = slice.reason {
+                repostActorDID = reason.by.did.didString()
             }
-            guard !relevantRules.isEmpty else { continue }
 
-            let classifierVersion = relevantRules.map(\.classifierVersion).max() ?? 1
+            // Fast skip before constructing FeedFilterCandidate or extracting alt text
+            let authorRules = rulesByActor[authorDID]
+            let repostRules = repostActorDID.flatMap { rulesByActor[$0] }
+            guard authorRules != nil || repostRules != nil else { continue }
+
+            let relevantRules: [FeedFilterRule]
+            if let aRules = authorRules, let rRules = repostRules {
+                relevantRules = aRules + rRules
+            } else if let aRules = authorRules {
+                relevantRules = aRules
+            } else if let rRules = repostRules {
+                relevantRules = rRules
+            } else {
+                continue
+            }
+
+            guard let candidate = Self.candidate(from: slice, authorDID: authorDID, repostActorDID: repostActorDID) else {
+                continue
+            }
+
+            var needsSemantic = false
+            var maxClassifierVersion = 1
+            for rule in relevantRules {
+                if rule.classifierVersion > maxClassifierVersion {
+                    maxClassifierVersion = rule.classifierVersion
+                }
+                if rule.requiresSemanticClassification {
+                    needsSemantic = true
+                }
+            }
+
             let key = PostSemanticFeatureCache.Key(
                 accountDID: accountDID,
                 cid: candidate.cid,
-                classifierVersion: classifierVersion,
+                classifierVersion: maxClassifierVersion,
                 modelGeneration: modelGeneration
             )
-            let cachedFeatures = await cache.features(for: key)
+            let cachedFeatures = needsSemantic ? featureCache.cachedFeatures(for: key) : nil
             let decision = FeedRuleEngine.evaluate(
                 candidate,
                 rules: relevantRules,
@@ -44,8 +93,7 @@ actor SmartFilterCoordinator {
             )
             decisions[slice.id] = decision
 
-            if case .pending = decision,
-               IntelligenceFeatureFlags.smartFilterSemanticRulesEnabled {
+            if case .pending = decision, scheduleSemanticWork {
                 scheduleClassification(candidate, key: key)
             }
         }
@@ -57,11 +105,12 @@ actor SmartFilterCoordinator {
         key: PostSemanticFeatureCache.Key
     ) {
         guard !inFlightCIDs.contains(candidate.cid),
-              !queuedJobs.contains(where: { $0.0.cid == candidate.cid }) else { return }
+              queuedCIDs.insert(candidate.cid).inserted else { return }
         guard inFlightCIDs.count < 2 else {
             queuedJobs.append((candidate, key))
             return
         }
+        queuedCIDs.remove(candidate.cid)
         startClassification(candidate, key: key)
     }
 
@@ -93,12 +142,39 @@ actor SmartFilterCoordinator {
 
     private func finished(_ cid: String) {
         inFlightCIDs.remove(cid)
-        guard !queuedJobs.isEmpty else { return }
-        let next = queuedJobs.removeFirst()
+        guard queuedHeadIndex < queuedJobs.count else {
+            queuedJobs.removeAll(keepingCapacity: true)
+            queuedHeadIndex = 0
+            return
+        }
+        let next = queuedJobs[queuedHeadIndex]
+        queuedHeadIndex += 1
+        queuedCIDs.remove(next.0.cid)
+        if queuedHeadIndex > 64 && queuedHeadIndex * 2 >= queuedJobs.count {
+            queuedJobs.removeFirst(queuedHeadIndex)
+            queuedHeadIndex = 0
+        }
         startClassification(next.0, key: next.1)
     }
 
     nonisolated static func candidate(from slice: FeedSlice) -> FeedFilterCandidate? {
+        guard let item = slice.items.last else { return nil }
+        var repostActorDID: String?
+        if case .appBskyFeedDefsReasonRepost(let reason) = slice.reason {
+            repostActorDID = reason.by.did.didString()
+        }
+        return candidate(
+            from: slice,
+            authorDID: item.post.author.did.didString(),
+            repostActorDID: repostActorDID
+        )
+    }
+
+    nonisolated private static func candidate(
+        from slice: FeedSlice,
+        authorDID: String,
+        repostActorDID: String?
+    ) -> FeedFilterCandidate? {
         guard let item = slice.items.last else { return nil }
         let kind: FeedFilterPostKind
         if slice.isRepost {
@@ -116,14 +192,9 @@ actor SmartFilterCoordinator {
             kind = .original
         }
 
-        var repostActorDID: String?
-        if case .appBskyFeedDefsReasonRepost(let reason) = slice.reason {
-            repostActorDID = reason.by.did.didString()
-        }
-
         return FeedFilterCandidate(
             cid: item.post.cid.string,
-            authorDID: item.post.author.did.didString(),
+            authorDID: authorDID,
             repostActorDID: repostActorDID,
             kind: kind,
             text: item.record.text,
@@ -137,7 +208,11 @@ actor SmartFilterCoordinator {
         guard let embed else { return [] }
         switch embed {
         case .appBskyEmbedImagesView(let images):
-            return images.images.map(\.alt).filter { !$0.isEmpty }
+            var result: [String] = []
+            for img in images.images where !img.alt.isEmpty {
+                result.append(img.alt)
+            }
+            return result
         case .appBskyEmbedGalleryView(let gallery):
             return gallery.items.compactMap { item in
                 guard case .appBskyEmbedGalleryViewImage(let image) = item,
@@ -145,11 +220,16 @@ actor SmartFilterCoordinator {
                 return image.alt
             }
         case .appBskyEmbedVideoView(let video):
-            return video.alt.map { [$0] } ?? []
+            if let alt = video.alt, !alt.isEmpty { return [alt] }
+            return []
         case .appBskyEmbedRecordWithMediaView(let value):
             switch value.media {
             case .appBskyEmbedImagesView(let images):
-                return images.images.map(\.alt).filter { !$0.isEmpty }
+                var result: [String] = []
+                for img in images.images where !img.alt.isEmpty {
+                    result.append(img.alt)
+                }
+                return result
             case .appBskyEmbedGalleryView(let gallery):
                 return gallery.items.compactMap { item in
                     guard case .appBskyEmbedGalleryViewImage(let image) = item,
@@ -157,7 +237,8 @@ actor SmartFilterCoordinator {
                     return image.alt
                 }
             case .appBskyEmbedVideoView(let video):
-                return video.alt.map { [$0] } ?? []
+                if let alt = video.alt, !alt.isEmpty { return [alt] }
+                return []
             default:
                 return []
             }

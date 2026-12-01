@@ -93,6 +93,26 @@ final class CatbirdPerfTests: XCTestCase {
     }
   }
 
+  /// Check that scrolling rows display advancing video instead of a loading indicator.
+  @MainActor
+  func testVisibleVideosAdvanceDuringContinuousScroll() throws {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "--feed-perf-fixture", "--feed-perf-content=videos", "--feed-perf-autoplay",
+      "--feed-perf-count=60", "--feed-perf-speed=3000", "--feed-perf-passes=1",
+      "--feed-perf-autoscroll", "--feed-perf-check-playback",
+    ]
+    app.launch()
+    let result = app.staticTexts["feedperf.playback-check"]
+    XCTAssertTrue(result.waitForExistence(timeout: 60), "The scripted video scroll must finish")
+    let counts = result.label.split(separator: "/").compactMap { Int($0) }
+    XCTAssertEqual(counts.count, 2, "Expected advancing/moving sample counts, got \(result.label)")
+    guard counts.count == 2 else { return }
+    XCTAssertGreaterThanOrEqual(counts[1], 10, "Too few moving samples: \(result.label)")
+    XCTAssertGreaterThanOrEqual(counts[0] * 4, counts[1],
+      "A visible, playing item should advance in at least a quarter of moving samples: \(result.label)")
+  }
+
   // MARK: - Thread Open Performance
 
   /// Measures time, CPU and the app's ThreadOpen signpost to navigate into a post thread

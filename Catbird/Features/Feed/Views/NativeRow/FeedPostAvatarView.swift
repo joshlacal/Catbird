@@ -14,6 +14,7 @@ final class FeedPostAvatarView: UIView {
   private let imageView = UIImageView()
   private let placeholderGlyph = UIImageView(image: UIImage(systemName: "person.crop.circle"))
   private var task: ImageTask?
+  private var lastLaidOutSize: CGSize = .zero
   private(set) var currentRequestToken = 0
   var onTap: (() -> Void)?
 
@@ -43,6 +44,8 @@ final class FeedPostAvatarView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    guard bounds.size != lastLaidOutSize else { return }
+    lastLaidOutSize = bounds.size
     imageView.frame = bounds
     imageView.layer.cornerRadius = bounds.width / 2
     placeholderGlyph.frame = bounds
@@ -50,23 +53,39 @@ final class FeedPostAvatarView: UIView {
 
   // MARK: - Loading
 
-  func configure(url: URL?, pointSize: CGFloat, scale: CGFloat, accessibilityName: String) {
-    accessibilityLabel = String(
+  func configure(
+    url: URL?,
+    pointSize: CGFloat,
+    scale: CGFloat,
+    accessibilityName: String,
+    precomputedAccessibilityLabel: String? = nil
+  ) {
+    accessibilityLabel = precomputedAccessibilityLabel ?? String(
       localized: "\(accessibilityName), view profile",
       comment: "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
     )
-    resetImage()
+    task?.cancel()
+    task = nil
+    currentRequestToken &+= 1
     let token = currentRequestToken
     guard let request = ImageRequestFactory.avatar(url, pointSize: pointSize, scale: scale) else {
+      if imageView.image != nil { imageView.image = nil }
       imageView.backgroundColor = .clear
-      placeholderGlyph.isHidden = false
+      if placeholderGlyph.isHidden { placeholderGlyph.isHidden = false }
       return
+    }
+    if !placeholderGlyph.isHidden { placeholderGlyph.isHidden = true }
+    if imageView.backgroundColor !== Self.loadingBackground {
+      imageView.backgroundColor = Self.loadingBackground
     }
     let pipeline = ImageLoadingManager.shared.pipeline
     if let cached = pipeline.cache[request]?.image {
-      imageView.image = cached
+      if imageView.image !== cached {
+        imageView.image = cached
+      }
       return
     }
+    if imageView.image != nil { imageView.image = nil }
     task = pipeline.loadImage(with: request) { [weak self] result in
       guard case .success(let response) = result else { return }
       self?.deliver(response.image, forToken: token)
