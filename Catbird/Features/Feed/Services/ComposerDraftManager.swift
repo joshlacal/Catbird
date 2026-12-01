@@ -176,6 +176,14 @@ final class ComposerDraftManager {
     Self.savedDraftClaims.removeValue(forKey: key)
   }
 
+  func savedDraftContent(id: UUID) -> PostComposerDraft? {
+    guard let accountDID = currentAccountDID,
+          let persistence = draftPersistence,
+          let model = try? persistence.fetchDraftModel(id: id),
+          model.accountDID == accountDID else { return nil }
+    return try? model.decodeDraft()
+  }
+
   /// Every local write is synchronous on the main actor, including the final
   /// owner check. No await can rotate a claim between validation and commit.
   func saveEditingSnapshot(
@@ -195,14 +203,16 @@ final class ComposerDraftManager {
             try persistence.syncState(for: model).deletedAt == nil else {
         throw ComposerEditingError.draftUnavailable
       }
-      guard try model.decodeDraft() == expectedSavedDraft else {
+      let currentSaved = try model.decodeDraft()
+      guard let expectedSavedDraft, currentSaved.matchesSavedBaseline(expectedSavedDraft) else {
         throw ComposerEditingError.savedDraftChanged
       }
+      let draftToSave = snapshot.draft.adoptingSyncedInteractionDefaults(from: currentSaved)
       // Return early if content did not change, skipping redundant writes, reloads, and pushes (P178)
-      if snapshot.draft == expectedSavedDraft {
+      if draftToSave == currentSaved {
         return savedID
       }
-      try model.apply(snapshot.draft)
+      try model.apply(draftToSave)
       model.touch()
       try context.save()
       id = savedID
@@ -233,7 +243,7 @@ final class ComposerDraftManager {
        let existing = try persistence.fetchDraftModel(id: id),
        existing.accountDID == snapshot.claim.accountDID,
        try persistence.syncState(for: existing).deletedAt == nil,
-       try existing.decodeDraft() == snapshot.draft {
+       try existing.decodeDraft().matchesSavedBaseline(snapshot.draft) {
       return id
     }
     // An untouched empty composer or reply context without authored content
@@ -279,7 +289,7 @@ final class ComposerDraftManager {
           try persistence.syncState(for: model).deletedAt == nil else {
       throw ComposerEditingError.draftUnavailable
     }
-    guard try model.decodeDraft() == expectedSavedDraft else {
+    guard let expectedSavedDraft, try model.decodeDraft().matchesSavedBaseline(expectedSavedDraft) else {
       throw ComposerEditingError.savedDraftChanged
     }
     try persistence.markDeleted(id: id, accountDID: claim.accountDID)

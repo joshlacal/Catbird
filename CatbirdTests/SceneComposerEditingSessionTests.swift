@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import SwiftData
 import Testing
 @testable import Catbird
@@ -1236,6 +1237,93 @@ struct SceneComposerEditingSessionTests {
     #expect(restored.lastIssue == nil)
   }
 
+  @Test("Archived recovery reattaches cleanly after DraftSyncService populates interaction defaults")
+  func archivedRecoveryReattachesAfterSyncPopulatesInteractionDefaults() async throws {
+    let fixture = try Fixture()
+    let sceneID = UUID()
+    let body = makeDraft("Typed before sync upload normalized interaction defaults")
+    #expect(body.hasDraftInteractionSettings == nil)
+
+    let scene = fixture.session(sceneID: sceneID)
+    _ = try scene.beginNew(draft: body)
+    scene.invalidate()
+    let archivedID = try #require(scene.savedDraftID)
+
+    // Simulate DraftSyncService.create() completing before the scene restores and populating
+    // interaction defaults + hasDraftInteractionSettings = true on the saved row.
+    let defaultsPref = AppBskyActorDefs.PostInteractionSettingsPref(
+      threadgateAllowRules: [.appBskyFeedThreadgateMentionRule(.init())],
+      postgateEmbeddingRules: [.appBskyFeedPostgateDisableRule(.init())]
+    )
+    let syncTransport = InteractionDefaultsMockTransport(preferences: defaultsPref)
+    let syncService = DraftSyncService(
+      persistence: fixture.persistence,
+      clientProvider: { nil },
+      accountProvider: { fixture.accountDID },
+      enabledProvider: { true },
+      transportProvider: { _ in syncTransport }
+    )
+    await syncService.syncDrafts(accountDID: fixture.accountDID)
+    #expect(syncService.lastIssue == nil)
+
+    let syncedModel = try fixture.persistence.fetchDraftModel(id: archivedID)
+    let syncedRow = try #require(syncedModel)
+    #expect(syncedRow.remoteId == "created-remote-id")
+    #expect(try syncedRow.decodeDraft().hasDraftInteractionSettings == true)
+
+    // Restore the scene after background upload finished: it must reattach cleanly without
+    // detaching or creating a duplicate conflict copy.
+    let restored = fixture.session(sceneID: sceneID)
+    defer {
+      restored.invalidate()
+      fixture.cleanUp()
+    }
+    #expect(restored.savedDraftID == archivedID)
+    #expect(restored.lastIssue == nil)
+    #expect(restored.currentDraft?.postText == body.postText)
+    #expect(restored.currentDraft?.hasDraftInteractionSettings == true)
+    #expect(restored.currentDraft?.draftThreadgateAllow?.count == 1)
+    #expect(restored.currentDraft?.draftPostgateEmbeddingRules?.count == 1)
+
+    _ = try restored.beginNew()
+    let rows = try fixture.persistence.fetchDrafts(for: fixture.accountDID)
+    #expect(rows.count == 1)
+    #expect(rows.first?.id == archivedID)
+    #expect(try fixture.persistence.syncState(for: syncedRow).recoveryReason == nil)
+    #expect(try syncedRow.decodeDraft().hasDraftInteractionSettings == true)
+  }
+
+  @Test("Explicit interaction-settings edits by another scene still detach as a conflict")
+  func explicitInteractionSettingsChangeStillDetachesAsConflict() throws {
+    let fixture = try Fixture()
+    let sceneID = UUID()
+    var initial = makeDraft("Draft with explicit settings")
+    initial.hasDraftInteractionSettings = true
+    initial.draftThreadgateAllow = nil
+    let original = try fixture.save(initial)
+
+    let sceneA = fixture.session(sceneID: sceneID)
+    _ = try sceneA.restoreSaved(DraftPostViewModel(draftPost: original))
+    sceneA.invalidate()
+
+    let sceneB = fixture.session()
+    defer { sceneB.invalidate() }
+    let claimB = try sceneB.restoreSaved(DraftPostViewModel(draftPost: original))
+    var modified = initial
+    modified.draftThreadgateAllow = [.appBskyFeedThreadgateMentionRule(.init())]
+    #expect(sceneB.update(modified, claim: claimB))
+    let snapshotB = try #require(sceneB.snapshot())
+    _ = try sceneB.stash(snapshotB)
+
+    let returningA = fixture.session(sceneID: sceneID)
+    defer {
+      returningA.invalidate()
+      fixture.cleanUp()
+    }
+    #expect(returningA.savedDraftID == nil)
+    #expect(returningA.lastIssue != nil)
+  }
+
   @Test("A composer with text left open at teardown comes back as a minimized draft")
   func recoveryWithTextIsRestoredMinimized() throws {
     let fixture = try Fixture()
@@ -1287,6 +1375,27 @@ struct SceneComposerEditingSessionTests {
     let url = directory.appendingPathComponent("scene-session-test-\(UUID().uuidString).jpg")
     try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: url)
     return url
+  }
+
+  @MainActor
+  private final class InteractionDefaultsMockTransport: DraftSyncTransport {
+    let preferences: AppBskyActorDefs.PostInteractionSettingsPref?
+
+    init(preferences: AppBskyActorDefs.PostInteractionSettingsPref?) {
+      self.preferences = preferences
+    }
+
+    func list(cursor: String?) async throws -> DraftRemotePage {
+      DraftRemotePage(records: [], cursor: nil)
+    }
+
+    func interactionDefaults() async throws -> AppBskyActorDefs.PostInteractionSettingsPref? {
+      preferences
+    }
+
+    func create(payload: Data) async throws -> String { "created-remote-id" }
+    func update(id: String, payload: Data) async throws {}
+    func delete(id: String) async throws {}
   }
 
   @MainActor

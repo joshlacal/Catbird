@@ -598,10 +598,10 @@ final class SceneComposerEditingSession {
         // changed elsewhere and can no longer accept a write-through save.
         try self.persistCurrentRecovery()
         if captured.savedDraftID != nil {
-          _ = try self.manager.saveEditingSnapshot(
+          let savedID = try self.manager.saveEditingSnapshot(
             captured, expectedSavedDraft: self.savedDraftBaseline
           )
-          self.savedDraftBaseline = captured.draft
+          self.savedDraftBaseline = self.manager.savedDraftContent(id: savedID) ?? captured.draft
           try self.persistCurrentRecovery()
         }
       } catch {
@@ -660,6 +660,7 @@ final class SceneComposerEditingSession {
       return
     }
     let claim = makeClaim()
+    var restoredDraft = envelope.draft
     var restoredSavedID: UUID?
     var baseline: PostComposerDraft?
     var recoveryIssue: String?
@@ -667,10 +668,12 @@ final class SceneComposerEditingSession {
     if let id = envelope.savedDraftID {
       do {
         let currentSaved = try manager.claimSavedDraft(id: id, claim: claim)
-        if currentSaved == envelope.savedDraftBaseline {
+        if let savedBaseline = envelope.savedDraftBaseline,
+           currentSaved.matchesSavedBaseline(savedBaseline) {
           restoredSavedID = id
           baseline = currentSaved
           detachedReason = nil
+          restoredDraft = restoredDraft.adoptingSyncedInteractionDefaults(from: currentSaved)
         } else {
           manager.releaseSavedDraft(id: id, claim: claim)
           recoveryIssue = String(
@@ -697,7 +700,7 @@ final class SceneComposerEditingSession {
       recoveryIssue = detachedReason
     }
     install(
-      draft: envelope.draft, savedID: restoredSavedID, claim: claim,
+      draft: restoredDraft, savedID: restoredSavedID, claim: claim,
       minimized: true, baseline: baseline, detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
@@ -737,6 +740,40 @@ extension PostComposerDraft {
 
   var hasRecoverableContent: Bool {
     hasMeaningfulContent
+  }
+
+  /// Returns true when this saved draft matches `baseline`, or differs only by
+  /// Bluesky interaction defaults populated during initial draft sync upload
+  /// (`DraftSyncService.create`) for a draft that had not yet captured them.
+  func matchesSavedBaseline(_ baseline: PostComposerDraft) -> Bool {
+    if self == baseline { return true }
+    guard baseline.hasDraftInteractionSettings != true,
+          baseline.draftThreadgateAllow == nil,
+          baseline.draftPostgateEmbeddingRules == nil,
+          hasDraftInteractionSettings == true else {
+      return false
+    }
+    var normalized = self
+    normalized.draftThreadgateAllow = nil
+    normalized.draftPostgateEmbeddingRules = nil
+    normalized.hasDraftInteractionSettings = baseline.hasDraftInteractionSettings
+    return normalized == baseline
+  }
+
+  /// Carries over interaction defaults populated during initial draft sync upload
+  /// when this local copy has not yet captured interaction settings of its own.
+  func adoptingSyncedInteractionDefaults(from saved: PostComposerDraft) -> PostComposerDraft {
+    guard hasDraftInteractionSettings != true,
+          draftThreadgateAllow == nil,
+          draftPostgateEmbeddingRules == nil,
+          saved.hasDraftInteractionSettings == true else {
+      return self
+    }
+    var updated = self
+    updated.draftThreadgateAllow = saved.draftThreadgateAllow
+    updated.draftPostgateEmbeddingRules = saved.draftPostgateEmbeddingRules
+    updated.hasDraftInteractionSettings = true
+    return updated
   }
 }
 
