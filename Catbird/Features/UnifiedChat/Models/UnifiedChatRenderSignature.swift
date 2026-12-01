@@ -34,6 +34,8 @@ enum UnifiedChatRenderSignature {
 
     return [
       message.text,
+      message.senderID,
+      message.isFromCurrentUser ? "outgoing" : "incoming",
       reactionsSignature,
       String(describing: message.sendState),
       profileSignature,

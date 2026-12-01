@@ -158,7 +158,13 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
         UnifiedInputBar(
           text: Binding(
             get: { dataSource.draftText },
-            set: { dataSource.draftText = $0 }
+            set: { newVal in
+              let wasEmpty = dataSource.draftText.isEmpty
+              dataSource.draftText = newVal
+              if wasEmpty && !newVal.isEmpty {
+                dataSource.warmSendServiceAuthIfNeeded()
+              }
+            }
           ),
           onSend: { text in
             if let blueskyDataSource = dataSource as? BlueskyConversationDataSource {
@@ -168,6 +174,9 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
                 await dataSource.sendMessage(text: text)
               }
             }
+          },
+          onFocus: {
+            dataSource.warmSendServiceAuthIfNeeded()
           },
           clearsDraftOnSend: false
         )

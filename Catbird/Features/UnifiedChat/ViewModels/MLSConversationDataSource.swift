@@ -60,6 +60,7 @@ struct MLSMessageActionPerformer {
   let unsend: @MainActor (_ conversationID: String, _ messageID: String) async throws -> Void
   var react: (@MainActor (_ conversationID: String, _ messageID: String, _ emoji: String, _ action: MLSReactionPayload.ReactionAction) async throws -> Void)? = nil
   var deleteForMe: (@MainActor (_ conversationID: String, _ messageID: String) async throws -> Void)? = nil
+  var warmSendServiceAuth: (@MainActor (_ conversationID: String) -> Void)? = nil
 }
 
 private enum DecodedMLSRowEvent {
@@ -69,7 +70,7 @@ private enum DecodedMLSRowEvent {
 }
 
 private struct CachedDecodedRow {
-  let plaintextJson: String
+  let row: MLSMessageRow
   let event: DecodedMLSRowEvent?
   let canonicalSenderDID: String
   let senderRootDID: String
@@ -169,6 +170,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var hasReceivedInitialMessages = false
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
   @ObservationIgnored private var inFlightLoadID: UUID?
+  @ObservationIgnored private var lastSendAuthWarmAttemptAt: ContinuousClock.Instant?
 
   var enrichedProfilesSnapshot: [String: MLSProfileEnricher.ProfileData] {
     profileCache
@@ -627,6 +629,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         allowRemoteReadAck: false
       )
       performedPreSyncPaint = true
+      warmSendServiceAuthIfNeeded()
     } else {
       performedPreSyncPaint = false
     }
@@ -673,6 +676,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       needsConsentCheck: true,
       allowRemoteReadAck: true
     )
+    warmSendServiceAuthIfNeeded()
   }
 
   func loadMoreMessages() async {
@@ -901,11 +905,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func rowsMatchLoadedSnapshot(_ rows: [MLSMessageRow]) -> Bool {
     guard rows.count == loadedRowsByID.count else { return false }
     for row in rows {
-      guard let existing = loadedRowsByID[row.messageId],
-            existing.seq == row.seq,
-            existing.epoch == row.epoch,
-            existing.plaintextJson == row.plaintextJson
-      else {
+      guard loadedRowsByID[row.messageId] == row else {
         return false
       }
     }
@@ -914,11 +914,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   private func existingRowsUnchanged(in nextRowsByID: [String: MLSMessageRow]) -> Bool {
     for (id, existing) in loadedRowsByID {
-      guard let next = nextRowsByID[id],
-            existing.seq == next.seq,
-            existing.epoch == next.epoch,
-            existing.plaintextJson == next.plaintextJson
-      else {
+      guard nextRowsByID[id] == existing else {
         return false
       }
     }
@@ -1200,6 +1196,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if let existingIdx = confirmedIndexByID[row.messageId] {
         let existing = confirmedMessages[existingIdx]
         if existing.text == entry.text,
+           existing.senderID == row.senderDid,
+           existing.sentAt == cached.sentAt,
+           existing.mlsConversationID == row.conversationId,
+           existing.mlsEmbed == entry.embed,
            existing.isSystemMessage == entry.isSystemMessage,
            existing.isEdited == entry.isEdited,
            existing.editedAt == entry.editedAt,
@@ -1272,9 +1272,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   private func decodeRowCached(_ row: MLSMessageRow) -> CachedDecodedRow {
-    if let existing = decodedRowCache[row.messageId],
-       existing.plaintextJson == row.plaintextJson
-    {
+    if let existing = decodedRowCache[row.messageId], existing.row == row {
       return existing
     }
     let event = decodeRowEvent(row)
@@ -1290,7 +1288,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       identity = resolved
     }
     let cached = CachedDecodedRow(
-      plaintextJson: row.plaintextJson,
+      row: row,
       event: event,
       canonicalSenderDID: identity.canonicalDID,
       senderRootDID: identity.rootDID,
@@ -1339,6 +1337,17 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   // MARK: - Sending, Reactions, Edit, Unsend
+
+  func warmSendServiceAuthIfNeeded() {
+    guard !isSendBlockedByRecovery else { return }
+    let now = ContinuousClock.now
+    if let last = lastSendAuthWarmAttemptAt, now - last < .seconds(2) {
+      return
+    }
+    guard let warm = actionPerformer?.warmSendServiceAuth ?? activeCoordinator?.warmSendServiceAuthIfNeeded(conversationId:) else { return }
+    lastSendAuthWarmAttemptAt = now
+    warm(conversationId)
+  }
 
   func sendMessage(text: String) async {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else { return }
