@@ -373,11 +373,14 @@ struct DraftSyncState: Codable {
   var deletedAt: Date?
   var recoveryReason: String?
   var issue: String?
+  /// Preserves local-only upload protection for pre-existing legacy recovery
+  /// rows whose blanket session-recovery banner was cleared on upgrade.
+  var staysLocalOnly: Bool?
 
   var isEmpty: Bool {
     baselineLocal == nil && baselineRemote == nil && pendingCreate == nil
       && pendingCreateExcludedIDs == nil && deletedAt == nil
-      && recoveryReason == nil && issue == nil
+      && recoveryReason == nil && issue == nil && staysLocalOnly == nil
   }
 
   /// Legacy blanket subtitle previously stamped on every minimized or replaced
@@ -846,7 +849,7 @@ final class DraftSyncService {
               )
               try persistence.saveSyncState(state, for: local)
             }
-          } else if state.recoveryReason == nil {
+          } else if state.recoveryReason == nil && state.staysLocalOnly != true {
             try await create(local, state: state, transport: transport, account: accountDID, knownRemoteIDs: knownRemoteIDs)
           }
         }

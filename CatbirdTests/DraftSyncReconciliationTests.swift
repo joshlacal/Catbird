@@ -548,6 +548,52 @@ struct DraftSyncReconciliationTests {
     #expect(try DraftWireEnvelope.applyingChanges(original: singleOriginal, before: after, after: replacement) == DraftWireEnvelope.canonical(replacement))
   }
 
+  @Test("Migrated legacy recovery rows hide the blanket subtitle but remain local-only until explicitly copied")
+  func migratedLegacyRecoveryRowStaysLocalOnlyDuringSync() async throws {
+    let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+    let container = try ModelContainer(for: DraftPost.self, configurations: config)
+    let persistence = DraftPersistence(modelContext: container.mainContext)
+    let suiteName = "blue.catbird.tests.draft-sync.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let localID = try persistence.saveDraft(draft("Pre-upgrade conflict or recovered draft"), accountDID: account)
+    let fetchedLocal = try persistence.fetchDraftModel(id: localID)
+    let local = try #require(fetchedLocal)
+    var legacyState = DraftSyncState()
+    legacyState.recoveryReason = "Recovered from an earlier composer session."
+    try persistence.saveSyncState(legacyState, for: local)
+
+    let network = MockDraftTransport()
+    let syncService = service(persistence, transport: network, account: { account })
+    let manager = ComposerDraftManager(
+      accountDID: account,
+      modelContext: container.mainContext,
+      defaults: defaults
+    )
+    manager.useDraftSyncServiceForTesting(syncService)
+    await manager.loadSavedDrafts()
+
+    let vm = try #require(manager.savedDrafts.first { $0.id == localID })
+    #expect(vm.recoveryReason == nil)
+    #expect(vm.canSyncToBluesky)
+    #expect(vm.isLocalOnly)
+    let migratedState = try persistence.syncState(for: local)
+    #expect(migratedState.recoveryReason == nil)
+    #expect(migratedState.staysLocalOnly == true)
+
+    await syncService.syncDrafts(accountDID: account)
+    #expect(syncService.lastIssue == nil)
+    #expect(!network.operations.contains("create"))
+    #expect(network.records.isEmpty)
+    #expect(local.remoteId == nil)
+
+    await manager.saveRecoveryCopyToBluesky(vm)
+    #expect(network.operations.contains("create"))
+    #expect(network.records.count == 1)
+    #expect(local.remoteId == nil)
+  }
+
   @Test("Adding local media cannot silently replace a missing same-install remote attachment")
   func missingSameInstallMediaRequiresNewCopy() {
     let missingPath = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg").absoluteString

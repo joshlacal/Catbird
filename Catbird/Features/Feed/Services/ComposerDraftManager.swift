@@ -498,8 +498,9 @@ final class ComposerDraftManager {
 
   /// Clears the legacy blanket "Recovered from an earlier composer session." banner
   /// (and stale local-only sync issue copy) from pre-existing local drafts that have
-  /// never been linked to a remote draft, while leaving genuine conflict and remote
-  /// deletion recovery copies untouched.
+  /// never been linked to a remote draft, while marking ambiguous legacy recovery rows
+  /// as `staysLocalOnly` so genuine saved-row conflict copies created by older versions
+  /// are never auto-uploaded without an explicit user action.
   private func normalizeLegacySessionRecovery(
     in models: [DraftPost],
     persistence: DraftPersistence
@@ -512,6 +513,7 @@ final class ComposerDraftManager {
       if let reason = state.recoveryReason,
          DraftSyncState.isLegacySessionRecoveryReason(reason) {
         state.recoveryReason = nil
+        state.staysLocalOnly = true
         changed = true
       }
       if state.issue == DraftSyncService.legacyLocalOnlyIssue {
@@ -713,20 +715,20 @@ struct DraftPostViewModel: Identifiable {
     self.isThread = draftPost.isThread
     let syncState = draftPost.syncMetadata.flatMap { try? JSONDecoder().decode(DraftSyncState.self, from: $0) }
     let syncable = content.map { $0.circleDestination == nil && DraftSyncTranslator.isSyncable($0) } ?? false
+    let isLegacyHiddenRecovery: Bool = {
+      guard let reason = syncState?.recoveryReason,
+            draftPost.remoteId == nil,
+            syncState?.baselineLocal == nil,
+            syncState?.baselineRemote == nil else { return false }
+      return DraftSyncState.isLegacySessionRecoveryReason(reason)
+    }()
+    let staysLocalOnly = draftPost.remoteId == nil && (syncState?.staysLocalOnly == true || isLegacyHiddenRecovery)
     self.canSyncToBluesky = syncable
-    self.isLocalOnly = draftPost.remoteId == nil && !syncable
+    self.isLocalOnly = draftPost.remoteId == nil && (!syncable || staysLocalOnly)
     self.isSynced = draftPost.remoteId != nil && syncState?.baselineLocal == content
       && syncState?.issue == nil && syncState?.recoveryReason == nil
     self.syncIssue = syncState?.issue == DraftSyncService.legacyLocalOnlyIssue ? nil : syncState?.issue
-    if let reason = syncState?.recoveryReason,
-       draftPost.remoteId == nil,
-       syncState?.baselineLocal == nil,
-       syncState?.baselineRemote == nil,
-       DraftSyncState.isLegacySessionRecoveryReason(reason) {
-      self.recoveryReason = nil
-    } else {
-      self.recoveryReason = syncState?.recoveryReason
-    }
+    self.recoveryReason = isLegacyHiddenRecovery ? nil : syncState?.recoveryReason
     self.remoteId = draftPost.remoteId
     self.remoteMediaDeviceName = draftPost.remoteMediaDeviceName
     self.draftData = draftPost.draftData

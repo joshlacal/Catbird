@@ -197,7 +197,8 @@ private struct DraftsListContent: View {
             }
           }
           .contextMenu {
-            if draft.canSyncToBluesky, draft.recoveryReason != nil || draft.syncIssue != nil {
+            if draft.canSyncToBluesky,
+               draft.recoveryReason != nil || draft.syncIssue != nil || draft.isLocalOnly {
               Button("Save New Copy to Bluesky", systemImage: "icloud.and.arrow.up") {
                 draftToCopy = draft
               }

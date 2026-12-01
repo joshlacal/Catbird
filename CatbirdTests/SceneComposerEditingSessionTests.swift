@@ -1141,7 +1141,10 @@ struct SceneComposerEditingSessionTests {
     let routineVM = try #require(byID[routine.id])
     #expect(routineVM.recoveryReason == nil)
     #expect(routineVM.canSyncToBluesky)
-    #expect(routine.syncMetadata == nil)
+    #expect(routineVM.isLocalOnly)
+    let routineState = try fixture.persistence.syncState(for: routine)
+    #expect(routineState.recoveryReason == nil)
+    #expect(routineState.staysLocalOnly == true)
 
     let conflictVM = try #require(byID[conflict.id])
     #expect(conflictVM.recoveryReason == "Another app changed this draft. Your previous version was kept here.")

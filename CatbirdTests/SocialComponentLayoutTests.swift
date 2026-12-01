@@ -305,6 +305,8 @@ final class SocialComponentLayoutTests: XCTestCase {
         XCTAssertEqual(state.composerDraftManager.savedDrafts.count, 4)
         let byID = Dictionary(uniqueKeysWithValues: state.composerDraftManager.savedDrafts.map { ($0.id, $0) })
         XCTAssertNil(byID[legacyQuote.id]?.recoveryReason)
+        XCTAssertEqual(byID[legacyQuote.id]?.isLocalOnly, true)
+        XCTAssertEqual(byID[legacyQuote.id]?.canSyncToBluesky, true)
         XCTAssertNil(byID[synced.id]?.recoveryReason)
         XCTAssertEqual(byID[conflict.id]?.recoveryReason, "Another app changed this draft. Your previous version was kept here.")
         XCTAssertEqual(byID[reply.id]?.isLocalOnly, true)
