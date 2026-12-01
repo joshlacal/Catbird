@@ -1,0 +1,486 @@
+import CatbirdMLSCore
+import SwiftUI
+
+// MARK: - Screen 6: Advanced & Diagnostics
+
+@MainActor
+struct BackupAdvancedDiagnosticsView: View {
+  @Bindable var viewModel: BackupHubViewModel
+  var onOpenManualPairing: () -> Void
+
+  @Environment(AppState.self) private var appState: AppState?
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  @State private var queueBreakdown: [(conversationId: String, title: String, count: Int)] = []
+  @State private var showQueueBreakdown = false
+  @State private var conversations: [BackupConversationOption] = []
+  @State private var selectedConversationId: String = ""
+  @State private var selectedHistoryBackupEnabled: Bool = true
+  @State private var isLoadingConversationToggle = false
+  @State private var isUpdatingConversationToggle = false
+  @State private var isRunningHistoryAction = false
+  @State private var historyActionFeedback: String?
+  @State private var historyActionError: String?
+  @State private var syncFeedback: String?
+  @State private var showManualConversationInput = false
+  @State private var manualConversationId: String = ""
+  @State private var copiedSupportDetails = false
+
+  private var activeConversationId: String {
+    let manual = manualConversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+    if showManualConversationInput && !manual.isEmpty {
+      return manual
+    }
+    return selectedConversationId
+  }
+
+  var body: some View {
+    Form {
+      syncAndQueueSection
+      conversationHistorySection
+      pairingFallbackSection
+      supportDetailsSection
+    }
+    .navigationTitle(String(localized: "Advanced & Diagnostics"))
+    .modifier(BackupInlineTitleModifier())
+    .task {
+      await loadDiagnosticsData()
+    }
+    .refreshable {
+      await loadDiagnosticsData()
+    }
+    .onChange(of: selectedConversationId) { _, newValue in
+      guard !newValue.isEmpty else { return }
+      Task { @MainActor in
+        await loadHistoryBackupFlag(for: newValue)
+      }
+    }
+  }
+
+  // MARK: - Sync & Outbox Queue
+
+  private var syncAndQueueSection: some View {
+    Section(String(localized: "Sync & Outbox Queue")) {
+      if let status = viewModel.status {
+        let statusText = LabyrinthSettingsAndRestoreView.backupStatusLabel(
+          enabled: status.backupEnabled,
+          established: status.archiveEstablished
+        )
+        LabeledContent(String(localized: "Status")) {
+          Text(statusText)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(
+              status.backupEnabled && status.archiveEstablished
+                ? catbirdTheme.semantic(.success)
+                : catbirdTheme.text(.secondary)
+            )
+        }
+        .accessibilityIdentifier("labyrinth-backup-status")
+      }
+
+      LabeledContent(String(localized: "Last Backup")) {
+        Text(viewModel.lastBackupAttemptLabel)
+          .appFont(AppTextRole.body)
+          .foregroundStyle(lastBackupAttemptColor)
+      }
+      .accessibilityIdentifier("labyrinth-last-backup-attempt")
+
+      if let failure = viewModel.lastFlushOutcome?.failure {
+        Text(verbatim: failure)
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
+          .textSelection(.enabled)
+          .accessibilityIdentifier("labyrinth-last-backup-failure")
+      }
+
+      LabeledContent(String(localized: "Pending Queue")) {
+        Text(String(localized: "\(viewModel.pendingQueueCount) items"))
+          .appFont(AppTextRole.body.monospacedDigits())
+          .foregroundStyle(
+            viewModel.pendingQueueCount > 0
+              ? catbirdTheme.semantic(.warning)
+              : catbirdTheme.text(.secondary)
+          )
+      }
+
+      if !queueBreakdown.isEmpty {
+        DisclosureGroup(
+          String(localized: "View Per-Chat Breakdown"),
+          isExpanded: $showQueueBreakdown
+        ) {
+          ForEach(queueBreakdown, id: \.conversationId) { item in
+            LabeledContent(item.title) {
+              Text(String(localized: "\(item.count) pending"))
+                .appFont(AppTextRole.footnote.monospacedDigits())
+                .foregroundStyle(catbirdTheme.text(.secondary))
+            }
+          }
+        }
+        .appFont(AppTextRole.footnote)
+      }
+
+      if let syncFeedback {
+        CatbirdNotice(tone: .info, message: Text(syncFeedback))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+
+      Button {
+        Task { @MainActor in
+          syncFeedback = await viewModel.runBackUpNow(appState: appState)
+          await loadQueueBreakdown()
+        }
+      } label: {
+        Label(String(localized: "Back Up Now"), systemImage: "icloud.and.arrow.up")
+      }
+      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
+      .disabled(viewModel.isWorking || viewModel.isDeviceIdentityMismatch || viewModel.coordinator == nil)
+      .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+      .listRowBackground(Color.clear)
+    }
+  }
+
+  private var lastBackupAttemptColor: Color {
+    guard let outcome = viewModel.lastFlushOutcome else {
+      return catbirdTheme.text(.secondary)
+    }
+    return outcome.failure == nil
+      ? catbirdTheme.semantic(.success)
+      : catbirdTheme.semantic(.danger)
+  }
+
+  // MARK: - Conversation History
+
+  private var conversationHistorySection: some View {
+    Section {
+      if !conversations.isEmpty {
+        Picker(String(localized: "Conversation"), selection: $selectedConversationId) {
+          ForEach(conversations) { option in
+            Text(option.isArchived ? "\(option.title) (Archived)" : option.title)
+              .tag(option.id)
+          }
+        }
+        .appFont(AppTextRole.body)
+
+        Toggle(
+          String(localized: "Back up this conversation's history"),
+          isOn: Binding(
+            get: { selectedHistoryBackupEnabled },
+            set: { newValue in
+              Task { @MainActor in
+                await updateHistoryBackupFlag(enabled: newValue)
+              }
+            }
+          )
+        )
+        .appFont(AppTextRole.body)
+        .disabled(isLoadingConversationToggle || isUpdatingConversationToggle || activeConversationId.isEmpty)
+      } else {
+        Text("No conversations loaded yet.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+      }
+
+      if let historyActionFeedback {
+        CatbirdNotice(tone: .success, message: Text(historyActionFeedback))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+
+      if let historyActionError {
+        CatbirdNotice(tone: .danger, message: Text(historyActionError))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+
+      Button {
+        Task { @MainActor in await restoreSelectedConversationHistory() }
+      } label: {
+        Label(String(localized: "Restore History from Backup"), systemImage: "arrow.down.doc")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true, isLoading: isRunningHistoryAction))
+      .disabled(isRunningHistoryAction || activeConversationId.isEmpty || viewModel.coordinator == nil)
+      .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.xs, trailing: Space.md))
+      .listRowBackground(Color.clear)
+
+      Button {
+        Task { @MainActor in await verifyAndReindexSelectedConversation() }
+      } label: {
+        Label(String(localized: "Verify & Re-Index History"), systemImage: "checkmark.arrow.trianglehead.counterclockwise")
+      }
+      .buttonStyle(.catbird(.outline, size: .md, fullWidth: true, isLoading: isRunningHistoryAction))
+      .disabled(isRunningHistoryAction || activeConversationId.isEmpty || viewModel.coordinator == nil)
+      .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.xs, trailing: Space.md))
+      .listRowBackground(Color.clear)
+
+      Button {
+        Task { @MainActor in await restoreAllArchivedChats() }
+      } label: {
+        Label(String(localized: "Restore All Archived Chats"), systemImage: "tray.and.arrow.down.fill")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true, isLoading: isRunningHistoryAction))
+      .disabled(isRunningHistoryAction || viewModel.coordinator == nil)
+      .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.xs, trailing: Space.md))
+      .listRowBackground(Color.clear)
+
+      DisclosureGroup(
+        String(localized: "Enter Conversation ID manually"),
+        isExpanded: $showManualConversationInput
+      ) {
+        BackupCodeTextField(
+          text: $manualConversationId,
+          prompt: String(localized: "Conversation ID"),
+          label: String(localized: "Conversation ID")
+        )
+        .padding(.top, Space.xs)
+      }
+      .appFont(AppTextRole.footnote.weight(.semibold))
+      .foregroundStyle(catbirdTheme.text(.secondary))
+    } header: {
+      Text("Conversation History")
+    } footer: {
+      Text("Turning history backup on or off for a conversation notifies group members in that chat.")
+        .appFont(AppTextRole.footnote)
+    }
+  }
+
+  // MARK: - Manual Pairing Fallback
+
+  private var pairingFallbackSection: some View {
+    Section(String(localized: "Pairing Fallback")) {
+      Button {
+        onOpenManualPairing()
+      } label: {
+        HStack(spacing: Space.md) {
+          Image(systemName: "qrcode")
+            .catbirdSymbol(.row)
+            .foregroundStyle(catbirdTheme.accentText)
+            .accessibilityHidden(true)
+          Text("Open Manual Pairing (for older clients)")
+            .appFont(AppTextRole.body)
+            .foregroundStyle(catbirdTheme.text(.primary))
+          Spacer(minLength: Space.sm)
+          Image(systemName: "chevron.right")
+            .catbirdSymbol(.compact)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: ControlHeight.minHitTarget)
+      }
+    }
+  }
+
+  // MARK: - Support Details (ONLY screen allowed to show internal protocol identifiers)
+
+  private var supportDetailsSection: some View {
+    let details = viewModel.supportDetailsText(appState: appState)
+    return Section(String(localized: "Support Details")) {
+      Text(verbatim: details)
+        .appFont(AppTextRole.caption2.monospaced())
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .textSelection(.enabled)
+        .accessibilityIdentifier("labyrinth-support-details")
+
+      Button {
+        BackupClipboard.copy(details)
+        copiedSupportDetails = true
+      } label: {
+        Label(
+          copiedSupportDetails
+            ? String(localized: "Copied Support Details")
+            : String(localized: "Copy Support Details"),
+          systemImage: copiedSupportDetails ? "checkmark" : "doc.on.doc"
+        )
+      }
+      .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
+      .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+      .listRowBackground(Color.clear)
+    }
+  }
+
+  // MARK: - Data Loading & Actions
+
+  private func loadDiagnosticsData() async {
+    await loadConversations()
+    await loadQueueBreakdown()
+  }
+
+  private func loadConversations() async {
+    guard let coordinator = viewModel.coordinator else {
+      if conversations.isEmpty {
+        conversations = [
+          BackupConversationOption(id: "preview-team-chat", title: "Team Chat", isArchived: false),
+          BackupConversationOption(id: "preview-design-sync", title: "Design Sync", isArchived: true),
+        ]
+        selectedConversationId = "preview-team-chat"
+      }
+      return
+    }
+
+    var options: [BackupConversationOption] = []
+    var seenIds: Set<String> = []
+
+    if let activeConvos = try? await coordinator.listConversations(limit: 200) {
+      for convo in activeConvos {
+        guard seenIds.insert(convo.conversationId).inserted else { continue }
+        var resolvedTitle = convo.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if resolvedTitle.isEmpty,
+           let meta = try? await coordinator.getGroupMetadata(conversationId: convo.conversationId),
+           let metaTitle = meta.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !metaTitle.isEmpty
+        {
+          resolvedTitle = metaTitle
+        }
+        if resolvedTitle.isEmpty {
+          resolvedTitle = String(localized: "Chat \(String(convo.conversationId.prefix(8)))")
+        }
+        options.append(
+          BackupConversationOption(
+            id: convo.conversationId,
+            title: resolvedTitle,
+            isArchived: false
+          )
+        )
+      }
+    }
+
+    if let archived = try? await coordinator.listArchivedThreads() {
+      for thread in archived.threads where seenIds.insert(thread.conversationId).inserted {
+        let title = String(localized: "Archived chat \(String(thread.conversationId.prefix(8)))")
+        options.append(
+          BackupConversationOption(
+            id: thread.conversationId,
+            title: title,
+            isArchived: true
+          )
+        )
+      }
+    }
+
+    conversations = options
+    if selectedConversationId.isEmpty, let first = options.first {
+      selectedConversationId = first.id
+      await loadHistoryBackupFlag(for: first.id)
+    }
+  }
+
+  private func loadQueueBreakdown() async {
+    guard let coordinator = viewModel.coordinator else { return }
+    guard let items = try? await coordinator.listPendingLabyrinthQueue(limit: 100) else { return }
+    viewModel.pendingQueueCount = items.count
+
+    // Aggregate per-conversation item counts ONLY — never render plaintext payloads.
+    var countsByConversation: [String: Int] = [:]
+    for item in items {
+      countsByConversation[item.conversationId, default: 0] += 1
+    }
+    let titleLookup = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0.title) })
+    queueBreakdown = countsByConversation
+      .map { cid, count in
+        (
+          conversationId: cid,
+          title: titleLookup[cid] ?? String(localized: "Chat \(String(cid.prefix(8)))"),
+          count: count
+        )
+      }
+      .sorted { $0.count > $1.count }
+  }
+
+  private func loadHistoryBackupFlag(for conversationId: String) async {
+    guard let coordinator = viewModel.coordinator, !conversationId.isEmpty else { return }
+    isLoadingConversationToggle = true
+    defer { isLoadingConversationToggle = false }
+    if let enabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId) {
+      selectedHistoryBackupEnabled = enabled
+    }
+  }
+
+  private func updateHistoryBackupFlag(enabled: Bool) async {
+    guard let coordinator = viewModel.coordinator, !activeConversationId.isEmpty else { return }
+    let previous = selectedHistoryBackupEnabled
+    selectedHistoryBackupEnabled = enabled
+    isUpdatingConversationToggle = true
+    historyActionError = nil
+    historyActionFeedback = nil
+    defer { isUpdatingConversationToggle = false }
+
+    do {
+      try await coordinator.setHistoryBackupEnabled(
+        conversationId: activeConversationId,
+        enabled: enabled
+      )
+      historyActionFeedback = enabled
+        ? String(localized: "History backup turned on for this conversation.")
+        : String(localized: "History backup turned off for this conversation.")
+    } catch {
+      selectedHistoryBackupEnabled = previous
+      historyActionError = error.localizedDescription
+    }
+  }
+
+  private func restoreSelectedConversationHistory() async {
+    guard let coordinator = viewModel.coordinator, !activeConversationId.isEmpty else { return }
+    isRunningHistoryAction = true
+    historyActionError = nil
+    historyActionFeedback = nil
+    defer { isRunningHistoryAction = false }
+
+    do {
+      let restored = try await coordinator.restoreConversationFromOwnerMailbox(
+        conversationId: activeConversationId
+      )
+      historyActionFeedback = String(localized: "Restored \(Int(restored)) messages from backup.")
+    } catch {
+      historyActionError = error.localizedDescription
+    }
+  }
+
+  private func verifyAndReindexSelectedConversation() async {
+    guard let coordinator = viewModel.coordinator, !activeConversationId.isEmpty else { return }
+    isRunningHistoryAction = true
+    historyActionError = nil
+    historyActionFeedback = nil
+    defer { isRunningHistoryAction = false }
+
+    do {
+      // Strictly call verifyAndReindexHistory without self-reimporting local listMessages.
+      let verified = try await coordinator.verifyAndReindexHistory(
+        conversationId: activeConversationId
+      )
+      historyActionFeedback = String(localized: "Verified \(Int(verified)) archived messages.")
+    } catch {
+      historyActionError = error.localizedDescription
+    }
+  }
+
+  private func restoreAllArchivedChats() async {
+    guard let coordinator = viewModel.coordinator else { return }
+    isRunningHistoryAction = true
+    historyActionError = nil
+    historyActionFeedback = nil
+    defer { isRunningHistoryAction = false }
+
+    do {
+      let report = try await coordinator.restoreAllArchivedHistory()
+      var parts: [String] = [
+        String(
+          localized: "Restored \(report.restoredMessages) messages across \(report.restoredConversations) chats."
+        )
+      ]
+      if !report.failedConversations.isEmpty {
+        parts.append(
+          String(localized: "\(report.failedConversations.count) chat(s) couldn't be restored.")
+        )
+      }
+      if !report.incompleteSequencerDids.isEmpty {
+        parts.append(
+          String(localized: "Some servers were unreachable and can be retried later.")
+        )
+      }
+      historyActionFeedback = parts.joined(separator: " ")
+      await loadConversations()
+    } catch {
+      historyActionError = error.localizedDescription
+    }
+  }
+}
