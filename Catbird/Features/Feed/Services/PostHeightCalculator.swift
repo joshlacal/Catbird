@@ -546,6 +546,12 @@ class PostHeightCalculator {
         if let card = StandardSiteCard(externalView.external) {
             return calculateStandardSiteHeight(for: card)
         }
+        if let tileRef = TileReference.detect(external: externalView.external) {
+            return calculateTileCardHeight(
+                hasBanner: tileRef.previewThumbnailURL != nil,
+                hasDescription: !(tileRef.previewDescription?.isEmpty ?? true)
+            )
+        }
         // Base height for the card
         var height = config.externalEmbedHeight
         
@@ -625,14 +631,26 @@ class PostHeightCalculator {
         return height
     }
     
+    private func calculateTileCardHeight(hasBanner: Bool, hasDescription: Bool) -> CGFloat {
+        TileCardMetrics.estimatedIdleHeight(hasBanner: hasBanner, hasDescription: hasDescription)
+    }
+
     private func calculateRecordEmbedHeight(for recordView: AppBskyEmbedRecord.View) -> CGFloat {
         // Handle different record types
         switch recordView.record {
-        case .appBskyEmbedRecordViewRecord:
+        case .appBskyEmbedRecordViewRecord(let record):
+            if record.uri.collection == TileReference.collection {
+                return calculateTileCardHeight(hasBanner: false, hasDescription: true)
+            }
             return config.recordEmbedHeight
             
-        case .appBskyEmbedRecordViewNotFound, 
-             .appBskyEmbedRecordViewBlocked, 
+        case .appBskyEmbedRecordViewNotFound(let notFound):
+            if notFound.uri.collection == TileReference.collection {
+                return calculateTileCardHeight(hasBanner: false, hasDescription: true)
+            }
+            return 60 // Shorter height for error states
+
+        case .appBskyEmbedRecordViewBlocked, 
              .appBskyEmbedRecordViewDetached:
             return 60 // Shorter height for error states
             
