@@ -59,6 +59,30 @@ enum CircleManagementCopy {
   static var eligibilityCheckFailed: String {
     String(localized: "Couldn't check who can be carried over. Try again.", comment: "Error when checking which Circle members support encryption fails.")
   }
+  static var joinCheckFailed: String {
+    String(
+      localized: "Couldn't check which members can join this encrypted Circle. Try again.",
+      comment: "Error when checking which people can be added to a new or existing encrypted Circle fails for a temporary reason."
+    )
+  }
+  static var eligibilityNeedsAttention: String {
+    String(
+      localized: "Encrypted features on this device couldn't be verified, so members can't be added to an encrypted Circle right now.",
+      comment: "Error when this device's own encryption state fails verification while checking which members can join an encrypted Circle."
+    )
+  }
+
+  /// What the owner is told when a member check fails in `flow`.
+  static func eligibilityFailure(_ failure: CircleEligibilityFailure, flow: CircleEligibilityFlow) -> String {
+    switch (failure, flow) {
+    case (.needsAttention, _):
+      return eligibilityNeedsAttention
+    case (.temporary, .upgrade):
+      return eligibilityCheckFailed
+    case (.temporary, .create), (.temporary, .addMember):
+      return joinCheckFailed
+    }
+  }
   static var noMembersCanBeCarriedOver: String {
     String(localized: "No members can be carried over yet", comment: "Warning when none of a Circle's current members have enabled encrypted features.")
   }
@@ -85,7 +109,29 @@ enum CircleManagementCopy {
 /// "everyone ineligible": nothing may be created or migrated on it.
 enum CircleUpgradeEligibility: Sendable {
   case checked(eligible: [DID], ineligible: [(did: DID, reason: String)])
-  case checkFailed(message: String)
+  case checkFailed(CircleEligibilityFailure)
+}
+
+/// Which owner action ran a member check; it picks the copy shown on failure.
+enum CircleEligibilityFlow: String, Sendable {
+  case create
+  case addMember
+  case upgrade
+}
+
+/// Why a member check failed as a whole. A member that cannot be resolved is
+/// never a failure (it comes back excluded); only the owner's own side or the
+/// wrap itself fails the check. Classified by error type only, never by text.
+enum CircleEligibilityFailure: String, Equatable, Sendable {
+  /// I/O, directory, session, lock or Keychain state: may succeed on retry.
+  case temporary
+  /// This account's own encryption state was rejected or failed verification
+  /// on this device: retrying alone does not help.
+  case needsAttention
+
+  init(_ error: any Error) {
+    self = CircleOpenFailure(error) == .transient ? .temporary : .needsAttention
+  }
 }
 
 /// Observable lifecycle state for Circle management operations.
@@ -304,11 +350,11 @@ final class CircleManagementViewModel {
     }
     var createMembers = finalDIDs
     if availability.isAvailable && !finalDIDs.isEmpty {
-      switch await eligibleMembers(finalDIDs) {
-      case .checkFailed:
-        let error = CircleError.invalidParameter(CircleManagementCopy.eligibilityCheckFailed)
-        state = .failed(message: CircleManagementCopy.eligibilityCheckFailed)
-        throw error
+      switch await eligibleMembers(finalDIDs, flow: .create) {
+      case .checkFailed(let failure):
+        let message = CircleManagementCopy.eligibilityFailure(failure, flow: .create)
+        state = .failed(message: message)
+        throw CircleError.invalidParameter(message)
       case .checked(let eligible, let ineligible):
         createMembers = eligible
         createIneligible = ineligible
@@ -393,8 +439,9 @@ final class CircleManagementViewModel {
     }
 
     if circle.isEncrypted {
-      switch await eligibleMembers([did]) {
-      case .checkFailed(let message):
+      switch await eligibleMembers([did], flow: .addMember) {
+      case .checkFailed(let failure):
+        let message = CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
         state = .failed(message: message)
         throw CircleError.invalidParameter(message)
       case .checked(_, let ineligible) where !ineligible.isEmpty:
@@ -547,8 +594,8 @@ final class CircleManagementViewModel {
     switch upgradeEligibility {
     case nil:
       return nil
-    case .checkFailed:
-      return CircleManagementCopy.eligibilityCheckFailed
+    case .checkFailed(let failure):
+      return CircleManagementCopy.eligibilityFailure(failure, flow: .upgrade)
     case .checked(let eligible, _):
       return eligible.isEmpty && !members.isEmpty ? CircleManagementCopy.noMembersCanBeCarriedOver : nil
     }
@@ -649,14 +696,27 @@ final class CircleManagementViewModel {
     }
   }
 
+  private static let eligibilityLogger = Logger(subsystem: "blue.catbird", category: "CircleEligibility")
+
   /// Dry-run wrap (nothing written). A failed check is `.checkFailed`, never
-  /// "everyone ineligible".
-  func eligibleMembers(_ dids: [DID]) async -> CircleUpgradeEligibility {
+  /// "everyone ineligible". Every failure is logged: the UI copy is generic,
+  /// so the log is the only place the underlying error survives.
+  func eligibleMembers(_ dids: [DID], flow: CircleEligibilityFlow) async -> CircleUpgradeEligibility {
     do {
       let result = try await service.eligibility(circle: circle, dids: dids)
       return .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) })
     } catch {
-      return .checkFailed(message: circleError(from: error).localizedDescription)
+      let failure = CircleEligibilityFailure(error)
+      Self.eligibilityLogger.error(
+        """
+        Circles: member check failed flow=\(flow.rawValue, privacy: .public) \
+        class=\(failure.rawValue, privacy: .public) \
+        type=\(String(describing: type(of: error)), privacy: .public) \
+        members=\(dids.count, privacy: .public) \
+        error=\(String(describing: error), privacy: .private)
+        """
+      )
+      return .checkFailed(failure)
     }
   }
 
@@ -664,7 +724,7 @@ final class CircleManagementViewModel {
   /// `upgradeIneligible` / `upgradeBlockedReason` and asks the owner to confirm.
   func prepareUpgrade() async {
     if encryptionAvailability == nil { encryptionAvailability = await service.encryptionAvailability() }
-    upgradeEligibility = await eligibleMembers(members)
+    upgradeEligibility = await eligibleMembers(members, flow: .upgrade)
   }
 
   /// Create flow: whether the new Circle will be encrypted, and which picked
@@ -674,7 +734,7 @@ final class CircleManagementViewModel {
     encryptionAvailability = availability
     createEncrypted = availability.isAvailable
     guard availability.isAvailable, !memberDIDs.isEmpty,
-          case .checked(_, let ineligible) = await eligibleMembers(memberDIDs)
+          case .checked(_, let ineligible) = await eligibleMembers(memberDIDs, flow: .create)
     else {
       createIneligible = []
       return

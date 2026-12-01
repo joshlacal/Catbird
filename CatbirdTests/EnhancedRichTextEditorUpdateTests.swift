@@ -37,8 +37,7 @@ final class EnhancedRichTextEditorUpdateTests: XCTestCase {
             linkFacets: .constant([]),
             pendingSelectionRange: .constant(nil),
             placeholder: "",
-            onImagePasted: { _ in },
-            onGenmojiDetected: { _ in },
+            onMediaPasted: { _ in },
             onTextChanged: { _, _ in },
             onLinkCreationRequested: { _, _ in },
             onHeightChange: { heightChanges.append($0) }
@@ -65,8 +64,7 @@ final class EnhancedRichTextEditorUpdateTests: XCTestCase {
             linkFacets: .constant([]),
             pendingSelectionRange: .constant(nil),
             placeholder: "",
-            onImagePasted: { _ in },
-            onGenmojiDetected: { _ in },
+            onMediaPasted: { _ in },
             onTextChanged: { _, _ in },
             onLinkCreationRequested: { _, _ in },
             onHeightChange: { reportedHeights.append($0) }

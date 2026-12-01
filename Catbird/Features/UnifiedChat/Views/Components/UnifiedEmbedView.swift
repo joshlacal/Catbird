@@ -53,13 +53,22 @@ struct UnifiedEmbedView: View {
       }
 
     case .link(let link):
-      linkEmbed(link)
+      if let tileRef = TileReference.detect(
+        url: link.url,
+        title: link.title,
+        description: link.description,
+        thumbnailURL: link.thumbnailURL
+      ) {
+        TileEmbedView(reference: tileRef, presentationMode: .sheetOnly)
+      } else {
+        linkEmbed(link)
+      }
 
     case .gif(let gif):
       gifEmbed(gif)
 
     case .tile(let tile):
-      TileCardView(tile: tile)
+      TileEmbedView(tile: tile, presentationMode: .sheetOnly)
 
     case .image(let imageData):
       imageEmbed(imageData)

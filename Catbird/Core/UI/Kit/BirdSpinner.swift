@@ -140,28 +140,26 @@ final class BirdSpinnerMotion {
   /// Camera sits on +Z looking at the origin; the bird is 1 unit tall.
   private static let cameraDistance: Float = 2.8
   private static let fieldOfView: Float = 30
+  /// Exposure of the studio environment, in stops.
+  private static let lightExponent: Float = 0.4
 
   func install(in content: inout RealityViewCameraContent) async {
     guard let bird = try? await BirdSpinnerAssets.makeBird() else { return }
-    let environment = try? await BirdSpinnerAssets.fillEnvironment()
+    let environment = try? await BirdSpinnerAssets.studioEnvironment()
     self.bird = bird
 
     let rig = Entity()
     rig.addChild(bird)
 
+    // All light is image-based: the environment carries Blender's sky,
+    // softbox, rim and soft sun (see BirdSpinnerLighting).
     if let environment {
-      let fill = Entity()
-      fill.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: 0.4))
-      rig.addChild(fill)
-      bird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: fill))
+      let studio = Entity()
+      studio.components.set(ImageBasedLightComponent(
+        source: .single(environment), intensityExponent: Self.lightExponent))
+      rig.addChild(studio)
+      bird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
     }
-
-    // One soft warm key light from the upper left, in front.
-    let key = DirectionalLight()
-    key.light.color = .init(red: 1.0, green: 0.92, blue: 0.80, alpha: 1)
-    key.light.intensity = 2_600
-    key.look(at: .zero, from: [-1.2, 1.4, 1.6], relativeTo: nil)
-    rig.addChild(key)
 
     let camera = PerspectiveCamera()
     camera.camera.fieldOfViewInDegrees = Self.fieldOfView

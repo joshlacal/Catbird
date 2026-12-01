@@ -1,131 +1,272 @@
 import NukeUI
 import SwiftUI
 
+// MARK: - TileCardMetrics
+
+/// Shared layout geometry constants keeping `TileCardView` and `PostHeightCalculator` aligned.
+enum TileCardMetrics {
+  static let bannerHeight: CGFloat = 140
+  static let placeholderBannerHeight: CGFloat = 80
+  static let metadataBaseHeight: CGFloat = 56
+  static let descriptionExtraHeight: CGFloat = 28
+
+  static func estimatedIdleHeight(hasBanner: Bool, hasDescription: Bool) -> CGFloat {
+    let banner = hasBanner ? bannerHeight : placeholderBannerHeight
+    let description = hasDescription ? descriptionExtraHeight : 0
+    return banner + metadataBaseHeight + description
+  }
+}
+
 // MARK: - TileCardView
 
-/// Renders a DASL Web Tile as a metadata card (name, icon, screenshot, description)
-/// This is the default presentation in feeds and chat; tapping activates live mode on iOS 26+
+/// Renders a DASL Web Tile as a lightweight, zero-WebView metadata card.
+/// Tapping invokes `onActivate` (or remains static in read-only previews when `onActivate == nil`).
 struct TileCardView: View {
-  let tile: TileEmbedData
-  var onActivate: (() -> Void)?
+  private struct DisplayModel {
+    let title: String
+    let subtitle: String?
+    let iconURL: URL?
+    let bannerURL: URL?
+    let copyableLink: String
+    let sourceURL: URL?
+  }
 
-  @Environment(\.colorScheme) private var colorScheme
+  private let model: DisplayModel
+  private let onActivate: (() -> Void)?
+  private let onOpenExternalURL: ((URL) -> Void)?
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  init(
+    tile: TileEmbedData,
+    onActivate: (() -> Void)? = nil
+  ) {
+    self.model = DisplayModel(
+      title: tile.name,
+      subtitle: tile.tileDescription,
+      iconURL: tile.iconURL,
+      bannerURL: tile.screenshotURL,
+      copyableLink: tile.sourceURL?.absoluteString ?? tile.uri,
+      sourceURL: tile.sourceURL
+    )
+    self.onActivate = onActivate
+    self.onOpenExternalURL = nil
+  }
+
+  init(
+    tile: TileEmbedData,
+    onActivate: (() -> Void)? = nil,
+    onOpenExternalURL: ((URL) -> Void)?
+  ) {
+    self.model = DisplayModel(
+      title: tile.name,
+      subtitle: tile.tileDescription,
+      iconURL: tile.iconURL,
+      bannerURL: tile.screenshotURL,
+      copyableLink: tile.sourceURL?.absoluteString ?? tile.uri,
+      sourceURL: tile.sourceURL
+    )
+    self.onActivate = onActivate
+    self.onOpenExternalURL = onOpenExternalURL
+  }
+
+  init(
+    reference: TileReference,
+    onActivate: (() -> Void)? = nil
+  ) {
+    self.model = Self.displayModel(for: reference)
+    self.onActivate = onActivate
+    self.onOpenExternalURL = nil
+  }
+
+  init(
+    reference: TileReference,
+    onActivate: (() -> Void)? = nil,
+    onOpenExternalURL: ((URL) -> Void)?
+  ) {
+    self.model = Self.displayModel(for: reference)
+    self.onActivate = onActivate
+    self.onOpenExternalURL = onOpenExternalURL
+  }
 
   var body: some View {
     Button {
       onActivate?()
     } label: {
       VStack(alignment: .leading, spacing: 0) {
-        // Banner image (screenshot)
-        if let screenshotURL = tile.screenshotURL {
-          LazyImage(url: screenshotURL) { state in
-            if let image = state.image {
-              image
-                .resizable()
-                .scaledToFill()
-            } else if state.isLoading {
-              Rectangle()
-                .fill(bannerBackground)
-                .overlay(ProgressView().scaleEffect(0.8))
-            } else {
-              bannerPlaceholder
-            }
-          }
-          .frame(height: 140)
-          .frame(maxWidth: .infinity)
-          .clipped()
-        } else {
-          bannerPlaceholder
-        }
-
-        // Metadata
-        HStack(spacing: 10) {
-          // Icon
-          if let iconURL = tile.iconURL {
-            LazyImage(url: iconURL) { state in
-              if let image = state.image {
-                image
-                  .resizable()
-                  .scaledToFill()
-              } else {
-                tileIconPlaceholder
-              }
-            }
-            .frame(width: 32, height: 32)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-          }
-
-          VStack(alignment: .leading, spacing: 2) {
-            Text(tile.name)
-              .appFont(AppTextRole.caption)
-              .fontWeight(.semibold)
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-
-            if let description = tile.tileDescription {
-              Text(description)
-                .appFont(AppTextRole.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-            }
-          }
-
-          Spacer(minLength: 0)
-
-          // Tile indicator
-          Image(systemName: "square.grid.2x2")
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(.secondary)
-        }
-        .padding(Space.md)
+        bannerSection
+        metadataSection
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+      .contentShape(Rectangle())
       .catbirdCard(.embed)
     }
     .buttonStyle(.plain)
     .disabled(onActivate == nil)
+    .accessibilityLabel(accessibilityCardLabel)
+    .accessibilityHint(accessibilityCardHint)
+    .contextMenu {
+      Button {
+        PlatformApplication.copyToClipboard(model.copyableLink)
+      } label: {
+        Label("Copy Link", systemImage: "doc.on.doc")
+      }
+
+      if let sourceURL = model.sourceURL, let onOpenExternalURL {
+        Button {
+          onOpenExternalURL(sourceURL)
+        } label: {
+          Label("Open on appmosphe.re", systemImage: "safari")
+        }
+      }
+    }
   }
 
   // MARK: - Subviews
 
+  private var bannerSection: some View {
+    Group {
+      if let bannerURL = model.bannerURL {
+        LazyImage(url: bannerURL) { state in
+          if let image = state.image {
+            image
+              .resizable()
+              .scaledToFill()
+          } else if state.isLoading {
+            Rectangle()
+              .fill(catbirdTheme.surface(.elevated))
+              .overlay(ProgressView().tint(catbirdTheme.text(.secondary)))
+          } else {
+            bannerPlaceholder
+          }
+        }
+        .frame(height: TileCardMetrics.bannerHeight)
+        .frame(maxWidth: .infinity)
+        .clipped()
+      } else {
+        bannerPlaceholder
+      }
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if onActivate != nil {
+        CatbirdBadge("Interactive Tile", systemImage: "play.fill", tone: .accent)
+          .catbirdGlass(.regular, in: Radius.capsule)
+          .padding(Space.sm)
+      }
+    }
+  }
+
+  private var metadataSection: some View {
+    HStack(spacing: Space.sm) {
+      if let iconURL = model.iconURL {
+        LazyImage(url: iconURL) { state in
+          if let image = state.image {
+            image
+              .resizable()
+              .scaledToFill()
+          } else {
+            tileIconPlaceholder
+          }
+        }
+        .frame(width: AvatarSize.sm, height: AvatarSize.sm)
+        .catbirdClip(.sm)
+      }
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(model.title)
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+
+        if let subtitle = model.subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        }
+      }
+
+      Spacer(minLength: 0)
+
+      Image(systemName: "square.grid.2x2")
+        .appFont(AppTextRole.caption2)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .accessibilityHidden(true)
+    }
+    .padding(Space.md)
+  }
+
   private var bannerPlaceholder: some View {
     ZStack {
       Rectangle()
-        .fill(bannerBackground)
+        .fill(catbirdTheme.surface(.elevated))
 
-      VStack(spacing: 6) {
+      VStack(spacing: Space.xs) {
         Image(systemName: "square.grid.2x2")
           .appFont(AppTextRole.title2)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
         Text("Web Tile")
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
       }
     }
-    .frame(height: 80)
+    .frame(height: TileCardMetrics.placeholderBannerHeight)
     .frame(maxWidth: .infinity)
   }
 
   private var tileIconPlaceholder: some View {
-    RoundedRectangle(cornerRadius: 6, style: .continuous)
-      .fill(Color.gray.opacity(0.15))
+    Radius.sm.shape
+      .fill(catbirdTheme.surface(.elevated))
       .overlay(
         Image(systemName: "square.grid.2x2")
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
       )
   }
 
-  private var bannerBackground: Color {
-    colorScheme == .dark ? Color.gray.opacity(0.15) : Color.gray.opacity(0.08)
+  // MARK: - Accessibility & Helpers
+
+  private var accessibilityCardLabel: String {
+    if let subtitle = model.subtitle, !subtitle.isEmpty {
+      return "\(model.title), \(subtitle)"
+    }
+    return model.title
+  }
+
+  private var accessibilityCardHint: String {
+    guard onActivate != nil else { return "" }
+    return String(
+      localized: "Double tap to load interactive web tile",
+      comment: "Accessibility hint for an interactive web tile embed card"
+    )
+  }
+
+  private static func displayModel(for reference: TileReference) -> DisplayModel {
+    let title = reference.previewTitle
+      ?? String(localized: "Interactive Web Tile", comment: "Fallback title for an unresolved web tile card")
+    let subtitle: String
+    if let description = reference.previewDescription, !description.isEmpty {
+      subtitle = description
+    } else {
+      let tapPrompt = String(localized: "Tap to load", comment: "Subtitle prompt on an unresolved web tile placeholder card")
+      subtitle = "\(reference.displayAuthority) · \(tapPrompt)"
+    }
+    return DisplayModel(
+      title: title,
+      subtitle: subtitle,
+      iconURL: nil,
+      bannerURL: reference.previewThumbnailURL,
+      copyableLink: reference.sourceURL?.absoluteString ?? reference.canonicalATURI,
+      sourceURL: reference.sourceURL
+    )
   }
 }
 
 // MARK: - Preview
 
 #Preview {
-  VStack(spacing: 16) {
+  VStack(spacing: Space.lg) {
     TileCardView(
       tile: TileEmbedData(
         uri: "at://did:plc:example/ing.dasl.masl/abc123",
@@ -137,22 +278,20 @@ struct TileCardView: View {
         screenshotURL: nil,
         sizing: TileSizing(width: 400, height: 300),
         manifest: nil
-      )
+      ),
+      onActivate: {}
     )
 
     TileCardView(
-      tile: TileEmbedData(
-        uri: "at://did:plc:example/ing.dasl.masl/def456",
-        recordCID: "bafyreic...",
-        tileCID: "bafkreid...",
-        name: "The Internet Transition",
-        tileDescription: "An interactive presentation about the future of the web",
-        iconURL: URL(string: "https://example.com/icon.png"),
-        screenshotURL: URL(string: "https://example.com/banner.jpg"),
-        sizing: nil,
-        manifest: nil
-      )
+      reference: TileReference(
+        authority: .handle("rpg.actor"),
+        rkey: "3n3kjmiklzk24",
+        sourceURL: URL(string: "https://appmosphe.re/@rpg.actor/3n3kjmiklzk24"),
+        previewTitle: "Awaken",
+        previewDescription: "An interactive visual story as a Web Tile"
+      ),
+      onActivate: {}
     )
   }
-  .padding()
+  .padding(Space.lg)
 }

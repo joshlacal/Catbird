@@ -68,7 +68,6 @@ enum AccountSwitchError: LocalizedError, Equatable {
   }
 }
 
-
 /// Lightweight Sendable wrapper so we can hand AppState instances to async tasks safely
 private struct CachedAppStateContext: @unchecked Sendable {
   let appState: AppState
@@ -191,7 +190,7 @@ final class AppStateManager {
 
   /// Observes auth state changes and keeps lifecycle in sync (e.g. session expiry → login/reauth)
   @ObservationIgnored
-  private var authStateObservationTask: Task<Void, Never>? = nil
+  private var authStateObservationTask: Task<Void, Never>?
 
   /// Pool of authenticated AppState instances, keyed by user DID
   /// NO GUEST STATES - only authenticated accounts are cached
@@ -305,6 +304,10 @@ final class AppStateManager {
     
     if args.contains("--e2e-mode") {
       isE2EMode = true
+      // The harness signs in through launch arguments and cannot tap the Community Standards
+      // sheet. Pre-accept through the same "accepted before sign-in" path LoginView uses, so
+      // CommunityStandardsGate records it for the account that signs in. DEBUG + --e2e-mode only.
+      CommunityStandards.recordAcceptanceBeforeSignIn()
       // Extract run ID
       if let runIdArg = args.first(where: { $0.hasPrefix("--run-id=") }) {
         e2eRunId = String(runIdArg.dropFirst("--run-id=".count))
@@ -368,7 +371,7 @@ final class AppStateManager {
       // uses the network.
       E2EFixtureProfileProtocol.install(serving: [
         .init(did: fixtureDID, handle: "alice.test", displayName: "Alice"),
-        .init(did: bobDID, handle: "bob.test", displayName: "Bob"),
+        .init(did: bobDID, handle: "bob.test", displayName: "Bob")
       ])
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       authManager.setClientForTesting(client)
@@ -1805,5 +1808,3 @@ final class AppStateManager {
     return AppState(userDID: userDID, client: client)
   }
 }
-
-
