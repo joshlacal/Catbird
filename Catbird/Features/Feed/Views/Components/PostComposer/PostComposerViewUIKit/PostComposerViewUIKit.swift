@@ -716,16 +716,7 @@ struct PostComposerViewUIKit: View {
         placeholder: vm.isReply
           ? String(localized: "Write your reply…", comment: "Placeholder text when composing a reply")
           : String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
-        onImagePasted: { image in
-          pcUIKitLogger.info("PostComposerViewUIKit: Image pasted into editor")
-          #if os(iOS)
-          pendingPasteCount += 1
-          Task {
-            defer { pendingPasteCount -= 1 }
-            await vm.handleMediaPaste([NSItemProvider(object: image)])
-          }
-          #endif
-        },
+        onMediaPasted: { attachPastedImages($0, to: vm) },
         onGenmojiDetected: { emojis in
           pcUIKitLogger.info("PostComposerViewUIKit: Detected genmoji: \(emojis)")
         },

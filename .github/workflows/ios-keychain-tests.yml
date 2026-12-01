@@ -209,6 +209,8 @@ jobs:
             -only-testing:CatbirdTests/CrossLanguageRealFFITests \
             -only-testing:CatbirdTests/DeviceApprovalStateTests \
             "-only-testing:CatbirdTests/$feed_preview_test" \
+            -only-testing:CatbirdTests/ComposerImageInputTests \
+            -only-testing:CatbirdUITests/InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder \
             "${circle_only_testing[@]}" \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \

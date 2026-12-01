@@ -10,6 +10,16 @@ final class InlineReplyComposerUITests: XCTestCase {
 
   override func tearDownWithError() throws { XCUIDevice.shared.orientation = .portrait }
 
+  func testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder() throws {
+    let app = launch(pasteImage: true)
+    let editor = try readyEditor(app)
+    editor.typeText("Testing image paste")
+    let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
+    XCTAssertEqual(updated["text"] as? String, "Testing image paste")
+    XCTAssertEqual(updated["draftText"] as? String, "Testing image paste")
+    XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
+  }
+
   func testLongInlineSourceKeepsEditorAcrossScrollAndRotation() throws {
     let app = launch()
     let editor = try readyEditor(app)
@@ -191,13 +201,14 @@ final class InlineReplyComposerUITests: XCTestCase {
 
   private let sourceURI = "at://did:plc:inlinereplyfixtureauthor/app.bsky.feed.post/inline-source"
 
-  private func launch(accessibilityLarge: Bool = false) -> XCUIApplication {
+  private func launch(accessibilityLarge: Bool = false, pasteImage: Bool = false) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["--inline-reply-ui-fixture", "--support-tip-storekit-test",
                            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                            "-defaultComposerLanguage", "en",
                            "-UIPreferredContentSizeCategoryName",
                            accessibilityLarge ? "UICTContentSizeCategoryAccessibilityL" : "UICTContentSizeCategoryL"]
+    if pasteImage { app.launchArguments.append("--inline-reply-test-image-paste") }
     app.launch()
     let open = app.buttons["inline-reply.open"]
     XCTAssertTrue(open.waitForExistence(timeout: 12), app.debugDescription)

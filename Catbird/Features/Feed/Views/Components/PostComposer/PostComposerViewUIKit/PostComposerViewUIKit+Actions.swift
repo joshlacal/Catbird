@@ -11,6 +11,15 @@ import PhotosUI
 private let pcActionsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Catbird", category: "PostComposerActions")
 
 extension PostComposerViewUIKit {
+  func attachPastedImages(_ providers: [NSItemProvider], to vm: PostComposerViewModel) {
+    guard !providers.isEmpty, !isSubmitting else { return }
+    pendingPasteCount += 1
+    Task { @MainActor in
+      defer { pendingPasteCount -= 1 }
+      await vm.handleMediaPaste(providers)
+    }
+  }
+
   
   func cancelAction(vm: PostComposerViewModel) {
     pcActionsLogger.info("PostComposerActions: Cancel tapped")

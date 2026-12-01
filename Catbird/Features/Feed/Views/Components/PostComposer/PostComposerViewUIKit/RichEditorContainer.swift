@@ -14,7 +14,7 @@ struct RichEditorContainer: View {
   @Binding var pendingSelectionRange: NSRange?
 
   let placeholder: String
-  let onImagePasted: (PlatformImage) -> Void
+  let onMediaPasted: ([NSItemProvider]) -> Void
   let onGenmojiDetected: ([String]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
@@ -48,7 +48,7 @@ struct RichEditorContainer: View {
       attributedText: $attributedText,
       linkFacets: $linkFacets,
       placeholder: placeholder,
-      onImagePasted: onImagePasted,
+      onImagePasted: { _ in },
       onGenmojiDetected: onGenmojiDetected,
       onTextChanged: nil,
       onAttributedTextAndCursorChanged: { attributed, cursor in
@@ -64,8 +64,7 @@ struct RichEditorContainer: View {
       linkFacets: $linkFacets,
       pendingSelectionRange: $pendingSelectionRange,
       placeholder: placeholder,
-      onImagePasted: onImagePasted,
-      onGenmojiDetected: onGenmojiDetected,
+      onMediaPasted: onMediaPasted,
       onTextChanged: onTextChanged,
       onLinkCreationRequested: onLinkCreationRequested,
       focusOnAppear: focusOnAppear,
