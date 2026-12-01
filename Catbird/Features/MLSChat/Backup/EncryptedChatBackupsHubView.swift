@@ -335,44 +335,75 @@ struct EncryptedChatBackupsHubView: View {
 
   private var heroCardContent: some View {
     VStack(alignment: .leading, spacing: Space.md) {
-      HStack(alignment: .top, spacing: Space.md) {
-        Image(systemName: viewModel.healthState.symbolName)
-          .catbirdSymbol(.prominent, weight: .semibold, renderingMode: .hierarchical)
-          .foregroundStyle(heroIconColor)
-          .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: Space.xs) {
-          HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-            Text(viewModel.healthState.headline)
-              .appFont(AppTextRole.headline)
-              .foregroundStyle(catbirdTheme.text(.primary))
-              .fixedSize(horizontal: false, vertical: true)
+      if dynamicTypeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: Space.sm) {
+          HStack(alignment: .center, spacing: Space.sm) {
+            Image(systemName: viewModel.healthState.symbolName)
+              .catbirdSymbol(.prominent, weight: .semibold, renderingMode: .hierarchical)
+              .foregroundStyle(heroIconColor)
+              .accessibilityHidden(true)
 
             Spacer(minLength: Space.xs)
 
             if viewModel.healthState.showsNotReadyBadge {
               CatbirdBadge("Not Ready", tone: .warning)
+                .fixedSize(horizontal: true, vertical: false)
             }
           }
 
-          Text(viewModel.heroSubtitle)
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(catbirdTheme.text(.secondary))
+          Text(viewModel.healthState.headline)
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(catbirdTheme.text(.primary))
             .fixedSize(horizontal: false, vertical: true)
 
-          let accountText = viewModel.accountDisplayLabel(appState: appState)
-          if !accountText.isEmpty {
-            Text(verbatim: accountText)
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(catbirdTheme.text(.tertiary))
-              .lineLimit(1)
-              .truncationMode(.middle)
-              .accessibilityIdentifier("labyrinth-account")
+          heroSubtitleAndAccount
+        }
+      } else {
+        HStack(alignment: .top, spacing: Space.md) {
+          Image(systemName: viewModel.healthState.symbolName)
+            .catbirdSymbol(.prominent, weight: .semibold, renderingMode: .hierarchical)
+            .foregroundStyle(heroIconColor)
+            .accessibilityHidden(true)
+
+          VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+              Text(viewModel.healthState.headline)
+                .appFont(AppTextRole.headline)
+                .foregroundStyle(catbirdTheme.text(.primary))
+                .fixedSize(horizontal: false, vertical: true)
+
+              Spacer(minLength: Space.xs)
+
+              if viewModel.healthState.showsNotReadyBadge {
+                CatbirdBadge("Not Ready", tone: .warning)
+                  .fixedSize(horizontal: true, vertical: false)
+              }
+            }
+
+            heroSubtitleAndAccount
           }
         }
       }
 
       heroPrimaryAction
+    }
+  }
+
+  @ViewBuilder
+  private var heroSubtitleAndAccount: some View {
+    Text(viewModel.heroSubtitle)
+      .appFont(AppTextRole.subheadline)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .fixedSize(horizontal: false, vertical: true)
+
+    let accountText = viewModel.accountDisplayLabel(appState: appState)
+    if !accountText.isEmpty {
+      Text(verbatim: accountText)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(catbirdTheme.text(.tertiary))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityIdentifier("labyrinth-account")
     }
   }
 
