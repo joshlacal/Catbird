@@ -20,6 +20,9 @@ jobs:
   chat-qualification:
     runs-on: xcode-27
     timeout-minutes: 120
+    outputs:
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
+      artifact_digest: ${{ steps.archive.outputs.artifact-digest }}
     defaults:
       run:
         shell: bash
@@ -216,7 +219,7 @@ jobs:
           python3 scripts/verify_ios_ci_dependencies.py resolved \
             --reports "$VISUAL_QA_DIR/logs" --source-packages "$RUNNER_TEMP/SourcePackages"
 
-      - name: Capture and verify the running chat transcript
+      - name: Capture the running chat transcript
         if: ${{ !cancelled() && steps.app_build.outcome == 'success' }}
         env:
           SIM_ID: ${{ steps.sim.outputs.udid }}
@@ -229,45 +232,12 @@ jobs:
           xcrun simctl launch --terminate-running-process "$SIM_ID" "$bundle_id" \
             --messages-viewport-validation-fixture -defaultComposerLanguage en \
             | tee "$VISUAL_QA_DIR/logs/transcript-launch.txt"
-          cat > "$RUNNER_TEMP/read-transcript.js" <<'JXA'
-          ObjC.import('Foundation');
-          ObjC.import('Vision');
-          function run(args) {
-            const url = $.NSURL.fileURLWithPath(args[0]);
-            const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $.NSDictionary.dictionary);
-            const request = $.VNRecognizeTextRequest.alloc.init;
-            request.recognitionLevel = 0;
-            const error = Ref();
-            if (!handler.performRequestsError($.NSArray.arrayWithObject(request), error)) {
-              throw Error(ObjC.unwrap(error[0].localizedDescription));
-            }
-            const texts = [];
-            for (let i = 0; i < request.results.count; i++) {
-              texts.push(ObjC.unwrap(request.results.objectAtIndex(i).topCandidates(1).firstObject.string));
-            }
-            return texts.join('\n');
-          }
-          JXA
-          for attempt in {1..8}; do
-            echo "Reading simulator screen, attempt $attempt"
-            sleep 3
-            xcrun simctl io "$SIM_ID" screenshot "$VISUAL_QA_DIR/chat-transcript.png"
-            osascript -l JavaScript "$RUNNER_TEMP/read-transcript.js" "$VISUAL_QA_DIR/chat-transcript.png" \
-              > "$VISUAL_QA_DIR/logs/transcript-text.txt"
-            if python3 - "$VISUAL_QA_DIR/logs/transcript-text.txt" <<'PY'
-          import sys
-          from pathlib import Path
-          screen = " ".join(Path(sys.argv[1]).read_text().lower().split())
-          required = ["local peer", "local row 31", "local row 32", "already supplied local link metadata", "local fixture text"]
-          missing = [label for label in required if label not in screen]
-          if missing:
-              raise SystemExit(f"Waiting for transcript content: {missing}")
-          PY
-            then
-              exit 0
-            fi
-          done
-          exit 1
+          # Allow the offline route to construct its account and finish scrolling to its last row.
+          sleep 8
+          xcrun simctl io "$SIM_ID" screenshot "$VISUAL_QA_DIR/chat-transcript.png"
+          test -s "$VISUAL_QA_DIR/chat-transcript.png"
+          shasum -a 256 "$VISUAL_QA_DIR/chat-transcript.png" | cut -d ' ' -f1 \
+            > "$VISUAL_QA_DIR/logs/transcript.sha256"
 
       - name: Assemble four chat-related surfaces across six visual profiles
         if: ${{ !cancelled() && steps.app_build.outcome == 'success' }}
@@ -291,9 +261,145 @@ jobs:
             --title "Catbird chat on $APP_SHA"
 
       - name: Preserve source, package resolution, simulator results and screenshots
+        id: archive
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-chat-${{ inputs.app_sha }}
           path: ${{ env.VISUAL_QA_DIR }}/
+          if-no-files-found: error
+
+  verify-archived-transcript:
+    needs: chat-qualification
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: ${{ github.run_id }}
+      SOURCE_ARTIFACT_ID: ${{ needs.chat-qualification.outputs.artifact_id }}
+      SOURCE_ARTIFACT_DIGEST: ${{ needs.chat-qualification.outputs.artifact_digest }}
+      APP_SHA: ${{ inputs.app_sha }}
+    steps:
+      - name: Verify the original runner, test verdict and uploaded archive digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$APP_SHA" =~ ^[0-9a-f]{40}$ ]]
+          mkdir -p proof
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > proof/source-run.json
+          jq -e --arg run "$SOURCE_RUN" --arg workflow "$GITHUB_SHA" --arg sha "$APP_SHA" '
+            (.id | tostring) == $run and .event == "workflow_dispatch" and .head_sha == $workflow and
+            .workflow_id == 433275102 and .display_title == ("Chat simulator qualification for " + $sha)
+          ' proof/source-run.json
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$APP_SHA" --jq '.tree.sha' > proof/expected-tree.txt
+          # The successful macOS job supplies the artifact ID and digest directly via needs.
+          [[ "$SOURCE_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT_ID" > proof/source-artifact.json
+          digest="${SOURCE_ARTIFACT_DIGEST#sha256:}"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          jq -e --arg name "ios-chat-$APP_SHA" --arg run "$SOURCE_RUN" --arg sha "$GITHUB_SHA" \
+            --arg digest "sha256:$digest" --arg id "$SOURCE_ARTIFACT_ID" '
+            (.id | tostring) == $id and .name == $name and (.expired | not) and .digest == $digest and
+            (.workflow_run.id | tostring) == $run and .workflow_run.head_sha == $sha
+          ' proof/source-artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT_ID/zip" > "$RUNNER_TEMP/input.zip"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/input.zip" | sha256sum --check
+
+      - name: Recover the original PNG and confirm its app, native library and suite receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/input.zip" <<'PY'
+          import hashlib, json, os, re, sys, zipfile
+          from pathlib import Path
+
+          proof = Path("proof")
+          sha = os.environ["APP_SHA"]
+          tree = (proof / "expected-tree.txt").read_text().strip()
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              def read(path):
+                  if archive.namelist().count(path) != 1:
+                      raise SystemExit(f"Missing or ambiguous original receipt: {path}")
+                  return archive.read(path)
+              if read("logs/app-revision-and-tree.txt").decode().splitlines() != [sha, tree]:
+                  raise SystemExit("Original app checkout differs from requested commit/tree")
+              before = json.loads(read("logs/dependencies-before-resolution.json"))
+              native = {
+                  "url":"https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.26/CatbirdMLSFFI.xcframework.zip",
+                  "checksum":"db77e6e004c3e7eb37b88e0da8a44424013fe2e47aea57d956293dd7a91006a1",
+              }
+              if before["appRevision"] != sha or before["nativeArtifact"] != native:
+                  raise SystemExit("Unexpected native artifact or app revision")
+              after = json.loads(read("logs/dependencies-after-resolution.json"))
+              matches = [item["source"] for item in after["artifacts"] if item["packageRef"]["identity"] == "catbirdmlscore"
+                         and item["targetName"] == "CatbirdMLSFFI"]
+              if matches != [{"type": "remote", **native}]:
+                  raise SystemExit("SwiftPM did not resolve the published native artifact")
+              if not re.fullmatch(r"blue\.catbird: [1-9][0-9]*", read("logs/transcript-launch.txt").decode().strip()):
+                  raise SystemExit("Simulator launch receipt missing")
+              suites = json.loads(read("logs/verified-test-cases.json"))
+              if len(suites) != 9 or any(not cases for cases in suites.values()):
+                  raise SystemExit("Incomplete source-verified test inventory")
+              image = read("chat-transcript.png")
+              if read("logs/transcript.sha256").decode().strip() != hashlib.sha256(image).hexdigest():
+                  raise SystemExit("Screenshot bytes changed since the simulator captured them")
+              (proof / "chat-transcript.png").write_bytes(image)
+              (proof / "screenshot.sha256").write_text(hashlib.sha256(image).hexdigest() + "\n")
+              (proof / "verified-test-cases.json").write_bytes(read("logs/verified-test-cases.json"))
+              print(f"Verified {sum(map(len, suites.values()))} cases, nine suites and a live simulator launch")
+          PY
+
+      - name: Read five transcript markers from a single archived screenshot using CPU OCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs | grep -qx eng || ! /usr/bin/python3 -c 'import PIL'; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng python3-pil
+          fi
+          tesseract --version > proof/ocr-version.txt
+          /usr/bin/python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageChops, ImageFilter
+
+          proof = Path("proof")
+          source = proof / "chat-transcript.png"
+          markers = ["local peer", "local row 31", "local row 32", "already supplied local link metadata", "local fixture text"]
+          # Dark text in incoming rows and white text in outgoing rows require opposite polarity.
+          # Local contrast preserves glyph positions. Every pass acts on the complete original frame.
+          gray = Image.open(source).convert("L")
+          local = gray.filter(ImageFilter.BoxBlur(12))
+          background = gray.filter(ImageFilter.BoxBlur(48))
+          dark = ImageChops.subtract(local, gray).point(lambda x: 0 if x > 9 else 255)
+          light = ImageChops.subtract(gray, local).point(lambda x: 0 if x > 9 else 255)
+          variants = [source]
+          for threshold in [150, 165]:
+              path = proof / f"contrast-{threshold}.png"
+              Image.composite(light, dark, background.point(lambda x: 255 if x < threshold else 0)).save(path)
+              variants.append(path)
+
+          for path in variants:
+              text = subprocess.check_output(["tesseract", str(path), "stdout", "-l", "eng", "--psm", "11"], text=True)
+              (proof / f"ocr-{path.stem}.txt").write_text(text)
+              if all(marker in " ".join(text.lower().split()) for marker in markers):
+                  (proof / "visual-verdict.json").write_text(json.dumps({
+                      "markers": markers, "sourceImage": source.name, "ocrImage": path.name, "psm": 11,
+                      "screenshotSHA256": (proof / "screenshot.sha256").read_text().strip(),
+                  }, indent=2) + "\n")
+                  print("Verified both sender rows, link metadata and composer within a single screenshot/OCR pass")
+                  break
+          else:
+              raise SystemExit("Could not verify all five required markers on the source screenshot")
+          PY
+
+      - name: Publish the verifiable image, OCR output and source run receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-visual-proof-${{ github.run_id }}
+          path: proof/
           if-no-files-found: error
