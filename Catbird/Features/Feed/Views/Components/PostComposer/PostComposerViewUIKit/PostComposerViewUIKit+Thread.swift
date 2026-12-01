@@ -136,15 +136,7 @@ extension PostComposerViewUIKit {
         linkFacets: $linkFacets,
         pendingSelectionRange: $pendingSelectionRange,
         placeholder: String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
-        onImagePasted: { image in
-          #if os(iOS)
-          pendingPasteCount += 1
-          Task {
-            defer { pendingPasteCount -= 1 }
-            await vm.handleMediaPaste([NSItemProvider(object: image)])
-          }
-        #endif
-      },
+      onMediaPasted: { attachPastedImages($0, to: vm) },
       onGenmojiDetected: { emojis in
         pcThreadLogger.info("PostComposerThread: Genmoji detected in thread entry: \(emojis)")
       },
@@ -284,7 +276,7 @@ extension PostComposerViewUIKit {
 #endif
               return nil
             }
-            if !providers.isEmpty { Task { await vm.handleMediaPaste(providers) } }
+            attachPastedImages(providers, to: vm)
           }
         )
         .padding(.top, 8)

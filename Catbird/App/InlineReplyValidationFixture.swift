@@ -6,12 +6,15 @@ import SwiftUI
 import UIKit
 
 /// Local data enters the ordinary scene sheet, composer creation and editing lease.
-/// The probe observes UIKit and recovery bytes; it never writes editor/model state.
+/// The probe observes UIKit and recovery bytes. A dedicated launch argument supplies a synthetic
+/// image through the real UIKit paste entry point, without writing the editor or model directly.
 @MainActor
 struct InlineReplyValidationFixture: View {
   static let launchArgument = "--inline-reply-ui-fixture"
   static let accountDID = "did:plc:inlinereplyfixtureviewer"
   static let sourceURI = "at://did:plc:inlinereplyfixtureauthor/app.bsky.feed.post/inline-source"
+  static let imagePasteArgument = "--inline-reply-test-image-paste"
+  static let imagePasteTrigger = "Testing image paste"
   static let sourceStart = "Inline source start marker."
   static let sourceEnd = "Inline source end marker."
 
@@ -243,6 +246,7 @@ private struct InlineReplyNativeProbe: UIViewRepresentable {
     weak var appState: AppState?
     private var timer: Timer?
     private let oracle = UILabel()
+    private var didSendImagePaste = false
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -282,6 +286,7 @@ private struct InlineReplyNativeProbe: UIViewRepresentable {
         "claim": session.activeClaim?.token.uuidString ?? "none",
         "minimized": session.isMinimized,
         "draftText": session.currentDraft?.postText ?? "",
+        "draftImageCount": session.currentDraft?.mediaItems.count ?? 0,
         "parentURI": session.currentDraft?.parentPostURI ?? "none",
         "hasDraft": session.currentDraft != nil,
         "hasRecovery": recovery != nil,
@@ -297,6 +302,20 @@ private struct InlineReplyNativeProbe: UIViewRepresentable {
         "interfaceOrientation": window.windowScene?.interfaceOrientation.rawValue ?? 0,
       ]
       if let editor {
+        if !didSendImagePaste,
+           ProcessInfo.processInfo.arguments.contains(InlineReplyValidationFixture.imagePasteArgument),
+           editor.isFirstResponder,
+           editor.text == InlineReplyValidationFixture.imagePasteTrigger {
+          didSendImagePaste = true
+          let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+            UIColor.label.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+          }
+          // Exercise the source used for paste and drop, not an injected model mutation.
+          Task { @MainActor [weak editor] in
+            editor?.paste(itemProviders: [NSItemProvider(object: image)])
+          }
+        }
         for inactive in editors where inactive !== editor && inactive.accessibilityIdentifier == "inline-reply.editor" {
           inactive.accessibilityIdentifier = "inline-reply.inactive-editor"
         }

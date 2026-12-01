@@ -28,7 +28,7 @@ struct ContainerGeometryTests {
     var heights: [CGFloat] = []
     var editor = EnhancedRichTextEditor(
       attributedText: .constant(draft), linkFacets: .constant([]), pendingSelectionRange: .constant(nil),
-      placeholder: "Reply", onImagePasted: { _ in }, onGenmojiDetected: { _ in },
+      placeholder: "Reply", onMediaPasted: { _ in },
       onTextChanged: { _, _ in }, onLinkCreationRequested: { _, _ in })
     editor.onTextViewCreated = { textView = $0 }
     editor.onHeightChange = { heights.append($0) }

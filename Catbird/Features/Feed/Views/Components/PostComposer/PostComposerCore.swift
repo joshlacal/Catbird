@@ -404,7 +404,9 @@ extension PostComposerViewModel {
             )
             return
         }
+        let context = mediaLoadContext()
         for item in items {
+            guard ownsMediaLoad(context), !Task.isCancelled else { return }
             guard mediaItems.count < maxImagesAllowed else {
                 alertItem = AlertItem(
                     title: String(localized: "Image Limit Reached", comment: "Alert title when post image limit is reached"),
@@ -412,54 +414,60 @@ extension PostComposerViewModel {
                 )
                 return
             }
-            if item.hasItemConformingToTypeIdentifier("public.image") {
-                do {
-                    if let data = try await item.loadItem(forTypeIdentifier: "public.image", options: nil) as? Data {
-                        // An animated GIF becomes a video; never decode or save it as a still.
-                        if isDataAnimatedGIF(data) {
-                            await processGIFAsVideoFromData(data)
-                            continue
-                        }
-
-                        var mediaItem = MediaItem()
-                        mediaItem.rawData = data
-                        // One background task decodes the thumbnail and writes the draft file.
-                        let (preview, draftFile) = await Self.prepareImageAttachment(
-                            data, writesDraftFile: ownsEditingDraft
-                        )
-                        if let preview {
-                            mediaItem.applyPreview(preview)
-                        }
-                        mediaItem.isLoading = false
-
-                        // The checks above ran before these awaits. A GIF from earlier in this
-                        // paste, a video or GIF picked meanwhile, or another paste or drop may
-                        // have changed what the post can hold.
-                        guard mediaItems.count < maxImagesAllowed else {
-                            releaseUnusedDraftImageFile(draftFile)
-                            alertItem = AlertItem(
-                                title: String(localized: "Image Limit Reached", comment: "Alert title when post image limit is reached"),
-                                message: String(localized: "A post can have up to \(maxImagesAllowed) images.", comment: "Alert message stating maximum number of images per post")
-                            )
-                            return
-                        }
-                        guard videoItem == nil, selectedGif == nil,
-                              !mediaItems.contains(where: { $0.isGifConversion }) else {
-                            releaseUnusedDraftImageFile(draftFile)
-                            alertItem = AlertItem(
-                                title: String(localized: "Can’t Add Image", comment: "Alert title when pasting an image while a video or GIF is already attached"),
-                                message: String(localized: "Remove the video or GIF to add images.", comment: "Alert message instructing user to remove video or GIF before pasting images")
-                            )
-                            return
-                        }
-                        mediaItems.append(mediaItem)
-                        if let draftFile {
-                            rememberDraftImageFile(draftFile, for: mediaItem.id, data: data, claim: editingClaim)
-                        }
-                    }
-                } catch {
-                    logger.error("Failed to process pasted media: \(error)")
+            do {
+                let data = try await ComposerImageInput.loadImage(from: item)
+                guard ownsMediaLoad(context), !Task.isCancelled else { return }
+                // An animated GIF becomes a video; never decode or save it as a still.
+                if isDataAnimatedGIF(data) {
+                    await processGIFAsVideoFromData(data)
+                    continue
                 }
+
+                let (preview, draftFile) = await Self.prepareImageAttachment(
+                    data, writesDraftFile: ownsEditingDraft
+                )
+                guard ownsMediaLoad(context), !Task.isCancelled else {
+                    releaseUnusedDraftImageFile(draftFile)
+                    return
+                }
+                guard let preview else { throw CocoaError(.fileReadCorruptFile) }
+
+                // Another paste or a photo/video picker can change the available slots while decoding.
+                guard mediaItems.count < maxImagesAllowed else {
+                    releaseUnusedDraftImageFile(draftFile)
+                    alertItem = AlertItem(
+                        title: String(localized: "Image Limit Reached", comment: "Alert title when post image limit is reached"),
+                        message: String(localized: "A post can have up to \(maxImagesAllowed) images.", comment: "Alert message stating maximum number of images per post")
+                    )
+                    return
+                }
+                guard videoItem == nil, selectedGif == nil,
+                      !mediaItems.contains(where: { $0.isGifConversion }) else {
+                    releaseUnusedDraftImageFile(draftFile)
+                    alertItem = AlertItem(
+                        title: String(localized: "Can’t Add Image", comment: "Alert title when pasting an image while a video or GIF is already attached"),
+                        message: String(localized: "Remove the video or GIF to add images.", comment: "Alert message instructing user to remove video or GIF before pasting images")
+                    )
+                    return
+                }
+
+                var mediaItem = MediaItem()
+                mediaItem.rawData = data
+                mediaItem.applyPreview(preview)
+                mediaItem.isLoading = false
+                mediaItems.append(mediaItem)
+                if let draftFile {
+                    rememberDraftImageFile(draftFile, for: mediaItem.id, data: data, claim: context.claim)
+                }
+                syncMediaStateToCurrentThread()
+                saveDraftIfNeeded()
+            } catch {
+                guard ownsMediaLoad(context), !Task.isCancelled else { return }
+                logger.error("Failed to process pasted media: \(error)")
+                alertItem = AlertItem(
+                    title: String(localized: "Couldn’t Load Image", comment: "Alert title when a pasted or dropped image fails to load"),
+                    message: String(localized: "Try pasting or dropping the image again.", comment: "Alert message when an image from the composer input cannot be read")
+                )
             }
         }
     }
