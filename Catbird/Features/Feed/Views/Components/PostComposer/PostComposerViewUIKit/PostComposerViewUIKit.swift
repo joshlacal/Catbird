@@ -452,6 +452,9 @@ struct PostComposerViewUIKit: View {
                       refresh: { await vm.refreshEncryptedKeys(circle: $0) }
                     )
                     .padding(.horizontal, 16)
+                  } else if appState.circlePermissionNeeded {
+                    EnableCirclesButton()
+                      .padding(.horizontal, Space.lg)
                   }
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
