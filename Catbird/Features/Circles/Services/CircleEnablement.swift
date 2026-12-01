@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import SwiftUI
 
 /// Grants the Circle Spaces permission for the active account, then checks Circles again.
 ///
