@@ -71,6 +71,12 @@ enum TileRuntimeScripts {
     }
     """
 
+  /// Convenience overload resolving `TileFitMode` into `(fitWidth, fitHeight)`.
+  static func documentStartHardeningScript(fit: TileFitMode?) -> String {
+    let dims = TileSizeResolver.fitDimensions(TileSizing(fit: fit))
+    return documentStartHardeningScript(fitWidth: dims.width, fitHeight: dims.height)
+  }
+
   /// Generates the document-start `WKUserScript` (`injectionTime: .atDocumentStart`,
   /// `forMainFrameOnly: false`) that hardens WebKit APIs, intercepts external anchor clicks,
   /// installs the internal host bridge channel, and optionally attaches a `ResizeObserver`
