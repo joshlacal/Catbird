@@ -1156,6 +1156,83 @@ struct SceneComposerEditingSessionTests {
     #expect(!emptyReplyVM.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
+  @Test("Detached saved-row recovery reason survives repeated restarts and stays local-only", arguments: [false, true])
+  func detachedRecoveryReasonSurvivesRepeatedRestarts(changedElsewhere: Bool) throws {
+    let fixture = try Fixture()
+    let sceneID = UUID()
+    let body = makeDraft("Edited before two restarts")
+    let original = try fixture.save(body)
+    let originalID = original.id
+    let scene = fixture.session(sceneID: sceneID)
+    _ = try scene.restoreSaved(DraftPostViewModel(draftPost: original))
+    scene.invalidate()
+
+    if changedElsewhere {
+      let otherScene = fixture.session()
+      defer { otherScene.invalidate() }
+      let otherClaim = try otherScene.restoreSaved(DraftPostViewModel(draftPost: original))
+      #expect(otherScene.update(makeDraft("Changed in another window"), claim: otherClaim))
+      let otherSnapshot = try #require(otherScene.snapshot())
+      _ = try otherScene.stash(otherSnapshot)
+    } else {
+      fixture.container.mainContext.delete(original)
+      try fixture.container.mainContext.save()
+    }
+
+    // First restart detaches from the changed/deleted saved row and rewrites the envelope.
+    let firstRestart = fixture.session(sceneID: sceneID)
+    #expect(firstRestart.currentDraft == body)
+    #expect(firstRestart.savedDraftID == nil)
+    #expect(firstRestart.lastIssue != nil)
+
+    // Simulate a second process termination before archiving (do not call firstRestart.invalidate()).
+    let secondRestart = fixture.session(sceneID: sceneID)
+    defer {
+      secondRestart.invalidate()
+      fixture.cleanUp()
+    }
+    #expect(secondRestart.currentDraft == body)
+    #expect(secondRestart.savedDraftID == nil)
+    #expect(secondRestart.lastIssue != nil)
+
+    _ = try secondRestart.beginNew()
+    let archivedRows = try fixture.persistence.fetchDrafts(for: fixture.accountDID)
+      .filter { $0.id != originalID }
+    let archived = try #require(archivedRows.first)
+    #expect(archivedRows.count == 1)
+    #expect(archived.remoteId == nil)
+    #expect(try archived.decodeDraft() == body)
+    let syncState = try fixture.persistence.syncState(for: archived)
+    let reason = try #require(syncState.recoveryReason)
+    #expect(!DraftSyncState.isLegacySessionRecoveryReason(reason))
+  }
+
+  @Test("Legacy v1 envelope JSON without detachedSavedRowRecoveryReason still restores")
+  func legacyEnvelopeWithoutDetachedReasonRestores() throws {
+    let fixture = try Fixture()
+    let sceneID = UUID()
+    let body = makeDraft("Persisted by older app version")
+    let key = SceneComposerEditingSession.persistenceKey(sceneID: sceneID, accountDID: fixture.accountDID)
+
+    let scene = fixture.session(sceneID: sceneID)
+    _ = try scene.beginNew(draft: body)
+    let encoded = try #require(fixture.defaults.data(forKey: key))
+    var jsonObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    jsonObject.removeValue(forKey: "detachedSavedRowRecoveryReason")
+    let legacyData = try JSONSerialization.data(withJSONObject: jsonObject)
+    fixture.defaults.set(legacyData, forKey: key)
+
+    let restored = fixture.session(sceneID: sceneID)
+    defer {
+      restored.invalidate()
+      fixture.cleanUp()
+    }
+    #expect(restored.hasMinimizedDraft)
+    #expect(restored.currentDraft == body)
+    #expect(restored.savedDraftID == nil)
+    #expect(restored.lastIssue == nil)
+  }
+
   @Test("A composer with text left open at teardown comes back as a minimized draft")
   func recoveryWithTextIsRestoredMinimized() throws {
     let fixture = try Fixture()

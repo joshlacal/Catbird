@@ -69,6 +69,7 @@ private struct ComposerMinimizedDraftEnvelope: Codable {
   let savedDraftID: UUID?
   let savedDraftBaseline: PostComposerDraft?
   let isMinimized: Bool
+  let detachedSavedRowRecoveryReason: String?
 }
 
 @MainActor
@@ -396,6 +397,7 @@ final class SceneComposerEditingSession {
         ) {
           savedDraftID = recoveryID
           savedDraftBaseline = previous.draft
+          detachedSavedRowRecoveryReason = nil
         }
       } catch {
         lastIssue = error.localizedDescription
@@ -551,7 +553,8 @@ final class SceneComposerEditingSession {
       version: 1, sceneID: sceneID, accountDID: accountDID,
       claimToken: snapshot.claim.token, revision: snapshot.revision,
       draft: snapshot.draft, savedDraftID: snapshot.savedDraftID,
-      savedDraftBaseline: savedDraftBaseline, isMinimized: isMinimized
+      savedDraftBaseline: savedDraftBaseline, isMinimized: isMinimized,
+      detachedSavedRowRecoveryReason: detachedSavedRowRecoveryReason
     ))
   }
 
@@ -660,13 +663,14 @@ final class SceneComposerEditingSession {
     var restoredSavedID: UUID?
     var baseline: PostComposerDraft?
     var recoveryIssue: String?
-    var detachedReason: String?
+    var detachedReason = envelope.detachedSavedRowRecoveryReason
     if let id = envelope.savedDraftID {
       do {
         let currentSaved = try manager.claimSavedDraft(id: id, claim: claim)
         if currentSaved == envelope.savedDraftBaseline {
           restoredSavedID = id
           baseline = currentSaved
+          detachedReason = nil
         } else {
           manager.releaseSavedDraft(id: id, claim: claim)
           recoveryIssue = String(
@@ -689,6 +693,8 @@ final class SceneComposerEditingSession {
           comment: "Banner shown when a draft recovered from a closed session could not reattach to a deleted or unavailable original draft"
         )
       }
+    } else if let detachedReason {
+      recoveryIssue = detachedReason
     }
     install(
       draft: envelope.draft, savedID: restoredSavedID, claim: claim,
