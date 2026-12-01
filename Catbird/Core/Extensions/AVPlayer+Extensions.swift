@@ -45,8 +45,12 @@ extension AVPlayer {
         if !isMuted { isMuted = true }
         if volume != 0 { volume = 0 }
         
-        // Favor responsive start over deep buffering
-        if automaticallyWaitsToMinimizeStalling { automaticallyWaitsToMinimizeStalling = false }
+        // A cold HLS stream can stall at 0:00 if play is requested before its first segment arrives.
+        // Let AVPlayer start once it has data, while retaining the small preview buffer below.
+        let waitsForHLS = (item.asset as? AVURLAsset)?.url.pathExtension.lowercased() == "m3u8"
+        if automaticallyWaitsToMinimizeStalling != waitsForHLS {
+            automaticallyWaitsToMinimizeStalling = waitsForHLS
+        }
         if item.preferredForwardBufferDuration != 2.0 { item.preferredForwardBufferDuration = 2.0 }
         
         // Cap quality for small, in-feed rendering to reduce CPU/GPU work

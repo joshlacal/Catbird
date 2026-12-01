@@ -178,6 +178,7 @@ jobs:
             circle_only_testing+=("-skip-testing:CatbirdTests/$test_id")
           done
           echo "Running ${#circle_suites[@]} Circle suites"
+          feed_preview_test="MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()"
 
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
           simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
@@ -207,6 +208,7 @@ jobs:
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \
             -only-testing:CatbirdTests/CrossLanguageRealFFITests \
             -only-testing:CatbirdTests/DeviceApprovalStateTests \
+            "-only-testing:CatbirdTests/$feed_preview_test" \
             "${circle_only_testing[@]}" \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \
@@ -261,6 +263,12 @@ jobs:
             exit 1
           fi
           echo "Keychain suites passed: $suite_tests discovered test cases; every Test Case result is exactly Passed"
+
+          feed_preview_prefixes="$(jq -nc --arg id "$feed_preview_test" '[$id]')"
+          if [[ "$(count_cases "$feed_preview_prefixes" passed)" -ne 1 ]]; then
+            echo "The streamed feed autoplay regression test did not pass on iOS" >&2
+            exit 1
+          fi
 
           # These app-host tests load the linked native CatbirdMLS library and
           # call it through the generated UniFFI bindings, so a broken or
