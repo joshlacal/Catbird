@@ -326,7 +326,10 @@ struct SceneComposerEditingSessionTests {
     #expect(recoveries.count == 1)
     let recovery = try #require(recoveries.first)
     #expect(try recovery.decodeDraft() == latest)
-    #expect(try fixture.persistence.syncState(for: recovery).recoveryReason != nil)
+    // A brand-new unsaved composition becomes a regular saved draft with no
+    // scary "Recovered from an earlier composer session." banner.
+    #expect(try fixture.persistence.syncState(for: recovery).recoveryReason == nil)
+    #expect(DraftPostViewModel(draftPost: recovery).recoveryReason == nil)
   }
 
   @Test("A stale provider or unregister cannot replace the current presentation's live typing")
@@ -1079,6 +1082,78 @@ struct SceneComposerEditingSessionTests {
     #expect(restored.currentDraft == nil)
     #expect(restored.activeClaim == nil)
     #expect(fixture.defaults.data(forKey: key) == nil)
+  }
+
+  @Test("An empty reply or whitespace-only composer is never archived into the saved drafts library")
+  func emptyReplyIsNotArchivedToLibrary() throws {
+    let fixture = try Fixture()
+    let scene = fixture.session()
+    defer { scene.invalidate(); fixture.cleanUp() }
+    let replyURI = "at://did:plc:source/app.bsky.feed.post/reply"
+
+    _ = try scene.beginNew(draft: makeDraft("", parentURI: replyURI))
+    _ = try scene.beginNew(draft: makeDraft("  \n\t ", parentURI: replyURI))
+    scene.invalidate()
+
+    #expect(try fixture.persistence.fetchDrafts(for: fixture.accountDID).isEmpty)
+    #expect(fixture.manager.savedDrafts.isEmpty)
+  }
+
+  @Test("Legacy session recovery metadata normalizes on load while real conflict copies remain untouched")
+  func legacySessionRecoveryNormalizesOnLoad() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+
+    // 1. Legacy local draft stamped with the old blanket session-recovery string.
+    let routine = try fixture.save(makeDraft("Normal saved post"))
+    var legacyState = DraftSyncState()
+    legacyState.recoveryReason = "Recovered from an earlier composer session."
+    try fixture.persistence.saveSyncState(legacyState, for: routine)
+
+    // 2. Real remote conflict copy (must stay untouched).
+    let conflict = try fixture.save(makeDraft("Conflicting local edit"))
+    var conflictState = DraftSyncState()
+    conflictState.recoveryReason = "Another app changed this draft. Your previous version was kept here."
+    try fixture.persistence.saveSyncState(conflictState, for: conflict)
+
+    // 3. Remotely deleted draft copy (must stay untouched).
+    let deletedRemote = try fixture.save(makeDraft("Deleted on Bluesky"))
+    deletedRemote.remoteId = "3k4duaz5vfs2b"
+    var deletedState = DraftSyncState()
+    deletedState.recoveryReason = "No longer available on Bluesky. This device’s copy was kept."
+    try fixture.persistence.saveSyncState(deletedState, for: deletedRemote)
+
+    // 4. Pre-existing empty reply row with blank previewText and legacy recovery banner.
+    let emptyReplyDraft = makeDraft(
+      "",
+      parentURI: "at://did:plc:source/app.bsky.feed.post/reply",
+      entries: [CodableThreadEntry(from: ThreadEntry(), parentPost: nil, quotedPost: nil)]
+    )
+    let emptyReply = try DraftPost.create(from: emptyReplyDraft, accountDID: fixture.accountDID)
+    emptyReply.previewText = ""
+    emptyReply.syncMetadata = try JSONEncoder().encode(legacyState)
+    fixture.container.mainContext.insert(emptyReply)
+    try fixture.container.mainContext.save()
+
+    fixture.manager.configureForTesting(modelContext: fixture.container.mainContext)
+    let byID = Dictionary(uniqueKeysWithValues: fixture.manager.savedDrafts.map { ($0.id, $0) })
+
+    let routineVM = try #require(byID[routine.id])
+    #expect(routineVM.recoveryReason == nil)
+    #expect(routineVM.canSyncToBluesky)
+    #expect(routine.syncMetadata == nil)
+
+    let conflictVM = try #require(byID[conflict.id])
+    #expect(conflictVM.recoveryReason == "Another app changed this draft. Your previous version was kept here.")
+
+    let deletedVM = try #require(byID[deletedRemote.id])
+    #expect(deletedVM.recoveryReason == "No longer available on Bluesky. This device’s copy was kept.")
+
+    let emptyReplyVM = try #require(byID[emptyReply.id])
+    #expect(emptyReplyVM.recoveryReason == nil)
+    #expect(emptyReplyVM.isLocalOnly)
+    #expect(!emptyReplyVM.hasBodyText)
+    #expect(!emptyReplyVM.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
   @Test("A composer with text left open at teardown comes back as a minimized draft")

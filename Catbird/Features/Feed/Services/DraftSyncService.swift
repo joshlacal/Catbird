@@ -373,6 +373,25 @@ struct DraftSyncState: Codable {
   var deletedAt: Date?
   var recoveryReason: String?
   var issue: String?
+
+  var isEmpty: Bool {
+    baselineLocal == nil && baselineRemote == nil && pendingCreate == nil
+      && pendingCreateExcludedIDs == nil && deletedAt == nil
+      && recoveryReason == nil && issue == nil
+  }
+
+  /// Legacy blanket subtitle previously stamped on every minimized or replaced
+  /// unsaved composer draft. Used only to migrate pre-existing rows cleanly.
+  static func isLegacySessionRecoveryReason(_ reason: String) -> Bool {
+    if reason == "Recovered from an earlier composer session." {
+      return true
+    }
+    let localized = String(
+      localized: "Recovered from an earlier composer session.",
+      comment: "Banner message shown when an unsaved post draft is recovered after an interruption"
+    )
+    return reason == localized
+  }
 }
 
 struct DraftRemoteRecord: Sendable {
@@ -491,14 +510,16 @@ enum DraftWireEnvelope {
   }
 }
 
-enum DraftSyncFailure: LocalizedError {
-  case accountChanged, incompleteListing, http(Int), malformedResponse
+enum DraftSyncFailure: LocalizedError, Equatable {
+  case accountChanged, incompleteListing, draftLimitReached, http(Int), malformedResponse
   var errorDescription: String? {
     switch self {
     case .accountChanged:
       return String(localized: "Draft sync paused because the account changed.", comment: "Status error when draft sync stops after switching accounts")
     case .incompleteListing:
       return String(localized: "Bluesky’s draft list could not be read completely. Your drafts are safe on this device.", comment: "Error when remote drafts cannot be listed completely")
+    case .draftLimitReached:
+      return String(localized: "Bluesky’s draft limit was reached. Your new drafts are saved on this device.", comment: "Error when the Bluesky remote draft limit is reached")
     case .http:
       return String(localized: "Bluesky could not sync drafts. Your drafts are safe on this device. Pull to retry.", comment: "Error when syncing drafts with Bluesky fails over HTTP")
     case .malformedResponse:
@@ -525,6 +546,7 @@ extension DraftSyncTransport {
 /// replay under a different identity. Each operation performs exactly one XRPC.
 @MainActor
 private final class AppViewDraftTransport: DraftSyncTransport {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "DraftSyncService")
   let client: ATProtoClient
   let identity: AuthContinuitySnapshot
 
@@ -536,10 +558,11 @@ private final class AppViewDraftTransport: DraftSyncTransport {
   private func request(_ method: String, body: Data? = nil, cursor: String? = nil) async throws -> Data {
     let client = self.client
     let endpoint = method.contains(".") ? method : "app.bsky.draft." + method
+    let activeCursor = cursor.flatMap { $0.isEmpty ? nil : $0 }
     let result = try await client.performGeneratedRequestWithExactAuthContinuity(matching: identity) {
       let network = await client.networkService
       let query = method == "getDrafts"
-        ? [URLQueryItem(name: "limit", value: "100")] + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+        ? [URLQueryItem(name: "limit", value: "100")] + (activeCursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
         : nil
       let request = try await network.createURLRequest(
         endpoint: endpoint, method: body == nil ? "GET" : "POST",
@@ -549,7 +572,16 @@ private final class AppViewDraftTransport: DraftSyncTransport {
       let (data, response) = try await network.performRequestReturningHTTPErrorResponses(
         request, skipTokenRefresh: false, additionalHeaders: service.map { ["atproto-proxy": $0] }
       )
-      guard (200...299).contains(response.statusCode) else { throw DraftSyncFailure.http(response.statusCode) }
+      guard (200...299).contains(response.statusCode) else {
+        if response.statusCode == 400,
+           let errorObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           errorObject["error"] as? String == "DraftLimitReached" {
+          Self.logger.warning("Draft sync hit DraftLimitReached on \(endpoint, privacy: .public)")
+          throw DraftSyncFailure.draftLimitReached
+        }
+        Self.logger.warning("Draft sync HTTP \(response.statusCode, privacy: .public) on \(endpoint, privacy: .public)")
+        throw DraftSyncFailure.http(response.statusCode)
+      }
       return data
     }
     guard case .performed(let data) = result else { throw DraftSyncFailure.accountChanged }
@@ -558,23 +590,7 @@ private final class AppViewDraftTransport: DraftSyncTransport {
 
   func list(cursor: String?) async throws -> DraftRemotePage {
     let data = try await request("getDrafts", cursor: cursor)
-    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let drafts = object["drafts"] as? [[String: Any]] else { throw DraftSyncFailure.malformedResponse }
-    let records = try drafts.map { object -> DraftRemoteRecord in
-      // Validate required fields through the canonical generated schema while
-      // retaining the original raw draft object alongside it.
-      let data = try JSONSerialization.data(withJSONObject: object)
-      let view = try JSONDecoder().decode(AppBskyDraftDefs.DraftView.self, from: data)
-      guard let raw = object["draft"] as? [String: Any] else { throw DraftSyncFailure.malformedResponse }
-      return DraftRemoteRecord(
-        id: view.id.toString(), payload: try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]),
-        createdAt: view.createdAt.date, updatedAt: view.updatedAt.date
-      )
-    }
-    if let cursor = object["cursor"], !(cursor is String), !(cursor is NSNull) {
-      throw DraftSyncFailure.malformedResponse
-    }
-    return DraftRemotePage(records: records, cursor: object["cursor"] as? String)
+    return try DraftSyncService.parseRemotePage(from: data)
   }
 
   func interactionDefaults() async throws -> AppBskyActorDefs.PostInteractionSettingsPref? {
@@ -608,6 +624,10 @@ private final class AppViewDraftTransport: DraftSyncTransport {
 
 @MainActor
 final class DraftSyncService {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "DraftSyncService")
+  static let legacyLocalOnlyIssue =
+    "Kept on this device: this draft uses content Bluesky’s draft format cannot represent."
+
   private let persistence: DraftPersistence
   private let clientProvider: @MainActor () -> ATProtoClient?
   private let accountProvider: @MainActor () -> String?
@@ -711,6 +731,44 @@ final class DraftSyncService {
     return AppViewDraftTransport(client: client, identity: identity)
   }
 
+  /// Parses a raw `app.bsky.draft.getDrafts` JSON payload while preserving unknown
+  /// draft fields. Bluesky's protobuf-backed AppView emits `"cursor": ""` when
+  /// there is no next page; empty cursors normalize to `nil`.
+  static func parseRemotePage(from data: Data) throws -> DraftRemotePage {
+    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let drafts = object["drafts"] as? [[String: Any]] else {
+      throw DraftSyncFailure.malformedResponse
+    }
+    let records = try drafts.map { object -> DraftRemoteRecord in
+      // Validate required fields through the canonical generated schema while
+      // retaining the original raw draft object alongside it.
+      let itemData = try JSONSerialization.data(withJSONObject: object)
+      let view = try JSONDecoder().decode(AppBskyDraftDefs.DraftView.self, from: itemData)
+      guard let raw = object["draft"] as? [String: Any] else {
+        throw DraftSyncFailure.malformedResponse
+      }
+      return DraftRemoteRecord(
+        id: view.id.toString(),
+        payload: try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]),
+        createdAt: view.createdAt.date,
+        updatedAt: view.updatedAt.date
+      )
+    }
+    let cursor: String?
+    if let rawCursor = object["cursor"] {
+      if rawCursor is NSNull {
+        cursor = nil
+      } else if let string = rawCursor as? String {
+        cursor = string.isEmpty ? nil : string
+      } else {
+        throw DraftSyncFailure.malformedResponse
+      }
+    } else {
+      cursor = nil
+    }
+    return DraftRemotePage(records: records, cursor: cursor)
+  }
+
   /// No mutations follow a partial/failed listing. Cursor cycles and duplicate
   /// IDs with differing content are incomplete snapshots, never deletion proof.
   static func readAll(_ transport: any DraftSyncTransport) async throws -> [String: DraftRemoteRecord] {
@@ -724,8 +782,11 @@ final class DraftSyncService {
         if let old = records[record.id], old.payload != record.payload { throw DraftSyncFailure.incompleteListing }
         records[record.id] = record
       }
-      if page.cursor == nil { return records }
-      guard let next = page.cursor, seenCursors.insert(next).inserted else { throw DraftSyncFailure.incompleteListing }
+      // Bluesky's AppView returns an empty string cursor ("") on the final page
+      // (protobuf default for unset string). Treat both nil and "" as end-of-list,
+      // matching Bluesky's social-app and Petrel's XRPCPages.
+      guard let next = page.cursor, !next.isEmpty else { return records }
+      guard seenCursors.insert(next).inserted else { throw DraftSyncFailure.incompleteListing }
       cursor = next
       // Bound a malicious or nonterminating service; do not reconcile the prefix.
       guard seenCursors.count < 1_000 else { throw DraftSyncFailure.incompleteListing }
@@ -779,7 +840,10 @@ final class DraftSyncService {
             } else {
               // Listing is not a transactional snapshot (including timestamp
               // cursor ties). Keep this row recoverable and never recreate it.
-              state.recoveryReason = "No longer available on Bluesky. This device’s copy was kept."
+              state.recoveryReason = String(
+                localized: "No longer available on Bluesky. This device’s copy was kept.",
+                comment: "Reason shown when a remotely deleted draft is retained locally"
+              )
               try persistence.saveSyncState(state, for: local)
             }
           } else if state.recoveryReason == nil {
@@ -792,6 +856,7 @@ final class DraftSyncService {
     } catch is CancellationError {
       // Local content and durable operations remain available for the next run.
     } catch {
+      Self.logger.warning("Draft sync failed: \(String(describing: error), privacy: .public)")
       if accountProvider() == accountDID { lastIssue = error.localizedDescription }
     }
   }
@@ -836,11 +901,14 @@ final class DraftSyncService {
   private func create(_ local: DraftPost, state initial: DraftSyncState, transport: any DraftSyncTransport, account: String, knownRemoteIDs: Set<String>) async throws {
     var draft = try local.decodeDraft()
     var state = initial
-    // A Circle draft stays on this device by design, so it is skipped without a sync issue.
-    guard draft.circleDestination == nil else { return }
-    guard DraftSyncTranslator.isSyncable(draft) else {
-      state.issue = "Kept on this device: this draft uses content Bluesky’s draft format cannot represent."
-      try persistence.saveSyncState(state, for: local)
+    // Local-only drafts (Circles, replies, GIFs, audio, outline tags, etc.)
+    // stay on this device by design and are indicated quietly in the UI rather
+    // than stamped with a sync error banner.
+    guard draft.circleDestination == nil, DraftSyncTranslator.isSyncable(draft) else {
+      if state.issue == Self.legacyLocalOnlyIssue {
+        state.issue = nil
+        try persistence.saveSyncState(state, for: local)
+      }
       return
     }
     if draft.hasDraftInteractionSettings != true {
@@ -877,7 +945,16 @@ final class DraftSyncService {
     } catch {
       // A response lost after server commit is ambiguous. Retain the sent bytes
       // so the next complete pull can recover the identity without duplicating.
-      if case DraftSyncFailure.http(let status) = error, (400..<500).contains(status) {
+      let isDefinitiveClientRejection: Bool
+      switch error {
+      case DraftSyncFailure.http(let status) where (400..<500).contains(status):
+        isDefinitiveClientRejection = true
+      case DraftSyncFailure.draftLimitReached:
+        isDefinitiveClientRejection = true
+      default:
+        isDefinitiveClientRejection = false
+      }
+      if isDefinitiveClientRejection {
         state = try persistence.syncState(for: local)
         state.pendingCreate = nil
         state.pendingCreateExcludedIDs = nil

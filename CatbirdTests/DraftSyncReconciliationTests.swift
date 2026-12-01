@@ -63,6 +63,104 @@ struct DraftSyncReconciliationTests {
     #expect(try store.fetchDrafts(for: account).count == 601)
   }
 
+  @Test("Empty string cursor terminates listing cleanly like Bluesky AppView responses")
+  func emptyStringCursorEndsListingCleanly() async throws {
+    let store = try store()
+    _ = try store.saveDraft(draft("Local"), accountDID: account)
+    let network = MockDraftTransport()
+    network.pages = [
+      DraftRemotePage(records: [try remote("3k4duaz5vfs2b", text: "From Bluesky")], cursor: "")
+    ]
+    let service = service(store, transport: network, account: { account })
+    await service.syncDrafts(accountDID: account)
+    #expect(service.lastIssue == nil)
+    #expect(network.operations == ["list", "create"])
+    #expect(Set(try store.fetchDrafts(for: account).map { try $0.decodeDraft().postText }) == ["From Bluesky", "Local"])
+  }
+
+  @Test("Multi-page listing terminates cleanly when the final page returns an empty cursor")
+  func finalPageWithEmptyCursorTerminates() async throws {
+    let store = try store()
+    let network = MockDraftTransport()
+    network.pages = [
+      DraftRemotePage(records: [try remote("3k4duaz5vfs2b", text: "Page 1")], cursor: "2026-12-01T22:00:00.000Z"),
+      DraftRemotePage(records: [], cursor: "")
+    ]
+    let service = service(store, transport: network, account: { account })
+    await service.syncDrafts(accountDID: account)
+    #expect(service.lastIssue == nil)
+    #expect(network.operations == ["list", "list"])
+    #expect(try store.fetchDrafts(for: account).map { try $0.decodeDraft().postText } == ["Page 1"])
+  }
+
+  @Test("Raw getDrafts wire parsing normalizes empty and null cursors and rejects invalid cursor types")
+  func parseRemotePageNormalizesCursors() throws {
+    // Exact 25-byte payload observed from Bluesky AppView for empty draft lists.
+    let emptyPayload = Data(#"{"cursor":"","drafts":[]}"#.utf8)
+    let emptyPage = try DraftSyncService.parseRemotePage(from: emptyPayload)
+    #expect(emptyPage.records.isEmpty)
+    #expect(emptyPage.cursor == nil)
+
+    let singleDraftWithEmptyCursor = Data(#"{"cursor":"","drafts":[{"id":"3k4duaz5vfs2b","draft":{"posts":[{"text":"Hello from bsky"}]},"createdAt":"2026-12-01T22:00:00.000Z","updatedAt":"2026-12-01T22:05:00.000Z"}]}"#.utf8)
+    let singlePage = try DraftSyncService.parseRemotePage(from: singleDraftWithEmptyCursor)
+    #expect(singlePage.records.count == 1)
+    #expect(singlePage.records.first?.id == "3k4duaz5vfs2b")
+    #expect(singlePage.cursor == nil)
+
+    let nullCursor = Data(#"{"cursor":null,"drafts":[]}"#.utf8)
+    #expect(try DraftSyncService.parseRemotePage(from: nullCursor).cursor == nil)
+
+    let advancingCursor = Data(#"{"cursor":"2026-12-01T22:05:00.000Z","drafts":[]}"#.utf8)
+    #expect(try DraftSyncService.parseRemotePage(from: advancingCursor).cursor == "2026-12-01T22:05:00.000Z")
+
+    let invalidCursor = Data(#"{"cursor":123,"drafts":[]}"#.utf8)
+    #expect(throws: DraftSyncFailure.malformedResponse) {
+      _ = try DraftSyncService.parseRemotePage(from: invalidCursor)
+    }
+  }
+
+  @Test("Local-only reply drafts stay on device without stamping a sync error and clear stale legacy issues")
+  func localOnlyReplySkipsUploadWithoutError() async throws {
+    let store = try store()
+    let reply = PostComposerDraft(
+      postText: "Local reply", mediaItems: [], videoItem: nil, selectedGif: nil,
+      selectedLanguages: [], selectedLabels: [], outlineTags: [], threadEntries: [],
+      isThreadMode: false, currentThreadIndex: 0,
+      parentPostURI: "at://did:plc:author/app.bsky.feed.post/3k4duaz5vfs2b",
+      quotedPostURI: nil
+    )
+    let id = try store.saveDraft(reply, accountDID: account)
+    let model = try #require(try store.fetchDraftModel(id: id))
+    var legacyState = DraftSyncState()
+    legacyState.issue = DraftSyncService.legacyLocalOnlyIssue
+    try store.saveSyncState(legacyState, for: model)
+
+    let network = MockDraftTransport()
+    let service = service(store, transport: network, account: { account })
+    await service.syncDrafts(accountDID: account)
+    #expect(service.lastIssue == nil)
+    #expect(network.operations == ["list"])
+    #expect(model.remoteId == nil)
+    #expect(try store.syncState(for: model).issue == nil)
+    let vm = DraftPostViewModel(draftPost: model)
+    #expect(vm.isLocalOnly)
+    #expect(!vm.canSyncToBluesky)
+    #expect(vm.syncIssue == nil)
+  }
+
+  @Test("Draft limit rejection clears pending create and reports limit failure")
+  func draftLimitRejectionClearsPendingCreate() async throws {
+    let store = try store()
+    let id = try store.saveDraft(draft("Over limit"), accountDID: account)
+    let network = MockDraftTransport()
+    network.draftLimitReached = true
+    let service = service(store, transport: network, account: { account })
+    await service.syncDrafts(accountDID: account)
+    let local = try #require(try store.fetchDraftModel(id: id))
+    #expect(try store.syncState(for: local).pendingCreate == nil)
+    #expect(service.lastIssue == DraftSyncFailure.draftLimitReached.localizedDescription)
+  }
+
   @Test("A cursor cycle does not reconcile a partial list")
   func cursorCycleDoesNotDeleteOrPush() async throws {
     let store = try store()
@@ -490,6 +588,7 @@ private final class MockDraftTransport: DraftSyncTransport {
   var failCreate = false
   var loseCreateResponse = false
   var createRejection: Int?
+  var draftLimitReached = false
   var preferences: AppBskyActorDefs.PostInteractionSettingsPref?
   var onList: (() -> Void)?
   var onCreate: (() throws -> Void)?
@@ -507,6 +606,7 @@ private final class MockDraftTransport: DraftSyncTransport {
 
   func create(payload: Data) async throws -> String {
     operations.append("create")
+    if draftLimitReached { throw DraftSyncFailure.draftLimitReached }
     if let createRejection { throw DraftSyncFailure.http(createRejection) }
     if failCreate { throw URLError(.networkConnectionLost) }
     records.append(.init(id: "created", payload: payload, createdAt: Date(), updatedAt: Date()))

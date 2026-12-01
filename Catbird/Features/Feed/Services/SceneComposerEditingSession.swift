@@ -98,6 +98,7 @@ final class SceneComposerEditingSession {
   @ObservationIgnored private var liveDraftProvider: LiveDraftProvider?
   @ObservationIgnored private var isFlushingLiveDraft = false
   @ObservationIgnored private var savedDraftBaseline: PostComposerDraft?
+  @ObservationIgnored private var detachedSavedRowRecoveryReason: String?
   @ObservationIgnored private var isInvalidated = false
   /// Draft photo files the active composition created (CodableMediaItem.writeImageData). When the
   /// composition ends (discarded, posted, saved as a draft, closed as an empty reply, or
@@ -389,7 +390,10 @@ final class SceneComposerEditingSession {
       do {
         // Closed windows may never get their SceneStorage identity back. Keep
         // new content discoverable in the library as well as the scoped key.
-        if let recoveryID = try manager.preserveEditingRecovery(previous) {
+        if let recoveryID = try manager.preserveEditingRecovery(
+          previous,
+          recoveryReason: detachedSavedRowRecoveryReason
+        ) {
           savedDraftID = recoveryID
           savedDraftBaseline = previous.draft
         }
@@ -454,7 +458,8 @@ final class SceneComposerEditingSession {
 
   private func install(
     draft: PostComposerDraft, savedID: UUID?, claim: ComposerDraftClaim,
-    minimized: Bool, baseline: PostComposerDraft? = nil
+    minimized: Bool, baseline: PostComposerDraft? = nil,
+    detachedSavedRowReason: String? = nil
   ) {
     persistTask?.cancel()
     persistTask = nil
@@ -466,6 +471,7 @@ final class SceneComposerEditingSession {
     currentDraft = draft
     savedDraftID = savedID
     savedDraftBaseline = baseline
+    detachedSavedRowRecoveryReason = detachedSavedRowReason
     activeClaim = claim
     revision = 0
     isMinimized = minimized
@@ -510,6 +516,7 @@ final class SceneComposerEditingSession {
     currentDraft = nil
     savedDraftID = nil
     savedDraftBaseline = nil
+    detachedSavedRowRecoveryReason = nil
     revision &+= 1
     isMinimized = false
     createdDraftImageFiles = []
@@ -550,7 +557,7 @@ final class SceneComposerEditingSession {
 
   @discardableResult
   private func archiveRecovery(_ snapshot: ComposerEditingSnapshot) throws -> UUID? {
-    try manager.preserveEditingRecovery(snapshot)
+    try manager.preserveEditingRecovery(snapshot, recoveryReason: detachedSavedRowRecoveryReason)
   }
 
   private func persistCurrentRecovery() throws {
@@ -611,7 +618,11 @@ final class SceneComposerEditingSession {
     }
     guard let previous = snapshot(), previous.savedDraftID != nil else { return }
     do {
-      let recoveryID = try manager.preserveEditingRecovery(previous)
+      let conflictReason = String(
+        localized: "Kept separately because the original draft changed.",
+        comment: "Banner shown when a draft edited concurrently was kept as a separate local copy"
+      )
+      let recoveryID = try manager.preserveEditingRecovery(previous, recoveryReason: conflictReason)
       if let recoveryID {
         _ = try manager.claimSavedDraft(id: recoveryID, claim: previous.claim)
       }
@@ -622,6 +633,7 @@ final class SceneComposerEditingSession {
       persistTask = nil
       savedDraftID = recoveryID
       savedDraftBaseline = recoveryID == nil ? nil : previous.draft
+      detachedSavedRowRecoveryReason = recoveryID == nil ? conflictReason : nil
       revision &+= 1
       try persistCurrentRecovery()
     } catch {
@@ -648,6 +660,7 @@ final class SceneComposerEditingSession {
     var restoredSavedID: UUID?
     var baseline: PostComposerDraft?
     var recoveryIssue: String?
+    var detachedReason: String?
     if let id = envelope.savedDraftID {
       do {
         let currentSaved = try manager.claimSavedDraft(id: id, claim: claim)
@@ -660,6 +673,10 @@ final class SceneComposerEditingSession {
             localized: "The saved draft changed in another window. Your recovered content is a separate draft.",
             comment: "Notice when a recovered draft diverges from a saved draft modified in another window"
           )
+          detachedReason = String(
+            localized: "Kept separately because the original draft changed.",
+            comment: "Banner shown when a draft edited concurrently was kept as a separate local copy"
+          )
         }
       } catch {
         manager.releaseSavedDraft(id: id, claim: claim)
@@ -667,11 +684,15 @@ final class SceneComposerEditingSession {
           localized: "The original saved draft cannot be edited here. Your recovered content is a separate draft.",
           comment: "Notice when a recovered draft cannot reattach to its original saved draft"
         )
+        detachedReason = String(
+          localized: "Kept separately because the original draft was no longer available.",
+          comment: "Banner shown when a draft recovered from a closed session could not reattach to a deleted or unavailable original draft"
+        )
       }
     }
     install(
       draft: envelope.draft, savedID: restoredSavedID, claim: claim,
-      minimized: true, baseline: baseline
+      minimized: true, baseline: baseline, detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
     catch { recoveryIssue = error.localizedDescription }
@@ -709,13 +730,7 @@ extension PostComposerDraft {
   }
 
   var hasRecoverableContent: Bool {
-    !postText.isEmpty || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
-      || parentPostURI != nil || quotedPostURI != nil || !outlineTags.isEmpty
-      || pendingAudioURLString != nil
-      || threadEntries.contains {
-        !$0.text.isEmpty || !$0.mediaItems.isEmpty || $0.videoItem != nil
-          || $0.selectedGif != nil || $0.parentPostURI != nil || $0.quotedPostURI != nil
-      }
+    hasMeaningfulContent
   }
 }
 

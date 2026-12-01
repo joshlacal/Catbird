@@ -225,6 +225,93 @@ final class SocialComponentLayoutTests: XCTestCase {
     }
   }
 
+  func testSavedDraftsSyncEnabledHidesBlanketRecoveryAndRendersCleanRows() async throws {
+    try await withFixture { state, _ in
+      let container = try ModelContainer(for: DraftPost.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+      let synced = try DraftPost.create(from: SocialActionsFixtureData.draft("i use my own app idk what you guys are talking about."), accountDID: state.userDID)
+      let syncedDraft = try synced.decodeDraft()
+      let syncedPayload = try DraftWireEnvelope.encode(DraftSyncTranslator.remoteDraft(
+        from: syncedDraft, deviceId: DraftSyncService.deviceId, deviceName: DraftSyncService.deviceName
+      ))
+      synced.remoteId = "3k4duaz5vfs2b"
+      var syncedState = DraftSyncState()
+      syncedState.baselineLocal = syncedDraft
+      syncedState.baselineRemote = syncedPayload
+      synced.syncMetadata = try JSONEncoder().encode(syncedState)
+      synced.modifiedDate = Date().addingTimeInterval(-3600)
+
+      let quoteDraft = PostComposerDraft(
+        postText: "THIS GUY DOESNT EVEN LIKE CHINA! LET ME GO INSTEAD",
+        mediaItems: [], videoItem: nil, selectedGif: nil,
+        selectedLanguages: [], selectedLabels: [], outlineTags: [], threadEntries: [],
+        isThreadMode: false, currentThreadIndex: 0,
+        parentPostURI: nil,
+        quotedPostURI: "at://did:plc:author/app.bsky.feed.post/3k4duaz5vfs2b",
+        quotedPostCID: "bafyreia6lqbkx5cocvtf4pbbmbfyosfwf54izqgiqbbiudqlhjcxkhbxie"
+      )
+      let legacyQuote = try DraftPost.create(from: quoteDraft, accountDID: state.userDID)
+      var legacyState = DraftSyncState()
+      legacyState.recoveryReason = "Recovered from an earlier composer session."
+      legacyQuote.syncMetadata = try JSONEncoder().encode(legacyState)
+      legacyQuote.modifiedDate = Date().addingTimeInterval(-7200)
+
+      let replyDraft = PostComposerDraft(
+        postText: "Great point, will follow up later.",
+        mediaItems: [], videoItem: nil, selectedGif: nil,
+        selectedLanguages: [], selectedLabels: [], outlineTags: [], threadEntries: [],
+        isThreadMode: false, currentThreadIndex: 0,
+        parentPostURI: "at://did:plc:author/app.bsky.feed.post/3k4duaz5vfs2b",
+        quotedPostURI: nil
+      )
+      let reply = try DraftPost.create(from: replyDraft, accountDID: state.userDID)
+      reply.modifiedDate = Date().addingTimeInterval(-60)
+
+      let conflict = try DraftPost.create(from: SocialActionsFixtureData.draft("Earlier wording kept after another app edited this draft."), accountDID: state.userDID)
+      var conflictState = DraftSyncState()
+      conflictState.recoveryReason = "Another app changed this draft. Your previous version was kept here."
+      conflict.syncMetadata = try JSONEncoder().encode(conflictState)
+      conflict.modifiedDate = Date().addingTimeInterval(-10_800)
+
+      for draft in [synced, legacyQuote, reply, conflict] { container.mainContext.insert(draft) }
+      try container.mainContext.save()
+
+      state.composerDraftManager.configureForTesting(modelContext: container.mainContext)
+      let persistence = DraftPersistence(modelContext: container.mainContext)
+      let emptyTransport = EmptyCursorDraftTransport(records: [
+        DraftRemoteRecord(id: "3k4duaz5vfs2b", payload: syncedPayload, createdAt: synced.createdDate, updatedAt: synced.modifiedDate)
+      ])
+      state.composerDraftManager.useDraftSyncServiceForTesting(
+        DraftSyncService(
+          persistence: persistence,
+          clientProvider: { nil },
+          accountProvider: { state.userDID },
+          enabledProvider: { true },
+          transportProvider: { _ in emptyTransport }
+        )
+      )
+
+      let list = DraftsListView(appState: state) { _ in }
+        .preferredColorScheme(.dark)
+      try await self.captureSizes(
+        component: "saved-drafts-synced-dark", state: state, content: list,
+        expectedText: { name in
+          name == "short"
+            ? ["Drafts"]
+            : ["Drafts", "On this device", "my own app", "THIS GUY DOESNT EVEN LIKE CHINA"]
+        }
+      ) { _ in
+        XCTAssertTrue(state.composerDraftManager.isDraftSyncEnabled)
+        XCTAssertNil(state.composerDraftManager.draftSyncIssue)
+        XCTAssertEqual(state.composerDraftManager.savedDrafts.count, 4)
+        let byID = Dictionary(uniqueKeysWithValues: state.composerDraftManager.savedDrafts.map { ($0.id, $0) })
+        XCTAssertNil(byID[legacyQuote.id]?.recoveryReason)
+        XCTAssertNil(byID[synced.id]?.recoveryReason)
+        XCTAssertEqual(byID[conflict.id]?.recoveryReason, "Another app changed this draft. Your previous version was kept here.")
+        XCTAssertEqual(byID[reply.id]?.isLocalOnly, true)
+      }
+    }
+  }
+
   func testShareRecipientSearchRetainsQueryAndResultsAcrossSizes() async throws {
     try await withFixture { state, _ in
       var queries: [String] = []
@@ -485,5 +572,24 @@ private struct ProfileLayoutContent: View {
       }
     }
   }
+}
+#endif
+
+#if os(iOS)
+@MainActor
+private final class EmptyCursorDraftTransport: DraftSyncTransport {
+  var records: [DraftRemoteRecord]
+  init(records: [DraftRemoteRecord]) { self.records = records }
+  func list(cursor: String?) async throws -> DraftRemotePage {
+    // Mirrors live Bluesky AppView returning empty string cursor on final page.
+    DraftRemotePage(records: records, cursor: "")
+  }
+  func create(payload: Data) async throws -> String {
+    let id = "3k4duaz5vfs2c"
+    records.append(DraftRemoteRecord(id: id, payload: payload, createdAt: Date(), updatedAt: Date()))
+    return id
+  }
+  func update(id: String, payload: Data) async throws {}
+  func delete(id: String) async throws {}
 }
 #endif
