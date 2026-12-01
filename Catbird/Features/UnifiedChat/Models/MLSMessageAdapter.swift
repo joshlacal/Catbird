@@ -1,5 +1,6 @@
 import CatbirdMLSCore
 import Foundation
+import os
 import Petrel
 import PetrelCatbird
 
@@ -81,6 +82,9 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   }
 
   private final class Backing: Sendable {
+    // Every change to row content creates a new backing. Position within a group
+    // is computed separately because it also depends on neighboring messages.
+    let renderSignature = OSAllocatedUnfairLock<String?>(initialState: nil)
     let metadata: MessageMetadata
     let diffableID: String
     let currentUserDID: String
@@ -573,6 +577,15 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   var id: String { metadata.id }
 
   var text: String { metadata.text }
+
+  var renderSignature: String {
+    backing.renderSignature.withLock { cached in
+      if let cached { return cached }
+      let signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      cached = signature
+      return signature
+    }
+  }
 
   var isSystemMessage: Bool { metadata.isSystemMessage }
 
