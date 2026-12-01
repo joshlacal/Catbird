@@ -1,211 +1,381 @@
+import NukeUI
 import SwiftUI
-import WebKit
-import OSLog
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - TileLiveView
 
-/// Renders a DASL Web Tile as a live, sandboxed WebView
-/// Uses WebKit for SwiftUI (iOS 26+) with full security isolation
-#if compiler(>=6.2)
-@available(iOS 26.0, macOS 26.0, *)
+/// Renders an active, sandboxed DASL Web Tile on iOS 18+ and macOS 15.6+
+/// inside either an inline feed card (`isExpandedSheet == false`) or an expanded modal sheet.
 struct TileLiveView: View {
-  let tile: TileEmbedData
-  let resources: [String: CachedTileResource]
-  var onDismiss: (() -> Void)?
+  let manifest: TileManifest
+  let authorDID: String
+  let pdsURL: URL
+  let iconURL: URL?
+  let isExpandedSheet: Bool
+  let resourceLoader: TileResourceLoader
+  let onExpand: (() -> Void)?
+  let onDismiss: (() -> Void)?
 
-  @State private var page: WebPage?
-  @State private var isLoading = true
-  @State private var loadError: String?
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+  @Environment(\.containerViewportSize) private var containerViewportSize
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "TileLiveView")
+  @State private var containerSize = CGSize(width: 320, height: 360)
+  @State private var resolvedHeight: CGFloat
+  @State private var loadState: TileWebViewLoadState = .loading
+  @State private var activeBridge: TileProtocolBridge?
+  @State private var pendingLinkRequest: TilePendingLinkRequest?
+
+  init(
+    manifest: TileManifest,
+    authorDID: String,
+    pdsURL: URL,
+    iconURL: URL? = nil,
+    isExpandedSheet: Bool = false,
+    resourceLoader: TileResourceLoader = .shared,
+    onExpand: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
+  ) {
+    self.manifest = manifest
+    self.authorDID = authorDID
+    self.pdsURL = pdsURL
+    self.iconURL = iconURL
+    self.isExpandedSheet = isExpandedSheet
+    self.resourceLoader = resourceLoader
+    self.onExpand = onExpand
+    self.onDismiss = onDismiss
+
+    let initialLimits = TileSizeLimits(
+      minWidth: 320,
+      minHeight: TileSizeResolver.sizeFloor,
+      maxWidth: 320,
+      maxHeight: Self.defaultInlineMaxHeight
+    )
+    let initialSize = TileSizeResolver.resolveSize(
+      sizing: manifest.sizing,
+      limits: initialLimits,
+      fallback: TileSize(width: 320, height: 360)
+    )
+    self._resolvedHeight = State(initialValue: CGFloat(initialSize.height))
+  }
+
+  init(
+    resolved: ResolvedTile,
+    iconURL: URL? = nil,
+    isExpandedSheet: Bool = false,
+    resourceLoader: TileResourceLoader = .shared,
+    onExpand: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
+  ) {
+    self.init(
+      manifest: resolved.record.tile,
+      authorDID: resolved.authorDID,
+      pdsURL: resolved.pdsURL,
+      iconURL: iconURL,
+      isExpandedSheet: isExpandedSheet,
+      resourceLoader: resourceLoader,
+      onExpand: onExpand,
+      onDismiss: onDismiss
+    )
+  }
 
   var body: some View {
     VStack(spacing: 0) {
-      // Title bar
-      titleBar
-
-      // Tile content
-      Group {
-        if let page {
-          WebView(page)
-            .webViewBackForwardNavigationGestures(.disabled)
-            .webViewMagnificationGestures(.disabled)
-        } else if let error = loadError {
-          errorView(error)
-        } else {
-          loadingView
+      TileLiveHeaderBar(
+        title: manifest.name,
+        iconURL: iconURL,
+        isExpandedSheet: isExpandedSheet,
+        onExpand: onExpand,
+        onDismiss: onDismiss
+      )
+      CatbirdHairline()
+      webViewContainer
+    }
+    .modifier(TileLiveChromeModifier(isExpandedSheet: isExpandedSheet))
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+      guard newSize.width > 0 else { return }
+      if abs(newSize.width - containerSize.width) > 1 || abs(newSize.height - containerSize.height) > 1 {
+        containerSize = newSize
+      }
+    }
+    .alert(
+      "Open external link?",
+      isPresented: linkAlertIsPresented,
+      presenting: pendingLinkRequest
+    ) { request in
+      Button("Open") {
+        let target = request
+        pendingLinkRequest = nil
+        Task { @MainActor in
+          let opened = await TileExternalLinkOpener.openInSystemBrowser(target.url)
+          activeBridge?.resolvePendingLink(target, opened: opened)
         }
       }
-      .frame(maxWidth: .infinity)
-      .frame(
-        idealHeight: CGFloat(tile.sizing?.height ?? 400)
-      )
-    }
-    .catbirdCard(.embed)
-    .task {
-      await setupTile()
+      Button("Cancel", role: .cancel) {
+        let target = request
+        pendingLinkRequest = nil
+        activeBridge?.resolvePendingLink(target, opened: false)
+      }
+    } message: { request in
+      Text(verbatim: Self.linkConfirmationMessage(for: request.url))
     }
   }
 
-  // MARK: - Title Bar
+  // MARK: - Subviews
 
-  private var titleBar: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "square.grid.2x2.fill")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.secondary)
+  private var webViewContainer: some View {
+    ZStack {
+      TileWebView(
+        manifest: manifest,
+        authorDID: authorDID,
+        pdsURL: pdsURL,
+        limits: currentHostLimits,
+        isScrollEnabled: isExpandedSheet,
+        resourceLoader: resourceLoader,
+        capabilities: .standalone,
+        onLinkRequest: { request in
+          pendingLinkRequest = request
+        },
+        onSizeChange: { newSize in
+          handleTileSizeChange(newSize)
+        },
+        onLoadStateChange: { newState in
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+            loadState = newState
+          }
+        },
+        onBridgeReady: { bridge in
+          activeBridge = bridge
+        }
+      )
 
-      Text(tile.name)
-        .appFont(AppTextRole.caption)
-        .fontWeight(.medium)
+      if loadState == .loading {
+        VStack(spacing: Space.sm) {
+          BirdSpinner(size: AvatarSize.lg)
+          Text("Loading tile…")
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+        }
+        .padding(Space.md)
+        .catbirdGlass(.regular, in: Radius.md.shape)
+      } else if case .failed(let message) = loadState {
+        CatbirdNotice(
+          tone: .error,
+          title: Text("Couldn’t load tile"),
+          message: Text(verbatim: message)
+        )
+        .padding(Space.md)
+      }
+    }
+    .modifier(TileWebViewFrameModifier(isExpandedSheet: isExpandedSheet, resolvedHeight: resolvedHeight))
+    .background(catbirdTheme.surface(.card))
+  }
+
+  // MARK: - Sizing & Link Helpers
+
+  private var linkAlertIsPresented: Binding<Bool> {
+    Binding(
+      get: { pendingLinkRequest != nil },
+      set: { isPresented in
+        if !isPresented, let request = pendingLinkRequest {
+          pendingLinkRequest = nil
+          activeBridge?.resolvePendingLink(request, opened: false)
+        }
+      }
+    )
+  }
+
+  private var currentHostLimits: TileSizeLimits {
+    let width = max(TileSizeResolver.sizeFloor, Int(containerSize.width.rounded()))
+    if isExpandedSheet {
+      let availableHeight = max(
+        TileSizeResolver.sizeFloor,
+        Int(max(containerSize.height - ControlHeight.lg, 360).rounded())
+      )
+      return TileSizeLimits(
+        minWidth: width,
+        minHeight: TileSizeResolver.sizeFloor,
+        maxWidth: width,
+        maxHeight: availableHeight
+      )
+    }
+    return TileSizeLimits(
+      minWidth: width,
+      minHeight: TileSizeResolver.sizeFloor,
+      maxWidth: width,
+      maxHeight: inlineMaxHeight
+    )
+  }
+
+  private var inlineMaxHeight: Int {
+    if let viewportHeight = containerViewportSize?.height, viewportHeight > 0 {
+      return max(TileSizeResolver.sizeFloor, min(Int((viewportHeight * 0.65).rounded()), Self.defaultInlineMaxHeight))
+    }
+    return Self.defaultInlineMaxHeight
+  }
+
+  private static let defaultInlineMaxHeight = 560
+
+  private func handleTileSizeChange(_ newSize: TileSize) {
+    let nextHeight = CGFloat(newSize.height)
+    guard abs(nextHeight - resolvedHeight) > 0.5 else { return }
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      resolvedHeight = nextHeight
+    }
+    if !isExpandedSheet {
+      invalidateFeedRowHeight?()
+    }
+  }
+
+  /// Formats the native `tp-link` confirmation message showing the host and full un-truncated URL.
+  static func linkConfirmationMessage(for url: URL) -> String {
+    if let host = url.host, !host.isEmpty {
+      return "\(host)\n\n\(url.absoluteString)"
+    }
+    return url.absoluteString
+  }
+}
+
+// MARK: - Header Bar
+
+private struct TileLiveHeaderBar: View {
+  let title: String
+  let iconURL: URL?
+  let isExpandedSheet: Bool
+  let onExpand: (() -> Void)?
+  let onDismiss: (() -> Void)?
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  var body: some View {
+    HStack(spacing: Space.sm) {
+      headerIcon
+
+      Text(verbatim: title)
+        .appFont(AppTextRole.caption.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.primary))
         .lineLimit(1)
 
-      Spacer()
+      Spacer(minLength: 0)
+
+      if !isExpandedSheet, let onExpand {
+        CatbirdIconButton(
+          systemImage: "arrow.up.left.and.arrow.down.right",
+          label: "Expand Tile",
+          kind: .quiet,
+          size: .sm,
+          action: onExpand
+        )
+      }
 
       if let onDismiss {
         CatbirdIconButton(
           systemImage: "xmark",
-          label: Text("Close Tile"),
+          label: "Close Tile",
           kind: .quiet,
           size: .sm,
           action: onDismiss
         )
       }
     }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 6)
-    .background(.bar)
-  }
-
-  // MARK: - Loading / Error
-
-  private var loadingView: some View {
-    VStack(spacing: 8) {
-      ProgressView()
-      Text("Loading tile…")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color.gray.opacity(0.05))
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.xs)
+    .background(catbirdTheme.surface(.elevated))
   }
 
   @ViewBuilder
-  private func errorView(_ error: String) -> some View {
-    VStack(spacing: 8) {
-      Image(systemName: "exclamationmark.triangle")
-        .appFont(AppTextRole.title2)
-        .foregroundStyle(.secondary)
-      Text("Failed to load tile")
-        .appFont(AppTextRole.caption)
-        .fontWeight(.medium)
-      Text(error)
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-    }
-    .padding()
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color.gray.opacity(0.05))
-  }
-
-  // MARK: - Setup
-
-  @MainActor
-  private func setupTile() async {
-    let tileCID = tile.tileCID
-    let scheme = TileURLSchemeHandler.scheme(for: tileCID)
-
-    // Create scheme handler with tile resources
-    let handler = TileURLSchemeHandler(resources: resources)
-
-    // Configure WebPage with security restrictions
-    var config = WebPage.Configuration()
-    config.websiteDataStore = .nonPersistent()
-    config.suppressesIncrementalRendering = true
-
-    // Register custom scheme handler
-    guard let urlScheme = URLScheme(scheme) else {
-      loadError = String(localized: "Invalid tile scheme", comment: "Error when custom URL scheme for a web tile is invalid")
-      isLoading = false
-      return
-    }
-    config.urlSchemeHandlers[urlScheme] = handler
-
-    // Create navigation decider that blocks all external navigation
-    var decider = TileNavigationDecider(allowedScheme: scheme)
-
-    let webPage = WebPage(configuration: config, navigationDecider: decider)
-
-    // Load the root resource
-    guard let rootURL = URL(string: "\(scheme):///") else {
-      loadError = String(localized: "Invalid tile root URL", comment: "Error when root URL for a web tile cannot be constructed")
-      isLoading = false
-      return
-    }
-
-    do {
-      for try await event in webPage.load(URLRequest(url: rootURL)) {
-        switch event {
-        case .committed:
-          logger.debug("Tile navigation committed: \(tileCID, privacy: .public)")
-        case .finished:
-          logger.debug("Tile loaded: \(tileCID, privacy: .public)")
-          page = webPage
-          isLoading = false
-        default:
-          break
+  private var headerIcon: some View {
+    if let iconURL {
+      LazyImage(url: iconURL) { state in
+        if let image = state.image {
+          image
+            .resizable()
+            .scaledToFill()
+        } else {
+          headerIconFallback
         }
       }
-    } catch {
-      logger.error("Tile load failed: \(error.localizedDescription, privacy: .public)")
-      loadError = error.localizedDescription
-      isLoading = false
+      .frame(width: AvatarSize.xs, height: AvatarSize.xs)
+      .catbirdClip(.xs)
+    } else {
+      headerIconFallback
+    }
+  }
+
+  private var headerIconFallback: some View {
+    Image(systemName: "square.grid.2x2.fill")
+      .appFont(AppTextRole.caption2)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .frame(width: AvatarSize.xs, height: AvatarSize.xs)
+      .accessibilityHidden(true)
+  }
+}
+
+// MARK: - Layout Modifiers
+
+private struct TileLiveChromeModifier: ViewModifier {
+  let isExpandedSheet: Bool
+
+  func body(content: Content) -> some View {
+    if isExpandedSheet {
+      content
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      content
+        .catbirdCard(.embed)
     }
   }
 }
 
-// MARK: - TileNavigationDecider
+private struct TileWebViewFrameModifier: ViewModifier {
+  let isExpandedSheet: Bool
+  let resolvedHeight: CGFloat
 
-/// Blocks all navigation except within the tile's own custom scheme
-@available(iOS 26.0, macOS 26.0, *)
-@MainActor
-struct TileNavigationDecider: WebPage.NavigationDeciding {
-  private let allowedScheme: String
-  private let logger = Logger(subsystem: "blue.catbird", category: "TileNavigationDecider")
-
-  init(allowedScheme: String) {
-    self.allowedScheme = allowedScheme
-  }
-
-  mutating func decidePolicy(
-    for action: WebPage.NavigationAction,
-    preferences: inout WebPage.NavigationPreferences
-  ) async -> WKNavigationActionPolicy {
-    let url = action.request.url
-    let scheme = url?.scheme ?? ""
-
-    if scheme == allowedScheme || scheme == "blob" || scheme == "data" {
-      return .allow
+  func body(content: Content) -> some View {
+    if isExpandedSheet {
+      content
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      content
+        .frame(maxWidth: .infinity)
+        .frame(height: resolvedHeight)
     }
-
-    // Block all external navigation
-    logger.warning(
-      "Blocked external navigation to: \(url?.absoluteString ?? "nil", privacy: .public)"
-    )
-    return .cancel
   }
 }
-#else
-struct TileLiveView: View {
-  let tile: TileEmbedData
-  let resources: [String: CachedTileResource]
-  var onDismiss: (() -> Void)?
+
+// MARK: - TileExpandedSheetView
+
+/// Presents a live Web Tile inside standardized `CatbirdSheetChrome` with full viewport scrolling.
+struct TileExpandedSheetView: View {
+  let resolved: ResolvedTile
+  let iconURL: URL?
+  let resourceLoader: TileResourceLoader
+  let onDismiss: () -> Void
+
+  init(
+    resolved: ResolvedTile,
+    iconURL: URL? = nil,
+    resourceLoader: TileResourceLoader = .shared,
+    onDismiss: @escaping () -> Void
+  ) {
+    self.resolved = resolved
+    self.iconURL = iconURL
+    self.resourceLoader = resourceLoader
+    self.onDismiss = onDismiss
+  }
 
   var body: some View {
-    Text("Live tiles require iOS 26 or later")
-      .appFont(AppTextRole.caption2)
-      .foregroundStyle(.secondary)
+    TileLiveView(
+      resolved: resolved,
+      iconURL: iconURL,
+      isExpandedSheet: true,
+      resourceLoader: resourceLoader,
+      onExpand: nil,
+      onDismiss: onDismiss
+    )
+    .catbirdSheetChrome(detents: [.large], dragIndicator: .visible, cornerRadius: .xl)
   }
 }
-#endif

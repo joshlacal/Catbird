@@ -115,6 +115,15 @@ private var isCatbirdKitGallery: Bool {
   #endif
 }
 
+private var isCatbirdWebTilesQA: Bool {
+  #if DEBUG
+  UserDefaults.standard.bool(forKey: "CatbirdWebTilesQA")
+    || ProcessInfo.processInfo.arguments.contains("--web-tiles-qa")
+  #else
+  false
+  #endif
+}
+
 private var isCatbirdCatalog: Bool {
   #if DEBUG
   CatbirdCatalogLaunchConfig.isRequested
@@ -133,7 +142,7 @@ private var isFixtureGallery: Bool {
 
 /// Any presentation fixture: skips account bootstrap, MLS lifecycle, and URL handling.
 private var isPresentationUIFixture: Bool {
-  isCatbirdKitGallery || isCatbirdCatalog || isFixtureGallery || isConversationKindUIFixture || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture || isModerationUIFixture || isFeedPerformanceFixture
+  isCatbirdKitGallery || isCatbirdWebTilesQA || isCatbirdCatalog || isFixtureGallery || isConversationKindUIFixture || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture || isModerationUIFixture || isFeedPerformanceFixture
 }
 
 private var isOnboardingIntelUIFixture: Bool {
@@ -914,7 +923,7 @@ struct CatbirdApp: App {
 
   // MARK: - Initialization
   init() {
-    if !shouldDeferSupportTipStartupForLocalTesting && !isCatbirdCatalog && !isCatbirdKitGallery && !isFixtureGallery {
+    if !shouldDeferSupportTipStartupForLocalTesting && !isCatbirdCatalog && !isCatbirdKitGallery && !isCatbirdWebTilesQA && !isFixtureGallery {
       SupportTipStore.shared.start()
     }
     if isPresentationUIFixture { return }
@@ -1161,6 +1170,8 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             CatbirdCatalogHost()
           } else if isCatbirdKitGallery {
             CatbirdKitGallery()
+          } else if isCatbirdWebTilesQA {
+            TileQAGalleryView()
           } else if isFixtureGallery {
             FixtureGalleryView()
           } else if UserDefaults.standard.bool(forKey: "BirdSpinnerPlayground") {
