@@ -417,6 +417,7 @@ struct TileRuntimeAndBridgeTests {
           dataImportFailed: false,
           syncXHRError: null,
           rtcUndefined: typeof RTCPeerConnection === 'undefined',
+          geolocationUndefined: typeof navigator.geolocation === 'undefined',
           windowOpenIsNull: window.open('https://example.com/') === null
         };
 
@@ -459,6 +460,7 @@ struct TileRuntimeAndBridgeTests {
 
     var observedSizes: [TileSize] = []
     var observedStates: [TileWebViewLoadState] = []
+    var capturedBridge: TileProtocolBridge?
     var capturedWebView: WKWebView?
 
     let tileView = TileWebView(
@@ -471,6 +473,7 @@ struct TileRuntimeAndBridgeTests {
       capabilities: .standalone,
       onSizeChange: { size in observedSizes.append(size) },
       onLoadStateChange: { state in observedStates.append(state) },
+      onBridgeReady: { bridge in capturedBridge = bridge },
       onWebViewCreated: { webView in capturedWebView = webView }
     )
 
@@ -485,7 +488,12 @@ struct TileRuntimeAndBridgeTests {
     {
       hostVC.view.isHidden = true
       hostWindow.addSubview(hostVC.view)
+      hostVC.view.layoutIfNeeded()
     }
+
+    // Callbacks must NOT fire synchronously during makeUIView (SwiftUI drops @State writes there).
+    #expect(capturedBridge == nil, "onBridgeReady must deliver asynchronously outside makeUIView")
+    #expect(capturedWebView == nil, "onWebViewCreated must deliver asynchronously outside makeUIView")
 
     defer {
       hostVC.view.removeFromSuperview()
@@ -496,6 +504,7 @@ struct TileRuntimeAndBridgeTests {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }
 
+    #expect(capturedBridge != nil, "onBridgeReady must deliver bridge asynchronously before load")
     #expect(observedStates.contains(.ready), "TileWebView never reached .ready; states=\(observedStates)")
     #expect(observedSizes.contains(where: { $0.height == 480 }), "Expected settled height 480 in \(observedSizes)")
 
@@ -523,6 +532,7 @@ struct TileRuntimeAndBridgeTests {
     #expect((report["dataImportFailed"] as? Bool) == true, "data.js import must fail 404 in standalone: \(report)")
     #expect((report["syncXHRError"] as? String) == "InvalidAccessError", "Sync XHR must throw InvalidAccessError: \(report)")
     #expect((report["rtcUndefined"] as? Bool) == true, "RTCPeerConnection must be undefined: \(report)")
+    #expect((report["geolocationUndefined"] as? Bool) == true, "navigator.geolocation must be undefined: \(report)")
     #expect((report["windowOpenIsNull"] as? Bool) == true, "window.open must return null: \(report)")
     #endif
   }

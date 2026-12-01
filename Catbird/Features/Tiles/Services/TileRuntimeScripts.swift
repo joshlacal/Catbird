@@ -190,8 +190,8 @@ private extension TileRuntimeScripts {
     var rtcGlobals = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate', 'RTCIceTransport'];
     for (var i = 0; i < rtcGlobals.length; i++) { lockProperty(globalThis, rtcGlobals[i], undefined); }
     var blockedSendBeacon = function sendBeacon() { return false; };
-    try { if (typeof Navigator !== 'undefined' && Navigator.prototype) { lockProperty(Navigator.prototype, 'sendBeacon', blockedSendBeacon); lockProperty(Navigator.prototype, 'mediaDevices', undefined); } } catch (_) {}
-    try { if (typeof navigator !== 'undefined' && navigator) { lockProperty(navigator, 'sendBeacon', blockedSendBeacon); lockProperty(navigator, 'mediaDevices', undefined); } } catch (_) {}
+    try { if (typeof Navigator !== 'undefined' && Navigator.prototype) { lockProperty(Navigator.prototype, 'sendBeacon', blockedSendBeacon); lockProperty(Navigator.prototype, 'mediaDevices', undefined); lockProperty(Navigator.prototype, 'geolocation', undefined); } } catch (_) {}
+    try { if (typeof navigator !== 'undefined' && navigator) { lockProperty(navigator, 'sendBeacon', blockedSendBeacon); lockProperty(navigator, 'mediaDevices', undefined); lockProperty(navigator, 'geolocation', undefined); } } catch (_) {}
     try {
       if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && typeof XMLHttpRequest.prototype.open === 'function') {
         var origXHROpen = XMLHttpRequest.prototype.open;

@@ -226,21 +226,19 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
 
   func startLoading(webView: WKWebView) {
     bridge.attach(to: webView)
-    onBridgeReady?(bridge)
-    onWebViewCreated?(webView)
-    onLoadStateChange?(.loading)
-
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] observed, _ in
       Task { @MainActor [weak self] in
         guard let self, !self.hasTornDown, let title = observed.title, !title.isEmpty else { return }
         self.onTitleChange?(title)
       }
     }
-
+    // Deliver callbacks asynchronously outside makeUIView/makeNSView so SwiftUI `@State` writes stick.
     loadTask = Task { @MainActor [weak self, weak webView] in
-      guard let self, let webView else { return }
+      guard let self, let webView, !Task.isCancelled, !self.hasTornDown else { return }
+      self.onBridgeReady?(self.bridge)
+      self.onWebViewCreated?(webView)
+      self.onLoadStateChange?(.loading)
       do {
-        // Fail-closed: compile & attach the egress kill-switch rule list BEFORE loading the tile.
         let ruleList = try await TileContentRuleListStore.shared.compiledRuleList()
         guard !Task.isCancelled, !self.hasTornDown else { return }
         webView.configuration.userContentController.add(ruleList)
@@ -256,6 +254,8 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
   func update(from config: TileWebView) {
     onTitleChange = config.onTitleChange
     onLoadStateChange = config.onLoadStateChange
+    onBridgeReady = config.onBridgeReady
+    onWebViewCreated = config.onWebViewCreated
     bridge.onLinkRequest = config.onLinkRequest
     bridge.onSizeChange = config.onSizeChange
     if config.limits != lastLimits {
@@ -267,21 +267,14 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
   func teardown(webView: WKWebView) {
     guard !hasTornDown else { return }
     hasTornDown = true
-    loadTask?.cancel()
-    loadTask = nil
-    titleObservation?.invalidate()
-    titleObservation = nil
-
+    loadTask?.cancel(); loadTask = nil
+    titleObservation?.invalidate(); titleObservation = nil
     webView.pauseAllMediaPlayback()
     webView.stopLoading()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
-
     let controller = webView.configuration.userContentController
-    controller.removeScriptMessageHandler(
-      forName: TileRuntimeScripts.bridgeHandlerName,
-      contentWorld: .page
-    )
+    controller.removeScriptMessageHandler(forName: TileRuntimeScripts.bridgeHandlerName, contentWorld: .page)
     controller.removeAllUserScripts()
     controller.removeAllContentRuleLists()
 
