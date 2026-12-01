@@ -72,9 +72,11 @@ final class DeviceApprovalModel {
           appState.mlsDeviceIdentityMismatch = false
         }
       } catch {
+        // `loaded` is non-nil only when the server's device list holds this device.
         let currentDeviceKnownOnServer = loaded != nil
+        // A refused signed read alone is not a mismatch: an expired session, a replayed
+        // request and a device awaiting approval are all refused the same way.
         if AppState.isDeviceIdentityMismatchError(error)
-          || AppState.isSignedDeviceReadAuthError(error)
           || (AppState.isUnenrolledSignerError(error) && currentDeviceKnownOnServer)
         {
           logger.error("Signed device check detected identity mismatch: \(error.localizedDescription, privacy: .public)")

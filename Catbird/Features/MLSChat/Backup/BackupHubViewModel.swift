@@ -240,10 +240,17 @@ struct BackupRecoveryCodeFile: Transferable, Sendable {
 }
 
 enum BackupClipboard {
+  /// How long a copied value stays on the iOS pasteboard.
+  static let expiry: TimeInterval = 120
+
   @MainActor
   static func copy(_ value: String) {
     #if os(iOS)
-    UIPasteboard.general.string = value
+    // Recovery codes go through here: keep them off Universal Clipboard and let them expire.
+    UIPasteboard.general.setItems(
+      [[UTType.utf8PlainText.identifier: value]],
+      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(expiry)]
+    )
     #elseif os(macOS)
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(value, forType: .string)
@@ -945,6 +952,11 @@ final class BackupHubViewModel {
       let devices = try await coordinator.listDevices()
       guard !Task.isCancelled else { return }
       registeredDevices = devices
+      // A signed read just succeeded under this device's key, so its identity is intact.
+      if isDeviceIdentityMismatch || appState?.mlsDeviceIdentityMismatch == true {
+        appState?.mlsDeviceIdentityMismatch = false
+        isDeviceIdentityMismatch = false
+      }
       var mapped: [String: DeviceRowModel] = [:]
       for dev in devices {
         let row = DeviceRowModel(dev, currentDeviceId: actorDeviceId)
@@ -976,12 +988,18 @@ final class BackupHubViewModel {
     }
   }
 
+  /// Flags an identity mismatch only on the SDK's proof. A signed read refused for any other
+  /// authentication reason (an expired session, a replayed request, a device still awaiting
+  /// approval) is shown as an error and never offers the destructive reset.
   @discardableResult
   private func handlePotentialMismatchError(_ error: Error, appState: AppState?) -> Bool {
-    if AppState.isDeviceIdentityMismatchError(error) || AppState.isSignedDeviceReadAuthError(error) {
+    if AppState.isDeviceIdentityMismatchError(error) {
       appState?.mlsDeviceIdentityMismatch = true
       isDeviceIdentityMismatch = true
       return true
+    }
+    if AppState.isSignedDeviceReadAuthError(error) {
+      errorMessage = String(localized: "Catbird couldn't verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in.")
     }
     return false
   }
@@ -1030,7 +1048,10 @@ final class BackupHubViewModel {
 
   // MARK: - Device Identity Reset
 
-  func resetLocalChatIdentity(appState: AppState?) async {
+  func resetLocalChatIdentity(
+    appState: AppState?,
+    discardingUnsavedRecoveryMaterial: Bool = false
+  ) async {
     guard let appState else { return }
     isWorking = true
     workingMessage = String(localized: "Resetting local chat identity…")
@@ -1038,8 +1059,16 @@ final class BackupHubViewModel {
     statusBanner = nil
     defer { isWorking = false }
 
-    await appState.resetLocalChatIdentity()
+    let didReset = await appState.resetLocalChatIdentity(
+      discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+    )
     isDeviceIdentityMismatch = appState.mlsDeviceIdentityMismatch
+    guard didReset else {
+      errorMessage = String(
+        localized: "Nothing was reset. Save your recovery code first, or confirm that you want to erase it."
+      )
+      return
+    }
     if !isDeviceIdentityMismatch {
       statusBanner = String(
         localized: "Local chat identity reset. You can now restore your backup or link another device."

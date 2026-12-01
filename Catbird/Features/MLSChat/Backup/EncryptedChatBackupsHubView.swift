@@ -110,7 +110,7 @@ struct EncryptedChatBackupsHubView: View {
 
   @State private var activeSheet: HubSheet?
   @State private var didApplyInitialPresentation = false
-  @State private var showingResetIdentityConfirmation = false
+  @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "EncryptedChatBackupsHub")
 
@@ -204,19 +204,11 @@ struct EncryptedChatBackupsHubView: View {
         await viewModel.acknowledgeDeviceRevocationReceipt(receipt, appState: appState)
       }
     }
-    .confirmationDialog(
-      String(localized: "Reset local chat identity?"),
-      isPresented: $showingResetIdentityConfirmation,
-      titleVisibility: .visible
-    ) {
-      Button(String(localized: "Reset Local Chat Identity"), role: .destructive) {
-        Task { @MainActor in
-          await viewModel.resetLocalChatIdentity(appState: appState)
-        }
-      }
-      Button(String(localized: "Cancel"), role: .cancel) {}
-    } message: {
-      Text("This clears this device's mismatched local encryption keys and reconnects to your account so you can restore your encrypted chat backup.")
+    .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
+      await viewModel.resetLocalChatIdentity(
+        appState: appState,
+        discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+      )
     }
     .accessibilityIdentifier("labyrinth-settings-and-restore-view")
   }
@@ -415,7 +407,8 @@ struct EncryptedChatBackupsHubView: View {
 
     case .deviceIdentityMismatch:
       Button {
-        showingResetIdentityConfirmation = true
+        resetIdentityPrompt = appState.map(ResetLocalChatIdentityPrompt.init(appState:))
+          ?? ResetLocalChatIdentityPrompt(unsavedRecoveryMaterial: .none)
       } label: {
         Label(String(localized: "Reset Local Chat Identity"), systemImage: "arrow.triangle.2.circlepath")
       }

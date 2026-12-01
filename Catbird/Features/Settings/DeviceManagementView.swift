@@ -9,7 +9,7 @@ struct DeviceManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var viewModel = DeviceManagementViewModel()
-    @State private var showResetIdentityConfirmation = false
+    @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
     @State private var isResettingIdentity = false
 
     var body: some View {
@@ -23,7 +23,7 @@ struct DeviceManagementView: View {
                         actionTitle: LocalizedStringKey(isResettingIdentity ? "Resetting…" : "Reset Local Chat Identity")
                     ) {
                         guard !isResettingIdentity else { return }
-                        showResetIdentityConfirmation = true
+                        resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
                     }
                     .accessibilityIdentifier("device-management-identity-mismatch-banner")
                 }
@@ -139,24 +139,15 @@ struct DeviceManagementView: View {
                 Task { await viewModel.refreshRecoveryMaterial() }
             }
         }
-        .confirmationDialog(
-            "Reset Local Chat Identity?",
-            isPresented: $showResetIdentityConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Reset Local Chat Identity", role: .destructive) {
-                Task { @MainActor in
-                    guard !isResettingIdentity else { return }
-                    isResettingIdentity = true
-                    defer { isResettingIdentity = false }
-                    await appState.resetLocalChatIdentity()
-                    await viewModel.initialize(appState: appState)
-                    await viewModel.loadDevices()
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This clears encrypted chat keys on this device and creates a fresh device identity so you can reconnect and restore your backup.")
+        .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
+            guard !isResettingIdentity else { return }
+            isResettingIdentity = true
+            defer { isResettingIdentity = false }
+            await appState.resetLocalChatIdentity(
+                discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+            )
+            await viewModel.initialize(appState: appState)
+            await viewModel.loadDevices()
         }
         .alert("Revoke Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
@@ -869,8 +860,20 @@ final class DeviceManagementViewModel {
                     let serverListsCurrentDevice = fallbackOwnDevices.contains {
                         DeviceRowModel.matchesDeviceID($0.device.deviceId, actorDeviceId)
                     }
+                    if AppState.isSignedDeviceReadAuthError(error),
+                       !AppState.isDeviceIdentityMismatchError(error)
+                    {
+                        // Not proof of a key mismatch (an expired session, a replayed request and
+                        // a device awaiting approval all look like this), so no reset is offered.
+                        // The unsigned list below would hide the failure, so show it instead.
+                        logger.error("Signed device list refused: \(error.localizedDescription, privacy: .public)")
+                        identityMismatchDetected = false
+                        devices = []
+                        self.error = DeviceVerificationError()
+                        isLoading = false
+                        return
+                    }
                     if AppState.isDeviceIdentityMismatchError(error)
-                        || AppState.isSignedDeviceReadAuthError(error)
                         || (AppState.isUnenrolledSignerError(error) && serverListsCurrentDevice)
                     {
                         logger.error("MLS device identity mismatch detected while loading devices: \(error.localizedDescription, privacy: .public)")
@@ -1007,6 +1010,16 @@ final class DeviceManagementViewModel {
             failedAction = .revoke
             deleteError = error
         }
+    }
+}
+
+/// The signed device list was refused for a reason that says nothing about this device's key:
+/// an expired session, a replayed request or a device still awaiting approval.
+struct DeviceVerificationError: LocalizedError {
+    var errorDescription: String? {
+        String(
+            localized: "Catbird couldn't verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in."
+        )
     }
 }
 

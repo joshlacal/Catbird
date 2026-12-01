@@ -617,9 +617,14 @@ final class AppState {
     /// from `mls-ds` and cannot be safely auto-recovered without explicit user confirmation.
     var mlsDeviceIdentityMismatch: Bool = false
 
-    /// Per-session guard ensuring empty-state `EnrollmentDeviceIdentityMismatch` auto-recovery
-    /// runs at most once per account DID.
+    /// Account DIDs whose one automatic identity-mismatch recovery has been claimed in this
+    /// launch. A claim is made before the first suspension point of the recovery decision;
+    /// see `claimIdentityMismatchAutoRecovery`.
     @ObservationIgnored private var attemptedIdentityMismatchAutoRecoveryDIDs: Set<String> = []
+
+    /// The identity reset in flight. Overlapping callers await it instead of starting a second
+    /// wipe, which would delete the identity the first caller had just minted and enrolled.
+    @ObservationIgnored private var localChatIdentityResetTask: Task<Bool, Never>?
 
     /// Default home sequencer DID for creating new groups (`D1`)
     var defaultMLSSequencerDID: String {
@@ -2244,15 +2249,16 @@ final class AppState {
                     self.logger.warning(
                         "MLS: Local database format unsupported (\(message, privacy: .public)); wiping local MLS artifacts, minting a fresh deviceId, and retrying once"
                     )
+                    // The database cannot be read by this build, so it has to go. An unsaved
+                    // recovery code lives in the Keychain, not the database, and may be the
+                    // only way back into the backup: keep the pending receipts.
                     Self.wipeLocalMLSArtifacts(
                         for: targetUserDID,
                         storageRoot: storageRoot,
-                        keystore: keystore
+                        keystore: keystore,
+                        preservingRecoveryReceipts: true
                     )
                     if self.userDID == targetUserDID {
-                        self.pendingMLSDeviceRevocationReceipt = nil
-                        self.pendingMLSRecoveryCodeReceipt = nil
-                        self.pendingMLSPasskeyRekeyReceipt = nil
                         self.mlsDeviceIdentityMismatch = false
                     }
                     let freshDeviceId = self.resolvedMLSDeviceID()
@@ -2766,7 +2772,8 @@ final class AppState {
         keystore: any PlatformKeyStore = KeychainPlatformKeyStore(),
         sharedDefaults: UserDefaults? = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier),
         legacyKeychainBackend: (any KeychainBackend)? = nil,
-        receiptPurgeDefaults: UserDefaults = .standard
+        receiptPurgeDefaults: UserDefaults = .standard,
+        preservingRecoveryReceipts: Bool = false
     ) {
         let trimmedDid = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedDid.isEmpty else { return }
@@ -2793,10 +2800,12 @@ final class AppState {
 
         if let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmedDid) {
             let resolvedPrevDevice = previousDeviceId ?? sharedDefaults?.string(forKey: "mlsDeviceId_\(didHash)")
-            purgeMLSReceiptsForAccountRemoval(
-                accountDidHash: didHash, backend: legacyKeychainBackend ?? SystemKeychainBackend(),
-                defaults: receiptPurgeDefaults
-            )
+            if !preservingRecoveryReceipts {
+                purgeMLSReceiptsForAccountRemoval(
+                    accountDidHash: didHash, backend: legacyKeychainBackend ?? SystemKeychainBackend(),
+                    defaults: receiptPurgeDefaults
+                )
+            }
             try? keystore.deleteAccountKeys(accountDidHash: didHash)
             if let residualBackend = legacyKeychainBackend ?? (keystore is KeychainPlatformKeyStore ? SystemKeychainBackend() : nil) {
                 wipeAccountScopedSystemKeychainResiduals(
@@ -4383,6 +4392,12 @@ final class AppState {
     /// Returns `true` when a signed delivery-service device read failed with an authentication or
     /// signature-verification error (`401` / `NotAuthorized` / `InsufficientPermissions` /
     /// `AuthRequired` / `InvalidSignature` / `DeviceKeyMismatch`), excluding 5xx/network/offline errors.
+    ///
+    /// This is **not** evidence that the device key is wrong. The chat server answers
+    /// `NotAuthorized` for a replayed request and for a device still awaiting approval, and
+    /// the other codes come from the session, scope and gateway layers. Callers show the
+    /// failure; only `isDeviceIdentityMismatchError`, which the SDK raises on proof, may lead
+    /// to an identity reset.
     nonisolated static func isSignedDeviceReadAuthError(_ error: Error) -> Bool {
         if case CatbirdMLS.MlsError.InsufficientPermissions = error {
             return true
@@ -4425,10 +4440,145 @@ final class AppState {
         return text.localizedCaseInsensitiveContains("MLS device signer is not enrolled")
     }
 
-    /// Wipes all local MLS storage, Keychain signing/device-id/receipt items, and cached `UserDefaults`,
-    /// mints a fresh `device_id` + signing keypair, reopens the coordinator, and re-enrolls.
+    /// What an identity reset would erase besides the local database and keys.
+    enum UnsavedMLSRecoveryMaterial: Equatable, Sendable {
+        /// No recovery code is waiting to be saved.
+        case none
+        /// A recovery code the user has not confirmed saving. It may be the only way to
+        /// restore the backup once the local database is gone.
+        case recoveryCode(String)
+        /// The Keychain could not be read, so an unsaved code cannot be ruled out.
+        case unreadable
+
+        var blocksUnconfirmedReset: Bool { self != .none }
+    }
+
+    /// Reads the receipts once per load; a Keychain failure is `.unreadable`, never `.none`.
+    nonisolated static func unsavedMLSRecoveryMaterial(
+        inMemoryRecoveryCode: String?,
+        loadRecoveryCodeReceipt: () throws -> PendingMLSRecoveryCodeReceipt?,
+        loadRevocationReceipt: () throws -> PendingMLSDeviceRevocationReceipt?
+    ) -> UnsavedMLSRecoveryMaterial {
+        if let inMemoryRecoveryCode {
+            return .recoveryCode(inMemoryRecoveryCode)
+        }
+        do {
+            if let code = try loadRecoveryCodeReceipt()?.recoveryCode {
+                return .recoveryCode(code)
+            }
+            if let code = try loadRevocationReceipt()?.replacementRecoveryCode {
+                return .recoveryCode(code)
+            }
+            return .none
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// The recovery code, if any, that `resetLocalChatIdentity` would erase for this account.
     @MainActor
-    func resetLocalChatIdentity() async {
+    func unsavedMLSRecoveryMaterial() -> UnsavedMLSRecoveryMaterial {
+        let accountDid = userDID
+        return Self.unsavedMLSRecoveryMaterial(
+            inMemoryRecoveryCode: pendingMLSRecoveryCodeReceipt?.recoveryCode
+                ?? pendingMLSDeviceRevocationReceipt?.replacementRecoveryCode,
+            loadRecoveryCodeReceipt: { try Self.loadPendingMLSRecoveryCodeReceipt(forDID: accountDid) },
+            loadRevocationReceipt: { try Self.loadPendingMLSDeviceRevocationReceipt(forDID: accountDid) }
+        )
+    }
+
+    /// How long an automatic identity-mismatch recovery stays claimed across launches. Each
+    /// recovery leaves a device row behind on the chat server, so a failure that repeats on
+    /// every launch must not mint a new device every launch.
+    nonisolated static let identityMismatchAutoRecoveryInterval: TimeInterval = 24 * 3600
+
+    /// Claims the one automatic identity-mismatch recovery for `accountDid`. Synchronous on
+    /// purpose: the caller claims before its first suspension point, so two overlapping
+    /// `initializeMLS` calls cannot both win.
+    nonisolated static func claimIdentityMismatchAutoRecovery(
+        accountDid: String,
+        claimedThisLaunch: inout Set<String>,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) -> Bool {
+        guard !claimedThisLaunch.contains(accountDid) else { return false }
+        claimedThisLaunch.insert(accountDid)
+        let didKey = (try? MLSAppGroupStorage.accountDidHash(for: accountDid)) ?? accountDid
+        let key = "blue.catbird.mls.identity-auto-recovery.\(didKey)"
+        let last = defaults.double(forKey: key)
+        if last > 0, now.timeIntervalSince1970 - last < identityMismatchAutoRecoveryInterval {
+            return false
+        }
+        defaults.set(now.timeIntervalSince1970, forKey: key)
+        return true
+    }
+
+    /// Whether every read needed to call this device's chat state empty succeeded and said so.
+    /// A failed read is not an empty result: automatic recovery wipes the database, so anything
+    /// unknown has to count as "there may be something here".
+    nonisolated static func localChatStateIsProvablyEmpty(
+        conversationCount: Result<Int, Error>,
+        archiveEstablished: Result<Bool, Error>,
+        pendingOutboxCount: Result<Int, Error>,
+        unsavedRecoveryMaterial: UnsavedMLSRecoveryMaterial,
+        hasPendingReceipts: Bool
+    ) -> Bool {
+        guard case .success(0) = conversationCount,
+              case .success(false) = archiveEstablished,
+              case .success(0) = pendingOutboxCount
+        else {
+            return false
+        }
+        return unsavedRecoveryMaterial == .none && !hasPendingReceipts
+    }
+
+    @MainActor
+    private func localChatStateIsProvablyEmpty(using coordinator: MLSClientCoordinator) async -> Bool {
+        func attempt<T: Sendable>(_ read: () async throws -> T) async -> Result<T, Error> {
+            do { return .success(try await read()) } catch { return .failure(error) }
+        }
+        let conversations = await attempt { try await coordinator.listConversations(limit: 1).count }
+        let archive = await attempt { try await coordinator.labyrinthStatus().archiveEstablished }
+        let outbox = await attempt { try await coordinator.listPendingLabyrinthQueue(limit: 1).count }
+        return Self.localChatStateIsProvablyEmpty(
+            conversationCount: conversations,
+            archiveEstablished: archive,
+            pendingOutboxCount: outbox,
+            unsavedRecoveryMaterial: unsavedMLSRecoveryMaterial(),
+            hasPendingReceipts: pendingMLSDeviceRevocationReceipt != nil
+                || pendingMLSRecoveryCodeReceipt != nil
+                || pendingMLSPasskeyRekeyReceipt != nil
+        )
+    }
+
+    /// Erases this device's local chat database, message history, signing key, device ID and
+    /// pending receipts, then mints a fresh identity, reopens the coordinator and re-enrolls.
+    ///
+    /// Returns `false` without erasing anything when a recovery code is waiting to be saved
+    /// (or the Keychain cannot be read to rule that out) and the caller has not passed
+    /// `discardingUnsavedRecoveryMaterial`. Overlapping calls share one reset.
+    @MainActor
+    @discardableResult
+    func resetLocalChatIdentity(discardingUnsavedRecoveryMaterial: Bool = false) async -> Bool {
+        if let inFlight = localChatIdentityResetTask {
+            return await inFlight.value
+        }
+        guard discardingUnsavedRecoveryMaterial || !unsavedMLSRecoveryMaterial().blocksUnconfirmedReset else {
+            logger.warning("MLS: Local chat identity reset refused: an unsaved recovery code would be erased")
+            return false
+        }
+        let task = Task { @MainActor [weak self] in
+            await self?.performLocalChatIdentityReset()
+            return true
+        }
+        localChatIdentityResetTask = task
+        let result = await task.value
+        localChatIdentityResetTask = nil
+        return result
+    }
+
+    @MainActor
+    private func performLocalChatIdentityReset() async {
         let accountDid = userDID
         await prepareMLSStorageReset()
         pendingMLSDeviceRevocationReceipt = nil
@@ -4492,24 +4642,26 @@ final class AppState {
                 await reconcilePendingMLSDeviceRetirements(using: coordinator)
             } catch {
                 if Self.isDeviceIdentityMismatchError(error) {
-                    let alreadyAttempted = attemptedIdentityMismatchAutoRecoveryDIDs.contains(userDID)
-                    let hasLocalConversations = !((try? await coordinator.listConversations(limit: 1))?.isEmpty ?? true)
-                    let hasEstablishedArchive = (try? await coordinator.labyrinthStatus())?.archiveEstablished == true
-                    let hasPendingOutbox = !((try? await coordinator.listPendingLabyrinthQueue(limit: 1))?.isEmpty ?? true)
-                    let hasPendingReceipts = pendingMLSDeviceRevocationReceipt != nil
-                        || pendingMLSRecoveryCodeReceipt != nil
-                        || pendingMLSPasskeyRekeyReceipt != nil
-                    if !alreadyAttempted && !hasLocalConversations && !hasEstablishedArchive && !hasPendingOutbox && !hasPendingReceipts {
-                        logger.warning("MLS: Detected EnrollmentDeviceIdentityMismatch on empty local state; performing single-shot auto-recovery")
-                        attemptedIdentityMismatchAutoRecoveryDIDs.insert(userDID)
-                        await resetLocalChatIdentity()
-                        scheduleBlockReconcileIfNeeded()
-                        logger.info("MLS: Initialized via MLSClientCoordinator after identity auto-recovery")
-                        return
-                    } else {
-                        logger.error("MLS: EnrollmentDeviceIdentityMismatch requires explicit user reset (alreadyAttempted=\(alreadyAttempted), hasLocalConversations=\(hasLocalConversations), hasEstablishedArchive=\(hasEstablishedArchive), hasPendingOutbox=\(hasPendingOutbox), hasPendingReceipts=\(hasPendingReceipts))")
-                        mlsDeviceIdentityMismatch = true
+                    // Claimed before any suspension point: `initializeMLS` has many callers, and
+                    // two of them must never both decide to wipe.
+                    let accountDid = userDID
+                    let claimed = Self.claimIdentityMismatchAutoRecovery(
+                        accountDid: accountDid,
+                        claimedThisLaunch: &attemptedIdentityMismatchAutoRecoveryDIDs
+                    )
+                    let provablyEmpty = claimed
+                        ? await localChatStateIsProvablyEmpty(using: coordinator)
+                        : false
+                    if claimed, provablyEmpty, userDID == accountDid {
+                        logger.warning("MLS: Detected EnrollmentDeviceIdentityMismatch on provably empty local state; performing single-shot auto-recovery")
+                        if await resetLocalChatIdentity() {
+                            scheduleBlockReconcileIfNeeded()
+                            logger.info("MLS: Initialized via MLSClientCoordinator after identity auto-recovery")
+                            return
+                        }
                     }
+                    logger.error("MLS: EnrollmentDeviceIdentityMismatch requires explicit user reset (claimed=\(claimed), provablyEmpty=\(provablyEmpty))")
+                    mlsDeviceIdentityMismatch = true
                 } else {
                     logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
                 }

@@ -405,6 +405,192 @@ struct MLSDeviceIdentityLifecycleTests {
     #expect(try AppState.loadPendingMLSPasskeyRekeyReceipt(forDID: bobDID, backend: backend, purgeDefaults: defaults) == bobReceipt)
   }
 
+  // MARK: - Identity reset safety
+
+  private struct ReadFailure: Error {}
+
+  @Test("Automatic recovery treats a failed read as 'there may be data here', never as empty")
+  func localChatStateIsProvablyEmptyFailsClosed() {
+    func provablyEmpty(
+      conversations: Result<Int, Error> = .success(0),
+      archive: Result<Bool, Error> = .success(false),
+      outbox: Result<Int, Error> = .success(0),
+      unsaved: AppState.UnsavedMLSRecoveryMaterial = .none,
+      receipts: Bool = false
+    ) -> Bool {
+      AppState.localChatStateIsProvablyEmpty(
+        conversationCount: conversations,
+        archiveEstablished: archive,
+        pendingOutboxCount: outbox,
+        unsavedRecoveryMaterial: unsaved,
+        hasPendingReceipts: receipts
+      )
+    }
+
+    #expect(provablyEmpty())
+
+    #expect(!provablyEmpty(conversations: .failure(ReadFailure())))
+    #expect(!provablyEmpty(archive: .failure(ReadFailure())))
+    #expect(!provablyEmpty(outbox: .failure(ReadFailure())))
+
+    #expect(!provablyEmpty(conversations: .success(1)))
+    #expect(!provablyEmpty(archive: .success(true)))
+    #expect(!provablyEmpty(outbox: .success(1)))
+    #expect(!provablyEmpty(unsaved: .recoveryCode("ABCD")))
+    #expect(!provablyEmpty(unsaved: .unreadable))
+    #expect(!provablyEmpty(receipts: true))
+  }
+
+  @Test("Automatic recovery is claimed once per launch and once per day across launches")
+  func identityMismatchAutoRecoveryIsClaimedOnce() throws {
+    let (defaults, suite) = try makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let alice = "did:plc:autorecoveryalice01"
+    let bob = "did:plc:autorecoverybob0001"
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    var firstLaunch: Set<String> = []
+    #expect(AppState.claimIdentityMismatchAutoRecovery(
+      accountDid: alice, claimedThisLaunch: &firstLaunch, defaults: defaults, now: start))
+    // A second, overlapping initializeMLS in the same launch must lose.
+    #expect(!AppState.claimIdentityMismatchAutoRecovery(
+      accountDid: alice, claimedThisLaunch: &firstLaunch, defaults: defaults, now: start))
+    // Another account is unaffected.
+    #expect(AppState.claimIdentityMismatchAutoRecovery(
+      accountDid: bob, claimedThisLaunch: &firstLaunch, defaults: defaults, now: start))
+
+    // A relaunch an hour later must not mint yet another device.
+    var secondLaunch: Set<String> = []
+    #expect(!AppState.claimIdentityMismatchAutoRecovery(
+      accountDid: alice, claimedThisLaunch: &secondLaunch, defaults: defaults,
+      now: start.addingTimeInterval(3600)))
+
+    var nextDay: Set<String> = []
+    #expect(AppState.claimIdentityMismatchAutoRecovery(
+      accountDid: alice, claimedThisLaunch: &nextDay, defaults: defaults,
+      now: start.addingTimeInterval(AppState.identityMismatchAutoRecoveryInterval + 1)))
+  }
+
+  @Test("An unreadable Keychain is reported as unreadable, never as 'no unsaved recovery code'")
+  func unsavedRecoveryMaterialFailsClosedOnKeychainError() throws {
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:unsavedmaterial0001")
+    let codeReceipt = AppState.PendingMLSRecoveryCodeReceipt(
+      recoveryCode: "KEYCHAIN-CODE", accountDidHash: didHash, recoveryGeneration: 2)
+
+    #expect(AppState.unsavedMLSRecoveryMaterial(
+      inMemoryRecoveryCode: "MEMORY-CODE",
+      loadRecoveryCodeReceipt: { throw ReadFailure() },
+      loadRevocationReceipt: { nil }
+    ) == .recoveryCode("MEMORY-CODE"))
+
+    #expect(AppState.unsavedMLSRecoveryMaterial(
+      inMemoryRecoveryCode: nil,
+      loadRecoveryCodeReceipt: { codeReceipt },
+      loadRevocationReceipt: { nil }
+    ) == .recoveryCode("KEYCHAIN-CODE"))
+
+    #expect(AppState.unsavedMLSRecoveryMaterial(
+      inMemoryRecoveryCode: nil,
+      loadRecoveryCodeReceipt: { nil },
+      loadRevocationReceipt: { nil }
+    ) == .none)
+
+    #expect(AppState.unsavedMLSRecoveryMaterial(
+      inMemoryRecoveryCode: nil,
+      loadRecoveryCodeReceipt: { throw ReadFailure() },
+      loadRevocationReceipt: { nil }
+    ) == .unreadable)
+
+    #expect(AppState.unsavedMLSRecoveryMaterial(
+      inMemoryRecoveryCode: nil,
+      loadRecoveryCodeReceipt: { nil },
+      loadRevocationReceipt: { throw ReadFailure() }
+    ) == .unreadable)
+  }
+
+  @Test("The reset confirmation erases an unsaved recovery code only through the button that says so")
+  func resetConfirmationNamesWhatItErases() {
+    let plain = ResetLocalChatIdentityPrompt(unsavedRecoveryMaterial: .none)
+    #expect(!plain.discardsUnsavedRecoveryMaterial)
+    #expect(plain.destructiveTitle == "Reset Local Chat Identity")
+    #expect(plain.message.contains("message history"))
+    #expect(plain.message.contains("can't be undone"))
+
+    let unsaved = ResetLocalChatIdentityPrompt(unsavedRecoveryMaterial: .recoveryCode("ABCD"))
+    #expect(unsaved.discardsUnsavedRecoveryMaterial)
+    #expect(unsaved.destructiveTitle == "Erase Code and Reset")
+    #expect(unsaved.title == "Save your recovery code first")
+    #expect(!unsaved.message.contains("ABCD"), "the code itself never goes into alert text")
+
+    let unreadable = ResetLocalChatIdentityPrompt(unsavedRecoveryMaterial: .unreadable)
+    #expect(unreadable.discardsUnsavedRecoveryMaterial)
+    #expect(unreadable.destructiveTitle == "Reset Anyway")
+  }
+
+  @Test("Replacing an unreadable database keeps the unsaved recovery code; an account wipe still purges it")
+  func wipePreservingRecoveryReceiptsKeepsTheRecoveryCode() throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (defaults, suite) = try makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let did = "did:plc:preservereceipts0001"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: did)
+    let dbURL = try MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: did)
+    try FileManager.default.createDirectory(
+      at: dbURL.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    try Data("sqlite-db".utf8).write(to: dbURL)
+
+    let backend = LifecycleTestKeychainBackend()
+    let keystore = KeychainPlatformKeyStore(accessGroup: nil, backend: backend)
+    let receipt = AppState.PendingMLSRecoveryCodeReceipt(
+      recoveryCode: "ABCD", accountDidHash: didHash, recoveryGeneration: 2)
+    try AppState.storePendingMLSRecoveryCodeReceipt(receipt, backend: backend, purgeDefaults: defaults)
+
+    AppState.wipeLocalMLSArtifacts(
+      for: did,
+      storageRoot: root,
+      keystore: keystore,
+      sharedDefaults: defaults,
+      legacyKeychainBackend: backend,
+      receiptPurgeDefaults: defaults,
+      preservingRecoveryReceipts: true
+    )
+    #expect(!FileManager.default.fileExists(atPath: dbURL.path))
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: did, backend: backend, purgeDefaults: defaults)
+        == receipt
+    )
+
+    AppState.wipeLocalMLSArtifacts(
+      for: did,
+      storageRoot: root,
+      keystore: keystore,
+      sharedDefaults: defaults,
+      legacyKeychainBackend: backend,
+      receiptPurgeDefaults: defaults
+    )
+    #expect(
+      try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: did, backend: backend, purgeDefaults: defaults)
+        == nil
+    )
+  }
+
+  @Test("A refused signed read is shown as an auth failure, not classified as an identity mismatch")
+  func refusedSignedReadIsNotAnIdentityMismatch() {
+    for code in ["NotAuthorized", "AuthRequired", "InsufficientPermissions", "ReplayDetected"] {
+      let error = CatbirdMLS.MlsError.InvalidState(message: code)
+      #expect(!AppState.isDeviceIdentityMismatchError(error), "\(code)")
+    }
+    #expect(
+      AppState.isDeviceIdentityMismatchError(
+        CatbirdMLS.MlsError.InvalidState(message: "EnrollmentDeviceIdentityMismatch")
+      )
+    )
+  }
+
   @Test("SettingsCatalog indexes Encrypted Chat Backups (with hidden Labyrinth alias) and Authorized Devices")
   func settingsCatalogIndexesBackupAndDeviceEntries() {
     let backupResults = SettingsCatalog.search("Encrypted Chat Backups")
