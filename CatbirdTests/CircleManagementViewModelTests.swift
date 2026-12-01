@@ -551,9 +551,11 @@ struct CircleManagementViewModelTests {
     let service = CircleService(transport: transport)
     let model = CircleManagementViewModel(service: service, userDID: ownerDID.didString())
 
-    // Seed coordinator into an authorized state for ownerDID
+    // Seed the coordinator with a grant for ownerDID that the AppView has already honored.
     let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(ownerDID.didString())")!
+    CircleAppViewAuthCoordinator.shared.invalidate(for: ownerDID.didString())
     CircleAppViewAuthCoordinator.shared.complete(callback: callbackURL, expectedDID: ownerDID.didString())
+    CircleAppViewAuthCoordinator.shared.confirmGrant(for: ownerDID.didString())
     #expect(CircleAppViewAuthCoordinator.shared.needsAuthorization(for: ownerDID.didString()) == false)
 
     // Creating Circle where activation encounters an auth error must invalidate cached belief
@@ -570,6 +572,78 @@ struct CircleManagementViewModelTests {
     #expect(model.state == .complete)
     #expect(await transport.createdCircles.count == 1)
     #expect(await transport.activateCircleCalls.count == 2)
+    CircleAppViewAuthCoordinator.shared.invalidate(for: ownerDID.didString())
+  }
+
+  /// The consent screen is a full sign-in. When the AppView refuses activation straight
+  /// after one, asking again cannot change the answer, so the refusal is reported and
+  /// every retry reuses the grant already given.
+  @Test func activationRefusedRightAfterConsentDoesNotAskForConsentAgain() async throws {
+    let transport = ManagementRecordingCircleTransport()
+    await transport.setActivationError(.authRequired)
+    let service = CircleService(transport: transport)
+    let did = ownerDID.didString()
+    let model = CircleManagementViewModel(service: service, userDID: did)
+    let coordinator = CircleAppViewAuthCoordinator.shared
+    coordinator.invalidate(for: did)
+    let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.complete(callback: callbackURL, expectedDID: did)
+
+    _ = try await model.createCircle(name: "Consent Loop Test", memberDIDs: [bobDID])
+    #expect(model.state == .activationFailed(message: CircleManagementCopy.consentNotAccepted))
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    await #expect(throws: CircleError.authRequired) {
+      try await model.retryActivation()
+    }
+    #expect(model.state == .activationFailed(message: CircleManagementCopy.consentNotAccepted))
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    // Once the AppView honors the grant, activation completes without another consent.
+    await transport.setActivationError(nil)
+    try await model.retryActivation()
+    #expect(model.state == .complete)
+    #expect(await transport.createdCircles.count == 1)
+    #expect(await transport.activateCircleCalls.count == 3)
+
+    // A grant that has worked is asked for again when the AppView later refuses it.
+    #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
+    #expect(coordinator.needsAuthorization(for: did))
+    coordinator.invalidate(for: did)
+  }
+
+  @Test func feedLoadAuthRefusalRespectsFreshConsentAndClearsConfirmedGrant() async throws {
+    let did = "did:plc:feedconsent001"
+    let coordinator = CircleAppViewAuthCoordinator.shared
+    coordinator.invalidate(for: did)
+    defer { coordinator.invalidate(for: did) }
+
+    let transport = ManagementRecordingCircleTransport(error: .authRequired)
+    let service = CircleService(transport: transport)
+    let feedModel = CircleFeedModel(service: service, space: nil, accountDID: did)
+
+    // Fresh unconfirmed consent: a refusal keeps needsAuthorization == false (no loop).
+    let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.complete(callback: callbackURL, expectedDID: did)
+    await #expect(throws: CircleError.authRequired) {
+      try await feedModel.load()
+    }
+    #expect(feedModel.accessState == .needsAuthorization)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    // Once the AppView honors a feed load, the grant becomes confirmed.
+    await transport.setError(nil)
+    try await feedModel.load()
+    #expect(feedModel.accessState == .active)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    // A later refusal on a confirmed grant invalidates it so consent can be requested again.
+    await transport.setError(.authRequired)
+    await #expect(throws: CircleError.authRequired) {
+      try await feedModel.load()
+    }
+    #expect(feedModel.accessState == .needsAuthorization)
+    #expect(coordinator.needsAuthorization(for: did))
   }
 
   @Test func ownerMemberRosterIsLoadedAuthoritativelyAndNonOwnerNeverReceivesRoster() async throws {
@@ -827,8 +901,12 @@ actor EncryptedManagementTransport: CircleTransport {
   func listMembers(space: SpaceRef) async throws -> [CircleMember] {
     roster(space).map { CircleMember(did: $0, read: true, write: true) }
   }
+  var activationError: CircleError?
+  func setActivationError(_ error: CircleError?) { activationError = error }
+
   func activateCircle(space: SpaceRef) async throws -> CircleSummary {
     events.append("activateCircle")
+    if let activationError { throw activationError }
     return CircleSummary(
       uri: space, circleId: try TID(tidString: "3l7revaaaaaaa"), name: "Family Circle",
       owner: try DID(didString: "did:plc:owner123"), memberCount: roster(space).count, muted: false
@@ -1385,5 +1463,33 @@ struct EncryptedCircleManagementTests {
     let plaintext = h.model(H.plaintextCircle)
     await plaintext.loadEncryptionState()
     #expect(plaintext.encryptionAvailable == false)
+  }
+
+  @Test func upgradeActivationRefusedRightAfterConsentDoesNotAskForConsentAgain() async throws {
+    let h = H()
+    let did = H.owner.didString()
+    let coordinator = CircleAppViewAuthCoordinator.shared
+    coordinator.invalidate(for: did)
+    defer { coordinator.invalidate(for: did) }
+
+    let callbackURL = URL(string: "blue.catbird://oauth/circle-appview?did=\(did)")!
+    coordinator.complete(callback: callbackURL, expectedDID: did)
+
+    await h.transport.setRoster(H.plaintextCircle.uri, [H.bob])
+    await h.transport.setMetadata(H.plaintextCircle.uri, h.metadata(history: nil, circle: H.plaintextCircle))
+    await h.transport.setActivationError(.authRequired)
+    let model = h.model(H.plaintextCircle)
+    await model.loadMembers()
+    await model.prepareUpgrade()
+
+    try await model.upgradeToEncrypted()
+    #expect(model.state == .activationFailed(message: CircleManagementCopy.consentNotAccepted))
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    await h.transport.setActivationError(nil)
+    try await model.retryActivation()
+    #expect(model.state == .complete)
+    #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
+    #expect(coordinator.needsAuthorization(for: did))
   }
 }

@@ -53,6 +53,12 @@ enum CircleManagementCopy {
   static var encryptionUnavailableHint: String {
     String(localized: "Encrypted Circles need encrypted features turned on.", comment: "Hint explaining why encrypted Circles cannot be created or upgraded yet.")
   }
+  static var consentNotAccepted: String {
+    String(
+      localized: "The Circles service didn’t accept the permission you just gave. Your Circle is saved. Try activating it again in a few minutes.",
+      comment: "Error when the Circle service still refuses to activate a Circle right after the user approved its permission request."
+    )
+  }
   static var encryptionCheckFailed: String {
     String(localized: "Couldn't check whether this Circle can be encrypted. Try again.", comment: "Error when checking encrypted Circle capability fails.")
   }
@@ -383,18 +389,13 @@ final class CircleManagementViewModel {
     // Step 5: activate with AppView
     do {
       let activated = try await service.activateCircle(space: createdSummary.uri)
+      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
       self.circle = activated
       self.state = .complete
       return activated
     } catch {
       let cError = circleError(from: error)
-      switch cError {
-      case .authRequired, .notAuthorized, .accessExpired:
-        CircleAppViewAuthCoordinator.shared.invalidate(for: userDID)
-      default:
-        break
-      }
-      self.state = .activationFailed(message: cError.localizedDescription)
+      self.state = .activationFailed(message: activationFailureMessage(for: cError, underlying: error))
       return createdSummary
     }
   }
@@ -406,20 +407,38 @@ final class CircleManagementViewModel {
     state = .submitting
     do {
       let activated = try await service.activateCircle(space: circle.uri)
+      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
       self.circle = activated
       self.state = .complete
     } catch {
       let cError = circleError(from: error)
-      switch cError {
-      case .authRequired, .notAuthorized, .accessExpired:
-        CircleAppViewAuthCoordinator.shared.invalidate(for: userDID)
-      default:
-        break
-      }
-      self.state = .activationFailed(message: cError.localizedDescription)
+      self.state = .activationFailed(message: activationFailureMessage(for: cError, underlying: error))
       throw cError
     }
   }
+
+  /// The message for a failed activation. A refusal for want of the AppView's grant is
+  /// passed to the consent coordinator, which decides whether the next attempt presents
+  /// consent; when consent was only just given, the message says so instead.
+  private func activationFailureMessage(for error: CircleError, underlying: any Error) -> String {
+    switch error {
+    case .authRequired, .notAuthorized, .accessExpired:
+      let outcome = CircleAppViewAuthCoordinator.shared.reportRefusal(for: userDID)
+      Self.activationLogger.error(
+        "Circle AppView refused activation: \(String(describing: underlying), privacy: .public); consent outcome: \(String(describing: outcome), privacy: .public)"
+      )
+      return outcome == .consentDidNotHelp
+        ? CircleManagementCopy.consentNotAccepted
+        : error.localizedDescription
+    default:
+      Self.activationLogger.error(
+        "Circle activation failed: \(String(describing: underlying), privacy: .public)"
+      )
+      return error.localizedDescription
+    }
+  }
+
+  private static let activationLogger = Logger(subsystem: "blue.catbird", category: "CircleActivation")
 
   /// Adds a member to an existing Circle directly via PDS (owner only).
   func addMember(did: DID) async throws {
@@ -790,16 +809,11 @@ final class CircleManagementViewModel {
 
     do {
       circle = try await service.activateCircle(space: upgraded.uri)
+      CircleAppViewAuthCoordinator.shared.confirmGrant(for: userDID)
       state = .complete
     } catch {
       let cError = circleError(from: error)
-      switch cError {
-      case .authRequired, .notAuthorized, .accessExpired:
-        CircleAppViewAuthCoordinator.shared.invalidate(for: userDID)
-      default:
-        break
-      }
-      state = .activationFailed(message: cError.localizedDescription)
+      state = .activationFailed(message: activationFailureMessage(for: cError, underlying: error))
     }
     await loadMembers()
     await loadEncryptionState()

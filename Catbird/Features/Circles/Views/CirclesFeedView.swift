@@ -303,7 +303,13 @@ struct CirclesFeedView: View {
            appState.userDID == currentDID,
            !model.isInvalidated,
            model.accountDID == currentDID {
-          errorMessage = error.localizedDescription
+          let typed = error as? CircleError
+          if (typed == .authRequired || typed == .notAuthorized),
+             !authCoordinator.needsAuthorization(for: currentDID) {
+            errorMessage = CircleManagementCopy.consentNotAccepted
+          } else {
+            errorMessage = error.localizedDescription
+          }
         }
       }
     }

@@ -228,6 +228,7 @@ final class CircleFeedModel {
       self.cursor = page.cursor
       self.accessState = .active
       self.error = nil
+      CircleAppViewAuthCoordinator.shared.confirmGrant(for: accountDID)
       let storedPage = CircleFeedPage(items: self.items, cursor: self.cursor)
       await cache.store(storedPage, accountDID: accountDID, space: space, generation: cacheGeneration)
     } catch {
@@ -253,6 +254,7 @@ final class CircleFeedModel {
       case .authRequired, .notAuthorized:
         // The AppView holds no grant for this account. Recoverable by
         // authorizing it; explicitly NOT a purge and NOT a Space deletion.
+        _ = CircleAppViewAuthCoordinator.shared.reportRefusal(for: accountDID)
         self.accessState = .needsAuthorization
       default:
         break
@@ -290,6 +292,7 @@ final class CircleFeedModel {
       self.items.append(contentsOf: filteredNewItems)
       self.cursor = nextPage.cursor
       self.error = nil
+      CircleAppViewAuthCoordinator.shared.confirmGrant(for: accountDID)
 
       let updatedPage = CircleFeedPage(items: self.items, cursor: self.cursor)
       await cache.store(updatedPage, accountDID: accountDID, space: space, generation: cacheGeneration)
@@ -312,6 +315,9 @@ final class CircleFeedModel {
         }
       case .unsupportedPDS, .protocolRevisionMismatch:
         self.accessState = .unsupported
+      case .authRequired, .notAuthorized:
+        _ = CircleAppViewAuthCoordinator.shared.reportRefusal(for: accountDID)
+        self.accessState = .needsAuthorization
       default:
         break
       }
