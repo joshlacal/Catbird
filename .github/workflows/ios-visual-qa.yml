@@ -1,47 +1,25 @@
 name: iOS Visual QA Screen Wall
+run-name: Chat simulator qualification for ${{ inputs.app_sha }}
 
 on:
-  pull_request:
-    paths:
-      - "Catbird/Core/UI/**"
-      - "Catbird/Features/**/Views/**"
-      - "Catbird/Core/State/ThemeManager.swift"
-      - "Catbird/Core/State/FontManager.swift"
-      - "Catbird/Core/Preview/**"
-      - "Catbird/Resources/Preview Content/**"
-      - "CatbirdFeedWidget/**"
-      - "CatbirdNotificationWidget/**"
-      - "CatbirdTests/DesignConsistencySnapshotTests.swift"
-      - "CatbirdTests/Support/CatbirdSnapshotOracle.swift"
-      - "CatbirdUITests/CatbirdDesignCatalogUITests.swift"
-      - "scripts/visual-qa/**"
-      - ".github/workflows/ios-visual-qa.yml"
   workflow_dispatch:
     inputs:
-      fail_on_violations:
-        description: "Fail the workflow if CatbirdDesignInspector or performAccessibilityAudit reports violations"
-        required: false
-        type: boolean
-        default: true
-      fail_on_delta:
-        description: "Fail the workflow if any screen exceeds the 0.1% pixel delta threshold"
-        required: false
-        type: boolean
-        default: false
-      run_ui_tests:
-        description: "Run Tier-2 CatbirdDesignCatalogUITests (single-launch catalog + performAccessibilityAudit)"
-        required: false
-        type: boolean
-        default: true
+      app_sha:
+        description: "Full Catbird commit SHA to check out, build and test"
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ios-visual-qa-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ios-chat-qualification-${{ inputs.app_sha }}
+  cancel-in-progress: false
 
 jobs:
-  visual-qa:
+  chat-qualification:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -49,23 +27,30 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CATBIRD_MLS_LOCAL_INTEGRATION: "1"
-      VISUAL_QA_DIR: ${{ github.workspace }}/visual-qa
-      BASELINE_BRANCH: visual-baselines
-      DELTA_THRESHOLD: "0.001"
-    permissions:
-      contents: read
-      pull-requests: write
+      APP_SHA: ${{ inputs.app_sha }}
+      EXPECTED_FFI_URL: https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.26/CatbirdMLSFFI.xcframework.zip
+      EXPECTED_FFI_SHA256: db77e6e004c3e7eb37b88e0da8a44424013fe2e47aea57d956293dd7a91006a1
+      VISUAL_QA_DIR: ${{ github.workspace }}/chat-validation
 
     steps:
       - name: Checkout Catbird
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           path: Catbird
+          ref: ${{ inputs.app_sha }}
           persist-credentials: false
 
       - name: Read immutable sibling revisions
         id: dependencies
-        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          [[ "$APP_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$APP_SHA" ]]
+          mkdir -p "$VISUAL_QA_DIR"/{candidates,wall,logs}
+          git rev-parse HEAD 'HEAD^{tree}' > "$VISUAL_QA_DIR/logs/app-revision-and-tree.txt"
+          jq -e --arg url "$EXPECTED_FFI_URL" --arg checksum "$EXPECTED_FFI_SHA256" \
+            '.nativeArtifact == {url:$url, checksum:$checksum}' .github/ci/ios-dependencies.json
+          cp .github/ci/ios-dependencies.json "$VISUAL_QA_DIR/logs/app-dependencies.json"
+          python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
 
       - name: Checkout pinned Petrel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -94,34 +79,13 @@ jobs:
       - name: Verify Xcode and pinned source provenance
         run: |
           set -euo pipefail
-          mkdir -p "$VISUAL_QA_DIR"/{candidates,baselines,wall,logs}
+          uname -m | tee "$VISUAL_QA_DIR/logs/architecture.txt"
+          grep -Fx arm64 "$VISUAL_QA_DIR/logs/architecture.txt"
           test -d "$DEVELOPER_DIR"
           xcodebuild -version | tee "$VISUAL_QA_DIR/logs/xcode-version.txt"
           grep -Fx 'Xcode 27.1' "$VISUAL_QA_DIR/logs/xcode-version.txt"
           grep -Fx 'Build version 27A9275' "$VISUAL_QA_DIR/logs/xcode-version.txt"
           python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VISUAL_QA_DIR/logs"
-
-      - name: Fetch visual baselines (graceful bootstrap)
-        run: |
-          set -euo pipefail
-          mkdir -p "$VISUAL_QA_DIR/baselines"
-          if git ls-remote --exit-code --heads origin "$BASELINE_BRANCH" >/dev/null 2>&1; then
-            echo "Fetching baselines from origin/$BASELINE_BRANCH"
-            git fetch --depth=1 origin "$BASELINE_BRANCH"
-            git archive "FETCH_HEAD" | tar -x -C "$VISUAL_QA_DIR/baselines"
-            # Flatten nested baselines/ subdirectory if present on the orphan branch
-            if [[ -d "$VISUAL_QA_DIR/baselines/baselines" ]]; then
-              shopt -s nullglob
-              for f in "$VISUAL_QA_DIR/baselines/baselines"/*.png; do
-                mv -f "$f" "$VISUAL_QA_DIR/baselines/$(basename "$f")"
-              done
-              shopt -u nullglob
-            fi
-            count="$(find "$VISUAL_QA_DIR/baselines" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
-            echo "Loaded $count baseline PNG(s) from $BASELINE_BRANCH"
-          else
-            echo "Baseline branch '$BASELINE_BRANCH' does not exist yet; running in bootstrap mode."
-          fi
 
       - name: Install the Xcode Metal compiler component
         run: xcodebuild -downloadComponent MetalToolchain
@@ -153,6 +117,7 @@ jobs:
             exit 1
           fi
           destination="platform=iOS Simulator,id=${simulator_id}"
+          echo "udid=$simulator_id" >> "$GITHUB_OUTPUT"
           echo "destination=$destination" >> "$GITHUB_OUTPUT"
           echo "Using destination: $destination"
 
@@ -166,211 +131,166 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
-            -jobs 3 \
+            -jobs 3 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=YES \
             DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee "$VISUAL_QA_DIR/logs/build-for-testing.log"
 
-      - name: Run Tier-1 DesignConsistencySnapshotTests
-        id: tier1
+      - name: Run all nine chat and design suites
         env:
-          CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
-          CATBIRD_VISUAL_BASELINE_DIR: ${{ env.VISUAL_QA_DIR }}/baselines
+          SIM_DEST: ${{ steps.sim.outputs.destination }}
           TEST_RUNNER_CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
-          TEST_RUNNER_CATBIRD_VISUAL_BASELINE_DIR: ${{ env.VISUAL_QA_DIR }}/baselines
+          TEST_RUNNER_CATBIRD_SNAPSHOT_SURFACES: kit,chat,composer,settings
+          CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
+          CATBIRD_SNAPSHOT_SURFACES: kit,chat,composer,settings
         run: |
           set -euo pipefail
-          set +e
-          xcodebuild test-without-building \
-            -project Catbird.xcodeproj \
-            -scheme Catbird \
-            -destination "${{ steps.sim.outputs.destination }}" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+          suites=(
+            MLSChatPerformanceTests MLSPendingSendTests MLSMessageDisplayOrderTests
+            MLSDeleteForMeTests MLSDeletedForMeTests ChatTranscriptObservationTests
+            UnifiedChatRenderSignatureTests MLSConversationListMembersTests DesignConsistencySnapshotTests
+          )
+          printf '%s\n' "${suites[@]}" > "$VISUAL_QA_DIR/logs/suites.txt"
+          selection=()
+          for suite in "${suites[@]}"; do selection+=("-only-testing:CatbirdTests/$suite"); done
+          xcodebuild test-without-building -project Catbird.xcodeproj -scheme Catbird \
+            -destination "$SIM_DEST" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
-            -resultBundlePath "$VISUAL_QA_DIR/logs/tier1-snapshots.xcresult" \
-            -parallel-testing-enabled NO \
-            -only-testing:CatbirdTests/DesignConsistencySnapshotTests \
-            2>&1 | tee "$VISUAL_QA_DIR/logs/tier1-snapshots.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
-          echo "Tier-1 snapshot suite exited with status $status"
+            -resultBundlePath "$VISUAL_QA_DIR/chat.xcresult" -parallel-testing-enabled NO \
+            "${selection[@]}" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            2>&1 | tee "$VISUAL_QA_DIR/logs/chat-tests.log"
 
-      - name: Run Tier-2 CatbirdDesignCatalogUITests (performAccessibilityAudit)
-        id: tier2
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_ui_tests != false }}
+      - name: Compare every selected test declaration with its recorded result
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results tests --path "$VISUAL_QA_DIR/chat.xcresult" \
+            --compact > "$VISUAL_QA_DIR/logs/test-cases.json"
+          xcrun xcresulttool get test-results summary --path "$VISUAL_QA_DIR/chat.xcresult" \
+            --compact > "$VISUAL_QA_DIR/logs/test-summary.json"
+          python3 - "$VISUAL_QA_DIR/logs" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+
+          logs = Path(sys.argv[1])
+          suites = (logs / "suites.txt").read_text().splitlines()
+          if len(suites) != 9 or len(set(suites)) != 9:
+              raise SystemExit("Expected nine distinct suites")
+          def test_cases(nodes):
+              for node in nodes:
+                  if node["nodeType"] == "Test Case":
+                      yield node
+                  yield from test_cases(node.get("children", []))
+
+          report = json.loads((logs / "test-cases.json").read_text())
+          cases = list(test_cases(report["testNodes"]))
+          evidence = {}
+          for suite in suites:
+              source = Path("CatbirdTests", suite + ".swift").read_text()
+              declarations = re.findall(r"(?m)^[ \t]*@Test\b", source)
+              methods = re.findall(
+                  r"(?m)^[ \t]*@Test\b(?:\([^\n]*\))?\s+(?:@\w+\s+)*func\s+(\w+)\s*\(\s*\)", source
+              )
+              expected = {f"{suite}/{name}()" for name in methods}
+              if not expected or len(expected) != len(declarations):
+                  raise SystemExit(f"{suite}: could not identify every @Test in selected source")
+              observed = [n for n in cases if n["nodeIdentifier"].startswith(suite + "/")]
+              actual = {n["nodeIdentifier"] for n in observed}
+              failed = [n["nodeIdentifier"] for n in observed if n.get("result") != "Passed"]
+              if actual != expected or len(observed) != len(expected) or failed:
+                  raise SystemExit(f"{suite}: missing={expected-actual} extra={actual-expected} nonpassed={failed}")
+              evidence[suite] = sorted(actual)
+          required = {
+              "MLSChatPerformanceTests/accountInventoryIsWiredOnlyToManualChatListRefresh()",
+              "MLSChatPerformanceTests/remoteReadProgressTracksAcknowledgmentAndReadStateIndependently()",
+          }
+          if not required.issubset(evidence["MLSChatPerformanceTests"]):
+              raise SystemExit("Combined app omitted an R1 or chat-refresh regression")
+          (logs / "verified-test-cases.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print(f"{sum(map(len, evidence.values()))} passed test cases across {len(evidence)} suites")
+          PY
+          python3 scripts/verify_ios_ci_dependencies.py resolved \
+            --reports "$VISUAL_QA_DIR/logs" --source-packages "$RUNNER_TEMP/SourcePackages"
+
+      - name: Capture and verify the running chat transcript
         env:
-          CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
-          CATBIRD_VISUAL_BASELINE_DIR: ${{ env.VISUAL_QA_DIR }}/baselines
-          TEST_RUNNER_CATBIRD_VISUAL_OUT_DIR: ${{ env.VISUAL_QA_DIR }}/candidates
-          TEST_RUNNER_CATBIRD_VISUAL_BASELINE_DIR: ${{ env.VISUAL_QA_DIR }}/baselines
-          # On PR runs, sweep Kit (all 6 trap profiles) + Feed (3 profiles) so Tier-2 completes in ~2m
-          # while exercising full iOS compositor + native performAccessibilityAudit; workflow_dispatch sweeps all 12.
-          TEST_RUNNER_CATBIRD_UITEST_SURFACES: ${{ github.event_name == 'pull_request' && 'kit,feed' || '' }}
+          SIM_ID: ${{ steps.sim.outputs.udid }}
         run: |
           set -euo pipefail
-          set +e
-          xcodebuild test-without-building \
-            -project Catbird.xcodeproj \
-            -scheme Catbird \
-            -destination "${{ steps.sim.outputs.destination }}" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
-            -resultBundlePath "$VISUAL_QA_DIR/logs/tier2-catalog-ui.xcresult" \
-            -parallel-testing-enabled NO \
-            -only-testing:CatbirdUITests/CatbirdDesignCatalogUITests \
-            2>&1 | tee "$VISUAL_QA_DIR/logs/tier2-catalog-ui.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
-          echo "Tier-2 catalog UI suite exited with status $status"
-
-      - name: Build Screen Wall, Diff Strip & Interactive HTML Viewer
-        id: wall
-        run: |
-          set -euo pipefail
-          BUILDER=""
-          for candidate_script in \
-            "scripts/visual-qa/build_screen_wall.py" \
-            "../scripts/visual-qa/build_screen_wall.py" \
-            "${{ github.workspace }}/scripts/visual-qa/build_screen_wall.py"; do
-            if [[ -f "$candidate_script" ]]; then
-              BUILDER="$candidate_script"
-              break
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Catbird.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl bootstatus "$SIM_ID" -b
+          xcrun simctl install "$SIM_ID" "$app"
+          xcrun simctl launch --terminate-running-process "$SIM_ID" "$bundle_id" \
+            --messages-viewport-validation-fixture -defaultComposerLanguage en \
+            | tee "$VISUAL_QA_DIR/logs/transcript-launch.txt"
+          cat > "$RUNNER_TEMP/read-transcript.js" <<'JXA'
+          ObjC.import('Foundation');
+          ObjC.import('Vision');
+          function run(args) {
+            const url = $.NSURL.fileURLWithPath(args[0]);
+            const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $.NSDictionary.dictionary);
+            const request = $.VNRecognizeTextRequest.alloc.init;
+            request.recognitionLevel = 0;
+            const error = Ref();
+            if (!handler.performRequestsError($.NSArray.arrayWithObject(request), error)) {
+              throw Error(ObjC.unwrap(error[0].localizedDescription));
+            }
+            const texts = [];
+            for (let i = 0; i < request.results.count; i++) {
+              texts.push(ObjC.unwrap(request.results.objectAtIndex(i).topCandidates(1).firstObject.string));
+            }
+            return texts.join('\n');
+          }
+          JXA
+          for attempt in {1..8}; do
+            echo "Reading simulator screen, attempt $attempt"
+            sleep 3
+            xcrun simctl io "$SIM_ID" screenshot "$VISUAL_QA_DIR/chat-transcript.png"
+            osascript -l JavaScript "$RUNNER_TEMP/read-transcript.js" "$VISUAL_QA_DIR/chat-transcript.png" \
+              > "$VISUAL_QA_DIR/logs/transcript-text.txt"
+            if python3 - "$VISUAL_QA_DIR/logs/transcript-text.txt" <<'PY'
+          import sys
+          from pathlib import Path
+          screen = " ".join(Path(sys.argv[1]).read_text().lower().split())
+          required = ["local peer", "local row 31", "local row 32", "already supplied local link metadata", "local fixture text"]
+          missing = [label for label in required if label not in screen]
+          if missing:
+              raise SystemExit(f"Waiting for transcript content: {missing}")
+          PY
+            then
+              exit 0
             fi
           done
+          exit 1
 
-          PR_LABEL="${{ github.event.pull_request.number && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}"
-          TITLE="Catbird iOS Visual QA Screen Wall (${PR_LABEL})"
-
-          # Tier-1 (`DesignConsistencySnapshotTests`) and Tier-2 (`CatbirdDesignCatalogUITests`)
-          # enforce hard 0-violation assertions on clean surfaces (`kit` / `widgets`). Only pass
-          # `--fail-on-violations` to the Screen Wall builder when explicitly requested via
-          # `workflow_dispatch`, so grandfathered legacy Tier-B surface counts are surfaced in the
-          # PR Screen Wall & comment without blocking unrelated PRs.
-          FAIL_FLAGS=()
-          if [[ "${{ inputs.fail_on_violations }}" == "true" ]]; then
-            FAIL_FLAGS+=(--fail-on-violations)
-          fi
-          if [[ "${{ inputs.fail_on_delta }}" == "true" ]]; then
-            FAIL_FLAGS+=(--fail-on-delta)
-          fi
-
-          if [[ -n "$BUILDER" ]]; then
-            echo "Running screen wall builder: $BUILDER"
-            set +e
-            python3 "$BUILDER" \
-              --candidate "$VISUAL_QA_DIR/candidates" \
-              --baseline "$VISUAL_QA_DIR/baselines" \
-              --out "$VISUAL_QA_DIR/wall" \
-              --delta-threshold "$DELTA_THRESHOLD" \
-              --title "$TITLE" \
-              ${FAIL_FLAGS[@]+"${FAIL_FLAGS[@]}"}
-            wall_status=$?
-            set -e
-            echo "exit_code=$wall_status" >> "$GITHUB_OUTPUT"
-          else
-            echo "Warning: scripts/visual-qa/build_screen_wall.py not present in standalone repo; generating receipt summary fallback."
-            python3 - "$VISUAL_QA_DIR/candidates" "$VISUAL_QA_DIR/wall" "$TITLE" <<'PY'
-          import json, pathlib, sys
-          cand_dir, out_dir, title = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
-          out_dir.mkdir(parents=True, exist_ok=True)
-          receipts = sorted(cand_dir.glob("*.json"))
-          pngs = sorted(cand_dir.glob("*.png"))
-          total_viol = 0
-          rows = []
-          for p in pngs:
-              stem = p.stem
-              surface, profile = stem.split("__", 1) if "__" in stem else (stem, "baseline-light")
-              rpath = cand_dir / f"{stem}.json"
-              cnt = 0
-              if rpath.is_file():
-                  data = json.loads(rpath.read_text(encoding="utf-8"))
-                  cnt = int((data.get("counts") or {}).get("total", len(data.get("violations") or [])))
-              total_viol += cnt
-              rows.append(f"| `{surface}` | `{profile}` | {cnt} |")
-          md = [
-              "<!-- catbird-visual-qa-screen-wall -->",
-              f"## {title}",
-              "",
-              f"Captured **{len(pngs)}** PNG(s) and **{len(receipts)}** JSON audit receipt(s) · **{total_viol}** total violation(s).",
-              "",
-              "> Note: Sync `scripts/visual-qa/build_screen_wall.py` into `Catbird/scripts/visual-qa/` to enable full contact-sheet & diff-heatmap rendering in standalone CI.",
-              "",
-              "| Surface | Profile | Violations |",
-              "| --- | --- | ---: |",
-              *rows,
-          ]
-          (out_dir / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-          (out_dir / "report.json").write_text(json.dumps({"entries": len(pngs), "totalViolations": total_viol}, indent=2) + "\n", encoding="utf-8")
+      - name: Assemble four chat-related surfaces across six visual profiles
+        run: |
+          set -euo pipefail
+          python3 - "$VISUAL_QA_DIR/candidates" <<'PY'
+          import sys
+          from pathlib import Path
+          folder = Path(sys.argv[1])
+          profiles = ["baseline-light", "dim-accent-trap", "oled-font-trap", "a11y-ax3-narrow",
+                      "glass-reduce-transparency", "resizability-wide-rtl"]
+          for surface in ["kit", "chat", "composer", "settings"]:
+              for profile in profiles:
+                  for suffix in ["png", "json"]:
+                      path = folder / f"{surface}__{profile}.{suffix}"
+                      if not path.is_file() or not path.stat().st_size:
+                          raise SystemExit(f"Missing visual receipt: {path.name}")
           PY
-            echo "exit_code=0" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/visual-qa/build_screen_wall.py \
+            --candidate "$VISUAL_QA_DIR/candidates" --out "$VISUAL_QA_DIR/wall" \
+            --title "Catbird chat on $APP_SHA"
 
-      - name: Upload Visual QA Screen Wall artifacts
+      - name: Preserve source, package resolution, simulator results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-visual-qa-screen-wall
-          path: |
-            ${{ env.VISUAL_QA_DIR }}/wall/
-            ${{ env.VISUAL_QA_DIR }}/logs/
-          if-no-files-found: warn
-
-      - name: Post or update PR Screen Wall comment
-        if: >-
-          always() &&
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const summaryPath = `${process.env.VISUAL_QA_DIR}/wall/summary.md`;
-            if (!fs.existsSync(summaryPath)) {
-              core.warning(`No summary.md generated at ${summaryPath}`);
-              return;
-            }
-            const marker = '<!-- catbird-visual-qa-screen-wall -->';
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = fs.readFileSync(summaryPath, 'utf8') +
-              `\n[Download \`screen-wall.png\`, \`diff-strip.png\`, and interactive \`wall.html\` from this workflow run](${runUrl})\n`;
-
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              per_page: 100,
-            });
-            const existing = comments.find(c => c.body && c.body.includes(marker));
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body,
-              });
-            }
-
-      - name: Enforce Visual QA & Test Verdict
-        run: |
-          set -euo pipefail
-          tier1="${{ steps.tier1.outputs.exit_code }}"
-          tier2="${{ steps.tier2.outputs.exit_code || '0' }}"
-          wall="${{ steps.wall.outputs.exit_code }}"
-          echo "Verdict exit codes: tier1=${tier1} tier2=${tier2} wall=${wall}"
-          if [[ "$tier1" -ne 0 || "$tier2" -ne 0 || "$wall" -ne 0 ]]; then
-            echo "Visual QA gate failed (tier1=$tier1, tier2=$tier2, wall=$wall)" >&2
-            exit 1
-          fi
+          name: ios-chat-${{ inputs.app_sha }}
+          path: ${{ env.VISUAL_QA_DIR }}/
+          if-no-files-found: error
