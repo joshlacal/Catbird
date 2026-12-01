@@ -226,14 +226,22 @@ actor DefaultTileRecordFetcher: TileRecordFetching {
       return FetchedTileRecord(uri: output.uri.uriString(), cid: output.cid?.string ?? record.cid, record: record)
     } catch is CancellationError {
       throw CancellationError()
-    } catch let error as TileResolveError {
-      throw error
-    } catch let error as ATProtoXRPCError {
-      if Self.isRecordNotFound(error) { throw TileResolveError.recordNotFound }
-      throw TileResolveError.networkFailure(error.localizedDescription)
     } catch {
-      throw TileResolveError.networkFailure(error.localizedDescription)
+      throw Self.mapFetchError(error)
     }
+  }
+
+  static func mapFetchError(_ error: Error) -> TileResolveError {
+    if let resolveError = error as? TileResolveError { return resolveError }
+    if let typedError = error as? ATProtoError<ComAtprotoRepoGetRecord.Error> {
+      return (typedError.error == .recordNotFound || typedError.statusCode == 404)
+        ? .recordNotFound
+        : .networkFailure(typedError.localizedDescription)
+    }
+    if let xrpcError = error as? ATProtoXRPCError {
+      return isRecordNotFound(xrpcError) ? .recordNotFound : .networkFailure(xrpcError.localizedDescription)
+    }
+    return .networkFailure(error.localizedDescription)
   }
 
   private func client(for pdsURL: URL) async -> ATProtoClient {

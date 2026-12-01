@@ -500,6 +500,33 @@ struct TileResourceLoaderAndResolverTests {
         enclosingAuthorDID: "did:plc:noroot"
       )
     }
+
+    // 4. DefaultTileRecordFetcher maps Petrel's typed ATProtoError<ComAtprotoRepoGetRecord.Error>
+    //    (.recordNotFound on HTTP 400) and undeclared XRPC 404/RecordNotFound to .recordNotFound,
+    //    while preserving 5xx failures as .networkFailure.
+    let typedNotFound = ATProtoError<ComAtprotoRepoGetRecord.Error>(
+      error: .recordNotFound,
+      message: "Could not locate record",
+      statusCode: 400
+    )
+    #expect(DefaultTileRecordFetcher.mapFetchError(typedNotFound) == .recordNotFound)
+
+    let xrpc404 = ATProtoXRPCError(error: "NotFound", message: nil, statusCode: 404)
+    #expect(DefaultTileRecordFetcher.mapFetchError(xrpc404) == .recordNotFound)
+
+    let xrpc400Locate = ATProtoXRPCError(
+      error: "InvalidRequest",
+      message: "Could not locate record: at://did:plc:abc/ing.dasl.masl/123",
+      statusCode: 400
+    )
+    #expect(DefaultTileRecordFetcher.mapFetchError(xrpc400Locate) == .recordNotFound)
+
+    let xrpc500 = ATProtoXRPCError(error: "InternalServerError", message: "Upstream error", statusCode: 500)
+    if case .networkFailure = DefaultTileRecordFetcher.mapFetchError(xrpc500) {
+      // expected
+    } else {
+      Issue.record("Expected .networkFailure for HTTP 500")
+    }
   }
 }
 
