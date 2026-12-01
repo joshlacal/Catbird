@@ -307,10 +307,14 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
       return
     }
 
-    let scheme = url.scheme?.lowercased() ?? ""
-    let host = url.host?.lowercased() ?? ""
+    if navigationAction.shouldPerformDownload {
+      decisionHandler(.cancel)
+      return
+    }
 
-    if scheme == transport.scheme.lowercased() && host == "tile" {
+    let scheme = url.scheme?.lowercased() ?? ""
+
+    if transport.isExpectedOrigin(url) {
       decisionHandler(.allow)
       return
     }

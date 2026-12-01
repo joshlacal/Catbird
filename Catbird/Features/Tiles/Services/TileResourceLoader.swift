@@ -95,40 +95,6 @@ actor TileResourceLoader {
     return CachedTileResource(cid: cid, data: verifiedData, contentType: contentType)
   }
 
-  /// Temporary compatibility bridge for pre-Task 6 `TileEmbedView.swift`.
-  @available(*, deprecated, message: "Use loadResource(cid:contentType:expectedSize:authorDID:pdsURL:) on demand instead")
-  func loadResources(
-    for manifest: TileManifest,
-    authorDID: String,
-    pdsHost: String
-  ) async throws -> [String: CachedTileResource] {
-    var components = URLComponents()
-    components.scheme = "https"
-    components.host = pdsHost
-    guard let pdsURL = components.url else { throw TileResourceError.invalidURL }
-
-    var results: [String: CachedTileResource] = [:]
-    try await withThrowingTaskGroup(of: (String, CachedTileResource).self) { group in
-      for (path, resource) in manifest.resources {
-        guard let cid = resource.src.cidString else { continue }
-        let contentType = resource.resolvedContentType(for: path)
-        let expectedSize = resource.src.size
-        group.addTask {
-          let cached = try await self.loadResource(
-            cid: cid,
-            contentType: contentType,
-            expectedSize: expectedSize,
-            authorDID: authorDID,
-            pdsURL: pdsURL
-          )
-          return (path, cached)
-        }
-      }
-      for try await (path, cached) in group { results[path] = cached }
-    }
-    return results
-  }
-
   /// Builds the HTTPS `com.atproto.sync.getBlob` URL on `pdsURL`.
   func blobURL(cid: String, authorDID: String, pdsURL: URL) -> URL? {
     guard let components = URLComponents(url: pdsURL, resolvingAgainstBaseURL: false),
