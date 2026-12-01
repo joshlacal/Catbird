@@ -81,6 +81,8 @@ struct DiagnosticsSettingsView: View {
         try await coordinator.signOutAndWipe()
       }
       await appState.prepareMLSStorageReset()
+      AppState.wipeLocalMLSArtifacts(for: appState.userDID)
+      appState.mlsDeviceIdentityMismatch = false
       _ = await appState.getOrOpenMLSCoordinator()
     } catch {
       self.error = error

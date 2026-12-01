@@ -65,10 +65,26 @@ final class DeviceApprovalModel {
   func refresh(appState: AppState) async {
     let loaded = await appState.loadDeviceApprovalState()
     var queued = false
-    if let loaded, loaded.isPending,
-       let coordinator = await appState.getOrOpenMLSCoordinator(),
-       let status = try? await coordinator.labyrinthStatus() {
-      queued = status.pendingDirectoryEpoch != nil
+    if let coordinator = await appState.getOrOpenMLSCoordinator() {
+      do {
+        _ = try await coordinator.listDevices()
+        if appState.mlsDeviceIdentityMismatch {
+          appState.mlsDeviceIdentityMismatch = false
+        }
+      } catch {
+        let currentDeviceKnownOnServer = loaded != nil
+        if AppState.isDeviceIdentityMismatchError(error)
+          || AppState.isSignedDeviceReadAuthError(error)
+          || (AppState.isUnenrolledSignerError(error) && currentDeviceKnownOnServer)
+        {
+          logger.error("Signed device check detected identity mismatch: \(error.localizedDescription, privacy: .public)")
+          appState.mlsDeviceIdentityMismatch = true
+        }
+      }
+      if let loaded, loaded.isPending,
+         let status = try? await coordinator.labyrinthStatus() {
+        queued = status.pendingDirectoryEpoch != nil
+      }
     }
     // Set both together, so the view never sees a brief "nothing queued" that would restart
     // the self-approval task and publish again in a loop.

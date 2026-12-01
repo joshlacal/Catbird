@@ -209,7 +209,7 @@ struct MLSOrdinaryConversationDetailView: View {
           Button {
             showingLabyrinthSettings = true
           } label: {
-            Label("Encrypted History & Recovery", systemImage: "key.shield")
+            Label("Encrypted Chat Backups", systemImage: "key.shield")
           }
           if let reactedMessage = latestReactedMessage {
             Button {
@@ -242,8 +242,12 @@ struct MLSOrdinaryConversationDetailView: View {
           currentDeviceId: appState.resolvedMLSDeviceID()
         )
         .id(appState.mlsCoordinator?.accountDidHash)
+        .catbirdSheetToolbar(onCancel: {
+          showingLabyrinthSettings = false
+        })
       }
       .environment(appState)
+      .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
     }
     .sheet(isPresented: $showingGifPicker) {
       GifPickerView { gif in

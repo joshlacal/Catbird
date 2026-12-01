@@ -16,6 +16,7 @@ private struct EncryptedChatDeclarationRecord {
 /// Settings view for MLS encrypted chat: who can send requests, backup and recovery, diagnostics, and opting out
 struct MLSChatSettingsView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   // Loading and error states
@@ -47,17 +48,18 @@ struct MLSChatSettingsView: View {
           .id(appState.mlsCoordinator?.accountDidHash)
         ) {
           Label {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Labyrinth Backup & Recovery")
-              Text("Recovery code, passkey PRF, post-quantum device pairing, and history restore")
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text("Encrypted Chat Backups")
+              Text("Passkey, recovery code, device linking, and chat history")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
           } icon: {
             Image(systemName: "key.icloud.fill")
-              .foregroundStyle(.green)
+              .foregroundStyle(catbirdTheme.semantic(.encryptionShield))
           }
         }
+        .accessibilityIdentifier("settings.encryptedChatBackups")
       }
 
       // MARK: - Diagnostics
@@ -65,15 +67,15 @@ struct MLSChatSettingsView: View {
       Section("Diagnostics") {
         NavigationLink(destination: MLSChatDiagnosticsView()) {
           Label {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.hairline) {
               Text("Chat Diagnostics")
               Text("View delivery errors, recovery events, and export logs")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
           } icon: {
             Image(systemName: "stethoscope")
-              .foregroundStyle(Color.accentColor)
+              .foregroundStyle(catbirdTheme.accentChrome)
           }
         }
       }
