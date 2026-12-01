@@ -1094,6 +1094,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
 
         Task {
             await coordinator?.close()
@@ -1265,6 +1266,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
         #if DEBUG
         if let transport = e2eCircleTransport { installE2ECircleFixture(transport: transport) }
         #endif
@@ -1453,10 +1455,32 @@ final class AppState {
 
     /// Availability belongs to this account and its authenticated client, never the process.
     var circleCapability: CircleCapabilityState = .unknown {
-        didSet { if circleCapability != .supported { circleSupportsImages = false } }
+        didSet {
+            if circleCapability != .supported { circleSupportsImages = false }
+            // Each answer about Circles replaces this; the probe sets it after its answer.
+            circlePermissionNeeded = false
+            if circleCapability != .unknown { circleEnablementUnconfirmed = false }
+        }
     }
     private(set) var circleSupportsImages = false
     var circlesEnabled: Bool { circleCapability == .supported }
+    /// The account's sign-in never granted the Circle Spaces permission, so its PDS
+    /// could not be asked. Sign-in does not request it; the user grants it on request.
+    private(set) var circlePermissionNeeded = false
+    /// Circles entry points show when Circles work, or when only the permission is missing,
+    /// so the user can grant it where they look for Circles.
+    var circlesOffered: Bool { circlesEnabled || circleSetupOffered }
+    /// The user granted the permission here, but no check has confirmed Circles yet.
+    /// Kept until a check answers supported or unsupported, so the user can retry.
+    private(set) var circleEnablementUnconfirmed = false
+    /// Circles are not working yet, but the user can grant the permission or check again.
+    var circleSetupOffered: Bool { circlePermissionNeeded || circleEnablementUnconfirmed }
+
+    /// Records that a user-started enablement ended without an answer about Circles.
+    func noteCircleEnablementUnconfirmed() {
+        guard circleCapability == .unknown else { return }
+        circleEnablementUnconfirmed = true
+    }
     /// Whether this account's capability probe has run. Surfaces waiting on an unknown
     /// capability stop waiting once a probe finishes without an answer.
     private(set) var circleCapabilityProbeState: CircleCapabilityProbeState = .notStarted
@@ -1671,9 +1695,20 @@ final class AppState {
             circleCapability = .unknown
             return
         }
+        var permissionNeeded = false
+        if result == .unknown {
+            // Only a grant read from the gateway counts; a failed read claims nothing.
+            if let granted = try? await probeClient.fetchGrantedScopes(for: userDID) {
+                permissionNeeded = !granted.contains(GatewayPermission.circleSpaces.rawValue)
+            }
+            guard !Task.isCancelled, client === probeClient,
+                  circleCapabilityProbeID == probeID,
+                  AppStateManager.shared.lifecycle.appState === self else { return }
+        }
         circleCapabilityPDSURL = currentAccount.pdsURL
         circleCapability = result
         circleSupportsImages = supportsImages
+        circlePermissionNeeded = permissionNeeded
     }
 
     #if canImport(FoundationModels)
@@ -4319,6 +4354,7 @@ final class AppState {
         circleCapabilityProbeID = nil
         circleCapabilityProbeState = .notStarted
         circleCapability = .unknown
+        circleEnablementUnconfirmed = false
         _circleService = nil
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
