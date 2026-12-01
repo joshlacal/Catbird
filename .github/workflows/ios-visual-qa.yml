@@ -122,6 +122,7 @@ jobs:
           echo "Using destination: $destination"
 
       - name: Build Catbird for visual QA testing
+        id: app_build
         run: |
           set -euo pipefail
           xcodebuild build-for-testing \
@@ -216,6 +217,7 @@ jobs:
             --reports "$VISUAL_QA_DIR/logs" --source-packages "$RUNNER_TEMP/SourcePackages"
 
       - name: Capture and verify the running chat transcript
+        if: ${{ !cancelled() && steps.app_build.outcome == 'success' }}
         env:
           SIM_ID: ${{ steps.sim.outputs.udid }}
         run: |
@@ -268,6 +270,7 @@ jobs:
           exit 1
 
       - name: Assemble four chat-related surfaces across six visual profiles
+        if: ${{ !cancelled() && steps.app_build.outcome == 'success' }}
         run: |
           set -euo pipefail
           python3 - "$VISUAL_QA_DIR/candidates" <<'PY'
