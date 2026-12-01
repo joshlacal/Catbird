@@ -177,7 +177,37 @@ actor ImageLoadingManager {
         config.isStoringPreviewsInMemoryCache = true
         config.isRateLimiterEnabled = true
 
+        let defaultMakeDecoder = config.makeImageDecoder
+        config.makeImageDecoder = { context in
+            guard let base = defaultMakeDecoder(context) else { return nil }
+            return SignpostingImageDecoder(base: base)
+        }
+
         return ImagePipeline(configuration: config)
+    }
+}
+
+/// Wraps Nuke's active decoder with a zero-PII `os_signpost` interval so Instruments tracks
+/// off-main image decode and ImageIO thumbnail downsampling alongside row configuration and layout.
+private struct SignpostingImageDecoder: ImageDecoding {
+    private let base: any ImageDecoding
+
+    init(base: any ImageDecoding) {
+        self.base = base
+    }
+
+    var isAsynchronous: Bool { base.isAsynchronous }
+
+    func decode(_ data: Data) throws -> ImageContainer {
+        let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
+        defer { PerformanceSignposts.endInterval("FeedImageDecode", interval) }
+        return try base.decode(data)
+    }
+
+    func decodePartiallyDownloadedData(_ data: Data) -> ImageContainer? {
+        let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
+        defer { PerformanceSignposts.endInterval("FeedImageDecode", interval) }
+        return base.decodePartiallyDownloadedData(data)
     }
 }
 
