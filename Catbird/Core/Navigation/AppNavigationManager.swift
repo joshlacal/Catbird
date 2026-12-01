@@ -139,6 +139,19 @@ private final class TabPathSlot {
         slots[targetTab]?.path.append(destination)
     }
     
+    /// A pushed Home, Notifications or Profile screen consumes a tab re-tap by returning to root.
+    /// Search and Messages own their re-tap handling because they also manage focus and split-view selection.
+    func popToRootForTabReselection(_ tabIndex: Int) -> Bool {
+        switch tabIndex {
+        case 0, 2, 3:
+            guard hasItems(in: tabIndex) else { return false }
+            clearPath(for: tabIndex)
+            return true
+        default:
+            return false
+        }
+    }
+
     // Clear the navigation path for a tab
     func clearPath(for tabIndex: Int) {
         setPath(NavigationPath(), for: tabIndex)

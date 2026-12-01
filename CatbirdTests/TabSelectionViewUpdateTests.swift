@@ -7,6 +7,32 @@ import XCTest
 
 @MainActor
 final class TabSelectionViewUpdateTests: XCTestCase {
+  func testReselectingAStackTabPopsOnlyThatStackBeforeItsRootAction() {
+    let manager = AppNavigationManager()
+    manager.navigate(to: .profile("example.test"), in: 0)
+    manager.navigate(to: .profile("example.test"), in: 0)
+    manager.navigate(to: .profile("example.test"), in: 2)
+    manager.navigate(to: .profile("example.test"), in: 3)
+
+    XCTAssertTrue(manager.popToRootForTabReselection(0))
+    XCTAssertFalse(manager.hasItems(in: 0))
+    XCTAssertFalse(manager.popToRootForTabReselection(0), "At root, let the Home handler scroll")
+
+    XCTAssertTrue(manager.popToRootForTabReselection(2))
+    XCTAssertTrue(manager.hasItems(in: 3), "Retapping Notifications must not clear Profile")
+    XCTAssertTrue(manager.popToRootForTabReselection(3))
+    XCTAssertFalse(manager.hasItems(in: 3))
+  }
+
+  func testSearchAndMessagesKeepTheirOwnReselectionHandlers() {
+    let manager = AppNavigationManager()
+    for tab in [1, AppNavigationManager.chatTabIndex] {
+      manager.navigate(to: .profile("example.test"), in: tab)
+      XCTAssertFalse(manager.popToRootForTabReselection(tab))
+      XCTAssertTrue(manager.hasItems(in: tab))
+    }
+  }
+
   func testWindowAnchorMountAndUpdateDeferRouteDeliveryOffViewUpdatePass() async throws {
     let scene = try XCTUnwrap(
       UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
