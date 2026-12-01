@@ -13,6 +13,7 @@ struct BackupCatalogPreviewSurface: View {
   enum Fixture: String, CaseIterable, Identifiable, Sendable {
     case healthy = "healthy"
     case settingUp = "setting-up"
+    case statusUnavailable = "status-unavailable"
     case needsProtection = "needs-protection"
     case attentionRequired = "attention-required"
     case deviceMismatch = "device-mismatch"
@@ -31,6 +32,7 @@ struct BackupCatalogPreviewSurface: View {
       switch self {
       case .healthy: return "Hub · Healthy"
       case .settingUp: return "Hub · Ready to Back Up"
+      case .statusUnavailable: return "Hub · Status Unavailable"
       case .needsProtection: return "Hub · Needs Protection"
       case .attentionRequired: return "Hub · Action Required"
       case .deviceMismatch: return "Hub · Device Mismatch"
@@ -114,6 +116,10 @@ struct BackupCatalogPreviewSurface: View {
     case .settingUp:
       NavigationStack {
         EncryptedChatBackupsHubView(viewModel: Self.makeSettingUpViewModel())
+      }
+    case .statusUnavailable:
+      NavigationStack {
+        EncryptedChatBackupsHubView(viewModel: Self.makeStatusUnavailableViewModel())
       }
     case .needsProtection:
       NavigationStack {
@@ -344,6 +350,17 @@ struct BackupCatalogPreviewSurface: View {
         failure: nil,
         date: Date().addingTimeInterval(-120)
       ),
+      pendingQueueCount: 0
+    )
+  }
+
+  private static func makeStatusUnavailableViewModel() -> BackupHubViewModel {
+    BackupHubViewModel(
+      previewHasCoordinator: true,
+      previewAccountHandle: "@josh.uno",
+      status: nil,
+      registeredDevices: sampleRegisteredDevices,
+      lastFlushOutcome: nil,
       pendingQueueCount: 0
     )
   }

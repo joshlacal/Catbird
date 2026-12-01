@@ -11,6 +11,9 @@ struct DeviceManagementView: View {
     @State private var viewModel = DeviceManagementViewModel()
     @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
     @State private var isResettingIdentity = false
+    /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
+    /// that goes away for any reason cannot take the replacement recovery code with it.
+    @State private var isShowingRevocationReport = false
 
     var body: some View {
         List {
@@ -26,6 +29,19 @@ struct DeviceManagementView: View {
                         resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
                     }
                     .accessibilityIdentifier("device-management-identity-mismatch-banner")
+                }
+            }
+            if viewModel.revocationReceipt != nil {
+                Section {
+                    CatbirdNotice(
+                        tone: .warning,
+                        title: "Review Your Revocation Report",
+                        message: "A device was removed. The report, and any replacement recovery code, stays on this device until you confirm it.",
+                        actionTitle: "Review Revocation Report"
+                    ) {
+                        isShowingRevocationReport = true
+                    }
+                    .accessibilityIdentifier("device-management-review-revocation-report")
                 }
             }
             if viewModel.recoveryNeedsAttention && viewModel.revocationReceipt == nil {
@@ -178,22 +194,27 @@ struct DeviceManagementView: View {
                 Text(error.localizedDescription)
             }
         }
-        .sheet(item: $viewModel.revocationReceipt) { receipt in
-            DeviceRevocationReceiptSheet(receipt: receipt) {
-                guard let generation = receipt.recoveryGeneration, generation > 0,
-                      let coordinator = await appState.getOrOpenMLSCoordinator() else {
-                    return false
-                }
-                guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
-                    expected: receipt, nativeAcknowledger: {
-                        _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+        .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
+            isShowingRevocationReport = receipt != nil
+        }
+        .sheet(isPresented: $isShowingRevocationReport) {
+            if let receipt = viewModel.revocationReceipt {
+                DeviceRevocationReceiptSheet(receipt: receipt) {
+                    guard let generation = receipt.recoveryGeneration, generation > 0,
+                          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+                        return false
                     }
-                ) else {
-                    return false
+                    guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
+                        expected: receipt, nativeAcknowledger: {
+                            _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+                        }
+                    ) else {
+                        return false
+                    }
+                    viewModel.revocationReceipt = nil
+                    await viewModel.refreshRecoveryMaterial()
+                    return true
                 }
-                viewModel.revocationReceipt = nil
-                await viewModel.refreshRecoveryMaterial()
-                return true
             }
         }
     }
@@ -225,13 +246,10 @@ struct DeviceRevocationReceiptSheet: View {
         return groups.joined(separator: " ")
     }
 
+    /// The replacement recovery code goes through the same local-only, expiring copy as
+    /// every other recovery code.
     private func copyToPasteboard(_ text: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
+        BackupClipboard.copy(text)
     }
 
     var body: some View {

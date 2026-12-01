@@ -625,6 +625,10 @@ final class AppState {
     /// The identity reset in flight. Overlapping callers await it instead of starting a second
     /// wipe, which would delete the identity the first caller had just minted and enrolled.
     @ObservationIgnored private var localChatIdentityResetTask: Task<Bool, Never>?
+    /// True from the moment a local chat reset closes the coordinator until its files are
+    /// erased. `getOrOpenMLSCoordinator` opens nothing while it is set: a coordinator opened in
+    /// that window would hold the database that is about to be deleted.
+    @ObservationIgnored private var isErasingLocalMLSStorage = false
 
     /// Default home sequencer DID for creating new groups (`D1`)
     var defaultMLSSequencerDID: String {
@@ -2174,6 +2178,11 @@ final class AppState {
             return nil
         }
 
+        if isErasingLocalMLSStorage {
+            logger.info("MLS: Coordinator access deferred while local chat storage is being erased")
+            return nil
+        }
+
         if let existing = mlsCoordinator, !existing.isClosedForSession {
             if existing.isHandleClosed {
                 try? await existing.resumeFromBackground()
@@ -2289,6 +2298,12 @@ final class AppState {
                     sharedDefaults.set(effectiveDeviceId, forKey: "mlsDeviceId_\(coordinator.accountDidHash)")
                     sharedDefaults.set(homeDsEndpointString, forKey: "mlsHomeDsEndpoint_\(coordinator.accountDidHash)")
                     sharedDefaults.set(pdsEndpoint, forKey: "mlsPdsEndpoint_\(coordinator.accountDidHash)")
+                }
+                // An open that was cancelled, or that a reset overtook, must not be installed:
+                // its database is being erased or already belongs to a newer coordinator.
+                if Task.isCancelled || self.isErasingLocalMLSStorage {
+                    await coordinator.close()
+                    return nil
                 }
                 coordinator.onChangeCallback = { [weak self] _ in
                     Task { @MainActor [weak self] in
@@ -3229,11 +3244,16 @@ final class AppState {
 
     /// Persists the one-shot code before the UI claims recovery is ready. Native attention remains
     /// set until explicit acknowledgement, so a crash before this write can safely retry generation.
+    ///
+    /// Pass `keepingInMemoryIfStorageFails` for a code that cannot be generated again, such as
+    /// the replacement issued when a recovery method is removed: if the Keychain write fails the
+    /// code is still held for this launch, so it can be shown and saved, and the error is thrown.
     @MainActor
     @discardableResult
     func retainGeneratedMLSRecoveryCode(
         _ material: GeneratedRecoveryCode,
-        requiresDeviceSafetyConfirmation: Bool
+        requiresDeviceSafetyConfirmation: Bool,
+        keepingInMemoryIfStorageFails: Bool = false
     ) throws -> PendingMLSRecoveryCodeReceipt {
         let didHash = try MLSAppGroupStorage.accountDidHash(for: userDID)
         let receipt = PendingMLSRecoveryCodeReceipt(
@@ -3252,6 +3272,9 @@ final class AppState {
             return receipt
         } catch {
             logger.error("Couldn’t persist the generated recovery code in Keychain: \(error.localizedDescription)")
+            if keepingInMemoryIfStorageFails {
+                pendingMLSRecoveryCodeReceipt = receipt
+            }
             throw error
         }
     }
@@ -4580,12 +4603,18 @@ final class AppState {
     @MainActor
     private func performLocalChatIdentityReset() async {
         let accountDid = userDID
+        // Nothing may open the database between closing it and erasing it. An open already
+        // under way is cancelled by `prepareMLSStorageReset` and closes itself; wait for it.
+        isErasingLocalMLSStorage = true
+        let openInFlight = mlsCoordinatorInitTask
         await prepareMLSStorageReset()
+        _ = await openInFlight?.value
         pendingMLSDeviceRevocationReceipt = nil
         pendingMLSRecoveryCodeReceipt = nil
         pendingMLSPasskeyRekeyReceipt = nil
         mlsDeviceIdentityMismatch = false
         Self.wipeLocalMLSArtifacts(for: accountDid)
+        isErasingLocalMLSStorage = false
 
         guard let freshCoordinator = await getOrOpenMLSCoordinator() else {
             logger.error("MLS: Coordinator unavailable after resetting local chat identity")

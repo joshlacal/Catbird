@@ -711,6 +711,156 @@ struct EncryptedChatBackupsTests {
     }
   }
 
+  /// A Keychain that refuses every write, as a locked or full Keychain does.
+  private final class WriteRefusingKeychainBackend: KeychainBackend, @unchecked Sendable {
+    func add(_ attributes: [String: Any]) -> OSStatus { errSecInteractionNotAllowed }
+    func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) { (errSecItemNotFound, nil) }
+    func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
+      errSecInteractionNotAllowed
+    }
+    func delete(_ query: [String: Any]) -> OSStatus { errSecItemNotFound }
+  }
+
+  @Test("A replacement recovery code is still shown when it cannot be stored after the server rotated")
+  @MainActor
+  func replacementRecoveryCodeSurvivesAFailedKeychainWrite() throws {
+    let accountDid = "did:plc:rekeyedcodestore01"
+    let suiteName = "EncryptedChatBackupsRekeyedCode-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let rotatedStatus = Self.makeStatus(
+      archiveEstablished: true,
+      hasRecoveryCode: true,
+      recoveryNeedsAttention: true,
+      recoveryGeneration: 3
+    )
+    let replacementCode = String(repeating: "ABCD", count: 10)
+    let outcome = LabyrinthRevocationOutcome(
+      status: rotatedStatus,
+      rekeyedRecoveryCode: replacementCode,
+      rekeyedPasskeyIds: []
+    )
+    let vm = BackupHubViewModel(
+      previewHasCoordinator: true,
+      status: Self.makeStatus(archiveEstablished: true, hasRecoveryCode: true, recoveryGeneration: 2),
+      keychainBackend: WriteRefusingKeychainBackend(),
+      purgeDefaults: defaults
+    )
+
+    let result = try vm.handleRecoveryMethodRemovalOutcome(outcome, accountDid: accountDid, appState: nil)
+
+    guard case .rekeyedRecoveryCode(let receipt) = result else {
+      Issue.record("Expected .rekeyedRecoveryCode, got \(result)")
+      return
+    }
+    #expect(receipt.recoveryCode == replacementCode)
+    #expect(receipt.recoveryGeneration == 3)
+    // The rotation is reflected and the only copy of the code is on screen.
+    #expect(vm.status?.recoveryGeneration == 3)
+    #expect(vm.recoveryCodeReceipt == receipt)
+    #expect(vm.generatedRecoveryCode == replacementCode)
+    #expect(vm.healthState == .attentionRequired(.recoveryCodeReceipt))
+    #expect(vm.errorMessage?.contains("Save it now") == true)
+  }
+
+  @Test("A passkey-only rotation is still reported when its receipt cannot be stored")
+  @MainActor
+  func passkeyRekeyIsReportedWhenItsReceiptCannotBeStored() throws {
+    let suiteName = "EncryptedChatBackupsPasskeyRekeyStore-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let rotatedStatus = Self.makeStatus(
+      archiveEstablished: true,
+      hasPasskeyPrf: true,
+      recoveryNeedsAttention: true,
+      recoveryGeneration: 3
+    )
+    let outcome = LabyrinthRevocationOutcome(
+      status: rotatedStatus,
+      rekeyedRecoveryCode: nil,
+      rekeyedPasskeyIds: [Data([1, 2, 3])]
+    )
+    let vm = BackupHubViewModel(
+      previewHasCoordinator: true,
+      status: Self.makeStatus(archiveEstablished: true, hasPasskeyPrf: true, recoveryGeneration: 2),
+      keychainBackend: WriteRefusingKeychainBackend(),
+      purgeDefaults: defaults
+    )
+
+    let result = try vm.handleRecoveryMethodRemovalOutcome(
+      outcome,
+      accountDid: "did:plc:passkeyrekeystore1",
+      appState: nil
+    )
+
+    guard case .rekeyedPasskeys(let receipt) = result else {
+      Issue.record("Expected .rekeyedPasskeys, got \(result)")
+      return
+    }
+    #expect(receipt.recoveryGeneration == 3)
+    #expect(vm.status?.recoveryGeneration == 3)
+    #expect(vm.healthState == .attentionRequired(.passkeyRekey))
+  }
+
+  @Test("A backup status that could not be read is reported as unavailable, never as Ready to Back Up")
+  @MainActor
+  func unreadableStatusIsNotReadyToBackUp() {
+    #expect(
+      BackupHealthState.evaluate(
+        hasCoordinator: true,
+        isDeviceIdentityMismatch: false,
+        isPendingDeviceApproval: false,
+        status: nil,
+        serverHasPasskey: false,
+        revocationReceiptPresent: false,
+        recoveryCodeReceiptPresent: false,
+        passkeyRekeyReceiptPresent: false,
+        hasUnversionedReceipt: false,
+        hasStaleActiveMethod: false
+      ) == .statusUnavailable
+    )
+    #expect(BackupHealthState.statusUnavailable.headline != BackupHealthState.settingUp.headline)
+
+    let unknown = BackupHubViewModel(previewHasCoordinator: true, status: nil)
+    #expect(unknown.healthState == .statusUnavailable)
+    #expect(unknown.isStatusUnavailable)
+
+    let known = BackupHubViewModel(
+      previewHasCoordinator: true,
+      status: Self.makeStatus(backupEnabled: true, archiveEstablished: false)
+    )
+    #expect(known.healthState == .settingUp)
+    #expect(!known.isStatusUnavailable)
+
+    // With no chat coordinator there is no status to read.
+    let off = BackupHubViewModel(previewHasCoordinator: false, status: nil)
+    #expect(off.healthState == .unavailable)
+    #expect(!off.isStatusUnavailable)
+  }
+
+  @Test("With several devices waiting, the approver chooses; Catbird never selects one for them")
+  func approverSelectionIsNeverGuessed() {
+    typealias Selection = PendingLinkSessionSelection
+
+    // One waiting device is selected for the approver.
+    #expect(Selection.selection(afterLoading: ["a"], previouslyWaiting: [], current: "") == "a")
+    // Several waiting devices and nothing selected: nothing is selected.
+    #expect(Selection.selection(afterLoading: ["a", "b"], previouslyWaiting: [], current: "") == "")
+    #expect(Selection.needsExplicitChoice(waitingSessionIds: ["a", "b"], selectedSessionId: " "))
+    // An explicit choice is kept across a reload.
+    #expect(Selection.selection(afterLoading: ["a", "b"], previouslyWaiting: ["a", "b"], current: "b") == "b")
+    #expect(!Selection.needsExplicitChoice(waitingSessionIds: ["a", "b"], selectedSessionId: "b"))
+    // A chosen device that stopped waiting is cleared, not swapped for another.
+    #expect(Selection.selection(afterLoading: ["a", "c"], previouslyWaiting: ["a", "b"], current: "b") == "")
+    // A scanned or typed session ID that was never in the list is kept.
+    #expect(Selection.selection(afterLoading: ["a", "c"], previouslyWaiting: ["a", "b"], current: "typed") == "typed")
+    #expect(Selection.selection(afterLoading: [], previouslyWaiting: ["a"], current: "typed") == "typed")
+    // Nothing waiting needs no choice.
+    #expect(!Selection.needsExplicitChoice(waitingSessionIds: [], selectedSessionId: ""))
+  }
+
   @Test("Review Focus #5: Passkey-only rekey survives restart, shows passkey confirmation (never 40-char code), and unblocks after ack")
   @MainActor
   func passkeyOnlyRekeySurvivesRestartAndUnblocksReplacementPasskey() async throws {

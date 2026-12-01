@@ -118,6 +118,9 @@ struct EncryptedChatBackupsHubView: View {
     case protect
     case restore
     case linkDevice
+    /// Shows `viewModel.revocationReceipt`. The receipt stays the view model's: dismissing
+    /// the sheet for any reason must not make the report or its replacement code disappear.
+    case revocationReport
     var id: String { rawValue }
   }
 
@@ -197,11 +200,19 @@ struct EncryptedChatBackupsHubView: View {
         RestoreBackupSheet(viewModel: viewModel)
       case .linkDevice:
         LinkDeviceWizardSheet(viewModel: viewModel)
+      case .revocationReport:
+        if let receipt = viewModel.revocationReceipt {
+          DeviceRevocationReceiptSheet(receipt: receipt) {
+            await viewModel.acknowledgeDeviceRevocationReceipt(receipt, appState: appState)
+          }
+        }
       }
     }
-    .sheet(item: $viewModel.revocationReceipt) { receipt in
-      DeviceRevocationReceiptSheet(receipt: receipt) {
-        await viewModel.acknowledgeDeviceRevocationReceipt(receipt, appState: appState)
+    .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
+      if receipt != nil {
+        activeSheet = .revocationReport
+      } else if activeSheet == .revocationReport {
+        activeSheet = nil
       }
     }
     .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
@@ -440,7 +451,7 @@ struct EncryptedChatBackupsHubView: View {
       switch reason {
       case .revocationReceipt:
         Button {
-          viewModel.scheduleCoalescedRecoveryMaterialRefresh(appState: appState)
+          activeSheet = .revocationReport
         } label: {
           Label(String(localized: "Review Revocation Report"), systemImage: "doc.text.magnifyingglass")
         }
@@ -462,6 +473,19 @@ struct EncryptedChatBackupsHubView: View {
         .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
         .disabled(viewModel.isWorking)
       }
+
+    case .statusUnavailable:
+      Button {
+        Task { @MainActor in
+          await viewModel.refreshStatus(appState: appState)
+          await viewModel.refreshRecoveryMaterial(appState: appState)
+        }
+      } label: {
+        Label(String(localized: "Try Again"), systemImage: "arrow.clockwise")
+      }
+      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
+      .disabled(viewModel.isWorking)
+      .accessibilityIdentifier("labyrinth-status-unavailable-retry")
 
     case .settingUp, .needsProtection:
       Button {

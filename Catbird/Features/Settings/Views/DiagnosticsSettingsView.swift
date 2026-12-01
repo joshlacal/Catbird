@@ -5,8 +5,8 @@ struct DiagnosticsSettingsView: View {
   @Environment(AppState.self) private var appState
 
   @State private var isResetting = false
-  @State private var showResetConfirmation = false
-  @State private var error: Error?
+  @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
+  @State private var showsResetRefused = false
 
   var body: some View {
     ResponsiveContentView {
@@ -28,7 +28,7 @@ struct DiagnosticsSettingsView: View {
 
         Section {
           Button(role: .destructive) {
-            showResetConfirmation = true
+            resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
           } label: {
             HStack {
               if isResetting {
@@ -41,7 +41,7 @@ struct DiagnosticsSettingsView: View {
         } header: {
           Text("MLS Storage")
         } footer: {
-          Text("Quarantines the encrypted MLS database files and recreates a fresh database. You may need to re-sync conversations.")
+          Text("Erases the encrypted chats, message history and keys stored on this device and gives it a new identity. Your chats return only if you restore an encrypted backup.")
         }
       }
     }
@@ -49,44 +49,28 @@ struct DiagnosticsSettingsView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.inline)
     #endif
-    .confirmationDialog(
-      "Reset MLS Storage?",
-      isPresented: $showResetConfirmation,
-      titleVisibility: .visible
-    ) {
-      Button("Reset MLS Storage", role: .destructive) {
-        Task {
-          await resetMLSStorage()
-        }
-      }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("This will quarantine existing MLS storage files and create a new empty database. This cannot be undone inside the app.")
+    // The same confirmation and the same reset as Encrypted Chat Backups and Authorized
+    // Devices: it names what is erased and will not erase an unsaved recovery code unasked.
+    .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
+      await resetMLSStorage(discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial)
     }
-    .alert("Couldn’t Reset MLS Storage", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-      Button("OK", role: .cancel) { error = nil }
+    .alert("Couldn’t Reset MLS Storage", isPresented: $showsResetRefused) {
+      Button("OK", role: .cancel) {}
     } message: {
-      Text(error?.localizedDescription ?? "")
+      Text("Nothing was erased. A recovery code on this device has not been saved yet. Save it in Encrypted Chat Backups, then try again.")
     }
   }
 
   @MainActor
-  private func resetMLSStorage() async {
+  private func resetMLSStorage(discardingUnsavedRecoveryMaterial: Bool) async {
     guard !isResetting else { return }
     isResetting = true
     defer { isResetting = false }
 
-    do {
-      if let coordinator = await appState.getOrOpenMLSCoordinator() {
-        try await coordinator.signOutAndWipe()
-      }
-      await appState.prepareMLSStorageReset()
-      AppState.wipeLocalMLSArtifacts(for: appState.userDID)
-      appState.mlsDeviceIdentityMismatch = false
-      _ = await appState.getOrOpenMLSCoordinator()
-    } catch {
-      self.error = error
-    }
+    let didReset = await appState.resetLocalChatIdentity(
+      discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+    )
+    showsResetRefused = !didReset
   }
 }
 

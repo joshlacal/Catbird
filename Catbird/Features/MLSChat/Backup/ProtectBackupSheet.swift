@@ -145,7 +145,16 @@ struct ProtectBackupSheet: View {
         CatbirdNotice(tone: .danger, message: Text(error))
       }
 
-      if viewModel.hasUnacknowledgedRecoveryAttention {
+      if viewModel.isStatusUnavailable {
+        CatbirdNotice(
+          tone: .warning,
+          message: Text(
+            String(
+              localized: "Catbird couldn’t check your backup status. Close this screen and try again before adding a passkey or recovery code."
+            )
+          )
+        )
+      } else if viewModel.hasUnacknowledgedRecoveryAttention {
         CatbirdNotice(
           tone: .warning,
           message: Text(
@@ -230,6 +239,7 @@ struct ProtectBackupSheet: View {
     viewModel.isWorking
       || viewModel.needsRestoreFirst
       || viewModel.needsRestoreAfterPasskeyPreflight
+      || viewModel.isStatusUnavailable
       || viewModel.hasUnacknowledgedRecoveryAttention
       || viewModel.isDeviceIdentityMismatch
   }

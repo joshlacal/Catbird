@@ -284,6 +284,8 @@ enum BackupHealthState: Equatable, Sendable {
   case awaitingApprovalUnlock
   case attentionRequired(AttentionReason)
   case off
+  /// The backup status could not be read, so nothing below it can be claimed.
+  case statusUnavailable
   case settingUp
   case needsProtection
   case refreshRecommended
@@ -339,8 +341,9 @@ enum BackupHealthState: Equatable, Sendable {
       return .attentionRequired(.missingRecoveryMaterial)
     }
 
+    // A status that could not be read is not "ready to back up": say so and offer a retry.
     guard let status else {
-      return .settingUp
+      return .statusUnavailable
     }
 
     // 6. Read-only defensive fallback when account backup flag is off
@@ -373,7 +376,7 @@ enum BackupHealthState: Equatable, Sendable {
       return .neutral
     case .deviceIdentityMismatch:
       return .danger
-    case .needsRestore, .needsProtection, .refreshRecommended:
+    case .needsRestore, .needsProtection, .refreshRecommended, .statusUnavailable:
       return .warning
     case .awaitingApprovalUnlock, .settingUp:
       return .info
@@ -401,6 +404,8 @@ enum BackupHealthState: Equatable, Sendable {
       return "clock.badge.checkmark"
     case .attentionRequired:
       return "exclamationmark.triangle.fill"
+    case .statusUnavailable:
+      return "exclamationmark.icloud.fill"
     case .settingUp:
       return "lock.shield"
     case .needsProtection:
@@ -431,6 +436,8 @@ enum BackupHealthState: Equatable, Sendable {
       }
     case .off:
       return String(localized: "Backups Are Off")
+    case .statusUnavailable:
+      return String(localized: "Couldn’t Check Backup Status")
     case .settingUp:
       return String(localized: "Ready to Back Up")
     case .needsProtection:
@@ -616,6 +623,13 @@ final class BackupHubViewModel {
     isPendingDeviceApproval && status?.archiveEstablished != true
   }
 
+  /// True when the backup status has been asked for and could not be read. Adding or
+  /// replacing a recovery method needs a known status: a pending recovery update that
+  /// cannot be seen must not be overwritten.
+  var isStatusUnavailable: Bool {
+    hasActiveCoordinator && hasLoadedInitialStatus && status == nil
+  }
+
   var hasUnacknowledgedRecoveryAttention: Bool {
     hasUnversionedReceipt
       || revocationReceipt != nil
@@ -701,6 +715,10 @@ final class BackupHubViewModel {
       }
     case .off:
       return String(localized: "Account backups are currently unavailable. Check Encrypted Chat settings if this persists.")
+    case .statusUnavailable:
+      return String(
+        localized: "Catbird couldn’t read this device’s backup status, so it can’t tell whether your chats are backed up. Nothing was changed. Try again."
+      )
     case .settingUp:
       return String(
         localized: "Backups start with your first encrypted chat, or as soon as you add a passkey or recovery code."
@@ -1257,6 +1275,10 @@ final class BackupHubViewModel {
 
   /// Handles `removeRecoveryMethod` return values, persisting either a 40-char replacement receipt
   /// OR a lightweight `PendingMLSPasskeyRekeyReceipt` (Option 2A) without ever forcing a recovery code.
+  ///
+  /// The server has already rotated by the time this runs, so a replacement code in `outcome`
+  /// is the only copy there is. If it cannot be written to the Keychain it is still returned and
+  /// held in memory, with an error telling the user to save it now.
   func handleRecoveryMethodRemovalOutcome(
     _ outcome: LabyrinthRevocationOutcome,
     accountDid: String,
@@ -1270,23 +1292,38 @@ final class BackupHubViewModel {
         requiresDeviceSafetyConfirmation: true,
         recoveryGeneration: outcome.status.recoveryGeneration
       )
-      if let appState {
-        let material = GeneratedRecoveryCode(
-          code: replacementCode,
-          recoveryGeneration: outcome.status.recoveryGeneration
-        )
-        _ = try appState.retainGeneratedMLSRecoveryCode(
-          material,
-          requiresDeviceSafetyConfirmation: true
-        )
-      } else {
-        try AppState.storePendingMLSRecoveryCodeReceipt(
-          receipt,
-          backend: keychainBackend,
-          purgeDefaults: purgeDefaults
+      var storedSecurely = true
+      do {
+        if let appState {
+          let material = GeneratedRecoveryCode(
+            code: replacementCode,
+            recoveryGeneration: outcome.status.recoveryGeneration
+          )
+          _ = try appState.retainGeneratedMLSRecoveryCode(
+            material,
+            requiresDeviceSafetyConfirmation: true,
+            keepingInMemoryIfStorageFails: true
+          )
+        } else {
+          try AppState.storePendingMLSRecoveryCodeReceipt(
+            receipt,
+            backend: keychainBackend,
+            purgeDefaults: purgeDefaults
+          )
+        }
+      } catch {
+        storedSecurely = false
+        logger.error(
+          "Couldn’t store the replacement recovery code in Keychain: \(error.localizedDescription, privacy: .public)"
         )
       }
       applyRecoveryStatus(outcome.status, accountDid: accountDid, appState: appState)
+      if !storedSecurely {
+        recoveryCodeReceipt = receipt
+        errorMessage = String(
+          localized: "Catbird couldn’t store this recovery code securely on this device. Save it now. It won’t be shown again after you close Catbird."
+        )
+      }
       return .rekeyedRecoveryCode(receipt)
     }
 
@@ -1297,13 +1334,21 @@ final class BackupHubViewModel {
         rekeyedPasskeyCount: outcome.rekeyedPasskeyIds.count,
         recordedAtEpochSeconds: Int64(Date().timeIntervalSince1970)
       )
-      if let appState {
-        try appState.retainPasskeyRekeyReceipt(receipt)
-      } else {
-        try AppState.storePendingMLSPasskeyRekeyReceipt(
-          receipt,
-          backend: keychainBackend,
-          purgeDefaults: purgeDefaults
+      // The receipt only remembers that a confirmation is owed; the status carries the
+      // same fact, so a failed write must not hide the rotation that already happened.
+      do {
+        if let appState {
+          try appState.retainPasskeyRekeyReceipt(receipt)
+        } else {
+          try AppState.storePendingMLSPasskeyRekeyReceipt(
+            receipt,
+            backend: keychainBackend,
+            purgeDefaults: purgeDefaults
+          )
+        }
+      } catch {
+        logger.error(
+          "Couldn’t store the passkey update receipt in Keychain: \(error.localizedDescription, privacy: .public)"
         )
       }
       applyRecoveryStatus(outcome.status, accountDid: accountDid, appState: appState)
@@ -1440,6 +1485,12 @@ final class BackupHubViewModel {
     allowingAdditional: Bool = false
   ) async -> BackupPasskeyCoordinator.RegistrationOutcome? {
     guard let coordinator else { return nil }
+    guard status != nil else {
+      errorMessage = String(
+        localized: "Catbird couldn’t check your backup status. Try again before adding a passkey."
+      )
+      return nil
+    }
     guard !hasUnacknowledgedRecoveryAttention else {
       errorMessage = String(
         localized: "Finish confirming your pending recovery update before adding a passkey."

@@ -247,7 +247,12 @@ struct RecoveryMethodsView: View {
         Label(String(localized: "Add Passkey or Recovery Code"), systemImage: "plus.circle.fill")
       }
       .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
-      .disabled(viewModel.isWorking || viewModel.hasUnacknowledgedRecoveryAttention || viewModel.isDeviceIdentityMismatch)
+      .disabled(
+        viewModel.isWorking
+          || viewModel.isStatusUnavailable
+          || viewModel.hasUnacknowledgedRecoveryAttention
+          || viewModel.isDeviceIdentityMismatch
+      )
       .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
       .listRowBackground(Color.clear)
     }

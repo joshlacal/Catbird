@@ -617,6 +617,34 @@ struct LinkNewDeviceStepView: View {
 
 // MARK: - Authorized Device Path
 
+// MARK: - Approver Session Selection
+
+/// Which waiting device the approver has selected. Kept apart from the view so it can be tested.
+enum PendingLinkSessionSelection {
+  static func needsExplicitChoice(waitingSessionIds: [String], selectedSessionId: String) -> Bool {
+    waitingSessionIds.count > 1
+      && selectedSessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// The selection after the waiting list reloads. A single waiting device is selected for the
+  /// approver. A list selection that is no longer waiting is cleared. A session ID that was never
+  /// in the list (scanned from a QR code or typed by hand) is kept. With several devices waiting
+  /// and nothing selected, nothing is selected for the approver.
+  static func selection(
+    afterLoading waitingSessionIds: [String],
+    previouslyWaiting: [String],
+    current: String
+  ) -> String {
+    if waitingSessionIds.count == 1, let only = waitingSessionIds.first {
+      return only
+    }
+    if previouslyWaiting.contains(current), !waitingSessionIds.contains(current) {
+      return ""
+    }
+    return current
+  }
+}
+
 @MainActor
 private struct LinkAuthorizedDeviceStepView: View {
   @Bindable var viewModel: BackupHubViewModel
@@ -636,6 +664,14 @@ private struct LinkAuthorizedDeviceStepView: View {
 
   private var cleanedSixDigits: String {
     RecoveryCodeFormatting.asciiDigitsOnly(codeInput, maxLength: 6)
+  }
+
+  /// With several devices waiting, the approver picks one. Catbird never picks for them.
+  private var needsExplicitSessionChoice: Bool {
+    PendingLinkSessionSelection.needsExplicitChoice(
+      waitingSessionIds: viewModel.pendingOtcSessions.map(\.sessionIdHex),
+      selectedSessionId: selectedSessionId
+    )
   }
 
   private var canApprove: Bool {
@@ -697,6 +733,17 @@ private struct LinkAuthorizedDeviceStepView: View {
             )
           )
         } else {
+          if needsExplicitSessionChoice {
+            CatbirdNotice(
+              tone: .warning,
+              message: Text(
+                String(
+                  localized: "More than one device is waiting. Choose the one you are approving. Its name and the time it started should match your new device."
+                )
+              )
+            )
+            .accessibilityIdentifier("labyrinth-respond-otc-choose-device")
+          }
           VStack(spacing: Space.sm) {
             ForEach(viewModel.pendingOtcSessions, id: \.sessionIdHex) { session in
               waitingSessionRow(session)
@@ -835,14 +882,13 @@ private struct LinkAuthorizedDeviceStepView: View {
     await viewModel.refreshDeviceListDetectingMismatch(appState: appState)
     do {
       let sessions = try await coordinator.listPendingOtcSessions()
+      let previouslyWaiting = viewModel.pendingOtcSessions.map(\.sessionIdHex)
       viewModel.pendingOtcSessions = sessions
-      if sessions.count == 1, let only = sessions.first {
-        selectedSessionId = only.sessionIdHex
-      } else if !sessions.contains(where: { $0.sessionIdHex == selectedSessionId }),
-                let first = sessions.first
-      {
-        selectedSessionId = first.sessionIdHex
-      }
+      selectedSessionId = PendingLinkSessionSelection.selection(
+        afterLoading: sessions.map(\.sessionIdHex),
+        previouslyWaiting: previouslyWaiting,
+        current: selectedSessionId
+      )
     } catch {
       localError = error.localizedDescription
     }
