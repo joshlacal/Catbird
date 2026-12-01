@@ -19,6 +19,8 @@ struct RecordEmbedView: View {
     @Environment(\.displayScale) private var displayScale
     // When true, render full post styling for quoted posts (used in thread main post view)
     var useFullPostStyle: Bool = false
+    /// DID of the post author enclosing this record embed, used for cross-author tile moderation.
+    var enclosingAuthorDID: String? = nil
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
     @State private var revealedMutedQuote: [String]?
     @State private var mutedQuoteMeasurement: MutedQuoteMeasurement?
@@ -31,19 +33,78 @@ struct RecordEmbedView: View {
         let fontGeneration: Int
     }
 
+    /// Extracts a `TileReference` (and optional preloaded `TileRecord`) when a quoted
+    /// record embed points to an `ing.dasl.masl` Web Tile.
+    static func tileReference(
+        for record: AppBskyEmbedRecord.ViewRecordUnion
+    ) -> (TileReference, TileRecord?)? {
+        switch record {
+        case .appBskyEmbedRecordViewNotFound(let notFound):
+            guard notFound.uri.collection == TileReference.collection,
+                  let ref = TileReference.detect(atURI: notFound.uri.uriString())
+            else { return nil }
+            return (ref, nil)
+
+        case .appBskyEmbedRecordViewRecord(let viewRecord):
+            guard viewRecord.uri.collection == TileReference.collection,
+                  let baseRef = TileReference.detect(atURI: viewRecord.uri.uriString())
+            else { return nil }
+            let decoded: TileRecord? = {
+                guard let data = try? JSONEncoder().encode(viewRecord.value) else { return nil }
+                return try? JSONDecoder().decode(TileRecord.self, from: data)
+            }()
+            if let decoded {
+                let enriched = TileReference(
+                    authority: baseRef.authority,
+                    rkey: baseRef.rkey,
+                    sourceURL: baseRef.sourceURL,
+                    previewTitle: decoded.tile.name,
+                    previewDescription: decoded.tile.description,
+                    previewThumbnailURL: baseRef.previewThumbnailURL
+                )
+                return (enriched, decoded)
+            }
+            return (baseRef, nil)
+
+        default:
+            return nil
+        }
+    }
+
     /// A quoted record carries its own labels, which the policy reads from the
     /// record; callers pass none.
     init(
         record: AppBskyEmbedRecord.ViewRecordUnion,
         path: Binding<NavigationPath>,
-        useFullPostStyle: Bool = false
+        useFullPostStyle: Bool = false,
+        enclosingAuthorDID: String? = nil
     ) {
         self.record = record
         self._path = path
         self.useFullPostStyle = useFullPostStyle
+        self.enclosingAuthorDID = enclosingAuthorDID
     }
 
     var body: some View {
+        if let (tileRef, preloadedRecord) = Self.tileReference(for: record) {
+            if isReadOnlyPreview {
+                TileCardView(reference: tileRef, onActivate: nil)
+            } else {
+                TileEmbedView(
+                    reference: tileRef,
+                    postID: postID,
+                    enclosingAuthorDID: enclosingAuthorDID,
+                    presentationMode: .inlineWithSheetExpand,
+                    preloadedRecord: preloadedRecord
+                )
+            }
+        } else {
+            standardRecordBody
+        }
+    }
+
+    @ViewBuilder
+    private var standardRecordBody: some View {
         switch record {
         case .appBskyEmbedRecordViewRecord(let post):
             if post.author.viewer?.muted == true {
@@ -240,52 +301,83 @@ struct RecordEmbedView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .feedEmbedCardStyle()
                 .fixedSize(horizontal: false, vertical: true)
+            } else if Self.containsTileEmbed(in: post) {
+                compactQuotedPostContent(post, moderation: moderation)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        path.append(NavigationDestination.post(post.uri))
+                    }
+                    // Use fixed sizing to prevent layout jumps
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Button {
                     path.append(NavigationDestination.post(post.uri))
                 } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        // Author info
-                        HStack(spacing: 8) {
-                            quotedAvatar(post, size: 20, concealed: moderation.concealsAvatar)
-
-                            PostHeaderView(
-                                displayName: post.author.displayName ?? post.author.handle.description,
-                                handle: post.author.handle.description,
-                                timeAgo: post.indexedAt.date,
-                                verificationKind: VerificationBadge.metadataKind(for: post.author.verification),
-                                isAutomated: AutomationBadge.isSelfDeclared(labels: post.author.labels, authorDID: post.author.did)
-                            )
-                                .textScale(.secondary)
-                                .foregroundStyle(.primary)
-
-                            Spacer()
-                        }
-
-                        ContentLabelView(causes: moderation.chips)
-
-                        // Post content
-                        if case let .knownType(record) = post.value,
-                           let feedPost = record as? AppBskyFeedPost {
-                            if !feedPost.text.isEmpty {
-                                Text(feedPost.text)
-                                    .appFont(AppTextRole.body)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(nil)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            // Add embed content if present
-                            embeddedContent(for: post, media: moderation.media)
-                        }
-
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .feedEmbedCardStyle()
+                    compactQuotedPostContent(post, moderation: moderation)
                 }
                 .buttonStyle(.plain)
                 // Use fixed sizing to prevent layout jumps
                 .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func compactQuotedPostContent(
+        _ post: AppBskyEmbedRecord.ViewRecord,
+        moderation: PostModerationPresentation
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Author info
+            HStack(spacing: 8) {
+                quotedAvatar(post, size: 20, concealed: moderation.concealsAvatar)
+
+                PostHeaderView(
+                    displayName: post.author.displayName ?? post.author.handle.description,
+                    handle: post.author.handle.description,
+                    timeAgo: post.indexedAt.date,
+                    verificationKind: VerificationBadge.metadataKind(for: post.author.verification),
+                    isAutomated: AutomationBadge.isSelfDeclared(labels: post.author.labels, authorDID: post.author.did)
+                )
+                    .textScale(.secondary)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+            }
+
+            ContentLabelView(causes: moderation.chips)
+
+            // Post content
+            if case let .knownType(record) = post.value,
+               let feedPost = record as? AppBskyFeedPost {
+                if !feedPost.text.isEmpty {
+                    Text(feedPost.text)
+                        .appFont(AppTextRole.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // Add embed content if present
+                embeddedContent(for: post, media: moderation.media)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .feedEmbedCardStyle()
+    }
+
+    private static func containsTileEmbed(in post: AppBskyEmbedRecord.ViewRecord) -> Bool {
+        guard let embeds = post.embeds else { return false }
+        return embeds.contains { embed in
+            switch embed {
+            case .appBskyEmbedExternalView(let external):
+                return TileReference.detect(external: external.external) != nil
+            case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
+                if case .appBskyEmbedExternalView(let external) = recordWithMedia.media {
+                    return TileReference.detect(external: external.external) != nil
+                }
+                return false
+            default:
+                return false
             }
         }
     }
@@ -324,7 +416,12 @@ struct RecordEmbedView: View {
 
                 case .appBskyEmbedExternalView(let external):
                     ModerationMediaGate(ui: media) {
-                        PostExternalEmbedContent(external: external.external, postID: postID)
+                        PostExternalEmbedContent(
+                            external: external.external,
+                            postID: postID,
+                            enclosingAuthorDID: post.author.did.didString(),
+                            presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
+                        )
                     }
                     .padding(.top, 6)
 
@@ -338,57 +435,64 @@ struct RecordEmbedView: View {
                 case .appBskyEmbedRecordView(let record):
                     // For a record within a record, we'll just show a minimal reference
                     // without creating another nested embed
+                    if let (tileRef, _) = Self.tileReference(for: record.record) {
+                        let label = tileRef.previewTitle.map { "Quoting Web Tile: \($0)" } ?? "Quoting a Web Tile"
+                        Text(label)
+                            .appFont(AppTextRole.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, Space.xs)
+                    } else {
+                        switch record.record {
+                        case .appBskyEmbedRecordViewRecord(let viewRecord):
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Image(systemName: "chevron.forward.circle")
+                                        .appFont(AppTextRole.caption)
+                                        .foregroundStyle(.secondary)
 
-                    switch record.record {
-                    case .appBskyEmbedRecordViewRecord(let viewRecord):
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Image(systemName: "chevron.forward.circle")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(.secondary)
+                                    EmbeddedAuthorNameView(
+                                        name: String(
+                                            localized: "Quoting @\(viewRecord.author.handle.description)",
+                                            comment: "Nested quote attribution inside an embedded post — variable is the quoted author's handle"
+                                        ),
+                                        verification: viewRecord.author.verification,
+                                        isAutomated: AutomationBadge.isSelfDeclared(labels: viewRecord.author.labels, authorDID: viewRecord.author.did)
+                                    )
+                                        .appFont(AppTextRole.caption)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(.secondary)
 
-                                EmbeddedAuthorNameView(
-                                    name: String(
-                                        localized: "Quoting @\(viewRecord.author.handle.description)",
-                                        comment: "Nested quote attribution inside an embedded post — variable is the quoted author's handle"
-                                    ),
-                                    verification: viewRecord.author.verification,
-                                    isAutomated: AutomationBadge.isSelfDeclared(labels: viewRecord.author.labels, authorDID: viewRecord.author.did)
-                                )
-                                    .appFont(AppTextRole.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(.secondary)
-
-                                Image(systemName: "quote.bubble")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(.secondary)
-                                    .textScale(.secondary)
+                                    Image(systemName: "quote.bubble")
+                                        .appFont(AppTextRole.caption)
+                                        .foregroundStyle(.secondary)
+                                        .textScale(.secondary)
+                                }
                             }
+                            .padding(.top, 6)
+                        case .appBskyEmbedRecordViewNotFound:
+                            Text("Quoting a deleted post")
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
+                        case .appBskyEmbedRecordViewBlocked(let nestedBlocked):
+                            blockedView(nestedBlocked)
+                                .padding(.top, 6)
+                        case .appBskyFeedDefsGeneratorView(let generator):
+                            Text("Quoting feed: \(generator.displayName)")
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
+                        case .appBskyGraphDefsListView(let list):
+                            Text("Quoting list: \(list.name)")
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
+                        default:
+                            Text("Quoting a post")
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
                         }
-                        .padding(.top, 6)
-                    case .appBskyEmbedRecordViewNotFound:
-                        Text("Quoting a deleted post")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
-                    case .appBskyEmbedRecordViewBlocked(let nestedBlocked):
-                        blockedView(nestedBlocked)
-                            .padding(.top, 6)
-                    case .appBskyFeedDefsGeneratorView(let generator):
-                        Text("Quoting feed: \(generator.displayName)")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
-                    case .appBskyGraphDefsListView(let list):
-                        Text("Quoting list: \(list.name)")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
-                    default:
-                        Text("Quoting a post")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
                     }
                 case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
                     // For record with media, we prioritize showing the media
@@ -417,7 +521,9 @@ struct RecordEmbedView: View {
                             ModerationMediaGate(ui: media) {
                                 PostExternalEmbedContent(
                                     external: externalView.external,
-                                    postID: "\(postID)-embedded"
+                                    postID: "\(postID)-embedded",
+                                    enclosingAuthorDID: post.author.did.didString(),
+                                    presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
                                 )
                             }
                             .padding(.top, 6)

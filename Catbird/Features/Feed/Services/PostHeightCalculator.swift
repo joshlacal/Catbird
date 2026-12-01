@@ -636,18 +636,15 @@ class PostHeightCalculator {
     }
 
     private func calculateRecordEmbedHeight(for recordView: AppBskyEmbedRecord.View) -> CGFloat {
+        if RecordEmbedView.tileReference(for: recordView.record) != nil {
+            return calculateTileCardHeight(hasBanner: false, hasDescription: true)
+        }
         // Handle different record types
         switch recordView.record {
-        case .appBskyEmbedRecordViewRecord(let record):
-            if record.uri.collection == TileReference.collection {
-                return calculateTileCardHeight(hasBanner: false, hasDescription: true)
-            }
+        case .appBskyEmbedRecordViewRecord:
             return config.recordEmbedHeight
             
-        case .appBskyEmbedRecordViewNotFound(let notFound):
-            if notFound.uri.collection == TileReference.collection {
-                return calculateTileCardHeight(hasBanner: false, hasDescription: true)
-            }
+        case .appBskyEmbedRecordViewNotFound:
             return 60 // Shorter height for error states
 
         case .appBskyEmbedRecordViewBlocked, 

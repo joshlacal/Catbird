@@ -69,48 +69,60 @@ struct PostVideoEmbedContent: View {
 struct PostExternalEmbedContent: View {
   let external: AppBskyEmbedExternal.ViewExternal
   let postID: String
+  var enclosingAuthorDID: String? = nil
+  var presentationMode: TilePresentationMode = .inlineWithSheetExpand
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
 
   var body: some View {
     if isReadOnly {
       ExternalEmbedLabelGate(labels: external.labels) {
-        VStack(alignment: .leading, spacing: 8) {
-          if let thumbnail = external.thumb?.url {
-            LazyImage(url: thumbnail) { state in
-              if let image = state.image {
-                image.resizable().scaledToFill()
-              } else {
-                Color.secondary.opacity(0.12)
+        if let tileRef = TileReference.detect(external: external) {
+          TileCardView(reference: tileRef, onActivate: nil)
+        } else {
+          VStack(alignment: .leading, spacing: 8) {
+            if let thumbnail = external.thumb?.url {
+              LazyImage(url: thumbnail) { state in
+                if let image = state.image {
+                  image.resizable().scaledToFill()
+                } else {
+                  Color.secondary.opacity(0.12)
+                }
+              }
+              .pipeline(ImageLoadingManager.shared.pipeline)
+              .frame(maxWidth: .infinity)
+              .frame(height: 150)
+              .clipped()
+              .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              if !external.title.isEmpty {
+                Text(external.title).appFont(AppTextRole.headline)
+              }
+              if !external.description.isEmpty {
+                Text(external.description)
+                  .appFont(AppTextRole.subheadline)
+                  .foregroundStyle(.secondary)
+              }
+              if let host = external.uri.url?.host {
+                Label(host, systemImage: "link")
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(.secondary)
               }
             }
-            .pipeline(ImageLoadingManager.shared.pipeline)
-            .frame(maxWidth: .infinity)
-            .frame(height: 150)
-            .clipped()
-            .accessibilityHidden(true)
+            .padding(12)
           }
-          VStack(alignment: .leading, spacing: 6) {
-            if !external.title.isEmpty {
-              Text(external.title).appFont(AppTextRole.headline)
-            }
-            if !external.description.isEmpty {
-              Text(external.description)
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-            }
-            if let host = external.uri.url?.host {
-              Label(host, systemImage: "link")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
-            }
-          }
-          .padding(12)
+          .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+          .clipShape(RoundedRectangle(cornerRadius: 10))
         }
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
       }
     } else {
-      ExternalEmbedView(external: external, shouldBlur: false, postID: postID)
+      ExternalEmbedView(
+        external: external,
+        shouldBlur: false,
+        postID: postID,
+        enclosingAuthorDID: enclosingAuthorDID,
+        presentationMode: presentationMode
+      )
     }
   }
 }
@@ -161,7 +173,11 @@ struct PostEmbed: View {
                 externalEmbed(externalView)
 
             case .appBskyEmbedRecordView(let recordView):
-                RecordEmbedView(record: recordView.record, path: $path)
+                RecordEmbedView(
+                    record: recordView.record,
+                    path: $path,
+                    enclosingAuthorDID: authorDID?.didString()
+                )
 
             case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
                 recordWithMediaEmbed(recordWithMediaView)
@@ -211,7 +227,11 @@ struct PostEmbed: View {
     @ViewBuilder
     private func externalEmbed(_ externalView: AppBskyEmbedExternal.View) -> some View {
         ModerationMediaGate(ui: mediaModeration) {
-            PostExternalEmbedContent(external: externalView.external, postID: postID)
+            PostExternalEmbedContent(
+                external: externalView.external,
+                postID: postID,
+                enclosingAuthorDID: authorDID?.didString()
+            )
         }
     }
 
@@ -235,7 +255,11 @@ struct PostEmbed: View {
                 EmptyView()
             }
 
-            RecordEmbedView(record: recordWithMediaView.record.record, path: $path)
+            RecordEmbedView(
+                record: recordWithMediaView.record.record,
+                path: $path,
+                enclosingAuthorDID: authorDID?.didString()
+            )
         }
     }
 
