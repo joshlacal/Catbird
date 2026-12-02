@@ -443,7 +443,8 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
                 weight: weight,
                 width: width,
                 design: design,
-                relativeTo: effectiveTextStyle
+                relativeTo: effectiveTextStyle,
+                maxContentSizeCategory: snap.dynamicTypeLimit
             )
         } else if let effectiveTextStyle {
             font = Font.customDynamicFont(
@@ -1051,21 +1052,41 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
     let weightOverride: Font.Weight?
     let designOverride: Font.Design?
     let usesMonospacedDigits: Bool
+    let widthPercentOverride: CGFloat?
+    let trackingEmOverride: CGFloat?
 
     init(
         kind: Kind,
         weightOverride: Font.Weight? = nil,
         designOverride: Font.Design? = nil,
-        usesMonospacedDigits: Bool = false
+        usesMonospacedDigits: Bool = false,
+        widthPercentOverride: CGFloat? = nil,
+        trackingEmOverride: CGFloat? = nil
     ) {
         self.kind = kind
         self.weightOverride = weightOverride
         self.designOverride = designOverride
         self.usesMonospacedDigits = usesMonospacedDigits
+        self.widthPercentOverride = widthPercentOverride
+        self.trackingEmOverride = trackingEmOverride
     }
 
     /// Brand display role (`Brand.type.display`: 125% width, 800/heavy weight, -0.02em tracking).
     static let display = AppTextRole(kind: .display)
+    /// Inline navigation bar title role matching `NavigationFontConfig.inlineTitleWidthPercent`
+    /// (17pt headline, semibold 600, 120% expanded width).
+    static let inlineNavigationTitle = AppTextRole(
+        kind: .headline,
+        widthPercentOverride: 120
+    )
+    /// Restrained wide profile header display name role (22pt title2, bold 700, 115% width,
+    /// -0.015em tracking) so long multi-line display names with emoji wrap cleanly.
+    static let profileDisplayName = AppTextRole(
+        kind: .title2,
+        weightOverride: .bold,
+        widthPercentOverride: 115,
+        trackingEmOverride: -0.015
+    )
     static let largeTitle = AppTextRole(kind: .largeTitle)
     static let title1 = AppTextRole(kind: .title1)
     static let title2 = AppTextRole(kind: .title2)
@@ -1137,6 +1158,9 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
     }
 
     var widthPercent: CGFloat {
+        if let widthPercentOverride {
+            return widthPercentOverride
+        }
         switch kind {
         case .display: return Self.displayWidthPercent
         default: return 100
@@ -1144,6 +1168,9 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
     }
 
     var trackingEm: CGFloat {
+        if let trackingEmOverride {
+            return trackingEmOverride
+        }
         switch kind {
         case .display: return Self.displayTrackingEm
         default: return 0
@@ -1174,7 +1201,9 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
             kind: kind,
             weightOverride: weight,
             designOverride: designOverride,
-            usesMonospacedDigits: usesMonospacedDigits
+            usesMonospacedDigits: usesMonospacedDigits,
+            widthPercentOverride: widthPercentOverride,
+            trackingEmOverride: trackingEmOverride
         )
     }
 
@@ -1184,7 +1213,9 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
             kind: kind,
             weightOverride: weightOverride,
             designOverride: design,
-            usesMonospacedDigits: usesMonospacedDigits
+            usesMonospacedDigits: usesMonospacedDigits,
+            widthPercentOverride: widthPercentOverride,
+            trackingEmOverride: trackingEmOverride
         )
     }
 
@@ -1199,7 +1230,9 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
             kind: kind,
             weightOverride: weightOverride,
             designOverride: designOverride,
-            usesMonospacedDigits: enabled
+            usesMonospacedDigits: enabled,
+            widthPercentOverride: widthPercentOverride,
+            trackingEmOverride: trackingEmOverride
         )
     }
 }

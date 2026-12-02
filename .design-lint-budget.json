@@ -1540,7 +1540,6 @@
     "Catbird/Features/Profile/Views/Unified/ProfileHeader.swift" : {
       "off_grid_spacing" : 6,
       "raw_color" : 10,
-      "raw_font" : 1,
       "raw_spacing" : 16
     },
     "Catbird/Features/Profile/Views/Unified/ProfileImageViewerView.swift" : {
@@ -2054,7 +2053,7 @@
     "raw_animation" : 223,
     "raw_color" : 1065,
     "raw_corner_radius" : 292,
-    "raw_font" : 496,
+    "raw_font" : 495,
     "raw_spacing" : 2012,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
@@ -2068,5 +2067,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5728
+  "totalViolations" : 5725
 }

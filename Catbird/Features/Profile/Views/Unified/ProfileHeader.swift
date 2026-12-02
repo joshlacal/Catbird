@@ -573,8 +573,7 @@ struct ProfileHeader: View {
                     Text(profile.displayName.flatMap {
                         $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
                     } ?? profile.handle.description)
-                        .enhancedAppHeadline()
-                        .fontWeight(.bold)
+                        .appFont(AppTextRole.profileDisplayName)
                         .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -582,10 +581,10 @@ struct ProfileHeader: View {
                         VerificationBadgeView(kind: badgeKind) {
                             verificationInfoKind = badgeKind
                         }
-                        .enhancedAppHeadline()
+                        .appFont(AppTextRole.title3)
                     }
                     if AutomationBadge.isSelfDeclared(labels: profile.labels, authorDID: profile.did) {
-                        AutomationBadgeView(size: 18, relativeTo: .headline)
+                        AutomationBadgeView(size: 18, relativeTo: .title2)
                             .layoutPriority(1)
                     }
                     
