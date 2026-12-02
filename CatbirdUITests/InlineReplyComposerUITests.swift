@@ -18,6 +18,40 @@ final class InlineReplyComposerUITests: XCTestCase {
     XCTAssertEqual(updated["text"] as? String, "Testing image paste")
     XCTAssertEqual(updated["draftText"] as? String, "Testing image paste")
     XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
+    try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-18-pasted-image-short-reply")
+  }
+
+  func testPastingAnImageBelowMultilineReplyScrollsPreviewAboveKeyboard() throws {
+    let app = launch(pasteImage: true)
+    let editor = try readyEditor(app)
+    let lines = (1...7).map { "Reply line \($0) with enough text to push attachments down." }.joined(separator: "\n")
+    editor.typeText(lines + "\nTesting image paste")
+    let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
+    XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
+    try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
+  }
+
+  private func assertAttachedImagePreviewAboveKeyboard(_ app: XCUIApplication, screenshotName: String) throws {
+    let removeButton = app.buttons["Remove Image"].firstMatch
+    let addAltButton = app.buttons["Add description"].firstMatch
+    XCTAssertTrue(removeButton.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(addAltButton.waitForExistence(timeout: 8), app.debugDescription)
+    try capture(app, screenshotName)
+
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists, "Software keyboard must stay visible while verifying preview placement")
+    let afterScroll = try probe(app)
+    XCTAssertEqual(afterScroll["focused"] as? Bool, true, "Reply editor must keep keyboard focus after attachment scroll")
+    let region = try XCTUnwrap(unobscuredReadingRegion(app),
+                               "Unobscured reading region above accessory bar and keyboard must exist")
+    XCTAssertGreaterThanOrEqual(removeButton.frame.minY, region.minY - 1,
+                                "Image preview top (\(removeButton.frame)) was scrolled above the reading region (\(region))")
+    XCTAssertLessThanOrEqual(addAltButton.frame.maxY, region.maxY + 1,
+                             "Image preview bottom (\(addAltButton.frame)) landed behind accessory bar/keyboard (region \(region), keyboard \(keyboard.frame))")
+    XCTAssertLessThanOrEqual(addAltButton.frame.maxY, keyboard.frame.minY + 1,
+                             "Image preview bottom (\(addAltButton.frame)) landed below keyboard top (\(keyboard.frame.minY))")
+    XCTAssertTrue(removeButton.isHittable, "Remove Image control on preview must be hittable above the keyboard")
+    XCTAssertTrue(addAltButton.isHittable, "Add description control on preview must be hittable above the keyboard")
   }
 
   func testLongInlineSourceKeepsEditorAcrossScrollAndRotation() throws {

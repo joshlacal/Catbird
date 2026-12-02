@@ -14,6 +14,7 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   func mediaAttachmentsSection(vm: PostComposerViewModel) -> some View {
+    let hasMedia = hasActiveAttachments(vm: vm)
     VStack(alignment: .leading, spacing: 12) {
       pendingAudioAttachmentSection(vm: vm)
       if let gif = vm.selectedGif {
@@ -30,6 +31,14 @@ extension PostComposerViewUIKit {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
+    .padding(.bottom, hasMedia ? Space.md : .zero)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier(ComposerAttachmentScrollPolicy.Anchor.singlePost)
+    .onGeometryChange(for: CGRect.self) { proxy in
+      proxy.frame(in: .named(Self.composerScrollCoordinateSpace))
+    } action: { frame in
+      attachmentContainerFrame = frame
+    }
     .onAppear {
         pcMediaLogger.debug("PostComposerMedia: Rendering media attachments - images: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)")
 
@@ -62,30 +71,39 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   private func imageAttachmentsView(vm: PostComposerViewModel) -> some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(vm.mediaItems) { item in
-          MediaItemView(
-            item: item,
-            onRemove: {
-              pcMediaLogger.info("PostComposerMedia: Removing image \(item.id)")
-              vm.removeMediaItem(withId: item.id)
-            },
-            onEditAlt: {
-              pcMediaLogger.info("PostComposerMedia: Opening alt text editor for image \(item.id)")
-              vm.beginEditingAltText(for: item.id)
-            },
-            onEditImage: {
-              guard let index = vm.mediaItems.firstIndex(where: { $0.id == item.id }) else { return }
-              pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(item.id) at index \(index)")
-              vm.beginEditingImage(for: item.id, at: index)
-            },
-            onRetry: { Task { await vm.retryMediaLoading(withId: item.id) } }
-          )
+    ScrollViewReader { horizontalProxy in
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(vm.mediaItems) { item in
+            MediaItemView(
+              item: item,
+              onRemove: {
+                pcMediaLogger.info("PostComposerMedia: Removing image \(item.id)")
+                vm.removeMediaItem(withId: item.id)
+              },
+              onEditAlt: {
+                pcMediaLogger.info("PostComposerMedia: Opening alt text editor for image \(item.id)")
+                vm.beginEditingAltText(for: item.id)
+              },
+              onEditImage: {
+                guard let index = vm.mediaItems.firstIndex(where: { $0.id == item.id }) else { return }
+                pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(item.id) at index \(index)")
+                vm.beginEditingImage(for: item.id, at: index)
+              },
+              onRetry: { Task { await vm.retryMediaLoading(withId: item.id) } }
+            )
+            .id(item.id)
+          }
+        }
+      }
+      .scrollClipDisabled()
+      .onChange(of: vm.mediaItems.count) { oldCount, newCount in
+        guard newCount > oldCount, let latestID = vm.mediaItems.last?.id else { return }
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+          horizontalProxy.scrollTo(latestID, anchor: .trailing)
         }
       }
     }
-    .scrollClipDisabled()
   }
   
   @ViewBuilder
