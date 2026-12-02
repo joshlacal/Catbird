@@ -7,17 +7,17 @@ import PetrelCatbird
 
 public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendable {
   case all
-  case softwareAITech = "software_ai_tech"
+  case citiesCraftFood = "cities_craft_food"
+  case filmTVAnime = "film_tv_anime"
   case scienceNature = "science_nature"
-  case newsCivicsHistory = "news_civics_history"
   case artsIllustration = "arts_illustration"
+  case booksWritingComics = "books_writing_comics"
+  case softwareAITech = "software_ai_tech"
   case gamesInteractive = "games_interactive"
   case musicAudio = "music_audio"
-  case filmTVAnime = "film_tv_anime"
-  case booksWritingComics = "books_writing_comics"
-  case queerFandomHangout = "queer_fandom_hangout"
   case sportsMotorsport = "sports_motorsport"
-  case citiesCraftFood = "cities_craft_food"
+  case queerFandomHangout = "queer_fandom_hangout"
+  case newsCivicsHistory = "news_civics_history"
   case worldLanguages = "world_languages"
 
   public var id: String { rawValue }
@@ -28,18 +28,18 @@ public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendabl
 
   public var title: String {
     switch self {
-    case .all: String(localized: "All Scenes", comment: "Onboarding filter chip showing all community scenes.")
-    case .softwareAITech: String(localized: "Tech & Code", comment: "Onboarding macro category title.")
+    case .all: String(localized: "All", comment: "Onboarding filter chip showing all community scenes.")
+    case .citiesCraftFood: String(localized: "Home & Craft", comment: "Onboarding macro category title.")
+    case .filmTVAnime: String(localized: "Film & TV", comment: "Onboarding macro category title.")
     case .scienceNature: String(localized: "Science & Nature", comment: "Onboarding macro category title.")
-    case .newsCivicsHistory: String(localized: "News & History", comment: "Onboarding macro category title.")
     case .artsIllustration: String(localized: "Art & Photo", comment: "Onboarding macro category title.")
+    case .booksWritingComics: String(localized: "Books & Comics", comment: "Onboarding macro category title.")
+    case .softwareAITech: String(localized: "Tech & Code", comment: "Onboarding macro category title.")
     case .gamesInteractive: String(localized: "Games & Play", comment: "Onboarding macro category title.")
     case .musicAudio: String(localized: "Music & Sound", comment: "Onboarding macro category title.")
-    case .filmTVAnime: String(localized: "Film, TV & Anime", comment: "Onboarding macro category title.")
-    case .booksWritingComics: String(localized: "Books & Comics", comment: "Onboarding macro category title.")
-    case .queerFandomHangout: String(localized: "Fandom & Hangout", comment: "Onboarding macro category title.")
     case .sportsMotorsport: String(localized: "Sports", comment: "Onboarding macro category title.")
-    case .citiesCraftFood: String(localized: "Cities, Craft & Food", comment: "Onboarding macro category title.")
+    case .queerFandomHangout: String(localized: "Fandom & Hangout", comment: "Onboarding macro category title.")
+    case .newsCivicsHistory: String(localized: "News & History", comment: "Onboarding macro category title.")
     case .worldLanguages: String(localized: "Global Scenes", comment: "Onboarding macro category title.")
     }
   }
@@ -47,17 +47,17 @@ public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendabl
   public var symbolName: String {
     switch self {
     case .all: "sparkles"
-    case .softwareAITech: "chevron.left.forwardslash.chevron.right"
-    case .scienceNature: "atom"
-    case .newsCivicsHistory: "newspaper.fill"
+    case .citiesCraftFood: "house.fill"
+    case .filmTVAnime: "film.stack.fill"
+    case .scienceNature: "leaf.fill"
     case .artsIllustration: "paintbrush.pointed.fill"
+    case .booksWritingComics: "book.pages.fill"
+    case .softwareAITech: "chevron.left.forwardslash.chevron.right"
     case .gamesInteractive: "gamecontroller.fill"
     case .musicAudio: "music.quarternote.3"
-    case .filmTVAnime: "film.stack.fill"
-    case .booksWritingComics: "book.pages.fill"
-    case .queerFandomHangout: "sparkles.tv.fill"
     case .sportsMotorsport: "figure.run"
-    case .citiesCraftFood: "building.2.crop.circle.fill"
+    case .queerFandomHangout: "sparkles.tv.fill"
+    case .newsCivicsHistory: "newspaper.fill"
     case .worldLanguages: "globe.americas.fill"
     }
   }

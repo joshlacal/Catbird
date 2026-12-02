@@ -2,13 +2,10 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
-/// The scene sheet's member list. With a server that sizes lineups per scene it reads as two
-/// groups: the accounts picking the scene follows, then the rest of the scene. Otherwise it is one
-/// list of the scene's members.
+/// Member sections inside `ScenePeekSheet`, built 100% on Catbird Design System (`Core/UI/Kit/`)
+/// primitives (`CatbirdSectionHeader`, `CatbirdAvatar`, `CatbirdBadge`, `CatbirdChip`, `.catbirdCard`).
 struct ScenePeekMembersSection: View {
   let sections: SceneOnboardingViewModel.PeekMemberSections
-  /// Whether the viewer has picked this scene. Until they have, its lineup is only what picking
-  /// would follow, so those accounts keep their pin control.
   let isScenePicked: Bool
   let lineupHeading: String
   let profilesByDID: [String: HydratedRecommendedProfile]
@@ -21,9 +18,8 @@ struct ScenePeekMembersSection: View {
       if !sections.lineup.isEmpty {
         memberGroup(
           title: lineupHeading,
-          systemImage: "person.crop.circle.badge.checkmark",
-          caption: String(
-            localized: "Picking this scene follows these accounts, in this order.",
+          subtitle: String(
+            localized: "Top voices from this scene considered for your setup.",
             comment: "Caption under the lineup accounts section inside the scene peek sheet."
           ),
           members: sections.lineup,
@@ -37,9 +33,8 @@ struct ScenePeekMembersSection: View {
             localized: "More from this scene",
             comment: "Section heading for additional community members beyond the default lineup."
           ),
-          systemImage: "person.3.sequence.fill",
-          caption: String(
-            localized: "Pin anyone here to add them too.",
+          subtitle: String(
+            localized: "Pin anyone here to include them too.",
             comment: "Caption explaining how to pin additional scene members."
           ),
           members: sections.more,
@@ -53,8 +48,7 @@ struct ScenePeekMembersSection: View {
           localized: "Representative Voices by Role",
           comment: "Section heading for scene members when no fixed lineup count is reported."
         ),
-        systemImage: "person.3.sequence.fill",
-        caption: nil,
+        subtitle: nil,
         members: sections.more,
         inLineup: false,
         identifier: "intel.peek.members"
@@ -64,23 +58,16 @@ struct ScenePeekMembersSection: View {
 
   private func memberGroup(
     title: String,
-    systemImage: String,
-    caption: String?,
+    subtitle: String?,
     members: [BlueCatbirdIntelDefs.CommunityMemberRef],
     inLineup: Bool,
     identifier: String
   ) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      VStack(alignment: .leading, spacing: 2) {
-        Label(title, systemImage: systemImage)
-          .appFont(AppTextRole.headline)
-          .accessibilityAddTraits(.isHeader)
-        if let caption {
-          Text(caption)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-        }
-      }
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(
+        title: Text(verbatim: title),
+        subtitle: subtitle.map { Text(verbatim: $0) }
+      )
 
       ForEach(members, id: \.did) { member in
         let didString = member.did.didString()
@@ -98,8 +85,6 @@ struct ScenePeekMembersSection: View {
   }
 }
 
-/// One member of a scene: who they are, their role and size in the scene, and either a mark that
-/// they are in the lineup or a control to pin them.
 struct ScenePeekMemberRow: View {
   let member: BlueCatbirdIntelDefs.CommunityMemberRef
   let profile: HydratedRecommendedProfile?
@@ -107,28 +92,32 @@ struct ScenePeekMemberRow: View {
   let isPinned: Bool
   let onTogglePin: () -> Void
 
-  @Environment(\.displayScale) private var displayScale
+  @Environment(\.catbirdTheme) private var theme
 
   private var role: CommunityRole { CommunityRole(rawRole: member.role) }
   private var tierLabel: String? { SceneOnboardingViewModel.tierLabel(member.tier) }
   private var displayName: String {
-    profile?.displayName ?? String(localized: "Community Creator", comment: "Fallback display name for a community member whose profile is loading.")
+    profile?.displayName ?? String(
+      localized: "Community Creator",
+      comment: "Fallback display name for a community member whose profile is loading."
+    )
   }
 
   var body: some View {
-    HStack(spacing: 12) {
-      AvatarThumbView(
+    HStack(spacing: Space.md) {
+      CatbirdAvatar(
         url: profile?.avatarURL,
-        fallbackText: profile?.displayName ?? member.did.didString(),
+        displayName: profile?.displayName,
+        handle: profile?.handle,
         size: AvatarSize.md,
-        scale: displayScale
+        did: member.did.didString()
       )
 
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 6) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        HStack(spacing: Space.xs) {
           Text(displayName)
-            .appFont(AppTextRole.subheadline)
-            .fontWeight(.semibold)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
           CatbirdBadge(Text(role.badgeTitle), tone: .accent)
             .fixedSize()
@@ -140,25 +129,22 @@ struct ScenePeekMemberRow: View {
         if let handle = profile?.handle {
           Text(verbatim: "@\(handle)")
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
             .lineLimit(1)
         }
         Text(member.whyPicked)
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(1)
       }
       .accessibilityElement(children: .combine)
 
-      Spacer()
+      Spacer(minLength: Space.xs)
 
       trailingAccessory
     }
-    .padding(10)
-    .background(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .fill(Color.secondary.opacity(0.06))
-    )
+    .padding(Space.md)
+    .catbirdCard(.panel)
   }
 
   @ViewBuilder
@@ -166,8 +152,10 @@ struct ScenePeekMemberRow: View {
     if inLineup {
       Image(systemName: "checkmark.circle.fill")
         .appFont(AppTextRole.title3)
-        .foregroundStyle(Color.accentColor)
-        .accessibilityLabel(Text("In your lineup", comment: "Accessibility label indicating member is already included in the starting lineup."))
+        .foregroundStyle(theme.accentChrome)
+        .accessibilityLabel(
+          Text("In your lineup", comment: "Accessibility label indicating member is already included in the starting lineup.")
+        )
     } else {
       CatbirdChip(
         title: isPinned

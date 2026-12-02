@@ -153,30 +153,33 @@ struct OnboardingTips {
   }
 }
 
-/// Interactive onboarding wizard steps
+/// Interactive 3-step onboarding wizard steps (Profile -> Topics & Scenes -> Tailored Setup)
 public enum OnboardingFlowStep: Int, CaseIterable, Identifiable, Sendable {
   case avatar = 0
-  case interests = 1
-  case suggestedAccounts = 2
-  case finish = 3
-  
+  case topicsAndScenes = 1
+  case tailoredSetup = 2
+
   public var id: Int { rawValue }
-  
+
   public var title: String {
     switch self {
-    case .avatar: return String(localized: "Your Profile", comment: "Onboarding wizard step title for profile avatar.")
-    case .interests: return String(localized: "Your Interests", comment: "Onboarding wizard step title for choosing interests.")
-    case .suggestedAccounts: return String(localized: "Suggested Accounts", comment: "Onboarding wizard step title for suggested accounts.")
-    case .finish: return String(localized: "You’re All Set", comment: "Onboarding wizard final step title.")
+    case .avatar:
+      return String(localized: "Your Profile", comment: "Onboarding wizard step title for profile avatar.")
+    case .topicsAndScenes:
+      return String(localized: "What Are You Into?", comment: "Onboarding wizard step title for unified topics and scenes.")
+    case .tailoredSetup:
+      return String(localized: "Your Tailored Setup", comment: "Onboarding wizard step title for feeds-first and compact voices setup.")
     }
   }
-  
+
   public var subtitle: String {
     switch self {
-    case .avatar: return String(localized: "Choose a photo or build an avatar to help others find you.", comment: "Onboarding wizard avatar step subtitle.")
-    case .interests: return String(localized: "Select topics you care about to personalize your experience.", comment: "Onboarding wizard interests step subtitle.")
-    case .suggestedAccounts: return String(localized: "Follow interesting people to kickstart your timeline.", comment: "Onboarding wizard suggested accounts step subtitle.")
-    case .finish: return String(localized: "Catbird is ready for you. Let’s dive in.", comment: "Onboarding wizard final step subtitle.")
+    case .avatar:
+      return String(localized: "Choose a photo or build an avatar to help others recognize you.", comment: "Onboarding wizard avatar step subtitle.")
+    case .topicsAndScenes:
+      return String(localized: "Search any topic, add interest feeds, and pick live communities.", comment: "Onboarding wizard topics and scenes step subtitle.")
+    case .tailoredSetup:
+      return String(localized: "Pin topic feeds and optionally follow a few curated voices.", comment: "Onboarding wizard tailored setup step subtitle.")
     }
   }
 }

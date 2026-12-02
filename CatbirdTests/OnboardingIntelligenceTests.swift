@@ -392,14 +392,20 @@ struct OnboardingIntelligenceTests {
     func hydrateFeeds(
       recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
     ) async -> [HydratedFeedOption] {
-      recommended.map {
-        HydratedFeedOption(
-          uri: $0.uri.uriString(),
+      recommended.map { item in
+        if let builtIn = OnboardingTopicLensCatalog.builtInHydratedFeed(
+          for: item.uri.uriString(),
+          preferredCommunityTitle: item.communityTitle
+        ) {
+          return builtIn
+        }
+        return HydratedFeedOption(
+          uri: item.uri.uriString(),
           displayName: "SwiftUI Craft Feed",
           creatorHandle: "synthfeed.example",
           description: "Curated SwiftUI posts.",
           likeCount: 320,
-          communityTitle: $0.communityTitle
+          communityTitle: item.communityTitle
         )
       }
     }
@@ -505,28 +511,34 @@ struct OnboardingIntelligenceTests {
     await vm.updatePace(.value_calm)
     #expect(vm.previewEstimatedDailyPosts == 22)
 
-    // Advance to Beat 4 (Starting Lineup)
+    // Advance to Beat 4 (Starting Lineup — default auto-follows capped to <= 3 per scene)
     await vm.advanceToStartingLineup()
     #expect(vm.currentBeat == .lineup)
     #expect(vm.lineupSceneSections.map(\.communityId) == [497])
-    #expect(vm.activeFollowCount == 5)
-    #expect(vm.activeOriginalsOnlyCount == 1)
+    #expect(vm.lineupFollows.count == 5)
+    #expect(vm.activeFollowCount == 3)
     #expect(vm.originalsOnlyDIDs.contains("did:plc:synthcurator1"))
 
-    // Swap out one account -> re-solves cleanly excluding that DID
+    // Explicitly tick the 4th voice (a curator in Originals Only mode)
+    vm.toggleFollowAccount("did:plc:synthcurator1")
+    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeOriginalsOnlyCount == 1)
+
+    // Swap out one account -> re-solves cleanly excluding that DID while preserving explicit Curator tick
     await vm.excludeAndSwapAccount("did:plc:synthconvo1")
     #expect(vm.excludedDIDs.contains("did:plc:synthconvo1"))
-    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeFollowCount == 3)
+    #expect(vm.enabledFollowDIDs.contains("did:plc:synthcurator1"))
     #expect(
       mock.lastSolveInput?.pinnedDids?.map { $0.didString() } == ["did:plc:synthpreview1"]
     )
 
-    // Commit -> Beat 5 (Celebration)
+    // Commit -> commits compact voices + Catbird Discover + SwiftUI Craft Feed
     await vm.commitStartingLineup()
     #expect(vm.currentBeat == .celebration)
-    #expect(vm.commitReceipt?.followedCount == 4)
+    #expect(vm.commitReceipt?.followedCount == 3)
     #expect(vm.commitReceipt?.originalsOnlyCount == 1)
-    #expect(vm.commitReceipt?.pinnedFeedsCount == 1)
+    #expect(vm.commitReceipt?.pinnedFeedsCount == 2)
     #expect(mock.committedOriginalsOnly == Set(["did:plc:synthcurator1"]))
   }
 
@@ -730,7 +742,7 @@ struct OnboardingIntelligenceTests {
         "did:plc:synthbackup1"
       ]
     )
-    #expect(vm.activeFollowCount == 5)
+    #expect(vm.activeFollowCount == 3)
     #expect(vm.enabledFollowDIDs.contains("did:plc:benchswift2"))
     #expect(vm.lineupProfilesByDID["did:plc:benchswift2"] != nil)
   }
@@ -751,11 +763,11 @@ struct OnboardingIntelligenceTests {
     #expect(!listed.contains("did:plc:synthmaker1"))
     #expect(!listed.contains("did:plc:benchgame1"))
     #expect(listed.count == 4)
-    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeFollowCount == 3)
 
     await vm.commitStartingLineup()
     #expect(!mock.committedFollows.contains("did:plc:synthmaker1"))
-    #expect(vm.commitReceipt?.followedCount == 4)
+    #expect(vm.commitReceipt?.followedCount == 3)
   }
 
   @Test("Voice counts read as singular for one account and plural otherwise")
@@ -861,7 +873,7 @@ struct OnboardingIntelligenceTests {
     await vm.advanceToStartingLineup()
     #expect(vm.celebrationSummaryLine == "Tailored to the scenes you chose.")
 
-    for did in ["did:plc:synthmaker1", "did:plc:synthconvo1", "did:plc:synthcurator1", "did:plc:synthbackup1"] {
+    for did in ["did:plc:synthmaker1", "did:plc:synthconvo1"] {
       vm.toggleFollowAccount(did)
     }
     await vm.commitStartingLineup()
@@ -875,8 +887,8 @@ struct OnboardingIntelligenceTests {
     fullVM.toggleCommunity(fullScene)
     await fullVM.advanceToStartingLineup()
     await fullVM.commitStartingLineup()
-    #expect(fullVM.commitReceipt?.followedCount == 5)
-    #expect(fullVM.celebrationSummaryLine == "You now follow 5 new voices from the scenes you chose.")
+    #expect(fullVM.commitReceipt?.followedCount == 3)
+    #expect(fullVM.celebrationSummaryLine == "You now follow 3 new voices from the scenes you chose.")
 
     let feedsMock = MockIntelligenceService()
     let feedsVM = SceneOnboardingViewModel(service: feedsMock)
@@ -884,9 +896,7 @@ struct OnboardingIntelligenceTests {
     let feedsScene = try #require(feedsVM.featuredCommunities.first { $0.communityId == 497 })
     feedsVM.toggleCommunity(feedsScene)
     await feedsVM.advanceToStartingLineup()
-    for did in feedsVM.enabledFollowDIDs {
-      feedsVM.toggleFollowAccount(did)
-    }
+    feedsVM.setFeedsOnlyMode(true)
     await feedsVM.commitStartingLineup()
     #expect(feedsVM.commitReceipt?.followedCount == 0)
     #expect(feedsVM.celebrationSummaryLine == "Your feeds are set up for the scenes you chose.")
@@ -1125,5 +1135,124 @@ struct OnboardingIntelligenceTests {
     settings.clearMutedRepostAuthors()
     #expect(settings.mutedRepostAuthorDIDs.isEmpty)
     #expect(!settings.isRepostMuted(for: "did:plc:loud1"))
+  }
+
+  @Test("Fast 2-step flow & Mom topics match canonical Topic Lenses and pin Feeds-First with 0 follows")
+  @MainActor
+  func fastTwoStepFlowAndMomTopicsMatchCanonicalTopicLenses() async throws {
+    // Verify canonical 7 Topic Lens AT-URIs match feed-proto & catbird-intel contract
+    let expectedURIs: [OnboardingTopicLens: String] = [
+      .interiorHome: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-interior-home",
+      .houseplantsGarden: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-houseplants-garden",
+      .chickensHomestead: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-chickens-homestead",
+      .streamingTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-streaming-tv",
+      .cozyTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-cozy-tv",
+      .craftsMakers: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-crafts-makers",
+      .homeCooking: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-home-cooking",
+    ]
+    for (lens, uri) in expectedURIs {
+      #expect(lens.feedURI == uri)
+    }
+
+    // Polysemy safety: "Rooster Teeth" and "chicken sandwich" never match Backyard Chickens
+    #expect(OnboardingTopicLensCatalog.matchLenses(forQuery: "Rooster Teeth").isEmpty)
+    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken sandwich").contains(.chickensHomestead))
+    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken nuggets").contains(.chickensHomestead))
+
+    // Mom topics ("interior decorators", "chicken news", "Netflix") work even with 0 picked scenes!
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    await vm.loadInitialCatalog()
+    #expect(!vm.canAdvanceFromExplorer)
+
+    vm.addCustomTopic("interior decorators")
+    vm.addCustomTopic("chicken news")
+    vm.addCustomTopic("Netflix")
+    #expect(vm.canAdvanceFromExplorer)
+    #expect(vm.activeTopicLenses == [.interiorHome, .chickensHomestead, .streamingTV])
+    #expect(vm.interestsToPersist.contains("art"))
+    #expect(vm.interestsToPersist.contains("animals"))
+    #expect(vm.interestsToPersist.contains("tv"))
+    #expect(vm.interestsToPersist.contains("interior decorators"))
+    #expect(vm.interestsToPersist.contains("chicken news"))
+
+    // Fast 2-step jump straight from Explorer -> Tailored Setup (skipping mandatory duels & preview!)
+    await vm.advanceFromExplorerToSetup()
+    #expect(vm.currentBeat == .lineup)
+    #expect(vm.activeFollowCount == 0)
+    #expect(vm.hydratedFeeds.map(\.uri) == [
+      OnboardingTopicLensCatalog.discoverFeedURI,
+      OnboardingTopicLens.interiorHome.feedURI,
+      OnboardingTopicLens.chickensHomestead.feedURI,
+      OnboardingTopicLens.streamingTV.feedURI,
+    ])
+    #expect(vm.activePinnedFeedCount == 4)
+
+    let excludedFeed = OnboardingTopicLens.interiorHome.feedURI
+    vm.togglePinnedFeed(excludedFeed)
+    await vm.solveStartingLineup()
+    #expect(!vm.selectedFeedURIs.contains(excludedFeed))
+
+    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
+    #expect(receipt?.followedCount == 0)
+    #expect(receipt?.pinnedFeedsCount == 3)
+    #expect(!mock.committedPinnedFeeds.contains(excludedFeed))
+  }
+
+  @Test("Topic feeds without generator metadata are unavailable for setup")
+  @MainActor
+  func unavailableTopicLensesAreNotPinned() async {
+    let service = UnavailableCatbirdIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: service, mode: .newAccountOnboarding)
+    vm.toggleTopicLens(.interiorHome)
+
+    await vm.solveStartingLineup()
+
+    #expect(vm.hydratedFeeds.isEmpty)
+    #expect(vm.selectedFeedURIs.isEmpty)
+  }
+
+  @Test("Default auto-follow cap limits to <= 3 per scene and <= 18 total, with 1-tap Feeds-Only toggle")
+  @MainActor
+  func defaultAutoFollowCapLimitsThreePerSceneAndEighteenTotalWithFeedsOnlyToggle() throws {
+    var bigLineup: [BlueCatbirdOnboardingDefs.RecommendedFollow] = []
+    for sceneIdx in 1...8 {
+      for memberIdx in 1...6 {
+        let did = try DID(didString: "did:plc:capscene\(sceneIdx)m\(memberIdx)")
+        bigLineup.append(
+          BlueCatbirdOnboardingDefs.RecommendedFollow(
+            did: did,
+            communityId: 5000 + sceneIdx,
+            communityTitle: "Scene \(sceneIdx)",
+            role: "visual_maker",
+            deliveryMode: "follow_all",
+            hideReposts: false,
+            whyPicked: "Top voice",
+            estimatedPostsPerWeek: 7
+          )
+        )
+      }
+    }
+
+    let defaultEnabled = SceneOnboardingViewModel.computeDefaultEnabledFollows(
+      lineup: bigLineup,
+      pinnedDIDs: []
+    )
+    #expect(defaultEnabled.count == 18)
+    for sceneIdx in 1...8 {
+      let enabledInScene = bigLineup.filter {
+        $0.communityId == 5000 + sceneIdx && defaultEnabled.contains($0.did.didString())
+      }
+      #expect(enabledInScene.count <= 3)
+    }
+
+    // Explicit user ticks exceed the default cap when requested
+    let extraDID = "did:plc:capscene1m4"
+    let expanded = SceneOnboardingViewModel.computeDefaultEnabledFollows(
+      lineup: bigLineup,
+      pinnedDIDs: [],
+      explicitlyEnabledDIDs: [extraDID]
+    )
+    #expect(expanded.contains(extraDID))
   }
 }

@@ -1,12 +1,13 @@
 import Petrel
 import SwiftUI
 
-/// Central hub for running and rerunning Catbird Intelligence onboarding features
-/// on demand: Scene Explorer, Quick Taste Calibration, Starting Lineup, Feed Storefront,
-/// Originals-Only repost management, and full Welcome Onboarding replay.
+/// Central Settings hub for running and rerunning Catbird Intelligence features on demand:
+/// Unified Topic & Scene Explorer, Optional Taste & Pace Tuning, Tailored Feed + Voice Setup,
+/// Feed Storefront, Originals-Only repost management, and Welcome Onboarding replay.
 struct IntelligenceOnboardingHubView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var theme
 
   var initialFocus: SettingsControlID?
 
@@ -30,16 +31,16 @@ struct IntelligenceOnboardingHubView: View {
       SettingsScopeSection()
 
       Section {
-        VStack(alignment: .leading, spacing: 6) {
-          Label("Catbird Intelligence Onboarding", systemImage: "sparkles")
-            .appFont(AppTextRole.headline)
-            .fontWeight(.semibold)
-          Text("Rerun any part of Catbird’s community discovery, taste calibration, feed storefront, or welcome setup whenever you want to refresh your timeline.")
+        VStack(alignment: .leading, spacing: Space.sm) {
+          Label("Catbird Intelligence", systemImage: "sparkles")
+            .appFont(AppTextRole.headline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+          Text("Add topic feeds, explore live communities, fine-tune daily feed pace, or refresh your curated voices anytime.")
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
       }
 
       Section {
@@ -47,8 +48,8 @@ struct IntelligenceOnboardingHubView: View {
           activeSceneSession = SceneRerunSession(entryPoint: .explorer)
         } label: {
           SettingsNavigationRow(
-            title: "Explore Scenes & Build Lineup",
-            summary: "Full 5-step map of 1,000+ live communities, post peeks, taste duels, and lineup",
+            title: "Explore Topics & Communities",
+            summary: "Search any topic, pin Catbird Topic Feeds, and browse 1,000+ live communities",
             systemImage: "safari.fill",
             family: .feeds
           )
@@ -57,30 +58,30 @@ struct IntelligenceOnboardingHubView: View {
         .accessibilityIdentifier("settings.intel.sceneExplorer")
 
         Button {
-          activeSceneSession = SceneRerunSession(entryPoint: .quickCalibrate)
-        } label: {
-          SettingsNavigationRow(
-            title: "Recalibrate Taste & Feed Pace",
-            summary: "Auto-seed from your current orbit and jump into Taste Duels and Smart Repost Tamer",
-            systemImage: "slider.horizontal.below.sun.max",
-            family: .feeds
-          )
-        }
-        .settingsControl(.init(rawValue: "intel.tasteCalibration"))
-        .accessibilityIdentifier("settings.intel.tasteCalibration")
-
-        Button {
           activeSceneSession = SceneRerunSession(entryPoint: .lineup)
         } label: {
           SettingsNavigationRow(
-            title: "Rebuild Starting Lineup",
-            summary: "Solve a fresh role-balanced set of voices, pinnable feeds, and starter packs",
+            title: "Build Feeds & Compact Lineup",
+            summary: "Pin topic feeds and review up to 3 top voices per scene",
             systemImage: "person.3.sequence.fill",
             family: .feeds
           )
         }
         .settingsControl(.init(rawValue: "intel.startingLineup"))
         .accessibilityIdentifier("settings.intel.startingLineup")
+
+        Button {
+          activeSceneSession = SceneRerunSession(entryPoint: .quickCalibrate)
+        } label: {
+          SettingsNavigationRow(
+            title: "Fine-Tune Taste & Feed Pace",
+            summary: "Adjust daily posting pace, Smart Repost Tamer, and optional taste comparisons",
+            systemImage: "slider.horizontal.3",
+            family: .feeds
+          )
+        }
+        .settingsControl(.init(rawValue: "intel.tasteCalibration"))
+        .accessibilityIdentifier("settings.intel.tasteCalibration")
 
         Button {
           isShowingFeedStorefront = true
@@ -95,7 +96,7 @@ struct IntelligenceOnboardingHubView: View {
         .settingsControl(.init(rawValue: "intel.feedStorefront"))
         .accessibilityIdentifier("settings.intel.feedStorefront")
       } header: {
-        Text("Community Intelligence")
+        Text("Topics, Feeds & Communities")
       }
 
       Section {
@@ -122,8 +123,8 @@ struct IntelligenceOnboardingHubView: View {
           isShowingWelcomeReplay = true
         } label: {
           SettingsNavigationRow(
-            title: "Rerun Welcome Onboarding Now",
-            summary: "Walk through Avatar, Interests, Scene Intelligence, and Feed Discovery immediately",
+            title: "Rerun Welcome Setup Now",
+            summary: "Walk through Profile, Unified Topics & Scenes, and Tailored Feeds + Voices",
             systemImage: "arrow.counterclockwise.circle.fill",
             family: .support
           )
@@ -147,9 +148,7 @@ struct IntelligenceOnboardingHubView: View {
       }
     }
     .navigationTitle("Catbird Intelligence")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .modifier(HubInlineToolbarTitleModifier())
     .task(id: appState.userDID) {
       if let prefs = try? await appState.preferencesManager.getPreferences() {
         interests = prefs.interests
@@ -168,14 +167,12 @@ struct IntelligenceOnboardingHubView: View {
             activeSceneSession = nil
           }
         )
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Close") {
-              activeSceneSession = nil
-            }
-          }
-        }
+        .catbirdSheetToolbar(
+          cancelTitle: "Close",
+          onCancel: { activeSceneSession = nil }
+        )
       }
+      .catbirdSheetChrome(detents: [.large])
       .applyAppStateEnvironment(appState)
       .environment(sceneContext)
     }
@@ -197,7 +194,10 @@ struct IntelligenceOnboardingHubView: View {
       Button("Reset for Next Launch") {
         appState.onboardingManager.resetAllOnboarding(for: appState.userDID)
         appState.toastManager.show(ToastItem(
-          message: String(localized: "Onboarding and tips will appear again the next time you open Catbird.", comment: "Toast shown after resetting onboarding and tips."),
+          message: String(
+            localized: "Onboarding and tips will appear again the next time you open Catbird.",
+            comment: "Toast shown after resetting onboarding and tips."
+          ),
           icon: "sparkles"
         ))
       }
@@ -205,5 +205,15 @@ struct IntelligenceOnboardingHubView: View {
     } message: {
       Text("Welcome onboarding for this account and Catbird tips on this device will appear again the next time you open Catbird.")
     }
+  }
+}
+
+private struct HubInlineToolbarTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }
