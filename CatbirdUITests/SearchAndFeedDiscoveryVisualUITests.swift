@@ -126,9 +126,11 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertTrue(app.buttons["feed.discovery.open"].firstMatch.exists)
     capture("feeds-03-product-page")
 
-    let carousel = app.scrollViews["feed.product.preview.carousel"].firstMatch
-    XCTAssertTrue(carousel.exists)
-    carousel.swipeLeft(velocity: .slow)
+    let sheetOrigin = app.coordinate(withNormalizedOffset: .zero)
+    let cardY = firstPost.frame.midY - app.frame.minY
+    let swipeStart = sheetOrigin.withOffset(CGVector(dx: app.frame.width * 0.85, dy: cardY))
+    let swipeEnd = sheetOrigin.withOffset(CGVector(dx: app.frame.width * 0.10, dy: cardY))
+    swipeStart.press(forDuration: 0.05, thenDragTo: swipeEnd)
     let portrait = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == %@", "Portrait feed preview illustration")
     ).firstMatch
