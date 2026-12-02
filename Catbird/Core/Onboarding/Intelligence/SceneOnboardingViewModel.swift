@@ -552,6 +552,7 @@ public final class SceneOnboardingViewModel {
     } else {
       selectedTopicLenses.insert(lens)
       explicitlyDeselectedFeedURIs.remove(lens.feedURI)
+      introducedDefaultFeedURIs.remove(lens.feedURI)
     }
   }
 
@@ -567,11 +568,12 @@ public final class SceneOnboardingViewModel {
   public func addCustomTopic(_ rawTopic: String) {
     let trimmed = rawTopic.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.count >= 2 else { return }
-    if !customTopics.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-      customTopics.append(trimmed)
-    }
+    let isNew = !customTopics.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+    guard isNew else { return }
+    customTopics.append(trimmed)
     for lens in OnboardingTopicLensCatalog.matchLenses(forQuery: trimmed) {
       explicitlyDeselectedFeedURIs.remove(lens.feedURI)
+      introducedDefaultFeedURIs.remove(lens.feedURI)
     }
   }
 
@@ -1377,8 +1379,13 @@ public final class SceneOnboardingViewModel {
   public func setFeedsOnlyMode(_ feedsOnly: Bool) {
     isFeedsOnlyMode = feedsOnly
     if feedsOnly {
+      pinnedDIDs.removeAll()
+      orderedPinnedDIDs.removeAll()
       explicitlyEnabledDIDs.removeAll()
       enabledFollowDIDs = []
+      if errorBannerMessage == Self.maxPinnedBannerMessage {
+        errorBannerMessage = nil
+      }
     } else {
       enabledFollowDIDs = Self.computeDefaultEnabledFollows(
         lineup: lineupFollows,
@@ -1414,8 +1421,13 @@ public final class SceneOnboardingViewModel {
     if top.allSatisfy({ enabledFollowDIDs.contains($0) }) {
       for did in top {
         enabledFollowDIDs.remove(did)
+        pinnedDIDs.remove(did)
+        orderedPinnedDIDs.removeAll { $0 == did }
         explicitlyEnabledDIDs.remove(did)
         explicitlyDisabledDIDs.insert(did)
+      }
+      if errorBannerMessage == Self.maxPinnedBannerMessage, pinnedDIDs.count < Self.maxPinnedAuthors {
+        errorBannerMessage = nil
       }
     } else {
       isFeedsOnlyMode = false
@@ -1430,8 +1442,13 @@ public final class SceneOnboardingViewModel {
   public func toggleFollowAccount(_ did: String) {
     if enabledFollowDIDs.contains(did) {
       enabledFollowDIDs.remove(did)
+      pinnedDIDs.remove(did)
+      orderedPinnedDIDs.removeAll { $0 == did }
       explicitlyEnabledDIDs.remove(did)
       explicitlyDisabledDIDs.insert(did)
+      if errorBannerMessage == Self.maxPinnedBannerMessage, pinnedDIDs.count < Self.maxPinnedAuthors {
+        errorBannerMessage = nil
+      }
     } else {
       isFeedsOnlyMode = false
       enabledFollowDIDs.insert(did)

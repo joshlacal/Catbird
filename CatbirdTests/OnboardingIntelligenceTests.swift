@@ -1384,5 +1384,40 @@ struct OnboardingIntelligenceTests {
     #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
     #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
     #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.homeCooking.feedURI))
+
+    // Explicitly picking a previously deselected Topic Lens re-enables its feed on the next solve
+    vm.toggleTopicLens(.streamingTV)
+    await vm.solveStartingLineup()
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+  }
+
+  @Test("Clearing selected accounts also clears Peek-pinned DIDs so refreshes never re-enable them")
+  @MainActor
+  func clearingSelectedAccountsClearsPinnedSelectionsAcrossRefreshes() async throws {
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock)
+    await vm.loadInitialCatalog()
+
+    let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
+    vm.toggleCommunity(scene)
+    vm.togglePinAuthor(did: "did:plc:synthanchor1")
+    #expect(vm.isAuthorPinned("did:plc:synthanchor1"))
+
+    await vm.advanceFromExplorerToSetup()
+    #expect(vm.enabledFollowDIDs == ["did:plc:synthanchor1"])
+
+    // Tap "Clear Selected Accounts" -> clears both enabled follows and pinned DIDs
+    vm.setFeedsOnlyMode(true)
+    #expect(vm.enabledFollowDIDs.isEmpty)
+    #expect(vm.pinnedDIDs.isEmpty)
+    #expect(!vm.isAuthorPinned("did:plc:synthanchor1"))
+
+    // Select a different account (exiting feeds-only mode) and refresh through Feed Pace & Filters
+    vm.toggleFollowAccount("did:plc:synthconvo1")
+    await vm.closeOptionalTasteTuneSheetAndRefresh()
+    #expect(vm.enabledFollowDIDs == ["did:plc:synthconvo1"])
+    #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
+    #expect((mock.lastSolveInput?.pinnedDids ?? []).isEmpty)
   }
 }
