@@ -8,25 +8,52 @@
 
 import AVFoundation
 import CatbirdMLSCore
+import CoreGraphics
 import Foundation
+import ImageIO
 import OSLog
 import Petrel
 import PetrelCatbird
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
 
 // MARK: - Space-Scoped Blob Locator (I14)
 
-enum MLSSpaceBlobLocatorError: LocalizedError {
+enum MLSSpaceBlobLocatorError: LocalizedError, Equatable {
   case invalidLocator(String)
+  case missingDeviceId
+  case invalidEndpoint(String)
+  case delegationTokenFailed(Int)
+  case serviceAuthFailed(lxm: String, statusCode: Int)
+  case credentialExchangeFailed(Int)
+  case unexpectedRedirect(Int)
+  case responseTooLarge
+  case cidMismatch(expected: String, actual: String)
 
   var errorDescription: String? {
     switch self {
     case .invalidLocator(let value):
       return String(localized: "Invalid Space blob locator: \(value)", comment: "Technical error when an encrypted attachment locator cannot be parsed. %@ is the invalid locator.")
+    case .missingDeviceId:
+      return String(localized: "Encrypted chat device ID is unavailable", comment: "Error when fetching an encrypted attachment without an active device identifier")
+    case .invalidEndpoint(let value):
+      return String(localized: "Invalid encrypted chat relay endpoint: \(value)", comment: "Technical error when the encrypted chat delivery service endpoint URL is invalid")
+    case .delegationTokenFailed(let code):
+      return String(localized: "Could not authorize Space read (delegation HTTP \(code))", comment: "Error when obtaining a Space delegation token fails. %lld is the HTTP status code.")
+    case .serviceAuthFailed(_, let code):
+      return String(localized: "Could not authorize encrypted chat relay (HTTP \(code))", comment: "Error when minting service auth for encrypted chat fails. %lld is the HTTP status code.")
+    case .credentialExchangeFailed(let code):
+      return String(localized: "Could not authorize Space access (HTTP \(code))", comment: "Error when exchanging a Space credential fails. %lld is the HTTP status code.")
+    case .unexpectedRedirect(let code):
+      return String(localized: "Blocked unexpected redirect (HTTP \(code))", comment: "Error when an encrypted attachment request receives a disallowed HTTP redirect. %lld is the HTTP status code.")
+    case .responseTooLarge:
+      return String(localized: "Encrypted attachment exceeds maximum allowed size", comment: "Error when a downloaded encrypted attachment exceeds the size cap")
+    case .cidMismatch:
+      return String(localized: "Encrypted attachment integrity check failed", comment: "Error when a downloaded blob does not match its content-addressed CID")
     }
   }
 }
@@ -70,20 +97,33 @@ enum MLSSpaceBlobLocator {
     throw MLSSpaceBlobLocatorError.invalidLocator(rawLocator)
   }
 
-  /// Fetch an encrypted blob from its conversation Space via `com.atproto.space.getBlob` (`I14`).
+  /// Resolves the home `mls-ds` `MLSEnvironment` configured for `userDID`.
+  static func mlsEnvironment(for userDID: String) -> MLSEnvironment {
+    if let serviceDID = CatbirdGatewayConfiguration.current.mlsServiceDID(for: userDID) {
+      return .custom(serviceDID: serviceDID)
+    }
+    return .production
+  }
+
+  /// Fetch an encrypted blob referenced by a Space blob locator (`I14`, `D1`).
+  ///
+  /// Conversation-Space blobs route through `blue.catbird.chat.relaySpaceCredential` +
+  /// `blue.catbird.chat.relaySpaceRead` with RFC 9421 Proof-of-Possession so cross-PDS
+  /// and cross-user attachments succeed without exposing conversation membership to the PDS.
+  /// Personal mailbox blobs read directly from the user's own PDS. Every 2xx response is
+  /// verified against the locator's raw blob CID.
   static func fetchEncryptedBlob(
     blobId: String,
-    using client: ATProtoClient
+    using client: ATProtoClient,
+    actorDeviceId: String?,
+    environment: MLSEnvironment = .production
   ) async throws -> (responseCode: Int, data: Data?) {
-    let parsed = try parse(blobId)
-    let (responseCode, output) = try await client.com.atproto.space.getBlob(
-      input: ComAtprotoSpaceGetBlob.Parameters(
-        space: parsed.space,
-        repo: parsed.repo,
-        cid: CIDString(parsed.cid)
-      )
+    try await MLSSpaceBlobFetcher.shared.fetchEncryptedBlob(
+      blobId: blobId,
+      using: client,
+      actorDeviceId: actorDeviceId,
+      environment: environment
     )
-    return (responseCode, output?.data)
   }
 }
 
@@ -872,15 +912,53 @@ extension MLSRequestRow {
 
 // MARK: - Encrypted Image Attachment Preparation
 
+enum MLSImagePreparationError: LocalizedError, Equatable {
+  case invalidImageFormat
+  case imageTooLarge
+
+  var errorDescription: String? {
+    switch self {
+    case .invalidImageFormat:
+      return String(localized: "Invalid image format", comment: "Error when selected image data cannot be decoded")
+    case .imageTooLarge:
+      return String(localized: "Image too large (max 10 MB)", comment: "Error when an image attachment exceeds the 10 MB limit")
+    }
+  }
+}
+
+private struct MLSPhotoPickerTransferable: Transferable {
+  let data: Data
+
+  static var transferRepresentation: some TransferRepresentation {
+    DataRepresentation(importedContentType: .image) { data in
+      MLSPhotoPickerTransferable(data: data)
+    }
+    FileRepresentation(importedContentType: .image) { received in
+      MLSPhotoPickerTransferable(data: try Data(contentsOf: received.file))
+    }
+  }
+}
+
 @Observable
 final class MLSImageSender {
+  struct PreparedImage: Sendable, Equatable {
+    let data: Data
+    let contentType: String
+    let width: Int
+    let height: Int
+  }
+
   var isUploading = false
   var uploadError: String?
+  private(set) var lastPreviewImage: PlatformImage?
 
   private let client: ATProtoClient
   @ObservationIgnored private weak var coordinator: MLSClientCoordinator?
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSImageSender")
-  private static let maxBlobBytes = 10 * 1024 * 1024
+
+  /// Caps plaintext strictly below 10 MiB so AES-256-GCM overhead (+16 bytes tag)
+  /// stays safely underneath any 10 MiB upstream/proxy limit.
+  static let maxPlaintextBytes = 10 * 1024 * 1024 - 4096
 
   init(client: ATProtoClient, coordinator: MLSClientCoordinator? = nil) {
     self.client = client
@@ -893,52 +971,20 @@ final class MLSImageSender {
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
   ) async -> MLSImageEmbed? {
-    _ = client
     isUploading = true
     uploadError = nil
+    lastPreviewImage = nil
     defer { isUploading = false }
 
     do {
-      guard let imageData = try await item.loadTransferable(type: Data.self) else {
+      guard let imageData = try await Self.loadImageData(from: item), !imageData.isEmpty else {
         uploadError = String(localized: "Could not load image", comment: "Error when loading a selected image attachment fails")
         return nil
       }
-      guard let platformImage = PlatformImage(data: imageData) else {
-        uploadError = String(localized: "Invalid image format", comment: "Error when selected image data cannot be decoded")
-        return nil
-      }
 
-      let originalWidth = Int(platformImage.imageSize.width * platformImage.imageScale)
-      let originalHeight = Int(platformImage.imageSize.height * platformImage.imageScale)
-      let detectedType = Self.detectMimeType(from: imageData)
-
-      let finalData: Data
-      let contentType: String
-      var finalWidth = originalWidth
-      var finalHeight = originalHeight
-
-      if imageData.count <= Self.maxBlobBytes {
-        finalData = imageData
-        contentType = detectedType
-      } else if detectedType == "image/png" {
-        guard let result = Self.fitPNG(platformImage, maxBytes: Self.maxBlobBytes) else {
-          uploadError = String(localized: "Image too large (max 10 MB)", comment: "Error when an image attachment exceeds the 10 MB limit")
-          return nil
-        }
-        finalData = result.data
-        finalWidth = result.width
-        finalHeight = result.height
-        contentType = "image/png"
-      } else {
-        guard let result = Self.fitJPEG(platformImage, maxBytes: Self.maxBlobBytes) else {
-          uploadError = String(localized: "Image too large (max 10 MB)")
-          return nil
-        }
-        finalData = result.data
-        finalWidth = result.width
-        finalHeight = result.height
-        contentType = "image/jpeg"
-      }
+      let prepared = try await Task.detached(priority: .userInitiated) {
+        try Self.prepareImageForUpload(from: imageData)
+      }.value
 
       let resolvedCoordinator: MLSClientCoordinator?
       if let overrideCoordinator {
@@ -955,10 +1001,22 @@ final class MLSImageSender {
 
       let uploaded = try await activeCoordinator.uploadConversationAttachment(
         conversationId: convoId,
-        plaintext: finalData,
-        mimeType: contentType
+        plaintext: prepared.data,
+        mimeType: prepared.contentType
       )
-      logger.info("Uploaded Space-encrypted image attachment \(uploaded.locator, privacy: .public)")
+      logger.info(
+        "Uploaded Space-encrypted image attachment \(uploaded.locator, privacy: .public) mime=\(uploaded.mimeType, privacy: .public) plaintext=\(prepared.data.count)B ciphertext=\(uploaded.ciphertextSize)B"
+      )
+
+      if let activeDID = try? await client.getDid(), !activeDID.isEmpty {
+        await MLSImageCache.shared.put(
+          blobId: uploaded.locator,
+          userDID: activeDID,
+          imageData: prepared.data
+        )
+      }
+
+      lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
 
       return MLSImageEmbed(
         blobId: uploaded.locator,
@@ -967,19 +1025,102 @@ final class MLSImageSender {
         sha256: uploaded.ciphertextSha256.hexEncodedString(),
         contentType: uploaded.mimeType,
         size: Int(clamping: uploaded.ciphertextSize),
-        width: finalWidth,
-        height: finalHeight,
+        width: prepared.width,
+        height: prepared.height,
         altText: nil,
         blurhash: nil
       )
+    } catch let prepError as MLSImagePreparationError {
+      logger.error("Image preparation error: \(prepError.localizedDescription, privacy: .public)")
+      uploadError = prepError.localizedDescription
+      return nil
     } catch {
-      logger.error("Image processing error: \(error.localizedDescription)")
+      logger.error("Image processing error: \(error.localizedDescription, privacy: .public)")
       uploadError = String(localized: "Failed to send image: \(error.localizedDescription)", comment: "Error when uploading an encrypted image attachment fails. %@ is the error description.")
       return nil
     }
   }
 
-  private static func detectMimeType(from data: Data) -> String {
+  private static func loadImageData(from item: PhotosPickerItem) async throws -> Data? {
+    if let transferable = try? await item.loadTransferable(type: MLSPhotoPickerTransferable.self),
+       !transferable.data.isEmpty
+    {
+      return transferable.data
+    }
+    return try await item.loadTransferable(type: Data.self)
+  }
+
+  /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:
+  /// - Preserves animated/static GIFs when already within `maxBytes`.
+  /// - Re-encodes PNGs with orientation baked and EXIF/GPS metadata stripped, downscaling if needed.
+  /// - Transcodes HEIC/JPEG/WebP/RAW to universally supported JPEG with orientation baked and
+  ///   EXIF/GPS metadata stripped, ensuring plaintext stays strictly `<= maxBytes`.
+  static func prepareImageForUpload(
+    from rawData: Data,
+    maxBytes: Int = maxPlaintextBytes
+  ) throws -> PreparedImage {
+    guard !rawData.isEmpty,
+          let source = CGImageSourceCreateWithData(rawData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          CGImageSourceGetCount(source) > 0
+    else {
+      throw MLSImagePreparationError.invalidImageFormat
+    }
+
+    let detectedType = detectMimeType(from: rawData)
+
+    // Keep GIFs intact (including animated GIFs) when already within the size budget.
+    if detectedType == "image/gif", rawData.count <= maxBytes {
+      let dims = orientedSourcePixelDimensions(from: source)
+      guard dims.width > 0, dims.height > 0 else {
+        throw MLSImagePreparationError.invalidImageFormat
+      }
+      return PreparedImage(
+        data: rawData,
+        contentType: "image/gif",
+        width: dims.width,
+        height: dims.height
+      )
+    }
+
+    guard let baseImage = decodeOrientedCGImage(from: source, maxPixelSize: nil) else {
+      throw MLSImagePreparationError.invalidImageFormat
+    }
+
+    if detectedType == "image/png" {
+      if let pngData = encodeCGImage(baseImage, type: .png), pngData.count <= maxBytes {
+        return PreparedImage(
+          data: pngData,
+          contentType: "image/png",
+          width: baseImage.width,
+          height: baseImage.height
+        )
+      }
+      if let fitted = fitPNG(source: source, baseMaxEdge: max(baseImage.width, baseImage.height), maxBytes: maxBytes) {
+        return fitted
+      }
+      throw MLSImagePreparationError.imageTooLarge
+    }
+
+    if let fitted = fitJPEG(
+      source: source,
+      baseImage: baseImage,
+      maxBytes: maxBytes
+    ) {
+      return fitted
+    }
+    throw MLSImagePreparationError.imageTooLarge
+  }
+
+  static func makePreviewThumbnail(from data: Data, maxPixelSize: CGFloat = 128) -> PlatformImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let cgImage = decodeOrientedCGImage(from: source, maxPixelSize: Int(maxPixelSize.rounded()))
+    else {
+      return PlatformImage(data: data)
+    }
+    return PlatformImage.image(from: cgImage)
+  }
+
+  static func detectMimeType(from data: Data) -> String {
     guard data.count >= 12 else { return "image/jpeg" }
     let header = [UInt8](data.prefix(12))
     if header[0] == 0x89, header[1] == 0x50, header[2] == 0x4E, header[3] == 0x47 { return "image/png" }
@@ -989,66 +1130,112 @@ final class MLSImageSender {
     return "image/jpeg"
   }
 
-  private struct FitResult {
-    let data: Data
-    let width: Int
-    let height: Int
+  private static func orientedSourcePixelDimensions(from source: CGImageSource) -> (width: Int, height: Int) {
+    guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let rawWidth = props[kCGImagePropertyPixelWidth] as? Int,
+          let rawHeight = props[kCGImagePropertyPixelHeight] as? Int,
+          rawWidth > 0, rawHeight > 0
+    else {
+      return (0, 0)
+    }
+    let orientation = props[kCGImagePropertyOrientation] as? UInt32 ?? 1
+    if (5...8).contains(orientation) {
+      return (rawHeight, rawWidth)
+    }
+    return (rawWidth, rawHeight)
   }
 
-  private static func fitPNG(_ image: PlatformImage, maxBytes: Int) -> FitResult? {
-    let pw = image.imageSize.width * image.imageScale
-    let ph = image.imageSize.height * image.imageScale
-    var scale: CGFloat = 0.75
+  private static func decodeOrientedCGImage(from source: CGImageSource, maxPixelSize: Int?) -> CGImage? {
+    let dims = orientedSourcePixelDimensions(from: source)
+    let fallbackMaxEdge = max(dims.width, dims.height)
+    let targetMaxEdge = maxPixelSize ?? fallbackMaxEdge
+    guard targetMaxEdge > 0 else {
+      return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: false,
+      kCGImageSourceThumbnailMaxPixelSize: targetMaxEdge
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+  }
+
+  private static func encodeCGImage(_ cgImage: CGImage, type: UTType, quality: CGFloat? = nil) -> Data? {
+    let output = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(
+      output as CFMutableData,
+      type.identifier as CFString,
+      1,
+      nil
+    ) else {
+      return nil
+    }
+    var properties: [CFString: Any] = [:]
+    if let quality {
+      properties[kCGImageDestinationLossyCompressionQuality] = quality
+    }
+    CGImageDestinationAddImage(destination, cgImage, properties.isEmpty ? nil : properties as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else {
+      return nil
+    }
+    return output as Data
+  }
+
+  private static func fitPNG(
+    source: CGImageSource,
+    baseMaxEdge: Int,
+    maxBytes: Int
+  ) -> PreparedImage? {
+    var scale: Double = 0.75
     for _ in 0..<8 {
-      let w = pw * scale
-      let h = ph * scale
-      if let resized = image.resized(to: CGSize(width: w, height: h)) {
-        #if os(iOS)
-        if let data = resized.pngData(), data.count <= maxBytes {
-          return FitResult(data: data, width: Int(w), height: Int(h))
-        }
-        #else
-        if let data = resized.pngImageData(), data.count <= maxBytes {
-          return FitResult(data: data, width: Int(w), height: Int(h))
-        }
-        #endif
+      let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
+      if let resized = decodeOrientedCGImage(from: source, maxPixelSize: edge),
+         let data = encodeCGImage(resized, type: .png),
+         data.count <= maxBytes
+      {
+        return PreparedImage(
+          data: data,
+          contentType: "image/png",
+          width: resized.width,
+          height: resized.height
+        )
       }
       scale *= 0.75
     }
     return nil
   }
 
-  private static func fitJPEG(_ image: PlatformImage, maxBytes: Int) -> FitResult? {
-    let pw = image.imageSize.width * image.imageScale
-    let ph = image.imageSize.height * image.imageScale
-
-    for q: CGFloat in [0.8, 0.6, 0.4] {
-      #if os(iOS)
-      if let data = image.jpegData(compressionQuality: q), data.count <= maxBytes {
-        return FitResult(data: data, width: Int(pw), height: Int(ph))
+  private static func fitJPEG(
+    source: CGImageSource,
+    baseImage: CGImage,
+    maxBytes: Int
+  ) -> PreparedImage? {
+    for quality: CGFloat in [0.88, 0.78, 0.62, 0.45] {
+      if let data = encodeCGImage(baseImage, type: .jpeg, quality: quality), data.count <= maxBytes {
+        return PreparedImage(
+          data: data,
+          contentType: "image/jpeg",
+          width: baseImage.width,
+          height: baseImage.height
+        )
       }
-      #else
-      if let data = image.jpegImageData(compressionQuality: q), data.count <= maxBytes {
-        return FitResult(data: data, width: Int(pw), height: Int(ph))
-      }
-      #endif
     }
 
-    var scale: CGFloat = 0.75
-    for _ in 0..<6 {
-      let w = pw * scale
-      let h = ph * scale
-      if let resized = image.resized(to: CGSize(width: w, height: h)) {
-        for q: CGFloat in [0.8, 0.5] {
-          #if os(iOS)
-          if let data = resized.jpegData(compressionQuality: q), data.count <= maxBytes {
-            return FitResult(data: data, width: Int(w), height: Int(h))
+    let baseMaxEdge = max(baseImage.width, baseImage.height)
+    var scale: Double = 0.75
+    for _ in 0..<8 {
+      let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
+      if let resized = decodeOrientedCGImage(from: source, maxPixelSize: edge) {
+        for quality: CGFloat in [0.80, 0.60, 0.45] {
+          if let data = encodeCGImage(resized, type: .jpeg, quality: quality), data.count <= maxBytes {
+            return PreparedImage(
+              data: data,
+              contentType: "image/jpeg",
+              width: resized.width,
+              height: resized.height
+            )
           }
-          #else
-          if let data = resized.jpegImageData(compressionQuality: q), data.count <= maxBytes {
-            return FitResult(data: data, width: Int(w), height: Int(h))
-          }
-          #endif
         }
       }
       scale *= 0.75
@@ -1431,9 +1618,6 @@ struct MLSPendingGroupCreationBanner: View {
     case .pendingRetry:
       return String(localized: "Finishing encrypted group setup. Catbird can retry right now or cancel.", comment: "Banner message when encrypted group creation is awaiting retry")
     case .needsUserAction:
-      if let code = status.lastErrorCode, !code.isEmpty {
-        return String(localized: "Encrypted group setup paused (\(code)). Retry or cancel this pending group.", comment: "Banner message when encrypted group creation paused with an error code. %@ is the error code.")
-      }
       return String(localized: "Encrypted group setup needs your confirmation to retry or cancel.", comment: "Banner message when encrypted group creation requires user confirmation")
     }
   }
@@ -1446,6 +1630,12 @@ struct MLSPendingGroupCreationBanner: View {
       Text(statusMessage)
         .appFont(AppTextRole.footnote)
         .foregroundStyle(.secondary)
+      if let code = ChatFailureMessage.groupSetupSupportCode(status.lastErrorCode) {
+        Text("Support code: \(code)", comment: "Shareable group setup support code. %@ is an untranslated code.")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+      }
       HStack(spacing: Space.md) {
         Button {
           self.onRetry()

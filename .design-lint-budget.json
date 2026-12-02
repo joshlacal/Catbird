@@ -1665,7 +1665,7 @@
       "off_grid_spacing" : 1,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
-      "raw_spacing" : 32,
+      "raw_spacing" : 29,
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift" : {
@@ -1991,8 +1991,8 @@
     },
     "Catbird/Features/Settings/Views/MLSChatDiagnosticsView.swift" : {
       "off_grid_spacing" : 6,
-      "raw_color" : 11,
-      "raw_spacing" : 10
+      "raw_color" : 10,
+      "raw_spacing" : 9
     },
     "Catbird/Features/Settings/Views/ModeratedAccountsSettingsView.swift" : {
       "raw_spacing" : 1
@@ -2167,10 +2167,10 @@
     "legacy_material" : 51,
     "off_grid_spacing" : 382,
     "raw_animation" : 228,
-    "raw_color" : 1129,
+    "raw_color" : 1128,
     "raw_corner_radius" : 374,
     "raw_font" : 520,
-    "raw_spacing" : 2109,
+    "raw_spacing" : 2105,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 69,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2183,5 +2183,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 6155
+  "totalViolations" : 6150
 }

@@ -2667,11 +2667,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         suffix: "blue.catbird.shared")
     #endif
 
-    let oauthConfig = OAuthConfiguration(
-      clientId: "https://catbird.blue/oauth-client-metadata.json",
-      redirectUri: "https://catbird.blue/oauth/callback",
-      scope: MLSAppGroupStorage.requiredSpacesScopes.joined(separator: " ")
-    )
+    let oauthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
 
     let client: ATProtoClient
     do {

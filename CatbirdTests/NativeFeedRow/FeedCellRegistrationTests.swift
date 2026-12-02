@@ -6,8 +6,9 @@ import Testing
 import UIKit
 @testable import Catbird
 
-/// The feed's header and trending interstitial come from reuse-identifier registrations, which do
-/// not bridge an item to Objective-C on dequeue the way a `CellRegistration` does.
+/// The feed's header, native post rows, and trending interstitial come from reuse-identifier
+/// registrations, which do not bridge an item to Objective-C on dequeue the way a
+/// `CellRegistration` does.
 @MainActor
 @Suite("Feed cell registrations", .serialized)
 struct FeedCellRegistrationTests {
@@ -16,7 +17,7 @@ struct FeedCellRegistrationTests {
     func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
   }
 
-  @Test("The header and the trending interstitial are dequeued by reuse identifier")
+  @Test("The header, native post rows, and trending interstitial are dequeued by reuse identifier")
   func headerAndTrendingUseReuseIdentifiers() async throws {
     let client = await ATProtoClient(baseURL: try #require(URL(string: "https://feed-cell-registration.invalid")))
     let appState = AppState(
@@ -35,12 +36,16 @@ struct FeedCellRegistrationTests {
     await host.controller.performUpdate()
 
     let collectionView = host.controller.collectionView!
-    // The header is the first item and the interstitial follows the sixth post.
+    // The header is the first item, native posts start at item 1, and the interstitial follows the sixth post.
     let headerPath = IndexPath(item: 0, section: 0)
+    let firstPostPath = IndexPath(item: 1, section: 0)
     let trendingPath = IndexPath(item: 7, section: 0)
     let header = try #require(try await cell(at: headerPath, in: host, as: UICollectionViewListCell.self))
     #expect(header.reuseIdentifier == FeedCollectionViewControllerIntegrated.headerReuseIdentifier)
     #expect(header.contentConfiguration != nil)
+
+    let nativePost = try #require(try await cell(at: firstPostPath, in: host, as: NativeFeedPostCell.self))
+    #expect(nativePost.reuseIdentifier == NativeFeedPostCell.reuseIdentifier)
 
     collectionView.scrollToItem(at: trendingPath, at: .top, animated: false)
     let trending = try #require(try await cell(at: trendingPath, in: host, as: TrendingInterstitialCell.self))

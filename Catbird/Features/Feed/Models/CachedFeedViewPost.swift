@@ -491,6 +491,9 @@ final class CachedFeedViewPost: Identifiable {
             return memo
         }
 
+        // A post restored from the store, or whose payload changed, is decoded where it is first read.
+        let decodeInterval = PerformanceSignposts.beginInterval("FeedModelDecode")
+        defer { PerformanceSignposts.endInterval("FeedModelDecode", decodeInterval) }
         do {
             let decoded = try CachedFeedJSONCodecPool.decode(AppBskyFeedDefs.FeedViewPost.self, from: data)
             let memo = DecodedFeedEntryMemo(box: EquatableBox(decoded), sourceData: data)
@@ -732,10 +735,15 @@ struct PreparedFeedSlice: Sendable {
         guard slice.items.count > 1 else { return nil }
         let parentItem = slice.items[slice.items.count - 2]
         guard let rootItem = slice.items.first else { return nil }
+        if let expectedParentURI = slice.items.last?.record.reply?.parent.uri.uriString(),
+           parentItem.id != expectedParentURI {
+            return nil
+        }
 
         let parent = AppBskyFeedDefs.ReplyRefParentUnion.appBskyFeedDefsPostView(parentItem.post)
         let root = AppBskyFeedDefs.ReplyRefRootUnion.appBskyFeedDefsPostView(rootItem.post)
-        let grandparentAuthor = slice.items.count > 2 ? slice.items[slice.items.count - 3].post.author : nil
+        let grandparentAuthor = parentItem.parentAuthor
+            ?? (slice.items.count > 2 ? slice.items[slice.items.count - 3].post.author : nil)
 
         return AppBskyFeedDefs.ReplyRef(
             root: root,

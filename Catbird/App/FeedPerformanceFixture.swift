@@ -19,6 +19,13 @@
 //    --native-feed-rows=off       render every post with the hosted SwiftUI row instead of the native
 //                                 UIKit cell, to compare the two (read by `NativeFeedRows.isEnabled`)
 //    --feed-perf-line-spacing=<s> the "Line spacing" setting: tight, normal (default) or relaxed
+//    --feed-perf-recorded         replay real feed entries instead of generated ones: a JSON array of
+//                                 `app.bsky.feed.defs#feedViewPost` objects read from
+//                                 `Documents/feed-recorded.json` (copy it into the app container). Their
+//                                 images load from the network, so run once to fill the image cache
+//    --feed-perf-fling            scroll in decelerating flings (default 9000 pt/s peak, set with
+//                                 --feed-perf-speed) with a pause between them, as a thumb does,
+//                                 instead of at a constant speed
 //
 //  The benchmark scrolls the production feed controller at a constant speed with a display
 //  link and records how far each frame overran its deadline. Results are printed as
@@ -179,16 +186,20 @@ private final class FeedPerformanceWorld {
     }
 
     let count = FeedPerformanceArguments.integer("--feed-perf-count=", default: 400)
-    var generator = FeedPerformanceData.Generator(art: art)
-    if generator.content == .videos {
-      generator.clip = try await FeedPerformanceTrending.writeClip()
-    }
     var posts: [CachedFeedViewPost] = []
     posts.reserveCapacity(count)
-    for index in 0..<count {
-      let item = try FeedPerformanceData.decode(AppBskyFeedDefs.FeedViewPost.self, generator.feedItem(index))
-      guard let cached = CachedFeedViewPost(from: item, feedType: "timeline") else { throw FixtureError.cachedPost }
-      posts.append(cached)
+    if FeedPerformanceRecording.isRequested {
+      posts = try FeedPerformanceRecording.posts(limit: count)
+    } else {
+      var generator = FeedPerformanceData.Generator(art: art)
+      if generator.content == .videos {
+        generator.clip = try await FeedPerformanceTrending.writeClip()
+      }
+      for index in 0..<count {
+        let item = try FeedPerformanceData.decode(AppBskyFeedDefs.FeedViewPost.self, generator.feedItem(index))
+        guard let cached = CachedFeedViewPost(from: item, feedType: "timeline") else { throw FixtureError.cachedPost }
+        posts.append(cached)
+      }
     }
 
     let feedModel = FeedModel(feedManager: FeedManager(client: nil, fetchType: .timeline), appState: state)
@@ -243,10 +254,13 @@ private final class FeedPerformanceWorld {
       print("FEED_PERF_RESULT {\"error\":\"feed collection view not found\"}")
       return
     }
+    let flings = ProcessInfo.processInfo.arguments.contains("--feed-perf-fling")
     let benchmark = FeedScrollBenchmark(
       collectionView: collectionView,
       trendingIndexPath: controller.trendingIndexPathForBenchmark,
-      speed: CGFloat(FeedPerformanceArguments.integer("--feed-perf-speed=", default: 3000)),
+      speed: CGFloat(FeedPerformanceArguments.integer("--feed-perf-speed=", default: flings ? 9000 : 3000)),
+      flings: flings,
+      rowKinds: { [weak controller] in controller?.nativeRowsForTesting.decisionCounter.summary ?? "" },
       passes: FeedPerformanceArguments.integer("--feed-perf-passes=", default: 3),
       itemCount: feedStateManager.posts.count)
     if ProcessInfo.processInfo.arguments.contains("--feed-perf-check-playback") {
@@ -379,6 +393,10 @@ private final class FeedScrollBenchmark {
 
   struct Result: Encodable {
     let content: String
+    /// "constant" or "fling".
+    let scroll: String
+    /// How the feed's posts were decided to render, e.g. "native=82 embed=10 replyContext=8".
+    let rowKinds: String
     let itemCount: Int
     let speedPointsPerSecond: Double
     let nominalFrameMs: Double
@@ -398,8 +416,18 @@ private final class FeedScrollBenchmark {
     }
   }
 
+  /// A fling decelerates as `UIScrollView` does at its normal rate, 0.998 per millisecond.
+  private static let flingDecelerationPerMs = 0.998
+  /// A thumb flicks again before the feed has stopped.
+  private static let flingRestartSpeed: CGFloat = 400
+  private static let flingPause: CFTimeInterval = 0.25
+
   private let collectionView: UICollectionView
   private let speed: CGFloat
+  private let flings: Bool
+  private let rowKinds: () -> String
+  private var flingElapsed: CFTimeInterval = 0
+  private var flingPauseRemaining: CFTimeInterval = 0
   private let passes: Int
   private let itemCount: Int
 
@@ -416,7 +444,12 @@ private final class FeedScrollBenchmark {
   private let probeItemIsTrending: Bool
   private var passContinuation: CheckedContinuation<Void, Never>?
 
-  init(collectionView: UICollectionView, trendingIndexPath: IndexPath?, speed: CGFloat, passes: Int, itemCount: Int) {
+  init(
+    collectionView: UICollectionView, trendingIndexPath: IndexPath?, speed: CGFloat, flings: Bool,
+    rowKinds: @escaping () -> String, passes: Int, itemCount: Int
+  ) {
+    self.flings = flings
+    self.rowKinds = rowKinds
     self.collectionView = collectionView
     self.probeIndexPath = trendingIndexPath ?? IndexPath(item: 6, section: 0)
     self.probeItemIsTrending = trendingIndexPath != nil
@@ -473,8 +506,12 @@ private final class FeedScrollBenchmark {
       lastTimestamp = nil
       lastFrameCPUMs = nil
       probeEntryFrame = nil
+      flingElapsed = 0
+      flingPauseRemaining = 0
       probeWasVisible = isProbeVisible()
       let startingOffset = collectionView.contentOffset.y
+      // Marks the pass in an Instruments trace, so hitches outside it can be left out.
+      let passInterval = PerformanceSignposts.beginInterval("FeedPerfPass")
       let cpuStart = Self.currentThreadCPUMs()
       await withCheckedContinuation { continuation in
         passContinuation = continuation
@@ -484,6 +521,7 @@ private final class FeedScrollBenchmark {
         displayLink = link
       }
       let cpuMs = Self.currentThreadCPUMs() - cpuStart
+      PerformanceSignposts.endInterval("FeedPerfPass", passInterval)
       results.append(summarize(direction: direction > 0 ? "down" : "up", nominal: nominal,
         scrolledPoints: Double(abs(collectionView.contentOffset.y - startingOffset)),
         cpuMsPerItem: cpuMs / Double(max(itemCount, 1))))
@@ -492,7 +530,10 @@ private final class FeedScrollBenchmark {
     let totalDuration = results.reduce(0) { $0 + $1.durationMs }
     let totalHitch = results.reduce(0) { $0 + $1.hitchTimeMs }
     return Result(
-      content: FeedPerformanceData.ContentKind.requested.rawValue,
+      content: FeedPerformanceRecording.isRequested
+        ? "recorded" : FeedPerformanceData.ContentKind.requested.rawValue,
+      scroll: flings ? "fling" : "constant",
+      rowKinds: rowKinds(),
       itemCount: itemCount,
       speedPointsPerSecond: Double(speed),
       nominalFrameMs: nominal * 1000,
@@ -525,17 +566,33 @@ private final class FeedScrollBenchmark {
     let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height
       + collectionView.adjustedContentInset.bottom)
     // Advance by elapsed time, so a long frame jumps further just as a real fling does.
-    var next = collectionView.contentOffset.y + direction * speed * CGFloat(delta)
+    let velocity = currentVelocity(advancingBy: delta)
+    var next = collectionView.contentOffset.y + direction * velocity * CGFloat(delta)
     var finished = false
     if next >= maxY { next = maxY; finished = direction > 0 }
     if next <= minY { next = minY; finished = direction < 0 }
-    collectionView.contentOffset.y = next
+    if velocity > 0 || finished { collectionView.contentOffset.y = next }
     if finished {
       link.invalidate()
       displayLink = nil
       passContinuation?.resume()
       passContinuation = nil
     }
+  }
+
+  /// The scroll speed for the frame that just elapsed: constant, or the current fling's decayed
+  /// speed, with a pause between flings.
+  private func currentVelocity(advancingBy delta: CFTimeInterval) -> CGFloat {
+    guard flings else { return speed }
+    if flingPauseRemaining > 0 {
+      flingPauseRemaining -= delta
+      if flingPauseRemaining <= 0 { flingElapsed = 0 }
+      return 0
+    }
+    flingElapsed += delta
+    let velocity = speed * CGFloat(pow(Self.flingDecelerationPerMs, flingElapsed * 1000))
+    if velocity < Self.flingRestartSpeed { flingPauseRemaining = Self.flingPause }
+    return velocity
   }
 
   private func isProbeVisible() -> Bool {
@@ -576,6 +633,37 @@ private final class FeedScrollBenchmark {
       p95FrameCPUMs: Self.percentile(frameCPU, 0.95),
       maxFrameCPUMs: frameCPU.max() ?? 0,
       probeEntry: probeEntry())
+  }
+}
+
+// MARK: - Recorded data
+
+/// Real feed entries recorded outside the app, replayed in place of the generated feed so the
+/// benchmark scrolls the mix of rows a real timeline has.
+private enum FeedPerformanceRecording {
+  static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains("--feed-perf-recorded") }
+
+  private struct RecordingError: LocalizedError {
+    let errorDescription: String?
+  }
+
+  static func posts(limit: Int) throws -> [CachedFeedViewPost] {
+    let url = URL.documentsDirectory.appendingPathComponent("feed-recorded.json")
+    guard let data = try? Data(contentsOf: url),
+          let items = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+      throw RecordingError(errorDescription: "Documents/feed-recorded.json is missing or is not a JSON array.")
+    }
+    var posts: [CachedFeedViewPost] = []
+    var seen: Set<String> = []
+    for item in items where posts.count < limit {
+      // An entry Petrel cannot decode is skipped, as the app's own feed load skips it.
+      guard let entry = try? FeedPerformanceData.decode(AppBskyFeedDefs.FeedViewPost.self, item),
+            let cached = CachedFeedViewPost(from: entry, feedType: "timeline"),
+            seen.insert(cached.id).inserted else { continue }
+      posts.append(cached)
+    }
+    guard !posts.isEmpty else { throw RecordingError(errorDescription: "No recorded feed entry could be decoded.") }
+    return posts
   }
 }
 

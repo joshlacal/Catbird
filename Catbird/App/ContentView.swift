@@ -1302,30 +1302,34 @@ private struct MainProfileTab: TabContent {
   var body: some TabContent<Int> {
     let profilePath = sceneContext.navigationManager.pathBinding(for: 3)
     Tab("Profile", systemImage: "person", value: 3) {
-      NavigationStack(path: profilePath) {
+      AdaptiveDetailNavigationStack(path: profilePath) { listPath in
         PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_profile_\(appState.userDID)") {
           UnifiedProfileView(
             appState: appState,
             selectedTab: $selectedTab,
             lastTappedTab: $lastTappedTab,
-            path: profilePath
+            path: listPath
           )
           .id(appState.userDID)
         }
         .equatable()
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(
-            destination,
-            path: profilePath,
-            appState: appState,
-            selectedTab: $selectedTab
+        .overlay(alignment: .bottomTrailing) {
+          ProfileComposeOverlayHost(
+            selectedTab: $selectedTab,
+            composeOverlay: composeOverlay
           )
         }
-      }
-      .overlay(alignment: .bottomTrailing) {
-        ProfileComposeOverlayHost(
-          selectedTab: $selectedTab,
-          composeOverlay: composeOverlay
+      } destination: { destination, detailPath in
+        NavigationHandler.viewForDestination(
+          destination,
+          path: detailPath,
+          appState: appState,
+          selectedTab: $selectedTab
+        )
+      } detailDestinations: { detailPath in
+        ProfileNavigationDestinationModifier(
+          appState: appState,
+          path: detailPath
         )
       }
     }
@@ -1336,11 +1340,14 @@ private struct MainProfileTab: TabContent {
 
 private struct ProfileComposeOverlayHost: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Binding var selectedTab: Int
   let composeOverlay: AnyView
 
   var body: some View {
-    if selectedTab == 3 && appState.ageAccess.allows(.generalContent) {
+    if selectedTab == 3
+      && !sceneContext.navigationManager.hasItems(in: 3)
+      && appState.ageAccess.allows(.generalContent) {
       composeOverlay
     }
   }

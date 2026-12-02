@@ -95,6 +95,8 @@ actor ContentFilterService {
 
     // Check if post author is blocked or muted
     let authorDID = post.post.author.did.didString()
+    let normalizedCurrentUserDid = settings.currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    let isOwnPost = normalizedCurrentUserDid != nil && authorDID == normalizedCurrentUserDid
     if hasBlocked && settings.blockedUsers.contains(authorDID) { return false }
     if hasMuted && settings.mutedUsers.contains(authorDID) { return false }
 
@@ -111,6 +113,22 @@ actor ContentFilterService {
       }
     }
 
+    if settings.hideBlockedEmbeds && !isOwnPost {
+      if Self.containsBlockedEmbed(post.post, blockedUsers: settings.blockedUsers) { return false }
+      if let parentPost = replyParentPost,
+         Self.containsBlockedEmbed(parentPost, blockedUsers: settings.blockedUsers) {
+        return false
+      }
+      if let rootPost = replyRootPost,
+         Self.containsBlockedEmbed(rootPost, blockedUsers: settings.blockedUsers) {
+        return false
+      }
+    }
+
+    if settings.hideReplyGatedPosts && !isOwnPost && post.post.viewer?.replyDisabled == true {
+      return false
+    }
+
     // Check repost filtering early before heavier text/record inspection
     if post.reason != nil {
       if let reposterDID = repostByDID {
@@ -120,8 +138,16 @@ actor ContentFilterService {
       if settings.hideReposts { return false }
     }
 
+    // Unwrap post record once for reply, quote, language, and link checks
+    let feedPostRecord: AppBskyFeedPost? = {
+      if case .knownType(let record) = post.post.record {
+        return record as? AppBskyFeedPost
+      }
+      return nil
+    }()
+
     // Check reply filtering before text/muted-word scans
-    let isReply = post.reply != nil
+    let isReply = post.reply != nil || feedPostRecord?.reply != nil
     if isReply {
       if settings.hideReplies && authorDID != settings.currentUserDid {
         return false
@@ -129,30 +155,18 @@ actor ContentFilterService {
       if let minLikeCount = settings.hideRepliesByLikeCount, (post.post.likeCount ?? 0) < minLikeCount {
         return false
       }
-      if settings.hideRepliesByUnfollowed {
-        let isOwnReply = authorDID == settings.currentUserDid
-        if !isOwnReply {
-          var followsContext = false
-          if let parent = replyParentPost {
-            followsContext = parent.author.viewer?.following != nil
-              || parent.author.did.didString() == settings.currentUserDid
-          }
-          if !followsContext, let root = replyRootPost {
-            followsContext = root.author.viewer?.following != nil
-              || root.author.did.didString() == settings.currentUserDid
-          }
-          if !followsContext { return false }
+      if settings.hideRepliesByUnfollowed && repostByDID == nil {
+        if !Self.allowsReplyUnderUnfollowedFilter(
+          authorDID: authorDID,
+          parentAuthor: replyParentPost?.author,
+          rootAuthor: replyRootPost?.author,
+          grandparentAuthor: post.reply?.grandparentAuthor,
+          currentUserDid: settings.currentUserDid
+        ) {
+          return false
         }
       }
     }
-
-    // Unwrap post record once for quote, language, and link checks
-    let feedPostRecord: AppBskyFeedPost? = {
-      if case .knownType(let record) = post.post.record {
-        return record as? AppBskyFeedPost
-      }
-      return nil
-    }()
 
     if settings.hideQuotePosts, let embed = feedPostRecord?.embed {
       switch embed {
@@ -197,6 +211,107 @@ actor ContentFilterService {
     settings.moderationPolicy.listFilter(post: post)
   }
 
+  /// Evaluates whether a non-repost reply passes `hideRepliesByUnfollowed`.
+  ///
+  /// Allowed replies:
+  /// 1. The signed-in user's own replies (`authorDID == currentUserDid`).
+  /// 2. Pure self-threads by a followed author: hydrated `parent` and `root` (and
+  ///    `grandparentAuthor`, if present) are all authored by `authorDID`, and the author
+  ///    is followed or `currentUserDid`.
+  /// 3. Direct replies to another account the viewer follows or to `currentUserDid`:
+  ///    hydrated `parent` exists, `parent.did != authorDID`, and `parent` is followed or
+  ///    `currentUserDid`.
+  ///
+  /// Missing, deleted (`notFoundPost`), or `blockedPost` parents fail closed (`false`).
+  nonisolated static func allowsReplyUnderUnfollowedFilter(
+    authorDID: String,
+    parentAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    rootAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    grandparentAuthor: AppBskyActorDefs.ProfileViewBasic?,
+    currentUserDid: String?
+  ) -> Bool {
+    let normalizedCurrentUserDid = currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    if let currentUserDid = normalizedCurrentUserDid, authorDID == currentUserDid {
+      return true
+    }
+    guard let parentAuthor else {
+      return false
+    }
+    let parentAuthorDID = parentAuthor.did.didString()
+    let isParentFollowedOrSelf = parentAuthor.viewer?.following != nil
+      || (normalizedCurrentUserDid != nil && parentAuthorDID == normalizedCurrentUserDid)
+
+    if parentAuthorDID == authorDID {
+      guard let rootAuthor, rootAuthor.did.didString() == authorDID else {
+        return false
+      }
+      if let grandparentAuthor, grandparentAuthor.did.didString() != authorDID {
+        return false
+      }
+      return isParentFollowedOrSelf
+    }
+
+    return isParentFollowedOrSelf
+  }
+
+  /// Returns `true` when `post` quotes or embeds a blocked post or blocked account
+  /// (directly, via record-with-media, or nested inside embedded quote records).
+  nonisolated static func containsBlockedEmbed(
+    _ post: AppBskyFeedDefs.PostView,
+    blockedUsers: Set<String>
+  ) -> Bool {
+    guard let embed = post.embed else { return false }
+    switch embed {
+    case .appBskyEmbedRecordView(let recordView):
+      return containsBlockedRecord(recordView.record, blockedUsers: blockedUsers)
+    case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
+      return containsBlockedRecord(recordWithMedia.record.record, blockedUsers: blockedUsers)
+    default:
+      return false
+    }
+  }
+
+  /// Recursively inspects an embedded record union for blocked records or blocked authors.
+  nonisolated static func containsBlockedRecord(
+    _ record: AppBskyEmbedRecord.ViewRecordUnion,
+    blockedUsers: Set<String>,
+    depth: Int = 0
+  ) -> Bool {
+    guard depth < 8 else { return false }
+    switch record {
+    case .appBskyEmbedRecordViewBlocked:
+      return true
+    case .appBskyEmbedRecordViewRecord(let viewRecord):
+      if viewRecord.author.viewer?.blockedBy == true
+        || viewRecord.author.viewer?.blocking != nil
+        || viewRecord.author.viewer?.blockingByList != nil {
+        return true
+      }
+      if !blockedUsers.isEmpty && blockedUsers.contains(viewRecord.author.did.didString()) {
+        return true
+      }
+      if let nestedEmbeds = viewRecord.embeds {
+        for nested in nestedEmbeds {
+          switch nested {
+          case .appBskyEmbedRecordView(let nestedRecordView):
+            if containsBlockedRecord(nestedRecordView.record, blockedUsers: blockedUsers, depth: depth + 1) {
+              return true
+            }
+          case .appBskyEmbedRecordWithMediaView(let nestedRecordWithMedia):
+            if containsBlockedRecord(nestedRecordWithMedia.record.record, blockedUsers: blockedUsers, depth: depth + 1) {
+              return true
+            }
+          default:
+            break
+          }
+        }
+      }
+      return false
+    default:
+      return false
+    }
+  }
+
   /// The part of a feed slice the policy filters from lists.
   enum ListFilterSubject: Sendable, Equatable {
     case post
@@ -226,10 +341,18 @@ actor ContentFilterService {
   /// Check if a PostView should be shown based on filtering rules
   nonisolated func shouldShowPostView(_ post: AppBskyFeedDefs.PostView, settings: FeedTunerSettings) -> Bool {
     let authorDID = post.author.did.didString()
+    let normalizedCurrentUserDid = settings.currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    let isOwnPost = normalizedCurrentUserDid != nil && authorDID == normalizedCurrentUserDid
     if !settings.blockedUsers.isEmpty && settings.blockedUsers.contains(authorDID) {
       return false
     }
     if !settings.mutedUsers.isEmpty && settings.mutedUsers.contains(authorDID) {
+      return false
+    }
+    if settings.hideBlockedEmbeds && !isOwnPost && Self.containsBlockedEmbed(post, blockedUsers: settings.blockedUsers) {
+      return false
+    }
+    if settings.hideReplyGatedPosts && !isOwnPost && post.viewer?.replyDisabled == true {
       return false
     }
     if settings.compiledMutedWords.matches(post: post) {

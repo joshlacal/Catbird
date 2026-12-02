@@ -65,6 +65,7 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var showingPhotoPicker = false
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var embedPreviewUIImage: PlatformImage?
+  @State private var imageAttachmentError: String?
   @State private var showingGifPicker = false
   @State private var showingPostPicker = false
   @State private var pendingDraftText: String?
@@ -181,6 +182,18 @@ struct MLSOrdinaryConversationDetailView: View {
               )
               .padding(.horizontal, 12)
               .padding(.top, 8)
+            }
+            if imageSender?.isUploading == true {
+              HStack(spacing: Space.xs) {
+                ProgressView()
+                  .controlSize(.small)
+                Text("Encrypting & uploading image…")
+                  .appFont(AppTextRole.footnote)
+              }
+              .padding(.horizontal, Space.sm)
+              .padding(.vertical, Space.xs)
+              .catbirdGlass(in: Capsule())
+              .accessibilityIdentifier("mls-image-uploading-status")
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
               Label(
@@ -322,7 +335,15 @@ struct MLSOrdinaryConversationDetailView: View {
         embedPreviewUIImage = nil
       }
     }
-    .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+    .background {
+      Color.clear
+        .photosPicker(
+          isPresented: $showingPhotoPicker,
+          selection: $selectedPhotoItem,
+          matching: .images,
+          preferredItemEncoding: .compatible
+        )
+    }
     .onChange(of: selectedPhotoItem) { _, newItem in
       guard let newItem else { return }
       selectedPhotoItem = nil
@@ -337,15 +358,10 @@ struct MLSOrdinaryConversationDetailView: View {
           coordinator: appState.mlsCoordinator
         ) {
           dataSource?.attachedEmbed = .image(embed)
-          if let data = try? await newItem.loadTransferable(type: Data.self),
-             let image = PlatformImage(data: data) {
-            let size = CGSize(width: 64, height: 64)
-            let renderer = CrossPlatformImageRenderer(size: size)
-            embedPreviewUIImage = renderer.image { context in
-              context.interpolationQuality = .high
-              image.draw(in: CGRect(origin: .zero, size: size))
-            }
-          }
+          embedPreviewUIImage = sender.lastPreviewImage
+        } else {
+          imageAttachmentError = sender.uploadError
+            ?? String(localized: "Could not attach image. Please try again.", comment: "Fallback alert message when encrypting or uploading an MLS chat image fails")
         }
       }
     }
@@ -411,6 +427,19 @@ struct MLSOrdinaryConversationDetailView: View {
     } message: {
       Text("You will stop receiving new encrypted messages in this conversation on this account.")
     }
+    .alert(
+      "Couldn’t Attach Image",
+      isPresented: Binding(
+        get: { imageAttachmentError != nil },
+        set: { if !$0 { imageAttachmentError = nil } }
+      )
+    ) {
+      Button("OK", role: .cancel) {
+        imageAttachmentError = nil
+      }
+    } message: {
+      Text(imageAttachmentError ?? "")
+    }
     .task(id: "\(appState.userDID):\(conversationId)") {
       await initializeConversation()
     }
@@ -460,7 +489,7 @@ struct MLSOrdinaryConversationDetailView: View {
     guard showsComposer else { return nil }
     return InlineComposerConfig(
       placeholderText: dataSource.composerPlaceholder,
-      isSendBlocked: dataSource.isSendBlockedByRecovery || voiceSender.isUploading,
+      isSendBlocked: dataSource.isSendBlockedByRecovery || voiceSender.isUploading || (imageSender?.isUploading == true),
       onSend: { text in
         if let messageToEdit = editSession.prepareSubmission(draftText: text) {
           Task { @MainActor in
@@ -491,7 +520,13 @@ struct MLSOrdinaryConversationDetailView: View {
       onPhotoPicker: {
         guard showsComposer else { return }
         dataSource.warmSendServiceAuthIfNeeded()
-        showingPhotoPicker = true
+        // Defer past UIKit UIButton.menu dismissal so PHPickerViewController is never dropped
+        // as an overlapping presentation on the hosting view controller.
+        Task { @MainActor in
+          try? await Task.sleep(for: .milliseconds(80))
+          guard showsComposer else { return }
+          showingPhotoPicker = true
+        }
       },
       onGifPicker: {
         guard showsComposer else { return }

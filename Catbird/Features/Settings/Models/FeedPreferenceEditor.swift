@@ -21,6 +21,25 @@ final class FeedPreferenceEditor {
   @ObservationIgnored private let isCurrentAccount: @MainActor () -> Bool
   @ObservationIgnored private let read: @MainActor () async throws -> FeedViewPreference?
   @ObservationIgnored private let write: @MainActor (FeedPreferenceEdit, String) async throws -> FeedViewPreference?
+  @ObservationIgnored private let postsChangeNotification: Bool
+
+  /// Effective toggle value for "Hide Replies to People You Don’t Follow", reflecting an
+  /// in-flight/pending edit so the switch never snaps back while saving, and honoring the
+  /// lexicon default (`true`) when the server preference omits the field.
+  var displayedHideRepliesByUnfollowed: Bool {
+    if case .unfollowedReplies(let value) = pending {
+      return value
+    }
+    return confirmed?.effectiveHideRepliesByUnfollowed ?? FeedViewPreference.defaultHideRepliesByUnfollowed
+  }
+
+  /// Effective reply minimum-likes threshold, reflecting a pending edit while saving.
+  var displayedReplyLikeThreshold: Int? {
+    if case .minimumLikes(let value) = pending {
+      return value
+    }
+    return confirmed?.hideRepliesByLikeCount
+  }
 
   #if DEBUG
   enum DebugLoadRefusal: String, Sendable {
@@ -79,17 +98,19 @@ final class FeedPreferenceEditor {
       case .quotes(let value): try await manager.setFeedViewPreferences(hideQuotePosts: value, expectedAccountDID: did)
       }
       return try await manager.getPreferences().feedViewPref
-    })
+    }, postsChangeNotification: false)
   }
 
   init(accountDID: String,
        isCurrentAccount: @escaping @MainActor () -> Bool,
        read: @escaping @MainActor () async throws -> FeedViewPreference?,
-       write: @escaping @MainActor (FeedPreferenceEdit, String) async throws -> FeedViewPreference?) {
+       write: @escaping @MainActor (FeedPreferenceEdit, String) async throws -> FeedViewPreference?,
+       postsChangeNotification: Bool = true) {
     self.accountDID = accountDID
     self.isCurrentAccount = isCurrentAccount
     self.read = read
     self.write = write
+    self.postsChangeNotification = postsChangeNotification
   }
 
   func load() async {
@@ -138,6 +159,15 @@ final class FeedPreferenceEditor {
     await retry()
   }
 
+  /// Synchronously marks `edit` pending before starting the save task so SwiftUI
+  /// controls retain the user's chosen state without snapping back during the request.
+  func scheduleSubmit(_ edit: FeedPreferenceEdit, afterConfirmation: (@MainActor () -> Void)? = nil) {
+    guard hasLoaded, !isSaving, pending == nil, isCurrentAccount() else { return }
+    pending = edit
+    confirmedAction = afterConfirmation
+    Task { await retry() }
+  }
+
   func retry() async {
     guard let pending, !isSaving, isCurrentAccount() else { return }
     isSaving = true
@@ -150,8 +180,10 @@ final class FeedPreferenceEditor {
       confirmedAction = nil
       self.pending = nil
       error = nil
-      NotificationCenter.default.post(name: NSNotification.Name("FeedPreferencesChanged"), object: self,
-        userInfo: ["accountDID": accountDID])
+      if postsChangeNotification {
+        NotificationCenter.default.post(name: NSNotification.Name("FeedPreferencesChanged"), object: self,
+          userInfo: ["accountDID": accountDID])
+      }
     } catch {
       guard !Task.isCancelled, isCurrentAccount() else { return }
       Self.logger.error("Feed preference save failed: \(error.localizedDescription, privacy: .public)")

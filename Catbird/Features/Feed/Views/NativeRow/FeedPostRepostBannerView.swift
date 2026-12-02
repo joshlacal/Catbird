@@ -1,0 +1,183 @@
+#if os(iOS)
+import UIKit
+
+// MARK: - Feed Post Repost Banner View
+
+/// Pure UIKit "Reposted by <name>" attribution banner above a native feed row.
+/// Mirrors `RepostHeaderView` (`FeedRepostHeader` height 24pt, icon + secondary-scaled text,
+/// optional inline verification badge) and opens the reposter's profile on tap.
+final class FeedPostRepostBannerView: UIView {
+  private let iconView = UIImageView(image: UIImage(systemName: "arrow.2.squarepath"))
+  private let label = UILabel()
+  private let badgeView = UIImageView()
+  private var badgeKind: VerificationBadgeKind?
+  private var currentIconFont: UIFont?
+  private var currentBadgePointSize: CGFloat = 0
+  private var currentTypography: FeedRowTypography?
+  private var currentText: String = ""
+
+  var onTap: (() -> Void)?
+
+  var labelForTesting: UILabel { label }
+  var iconViewForTesting: UIImageView { iconView }
+  var badgeViewForTesting: UIImageView { badgeView }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    iconView.contentMode = .scaleAspectFit
+    iconView.isAccessibilityElement = false
+
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
+    label.allowsDefaultTighteningForTruncation = true
+    label.isAccessibilityElement = false
+
+    badgeView.contentMode = .scaleAspectFit
+    badgeView.isAccessibilityElement = false
+    badgeView.isHidden = true
+
+    addSubview(iconView)
+    addSubview(label)
+    addSubview(badgeView)
+
+    isAccessibilityElement = true
+    accessibilityTraits = .button
+    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func configure(
+    _ content: NativeFeedRowRepostContent,
+    typography: FeedRowTypography,
+    metadataColor: UIColor,
+    accentColor: UIColor
+  ) {
+    currentTypography = typography
+    currentText = content.text
+    if currentIconFont !== typography.subheadline {
+      currentIconFont = typography.subheadline
+      iconView.image = NativeRowSymbolCache.image(
+        systemName: "arrow.2.squarepath", font: typography.subheadline)
+    }
+    if iconView.tintColor !== metadataColor {
+      iconView.tintColor = metadataColor
+    }
+    if label.font !== typography.repostText {
+      label.font = typography.repostText
+    }
+    if label.textColor !== metadataColor {
+      label.textColor = metadataColor
+    }
+    if label.text != content.text {
+      label.text = content.text
+    }
+
+    if let verification = content.verification {
+      let badgePointSize = typography.altBadgeRegular.pointSize
+      if badgeKind != verification || currentBadgePointSize != badgePointSize {
+        badgeKind = verification
+        currentBadgePointSize = badgePointSize
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgePointSize)
+      }
+      if badgeView.tintColor !== accentColor {
+        badgeView.tintColor = accentColor
+      }
+      if badgeView.isHidden { badgeView.isHidden = false }
+    } else if !badgeView.isHidden {
+      badgeView.isHidden = true
+    }
+
+    accessibilityLabel = content.accessibilityLabel
+    setNeedsLayout()
+  }
+
+  func prepareForReuse() {
+    onTap = nil
+    accessibilityLabel = nil
+    currentText = ""
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let lead = FeedRowMetrics.repostBannerLeadInset
+    let iconSize = iconView.image?.size ?? iconView.intrinsicContentSize
+    let iconW = max(0, iconSize.width)
+    let iconH = max(0, iconSize.height)
+    iconView.frame = CGRect(
+      x: lead,
+      y: (bounds.height - iconH) / 2,
+      width: iconW,
+      height: iconH
+    )
+
+    let hasBadge = !badgeView.isHidden
+    let badgeSize = hasBadge ? (badgeView.image?.size ?? badgeView.intrinsicContentSize) : .zero
+    let badgeReserved = hasBadge ? (Space.xs + badgeSize.width) : 0
+    let textX = iconView.frame.maxX + Space.xs
+    let maxTextWidth = max(0, bounds.width - textX - badgeReserved)
+    let measuredW: CGFloat
+    let textH: CGFloat
+    if let currentTypography {
+      measuredW = currentTypography.singleLineRepostTextWidth(currentText)
+      textH = ceil(currentTypography.repostText.lineHeight)
+    } else {
+      let textFit = label.sizeThatFits(CGSize(width: maxTextWidth, height: bounds.height))
+      measuredW = ceil(textFit.width)
+      textH = ceil(textFit.height)
+    }
+    let textW = min(maxTextWidth, measuredW)
+    // Mirrors RepostHeaderView's `.offset(y: -2)` vertical optical alignment.
+    label.frame = CGRect(
+      x: textX,
+      y: (bounds.height - textH) / 2 - Space.hairline,
+      width: textW,
+      height: textH
+    )
+
+    if hasBadge {
+      badgeView.frame = CGRect(
+        x: label.frame.maxX + Space.xs,
+        y: (bounds.height - badgeSize.height) / 2,
+        width: badgeSize.width,
+        height: badgeSize.height
+      )
+    }
+  }
+
+  /// Effective touch-target rectangle in local coordinates, expanded to meet
+  /// `ControlHeight.minHitTarget` (44×44pt) while staying inside the cell's top bound
+  /// (`frame.minY`). Because `repostBannerView` sits below `avatarView` and `optionsButton` in
+  /// z-order and above the non-interactive header line, shifting any overflow downward keeps the
+  /// full 44pt target reachable without stealing taps from the avatar or options button.
+  var effectiveHitTargetBounds: CGRect {
+    let neededHeight = max(0, ControlHeight.minHitTarget - bounds.height)
+    let availableAbove = superview != nil ? max(0, frame.minY) : neededHeight / 2
+    let topPad = min(neededHeight / 2, availableAbove)
+    let bottomPad = max(0, neededHeight - topPad)
+    let horizontalPad = max(0, ControlHeight.minHitTarget - bounds.width) / 2
+    return CGRect(
+      x: bounds.minX - horizontalPad,
+      y: bounds.minY - topPad,
+      width: bounds.width + horizontalPad * 2,
+      height: bounds.height + topPad + bottomPad
+    )
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    effectiveHitTargetBounds.contains(point)
+  }
+
+  @objc private func tapped() {
+    onTap?()
+  }
+
+  override func accessibilityActivate() -> Bool {
+    guard let onTap else { return false }
+    onTap()
+    return true
+  }
+}
+#endif
