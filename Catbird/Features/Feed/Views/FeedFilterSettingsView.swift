@@ -92,9 +92,17 @@ struct FeedFilterSettingsView: View {
             .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
         }
         localToggle("Hide Link Posts", id: "Hide Link Posts", control: "feed.hideLinkPosts")
+        Toggle("Hide Posts with Blocked Quotes", isOn: Binding(
+          get: { appState.feedFilterSettings.hideBlockedEmbeds },
+          set: { appState.feedFilterSettings.setHideBlockedEmbeds($0) }
+        )).settingsControl(.init(rawValue: "feed.hideBlockedQuotes"))
+        Toggle("Hide Reply-Gated Posts", isOn: Binding(
+          get: { appState.feedFilterSettings.hideReplyGatedPosts },
+          set: { appState.feedFilterSettings.setHideReplyGatedPosts($0) }
+        )).settingsControl(.init(rawValue: "feed.hideReplyGatedPosts"))
         localToggle("Hide Repeated Parent Posts", id: "Hide Duplicate Posts", control: "feed.duplicates")
       } header: { Text("Post Types & Links · On This Device") } footer: {
-        Text("Post types and link filters apply to Catbird feeds on this device. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
+        Text("Post types, blocked quotes, reply-gated posts, and link filters apply to Catbird feeds on this device. Your own posts are never hidden. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
       }
       Section {
         NavigationLink {

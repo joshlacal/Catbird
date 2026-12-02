@@ -528,21 +528,324 @@ struct ReplyFilterTests {
     #expect(editor.displayedHideRepliesByUnfollowed == true)
   }
 
+  // MARK: - Blocked Quote Embeds & Reply-Gated Posts
+
+  @Test("Blocked record and recordWithMedia embeds are hidden when hideBlockedEmbeds is ON and shown when OFF")
+  func blockedRecordAndRecordWithMediaEmbedsAreFiltered() async throws {
+    let blockedURI = try ATProtocolURI(uriString: "at://\(Self.bobDID)/app.bsky.feed.post/blocked-target")
+    let blockedRecord = AppBskyEmbedRecord.ViewRecordUnion.appBskyEmbedRecordViewBlocked(
+      .init(uri: blockedURI, blocked: true, author: .init(did: try DID(didString: Self.bobDID)))
+    )
+    let mediaThumb = URI(uriString: "https://cdn.example.test/quote-media-thumb.jpg")
+    let mediaFull = URI(uriString: "https://cdn.example.test/quote-media-full.jpg")
+    let mediaUnion = AppBskyEmbedRecordWithMedia.ViewMediaUnion.appBskyEmbedImagesView(
+      .init(images: [.init(thumb: mediaThumb, fullsize: mediaFull, alt: "alt", aspectRatio: nil)])
+    )
+
+    let recordQuotePost = try makePostView(
+      did: Self.aliceDID, rkey: "alice-blocked-quote", followed: true,
+      embed: .appBskyEmbedRecordView(.init(record: blockedRecord))
+    )
+    let recordWithMediaQuotePost = try makePostView(
+      did: Self.aliceDID, rkey: "alice-blocked-quote-media", followed: true,
+      embed: .appBskyEmbedRecordWithMediaView(
+        .init(record: .init(record: blockedRecord), media: mediaUnion)
+      )
+    )
+    let normalQuotedRecord = try makeViewRecord(did: Self.charlieDID, rkey: "charlie-normal")
+    let normalQuotePost = try makePostView(
+      did: Self.aliceDID, rkey: "alice-normal-quote", followed: true,
+      embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(normalQuotedRecord)))
+    )
+
+    let hideOn = makeTunerSettings(hideRepliesByUnfollowed: false, hideBlockedEmbeds: true)
+    let hideOff = makeTunerSettings(hideRepliesByUnfollowed: false, hideBlockedEmbeds: false)
+
+    for blockedPost in [recordQuotePost, recordWithMediaQuotePost] {
+      let feedPost = AppBskyFeedDefs.FeedViewPost(post: blockedPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+      #expect(!ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOn))
+      #expect(!ContentFilterService().shouldShowPostView(blockedPost, settings: hideOn))
+      #expect(await FeedTuner().tune([feedPost], filterSettings: hideOn).isEmpty)
+
+      #expect(ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOff))
+      #expect(ContentFilterService().shouldShowPostView(blockedPost, settings: hideOff))
+      #expect(await FeedTuner().tune([feedPost], filterSettings: hideOff).count == 1)
+    }
+
+    let normalFeedPost = AppBskyFeedDefs.FeedViewPost(post: normalQuotePost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+    #expect(ContentFilterService().shouldShowFeedViewPost(normalFeedPost, settings: hideOn))
+    #expect(await FeedTuner().tune([normalFeedPost], filterSettings: hideOn).count == 1)
+  }
+
+  @Test("Nested blocked quotes and embedded ViewRecords from blocked authors are hidden when ON and shown when OFF")
+  func nestedAndAuthorBlockedViewRecordEmbedsAreFiltered() async throws {
+    let blockedURI = try ATProtocolURI(uriString: "at://\(Self.bobDID)/app.bsky.feed.post/deep-blocked")
+    let blockedUnion = AppBskyEmbedRecord.ViewRecordUnion.appBskyEmbedRecordViewBlocked(
+      .init(uri: blockedURI, blocked: true, author: .init(did: try DID(didString: Self.bobDID)))
+    )
+    let mediaThumb = URI(uriString: "https://cdn.example.test/nested-thumb.jpg")
+    let mediaFull = URI(uriString: "https://cdn.example.test/nested-full.jpg")
+    let mediaUnion = AppBskyEmbedRecordWithMedia.ViewMediaUnion.appBskyEmbedImagesView(
+      .init(images: [.init(thumb: mediaThumb, fullsize: mediaFull, alt: "alt", aspectRatio: nil)])
+    )
+
+    let outerWithNestedRecord = try makeViewRecord(
+      did: Self.charlieDID, rkey: "outer-nested-rec",
+      embeds: [.appBskyEmbedRecordView(.init(record: blockedUnion))]
+    )
+    let outerWithNestedRecordWithMedia = try makeViewRecord(
+      did: Self.charlieDID, rkey: "outer-nested-media",
+      embeds: [.appBskyEmbedRecordWithMediaView(.init(record: .init(record: blockedUnion), media: mediaUnion))]
+    )
+    let authorBlockedByViewer = try makeViewRecord(
+      did: Self.bobDID, rkey: "author-blocked-by",
+      viewer: AppBskyActorDefs.ViewerState(
+        muted: nil, mutedByList: nil, blockedBy: true, blocking: nil, blockingByList: nil,
+        following: nil, followedBy: nil, knownFollowers: nil, activitySubscription: nil
+      )
+    )
+    let authorBlockingViewer = try makeViewRecord(
+      did: Self.bobDID, rkey: "author-blocking",
+      viewer: AppBskyActorDefs.ViewerState(
+        muted: nil, mutedByList: nil, blockedBy: nil,
+        blocking: try ATProtocolURI(uriString: "at://\(Self.viewerDID)/app.bsky.graph.block/blk1"),
+        blockingByList: nil, following: nil, followedBy: nil, knownFollowers: nil, activitySubscription: nil
+      )
+    )
+    let authorInBlockedUsersSet = try makeViewRecord(did: Self.daveDID, rkey: "author-block-cache")
+
+    let candidates = [
+      try makePostView(did: Self.aliceDID, rkey: "nested-rec", followed: true,
+                       embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(outerWithNestedRecord)))),
+      try makePostView(did: Self.aliceDID, rkey: "nested-media", followed: true,
+                       embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(outerWithNestedRecordWithMedia)))),
+      try makePostView(did: Self.aliceDID, rkey: "viewer-blocked-by", followed: true,
+                       embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(authorBlockedByViewer)))),
+      try makePostView(did: Self.aliceDID, rkey: "viewer-blocking", followed: true,
+                       embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(authorBlockingViewer)))),
+      try makePostView(did: Self.aliceDID, rkey: "cache-blocked", followed: true,
+                       embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewRecord(authorInBlockedUsersSet))))
+    ]
+
+    let hideOn = makeTunerSettings(hideRepliesByUnfollowed: false, blockedUsers: [Self.daveDID], hideBlockedEmbeds: true)
+    let hideOff = makeTunerSettings(hideRepliesByUnfollowed: false, blockedUsers: [Self.daveDID], hideBlockedEmbeds: false)
+
+    for post in candidates {
+      let feedPost = AppBskyFeedDefs.FeedViewPost(post: post, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+      #expect(!ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOn))
+      #expect(!ContentFilterService().shouldShowPostView(post, settings: hideOn))
+      #expect(await FeedTuner().tune([feedPost], filterSettings: hideOn).isEmpty)
+
+      #expect(ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOff))
+      #expect(ContentFilterService().shouldShowPostView(post, settings: hideOff))
+      #expect(await FeedTuner().tune([feedPost], filterSettings: hideOff).count == 1)
+    }
+  }
+
+  @Test("Multi-item slice with a blocked embed is dropped while the current user's own posts are never hidden")
+  func multiItemSliceWithBlockedEmbedAndOwnPostExemption() async throws {
+    let blockedURI = try ATProtocolURI(uriString: "at://\(Self.bobDID)/app.bsky.feed.post/blocked-slice")
+    let blockedEmbed = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedRecordView(
+      .init(record: .appBskyEmbedRecordViewBlocked(
+        .init(uri: blockedURI, blocked: true, author: .init(did: try DID(didString: Self.bobDID)))
+      ))
+    )
+
+    let rootWithBlockedQuote = try makePostView(
+      did: Self.charlieDID, rkey: "charlie-root-blocked-quote", followed: true, embed: blockedEmbed
+    )
+    let aliceReplyToBlockedRoot = try makeReplyFeedViewPost(
+      did: Self.aliceDID, rkey: "alice-reply-to-blocked-root", followed: true,
+      parent: rootWithBlockedQuote, root: rootWithBlockedQuote
+    )
+
+    let ownPostWithBlockedQuote = try makePostView(
+      did: Self.viewerDID, rkey: "viewer-own-blocked-quote", followed: false, embed: blockedEmbed
+    )
+    let ownFeedPost = AppBskyFeedDefs.FeedViewPost(
+      post: ownPostWithBlockedQuote, reply: nil, reason: nil, feedContext: nil, reqId: nil
+    )
+
+    let hideOn = makeTunerSettings(hideRepliesByUnfollowed: false, hideBlockedEmbeds: true)
+    let hideOff = makeTunerSettings(hideRepliesByUnfollowed: false, hideBlockedEmbeds: false)
+
+    #expect(!ContentFilterService().shouldShowFeedViewPost(aliceReplyToBlockedRoot, settings: hideOn))
+    #expect(await FeedTuner().tune([aliceReplyToBlockedRoot], filterSettings: hideOn).isEmpty)
+    #expect(ContentFilterService().shouldShowFeedViewPost(aliceReplyToBlockedRoot, settings: hideOff))
+    #expect(await FeedTuner().tune([aliceReplyToBlockedRoot], filterSettings: hideOff).count == 1)
+
+    // Current user's own post is never hidden even when quoting a blocked account.
+    #expect(ContentFilterService().shouldShowFeedViewPost(ownFeedPost, settings: hideOn))
+    #expect(ContentFilterService().shouldShowPostView(ownPostWithBlockedQuote, settings: hideOn))
+    #expect(await FeedTuner().tune([ownFeedPost], filterSettings: hideOn).count == 1)
+  }
+
+  @Test("Reply-gated posts are hidden only when hideReplyGatedPosts is ON and never hide the user's own posts")
+  func replyGatedPostsRespectToggleAndExemptOwnPosts() async throws {
+    let replyDisabledViewer = AppBskyFeedDefs.ViewerState(replyDisabled: true)
+    let replyAllowedViewer = AppBskyFeedDefs.ViewerState(replyDisabled: false)
+
+    let gatedPost = try makePostView(
+      did: Self.aliceDID, rkey: "alice-reply-gated", followed: true, viewer: replyDisabledViewer
+    )
+    let ungatedExplicit = try makePostView(
+      did: Self.aliceDID, rkey: "alice-reply-open", followed: true, viewer: replyAllowedViewer
+    )
+    let ungatedNil = try makePostView(
+      did: Self.aliceDID, rkey: "alice-reply-nil", followed: true, viewer: nil
+    )
+    let ownGatedPost = try makePostView(
+      did: Self.viewerDID, rkey: "viewer-own-gated", followed: false, viewer: replyDisabledViewer
+    )
+
+    let gatedFeed = AppBskyFeedDefs.FeedViewPost(post: gatedPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+    let openFeed = AppBskyFeedDefs.FeedViewPost(post: ungatedExplicit, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+    let nilFeed = AppBskyFeedDefs.FeedViewPost(post: ungatedNil, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+    let ownGatedFeed = AppBskyFeedDefs.FeedViewPost(post: ownGatedPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+
+    let hideOff = makeTunerSettings(hideRepliesByUnfollowed: false, hideReplyGatedPosts: false)
+    let hideOn = makeTunerSettings(hideRepliesByUnfollowed: false, hideReplyGatedPosts: true)
+
+    // Default OFF: gated post is shown.
+    #expect(ContentFilterService().shouldShowFeedViewPost(gatedFeed, settings: hideOff))
+    #expect(ContentFilterService().shouldShowPostView(gatedPost, settings: hideOff))
+    #expect(await FeedTuner().tune([gatedFeed], filterSettings: hideOff).count == 1)
+
+    // Enabled ON: other user's reply-gated post is hidden; open/nil and own gated posts stay shown.
+    #expect(!ContentFilterService().shouldShowFeedViewPost(gatedFeed, settings: hideOn))
+    #expect(!ContentFilterService().shouldShowPostView(gatedPost, settings: hideOn))
+    #expect(await FeedTuner().tune([gatedFeed], filterSettings: hideOn).isEmpty)
+
+    for allowed in [openFeed, nilFeed, ownGatedFeed] {
+      #expect(ContentFilterService().shouldShowFeedViewPost(allowed, settings: hideOn))
+      #expect(ContentFilterService().shouldShowPostView(allowed.post, settings: hideOn))
+      #expect(await FeedTuner().tune([allowed], filterSettings: hideOn).count == 1)
+    }
+  }
+
+  @Test("Blocked-quote and reply-gated defaults persist cleanly and refresh live feeds immediately")
+  func onDeviceBlockedEmbedAndReplyGatedPersistenceAndLiveRefresh() async throws {
+    let suite = "ReplyFilterTests.onDevice.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    // Even when an existing user already has saved FeedFilterActiveFilters,
+    // hideBlockedEmbeds defaults ON and hideReplyGatedPosts defaults OFF.
+    defaults.set(["Hide Duplicate Posts"], forKey: AppSettingsModel.scopedKey("FeedFilterActiveFilters", accountDID: Self.viewerDID))
+    let stored = FeedFilterSettings(accountDID: Self.viewerDID, defaults: defaults)
+    #expect(stored.hideBlockedEmbeds == true)
+    #expect(stored.hideReplyGatedPosts == false)
+
+    stored.setHideBlockedEmbeds(false)
+    stored.setHideReplyGatedPosts(true)
+    let reloaded = FeedFilterSettings(accountDID: Self.viewerDID, defaults: defaults)
+    #expect(reloaded.hideBlockedEmbeds == false)
+    #expect(reloaded.hideReplyGatedPosts == true)
+    #expect(Set(try #require(defaults.stringArray(forKey: AppSettingsModel.scopedKey("FeedFilterActiveFilters", accountDID: Self.viewerDID)))) == ["Hide Duplicate Posts"])
+
+    // Both controls are searchable in SettingsCatalog.
+    #expect(SettingsCatalog.search("blocked quotes").contains { $0.target.control?.rawValue == "feed.hideBlockedQuotes" })
+    #expect(SettingsCatalog.search("reply gated").contains { $0.target.control?.rawValue == "feed.hideReplyGatedPosts" })
+
+    // End-to-end live FeedModel + FeedStateManager re-filter + reload on toggle.
+    let (appState, _, container) = try await makePipelineHarness(initialItems: [
+      .feedViewPref(.init(
+        feed: "home",
+        hideReplies: false,
+        hideRepliesByUnfollowed: false,
+        hideRepliesByLikeCount: nil,
+        hideReposts: false,
+        hideQuotePosts: false
+      ))
+    ])
+    defer {
+      appState.feedFilterSettings.setHideBlockedEmbeds(true)
+      appState.feedFilterSettings.setHideReplyGatedPosts(false)
+      appState.cleanup()
+      _ = container
+    }
+    appState.feedFilterSettings.setHideBlockedEmbeds(false)
+    appState.feedFilterSettings.setHideReplyGatedPosts(false)
+    _ = try await appState.preferencesManager.refreshSettingsPreferences()
+
+    let blockedURI = try ATProtocolURI(uriString: "at://\(Self.bobDID)/app.bsky.feed.post/live-blocked")
+    let blockedQuotePost = try makePostView(
+      did: Self.aliceDID, rkey: "live-blocked-quote", followed: true,
+      embed: .appBskyEmbedRecordView(.init(record: .appBskyEmbedRecordViewBlocked(
+        .init(uri: blockedURI, blocked: true, author: .init(did: try DID(didString: Self.bobDID)))
+      )))
+    )
+    let replyGatedPost = try makePostView(
+      did: Self.aliceDID, rkey: "live-reply-gated", followed: true,
+      viewer: AppBskyFeedDefs.ViewerState(replyDisabled: true)
+    )
+    let normalPost = try makePostView(did: Self.aliceDID, rkey: "live-normal", followed: true)
+
+    let rawFeed = [
+      AppBskyFeedDefs.FeedViewPost(post: blockedQuotePost, reply: nil, reason: nil, feedContext: nil, reqId: nil),
+      AppBskyFeedDefs.FeedViewPost(post: replyGatedPost, reply: nil, reason: nil, feedContext: nil, reqId: nil),
+      AppBskyFeedDefs.FeedViewPost(post: normalPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+    ]
+
+    final class WeakModelBox { weak var model: FeedModel? }
+    let modelBox = WeakModelBox()
+    var reloadCount = 0
+    let context = SettingsFeedRefreshContext(
+      accountDID: Self.viewerDID,
+      accountRevision: 1,
+      clientIdentity: appState.atProtoClient.map(ObjectIdentifier.init)
+    )
+    let feedModel = FeedModel(
+      feedManager: FeedManager(client: nil, fetchType: .timeline),
+      appState: appState,
+      settingsAccountContextProvider: { context },
+      settingsReloadOverride: {
+        reloadCount += 1
+        if let feedModel = modelBox.model {
+          await feedModel.setCachedFeed(rawFeed, cursor: nil)
+        }
+      }
+    )
+    modelBox.model = feedModel
+    let stateManager = FeedStateManager(appState: appState, feedModel: feedModel, feedType: .timeline)
+    defer { stateManager.cleanup() }
+
+    await feedModel.setCachedFeed(rawFeed, cursor: nil)
+    #expect(feedModel.posts.count == 3)
+    #expect(stateManager.posts.count == 3)
+
+    appState.feedFilterSettings.setHideBlockedEmbeds(true)
+    await waitUntil { reloadCount == 1 && stateManager.posts.count == 2 }
+    #expect(!Set(stateManager.posts.compactMap(\.postURIString)).contains(blockedQuotePost.uri.uriString()))
+
+    appState.feedFilterSettings.setHideReplyGatedPosts(true)
+    await waitUntil { reloadCount == 2 && stateManager.posts.count == 1 }
+    #expect(stateManager.posts.compactMap(\.postURIString) == [normalPost.uri.uriString()])
+
+    appState.feedFilterSettings.setHideReplyGatedPosts(false)
+    await waitUntil { reloadCount == 3 && stateManager.posts.count == 2 }
+    #expect(Set(stateManager.posts.compactMap(\.postURIString)).contains(replyGatedPost.uri.uriString()))
+  }
+
   #if os(iOS)
-  @Test("FeedFilterSettingsView renders Reply Details · Catbird section cleanly in Light and Dark modes")
+  @Test("FeedFilterSettingsView renders Reply Details · Catbird and on-device toggles cleanly in Light and Dark modes")
   func feedFilterSettingsSectionRendersVisually() async throws {
     let (appState, _, container) = try await makePipelineHarness(initialItems: [])
     defer {
+      appState.feedFilterSettings.setHideBlockedEmbeds(true)
+      appState.feedFilterSettings.setHideReplyGatedPosts(false)
       appState.cleanup()
       _ = container
     }
 
-    let modes: [(String, UIUserInterfaceStyle, Bool)] = [
-      ("light_on", .light, true),
-      ("dark_off", .dark, false)
+    let modes: [(String, UIUserInterfaceStyle, Bool, Bool, Bool)] = [
+      ("light_on", .light, true, true, false),
+      ("dark_off", .dark, false, false, true)
     ]
 
-    for (profileName, style, initialValue) in modes {
+    for (profileName, style, initialUnfollowed, hideBlocked, hideReplyGated) in modes {
+      appState.feedFilterSettings.setHideBlockedEmbeds(hideBlocked)
+      appState.feedFilterSettings.setHideReplyGatedPosts(hideReplyGated)
       let rootView = NavigationStack {
         FeedFilterSettingsView()
       }
@@ -556,7 +859,7 @@ struct ReplyFilterTests {
           read: {
             FeedViewPreference(
               hideReplies: false,
-              hideRepliesByUnfollowed: initialValue,
+              hideRepliesByUnfollowed: initialUnfollowed,
               hideRepliesByLikeCount: nil,
               hideReposts: false,
               hideQuotePosts: false
@@ -569,7 +872,7 @@ struct ReplyFilterTests {
       .modelContainer(container)
 
       let config = CatbirdSnapshotOracle.Config(
-        viewportSize: CGSize(width: 402, height: 960),
+        viewportSize: CGSize(width: 402, height: 1120),
         scale: 2.0,
         userInterfaceStyle: style,
         contentSizeCategory: .large,
@@ -633,7 +936,12 @@ struct ReplyFilterTests {
     return (appState, transport, container)
   }
 
-  private func makeTunerSettings(hideRepliesByUnfollowed: Bool) -> FeedTunerSettings {
+  private func makeTunerSettings(
+    hideRepliesByUnfollowed: Bool,
+    blockedUsers: Set<String> = [],
+    hideBlockedEmbeds: Bool = true,
+    hideReplyGatedPosts: Bool = false
+  ) -> FeedTunerSettings {
     var settings = FeedTunerSettings(
       hideReplies: false,
       hideRepliesByUnfollowed: hideRepliesByUnfollowed,
@@ -643,10 +951,12 @@ struct ReplyFilterTests {
       hideNonPreferredLanguages: false,
       preferredLanguages: [],
       mutedUsers: [],
-      blockedUsers: [],
+      blockedUsers: blockedUsers,
       hideLinks: false,
       onlyTextPosts: false,
       onlyMediaPosts: false,
+      hideBlockedEmbeds: hideBlockedEmbeds,
+      hideReplyGatedPosts: hideReplyGatedPosts,
       hiddenPosts: [],
       currentUserDid: Self.viewerDID
     )
@@ -659,6 +969,38 @@ struct ReplyFilterTests {
       isConfirmed: true
     )
     return settings
+  }
+
+  private func makeViewRecord(
+    did: String,
+    rkey: String,
+    viewer: AppBskyActorDefs.ViewerState? = nil,
+    embeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]? = nil
+  ) throws -> AppBskyEmbedRecord.ViewRecord {
+    let cid = CIDString(CID.fromDAGCBOR(Data("cid-viewrecord-\(did)-\(rkey)".utf8)))
+    let record = AppBskyFeedPost(
+      text: "Quoted \(rkey)",
+      entities: nil, facets: nil, reply: nil, embed: nil,
+      langs: nil, labels: nil, tags: nil,
+      createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_750_000_000))
+    )
+    let author = AppBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: did),
+      handle: try Handle(handleString: "\(did.suffix(6)).test"),
+      displayName: String(did.suffix(6)),
+      pronouns: nil, avatar: nil, associated: nil, viewer: viewer,
+      labels: [], createdAt: nil, verification: nil, status: nil, debug: nil
+    )
+    return AppBskyEmbedRecord.ViewRecord(
+      uri: try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkey)"),
+      cid: cid,
+      author: author,
+      value: .knownType(record),
+      labels: [],
+      replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: 0,
+      embeds: embeds,
+      indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_750_000_000))
+    )
   }
 
   private func previewContext(hideUnfollowed: Bool) -> TrendingTopicPreviewPolicy.Context {
@@ -698,7 +1040,9 @@ struct ReplyFilterTests {
     replyParent: AppBskyFeedDefs.PostView? = nil,
     replyRoot: AppBskyFeedDefs.PostView? = nil,
     replyParentURI: ATProtocolURI? = nil,
-    replyRootURI: ATProtocolURI? = nil
+    replyRootURI: ATProtocolURI? = nil,
+    embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
+    viewer: AppBskyFeedDefs.ViewerState? = nil
   ) throws -> AppBskyFeedDefs.PostView {
     let cid = CIDString(CID.fromDAGCBOR(Data("cid-\(did)-\(rkey)".utf8)))
     let replyRef: AppBskyFeedPost.ReplyRef?
@@ -724,7 +1068,7 @@ struct ReplyFilterTests {
     )
     let thumb = URI(uriString: "https://cdn.example.test/\(rkey)-thumb.jpg")
     let full = URI(uriString: "https://cdn.example.test/\(rkey)-full.jpg")
-    let imageEmbed = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedImagesView(
+    let resolvedEmbed = embed ?? AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedImagesView(
       .init(images: [.init(thumb: thumb, fullsize: full, alt: "alt", aspectRatio: nil)])
     )
     return AppBskyFeedDefs.PostView(
@@ -732,10 +1076,10 @@ struct ReplyFilterTests {
       cid: cid,
       author: try makeProfile(did: did, followed: followed),
       record: .knownType(record),
-      embed: imageEmbed,
+      embed: resolvedEmbed,
       bookmarkCount: nil, replyCount: 0, repostCount: 0, likeCount: 5, quoteCount: nil,
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_750_000_000)),
-      viewer: nil, labels: [], threadgate: nil, debug: nil
+      viewer: viewer, labels: [], threadgate: nil, debug: nil
     )
   }
 

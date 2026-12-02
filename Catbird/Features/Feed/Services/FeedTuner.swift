@@ -31,10 +31,12 @@ struct FeedTunerSettings {
   let mutedUsers: Set<String>
   let blockedUsers: Set<String>
 
-  // Quick filter settings from QuickFilterSheet
+  // Quick filter settings from QuickFilterSheet / FeedFilterSettings
   let hideLinks: Bool
   let onlyTextPosts: Bool
   let onlyMediaPosts: Bool
+  let hideBlockedEmbeds: Bool
+  let hideReplyGatedPosts: Bool
 
   // Post hiding
   let hiddenPosts: Set<String>
@@ -60,6 +62,8 @@ struct FeedTunerSettings {
     hideLinks: Bool,
     onlyTextPosts: Bool,
     onlyMediaPosts: Bool,
+    hideBlockedEmbeds: Bool = true,
+    hideReplyGatedPosts: Bool = false,
     hiddenPosts: Set<String>,
     currentUserDid: String?,
     moderationPolicy: ModerationPolicy = .failClosed
@@ -79,6 +83,8 @@ struct FeedTunerSettings {
     self.hideLinks = hideLinks
     self.onlyTextPosts = onlyTextPosts
     self.onlyMediaPosts = onlyMediaPosts
+    self.hideBlockedEmbeds = hideBlockedEmbeds
+    self.hideReplyGatedPosts = hideReplyGatedPosts
     self.hiddenPosts = hiddenPosts
     self.currentUserDid = currentUserDid
     self.moderationPolicy = moderationPolicy
@@ -97,6 +103,8 @@ struct FeedTunerSettings {
     hideLinks: false,
     onlyTextPosts: false,
     onlyMediaPosts: false,
+    hideBlockedEmbeds: true,
+    hideReplyGatedPosts: false,
     hiddenPosts: [],
     currentUserDid: nil
   )
@@ -324,6 +332,29 @@ actor FeedTuner {
           return nil
         }
       }
+    }
+
+    let normalizedCurrentUserDid = settings.currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    let mainAuthorDID = slice.items.last?.post.author.did.didString()
+    let isOwnMainPost = normalizedCurrentUserDid != nil && mainAuthorDID == normalizedCurrentUserDid
+
+    if settings.hideBlockedEmbeds && !isOwnMainPost {
+      if slice.items.contains(where: { ContentFilterService.containsBlockedEmbed($0.post, blockedUsers: settings.blockedUsers) }) {
+        return nil
+      }
+      if case .appBskyFeedDefsPostView(let parentPost) = slice.originalReply?.parent,
+         ContentFilterService.containsBlockedEmbed(parentPost, blockedUsers: settings.blockedUsers) {
+        return nil
+      }
+      if case .appBskyFeedDefsPostView(let rootPost) = slice.originalReply?.root,
+         ContentFilterService.containsBlockedEmbed(rootPost, blockedUsers: settings.blockedUsers) {
+        return nil
+      }
+    }
+
+    if settings.hideReplyGatedPosts && !isOwnMainPost,
+       slice.items.last?.post.viewer?.replyDisabled == true {
+      return nil
     }
 
     // Single-item slices already passed ContentFilterService's muted-word and local post-type checks.

@@ -4743,6 +4743,8 @@ final class AppState {
             hideLinks: filters.hideLinks,
             onlyTextPosts: filters.onlyTextPosts,
             onlyMediaPosts: filters.onlyMediaPosts,
+            hideBlockedEmbeds: filters.hideBlockedEmbeds,
+            hideReplyGatedPosts: filters.hideReplyGatedPosts,
             hiddenPosts: postHidingManager.hiddenPosts,
             currentUserDid: userDID
         )
