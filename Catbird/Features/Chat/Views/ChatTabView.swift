@@ -159,7 +159,7 @@ struct ChatTabView: View {
     .toolbar(selectedConvoId != nil && !shouldUseSplitView ? .hidden : .visible, for: .tabBar)
     #endif
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    .background(MLSIntroSheetHost())
+    .background(MLSIntroSheetHost(isActive: selectedTab == AppNavigationManager.chatTabIndex))
     .onAppear(perform: handleOnAppear)
     .onDisappear(perform: handleOnDisappear)
     .onChange(of: scenePhase) { oldPhase, newPhase in

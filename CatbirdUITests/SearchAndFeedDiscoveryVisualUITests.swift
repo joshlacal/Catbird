@@ -29,8 +29,14 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertTrue(app.buttons["search.suggestion.submit"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.searchFields.firstMatch.value as? String, "tmz")
     XCTAssertTrue(app.keyboards.firstMatch.exists)
+    capture("search-01b-after-fill-arrow")
 
     app.searchFields.firstMatch.buttons.firstMatch.tap() // native clear
+    // On iPadOS, tapping Clear without a separate Cancel button can dismiss search focus.
+    if !app.keyboards.firstMatch.exists {
+      app.searchFields.firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    }
     app.searchFields.firstMatch.typeText("max")
     XCTAssertTrue(app.buttons["search.suggestion.submit"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Maxwell Frost"].waitForExistence(timeout: 5), "Typeahead profiles render")

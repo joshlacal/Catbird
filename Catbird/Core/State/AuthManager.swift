@@ -599,8 +599,8 @@ final class AuthenticationManager: AuthProgressDelegate {
   private(set) var biometricType: LABiometryType = .none
   private(set) var lastBiometricError: LAError?
 
-  // OAuth configuration (centralized in CatbirdOAuthScopes; includes Spaces & Labyrinth scopes per Spec §6.1 / I15)
-  private let oauthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
+  // OAuth configuration (centralized in CatbirdOAuthScopes; Spaces & Labyrinth scopes are requested progressively when opted in)
+  internal let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
 
 
   // MARK: - Progressive Gateway Permissions

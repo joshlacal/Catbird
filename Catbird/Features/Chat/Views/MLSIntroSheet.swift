@@ -90,10 +90,19 @@ struct MLSIntroSheet: View {
 /// screen's own body does not grow by another presentation modifier.
 struct MLSIntroSheetHost: View {
   @Environment(AppState.self) private var appState
+  var isActive: Bool = true
   @State private var isPresented = false
   @State private var presentedAccountDID: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSIntro")
+
+  static func shouldPresentIntroSheet(
+    isActive: Bool,
+    isRuntimeAllowed: Bool,
+    shouldPresentIntro: Bool
+  ) -> Bool {
+    isActive && !isRuntimeAllowed && shouldPresentIntro
+  }
 
   var body: some View {
     Color.clear
@@ -101,6 +110,7 @@ struct MLSIntroSheetHost: View {
       .accessibilityHidden(true)
       .onAppear(perform: evaluate)
       .onChange(of: appState.userDID) { _, _ in evaluate() }
+      .onChange(of: isActive) { _, _ in evaluate() }
       .sheet(isPresented: $isPresented) {
         MLSIntroSheet(
           onContinue: { respond(accept: true) },
@@ -112,8 +122,11 @@ struct MLSIntroSheetHost: View {
 
   private func evaluate() {
     let did = appState.userDID
-    let shouldPresent = !appState.isMLSRuntimeAllowed
-      && ExperimentalSettings.shared.shouldPresentMLSIntro(for: did)
+    let shouldPresent = Self.shouldPresentIntroSheet(
+      isActive: isActive,
+      isRuntimeAllowed: appState.isMLSRuntimeAllowed,
+      shouldPresentIntro: ExperimentalSettings.shared.shouldPresentMLSIntro(for: did)
+    )
     presentedAccountDID = shouldPresent ? did : nil
     isPresented = shouldPresent
   }

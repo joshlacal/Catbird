@@ -10,6 +10,9 @@ import Petrel
 import OSLog
 import TipKit
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Whether the search page hides its own content behind `.searchSuggestions`, and
 /// whether the native suggestions container is transparent.
@@ -56,6 +59,63 @@ enum SearchSuggestionsOverlayGate {
   }
 }
 
+/// Coordinates recent-search fill-arrow taps so iPadOS search-controller deactivation
+/// during the tap cannot leave the search field unfocused or cleared.
+struct SearchHistoryRefillState: Equatable, Sendable {
+  private(set) var activeToken: UUID?
+  private(set) var targetQuery: String?
+  private(set) var observedFocusLoss = false
+
+  @discardableResult
+  mutating func begin(query: String, isCurrentlyFocused: Bool, token: UUID = UUID()) -> UUID {
+    activeToken = token
+    targetQuery = query
+    observedFocusLoss = !isCurrentlyFocused
+    return token
+  }
+
+  mutating func recordFocusChange(_ isFocused: Bool) {
+    guard activeToken != nil else { return }
+    if !isFocused {
+      observedFocusLoss = true
+    }
+  }
+
+  func isPending(token: UUID) -> Bool {
+    activeToken == token && targetQuery != nil
+  }
+
+  func shouldRestoreFocus(token: UUID, currentText: String, isCurrentlyFocused: Bool) -> Bool {
+    guard activeToken == token, let targetQuery else { return false }
+    let textMatchesOrWasClearedDuringDeactivation =
+      currentText == targetQuery || (currentText.isEmpty && !isCurrentlyFocused)
+    guard textMatchesOrWasClearedDuringDeactivation else { return false }
+    return observedFocusLoss || !isCurrentlyFocused
+  }
+
+  /// Cancels an active refill if the text diverges due to user input, while ignoring
+  /// an empty-string wipe pushed by UIKit while the search bar is unfocused mid-deactivation.
+  @discardableResult
+  mutating func cancelIfTextDiverged(_ newText: String, isFocused: Bool) -> Bool {
+    guard let targetQuery else { return false }
+    if newText == targetQuery { return false }
+    if newText.isEmpty && !isFocused { return false }
+    cancel()
+    return true
+  }
+
+  mutating func complete(token: UUID) {
+    guard activeToken == token else { return }
+    cancel()
+  }
+
+  mutating func cancel() {
+    activeToken = nil
+    targetQuery = nil
+    observedFocusLoss = false
+  }
+}
+
 /// A modernized search view that leverages iOS 18 features for a better search experience
 struct RefinedSearchView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -78,6 +138,8 @@ struct RefinedSearchView: View {
     @State private var isShowingAddFeedSheet = false
     @State private var isShowingFiltersSheet = false
     @FocusState private var isSearchFieldFocused: Bool
+    @State private var refillState = SearchHistoryRefillState()
+    @State private var refillFocusTask: Task<Void, Never>?
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
     @State private var showingSettings = false
@@ -108,7 +170,14 @@ struct RefinedSearchView: View {
             handleTabTap(newValue)
         }
         .onChange(of: searchText) { _, newText in
+            if refillState.cancelIfTextDiverged(newText, isFocused: isSearchFieldFocused) {
+                refillFocusTask?.cancel()
+                refillFocusTask = nil
+            }
             updateSearchWithText(newText)
+        }
+        .onChange(of: isSearchFieldFocused) { _, isFocused in
+            refillState.recordFocusChange(isFocused)
         }
         .onChange(of: sceneContext.pendingSearchRequest?.id) { _, _ in
             applyPendingSearchRequestIfNeeded()
@@ -724,7 +793,7 @@ struct RefinedSearchView: View {
                     applyRecentSearch(entry)
                 },
                 onFill: { entry in
-                    searchText = entry.query
+                    fillRecentSearch(entry)
                 },
                 onDelete: { entry in
                     viewModel.deleteRecentSearch(entry)
@@ -737,6 +806,7 @@ struct RefinedSearchView: View {
     }
 
     private func applyRecentSearch(_ entry: RecentSearchEntry) {
+        cancelPendingRefill()
         guard let client = appState.atProtoClient else { return }
         isSearchFieldFocused = false
         viewModel.applyRecentSearchEntry(
@@ -745,6 +815,148 @@ struct RefinedSearchView: View {
             onQueryLoaded: { searchText = $0 }
         )
     }
+
+    private func fillRecentSearch(_ entry: RecentSearchEntry) {
+        let query = entry.query
+        refillFocusTask?.cancel()
+        let token = refillState.begin(query: query, isCurrentlyFocused: isSearchFieldFocused)
+        searchText = query
+
+        refillFocusTask = Task { @MainActor in
+            await ensureFilledSearchRemainsFocused(query: query, token: token)
+        }
+    }
+
+    private func cancelPendingRefill() {
+        refillFocusTask?.cancel()
+        refillFocusTask = nil
+        refillState.cancel()
+    }
+
+    @MainActor
+    private func ensureFilledSearchRemainsFocused(query: String, token: UUID) async {
+        defer {
+            if refillState.isPending(token: token) {
+                refillState.complete(token: token)
+                refillFocusTask = nil
+            }
+        }
+
+        // Brief observation window: on iPhone focus stays active, so no refocus is needed.
+        try? await Task.sleep(for: .milliseconds(60))
+        guard !Task.isCancelled else { return }
+        guard refillState.shouldRestoreFocus(
+            token: token,
+            currentText: searchText,
+            isCurrentlyFocused: isSearchFieldFocused
+        ) else {
+            return
+        }
+
+        // On iPadOS, tapping a button inside `.searchSuggestions` while the query is empty
+        // can deactivate UISearchController before or as `onFill` runs. Wait for the
+        // deactivation transition to settle before re-activating focus so UIKit does not
+        // race the refill and wipe the native search field.
+        await waitForSearchDeactivationToSettle()
+        guard !Task.isCancelled, refillState.isPending(token: token) else { return }
+
+        if searchText != query {
+            searchText = query
+            await Task.yield()
+        }
+
+        await focusSearchField()
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled, refillState.isPending(token: token) else { return }
+
+        if !isSearchFieldFocused {
+            await focusSearchField()
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, refillState.isPending(token: token) else { return }
+        }
+
+        if searchText != query {
+            searchText = query
+            await Task.yield()
+        }
+        reconcileFocusedSearchFieldText(expected: query)
+    }
+
+    @MainActor
+    private func waitForSearchDeactivationToSettle() async {
+        #if os(iOS)
+        // Allow UIKit's search-controller dismissal transition (if any) to complete.
+        for _ in 0..<8 {
+            guard !Task.isCancelled else { return }
+            if !hasActiveSearchTransitionCoordinator() {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(180))
+        #else
+        await Task.yield()
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor
+    private func hasActiveSearchTransitionCoordinator() -> Bool {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+        for window in windows where !window.isHidden {
+            var cursor: UIViewController? = window.rootViewController
+            while let vc = cursor {
+                if vc.transitionCoordinator != nil {
+                    return true
+                }
+                if let nav = vc as? UINavigationController, nav.transitionCoordinator != nil {
+                    return true
+                }
+                cursor = vc.presentedViewController
+            }
+        }
+        return false
+    }
+
+    @MainActor
+    private func reconcileFocusedSearchFieldText(expected: String) {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+        for window in windows where !window.isHidden {
+            guard let rootView = window.rootViewController?.view else { continue }
+            if let field = Self.findFocusedSearchTextField(in: rootView) {
+                if field.text != expected {
+                    field.text = expected
+                    field.sendActions(for: .editingChanged)
+                }
+                let end = field.endOfDocument
+                field.selectedTextRange = field.textRange(from: end, to: end)
+                return
+            }
+        }
+    }
+
+    @MainActor
+    private static func findFocusedSearchTextField(in view: UIView) -> UISearchTextField? {
+        if let field = view as? UISearchTextField, field.isFirstResponder {
+            return field
+        }
+        for subview in view.subviews {
+            if let match = findFocusedSearchTextField(in: subview) {
+                return match
+            }
+        }
+        return nil
+    }
+    #else
+    @MainActor
+    private func reconcileFocusedSearchFieldText(expected _: String) {}
+    #endif
 
     private func profileSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
         HStack(spacing: 12) {
@@ -894,6 +1106,7 @@ struct RefinedSearchView: View {
     }
     
     private func handleViewDisappear() {
+        cancelPendingRefill()
         // Always unsubscribe when view disappears to prevent memory leaks
         viewModel.unsubscribeFromEvents()
     }
@@ -903,6 +1116,7 @@ struct RefinedSearchView: View {
             // Search tab became active - subscribe to events
             viewModel.subscribeToEvents(displayScale: displayScale)
         } else {
+            cancelPendingRefill()
             // Search tab became inactive - unsubscribe from events
             viewModel.unsubscribeFromEvents()
         }
@@ -910,6 +1124,7 @@ struct RefinedSearchView: View {
     
     private func commitSearch() {
         logger.debug("commitSearch() called")
+        cancelPendingRefill()
 
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -962,6 +1177,7 @@ struct RefinedSearchView: View {
     }
     
     private func reset() {
+        cancelPendingRefill()
         searchText = ""
         viewModel.resetSearch()
         navigationPath.wrappedValue.removeLast(navigationPath.wrappedValue.count)
