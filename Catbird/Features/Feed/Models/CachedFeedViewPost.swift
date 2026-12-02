@@ -735,10 +735,15 @@ struct PreparedFeedSlice: Sendable {
         guard slice.items.count > 1 else { return nil }
         let parentItem = slice.items[slice.items.count - 2]
         guard let rootItem = slice.items.first else { return nil }
+        if let expectedParentURI = slice.items.last?.record.reply?.parent.uri.uriString(),
+           parentItem.id != expectedParentURI {
+            return nil
+        }
 
         let parent = AppBskyFeedDefs.ReplyRefParentUnion.appBskyFeedDefsPostView(parentItem.post)
         let root = AppBskyFeedDefs.ReplyRefRootUnion.appBskyFeedDefsPostView(rootItem.post)
-        let grandparentAuthor = slice.items.count > 2 ? slice.items[slice.items.count - 3].post.author : nil
+        let grandparentAuthor = parentItem.parentAuthor
+            ?? (slice.items.count > 2 ? slice.items[slice.items.count - 3].post.author : nil)
 
         return AppBskyFeedDefs.ReplyRef(
             root: root,

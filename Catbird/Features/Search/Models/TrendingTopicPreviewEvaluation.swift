@@ -82,7 +82,24 @@ extension AppState {
         return consents[provider] != .hide
       },
       allowsPost: { item in
-        filters.allSatisfy { $0.filterBlock(item) }
+        let isOwnPost = !token.viewerDID.isEmpty && item.post.author.did.didString() == token.viewerDID
+        if token.filters.hideBlockedEmbeds && !isOwnPost {
+          if ContentFilterService.containsBlockedEmbed(item.post, blockedUsers: token.blockedUsers) {
+            return false
+          }
+          if case .appBskyFeedDefsPostView(let parent) = item.reply?.parent,
+             ContentFilterService.containsBlockedEmbed(parent, blockedUsers: token.blockedUsers) {
+            return false
+          }
+          if case .appBskyFeedDefsPostView(let root) = item.reply?.root,
+             ContentFilterService.containsBlockedEmbed(root, blockedUsers: token.blockedUsers) {
+            return false
+          }
+        }
+        if token.filters.hideReplyGatedPosts && !isOwnPost && item.post.viewer?.replyDisabled == true {
+          return false
+        }
+        return filters.allSatisfy { $0.filterBlock(item) }
           && (!token.hidesNonPreferredLanguages || languageFilter.process(post: item))
       },
       contentLabelPreferences: token.contentLabelPreferences,
