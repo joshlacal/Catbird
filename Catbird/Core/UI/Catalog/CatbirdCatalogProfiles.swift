@@ -36,6 +36,7 @@ enum CatbirdCatalogSurface: String, CaseIterable, Identifiable, Sendable, Hashab
   case askCatbird = "ask-catbird"
   case notifications
   case widgets
+  case encryptedBackups = "encrypted-backups"
 
   var id: String { rawValue }
 
@@ -53,12 +54,14 @@ enum CatbirdCatalogSurface: String, CaseIterable, Identifiable, Sendable, Hashab
     case .askCatbird: return "Ask Catbird"
     case .notifications: return "Notifications"
     case .widgets: return "Widgets"
+    case .encryptedBackups: return "Encrypted Chat Backups"
     }
   }
 
   static func parse(_ raw: String) -> CatbirdCatalogSurface? {
     let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if normalized == "askcatbird" { return .askCatbird }
+    if normalized == "encryptedbackups" || normalized == "backups" { return .encryptedBackups }
     return CatbirdCatalogSurface(rawValue: normalized)
   }
 }

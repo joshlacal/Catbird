@@ -94,15 +94,15 @@ final class Wave2VisualVerificationUITests: XCTestCase {
     try saveScreenshot(chatApp, name: "wave2_04_mls_chat_detail")
     chatApp.terminate()
 
-    // 4. Account Security -> Labyrinth Backup & Device Pairing (`LabyrinthSettingsAndRestoreView`)
+    // 4. Account Security -> Encrypted Chat Backups (`LabyrinthSettingsAndRestoreView`)
     let settingsApp = XCUIApplication()
     settingsApp.launchArguments = ["--settings-ui-fixture", "--settings-screen=accountSecurity"]
     settingsApp.launch()
-    let labyrinthLink = settingsApp.buttons.containing(
-      NSPredicate(format: "label CONTAINS 'Labyrinth Backup'")
+    let backupsLink = settingsApp.buttons.matching(
+      NSPredicate(format: "identifier == 'settings.encryptedChatBackups' OR label CONTAINS 'Encrypted Chat Backups'")
     ).firstMatch
-    XCTAssertTrue(labyrinthLink.waitForExistence(timeout: 10), "Expected Labyrinth Backup & Device Pairing link")
-    labyrinthLink.tap()
+    XCTAssertTrue(backupsLink.waitForExistence(timeout: 10), "Expected Encrypted Chat Backups link")
+    backupsLink.tap()
     RunLoop.current.run(until: Date().addingTimeInterval(1.0))
     try saveScreenshot(settingsApp, name: "wave2_05_labyrinth_settings_restore")
     settingsApp.terminate()

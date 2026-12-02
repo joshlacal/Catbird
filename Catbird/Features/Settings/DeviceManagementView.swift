@@ -7,19 +7,51 @@ import CatbirdMLSCore
 @available(iOS 18.0, macOS 13.0, *)
 struct DeviceManagementView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var viewModel = DeviceManagementViewModel()
+    @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
+    /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
+    /// that goes away for any reason cannot take the replacement recovery code with it.
+    @State private var isShowingRevocationReport = false
 
     var body: some View {
         List {
+            if viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch {
+                Section {
+                    CatbirdNotice(
+                        tone: .error,
+                        title: "Device Identity Needs Reset",
+                        message: "This device’s local encryption key no longer matches your account. Reset local chat identity to reconnect and restore your backup.",
+                        actionTitle: LocalizedStringKey(viewModel.isResettingIdentity ? "Resetting…" : "Reset Local Chat Identity")
+                    ) {
+                        guard !viewModel.isResettingIdentity else { return }
+                        resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
+                    }
+                    .accessibilityIdentifier("device-management-identity-mismatch-banner")
+                }
+            }
+            if viewModel.revocationReceipt != nil {
+                Section {
+                    CatbirdNotice(
+                        tone: .warning,
+                        title: "Review Your Revocation Report",
+                        message: "A device was removed. The report, and any replacement recovery code, stays on this device until you confirm it.",
+                        actionTitle: "Review Revocation Report"
+                    ) {
+                        isShowingRevocationReport = true
+                    }
+                    .accessibilityIdentifier("device-management-review-revocation-report")
+                }
+            }
             if viewModel.recoveryNeedsAttention && viewModel.revocationReceipt == nil {
                 Section {
                     Label(
                         !viewModel.hasCurrentRecoveryCode
-                            ? "Encrypted-backup recovery rotated, but the one-time replacement details are no longer available on this device. Open Labyrinth Backup & Recovery and generate a new recovery code. Recovery remains not ready until you save and confirm it."
-                            : "A replacement recovery code is stored securely on this device. Open Labyrinth Backup & Recovery to save and confirm it before recovery can become ready.",
+                            ? "Encrypted chat backup recovery was updated, but the one-time replacement details are no longer available on this device. Open Encrypted Chat Backups… and generate a new recovery code. Recovery remains not ready until you save and confirm it."
+                            : "A replacement recovery code is stored securely on this device. Open Encrypted Chat Backups… to save and confirm it before recovery can become ready.",
                         systemImage: "exclamationmark.triangle.fill"
                     )
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(catbirdTheme.semantic(.warning))
                     .accessibilityIdentifier("device-management-unavailable-recovery-material-warning")
                 }
             }
@@ -33,13 +65,13 @@ struct DeviceManagementView: View {
                 }
             } else if let error = viewModel.error {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: Space.sm) {
                         Text("Error Loading Devices")
                             .appFont(AppTextRole.headline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(catbirdTheme.semantic(.danger))
                         Text(error.localizedDescription)
                             .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                         Button("Try Again") {
                             Task {
                                 await viewModel.loadDevices()
@@ -47,23 +79,23 @@ struct DeviceManagementView: View {
                         }
                     }
                 }
-            } else if viewModel.devices.isEmpty {
+            } else if viewModel.devices.isEmpty && !(viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch) {
                 Section {
-                    VStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .center, spacing: Space.sm) {
                         Image(systemName: "iphone.slash")
                             .appFont(AppTextRole.largeTitle)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                         Text("No Devices Found")
                             .appFont(AppTextRole.headline)
-                        Text("Register a device to enable MLS messaging")
+                        Text("Set up encrypted chat on this device to view authorized devices.")
                             .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding()
+                    .padding(Space.lg)
                 }
-            } else {
+            } else if !viewModel.devices.isEmpty {
                 Section {
                     ForEach(viewModel.devices, id: \.deviceId) { device in
                         DeviceRow(
@@ -87,7 +119,7 @@ struct DeviceManagementView: View {
                 }
             }
         }
-        .navigationTitle("Devices")
+        .navigationTitle("Authorized Devices")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -99,13 +131,13 @@ struct DeviceManagementView: View {
                         viewModel.showClearAllConfirmation = true
                     } label: {
                         Text("Revoke Other Devices")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(catbirdTheme.semantic(.danger))
                     }
                 }
             }
         }
         .task {
-            await viewModel.initialize(appState: appState)
+            viewModel.initialize(appState: appState)
             await viewModel.loadDevices()
         }
         .onChange(of: appState.pendingMLSDeviceRevocationReceipt) { _, _ in
@@ -114,10 +146,19 @@ struct DeviceManagementView: View {
         .onChange(of: appState.pendingMLSRecoveryCodeReceipt) { _, _ in
             Task { await viewModel.refreshRecoveryMaterial() }
         }
+        .onChange(of: appState.pendingMLSPasskeyRekeyReceipt) { _, _ in
+            Task { await viewModel.refreshRecoveryMaterial() }
+        }
         .onChange(of: appState.mlsCoordinator?.changeRevision) { _, _ in
             if case .labyrinthStatusChanged = appState.mlsCoordinator?.lastChangeEvent {
                 Task { await viewModel.refreshRecoveryMaterial() }
             }
+        }
+        .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
+            await viewModel.resetLocalIdentity(
+                appState: appState,
+                discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+            )
         }
         .alert("Revoke Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
@@ -127,7 +168,7 @@ struct DeviceManagementView: View {
                 }
             }
         } message: { device in
-            Text("Revoke “\(device.deviceName)”? This removes its MLS key packages and rotates your encrypted backup epoch.")
+            Text("Revoke “\(device.deviceName)”? This removes it from encrypted chats and updates your encrypted backup security.")
         }
         .alert("Revoke All Other Devices", isPresented: $viewModel.showClearAllConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -148,22 +189,27 @@ struct DeviceManagementView: View {
                 Text(error.localizedDescription)
             }
         }
-        .sheet(item: $viewModel.revocationReceipt) { receipt in
-            DeviceRevocationReceiptSheet(receipt: receipt) {
-                guard let generation = receipt.recoveryGeneration, generation > 0,
-                      let coordinator = await appState.getOrOpenMLSCoordinator() else {
-                    return false
-                }
-                guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
-                    expected: receipt, nativeAcknowledger: {
-                        _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+        .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
+            isShowingRevocationReport = receipt != nil
+        }
+        .sheet(isPresented: $isShowingRevocationReport) {
+            if let receipt = viewModel.revocationReceipt {
+                DeviceRevocationReceiptSheet(receipt: receipt) {
+                    guard let generation = receipt.recoveryGeneration, generation > 0,
+                          let coordinator = await appState.getOrOpenMLSCoordinator() else {
+                        return false
                     }
-                ) else {
-                    return false
+                    guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
+                        expected: receipt, nativeAcknowledger: {
+                            _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+                        }
+                    ) else {
+                        return false
+                    }
+                    viewModel.revocationReceipt = nil
+                    await viewModel.refreshRecoveryMaterial()
+                    return true
                 }
-                viewModel.revocationReceipt = nil
-                await viewModel.refreshRecoveryMaterial()
-                return true
             }
         }
     }
@@ -173,10 +219,33 @@ struct DeviceRevocationReceiptSheet: View {
     let receipt: AppState.PendingMLSDeviceRevocationReceipt
     let acknowledge: @MainActor () async -> Bool
 
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.dismiss) private var dismiss
     @State private var confirmedLostDeviceRemoved = false
     @State private var acknowledgementError = false
     @State private var isAcknowledging = false
+    @State private var copiedReplacementCode = false
+
+    private static func formatRecoveryCode10x4(_ raw: String) -> String {
+        let cleaned = raw
+            .uppercased()
+            .filter { !$0.isWhitespace && $0 != "-" }
+        guard !cleaned.isEmpty else { return raw }
+        var groups: [Substring] = []
+        var idx = cleaned.startIndex
+        while idx < cleaned.endIndex {
+            let next = cleaned.index(idx, offsetBy: 4, limitedBy: cleaned.endIndex) ?? cleaned.endIndex
+            groups.append(cleaned[idx..<next])
+            idx = next
+        }
+        return groups.joined(separator: " ")
+    }
+
+    /// The replacement recovery code goes through the same local-only, expiring copy as
+    /// every other recovery code.
+    private func copyToPasteboard(_ text: String) {
+        BackupClipboard.copy(text)
+    }
 
     var body: some View {
         NavigationStack {
@@ -192,31 +261,49 @@ struct DeviceRevocationReceiptSheet: View {
                             ? "checkmark.shield.fill"
                             : "exclamationmark.shield.fill"
                     )
-                    .foregroundStyle(receipt.dsRevoked ? .green : .orange)
+                    .foregroundStyle(receipt.dsRevoked ? catbirdTheme.semantic(.success) : catbirdTheme.semantic(.warning))
                     LabeledContent("Revoked Device") {
                         Text(receipt.targetDeviceId)
-                            .font(.caption.monospaced())
+                            .appFont(AppTextRole.caption.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     LabeledContent("Directory Revoked", value: receipt.dsRevoked ? "Yes" : "No")
                     LabeledContent("Groups Updated", value: "\(receipt.groupsUpdated)")
-                    LabeledContent("Backup Rotated", value: receipt.labyrinthRotated ? "Yes" : "No")
+                    LabeledContent("Backup Security Updated", value: receipt.labyrinthRotated ? "Yes" : "No")
                     if let epoch = receipt.newEpochSeq {
-                        LabeledContent("New Backup Epoch", value: "\(epoch)")
+                        LabeledContent("Backup Version", value: "\(epoch)")
                     }
                     LabeledContent("Device Record Removed", value: receipt.pdsRecordDeleted ? "Yes" : "No")
-                    LabeledContent("Passkey Recovery Bundles Re-keyed", value: "\(receipt.rekeyedPasskeyCount)")
+                    LabeledContent("Passkey Recovery Updated", value: "\(receipt.rekeyedPasskeyCount)")
                 } header: {
                     Text("Revocation Report")
                 }
 
                 if let code = receipt.replacementRecoveryCode {
+                    let formatted = Self.formatRecoveryCode10x4(code)
                     Section {
-                        Text(code)
-                            .font(.body.monospaced())
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("device-revocation-replacement-recovery-code")
+                        VStack(alignment: .leading, spacing: Space.md) {
+                            Text(verbatim: formatted)
+                                .appFont(AppTextRole.body.monospaced())
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(Space.md)
+                                .catbirdCard(.panel, radius: .md)
+                                .accessibilityIdentifier("device-revocation-replacement-recovery-code")
+
+                            Button {
+                                copyToPasteboard(formatted)
+                                copiedReplacementCode = true
+                            } label: {
+                                Label(
+                                    copiedReplacementCode ? "Copied" : "Copy Code",
+                                    systemImage: copiedReplacementCode ? "checkmark" : "doc.on.doc"
+                                )
+                            }
+                            .buttonStyle(.catbird(.tonal, size: .sm))
+                        }
+                        .padding(.vertical, Space.xs)
                     } header: {
                         Text("Replacement Recovery Code")
                     } footer: {
@@ -234,7 +321,7 @@ struct DeviceRevocationReceiptSheet: View {
                     } header: {
                         Text("Before Registering Another Passkey")
                     } footer: {
-                        Text("Catbird invalidated the revoked device’s remote recovery bundles. Before registering a replacement passkey, remove or secure the device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
+                        Text("Catbird invalidated the revoked device’s remote backup keys. Before registering a replacement passkey, remove or secure the device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
                     }
                 }
 
@@ -244,7 +331,7 @@ struct DeviceRevocationReceiptSheet: View {
                             "Catbird couldn’t save your acknowledgement. The securely stored report remains available; try again.",
                             systemImage: "exclamationmark.triangle.fill"
                         )
-                        .foregroundStyle(.red)
+                        .foregroundStyle(catbirdTheme.semantic(.danger))
                     }
                 }
 
@@ -261,6 +348,8 @@ struct DeviceRevocationReceiptSheet: View {
                             }
                         }
                     }
+                    .buttonStyle(.catbird(.primary, size: .md))
+                    .frame(maxWidth: .infinity)
                     .disabled(
                         isAcknowledging
                             || (receipt.dsRevoked && !confirmedLostDeviceRemoved)
@@ -273,6 +362,7 @@ struct DeviceRevocationReceiptSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
         }
+        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         .interactiveDismissDisabled()
     }
 }
@@ -300,15 +390,6 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
         case .active: .success
         case .dormant, .pendingApproval: .warning
         case .revoked: .neutral
-        }
-    }
-
-    var badgeTint: Color {
-        switch self {
-        case .active: .green
-        case .dormant: .orange
-        case .pendingApproval: .yellow
-        case .revoked: .secondary
         }
     }
 }
@@ -527,16 +608,17 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
 }
 
 struct DeviceRow: View {
+    @Environment(\.catbirdTheme) private var catbirdTheme
     let device: DeviceRowModel
     let isCurrentDevice: Bool
     var onApprove: (() -> Void)? = nil
     let onDelete: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(spacing: Space.sm) {
                         Text(device.deviceName)
                             .appFont(AppTextRole.headline)
                         if isCurrentDevice {
@@ -549,18 +631,18 @@ struct DeviceRow: View {
 
                     Text(verbatim: "\(device.deviceId.prefix(8))… · \(formatDate(device.lastSeenAt))")
                         .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(catbirdTheme.text(.secondary))
 
                     if isCurrentDevice {
                         Text("Sign out in Account & Security to remove this device.")
                             .appFont(AppTextRole.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(catbirdTheme.text(.secondary))
                     }
                 }
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .trailing, spacing: Space.xs) {
                     if let onApprove {
                         Button("Approve") {
                             onApprove()
@@ -575,17 +657,17 @@ struct DeviceRow: View {
                         Image(systemName: "key.fill")
                             .appFont(AppTextRole.caption)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
                 }
             }
 
             if let deviceUUID = device.deviceUUID {
                 Text(verbatim: "UUID: \(deviceUUID.prefix(8))…")
                     .appFont(AppTextRole.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(catbirdTheme.text(.tertiary))
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
         .swipeActions(edge: .trailing) {
             if let onApprove {
                 Button {
@@ -593,7 +675,7 @@ struct DeviceRow: View {
                 } label: {
                     Label("Approve", systemImage: "checkmark.shield")
                 }
-                .tint(.green)
+                .tint(catbirdTheme.semantic(.success))
             }
             if !isCurrentDevice && device.activityState != .revoked {
                 Button(role: .destructive) {
@@ -655,6 +737,7 @@ final class DeviceManagementViewModel {
 
     var devices: [DeviceRowModel] = []
     var isLoading = false
+    private(set) var isResettingIdentity = false
     var error: Error?
     var deleteError: Error?
     /// Which action `deleteError` came from, so its alert is titled for it.
@@ -677,28 +760,72 @@ final class DeviceManagementViewModel {
     var revocationReceipt: AppState.PendingMLSDeviceRevocationReceipt?
     var recoveryNeedsAttention = false
     var hasCurrentRecoveryCode = false
+    var identityMismatchDetected = false
     var currentDeviceId: String?
-    private var latestRecoveryGeneration: UInt64 = 0
+    @ObservationIgnored private var latestRecoveryGeneration: UInt64 = 0
+    @ObservationIgnored private var statusRefreshRevision: UInt64 = 0
+    @ObservationIgnored private var accountDID: String?
     var customRevokerForTesting:
         (@MainActor (_ targetDeviceId: String) async throws -> AppState.PendingMLSDeviceRevocationReceipt?)?
 
     private var appState: AppState?
 
     @MainActor
-    func initialize(appState: AppState) async {
-        if self.appState?.userDID != appState.userDID {
-            latestRecoveryGeneration = 0
-            revocationReceipt = nil
-            hasCurrentRecoveryCode = false
+    func initialize(appState: AppState) {
+        if self.appState !== appState || accountDID != appState.userDID {
+            statusRefreshRevision &+= 1
+            clearRecoveryState()
         }
         self.appState = appState
-        self.currentDeviceId = appState.resolvedMLSDeviceID()
+        accountDID = appState.userDID
+        currentDeviceId = appState.resolvedMLSDeviceID()
+    }
+
+    @MainActor
+    func resetLocalIdentity(appState: AppState, discardingUnsavedRecoveryMaterial: Bool) async {
+        guard !isResettingIdentity else { return }
+        initialize(appState: appState)
+        isResettingIdentity = true
+        // Keep pre-reset status and device-list requests from reporting into the new identity.
+        statusRefreshRevision &+= 1
+        let revision = statusRefreshRevision
+        let didReset = await appState.resetLocalChatIdentity(
+            discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+        )
+        isResettingIdentity = false
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        if didReset {
+            clearRecoveryState()
+            identityMismatchDetected = false
+            devices = []
+        }
+        initialize(appState: appState)
+        await loadDevices()
+    }
+
+    @MainActor
+    private func clearRecoveryState() {
+        latestRecoveryGeneration = 0
+        recoveryNeedsAttention = false
+        hasCurrentRecoveryCode = false
+        revocationReceipt = nil
+    }
+
+    @MainActor
+    private func isCurrentRefresh(appState: AppState, revision: UInt64) -> Bool {
+        !isResettingIdentity && statusRefreshRevision == revision &&
+            self.appState === appState && accountDID == appState.userDID
     }
 
     @MainActor
     func refreshRecoveryMaterial() async {
-        guard let appState, let coordinator = await appState.getOrOpenMLSCoordinator(),
-              let status = try? await coordinator.labyrinthStatus() else {
+        let revision = statusRefreshRevision
+        guard let appState, isCurrentRefresh(appState: appState, revision: revision) else { return }
+        let coordinator = await appState.getOrOpenMLSCoordinator()
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        let status = try? await coordinator?.labyrinthStatus()
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        guard let status else {
             recoveryNeedsAttention = true
             hasCurrentRecoveryCode = false
             revocationReceipt = nil
@@ -709,11 +836,12 @@ final class DeviceManagementViewModel {
 
     @MainActor
     private func applyRecoveryStatus(_ status: LabyrinthBackupStatus, appState: AppState) {
-        guard self.appState === appState, status.recoveryGeneration >= latestRecoveryGeneration else { return }
+        guard status.recoveryGeneration >= latestRecoveryGeneration else { return }
         latestRecoveryGeneration = status.recoveryGeneration
         hasCurrentRecoveryCode = appState.pendingMLSRecoveryCodeReceipt?.isCurrent(for: status) == true
+        let hasPasskeyRekeyReceipt = appState.pendingMLSPasskeyRekeyReceipt?.isCurrent(for: status) == true
         revocationReceipt = appState.pendingMLSDeviceRevocationReceipt.flatMap { $0.isCurrent(for: status) ? $0 : nil }
-        recoveryNeedsAttention = status.recoveryNeedsAttention || hasCurrentRecoveryCode || revocationReceipt != nil
+        recoveryNeedsAttention = status.recoveryNeedsAttention || hasCurrentRecoveryCode || hasPasskeyRekeyReceipt || revocationReceipt != nil
     }
 
     @MainActor
@@ -733,24 +861,35 @@ final class DeviceManagementViewModel {
 
     @MainActor
     func loadDevices() async {
-        guard appState?.client != nil,
-              let appState
-        else {
+        guard let appState, appState.client != nil else {
             logger.error("No authenticated client available")
             return
         }
 
+        let revision = statusRefreshRevision
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
         isLoading = true
         error = nil
+        defer {
+            if isCurrentRefresh(appState: appState, revision: revision) {
+                isLoading = false
+            }
+        }
 
         do {
             logger.info("Loading devices...")
-            let actorDeviceId = currentDeviceId ?? appState.resolvedMLSDeviceID()
+            let actorDeviceId = appState.resolvedMLSDeviceID()
+            guard actorDeviceId != AppState.unpersistedLockedDeviceID else {
+                throw CatbirdMLS.MlsError.StorageError(
+                    message: Self.coordinatorUnavailableMessage
+                )
+            }
             currentDeviceId = actorDeviceId
             let coordinator = await appState.getOrOpenMLSCoordinator()
-            if let coordinator,
-               let backupStatus = try? await coordinator.labyrinthStatus()
-            {
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+            let backupStatus = try? await coordinator?.labyrinthStatus()
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+            if let backupStatus {
                 applyRecoveryStatus(backupStatus, appState: appState)
             }
 
@@ -765,31 +904,75 @@ final class DeviceManagementViewModel {
                 }
             }
 
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             let loaded: [DeviceRowModel]
-            if let coordinator,
-               let registered = try? await coordinator.listDevices(),
-               !registered.isEmpty
-            {
-                loaded = registered.map { reg in
-                    let pkgCount = keyPackagesByDeviceID[reg.deviceId.lowercased()] ?? 0
-                    return DeviceRowModel(
-                        reg,
-                        keyPackageCount: pkgCount,
-                        currentDeviceId: actorDeviceId
-                    )
+            if let coordinator {
+                do {
+                    let registered = try await coordinator.listDevices()
+                    guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+                    identityMismatchDetected = false
+                    appState.mlsDeviceIdentityMismatch = false
+                    if !registered.isEmpty {
+                        loaded = registered.map { reg in
+                            let pkgCount = keyPackagesByDeviceID[reg.deviceId.lowercased()] ?? 0
+                            return DeviceRowModel(
+                                reg,
+                                keyPackageCount: pkgCount,
+                                currentDeviceId: actorDeviceId
+                            )
+                        }
+                    } else if !fallbackOwnDevices.isEmpty {
+                        loaded = fallbackOwnDevices.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) }
+                    } else {
+                        loaded = []
+                    }
+                } catch {
+                    guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+                    let serverListsCurrentDevice = fallbackOwnDevices.contains {
+                        DeviceRowModel.matchesDeviceID($0.device.deviceId, actorDeviceId)
+                    }
+                    if AppState.isSignedDeviceReadAuthError(error),
+                       !AppState.isDeviceIdentityMismatchError(error)
+                    {
+                        // Not proof of a key mismatch (an expired session, a replayed request and
+                        // a device awaiting approval all look like this), so no reset is offered.
+                        // The unsigned list below would hide the failure, so show it instead.
+                        logger.error("Signed device list refused: \(error.localizedDescription, privacy: .public)")
+                        identityMismatchDetected = false
+                        devices = []
+                        self.error = DeviceVerificationError()
+                        return
+                    }
+                    if AppState.isDeviceIdentityMismatchError(error)
+                        || (AppState.isUnenrolledSignerError(error) && serverListsCurrentDevice)
+                    {
+                        logger.error("MLS device identity mismatch detected while loading devices: \(error.localizedDescription, privacy: .public)")
+                        appState.mlsDeviceIdentityMismatch = true
+                        identityMismatchDetected = true
+                        devices = []
+                        self.error = nil
+                        return
+                    }
+                    if !fallbackOwnDevices.isEmpty {
+                        loaded = fallbackOwnDevices.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) }
+                    } else {
+                        throw error
+                    }
                 }
             } else if !fallbackOwnDevices.isEmpty {
                 loaded = fallbackOwnDevices.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) }
             } else {
-                guard let mlsClient = await appState.getMLSAPIClient() else {
+                let mlsClient = await appState.getMLSAPIClient()
+                guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+                guard let mlsClient else {
                     devices = []
-                    isLoading = false
                     return
                 }
                 let output = try await mlsClient.getOwnDevices(actorDeviceId: actorDeviceId)
                 loaded = output?.items.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) } ?? []
             }
 
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             devices = loaded.sorted { lhs, rhs in
                 let lhsCurrent = lhs.isCurrentDevice(currentDeviceId: actorDeviceId)
                 let rhsCurrent = rhs.isCurrentDevice(currentDeviceId: actorDeviceId)
@@ -798,11 +981,10 @@ final class DeviceManagementViewModel {
             }
             logger.info("Loaded \(self.devices.count) devices")
         } catch {
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             logger.error("Failed to load devices: \(error.localizedDescription)")
             self.error = error
         }
-
-        isLoading = false
     }
 
     @MainActor
@@ -898,6 +1080,16 @@ final class DeviceManagementViewModel {
             failedAction = .revoke
             deleteError = error
         }
+    }
+}
+
+/// The signed device list was refused for a reason that says nothing about this device's key:
+/// an expired session, a replayed request or a device still awaiting approval.
+struct DeviceVerificationError: LocalizedError {
+    var errorDescription: String? {
+        String(
+            localized: "Catbird couldn't verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in."
+        )
     }
 }
 

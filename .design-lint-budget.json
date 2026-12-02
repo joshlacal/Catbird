@@ -1287,9 +1287,6 @@
       "raw_font" : 2,
       "raw_spacing" : 1
     },
-    "Catbird/Features/MLSChat/LabyrinthSettingsAndRestoreView.swift" : {
-      "raw_color" : 14
-    },
     "Catbird/Features/MLSChat/MLSConversationDetailView.swift" : {
       "legacy_material" : 1,
       "raw_color" : 2,
@@ -1789,16 +1786,6 @@
       "swiftlint.no_raw_corner_radius" : 2,
       "swiftlint.no_raw_system_font_size" : 3
     },
-    "Catbird/Features/Settings/DeviceApproval/DeviceApprovalCard.swift" : {
-      "raw_color" : 2
-    },
-    "Catbird/Features/Settings/DeviceManagementView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 5,
-      "raw_font" : 2,
-      "raw_spacing" : 6,
-      "swiftlint.no_raw_text_style_font" : 2
-    },
     "Catbird/Features/Settings/Views/AboutSettingsView.swift" : {
       "off_grid_spacing" : 2,
       "raw_color" : 1,
@@ -1807,12 +1794,6 @@
     "Catbird/Features/Settings/Views/AccountDeletionSheet.swift" : {
       "raw_color" : 2,
       "raw_spacing" : 1
-    },
-    "Catbird/Features/Settings/Views/AccountSecuritySettingsView.swift" : {
-      "off_grid_spacing" : 2,
-      "raw_font" : 1,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Settings/Views/AccountSettingsHelpers.swift" : {
       "raw_color" : 4,
@@ -1897,10 +1878,6 @@
       "off_grid_spacing" : 6,
       "raw_color" : 10,
       "raw_spacing" : 9
-    },
-    "Catbird/Features/Settings/Views/MLSChatSettingsView.swift" : {
-      "raw_color" : 1,
-      "raw_spacing" : 2
     },
     "Catbird/Features/Settings/Views/ModeratedAccountsSettingsView.swift" : {
       "raw_spacing" : 1
@@ -2073,12 +2050,12 @@
   "ruleTotals" : {
     "legacy_design_tokens" : 392,
     "legacy_material" : 49,
-    "off_grid_spacing" : 330,
+    "off_grid_spacing" : 327,
     "raw_animation" : 223,
-    "raw_color" : 1087,
+    "raw_color" : 1065,
     "raw_corner_radius" : 294,
-    "raw_font" : 500,
-    "raw_spacing" : 2027,
+    "raw_font" : 497,
+    "raw_spacing" : 2018,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2087,9 +2064,9 @@
     "swiftlint.no_raw_corner_radius" : 195,
     "swiftlint.no_raw_system_font_size" : 115,
     "swiftlint.no_raw_system_text_style_font" : 10,
-    "swiftlint.no_raw_text_style_font" : 194,
+    "swiftlint.no_raw_text_style_font" : 191,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5783
+  "totalViolations" : 5743
 }
