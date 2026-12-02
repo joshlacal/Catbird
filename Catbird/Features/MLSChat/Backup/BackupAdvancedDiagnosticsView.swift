@@ -15,9 +15,9 @@ struct BackupAdvancedDiagnosticsView: View {
   @State private var showQueueBreakdown = false
   @State private var conversations: [BackupConversationOption] = []
   @State private var selectedConversationId: String = ""
-  @State private var selectedHistoryBackupEnabled: Bool = true
-  @State private var isLoadingConversationToggle = false
-  @State private var isUpdatingConversationToggle = false
+  @State private var historyBackupSetting: (conversationId: String, enabled: Bool)?
+  @State private var historyBackupLoadRevision = 0
+  @State private var updatingConversationId: String?
   @State private var isRunningHistoryAction = false
   @State private var historyActionFeedback: String?
   @State private var historyActionError: String?
@@ -36,6 +36,13 @@ struct BackupAdvancedDiagnosticsView: View {
     return selectedConversationId
   }
 
+  private var selectedHistoryBackupEnabled: Bool? {
+    guard let setting = historyBackupSetting, setting.conversationId == selectedConversationId else {
+      return nil
+    }
+    return setting.enabled
+  }
+
   var body: some View {
     Form {
       syncAndQueueSection
@@ -52,11 +59,8 @@ struct BackupAdvancedDiagnosticsView: View {
     .refreshable {
       await loadDiagnosticsData()
     }
-    .onChange(of: selectedConversationId) { _, newValue in
-      guard !newValue.isEmpty else { return }
-      Task { @MainActor in
-        await loadHistoryBackupFlag(for: newValue)
-      }
+    .task(id: selectedConversationId) {
+      await loadHistoryBackupFlag(for: selectedConversationId)
     }
     .startFreshBackupConfirmation($startFreshPrompt) {
       startFreshFeedback = await viewModel.startFreshBackup(appState: appState)
@@ -170,23 +174,21 @@ struct BackupAdvancedDiagnosticsView: View {
           }
         }
         .appFont(AppTextRole.body)
+        .disabled(updatingConversationId != nil)
 
         Toggle(
           String(localized: "Back up this conversation's history"),
           isOn: Binding(
-            get: { selectedHistoryBackupEnabled },
+            get: { selectedHistoryBackupEnabled ?? false },
             set: { newValue in
-              Task { @MainActor in
-                await updateHistoryBackupFlag(enabled: newValue)
-              }
+              updateHistoryBackupFlag(enabled: newValue)
             }
           )
         )
         .appFont(AppTextRole.body)
         .disabled(
-          isLoadingConversationToggle
-            || isUpdatingConversationToggle
-            || selectedConversationId.isEmpty
+          selectedHistoryBackupEnabled == nil
+            || updatingConversationId != nil
             || viewModel.coordinator == nil
         )
       } else {
@@ -418,9 +420,11 @@ struct BackupAdvancedDiagnosticsView: View {
     }
 
     conversations = options
-    if selectedConversationId.isEmpty, let first = options.first {
-      selectedConversationId = first.id
-      await loadHistoryBackupFlag(for: first.id)
+    if options.contains(where: { $0.id == selectedConversationId }) {
+      await loadHistoryBackupFlag(for: selectedConversationId)
+    } else {
+      historyBackupSetting = nil
+      selectedConversationId = options.first?.id ?? ""
     }
   }
 
@@ -447,39 +451,67 @@ struct BackupAdvancedDiagnosticsView: View {
   }
 
   private func loadHistoryBackupFlag(for conversationId: String) async {
-    guard let coordinator = viewModel.coordinator, !conversationId.isEmpty else { return }
-    isLoadingConversationToggle = true
-    defer { isLoadingConversationToggle = false }
-    if let enabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId),
-       selectedConversationId == conversationId
-    {
-      selectedHistoryBackupEnabled = enabled
+    guard let coordinator = viewModel.coordinator,
+          !Task.isCancelled,
+          !conversationId.isEmpty,
+          selectedConversationId == conversationId,
+          updatingConversationId != conversationId
+    else {
+      return
+    }
+
+    historyBackupLoadRevision &+= 1
+    let revision = historyBackupLoadRevision
+    historyBackupSetting = nil
+    historyActionError = nil
+    historyActionFeedback = nil
+
+    let enabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId)
+    guard !Task.isCancelled,
+          historyBackupLoadRevision == revision,
+          selectedConversationId == conversationId
+    else {
+      return
+    }
+    if let enabled {
+      historyBackupSetting = (conversationId, enabled)
+    } else {
+      historyActionError = String(
+        localized: "Couldn’t load this conversation’s history backup setting. Refresh to try again."
+      )
     }
   }
 
-  private func updateHistoryBackupFlag(enabled: Bool) async {
+  private func updateHistoryBackupFlag(enabled: Bool) {
+    guard let coordinator = viewModel.coordinator,
+          let previous = selectedHistoryBackupEnabled,
+          updatingConversationId == nil
+    else {
+      return
+    }
+
     let targetConversationId = selectedConversationId
-    guard let coordinator = viewModel.coordinator, !targetConversationId.isEmpty else { return }
-    let previous = selectedHistoryBackupEnabled
-    selectedHistoryBackupEnabled = enabled
-    isUpdatingConversationToggle = true
+    updatingConversationId = targetConversationId
+    historyBackupSetting = (targetConversationId, enabled)
     historyActionError = nil
     historyActionFeedback = nil
-    defer { isUpdatingConversationToggle = false }
 
-    do {
-      try await coordinator.setHistoryBackupEnabled(
-        conversationId: targetConversationId,
-        enabled: enabled
-      )
-      historyActionFeedback = enabled
-        ? String(localized: "History backup turned on for this conversation.")
-        : String(localized: "History backup turned off for this conversation.")
-    } catch {
-      if selectedConversationId == targetConversationId {
-        selectedHistoryBackupEnabled = previous
+    Task { @MainActor in
+      defer { self.updatingConversationId = nil }
+      do {
+        try await coordinator.setHistoryBackupEnabled(
+          conversationId: targetConversationId,
+          enabled: enabled
+        )
+        guard self.selectedConversationId == targetConversationId else { return }
+        self.historyActionFeedback = enabled
+          ? String(localized: "History backup turned on for this conversation.")
+          : String(localized: "History backup turned off for this conversation.")
+      } catch {
+        guard self.selectedConversationId == targetConversationId else { return }
+        self.historyBackupSetting = (targetConversationId, previous)
+        self.historyActionError = error.localizedDescription
       }
-      historyActionError = error.localizedDescription
     }
   }
 
