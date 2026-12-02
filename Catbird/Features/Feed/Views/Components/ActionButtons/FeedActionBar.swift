@@ -11,6 +11,7 @@
 
 #if os(iOS)
 import SwiftUI
+import Synchronization
 import UIKit
 
 // MARK: - State
@@ -91,6 +92,16 @@ struct FeedActionBarFonts: Equatable, @unchecked Sendable {
 /// `@unchecked Sendable`: an immutable value; the attributed string and its font are never
 /// mutated after `init` builds them.
 struct FeedActionBarCountText: @unchecked Sendable {
+  private struct MeasurementKey: Hashable {
+    let text: String
+    let fontName: String
+    let fontSize: CGFloat
+    let kerning: CGFloat
+  }
+
+  private static let cache = Mutex<[MeasurementKey: (text: NSAttributedString, size: CGSize)]>([:])
+  private static let cacheLimit = 512
+
   let count: Int
   let text: NSAttributedString
   /// `text`'s typographic size, before rounding. A `UILabel` reports its intrinsic size as this
@@ -102,13 +113,30 @@ struct FeedActionBarCountText: @unchecked Sendable {
   /// The text of a positive `count`; `nil` for zero or less, which the row shows without a count.
   init?(count: Int, fonts: FeedActionBarFonts) {
     guard count > 0 else { return nil }
+    let formatted = count.formatted
+    let key = MeasurementKey(
+      text: formatted, fontName: fonts.count.fontName,
+      fontSize: fonts.count.pointSize, kerning: fonts.countKerning)
+    if let hit = Self.cache.withLock({ $0[key] }) {
+      self.count = count
+      self.text = hit.text
+      self.measuredSize = hit.size
+      self.font = fonts.count
+      self.kerning = fonts.countKerning
+      return
+    }
     let text = NSAttributedString(
-      string: count.formatted, attributes: [.font: fonts.count, .kern: fonts.countKerning])
+      string: formatted, attributes: [.font: fonts.count, .kern: fonts.countKerning])
+    let size = text.size()
+    Self.cache.withLock { table in
+      if table.count >= Self.cacheLimit { table.removeAll(keepingCapacity: true) }
+      table[key] = (text, size)
+    }
     self.count = count
     self.text = text
-    measuredSize = text.size()
-    font = fonts.count
-    kerning = fonts.countKerning
+    self.measuredSize = size
+    self.font = fonts.count
+    self.kerning = fonts.countKerning
   }
 
   /// Whether this is the text the row draws for `count` in `fonts`.
@@ -265,19 +293,17 @@ final class FeedActionBarView: UIView {
       iconName: "bubble.left", count: text(new.replyCount, counts?.reply), color: .secondaryLabel,
       fonts: new.fonts, animated: false)
     replyButton.isEnabled = !new.isReplyDisabled
-    replyButton.accessibilityLabel = Self.replyAccessibilityLabel(count: new.replyCount)
+    replyButton.accessibilitySpec = .reply(count: new.replyCount)
 
     repostButton.configure(
       iconName: "arrow.2.squarepath", count: text(new.repostCount, counts?.repost),
       color: new.isReposted ? .systemGreen : .secondaryLabel, fonts: new.fonts, animated: false)
-    repostButton.accessibilityLabel = Self.repostAccessibilityLabel(
-      isReposted: new.isReposted, count: new.repostCount)
+    repostButton.accessibilitySpec = .repost(isReposted: new.isReposted, count: new.repostCount)
 
     likeButton.configure(
       iconName: new.isLiked ? "heart.fill" : "heart", count: text(new.likeCount, counts?.like),
       color: new.isLiked ? .systemRed : .secondaryLabel, fonts: new.fonts, animated: animates)
-    likeButton.accessibilityLabel = Self.likeAccessibilityLabel(
-      isLiked: new.isLiked, count: new.likeCount)
+    likeButton.accessibilitySpec = .like(isLiked: new.isLiked, count: new.likeCount)
     if animates, old?.isLiked == false, new.isLiked {
       likeButton.bounceIcon()
     }
@@ -371,14 +397,14 @@ final class FeedActionBarView: UIView {
     ]
   }
 
-  private static func replyAccessibilityLabel(count: Int) -> String {
+  fileprivate static func replyAccessibilityLabel(count: Int) -> String {
     String(
       localized: "Reply, \(count) replies",
       comment: "Accessibility label for the Reply button — variable is the number of replies"
     )
   }
 
-  private static func repostAccessibilityLabel(isReposted: Bool, count: Int) -> String {
+  fileprivate static func repostAccessibilityLabel(isReposted: Bool, count: Int) -> String {
     if isReposted {
       return String(
         localized: "Remove Repost, \(count) reposts",
@@ -391,7 +417,7 @@ final class FeedActionBarView: UIView {
     )
   }
 
-  private static func likeAccessibilityLabel(isLiked: Bool, count: Int) -> String {
+  fileprivate static func likeAccessibilityLabel(isLiked: Bool, count: Int) -> String {
     if isLiked {
       return String(
         localized: "Unlike, \(count) likes",
@@ -411,7 +437,24 @@ final class FeedActionBarView: UIView {
 final class FeedActionBarButton: UIButton {
   enum ContentAlignment { case leading, trailing }
 
+  /// Deferred VoiceOver label descriptor so cell configuration never formats localized strings
+  /// unless VoiceOver or a UI test actually reads `accessibilityLabel`.
+  enum AccessibilitySpec: Equatable {
+    case reply(count: Int)
+    case repost(isReposted: Bool, count: Int)
+    case like(isLiked: Bool, count: Int)
+  }
+
   var contentAlignment: ContentAlignment = .leading
+  var accessibilitySpec: AccessibilitySpec? {
+    didSet {
+      if accessibilitySpec != oldValue {
+        cachedAccessibilityLabel = nil
+      }
+    }
+  }
+  private var cachedAccessibilityLabel: String?
+  private var explicitAccessibilityLabel: String?
   private let icon = UIImageView()
   private let countLabel = UILabel()
   private var iconName: String
@@ -422,6 +465,32 @@ final class FeedActionBarButton: UIButton {
   private var countText: FeedActionBarCountText?
   private var hasCount: Bool { countText != nil }
   var countLabelForTesting: UILabel { countLabel }
+
+  override var accessibilityLabel: String? {
+    get {
+      if let spec = accessibilitySpec {
+        if let cachedAccessibilityLabel { return cachedAccessibilityLabel }
+        let resolved: String
+        switch spec {
+        case .reply(let count):
+          resolved = FeedActionBarView.replyAccessibilityLabel(count: count)
+        case .repost(let isReposted, let count):
+          resolved = FeedActionBarView.repostAccessibilityLabel(isReposted: isReposted, count: count)
+        case .like(let isLiked, let count):
+          resolved = FeedActionBarView.likeAccessibilityLabel(isLiked: isLiked, count: count)
+        }
+        cachedAccessibilityLabel = resolved
+        return resolved
+      }
+      return explicitAccessibilityLabel ?? super.accessibilityLabel
+    }
+    set {
+      accessibilitySpec = nil
+      cachedAccessibilityLabel = nil
+      explicitAccessibilityLabel = newValue
+      super.accessibilityLabel = newValue
+    }
+  }
 
   // Matches the SwiftUI labels: 36pt wide without a count, 46pt with one, 32pt tall.
   var minimumWidth: CGFloat { hasCount ? 46 : 36 }
@@ -454,7 +523,7 @@ final class FeedActionBarButton: UIButton {
 
   /// The width the icon and count need, at least `minimumWidth`.
   var fittingWidth: CGFloat {
-    let iconWidth = icon.intrinsicContentSize.width
+    let iconWidth = icon.image?.size.width ?? icon.intrinsicContentSize.width
     let countWidth = hasCount ? Self.iconSpacing + countSize.width : 0
     return max(minimumWidth, iconWidth + countWidth)
   }
@@ -480,11 +549,13 @@ final class FeedActionBarButton: UIButton {
     iconFont = fonts.icon
 
     if let count {
-      countLabel.isHidden = false
-      countLabel.attributedText = count.text
+      if countLabel.isHidden { countLabel.isHidden = false }
+      if countLabel.attributedText !== count.text {
+        countLabel.attributedText = count.text
+      }
     } else {
-      countLabel.isHidden = true
-      countLabel.attributedText = nil
+      if !countLabel.isHidden { countLabel.isHidden = true }
+      if countLabel.attributedText != nil { countLabel.attributedText = nil }
     }
     countText = count
     self.color = color
@@ -517,14 +588,14 @@ final class FeedActionBarButton: UIButton {
   /// Scales the button up slightly while active, or dims it under Reduce Motion,
   /// as `accessibleScaleEffect` does for the SwiftUI buttons.
   func setActive(_ isActive: Bool, animated: Bool, reduceMotion: Bool) {
+    let targetTransform: CGAffineTransform = (!reduceMotion && isActive)
+      ? CGAffineTransform(scaleX: 1.05, y: 1.05)
+      : .identity
+    let targetAlpha: CGFloat = (reduceMotion && isActive) ? 0.8 : 1
+    guard transform != targetTransform || icon.alpha != targetAlpha else { return }
     let changes = {
-      if reduceMotion {
-        self.transform = .identity
-        self.icon.alpha = isActive ? 0.8 : 1
-      } else {
-        self.transform = isActive ? CGAffineTransform(scaleX: 1.05, y: 1.05) : .identity
-        self.icon.alpha = 1
-      }
+      self.transform = targetTransform
+      self.icon.alpha = targetAlpha
     }
     if animated && !reduceMotion {
       UIView.animate(springDuration: 0.2, bounce: 0.15, animations: changes)
@@ -535,13 +606,17 @@ final class FeedActionBarButton: UIButton {
 
   private func applyColor() {
     let resolved = isEnabled ? color : .tertiaryLabel
-    icon.tintColor = resolved
-    countLabel.textColor = resolved
+    if icon.tintColor !== resolved {
+      icon.tintColor = resolved
+    }
+    if countLabel.textColor !== resolved {
+      countLabel.textColor = resolved
+    }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let iconSize = icon.intrinsicContentSize
+    let iconSize = icon.image?.size ?? icon.intrinsicContentSize
     let countSize = self.countSize
     let contentWidth = iconSize.width + (hasCount ? Self.iconSpacing + countSize.width : 0)
     let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft

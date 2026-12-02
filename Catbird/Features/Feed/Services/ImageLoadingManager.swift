@@ -162,13 +162,14 @@ actor ImageLoadingManager {
         processingQueue.maxConcurrentOperationCount = 2
         config.imageProcessingQueue = processingQueue
 
-        // Force bitmap decompression off the main thread so CoreAnimation never decodes JPEGs/WebPs
-        // during an 8.33ms 120Hz commit.
+        // Force bitmap decompression off the main thread at `.utility` QoS so CoreAnimation
+        // never decodes JPEGs/WebPs during an 8.33ms 120Hz commit and decompression never
+        // preempts main-thread frame rendering or `.userInitiated` row preparation.
         #if canImport(UIKit)
         config.isDecompressionEnabled = true
         let decompressionQueue = OperationQueue()
         decompressionQueue.name = "blue.catbird.nuke.decompression"
-        decompressionQueue.qualityOfService = .userInitiated
+        decompressionQueue.qualityOfService = .utility
         decompressionQueue.maxConcurrentOperationCount = 2
         config.imageDecompressingQueue = decompressionQueue
         #endif
@@ -176,7 +177,37 @@ actor ImageLoadingManager {
         config.isStoringPreviewsInMemoryCache = true
         config.isRateLimiterEnabled = true
 
+        let defaultMakeDecoder = config.makeImageDecoder
+        config.makeImageDecoder = { context in
+            guard let base = defaultMakeDecoder(context) else { return nil }
+            return SignpostingImageDecoder(base: base)
+        }
+
         return ImagePipeline(configuration: config)
+    }
+}
+
+/// Wraps Nuke's active decoder with a zero-PII `os_signpost` interval so Instruments tracks
+/// off-main image decode and ImageIO thumbnail downsampling alongside row configuration and layout.
+private struct SignpostingImageDecoder: ImageDecoding {
+    private let base: any ImageDecoding
+
+    init(base: any ImageDecoding) {
+        self.base = base
+    }
+
+    var isAsynchronous: Bool { base.isAsynchronous }
+
+    func decode(_ data: Data) throws -> ImageContainer {
+        let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
+        defer { PerformanceSignposts.endInterval("FeedImageDecode", interval) }
+        return try base.decode(data)
+    }
+
+    func decodePartiallyDownloadedData(_ data: Data) -> ImageContainer? {
+        let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
+        defer { PerformanceSignposts.endInterval("FeedImageDecode", interval) }
+        return base.decodePartiallyDownloadedData(data)
     }
 }
 

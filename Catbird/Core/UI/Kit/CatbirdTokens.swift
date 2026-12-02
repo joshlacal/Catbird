@@ -62,6 +62,17 @@ enum Radius: CGFloat, CaseIterable, Sendable {
 
   /// Pill shape (continuous).
   static var capsule: Capsule { Capsule(style: .continuous) }
+
+  /// Concentric inner corner radius (`outer - inset`) snapped to the Catbird `4/8/12/16/24` scale
+  /// and clamped to `Radius.xs` (`4pt`).
+  func concentricInner(inset: CGFloat) -> Radius {
+    let target = rawValue - inset
+    if target >= Radius.xl.rawValue { return .xl }
+    if target >= Radius.lg.rawValue { return .lg }
+    if target >= Radius.md.rawValue { return .md }
+    if target >= Radius.sm.rawValue { return .sm }
+    return .xs
+  }
 }
 
 extension View {
@@ -75,6 +86,24 @@ extension View {
     clipShape(Radius.capsule)
   }
 }
+
+#if canImport(UIKit)
+import UIKit
+
+extension UIView {
+  /// Applies a Catbird continuous corner radius token to this view's layer.
+  func applyCatbirdCornerRadius(_ radius: Radius) {
+    layer.cornerRadius = radius.value
+    layer.cornerCurve = .continuous
+  }
+
+  /// Applies a capsule (pill) corner radius (`bounds.height / 2`) with `.continuous` curve.
+  func applyCatbirdCapsuleRadius() {
+    layer.cornerRadius = bounds.height / 2
+    layer.cornerCurve = .continuous
+  }
+}
+#endif
 
 // MARK: - Control sizes
 

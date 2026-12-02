@@ -82,6 +82,14 @@ struct FeedFilter: Identifiable, Hashable {
   // Per-author "Originals Only" repost tamer (hides reposts by specific high-repost accounts while keeping their originals)
   private(set) var mutedRepostAuthorDIDs: Set<String> = []
 
+  /// Hide feed posts (except the signed-in user's own) that quote or embed a blocked account.
+  /// Stored under its own scoped key so existing accounts receive the `true` default without
+  /// rewriting legacy `FeedFilterActiveFilters`.
+  private(set) var hideBlockedEmbeds: Bool = true
+
+  /// Hide feed posts (except the signed-in user's own) where `viewer.replyDisabled == true`.
+  private(set) var hideReplyGatedPosts: Bool = false
+
   // Content processors
   private var contentProcessors: [PostContentProcessor] = []
   private var muteWordProcessor: MuteWordProcessor?
@@ -119,6 +127,16 @@ struct FeedFilter: Identifiable, Hashable {
     }
     guard let legacyValue = legacyStringArray(for: base) else { return nil }
     return legacyValue
+  }
+
+  private func migrateBoolIfNeeded(for base: String) -> Bool? {
+    if let scopedValue = defaults.object(forKey: key(base)) as? Bool {
+      return scopedValue
+    }
+    if let legacyValue = defaults.object(forKey: base) as? Bool {
+      return legacyValue
+    }
+    return nil
   }
 
   init(accountDID: String = "", defaults: UserDefaults = UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard) {
@@ -444,6 +462,32 @@ struct FeedFilter: Identifiable, Hashable {
     if let raw = migrateStringIfNeeded(for: "FeedSortMode"), let mode = FeedSortMode(rawValue: raw) {
       sortMode = mode
     }
+    hideBlockedEmbeds = migrateBoolIfNeeded(for: "FeedFilterHideBlockedEmbeds") ?? true
+    hideReplyGatedPosts = migrateBoolIfNeeded(for: "FeedFilterHideReplyGatedPosts") ?? false
+  }
+
+  func setHideBlockedEmbeds(_ enabled: Bool) {
+    guard hideBlockedEmbeds != enabled else { return }
+    hideBlockedEmbeds = enabled
+    guard !isLoadingStoredSettings else { return }
+    defaults.set(enabled, forKey: key("FeedFilterHideBlockedEmbeds"))
+    NotificationCenter.default.post(
+      name: NSNotification.Name("FeedFiltersChanged"),
+      object: self,
+      userInfo: ["accountDID": accountDID]
+    )
+  }
+
+  func setHideReplyGatedPosts(_ enabled: Bool) {
+    guard hideReplyGatedPosts != enabled else { return }
+    hideReplyGatedPosts = enabled
+    guard !isLoadingStoredSettings else { return }
+    defaults.set(enabled, forKey: key("FeedFilterHideReplyGatedPosts"))
+    NotificationCenter.default.post(
+      name: NSNotification.Name("FeedFiltersChanged"),
+      object: self,
+      userInfo: ["accountDID": accountDID]
+    )
   }
 
   private func loadMuteWords() {
@@ -573,11 +617,17 @@ struct FeedFilter: Identifiable, Hashable {
   struct ActiveFilterSignature: Equatable {
     var filterIDs: [String] = []
     var processors: [ObjectIdentifier] = []
+    var hideBlockedEmbeds: Bool = true
+    var hideReplyGatedPosts: Bool = false
   }
 
   var activeFilterSignature: ActiveFilterSignature {
-    ActiveFilterSignature(filterIDs: filters.filter(\.isEnabled).map(\.id),
-      processors: contentProcessors.map { ObjectIdentifier($0 as AnyObject) })
+    ActiveFilterSignature(
+      filterIDs: filters.filter(\.isEnabled).map(\.id),
+      processors: contentProcessors.map { ObjectIdentifier($0 as AnyObject) },
+      hideBlockedEmbeds: hideBlockedEmbeds,
+      hideReplyGatedPosts: hideReplyGatedPosts
+    )
   }
 
   // Get active filters only

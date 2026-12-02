@@ -18,11 +18,19 @@ struct ThreadViewPreference: Codable, Hashable {
 
 /// Represents feed view preference for controlling feed content display
 struct FeedViewPreference: Codable, Hashable {
+  /// Lexicon default for `app.bsky.actor.defs#feedViewPref.hideRepliesByUnfollowed`.
+  static let defaultHideRepliesByUnfollowed = true
+
   let hideReplies: Bool?
   let hideRepliesByUnfollowed: Bool?
   let hideRepliesByLikeCount: Int?
   let hideReposts: Bool?
   let hideQuotePosts: Bool?
+
+  /// Effective value matching `app.bsky.actor.defs#feedViewPref` (`default: true` when omitted).
+  var effectiveHideRepliesByUnfollowed: Bool {
+    hideRepliesByUnfollowed ?? Self.defaultHideRepliesByUnfollowed
+  }
 }
 
 /// Represents a muted word with configuration

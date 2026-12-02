@@ -147,7 +147,7 @@ jobs:
           # per suite at run time (each must run at least one case, and every
           # case must pass) rather than counted from source.
           circle_suites=(
-            CircleAccountErasureTests HostedAccountDeletionCirclesTests
+            CircleAccountErasureTests CircleAppViewConsentTests HostedAccountDeletionCirclesTests
             CircleConfigurationTests CircleCoordinatorCacheTests
             CircleDestinationTests CircleDraftDestinationTests
             CircleFeedCacheIsolationTests CircleFeedModelTests CircleFixWave2Tests

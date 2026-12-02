@@ -113,7 +113,15 @@ import SwiftUI
           attachPost(post)
         }
       }
-      .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+      .background {
+        Color.clear
+          .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $selectedPhotoItem,
+            matching: .images,
+            preferredItemEncoding: .compatible
+          )
+      }
       .onChange(of: selectedPhotoItem) { _, newItem in
         guard let newItem else { return }
         selectedPhotoItem = nil
@@ -121,16 +129,7 @@ import SwiftUI
           guard let sender = imageSender else { return }
           if let embed = await sender.processImage(from: newItem, convoId: conversationId) {
             attachedEmbed = .image(embed)
-            // Load thumbnail for preview
-            if let data = try? await newItem.loadTransferable(type: Data.self),
-               let image = PlatformImage(data: data) {
-              let size = CGSize(width: 64, height: 64)
-              let renderer = CrossPlatformImageRenderer(size: size)
-              imagePreviewUIImage = renderer.image { context in
-                context.interpolationQuality = .high
-                image.draw(in: CGRect(origin: .zero, size: size))
-              }
-            }
+            imagePreviewUIImage = sender.lastPreviewImage
           } else if let error = sender.uploadError {
             imageUploadError = error
             showingImageUploadError = true

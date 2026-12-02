@@ -97,9 +97,7 @@ struct RefinedSearchView: View {
     // MARK: - Main Body
     
     var body: some View {
-        NavigationStack(path: navigationPath) {
-            mainContentContainer
-        }
+        navigationStack
         .onChange(of: selectedTab) { _, newTab in
             handleTabChange(newTab)
             if newTab == 1 {
@@ -172,22 +170,6 @@ struct RefinedSearchView: View {
                 }
             )
         }
-        .sheet(isPresented: $isShowingSuggestedProfiles) {
-            SuggestedProfilesSheet(
-                profiles: viewModel.suggestedProfiles,
-                isLoading: viewModel.isSuggestedProfilesLoading,
-                onSelect: { profile in
-                    isShowingSuggestedProfiles = false
-                    navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
-                },
-                onRefresh: {
-                    Task {
-                        guard let client = appState.atProtoClient else { return }
-                        await viewModel.refreshSuggestedProfiles(client: client)
-                    }
-                }
-            )
-        }
         .sheet(isPresented: $isShowingAddFeedSheet) {
             AddFeedSheet()
                 .presentationDetents([.large])
@@ -225,7 +207,25 @@ struct RefinedSearchView: View {
     }
 
     @ViewBuilder
-    private var mainContentContainer: some View {
+    private var navigationStack: some View {
+        #if os(iOS)
+        AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
+            mainContentContainer(navigationPath: listPath)
+        } destination: { destination, detailPath in
+            destinationView(for: destination, path: detailPath)
+        }
+        #else
+        NavigationStack(path: navigationPath) {
+            mainContentContainer(navigationPath: navigationPath)
+                .navigationDestination(for: NavigationDestination.self) { destination in
+                    destinationView(for: destination, path: navigationPath)
+                }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func mainContentContainer(navigationPath: Binding<NavigationPath>) -> some View {
         @Bindable var bindableViewModel = viewModel
         ZStack {
             // Full-width semantic background layer (respects Dim and Black themes)
@@ -250,7 +250,7 @@ struct RefinedSearchView: View {
                     )
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                mainContentArea
+                mainContentArea(navigationPath: navigationPath)
             }
             .opacity(hidesPageBehindSearchSuggestions ? 0 : 1)
             .allowsHitTesting(!hidesPageBehindSearchSuggestions)
@@ -350,7 +350,7 @@ struct RefinedSearchView: View {
         }
         #endif
         .searchSuggestions {
-            searchSuggestionsContent
+            searchSuggestionsContent(navigationPath: navigationPath)
         }
         // Targets the native suggestions list (the page's own lists set their own
         // background): on iOS it is transparent so the ZStack's themed background
@@ -412,6 +412,22 @@ struct RefinedSearchView: View {
                 }
             )
         }
+        .sheet(isPresented: $isShowingSuggestedProfiles) {
+            SuggestedProfilesSheet(
+                profiles: viewModel.suggestedProfiles,
+                isLoading: viewModel.isSuggestedProfilesLoading,
+                onSelect: { profile in
+                    isShowingSuggestedProfiles = false
+                    navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
+                },
+                onRefresh: {
+                    Task {
+                        guard let client = appState.atProtoClient else { return }
+                        await viewModel.refreshSuggestedProfiles(client: client)
+                    }
+                }
+            )
+        }
         .onChange(of: isShowingCopilot) { wasShowing, isShowing in
             if wasShowing && !isShowing, let proposal = pendingDedicatedProposal {
                 pendingDedicatedProposal = nil
@@ -420,18 +436,15 @@ struct RefinedSearchView: View {
                 }
             }
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-            destinationView(for: destination)
-        }
     }
     
     // Custom contentTypeSegment removed in favor of native .searchScopes
     
-    private var mainContentArea: some View {
+    private func mainContentArea(navigationPath: Binding<NavigationPath>) -> some View {
         Group {
             switch viewModel.searchState {
             case .idle:
-                discoveryView
+                discoveryView(navigationPath: navigationPath)
                     .transition(.opacity)
                     .onAppear { logger.debug("Showing discoveryView") }
                 
@@ -443,13 +456,13 @@ struct RefinedSearchView: View {
                 if hidesPageBehindSearchSuggestions {
                     Color.clear
                 } else {
-                    typeaheadView
+                    typeaheadView(navigationPath: navigationPath)
                         .transition(.opacity)
                         .onAppear { logger.debug("Showing typeaheadView") }
                 }
                 
             case .results:
-                resultsView
+                resultsView(navigationPath: navigationPath)
                     .transition(.opacity)
                     .onAppear { logger.debug("Showing resultsView") }
                 
@@ -465,7 +478,7 @@ struct RefinedSearchView: View {
         }
     }
     
-    private var discoveryView: some View {
+    private func discoveryView(navigationPath: Binding<NavigationPath>) -> some View {
         DiscoveryView(
             viewModel: viewModel,
             path: navigationPath,
@@ -477,15 +490,15 @@ struct RefinedSearchView: View {
         )
     }
     
-     private var typeaheadView: some View {
-         TypeaheadView(
-             viewModel: viewModel,
-             path: navigationPath,
-             searchText: $searchText
-         )
-     }
+    private func typeaheadView(navigationPath: Binding<NavigationPath>) -> some View {
+        TypeaheadView(
+            viewModel: viewModel,
+            path: navigationPath,
+            searchText: $searchText
+        )
+    }
     
-    private var resultsView: some View {
+    private func resultsView(navigationPath: Binding<NavigationPath>) -> some View {
         @Bindable var bindableViewModel = viewModel
         return ResultsView(
             viewModel: viewModel,
@@ -572,11 +585,11 @@ struct RefinedSearchView: View {
     /// the page, on macOS they drop down from the toolbar field. Three distinct
     /// states: typing (query + typeahead), history, and no history yet.
     @ViewBuilder
-    private var searchSuggestionsContent: some View {
+    private func searchSuggestionsContent(navigationPath: Binding<NavigationPath>) -> some View {
         if !trimmedSearchText.isEmpty {
-            typeaheadSuggestions
+            typeaheadSuggestions(navigationPath: navigationPath)
         } else if hasSearchHistory {
-            searchHistorySuggestions
+            searchHistorySuggestions(navigationPath: navigationPath)
         } else {
             SearchHistoryEmptyHint()
                 .modifier(SearchSuggestionRowModifier())
@@ -599,7 +612,7 @@ struct RefinedSearchView: View {
     }
 
     @ViewBuilder
-    private var typeaheadSuggestions: some View {
+    private func typeaheadSuggestions(navigationPath: Binding<NavigationPath>) -> some View {
         let trimmed = trimmedSearchText
         let matchingRecent = matchingRecentSearches
         let profiles = viewModel.typeaheadProfiles
@@ -667,7 +680,7 @@ struct RefinedSearchView: View {
                 ForEach(profiles, id: \.did) { profile in
                     VStack(spacing: 0) {
                         Button {
-                            handleProfileSelection(profile)
+                            handleProfileSelection(profile, navigationPath: navigationPath)
                         } label: {
                             profileSuggestionRow(profile)
                                 .contentShape(Rectangle())
@@ -688,7 +701,7 @@ struct RefinedSearchView: View {
     }
 
     @ViewBuilder
-    private var searchHistorySuggestions: some View {
+    private func searchHistorySuggestions(navigationPath: Binding<NavigationPath>) -> some View {
         if !viewModel.recentProfileSearches.isEmpty {
             RecentProfilesSection(
                 profiles: viewModel.recentProfileSearches,
@@ -787,10 +800,10 @@ struct RefinedSearchView: View {
     // MARK: - Navigation Handling
     
     @ViewBuilder
-    private func destinationView(for destination: NavigationDestination) -> some View {
+    private func destinationView(for destination: NavigationDestination, path: Binding<NavigationPath>) -> some View {
         NavigationHandler.viewForDestination(
             destination,
-            path: navigationPath,
+            path: path,
             appState: appState,
             selectedTab: $selectedTab
         )
@@ -910,7 +923,7 @@ struct RefinedSearchView: View {
         }
     }
     
-    private func handleProfileSelection(_ profile: AppBskyActorDefs.ProfileViewBasic) {
+    private func handleProfileSelection(_ profile: AppBskyActorDefs.ProfileViewBasic, navigationPath: Binding<NavigationPath>) {
         isSearchFieldFocused = false
         viewModel.addRecentProfileSearchBasic(profile: profile)
         navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))

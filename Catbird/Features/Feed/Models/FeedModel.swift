@@ -30,6 +30,8 @@ final class FeedModel: StateInvalidationSubscriber {
   @ObservationIgnored @MainActor private var readingFilterSignature: ReadingLanguageFilterSignature
   @ObservationIgnored private var settingsObservers: [NSObjectProtocol] = []
   @ObservationIgnored private let prepareSlices: @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice]
+  @ObservationIgnored private let settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)?
+  @ObservationIgnored private let settingsReloadOverride: (@MainActor () async -> Void)?
 
   /// Whether this feed's generator accepts interaction feedback, and its DID for proxy routing.
   /// Nil for non-custom feeds and until the generator info for the current feed is known.
@@ -169,9 +171,13 @@ final class FeedModel: StateInvalidationSubscriber {
   init(
     feedManager: FeedManager,
     appState: AppState,
-    prepareSlices: @escaping @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice] = PreparedFeedSlice.prepare
+    prepareSlices: @escaping @Sendable ([FeedSlice]) async throws -> [PreparedFeedSlice] = PreparedFeedSlice.prepare,
+    settingsAccountContextProvider: (@MainActor () -> SettingsFeedRefreshContext?)? = nil,
+    settingsReloadOverride: (@MainActor () async -> Void)? = nil
   ) {
     self.prepareSlices = prepareSlices
+    self.settingsAccountContextProvider = settingsAccountContextProvider
+    self.settingsReloadOverride = settingsReloadOverride
     self.feedManager = feedManager
     self.appState = appState
     self.lastFeedType = feedManager.fetchType
@@ -488,7 +494,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
       // Process posts using FeedTuner (following React Native pattern)
       logger.debug("🔍 About to call feedTuner.tune() with \(fetchedPosts.count) posts")
-      let filterSettings = await getFilterSettings()
+      let filterSettings = await getFilterSettings(for: fetch)
       let slices = await feedTuner.tune(fetchedPosts, filterSettings: filterSettings)
       logger.debug("🔍 FeedTuner returned \(slices.count) slices")
       let newPosts = try await prepareCachedPosts(slices, publication: publication)
@@ -636,7 +642,7 @@ final class FeedModel: StateInvalidationSubscriber {
       )
 
       // Process new posts using FeedTuner
-      let filterSettings = await getFilterSettings()
+      let filterSettings = await getFilterSettings(for: fetchType)
       let newSlices = await feedTuner.tune(fetchedPosts, filterSettings: filterSettings)
       let newCachedPosts = try await prepareCachedPosts(newSlices, publication: publication)
       let existingIds = Set(posts.map { $0.id })
@@ -691,7 +697,7 @@ final class FeedModel: StateInvalidationSubscriber {
       guard let cursor = headCursor, !FeedHeadMerge.overlaps(head, posts) else { break }
       let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: cursor)
       try checkPublication(publication)
-      let filterSettings = await getFilterSettings()
+      let filterSettings = await getFilterSettings(for: fetch)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
       let page = try await prepareCachedPosts(slices, publication: publication)
       let headIDs = Set(head.map(\.id))
@@ -731,7 +737,7 @@ final class FeedModel: StateInvalidationSubscriber {
     do {
       let (pagePosts, pageCursor) = try await feedManager.fetchFeed(fetchType: fetchType, cursor: gap.cursor)
       try checkPublication(publication)
-      let filterSettings = await getFilterSettings()
+      let filterSettings = await getFilterSettings(for: fetchType)
       let slices = await feedTuner.tune(pagePosts, filterSettings: filterSettings)
       let page = try await prepareCachedPosts(slices, publication: publication)
       try checkPublication(publication)
@@ -969,7 +975,11 @@ final class FeedModel: StateInvalidationSubscriber {
   // Filter the current posts and return filtered posts, applying deduplication if active
   @MainActor
   func applyFilters(withSettings filterSettings: FeedFilterSettings) -> [CachedFeedViewPost] {
-    let settings = appState.makeFilterSettings(snapshot: retainedFilterPreferenceSnapshot(), localFilters: filterSettings)
+    let settings = appState.makeFilterSettings(
+      snapshot: retainedFilterPreferenceSnapshot(),
+      localFilters: filterSettings,
+      feedType: lastFeedType
+    )
     return filterCachedPosts(posts, settings: settings,
       hideDuplicateParents: filterSettings.isFilterEnabled(name: "Hide Duplicate Posts"))
   }
@@ -1001,7 +1011,7 @@ final class FeedModel: StateInvalidationSubscriber {
     let publication = publicationIdentity(for: feedType)
     // First process posts using FeedTuner (following React Native pattern)
     logger.debug("🔍 processAndFilterPosts: About to call feedTuner.tune() with \(fetchedPosts.count) posts")
-    let tunerSettings = await getFilterSettings()
+    let tunerSettings = await getFilterSettings(for: feedType)
     let slices = await feedTuner.tune(fetchedPosts, filterSettings: tunerSettings)
     logger.debug("🔍 processAndFilterPosts: FeedTuner returned \(slices.count) slices")
 
@@ -1387,6 +1397,21 @@ final class FeedModel: StateInvalidationSubscriber {
   }
 
   @MainActor
+  private func activeSettingsAccountContext() -> SettingsFeedRefreshContext? {
+    if let settingsAccountContextProvider {
+      return settingsAccountContextProvider()
+    }
+    let manager = AppStateManager.shared
+    guard manager.lifecycle.isAuthenticated, manager.lifecycle.appState === appState,
+          manager.lifecycle.userDID == appState.userDID else { return nil }
+    return SettingsFeedRefreshContext(
+      accountDID: appState.userDID,
+      accountRevision: manager.settingsAccountContextRevision,
+      clientIdentity: appState.atProtoClient.map(ObjectIdentifier.init)
+    )
+  }
+
+  @MainActor
   private func handleSettingsPreferenceChange(
     originDID: String?,
     settingsIdentity: ObjectIdentifier?,
@@ -1395,9 +1420,9 @@ final class FeedModel: StateInvalidationSubscriber {
     isNoOp: Bool = false
   ) {
     guard !isNoOp else { return }
-    let manager = AppStateManager.shared
     guard originDID == appState.userDID,
-          manager.lifecycle.isAuthenticated, manager.lifecycle.appState === appState else { return }
+          let context = activeSettingsAccountContext(),
+          context.accountDID == appState.userDID else { return }
 
     // Scoped invalidation (P011, C10):
     // Local-only / tightening edits (hiddenPosts, mutedWords) only re-filter posts locally without network reload
@@ -1415,28 +1440,25 @@ final class FeedModel: StateInvalidationSubscriber {
       guard settingsIdentity == ObjectIdentifier(appState.appSettings), signature != readingFilterSignature else { return }
     }
     readingFilterSignature = signature
-    let context = SettingsFeedRefreshContext(accountDID: appState.userDID,
-      accountRevision: manager.settingsAccountContextRevision,
-      clientIdentity: appState.atProtoClient.map(ObjectIdentifier.init))
     if settingsRefreshGate == nil { settingsRefreshGate = SettingsFeedRefreshGate() }
     settingsRefreshGate?.request(context: context, isCurrentContext: { [weak self] context in
       guard let self else { return false }
-      let manager = AppStateManager.shared
-      return manager.lifecycle.isAuthenticated && manager.lifecycle.appState === self.appState
-        && manager.lifecycle.userDID == context.accountDID
-        && manager.settingsAccountContextRevision == context.accountRevision
-        && self.appState.atProtoClient.map(ObjectIdentifier.init) == context.clientIdentity
+      return self.activeSettingsAccountContext() == context
     }, isLoading: { [weak self] in
       guard let self else { return false }
       return self.isLoading || self.isLoadingMore || self.isBackgroundRefreshing
     }, prepare: { [weak self] isCurrent in
       guard let self else { return }
-      _ = await self.getFilterSettings()
+      _ = await self.getFilterSettings(for: self.lastFeedType)
       guard isCurrent() else { return }
       let filtered = self.applyFilters(withSettings: self.appState.feedFilterSettings)
-      if filtered.count != self.posts.count { self.posts = filtered }
+      if !Self.samePostInstances(self.posts, filtered) { self.posts = filtered }
     }, reload: { [weak self] in
       guard let self else { return }
+      if let settingsReloadOverride = self.settingsReloadOverride {
+        await settingsReloadOverride()
+        return
+      }
       // The existing loader owns generations, pagination, caps and publication.
       await self.loadFeed(fetch: self.lastFeedType, forceRefresh: true, strategy: .fullRefresh)
     })
@@ -1444,7 +1466,8 @@ final class FeedModel: StateInvalidationSubscriber {
   
   /// Failures retain confirmed account preferences and still honor local/graph filters.
   @MainActor
-  private func getFilterSettings() async -> FeedTunerSettings {
+  private func getFilterSettings(for feedType: FetchType? = nil) async -> FeedTunerSettings {
+    let effectiveFeedType = feedType ?? lastFeedType
     let accountDID = appState.userDID
     let clientIdentity = appState.atProtoClient.map(ObjectIdentifier.init)
     let accountRevision = AppStateManager.shared.settingsAccountContextRevision
@@ -1458,13 +1481,15 @@ final class FeedModel: StateInvalidationSubscriber {
       if try appState.preferencesManager.confirmedFeedFilterPreferences() == nil {
         // A synthesized default empty row is not a confirmed empty mute policy.
         _ = try await appState.preferencesManager.refreshSettingsPreferences(sharingQueuedRead: true)
-        guard isCurrentRead() else { return appState.makeFilterSettings(snapshot: confirmedFilterPreferences) }
+        guard isCurrentRead() else {
+          return appState.makeFilterSettings(snapshot: confirmedFilterPreferences, feedType: effectiveFeedType)
+        }
         _ = retainedFilterPreferenceSnapshot()
       }
     } catch {
       logger.warning("Couldn’t read feed preferences; retaining confirmed account filters: \(error)")
     }
-    return appState.makeFilterSettings(snapshot: confirmedFilterPreferences)
+    return appState.makeFilterSettings(snapshot: confirmedFilterPreferences, feedType: effectiveFeedType)
   }
 
   /// Read-only local authority lookup is also safe at synchronous publication seams.

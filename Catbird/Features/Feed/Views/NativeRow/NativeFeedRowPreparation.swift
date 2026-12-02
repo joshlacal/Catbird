@@ -60,6 +60,12 @@ enum NativeFeedRowPreparation {
     let layout: FeedRowLayoutStore.Prepared?
     /// The native row's time strings, from the same instant as the layout's time text.
     let time: RowTime?
+    /// The quoted post's time strings, if the row carries a native quote embed.
+    let quoteTime: RowTime?
+    /// The parent post's time strings, if the row carries a native 2-post reply parent.
+    let parentTime: RowTime?
+    /// The parent post's quoted-post time strings, if the parent carries a native quote embed.
+    let parentQuoteTime: RowTime?
   }
 
   // MARK: - Running
@@ -77,6 +83,8 @@ enum NativeFeedRowPreparation {
 
   /// Prepares `batch` on the calling thread.
   static func prepare(_ batch: Batch) -> [Prepared] {
+    let interval = PerformanceSignposts.beginInterval("FeedRowPrepareBatch")
+    defer { PerformanceSignposts.endInterval("FeedRowPrepareBatch", interval) }
     var prepared: [Prepared] = []
     prepared.reserveCapacity(batch.entries.count)
     for entry in batch.entries {
@@ -91,15 +99,22 @@ enum NativeFeedRowPreparation {
       }
       guard case .native(let row) = decision else {
         prepared.append(Prepared(
-          postID: entry.postID, signature: entry.signature, decision: decision, layout: nil, time: nil))
+          postID: entry.postID, signature: entry.signature, decision: decision,
+          layout: nil, time: nil, quoteTime: nil, parentTime: nil, parentQuoteTime: nil))
         continue
       }
       let time = RowTime(createdAt: row.createdAt)
+      let quoteTime = row.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
+      let parentTime = row.parentPost.map { RowTime(createdAt: $0.createdAt) }
+      let parentQuoteTime = row.parentPost?.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
       let input = NativeFeedRowCoordinator.layoutInput(
-        for: row, width: batch.width, timeText: time.text, settings: batch.settings)
+        for: row, width: batch.width, timeText: time.text, quoteTimeText: quoteTime?.text,
+        parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text,
+        settings: batch.settings)
       prepared.append(Prepared(
         postID: entry.postID, signature: entry.signature, decision: decision,
-        layout: FeedRowLayoutStore.Prepared(input), time: time))
+        layout: FeedRowLayoutStore.Prepared(input), time: time, quoteTime: quoteTime,
+        parentTime: parentTime, parentQuoteTime: parentQuoteTime))
     }
     return prepared
   }
@@ -120,11 +135,32 @@ enum NativeFeedRowPreparation {
       accessibilityLabel = formatTimeAgo(from: createdAt, forAccessibility: true, relativeTo: now)
 
       let age = now.timeIntervalSince(createdAt)
-      // Recently published rows change at elapsed-minute boundaries. Older dates can
-      // cross a spoken calendar boundary while their compact month or day stays the same.
+      // Recently published rows change at elapsed-minute boundaries. Older dates change either at
+      // local midnight (for RelativeDateTimeFormatter's named day boundaries) or at an elapsed
+      // hour/day boundary (with a 1-hour DST safety margin for multi-day dates).
       if age >= 60, age < 23 * 3600 {
         let nextMinute = floor(age / 60) + 1
         validRange = now..<createdAt.addingTimeInterval(nextMinute * 60)
+      } else if age >= 23 * 3600 {
+        let calendar = Calendar.current
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+          ?? now.addingTimeInterval(3600)
+        let nextElapsed: Date
+        if age < 25 * 3600 {
+          let nextHour = floor(age / 3600) + 1
+          nextElapsed = createdAt.addingTimeInterval(nextHour * 3600)
+        } else {
+          let nextDay = floor(age / 86_400) + 1
+          let safeDayBoundary = createdAt.addingTimeInterval(nextDay * 86_400 - 3600)
+          if safeDayBoundary > now {
+            nextElapsed = safeDayBoundary
+          } else {
+            let nextMinute = floor(age / 60) + 1
+            nextElapsed = createdAt.addingTimeInterval(nextMinute * 60)
+          }
+        }
+        let upper = min(nextMidnight, nextElapsed)
+        validRange = upper > now ? (now..<upper) : nil
       } else {
         validRange = nil
       }

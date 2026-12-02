@@ -54,23 +54,9 @@ enum ConcentricCornerRadius {
     inset: CGFloat,
     minimum: Radius = minimumNested
   ) -> Radius {
-    let clampedInset = max(0, inset)
-    let target = outer.value - clampedInset
-    let floorValue = min(minimum.value, outer.value)
-    let candidates = Radius.allCases.filter { $0.value <= outer.value }
-
-    if let match = candidates
-      .filter({ $0.value <= target + 0.001 })
-      .max(by: { $0.value < $1.value }),
-      match.value >= floorValue
-    {
-      return match
-    }
-
-    return candidates
-      .filter { $0.value >= floorValue }
-      .min(by: { $0.value < $1.value })
-      ?? minimum
+    let inner = outer.concentricInner(inset: max(0, inset))
+    let floor = minimum.value <= outer.value ? minimum : outer
+    return inner.value >= floor.value ? inner : floor
   }
 
   /// Resolves the corner radius for a quote container given the enclosing

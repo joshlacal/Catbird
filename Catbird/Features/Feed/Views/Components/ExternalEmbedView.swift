@@ -400,6 +400,8 @@ struct ExternalEmbedView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Space.sm)
                     .padding(.vertical, Space.xs)
+                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("externalEmbed.hide")
