@@ -41,6 +41,7 @@ struct NewConversationView: View {
   // MARK: - State
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var kindModel: NewConversationKindModel?
   @State private var didApplyPreselection = false
   @State private var showingIntroduction = false
@@ -223,7 +224,7 @@ struct NewConversationView: View {
             EmptyView()
           } else if step == .configureGroup {
             Button("Back") {
-              withAnimation(.spring(response: 0.25)) {
+              Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
                 step = .selectContacts
               }
             }
@@ -347,7 +348,7 @@ struct NewConversationView: View {
         participants: orderedSelectedParticipants,
         kind: .bluesky,
         onEditSelection: {
-          withAnimation(.spring(response: 0.25)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
             step = .selectContacts
           }
         }
@@ -395,7 +396,7 @@ struct NewConversationView: View {
         isResolvingSmartSplit: isResolvingSmartSplit,
         truncatedOverflowCount: truncatedOverflowCount,
         onEditSelection: {
-          Motion.withAnimation(Motion.enter, reduceMotion: false) {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
             step = .selectContacts
           }
         }
@@ -492,7 +493,7 @@ struct NewConversationView: View {
         if !isBlueskyGroup && selectedDIDs.isEmpty {
           creationTask = Task { await createMLSGroup() }
         } else {
-          Motion.withAnimation(Motion.enter, reduceMotion: false) {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
             step = .configureGroup
           }
           if !isBlueskyGroup {
@@ -535,7 +536,7 @@ struct NewConversationView: View {
     switch (mode, step) {
     case (.blueskyGroup, .selectContacts):
       Button("Next") {
-        Motion.withAnimation(Motion.enter, reduceMotion: false) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
           step = .configureGroup
         }
       }
@@ -549,7 +550,7 @@ struct NewConversationView: View {
       .appFont(AppTextRole.body.weight(.semibold))
     case (.catbirdGroup, .selectContacts) where mlsEnabled:
       Button("Next") {
-        Motion.withAnimation(Motion.enter, reduceMotion: false) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
           step = .configureGroup
         }
         scheduleSmartSplitResolution()
