@@ -130,15 +130,15 @@ struct MLSChatDiagnosticsView: View {
   private var emptyStateSection: some View {
     Section {
       VStack(spacing: 12) {
-        Image(systemName: "checkmark.shield.fill")
+        Image(systemName: "stethoscope")
           .appFont(size: 36)
-          .foregroundStyle(.green)
-          .padding(.top, 16)
+          .foregroundStyle(.secondary)
+          .padding(.top, Space.lg)
 
         Text("No Diagnostic Events")
           .appFont(AppTextRole.headline)
 
-        Text("Encrypted chat is healthy. No delivery failures, coordination errors, or recovery pauses have been recorded.")
+        Text("No events have been recorded. Pending group setup is shown on the Group Details screen.")
           .multilineTextAlignment(.center)
           .foregroundStyle(.secondary)
           .appFont(AppTextRole.caption)

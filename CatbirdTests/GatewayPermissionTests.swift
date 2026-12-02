@@ -51,8 +51,12 @@ struct GatewayPermissionTests {
     #expect(GatewayPermission.identityHandle.rawValue == "identity:handle")
     #expect(GatewayPermission.accountEmailManage.rawValue == "account:email?action=manage")
     #expect(GatewayPermission.accountStatusManage.rawValue == "account:status?action=manage")
+    #expect(GatewayPermission.circleSpaces.rawValue.hasPrefix("space:blue.catbird.circle?"))
+    #expect(GatewayPermission.circleEncryptedSpaces.rawValue.hasPrefix("space:blue.catbird.circle.encrypted?"))
+    #expect(GatewayPermission.webTiles.rawValue == "repo:ing.dasl.masl?action=create")
     #expect(GatewayPermission.identityHandle.scopeString == "identity:handle")
-    #expect(GatewayPermission.allCases.count == 3)
+    #expect(GatewayPermission.webTiles.scopeString == "repo:ing.dasl.masl?action=create")
+    #expect(GatewayPermission.allCases.count == 6)
     #expect(GatewayPermission.permissionCallbackURL == URL(string: "https://catbird.blue/oauth/permission-callback")!)
   }
 

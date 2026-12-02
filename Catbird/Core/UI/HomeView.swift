@@ -48,10 +48,10 @@ struct HomeView: View {
     }
       .onAppear {
         sceneContext.navigationManager.updateCurrentTab(0)
-        // Sync isRootView on appear to recover from any stale state
-        let currentPathCount = navigationPath.wrappedValue.count
-        if currentPathCount == 0 && !isRootView {
-          isRootView = true
+        // Sync isRootView on appear to recover from any stale or pre-populated state
+        let expectedIsRoot = navigationPath.wrappedValue.count == 0
+        if isRootView != expectedIsRoot {
+          isRootView = expectedIsRoot
         }
       }
       .onChange(of: selectedTab) { _, newTab in
@@ -117,8 +117,8 @@ struct HomeView: View {
     }
     .navigationSplitViewStyle(.balanced)
     #else
-    NavigationStack(path: navigationPath) {
-      feedContentView(navigationPath: navigationPath)
+    AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
+      feedContentView(navigationPath: listPath)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .platformIgnoresSafeArea()
@@ -142,15 +142,14 @@ struct HomeView: View {
           trailingToolbarContent
         }
         #endif
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(
-            destination,
-            path: navigationPath,
-            appState: appState,
-            selectedTab: .constant(0)
-          )
-          .ensureDeepNavigationFonts()
-        }
+    } destination: { destination, detailPath in
+      NavigationHandler.viewForDestination(
+        destination,
+        path: detailPath,
+        appState: appState,
+        selectedTab: .constant(0)
+      )
+      .ensureDeepNavigationFonts()
     }
     #endif
   }

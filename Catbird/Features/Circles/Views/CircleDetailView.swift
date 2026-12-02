@@ -63,10 +63,11 @@ struct CircleDetailView: View {
     }
     .task {
       if model == nil {
+        let currentDID = appState.userDID
         let newModel = CircleFeedModel(
           service: appState.circleService,
           space: circle.uri,
-          accountDID: appState.userDID ?? "",
+          accountDID: currentDID,
           activeDIDProvider: { AppStateManager.shared.lifecycle.userDID },
           openerProvider: { [weak appState] in appState?.circlePostOpener() },
           ownerHandleResolver: appState.circleOwnerHandleResolver
@@ -75,7 +76,18 @@ struct CircleDetailView: View {
         do {
           try await newModel.load()
         } catch {
-          self.errorMessage = error.localizedDescription
+          let typed = error as? CircleError
+          if newModel.accessState == .needsAuthorization {
+            if (typed == .authRequired || typed == .notAuthorized),
+               !currentDID.isEmpty,
+               !authCoordinator.needsAuthorization(for: currentDID) {
+              self.errorMessage = CircleManagementCopy.feedConsentNotAccepted
+            } else {
+              self.errorMessage = nil
+            }
+          } else {
+            self.errorMessage = error.localizedDescription
+          }
         }
       }
     }
@@ -195,7 +207,9 @@ struct CircleDetailView: View {
     ContentUnavailableView {
       Label("Authorize Circles", systemImage: "lock.shield")
     } description: {
-      if case .failed(let message) = authCoordinator.state {
+      if let errorMessage {
+        Text(errorMessage)
+      } else if case .failed(let message) = authCoordinator.state {
         Text(message)
       } else {
         Text(
@@ -205,10 +219,26 @@ struct CircleDetailView: View {
     } actions: {
       Button("Authorize") {
         Task {
-          guard let did = try? DID(didString: appState.userDID) else { return }
-          await authCoordinator.authorize(did: did, using: webAuthenticationSession)
-          if authCoordinator.state == .authorized {
-            try? await model.load()
+          errorMessage = nil
+          let currentDID = appState.userDID
+          guard !currentDID.isEmpty, let did = try? DID(didString: currentDID) else { return }
+          if authCoordinator.needsAuthorization(for: currentDID) {
+            await authCoordinator.authorize(did: did, using: webAuthenticationSession)
+          }
+          guard !authCoordinator.needsAuthorization(for: currentDID) else { return }
+          do {
+            try await model.load()
+            if model.accessState == .active {
+              errorMessage = nil
+            }
+          } catch {
+            let typed = error as? CircleError
+            if (typed == .authRequired || typed == .notAuthorized),
+               !authCoordinator.needsAuthorization(for: currentDID) {
+              errorMessage = CircleManagementCopy.feedConsentNotAccepted
+            } else {
+              errorMessage = error.localizedDescription
+            }
           }
         }
       }

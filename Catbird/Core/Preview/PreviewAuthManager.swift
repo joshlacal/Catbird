@@ -100,11 +100,7 @@ final class PreviewAuthManager {
       logger.info("Authenticating preview client for: \(creds.handle)")
 
       do {
-        let oauthConfig = OAuthConfiguration(
-          clientId: "https://catbird.blue/oauth-client-metadata.json",
-          redirectUri: "https://catbird.blue/oauth/callback",
-          scope: "atproto transition:generic transition:chat.bsky"
-        )
+        let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
 
         let newClient = try await ATProtoClient(
           baseURL: URL(string: "https://bsky.social")!,

@@ -31,10 +31,12 @@ struct FeedTunerSettings {
   let mutedUsers: Set<String>
   let blockedUsers: Set<String>
 
-  // Quick filter settings from QuickFilterSheet
+  // Quick filter settings from QuickFilterSheet / FeedFilterSettings
   let hideLinks: Bool
   let onlyTextPosts: Bool
   let onlyMediaPosts: Bool
+  let hideBlockedEmbeds: Bool
+  let hideReplyGatedPosts: Bool
 
   // Post hiding
   let hiddenPosts: Set<String>
@@ -60,6 +62,8 @@ struct FeedTunerSettings {
     hideLinks: Bool,
     onlyTextPosts: Bool,
     onlyMediaPosts: Bool,
+    hideBlockedEmbeds: Bool = true,
+    hideReplyGatedPosts: Bool = false,
     hiddenPosts: Set<String>,
     currentUserDid: String?,
     moderationPolicy: ModerationPolicy = .failClosed
@@ -79,6 +83,8 @@ struct FeedTunerSettings {
     self.hideLinks = hideLinks
     self.onlyTextPosts = onlyTextPosts
     self.onlyMediaPosts = onlyMediaPosts
+    self.hideBlockedEmbeds = hideBlockedEmbeds
+    self.hideReplyGatedPosts = hideReplyGatedPosts
     self.hiddenPosts = hiddenPosts
     self.currentUserDid = currentUserDid
     self.moderationPolicy = moderationPolicy
@@ -97,6 +103,8 @@ struct FeedTunerSettings {
     hideLinks: false,
     onlyTextPosts: false,
     onlyMediaPosts: false,
+    hideBlockedEmbeds: true,
+    hideReplyGatedPosts: false,
     hiddenPosts: [],
     currentUserDid: nil
   )
@@ -258,17 +266,62 @@ actor FeedTuner {
         }
       }
 
-      // Match raw-entry filtering: a followed author's self-thread is followed
-      // context too. Do not count the reply author alone as original context.
+      // Match raw-entry filtering: allow pure self-threads by a followed author
+      // or direct replies to another followed account (or self), while letting
+      // explicit reposts be governed by `hideReposts`.
       if settings.hideRepliesByUnfollowed {
-        guard let replyItem = slice.items.last else { return nil }
-        let isOwnReply = replyItem.post.author.did.didString() == settings.currentUserDid
-        if !isOwnReply {
-          let followsContext = slice.items.dropLast().contains { item in
-            item.post.author.viewer?.following != nil
-              || item.post.author.did.didString() == settings.currentUserDid
+        let isRepost: Bool
+        if case .appBskyFeedDefsReasonRepost = slice.reason {
+          isRepost = true
+        } else {
+          isRepost = false
+        }
+        if !isRepost {
+          guard let replyItem = slice.items.last else { return nil }
+          let preceding = slice.items.dropLast()
+          let authorDID = replyItem.post.author.did.didString()
+          let replyParentURI = replyItem.record.reply?.parent.uri.uriString()
+          let replyRootURI = replyItem.record.reply?.root.uri.uriString()
+          let parentItem: FeedSliceItem? = if let replyParentURI {
+            preceding.last { $0.id == replyParentURI }
+          } else {
+            preceding.last
           }
-          if !followsContext { return nil }
+          let rootItem: FeedSliceItem? = if let replyRootURI {
+            preceding.first { $0.id == replyRootURI }
+          } else {
+            preceding.first
+          }
+          let originalParentAuthor: AppBskyActorDefs.ProfileViewBasic? = {
+            guard preceding.isEmpty,
+                  case .appBskyFeedDefsPostView(let parentPost) = slice.originalReply?.parent else {
+              return nil
+            }
+            return parentPost.author
+          }()
+          let originalRootAuthor: AppBskyActorDefs.ProfileViewBasic? = {
+            guard preceding.isEmpty,
+                  case .appBskyFeedDefsPostView(let rootPost) = slice.originalReply?.root else {
+              return nil
+            }
+            return rootPost.author
+          }()
+          let resolvedParentAuthor = parentItem?.post.author ?? originalParentAuthor
+          let resolvedRootAuthor = rootItem?.post.author ?? originalRootAuthor
+          let resolvedGrandparentAuthor = replyItem.parentAuthor ?? slice.originalReply?.grandparentAuthor
+          let allows = ContentFilterService.allowsReplyUnderUnfollowedFilter(
+            authorDID: authorDID,
+            parentAuthor: resolvedParentAuthor,
+            rootAuthor: resolvedRootAuthor,
+            grandparentAuthor: resolvedGrandparentAuthor,
+            currentUserDid: settings.currentUserDid
+          )
+          guard allows else { return nil }
+          if resolvedParentAuthor?.did.didString() == authorDID,
+             authorDID != settings.currentUserDid,
+             !preceding.allSatisfy({ $0.post.author.did.didString() == authorDID }) {
+            return nil
+          }
         }
       }
 
@@ -279,6 +332,29 @@ actor FeedTuner {
           return nil
         }
       }
+    }
+
+    let normalizedCurrentUserDid = settings.currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
+    let mainAuthorDID = slice.items.last?.post.author.did.didString()
+    let isOwnMainPost = normalizedCurrentUserDid != nil && mainAuthorDID == normalizedCurrentUserDid
+
+    if settings.hideBlockedEmbeds && !isOwnMainPost {
+      if slice.items.contains(where: { ContentFilterService.containsBlockedEmbed($0.post, blockedUsers: settings.blockedUsers) }) {
+        return nil
+      }
+      if case .appBskyFeedDefsPostView(let parentPost) = slice.originalReply?.parent,
+         ContentFilterService.containsBlockedEmbed(parentPost, blockedUsers: settings.blockedUsers) {
+        return nil
+      }
+      if case .appBskyFeedDefsPostView(let rootPost) = slice.originalReply?.root,
+         ContentFilterService.containsBlockedEmbed(rootPost, blockedUsers: settings.blockedUsers) {
+        return nil
+      }
+    }
+
+    if settings.hideReplyGatedPosts && !isOwnMainPost,
+       slice.items.last?.post.viewer?.replyDisabled == true {
+      return nil
     }
 
     // Single-item slices already passed ContentFilterService's muted-word and local post-type checks.
@@ -509,7 +585,8 @@ actor FeedTuner {
       feedPostUri: feedPostUri,
       reason: feedPost.reason,
       feedContext: feedPost.feedContext,
-      reqId: feedPost.reqId
+      reqId: feedPost.reqId,
+      originalReply: parentPostAndRecord == nil ? reply : nil
     )
   }
 

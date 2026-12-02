@@ -40,6 +40,7 @@ final class CircleFeedModel {
   let space: SpaceRef?
   let accountDID: String
   private let cache: CircleFeedCache
+  @ObservationIgnored private let authCoordinator: CircleAppViewAuthCoordinator
   private let activeDIDProvider: (@MainActor () -> String?)?
   @ObservationIgnored private let openerProvider: (@MainActor () -> CirclePostOpener?)?
   @ObservationIgnored private let ownerHandleResolver: (@Sendable (DID) async -> String?)?
@@ -54,6 +55,7 @@ final class CircleFeedModel {
     space: SpaceRef? = nil,
     accountDID: String = "",
     cache: CircleFeedCache = .shared,
+    authCoordinator: CircleAppViewAuthCoordinator? = nil,
     activeDIDProvider: (@MainActor () -> String?)? = nil,
     openerProvider: (@MainActor () -> CirclePostOpener?)? = nil,
     ownerHandleResolver: (@Sendable (DID) async -> String?)? = nil
@@ -62,6 +64,7 @@ final class CircleFeedModel {
     self.space = space
     self.accountDID = accountDID
     self.cache = cache
+    self.authCoordinator = authCoordinator ?? .shared
     self.activeDIDProvider = activeDIDProvider
     self.openerProvider = openerProvider
     self.ownerHandleResolver = ownerHandleResolver
@@ -228,6 +231,7 @@ final class CircleFeedModel {
       self.cursor = page.cursor
       self.accessState = .active
       self.error = nil
+      authCoordinator.confirmGrant(for: accountDID)
       let storedPage = CircleFeedPage(items: self.items, cursor: self.cursor)
       await cache.store(storedPage, accountDID: accountDID, space: space, generation: cacheGeneration)
     } catch {
@@ -253,6 +257,7 @@ final class CircleFeedModel {
       case .authRequired, .notAuthorized:
         // The AppView holds no grant for this account. Recoverable by
         // authorizing it; explicitly NOT a purge and NOT a Space deletion.
+        _ = authCoordinator.reportRefusal(for: accountDID)
         self.accessState = .needsAuthorization
       default:
         break
@@ -290,6 +295,7 @@ final class CircleFeedModel {
       self.items.append(contentsOf: filteredNewItems)
       self.cursor = nextPage.cursor
       self.error = nil
+      authCoordinator.confirmGrant(for: accountDID)
 
       let updatedPage = CircleFeedPage(items: self.items, cursor: self.cursor)
       await cache.store(updatedPage, accountDID: accountDID, space: space, generation: cacheGeneration)
@@ -312,6 +318,9 @@ final class CircleFeedModel {
         }
       case .unsupportedPDS, .protocolRevisionMismatch:
         self.accessState = .unsupported
+      case .authRequired, .notAuthorized:
+        _ = authCoordinator.reportRefusal(for: accountDID)
+        self.accessState = .needsAuthorization
       default:
         break
       }

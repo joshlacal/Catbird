@@ -1,0 +1,178 @@
+import CatbirdMLSCore
+import Foundation
+import Petrel
+import Testing
+@testable import Catbird
+
+@Suite("Catbird OAuth Scopes Tests")
+struct CatbirdOAuthScopesTests {
+  @Test("Legacy sign-in profile matches pre-permissions catch-all scopes")
+  func legacyProfileExactScopes() {
+    #expect(
+      CatbirdOAuthScopes.signInScopes(for: .legacy) == [
+        "atproto",
+        "transition:generic",
+        "transition:chat.bsky",
+      ]
+    )
+    #expect(
+      CatbirdOAuthScopes.scopeString(for: .legacy) == "atproto transition:generic transition:chat.bsky"
+    )
+  }
+
+  @Test("Granular sign-in profile replaces transition scopes and omits unpublished chat include")
+  func granularProfileExactScopes() {
+    let scopes = CatbirdOAuthScopes.signInScopes(for: .granular)
+    #expect(
+      scopes == [
+        "atproto",
+        "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview",
+        "include:chat.bsky.authFullChatClient?aud=did:web:api.bsky.chat%23bsky_chat",
+        "blob:*/*",
+        "rpc:com.atproto.moderation.createReport?aud=*",
+        "rpc:app.bsky.video.getUploadLimits?aud=*",
+        "rpc:app.bsky.video.uploadVideo?aud=*",
+        "rpc:com.atproto.repo.uploadBlob?aud=*",
+        "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
+        "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
+        "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
+        "repo:blue.catbird.chat.declaration",
+      ]
+    )
+    #expect(!scopes.contains("transition:generic"))
+    #expect(!scopes.contains("transition:chat.bsky"))
+    #expect(!scopes.contains(where: { $0.hasPrefix("include:blue.catbird.chat.authFull") }))
+  }
+
+  @Test("Granular RPC and include scopes never use bare-DID aud values")
+  func granularScopesHaveValidAudiencesAndTokens() {
+    let scopes = CatbirdOAuthScopes.signInScopes(for: .granular, includeSpaces: true)
+    #expect(Set(scopes).count == scopes.count)
+
+    for scope in scopes {
+      #expect(!scope.isEmpty)
+      #expect(!scope.contains(where: { $0.isWhitespace }))
+
+      guard let queryIndex = scope.firstIndex(of: "?") else { continue }
+      let query = String(scope[scope.index(after: queryIndex)...])
+      for pair in query.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1)
+        guard kv.count == 2, kv[0] == "aud" else { continue }
+        let aud = String(kv[1])
+        if aud != "*" {
+          #expect(
+            aud.contains("%23") || aud.contains("#"),
+            "ATProto OAuth aud parameter must be '*' or did#fragment, got: \(scope)"
+          )
+        }
+      }
+    }
+  }
+
+  @Test("Combining sign-in scopes with Spaces scopes deduplicates shared tokens")
+  func includeSpacesDeduplicatesSharedTokens() {
+    let granularWithSpaces = CatbirdOAuthScopes.signInScopes(for: .granular, includeSpaces: true)
+    #expect(granularWithSpaces.filter { $0 == "atproto" }.count == 1)
+    #expect(granularWithSpaces.filter { $0 == "blob:*/*" }.count == 1)
+    #expect(Set(granularWithSpaces).count == granularWithSpaces.count)
+    #expect(Set(granularWithSpaces).isSuperset(of: Set(MLSAppGroupStorage.requiredSpacesScopes)))
+
+    let legacyWithSpaces = CatbirdOAuthScopes.signInScopes(for: .legacy, includeSpaces: true)
+    #expect(legacyWithSpaces.filter { $0 == "atproto" }.count == 1)
+    #expect(Set(legacyWithSpaces).count == legacyWithSpaces.count)
+    #expect(Set(legacyWithSpaces).isSuperset(of: Set(MLSAppGroupStorage.requiredSpacesScopes)))
+  }
+
+  @Test("Default sign-in profile stays legacy for live safety until client metadata updates")
+  func activeProfileDefaultsAndOverrides() throws {
+    let suiteName = "test-catbird-oauth-scopes-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    #expect(CatbirdOAuthScopes.defaultSignInProfile == .legacy)
+    #expect(CatbirdOAuthScopes.activeSignInProfile(defaults: defaults, environment: [:]) == .legacy)
+
+    defaults.set(true, forKey: CatbirdOAuthScopes.granularScopesOverrideDefaultsKey)
+    #expect(CatbirdOAuthScopes.activeSignInProfile(defaults: defaults, environment: [:]) == .granular)
+
+    // Environment variable overrides UserDefaults in either direction.
+    #expect(
+      CatbirdOAuthScopes.activeSignInProfile(
+        defaults: defaults,
+        environment: [CatbirdOAuthScopes.granularScopesEnvironmentKey: "0"]
+      ) == .legacy
+    )
+    defaults.set(false, forKey: CatbirdOAuthScopes.granularScopesOverrideDefaultsKey)
+    #expect(
+      CatbirdOAuthScopes.activeSignInProfile(
+        defaults: defaults,
+        environment: [CatbirdOAuthScopes.granularScopesEnvironmentKey: "1"]
+      ) == .granular
+    )
+  }
+
+  @Test("makeConfiguration populates clientId, redirectUri, and deduplicated scope")
+  func makeConfigurationBuildsCanonicalConfig() {
+    let config = CatbirdOAuthScopes.makeConfiguration(profile: .granular, includeSpaces: true)
+    #expect(config.clientId == CatbirdOAuthScopes.clientID)
+    #expect(config.redirectUri == CatbirdOAuthScopes.redirectURI)
+    #expect(
+      config.scope == CatbirdOAuthScopes.scopeString(for: .granular, includeSpaces: true)
+    )
+  }
+
+  @Test("Progressive permission checks succeed against verbatim and expanded granular grants")
+  @MainActor
+  func gatewayPermissionChecksWorkWithGranularAndExpandedGrants() async throws {
+    let suiteName = "test-auth-granular-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let authManager = AuthenticationManager(userDefaults: defaults)
+    let client = try await ATProtoClient(
+      baseURL: URL(string: "https://bsky.social")!,
+      oauthConfig: CatbirdOAuthScopes.makeConfiguration(profile: .granular),
+      namespace: "blue.catbird.test.granular",
+      authMode: .legacy,
+      userAgent: "CatbirdTest/1.0"
+    )
+    authManager.setAuthenticatedForTesting(did: "did:plc:granular1234", client: client)
+
+    // Case 1: server preserves verbatim include: scopes plus upgrade scope.
+    let verbatimGranularGrant = Set(CatbirdOAuthScopes.granularSignInScopes)
+      .union([GatewayPermission.webTiles.rawValue, GatewayPermission.accountEmailManage.rawValue])
+    #expect(CatbirdOAuthScopes.hasGrantedPermission(.webTiles, in: verbatimGranularGrant))
+    #expect(CatbirdOAuthScopes.hasGrantedPermission(.accountEmailManage, in: verbatimGranularGrant))
+    #expect(!CatbirdOAuthScopes.hasGrantedPermission(.identityHandle, in: verbatimGranularGrant))
+
+    authManager.fetchGrantedScopesHook = { _ in verbatimGranularGrant }
+    var presented = 0
+    try await authManager.ensureGatewayPermission(.webTiles) { _ in
+      presented += 1
+      return GatewayPermission.permissionCallbackURL
+    }
+    #expect(presented == 0)
+
+    // Case 2: server expands include: into concrete rpc/repo scopes and returns upgraded scope verbatim.
+    let expandedBaseGrant: Set<String> = [
+      "atproto",
+      "rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.actor.getProfile&lxm=app.bsky.feed.getTimeline",
+      "repo?collection=app.bsky.feed.post&collection=app.bsky.graph.follow",
+      "blob:*/*",
+    ]
+    authManager.fetchGrantedScopesHook = { _ in expandedBaseGrant }
+    authManager.startGatewayScopeUpgradeHook = { requested, _, _ in
+      #expect(requested == [GatewayPermission.webTiles.rawValue])
+      return URL(string: "https://nest.catbird.blue/auth/upgrade?session=webtiles")!
+    }
+    authManager.completeGatewayScopeUpgradeHook = { _, _ in
+      expandedBaseGrant.union([GatewayPermission.webTiles.rawValue])
+    }
+
+    try await authManager.ensureGatewayPermission(.webTiles) { _ in
+      presented += 1
+      return GatewayPermission.permissionCallbackURL
+    }
+    #expect(presented == 1)
+  }
+}

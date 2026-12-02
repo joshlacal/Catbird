@@ -287,16 +287,25 @@ struct MLSImageView: View {
   @ViewBuilder
   private func errorView(_ message: String) -> some View {
     let size = placeholderSize
-    VStack(spacing: 4) {
-      Image(systemName: "exclamationmark.triangle")
-        .appFont(AppTextRole.title2)
-        .foregroundStyle(.secondary)
-      Text(message)
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
+    Button {
+      Task { await loadImage() }
+    } label: {
+      VStack(spacing: 4) {
+        Image(systemName: "exclamationmark.triangle")
+          .appFont(AppTextRole.title2)
+          .foregroundStyle(.secondary)
+        Text(message)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
+        Text("Tap to retry")
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(.tertiary)
+      }
+      .frame(width: size.width, height: size.height)
+      .background(.quaternary, in: RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
     }
-    .frame(width: size.width, height: size.height)
-    .background(.quaternary, in: RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .buttonStyle(.plain)
   }
 
   // MARK: - Diagnostics
@@ -371,10 +380,15 @@ struct MLSImageView: View {
     do {
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: imageEmbed.blobId,
-        using: appState.client
+        using: appState.client,
+        actorDeviceId: appState.resolvedMLSDeviceID(),
+        environment: MLSSpaceBlobLocator.mlsEnvironment(for: userDID)
       )
 
       guard (200...299).contains(fetchResult.responseCode), let ciphertext = fetchResult.data else {
+        mlsImageViewLogger.error(
+          "Encrypted image fetch returned HTTP \(fetchResult.responseCode) for blob=\(imageEmbed.blobId, privacy: .private)"
+        )
         if fetchResult.responseCode == 404 {
           loadState = .expired
         } else {
@@ -430,8 +444,13 @@ struct MLSImageView: View {
       image = thumbnail
       loadState = .loaded
     } catch is BlobCryptoError {
+      mlsImageViewLogger.error("Encrypted image decrypt/hash verification failed for blob=\(imageEmbed.blobId, privacy: .private)")
+      loadState = .error(String(localized: "Image could not be verified", comment: "Error when an encrypted image attachment fails cryptographic verification"))
+    } catch MLSSpaceBlobLocatorError.cidMismatch {
+      mlsImageViewLogger.error("Encrypted image CID verification failed for blob=\(imageEmbed.blobId, privacy: .private)")
       loadState = .error(String(localized: "Image could not be verified", comment: "Error when an encrypted image attachment fails cryptographic verification"))
     } catch {
+      mlsImageViewLogger.error("Encrypted image load failed: \(error.localizedDescription, privacy: .public)")
       loadState = .error(String(localized: "Could not load image"))
     }
   }

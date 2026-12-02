@@ -465,6 +465,7 @@ struct CircleManagementView: View {
             isAuthorizingActivation = true
             Task {
               defer { isAuthorizingActivation = false }
+              var startedRetry = false
               do {
                 let currentDID = appState.userDID
                 guard currentDID == vm.userDID,
@@ -478,11 +479,14 @@ struct CircleManagementView: View {
                 guard appStateManager.lifecycle.userDID == currentDID else {
                   throw GatewayPermissionError.stateChanged
                 }
+                startedRetry = true
                 try await vm.retryActivation()
               } catch is CancellationError {
                 // Keep the existing Space available for another authorization attempt.
               } catch {
-                vm.state = .activationFailed(message: error.localizedDescription)
+                if !startedRetry {
+                  vm.state = .activationFailed(message: error.localizedDescription)
+                }
               }
             }
           }
