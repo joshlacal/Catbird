@@ -130,7 +130,8 @@ enum MLSSpaceBlobLocator {
     let spaceURI = locator.space.uriString()
     if locator.space.spaceType == MLSSpaceBlobFetcher.personalMailboxSpaceType {
       let status = try await coordinator.labyrinthStatus()
-      guard status.mailboxSpaceUri == spaceURI, locator.repo.didString() == coordinator.accountDid else {
+      guard LegacySpaceURI.normalized(status.mailboxSpaceUri) == spaceURI,
+            locator.repo.didString() == coordinator.accountDid else {
         throw MLSSpaceBlobLocatorError.unauthorizedSpace
       }
     } else {
@@ -147,7 +148,8 @@ enum MLSSpaceBlobLocator {
         try Task.checkCancellation()
         let page = try await coordinator.listConversations(beforeUpdatedMs: cursor, limit: 500)
         if let conversation = page.first(where: { $0.conversationId == conversationID }) {
-          guard conversation.spaceUri == spaceURI else {
+          guard let verifiedSpaceURI = conversation.spaceUri,
+                LegacySpaceURI.normalized(verifiedSpaceURI) == spaceURI else {
             throw MLSSpaceBlobLocatorError.unauthorizedSpace
           }
           break
@@ -162,6 +164,7 @@ enum MLSSpaceBlobLocator {
     return try await MLSSpaceBlobFetcher.shared.fetchEncryptedBlob(
       blobId: blobId,
       using: client,
+      authorizedAccountDID: coordinator.accountDid,
       actorDeviceId: actorDeviceId,
       environment: environment
     )
