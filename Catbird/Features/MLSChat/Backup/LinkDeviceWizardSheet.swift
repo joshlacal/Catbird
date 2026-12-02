@@ -124,9 +124,31 @@ struct PairingQRScannerSheet: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
+  private enum CameraAccessState {
+    case checking
+    case authorized
+    case denied
+  }
+
   @State private var scanSession = 0
   @State private var invalidNotice: String?
-  @State private var cameraAuthorized = true
+  @State private var cameraAccessState: CameraAccessState
+
+  init(onScannedPayload: @escaping (PairingQRPayload) -> Void) {
+    self.onScannedPayload = onScannedPayload
+    #if os(iOS)
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized:
+      _cameraAccessState = State(initialValue: .authorized)
+    case .notDetermined:
+      _cameraAccessState = State(initialValue: .checking)
+    default:
+      _cameraAccessState = State(initialValue: .denied)
+    }
+    #else
+    _cameraAccessState = State(initialValue: .denied)
+    #endif
+  }
 
   var body: some View {
     NavigationStack {
@@ -174,9 +196,24 @@ struct PairingQRScannerSheet: View {
   @ViewBuilder
   private var scannerContent: some View {
     #if os(iOS) && canImport(VisionKit)
-    if #available(iOS 16.0, *), cameraAuthorized, DataScannerViewController.isSupported {
-      DataScannerRepresentable(session: scanSession) { raw in
-        handleScannedRaw(raw)
+    if #available(iOS 16.0, *), DataScannerViewController.isSupported {
+      switch cameraAccessState {
+      case .authorized:
+        DataScannerRepresentable(session: scanSession) { raw in
+          handleScannedRaw(raw)
+        }
+      case .checking:
+        VStack(spacing: Space.md) {
+          ProgressView()
+          Text("Requesting camera access…")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+        }
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .catbirdCard(.embed, radius: .lg)
+      case .denied:
+        scannerUnavailablePlaceholder
       }
     } else {
       scannerUnavailablePlaceholder
@@ -211,15 +248,18 @@ struct PairingQRScannerSheet: View {
     let status = AVCaptureDevice.authorizationStatus(for: .video)
     switch status {
     case .authorized:
-      cameraAuthorized = true
+      cameraAccessState = .authorized
     case .notDetermined:
       let granted = await AVCaptureDevice.requestAccess(for: .video)
-      cameraAuthorized = granted
+      cameraAccessState = granted ? .authorized : .denied
+      if granted {
+        scanSession += 1
+      }
     default:
-      cameraAuthorized = false
+      cameraAccessState = .denied
     }
     #else
-    cameraAuthorized = false
+    cameraAccessState = .denied
     #endif
   }
 

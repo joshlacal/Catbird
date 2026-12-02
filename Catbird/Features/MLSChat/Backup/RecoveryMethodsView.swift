@@ -15,6 +15,8 @@ struct RecoveryMethodsView: View {
   @State private var isLoadingMethods = false
   @State private var showRevokedMethods = false
   @State private var methodPendingRemoval: LabyrinthRecoveryMethodInfo?
+  @State private var failedRemovalMethod: LabyrinthRecoveryMethodInfo?
+  @State private var removalErrorMessage: String?
   @State private var pendingRekeyedCodeReceipt: AppState.PendingMLSRecoveryCodeReceipt?
   @State private var showingPasskeyRekeySheet = false
 
@@ -92,9 +94,40 @@ struct RecoveryMethodsView: View {
   private var warningsSection: some View {
     let isStale = viewModel.status?.recoveryMethodStale == true || viewModel.hasStaleActiveMethod
     let exclusions = viewModel.status?.rotationExclusions ?? []
+    let activeError = removalErrorMessage ?? viewModel.errorMessage
 
-    if isStale || !exclusions.isEmpty {
+    if activeError != nil || isStale || !exclusions.isEmpty {
       Section {
+        if let activeError {
+          if let failedMethod = failedRemovalMethod {
+            CatbirdNotice(
+              tone: .danger,
+              title: Text(String(localized: "Couldn’t Remove \(methodDisplayName(failedMethod))")),
+              message: Text(
+                String(
+                  localized: "\(activeError) This recovery method was not removed and still works."
+                )
+              ),
+              actionTitle: Text(String(localized: "Try Again"))
+            ) {
+              Task { @MainActor in
+                await performRemoval(failedMethod)
+              }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("labyrinth-recovery-method-removal-error")
+          } else {
+            CatbirdNotice(
+              tone: .danger,
+              message: Text(activeError)
+            )
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("labyrinth-recovery-method-error")
+          }
+        }
+
         if isStale {
           CatbirdNotice(
             tone: .warning,
@@ -350,10 +383,16 @@ struct RecoveryMethodsView: View {
   }
 
   private func performRemoval(_ method: LabyrinthRecoveryMethodInfo) async {
+    guard !viewModel.isWorking else { return }
+    removalErrorMessage = nil
+    failedRemovalMethod = nil
     guard let result = await viewModel.removeRecoveryMethod(
       vdeviceId: method.vdeviceId,
       appState: appState
     ) else {
+      failedRemovalMethod = method
+      removalErrorMessage = viewModel.errorMessage
+        ?? String(localized: "Check your connection and try again.")
       return
     }
 
