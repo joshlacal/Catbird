@@ -189,15 +189,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     _ cached: TrendingTopicListCache.CachedTrends,
     displayScale: CGFloat?
   ) -> Bool {
-    guard !cached.trends.isEmpty else { return false }
     if !cached.isFresh,
        let appliedFetchedAt = appliedTrendsFetchedAt,
-       cached.fetchedAt < appliedFetchedAt,
-       !trendingTopics.isEmpty {
+       cached.fetchedAt < appliedFetchedAt {
       return false
     }
-    let needsAdoption = trendingTopics.isEmpty
-      || appliedTrendsVersion != cached.version
+    let needsAdoption = appliedTrendsVersion != cached.version
       || (appliedTrendsFetchedAt.map { cached.fetchedAt > $0 } ?? false)
     guard needsAdoption else { return false }
     if trendingTopics != cached.trends {
@@ -217,13 +214,11 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     guard appState.appSettings.showTrendingVideos else { return false }
     if !cached.isFresh,
        let appliedFetchedAt = appliedVideosFetchedAt,
-       cached.fetchedAt < appliedFetchedAt,
-       !trendingVideos.isEmpty {
+       cached.fetchedAt < appliedFetchedAt {
       return false
     }
     let needsAdoption = (appliedVideosVersion != cached.version)
       || (appliedVideosFetchedAt.map { cached.fetchedAt > $0 } ?? false)
-      || (trendingVideos.isEmpty && appliedVideosVersion == nil)
     guard needsAdoption else { return false }
     let listed = TrendingVideoModeration.listed(cached.videos, policy: appState.moderationPolicy)
     if trendingVideos != listed {
@@ -423,8 +418,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     }
     let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
     if !force, !appState.isAccountSwitchSuspended,
-       let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID),
-       !cached.trends.isEmpty {
+       let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
       adoptCachedTrendsIfNewer(cached, displayScale: displayScale)
       if cached.isFresh {
         if isSubscribed {
@@ -447,8 +441,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       let trends = try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) { [appState] in
         let input = AppBskyUnspeccedGetTrends.Parameters(limit: 10)
         let (_, response) = try await client.app.bsky.unspecced.getTrends(input: input)
-        // An empty answer is never cached: a response for an account that was switched away from is dropped.
-        guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+        guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+          throw CancellationError()
+        }
         return response?.trends ?? []
       }
       guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
@@ -456,18 +451,16 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         clearIfHardInvalidated()
         return
       }
-      if !trends.isEmpty {
-        trendingTopics = trends
-        if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID), cached.trends == trends {
-          appliedTrendsVersion = cached.version
-          appliedTrendsFetchedAt = cached.fetchedAt
-        } else {
-          appliedTrendsVersion = nil
-          appliedTrendsFetchedAt = nil
-        }
-        if isSubscribed {
-          appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .search)
-        }
+      trendingTopics = trends
+      if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID), cached.trends == trends {
+        appliedTrendsVersion = cached.version
+        appliedTrendsFetchedAt = cached.fetchedAt
+      } else {
+        appliedTrendsVersion = nil
+        appliedTrendsFetchedAt = nil
+      }
+      if isSubscribed {
+        appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .search)
       }
     } catch {
       logger.error("Error fetching trending topics: \(error.localizedDescription)")

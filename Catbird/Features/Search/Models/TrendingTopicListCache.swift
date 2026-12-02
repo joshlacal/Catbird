@@ -127,10 +127,14 @@ final class TrendingTopicListCache {
   }
 
   private func storeTrends(_ list: [Trend], for accountDID: String) {
-    guard !accountDID.isEmpty, !list.isEmpty else { return }
+    guard !accountDID.isEmpty else { return }
     let fetchedAt = now()
     trends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: allocateVersion())
-    disk.store(list, accountDID: accountDID, savedAt: fetchedAt)
+    if list.isEmpty {
+      disk.remove(accountDID: accountDID)
+    } else {
+      disk.store(list, accountDID: accountDID, savedAt: fetchedAt)
+    }
     notifyObservers(for: accountDID)
   }
 

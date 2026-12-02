@@ -123,6 +123,19 @@ struct TrendingCacheSyncTests {
     await fixture.searchModel.fetchTrendingVideos(client: fixture.appState.client)
     #expect(fixture.searchModel.trendingVideos.isEmpty)
     #expect(server.videosRequests == 3)
+
+    server.setTrends([])
+    server.setVideos([v2])
+    await fixture.feedManager.loadTrendingIfNeeded(requestID: fixture.requestID, displayScale: 3, force: true)
+    let emptyTrends = try #require(fixture.appState.trendingTopicMediaStore.cachedTrends(for: accountA))
+    #expect(emptyTrends.trends.isEmpty)
+
+    await fixture.feedManager.loadTrendingIfNeeded(requestID: fixture.requestID, displayScale: 3)
+    #expect(fixture.feedManager.trendingContent(for: fixture.requestID).trends.isEmpty)
+    #expect(fixture.feedManager.trendingContent(for: fixture.requestID).videos == [v2])
+    await fixture.searchModel.fetchTrendingTopics(client: fixture.appState.client, displayScale: 3)
+    #expect(fixture.searchModel.trendingTopics.isEmpty)
+    #expect(server.trendsRequests == 4)
   }
 
   @Test("Cold launch with disk-cached trends seeds both Search and Home Feed before network completes, then updates cleanly")

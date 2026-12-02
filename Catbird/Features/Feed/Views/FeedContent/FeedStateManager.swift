@@ -1029,11 +1029,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var trendsFetchedAt: Date?
         var trendsSucceeded = !outcome.trendsFailed
 
-        if !resolved.trends.isEmpty {
-            if let cachedTrends, cachedTrends.trends == resolved.trends {
-                trendsVersion = cachedTrends.version
-                trendsFetchedAt = cachedTrends.fetchedAt
-            }
+        if trendsSucceeded, appState.appSettings.showTrendingTopics,
+           let cachedTrends,
+           cachedTrends.trends == resolved.trends {
+            trendsVersion = cachedTrends.version
+            trendsFetchedAt = cachedTrends.fetchedAt
         } else if outcome.trendsFailed,
                   !force,
                   appState.appSettings.showTrendingTopics,
@@ -1052,12 +1052,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var videosFetchedAt: Date?
         var videosSucceeded = !outcome.videosFailed
 
-        if !resolved.videos.isEmpty {
-            if let cachedVideos,
-               TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy) == resolved.videos {
-                videosVersion = cachedVideos.version
-                videosFetchedAt = cachedVideos.fetchedAt
-            }
+        if videosSucceeded, appState.appSettings.showTrendingVideos,
+           let cachedVideos,
+           TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy) == resolved.videos {
+            videosVersion = cachedVideos.version
+            videosFetchedAt = cachedVideos.fetchedAt
         } else if outcome.videosFailed,
                   !force,
                   appState.appSettings.showTrendingVideos,
@@ -1118,14 +1117,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var changed = wasHardInvalidated && !trendingContent.isEmpty
 
         if appState.appSettings.showTrendingTopics {
-            if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID),
-               !cached.trends.isEmpty {
+            if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
                 let wouldDowngrade = !cached.isFresh
-                    && !updated.trends.isEmpty
                     && (trendsFetchedAt.map { cached.fetchedAt < $0 } ?? false)
                 let isNewer = (trendsVersion != cached.version)
                     || (trendsFetchedAt.map { cached.fetchedAt > $0 } ?? false)
-                    || (updated.trends.isEmpty && trendsVersion == nil)
                 if !wouldDowngrade && isNewer {
                     updated.trends = cached.trends
                     trendsVersion = cached.version
@@ -1145,11 +1141,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
         if appState.appSettings.showTrendingVideos {
             if let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
                 let wouldDowngrade = !cached.isFresh
-                    && !updated.videos.isEmpty
                     && (videosFetchedAt.map { cached.fetchedAt < $0 } ?? false)
                 let isNewer = (videosVersion != cached.version)
                     || (videosFetchedAt.map { cached.fetchedAt > $0 } ?? false)
-                    || (updated.videos.isEmpty && videosVersion == nil)
                 if !wouldDowngrade && isNewer {
                     updated.videos = TrendingVideoModeration.listed(cached.videos, policy: appState.moderationPolicy)
                     videosVersion = cached.version
