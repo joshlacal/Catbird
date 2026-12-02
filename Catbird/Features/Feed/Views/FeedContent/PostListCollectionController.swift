@@ -112,7 +112,10 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   var hostingEnvironment = EnvironmentValues() {
     didSet {
       if oldValue.colorScheme != hostingEnvironment.colorScheme
+        || oldValue.catbirdTheme != hostingEnvironment.catbirdTheme
+        || oldValue.colorSchemeContrast != hostingEnvironment.colorSchemeContrast
         || oldValue.dynamicTypeSize != hostingEnvironment.dynamicTypeSize
+        || oldValue.legibilityWeight != hostingEnvironment.legibilityWeight
         || oldValue.layoutDirection != hostingEnvironment.layoutDirection
         || oldValue.horizontalSizeClass != hostingEnvironment.horizontalSizeClass
         || oldValue.displayScale != hostingEnvironment.displayScale {
@@ -121,8 +124,14 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     }
   }
   var appState: AppState? {
-    didSet { if oldValue !== appState { needsRowReconfiguration = true } }
+    didSet {
+      if oldValue !== appState {
+        needsRowReconfiguration = true
+        bindThemeObserver()
+      }
+    }
   }
+  private var themeObserver: UIKitStateObserver<ThemeManager>?
   var hasMore = false
   var isLoadingMore = false
   var footerState: PostListFooterState = .hidden
@@ -165,11 +174,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     }
   }
 
+  isolated deinit {
+    themeObserver?.stopObserving()
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .clear
     setupCollectionView()
     setupDataSource()
+    bindThemeObserver()
     applySnapshot()
   }
 
@@ -215,6 +229,26 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     loadMoreTask = nil
     collectionView?.refreshControl?.endRefreshing()
     cancelPrefetching()
+  }
+
+  func stopThemeObserver() {
+    themeObserver?.stopObserving()
+    themeObserver = nil
+  }
+
+  private func bindThemeObserver() {
+    themeObserver?.stopObserving()
+    themeObserver = nil
+    guard let themeManager = appState?.themeManager else { return }
+    themeObserver = UIKitStateObserver(observing: themeManager) { [weak self] _ in
+      self?.handleLiveAppearanceChange()
+    }
+  }
+
+  private func handleLiveAppearanceChange() {
+    guard isViewLoaded, dataSource != nil else { return }
+    needsRowReconfiguration = true
+    applySnapshot()
   }
 
   private func cancelPrefetching() {
@@ -308,6 +342,14 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
     collectionView.refreshControl = refresh
     #endif
+    collectionView.registerForTraitChanges([
+      UITraitUserInterfaceStyle.self,
+      UITraitAccessibilityContrast.self,
+      UITraitPreferredContentSizeCategory.self,
+      UITraitLegibilityWeight.self,
+    ]) { [weak self] (_: UICollectionView, _: UITraitCollection) in
+      self?.handleLiveAppearanceChange()
+    }
   }
 
   @objc private func handleRefresh() {
@@ -346,20 +388,52 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     }
   }
 
+  private func resolvedHostingEnvironment() -> EnvironmentValues {
+    var resolved = hostingEnvironment
+    let traits = isViewLoaded ? collectionView.traitCollection : traitCollection
+    let hasLiveUIKitTraits = viewIfLoaded?.window != nil
+      || traitOverrides.contains(UITraitUserInterfaceStyle.self)
+      || (isViewLoaded && collectionView.traitOverrides.contains(UITraitUserInterfaceStyle.self))
+    if hasLiveUIKitTraits, traits.userInterfaceStyle != .unspecified {
+      let liveScheme: ColorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
+      resolved.colorScheme = appState?.themeManager.effectiveColorScheme(for: liveScheme) ?? liveScheme
+    } else if let override = appState?.themeManager.colorSchemeOverride {
+      resolved.colorScheme = override
+    }
+    let effectiveContrast: ColorSchemeContrast
+    if hasLiveUIKitTraits, traits.accessibilityContrast != .unspecified {
+      effectiveContrast = traits.accessibilityContrast == .high ? .increased : .standard
+    } else {
+      effectiveContrast = resolved.colorSchemeContrast
+    }
+    if hasLiveUIKitTraits, traits.legibilityWeight != .unspecified {
+      resolved.legibilityWeight = traits.legibilityWeight == .bold ? .bold : .regular
+    }
+    if let appState {
+      resolved.catbirdTheme = appState.themeManager.resolvedTheme(
+        for: resolved.colorScheme,
+        contrast: effectiveContrast
+      )
+    }
+    return resolved
+  }
+
   private func hosted(_ content: AnyView, invalidateHeight: (() -> Void)? = nil) -> AnyView {
     // UIKit hosting roots do not inherit the representable's SwiftUI environment.
-    // Copy scene/custom values, then use the same live policy/font injection as the feed.
-    // Keep invalidateFeedRowHeight inside .environment(\.self, hostingEnvironment) so
+    // Copy scene/custom values synchronized with live UIKit traits, then apply live
+    // policy/theme/font injection so cells never stay pinned to a stale Light/Dark snapshot.
+    // Keep invalidateFeedRowHeight inside .environment(\.self, effectiveEnvironment) so
     // the base environment copy does not overwrite the per-cell callback.
+    let effectiveEnvironment = resolvedHostingEnvironment()
     let sizedContent = content.environment(\.invalidateFeedRowHeight, invalidateHeight)
     if let appState {
       return AnyView(sizedContent
         .trackingModerationPolicy(of: appState)
         .applyAppStateEnvironment(appState)
         .environment(\.fontManager, appState.fontManager)
-        .environment(\.self, hostingEnvironment))
+        .environment(\.self, effectiveEnvironment))
     }
-    return AnyView(sizedContent.environment(\.self, hostingEnvironment))
+    return AnyView(sizedContent.environment(\.self, effectiveEnvironment))
   }
 
   private func setupDataSource() {
@@ -439,7 +513,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     for item in [Item.header, .empty] where previous.indexOfItem(item) != nil && snapshot.indexOfItem(item) != nil {
       changed.append(item)
     }
-    if previousFooterState != footerState,
+    if (needsRowReconfiguration || previousFooterState != footerState),
        previous.indexOfItem(.footer) != nil, snapshot.indexOfItem(.footer) != nil {
       changed.append(.footer)
     }
@@ -743,6 +817,11 @@ extension PostListCollectionController {
 
 private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
   let list: PostListCollectionView
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.legibilityWeight) private var legibilityWeight
 
   func makeUIViewController(context: Context) -> PostListCollectionController {
     let controller = PostListCollectionController()
@@ -751,11 +830,17 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
   }
 
   func updateUIViewController(_ controller: PostListCollectionController, context: Context) {
+    var environment = context.environment
+    environment.colorScheme = colorScheme
+    environment.catbirdTheme = catbirdTheme
+    _ = colorSchemeContrast
+    environment.dynamicTypeSize = dynamicTypeSize
+    environment.legibilityWeight = legibilityWeight
     controller.applySwiftUIUpdate {
       controller.updateScrollPosition(
         key: list.scrollPositionKey, scope: list.scrollPositionScope, requestID: list.scrollToTopRequestID
       )
-      controller.hostingEnvironment = context.environment
+      controller.hostingEnvironment = environment
       controller.appState = list.appState
       controller.headerView = list.headerView
       controller.pinnedHeaderView = list.pinnedHeaderView
@@ -776,6 +861,7 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
     // This runs during a SwiftUI update, and ending a refresh moves the offset, which would
     // report into the departing view's state.
     controller.onScrollOffsetChanged = nil
+    controller.stopThemeObserver()
     controller.cancelTasks()
   }
 }

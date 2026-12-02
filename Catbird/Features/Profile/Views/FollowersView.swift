@@ -27,6 +27,7 @@ struct FollowersView: View {
                 ForEach(viewModel.followers, id: \.did) { follower in
                     ProfileRowView(profile: follower, path: $path)
                         .listRowInsets(EdgeInsets())
+                        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                         .onAppear {
                             // Load more when reaching the end
                             if follower.did == lastFollowerDID && viewModel.hasMoreFollowers && !viewModel.isLoadingMore && viewModel.error == nil {
@@ -41,6 +42,7 @@ struct FollowersView: View {
                         .padding()
                         .frame(maxWidth: .infinity)
                         .listRowSeparator(.hidden)
+                        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                 } else if viewModel.error != nil {
                     HStack {
                         Text("Couldn’t load more.")
@@ -53,6 +55,7 @@ struct FollowersView: View {
                     }
                     .padding()
                     .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                 }
             } else if let error = viewModel.error {
                 ErrorStateView(
@@ -62,17 +65,23 @@ struct FollowersView: View {
                 )
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             } else if !viewModel.hasLoadedFollowers || viewModel.isLoadingMore {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, minHeight: 100)
                     .padding()
                     .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             } else {
                 Text("No followers yet.", comment: "Empty state when a user has no followers.")
                     .foregroundColor(.secondary)
+                    .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle(Text("Followers", comment: "Navigation title for the list of accounts following a user."))
     #if os(iOS)
     .toolbarTitleDisplayMode(.large)

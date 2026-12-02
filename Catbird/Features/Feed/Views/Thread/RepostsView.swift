@@ -55,6 +55,7 @@ struct RepostsView: View {
                             .alignmentGuide(.listRowSeparatorTrailing) { d in d.width }
                             .listRowSeparator(.visible)
                             .listRowInsets(EdgeInsets())
+                            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                     }
 
                     if pageError != nil {
@@ -62,6 +63,7 @@ struct RepostsView: View {
                             Task { await loadMoreReposts() }
                         }
                         .listRowSeparator(.hidden)
+                        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                     } else if cursor != nil {
                         ProgressView()
                             .frame(maxWidth: .infinity)
@@ -70,9 +72,11 @@ struct RepostsView: View {
                                 Task { await loadMoreReposts() }
                             }
                             .listRowSeparator(.hidden)
+                            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .refreshable {
                     await loadReposts()
                 }
@@ -80,6 +84,8 @@ struct RepostsView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle(Text("Reposts", comment: "Navigation bar title for users who reposted this post"))
         .task {
             // `.task` restarts each time the screen reappears, such as on the way

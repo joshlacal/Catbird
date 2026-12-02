@@ -483,6 +483,7 @@ struct NotificationsView: View {
       }
 
       .listStyle(.plain)
+      .scrollContentBackground(.hidden)
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
       .scrollPosition($scrollPosition)
       //      .overlay(alignment: .top) {

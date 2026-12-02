@@ -162,6 +162,8 @@ struct SelectableTextView: UIViewRepresentable {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.colorSchemeContrast) private var colorSchemeContrast
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.fontManager) private var fontManager
     
@@ -289,12 +291,26 @@ struct SelectableTextView: UIViewRepresentable {
     }
     
     // Apply theme colors only when changed
+    let _ = catbirdTheme
     let effectiveColorScheme = appState.themeManager.effectiveColorScheme(for: colorScheme)
-    let newTextColor = UIColor(Color.dynamicText(appState.themeManager, style: .primary, currentScheme: effectiveColorScheme))
+    let increaseContrast = colorSchemeContrast == .increased || appState.appSettings.effectiveIncreaseContrast
+    let newTextColor = UIColor(
+      Color.dynamicText(
+        appState.themeManager,
+        style: .primary,
+        currentScheme: effectiveColorScheme,
+        increaseContrast: increaseContrast
+      )
+    )
     if uiView.textColor != newTextColor {
       uiView.textColor = newTextColor
     }
-    let newTintColor = UIColor(appState.themeManager.activeAccentChrome(for: effectiveColorScheme))
+    let newTintColor = UIColor(
+      appState.themeManager.activeAccentChrome(
+        for: effectiveColorScheme,
+        contrast: increaseContrast ? .increased : .standard
+      )
+    )
     if uiView.tintColor != newTintColor {
       uiView.tintColor = newTintColor
     }

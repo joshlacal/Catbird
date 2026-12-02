@@ -71,7 +71,10 @@ struct ContactSearchList: View {
         }
       }
       .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     }
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     #if os(iOS)
     .searchable(
       text: $searchText,
@@ -170,6 +173,7 @@ struct ContactSearchList: View {
       Spacer()
     }
     .listRowSeparator(.hidden)
+    .listRowBackground(Color.clear)
   }
 
   @ViewBuilder
@@ -179,6 +183,7 @@ struct ContactSearchList: View {
       .multilineTextAlignment(.center)
       .frame(maxWidth: .infinity, alignment: .center)
       .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
   }
 
   @ViewBuilder
@@ -188,6 +193,7 @@ struct ContactSearchList: View {
       message: String(localized: "No results", comment: "Empty state when contact search returns no matches")
     )
     .listRowSeparator(.hidden)
+    .listRowBackground(Color.clear)
   }
 
   @ViewBuilder
@@ -203,6 +209,7 @@ struct ContactSearchList: View {
             onSelect: { startConversation(with: profile) }
           )
           .disabled(startingDID != nil)
+          .listRowBackground(Color.clear)
         }
       case .multi:
         ForEach(mlsSearchResults, id: \.id) { participant in
@@ -210,6 +217,7 @@ struct ContactSearchList: View {
             participant,
             blueskyAvailable: blueskyChatAvailability[participant.id] ?? true
           )
+          .listRowBackground(Color.clear)
         }
       }
     }
@@ -224,6 +232,7 @@ struct ContactSearchList: View {
         Spacer()
       }
       .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
     } else if followingProfiles.isEmpty {
       ContentUnavailableView {
         Label("No Follows", systemImage: "person.2.slash")
@@ -231,6 +240,7 @@ struct ContactSearchList: View {
         Text("You aren’t following anyone yet. Search for someone by name or handle.")
       }
       .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
     } else {
       Section(header: Text("People You Follow")) {
         switch selectionMode {
@@ -243,6 +253,7 @@ struct ContactSearchList: View {
               onSelect: { startConversation(with: profile) }
             )
             .disabled(startingDID != nil)
+            .listRowBackground(Color.clear)
           }
         case .multi:
           ForEach(followingProfiles, id: \.did) { profile in
@@ -260,6 +271,7 @@ struct ContactSearchList: View {
                 followedBy: profile.viewer?.followedBy != nil
               )
             )
+            .listRowBackground(Color.clear)
           }
         }
       }

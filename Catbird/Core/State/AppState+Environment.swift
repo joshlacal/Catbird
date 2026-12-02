@@ -17,11 +17,13 @@ private struct AppStateThemeEnvironmentModifier: ViewModifier {
     let themeManager: ThemeManager
 
     func body(content: Content) -> some View {
+        let effectiveScheme = themeManager.effectiveColorScheme(for: colorScheme)
         let resolvedTheme = themeManager.resolvedTheme(
-            for: colorScheme,
+            for: effectiveScheme,
             contrast: colorSchemeContrast
         )
         content
+            .environment(\.colorScheme, effectiveScheme)
             .environment(\.themeManager, themeManager)
             .environment(\.catbirdTheme, resolvedTheme)
     }

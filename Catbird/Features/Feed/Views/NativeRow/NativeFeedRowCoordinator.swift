@@ -1840,7 +1840,10 @@ extension NativeFeedRowCoordinator {
         largerAltTextBadges: appSettings.largerAltTextBadges,
         maxContentWidth: traits.horizontalSizeClass == .compact ? nil : FeedRowMetrics.maxRegularWidthContent,
         displayScale: traits.displayScale,
-        colors: RowColors(themeManager: appState.themeManager, increaseContrast: appSettings.effectiveIncreaseContrast),
+        colors: RowColors(
+          themeManager: appState.themeManager,
+          increaseContrast: appSettings.effectiveIncreaseContrast || traits.accessibilityContrast == .high
+        ),
         actionBarFonts: .resolved(fontManager: fontManager, boldText: legibilityBold || appSettings.effectiveBoldText),
         reduceMotion: appSettings.effectiveReduceMotion)
     }
@@ -1957,6 +1960,7 @@ extension NativeFeedRowCoordinator {
     let horizontalSizeClass: UIUserInterfaceSizeClass
     let displayScale: CGFloat
     let legibilityWeight: UILegibilityWeight
+    let accessibilityContrast: UIAccessibilityContrast
     let colorSchemeOverride: ColorScheme?
     let darkThemeMode: ThemeManager.DarkThemeMode
     let accentColor: AccentColorOption
@@ -1974,6 +1978,7 @@ extension NativeFeedRowCoordinator {
       horizontalSizeClass = traits.horizontalSizeClass
       displayScale = traits.displayScale
       legibilityWeight = traits.legibilityWeight
+      accessibilityContrast = traits.accessibilityContrast
       colorSchemeOverride = appState.themeManager.colorSchemeOverride
       darkThemeMode = appState.themeManager.darkThemeMode
       accentColor = appState.themeManager.currentAccentColor

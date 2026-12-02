@@ -35,6 +35,8 @@ struct MacOSChatSidebar: View {
           if appState.isMLSRuntimeAllowed, deviceApproval.copy != nil {
             Section {
               DeviceApprovalCard(model: deviceApproval)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
           }
           conversationListContent

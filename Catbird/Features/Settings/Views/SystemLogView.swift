@@ -28,6 +28,7 @@ struct SystemLogView: View {
         SystemLogLoadingView()
       }
     }
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle("System Logs")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
@@ -195,6 +196,7 @@ private struct EmptyStateView: View {
 // MARK: - Log List
 
 private struct LogListView: View {
+  @Environment(\.catbirdTheme) private var theme
   let entries: [LogEntry]
   let isLoading: Bool
   @Binding var showingLogDetail: LogEntry?
@@ -205,6 +207,7 @@ private struct LogListView: View {
         LogEntryRow(entry: entry) {
           showingLogDetail = entry
         }
+        .listRowBackground(Color.clear)
       }
       
       if isLoading {
@@ -214,9 +217,13 @@ private struct LogListView: View {
             .padding()
           Spacer()
         }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
       }
     }
-    .listStyle(PlainListStyle())
+    .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .background(theme.surface(.canvas))
   }
 }
 

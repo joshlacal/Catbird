@@ -8,6 +8,8 @@ import UIKit
 struct PostAttributedText: View {
   let attributedString: AttributedString
   var textColor: Color = .primary
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.font) private var font
   @Environment(\.fontResolutionContext) private var fontResolutionContext
   @Environment(\.fontManager) private var fontManager
@@ -24,6 +26,7 @@ struct PostAttributedText: View {
       Text(attributedString)
     } else if #available(iOS 26.0, *), let factor = fontManager.lineHeightFactor,
       Self.containsLinks(attributedString) {
+      let _ = (colorScheme, theme)
       let resolvedFont = (font ?? .body).resolve(in: fontResolutionContext).ctFont as UIFont
       TightLinkedPostText(
         text: TightLinkedPostText.makeText(

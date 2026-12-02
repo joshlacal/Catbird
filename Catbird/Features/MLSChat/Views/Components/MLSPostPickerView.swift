@@ -29,6 +29,7 @@ struct MLSPostPickerView: View {
           postList
         }
       }
+      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("Share a Post")
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
@@ -115,7 +116,7 @@ struct MLSPostPickerView: View {
   @ViewBuilder
   private var postList: some View {
     List {
-        ForEach(posts, id: \.uri.description) { post in
+      ForEach(posts, id: \.uri.description) { post in
         Button {
           onSelect(post)
           dismiss()
@@ -124,9 +125,12 @@ struct MLSPostPickerView: View {
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 0, leading: Space.sm, bottom: 0, trailing: Space.sm))
+        .listRowBackground(Color.clear)
       }
     }
     .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 
   // MARK: - Load Posts

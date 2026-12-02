@@ -315,6 +315,8 @@ struct ChatTabView: View {
               }
             )
             .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
         }
 
@@ -323,6 +325,7 @@ struct ChatTabView: View {
             DeviceApprovalCard(model: deviceApproval)
               .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
               .listRowSeparator(.hidden)
+              .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
         }
 
@@ -350,6 +353,7 @@ struct ChatTabView: View {
     // items in section" crash when an update lands mid-transition).
     .id(appState.userDID)
     .listStyle(.plain)
+    .scrollContentBackground(.hidden)
     .modifier(DeviceApprovalTracking(model: deviceApproval))
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
@@ -615,6 +619,8 @@ struct ChatTabView: View {
     ProgressView("Loading more…")
       .frame(maxWidth: .infinity)
       .padding()
+      .listRowSeparator(.hidden)
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
       .onAppear {
         Task {
           await appState.chatManager.loadConversations(refresh: false)

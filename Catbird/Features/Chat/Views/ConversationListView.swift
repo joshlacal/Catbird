@@ -26,6 +26,8 @@ struct ConversationListView: View {
       }
     }
     .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .refreshable {
       logger.debug("Pull-to-refresh triggered on conversation list.")
       await chatManager.loadConversations(refresh: true)
@@ -99,6 +101,7 @@ struct ConversationListView: View {
       .frame(maxWidth: .infinity, alignment: .center)
       .listRowSeparator(.hidden)
       .padding()
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
   }
   
   @ViewBuilder
@@ -114,6 +117,8 @@ struct ConversationListView: View {
       ProgressView("Loading more…")
         .frame(maxWidth: .infinity)
         .padding()
+        .listRowSeparator(.hidden)
+        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         .onAppear {
           Task {
             logger.debug("Reached end of conversation list, loading more.")
@@ -124,6 +129,8 @@ struct ConversationListView: View {
       ProgressView()
         .frame(maxWidth: .infinity)
         .padding()
+        .listRowSeparator(.hidden)
+        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
     }
   }
   
@@ -136,6 +143,8 @@ struct ConversationListView: View {
         emptyStateDescription
       }
       .padding()
+      .listRowSeparator(.hidden)
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
     }
   }
   

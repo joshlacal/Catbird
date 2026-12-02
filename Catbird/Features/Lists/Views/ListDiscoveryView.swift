@@ -330,6 +330,7 @@ struct ListDiscoveryView: View {
             }
           }
         )
+        .listRowBackground(Color.clear)
         .onAppear {
           // Load more when reaching the end
           if list == viewModel.displayedLists.last {
@@ -349,9 +350,12 @@ struct ListDiscoveryView: View {
           Spacer()
         }
         .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
       }
     }
     .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 }
 

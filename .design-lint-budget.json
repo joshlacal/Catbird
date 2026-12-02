@@ -2020,7 +2020,7 @@
       "raw_color" : 5,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
-      "raw_spacing" : 6,
+      "raw_spacing" : 4,
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/UnifiedChat/Views/iOS/ComposerInputAccessoryView.swift" : {
@@ -2055,7 +2055,7 @@
     "raw_color" : 1065,
     "raw_corner_radius" : 292,
     "raw_font" : 496,
-    "raw_spacing" : 2014,
+    "raw_spacing" : 2012,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2068,5 +2068,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5730
+  "totalViolations" : 5728
 }

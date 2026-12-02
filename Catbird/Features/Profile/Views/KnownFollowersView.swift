@@ -26,6 +26,7 @@ struct KnownFollowersView: View {
                     ProfileRowView(profile: follower, path: $path)
                         .buttonStyle(.plain)
                         .listRowInsets(EdgeInsets())
+                        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                     .onAppear {
                         // Load more when reaching the end
                         if follower == knownFollowers.last && hasMore && !isLoading && error == nil {
@@ -40,6 +41,7 @@ struct KnownFollowersView: View {
                         .padding()
                         .frame(maxWidth: .infinity)
                         .listRowSeparator(.hidden)
+                        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                 } else if error != nil {
                     HStack {
                         Text("Couldn’t load more.")
@@ -52,6 +54,7 @@ struct KnownFollowersView: View {
                     }
                     .padding()
                     .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
                 }
             } else if let error = error {
                 ErrorStateView(
@@ -61,17 +64,23 @@ struct KnownFollowersView: View {
                 )
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             } else if !hasLoadedOnce || isLoading {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, minHeight: 100)
                     .padding()
                     .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             } else {
                 Text("No followers you know yet.")
                     .foregroundColor(.secondary)
+                    .listRowSeparator(.hidden)
+                    .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle("Followers You Know")
     #if os(iOS)
     .toolbarTitleDisplayMode(.large)

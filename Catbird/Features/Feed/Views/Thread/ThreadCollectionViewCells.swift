@@ -10,6 +10,8 @@ import UIKit
 final class ThreadRowCell: UICollectionViewCell {
   override init(frame: CGRect) {
     super.init(frame: frame)
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
     // Disable implicit layer animations on this cell
     let noAnim: [String: CAAction] = [
       "bounds": NSNull(),
@@ -59,9 +61,8 @@ final class ThreadRowCell: UICollectionViewCell {
     }
 #endif
 
-    contentView.backgroundColor = UIColor(
-      Color.dynamicBackground(appState.themeManager, currentScheme: contentView.getCurrentColorScheme())
-    )
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
 
     let maxContentWidth: CGFloat = traitCollection.horizontalSizeClass == .compact ? .infinity : 600
     let content = ThreadRowView(
@@ -117,7 +118,8 @@ final class MainPostCell: UICollectionViewCell {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    // Background color will be set in configure method
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
     
     // Make this an accessibility element container
     isAccessibilityElement = false
@@ -176,10 +178,8 @@ final class MainPostCell: UICollectionViewCell {
     }
 #endif
 
-    // Set themed background color
-      contentView.backgroundColor = UIColor(
-        Color.dynamicBackground(appState.themeManager, currentScheme: contentView.getCurrentColorScheme())
-      )
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
     
     let content =
       WidthLimitedContainer(maxWidth: 600) {
@@ -261,6 +261,8 @@ final class BlockedAnchorCell: UICollectionViewCell {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
     isAccessibilityElement = false
     contentView.isAccessibilityElement = false
     contentView.shouldGroupAccessibilityChildren = true
@@ -295,9 +297,8 @@ final class BlockedAnchorCell: UICollectionViewCell {
     path: Binding<NavigationPath>,
     onInvalidateHeight: (() -> Void)? = nil
   ) {
-    contentView.backgroundColor = UIColor(
-      Color.dynamicBackground(appState.themeManager, currentScheme: contentView.getCurrentColorScheme())
-    )
+    backgroundColor = .clear
+    contentView.backgroundColor = .clear
 
     let identity = anchorURI.uriString() + "|" + blocked.author.did.didString() + "|\(ObjectIdentifier(sceneContext))"
     guard contentConfiguration == nil || identity != configuredIdentity else { return }
