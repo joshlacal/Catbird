@@ -1030,7 +1030,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         canAdminister: false
       )
       let isClosed = matchingRequest.consent == "declined" || matchingRequest.consent == "closed"
+      let mustPurge = isClosed && conversationRecoveryState != .closed
       conversationRecoveryState = isClosed ? .closed : .healthy
+      if mustPurge {
+        await MLSImageCache.shared.purge(for: coordinator.accountDid)
+      }
     } else if hasConvo {
       isPendingRequest = false
       hasResolvedConsent = true

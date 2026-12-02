@@ -709,6 +709,7 @@ struct MLSRequestConversationGate<Content: View>: View {
     defer { isMutating = false }
     do {
       try await coordinator.declineDirectRequest(requestId: request.requestId)
+      await MLSImageCache.shared.purge(for: coordinator.accountDid)
       dismiss()
     } catch {
       errorMessage = error.localizedDescription
