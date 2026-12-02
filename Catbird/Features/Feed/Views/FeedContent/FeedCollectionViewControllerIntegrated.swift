@@ -2059,6 +2059,7 @@ import os
           } catch {
             return
           }
+          guard !Task.isCancelled else { return }
           self?.systemScrollToTopTimeout = nil
         }
       }
