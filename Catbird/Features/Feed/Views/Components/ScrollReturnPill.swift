@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 @Observable
 final class ScrollReturnOffer {
-  /// How long the offer stays up once the feed is at the top.
+  /// How long the offer stays up after a jump to the top starts.
   static let lifetime: Duration = .seconds(10)
   /// A scroll-to-top from closer than this many viewport heights is easy to undo by hand.
   static let minDistanceInViewports: CGFloat = 1.5
@@ -22,7 +22,7 @@ final class ScrollReturnOffer {
     isVisible = true
     expiry?.cancel()
     expiry = Task { @MainActor [weak self] in
-      guard (try? await Task.sleep(for: lifetime)) != nil else { return }
+      guard (try? await Task.sleep(for: lifetime)) != nil, !Task.isCancelled else { return }
       self?.dismiss()
     }
   }
@@ -47,33 +47,68 @@ struct ScrollReturnPill: View {
   let offer: ScrollReturnOffer
   let onReturn: () -> Void
 
+  private var glassStyle: CatbirdGlassStyle {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) { return .clear }
+    #endif
+    // The prominent fallback uses solid accent behind the on-accent labels.
+    return .prominent
+  }
+
   var body: some View {
     ZStack {
       if offer.isVisible {
-        Button(action: onReturn) {
-          Label {
-            Text("Back to where you were",
-              comment: "Button shown after jumping to the top of a feed; returns to the previous reading position")
-          } icon: {
-            Image(systemName: "arrow.down")
-          }
+        HStack(spacing: .zero) {
+          returnButton
+          dismissButton
         }
-        .buttonStyle(.catbird(.glass, size: .md))
+        .catbirdGlass(glassStyle, interactive: true, tinted: true)
         .catbirdElevation(.floating)
-        .accessibilityIdentifier("feed.scroll-return")
-        .accessibilityHint(Text(
-          "Returns to the post you were reading before scrolling to the top",
-          comment: "Accessibility hint for the return-to-reading-position button"))
-        .accessibilityAction(
-          named: Text("Dismiss", comment: "VoiceOver action to dismiss the return-to-reading-position button")
-        ) {
-          offer.dismiss()
-        }
         .transition(.scale(scale: 0.9).combined(with: .opacity))
       }
     }
     .allowsHitTesting(offer.isVisible)
+    .accessibilityHidden(!offer.isVisible)
     .catbirdAnimation(offer.isVisible ? MotionIntent.enter : MotionIntent.exit, value: offer.isVisible)
+  }
+
+  private var returnButton: some View {
+    Button(action: onReturn) {
+      Label {
+        Text("Back to where you were",
+          comment: "Button shown after jumping to the top of a feed; returns to the previous reading position")
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+      } icon: {
+        Image(systemName: "arrow.down")
+          .catbirdSymbol(.inline, weight: .semibold)
+          .accessibilityHidden(true)
+      }
+    }
+    .buttonStyle(.catbird(.onAccent, size: .md))
+    .accessibilityIdentifier("feed.scroll-return")
+    .accessibilityHint(Text(
+      "Returns to the post you were reading before scrolling to the top",
+      comment: "Accessibility hint for the return-to-reading-position button"))
+    .accessibilityAction(
+      named: Text("Dismiss", comment: "VoiceOver action to dismiss the return-to-reading-position button")
+    ) {
+      offer.dismiss()
+    }
+  }
+
+  private var dismissButton: some View {
+    CatbirdIconButton(
+      systemImage: "xmark",
+      label: Text(
+        "Dismiss return prompt",
+        comment: "Accessibility label for the button that dismisses the return-to-reading-position prompt"),
+      size: .sm,
+      style: .onAccent
+    ) {
+      offer.dismiss()
+    }
+    .accessibilityIdentifier("feed.scroll-return.dismiss")
   }
 }
 
