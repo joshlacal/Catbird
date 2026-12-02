@@ -759,6 +759,13 @@ struct FirstInstallSetupSheetHost: View {
   }
 
   @MainActor
+  private static func isAccountActive(_ appState: AppState, expectedDID: String) -> Bool {
+    AppStateManager.shared.lifecycle.appState === appState
+      && !appState.isTransitioningAccounts
+      && appState.userDID == expectedDID
+  }
+
+  @MainActor
   private func evaluateIfNeeded() async {
     guard presentedSession == nil else { return }
     guard !FirstInstallSetupPolicy.isAutomatedLaunch() else { return }
@@ -770,7 +777,7 @@ struct FirstInstallSetupSheetHost: View {
     // Wait briefly for initial CommunityStandardsGate consumption, welcome-onboarding
     // evaluation, or a just-dismissed sheet transition to settle cleanly.
     try? await Task.sleep(for: .milliseconds(350))
-    guard !Task.isCancelled, appState.userDID == did, presentedSession == nil else { return }
+    guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
 
     refreshCommunityStandardsState()
 
@@ -788,11 +795,11 @@ struct FirstInstallSetupSheetHost: View {
     // so Spaces-capable PDS accounts include the Circles row on first paint without stalling.
     if appState.circleCapabilityProbeState != .finished {
       try? await Task.sleep(for: .milliseconds(900))
-      guard !Task.isCancelled, appState.userDID == did, presentedSession == nil else { return }
+      guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
     }
 
     let notificationStatus = await currentNotificationAuthorizationStatus()
-    guard !Task.isCancelled, appState.userDID == did, presentedSession == nil else { return }
+    guard !Task.isCancelled, Self.isAccountActive(appState, expectedDID: did), presentedSession == nil else { return }
 
     let input = FirstInstallSetupEligibilityInput(
       accountDID: did,
@@ -854,7 +861,7 @@ struct FirstInstallSetupSheetHost: View {
         FirstInstallSetupPolicy.markCompleted(for: accountDID, accountHash: accountHash)
       },
       isCurrentAccountStillActive: {
-        activeAppState.userDID == accountDID
+        Self.isAccountActive(activeAppState, expectedDID: accountDID)
       }
     )
   }
