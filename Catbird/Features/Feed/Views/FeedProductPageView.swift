@@ -238,7 +238,7 @@ extension FeedProductPageView {
       case .loaded:
         switch previewStyle {
         case .carousel:
-          previewCarousel(posts: preview.posts.prefix(5))
+          FeedPreviewCarousel(posts: preview.posts.prefix(5), path: $path)
         case .list:
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(preview.posts, id: \.id) { post in
@@ -260,25 +260,6 @@ extension FeedProductPageView {
       ProgressView("Loading live posts…").padding(.vertical, 36)
       Spacer()
     }
-  }
-
-  private func previewCarousel(posts: ArraySlice<AppBskyFeedDefs.FeedViewPost>) -> some View {
-    ScrollView(.horizontal) {
-      // Measure all five previews so the first post cannot limit the height of later media.
-      HStack(alignment: .top, spacing: Space.md) {
-        ForEach(posts, id: \.id) { post in
-          FeedPreviewPostCard(post: EquatableBox(post.post), path: $path)
-            .containerRelativeFrame(.horizontal) { width, _ in
-              max(0, min(width - Space.x3l - Space.xl, 336))
-            }
-        }
-      }
-      .scrollTargetLayout()
-    }
-    .contentMargins(.horizontal, Space.screenMargin, for: .scrollContent)
-    .scrollIndicators(.hidden)
-    .scrollTargetBehavior(.viewAligned)
-    .accessibilityIdentifier("feed.product.preview.carousel")
   }
 
   private var aboutSection: some View {

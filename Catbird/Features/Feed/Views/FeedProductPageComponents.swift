@@ -141,8 +141,54 @@ struct FeedProductMetadataStrip: View {
   }
 }
 
+struct FeedPreviewCarousel: View {
+  let posts: ArraySlice<AppBskyFeedDefs.FeedViewPost>
+  @Binding var path: NavigationPath
+
+  @State private var visiblePostID: String?
+  @State private var cardHeights: [String: CGFloat] = [:]
+  @State private var isPaging = false
+
+  private var visibleHeight: CGFloat? {
+    if isPaging {
+      return posts.compactMap { cardHeights[$0.id] }.max()
+    }
+    let id = visiblePostID ?? posts.first?.id
+    return id.flatMap { cardHeights[$0] }
+  }
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      HStack(alignment: .top, spacing: Space.md) {
+        ForEach(posts, id: \.id) { post in
+          FeedPreviewPostCard(post: EquatableBox(post.post), path: $path)
+            .containerRelativeFrame(.horizontal) { width, _ in
+              max(0, min(width - Space.x3l - Space.xl, 336))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+              cardHeights[post.id] = height
+            }
+        }
+      }
+      .scrollTargetLayout()
+    }
+    .contentMargins(.horizontal, Space.screenMargin, for: .scrollContent)
+    .scrollIndicators(.hidden)
+    .scrollTargetBehavior(.viewAligned)
+    .scrollPosition(id: $visiblePostID, anchor: .leading)
+    .onScrollPhaseChange { _, phase in
+      isPaging = phase == .interacting || phase == .decelerating || phase == .animating
+    }
+    // Keep the scroll content at its natural height so the next image can be measured before paging to it.
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(height: visibleHeight, alignment: .top)
+    .clipped()
+    .contentShape(Rectangle())
+  }
+}
+
 /// The standard feed post in a read-only card that opens its thread.
-struct FeedPreviewPostCard: View {
+private struct FeedPreviewPostCard: View {
   @Environment(AppState.self) private var appState
 
   let post: EquatableBox<AppBskyFeedDefs.PostView>

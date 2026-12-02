@@ -124,6 +124,9 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     let firstPost = app.staticTexts["last pic in the van! gg"].firstMatch
     XCTAssertTrue(firstPost.waitForExistence(timeout: 10), "Live post preview cards load on Product Page")
     XCTAssertTrue(app.buttons["feed.discovery.open"].firstMatch.exists)
+    let about = app.staticTexts["About This Feed"].firstMatch
+    XCTAssertTrue(about.exists)
+    XCTAssertLessThan(about.frame.maxY, app.frame.maxY, "A taller offscreen card does not push the description out of view")
     capture("feeds-03-product-page")
 
     let sheetOrigin = app.coordinate(withNormalizedOffset: .zero)
