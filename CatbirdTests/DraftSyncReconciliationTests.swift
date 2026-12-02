@@ -148,7 +148,7 @@ struct DraftSyncReconciliationTests {
     #expect(vm.syncIssue == nil)
   }
 
-  @Test("Draft limit rejection clears pending create and reports limit failure")
+  @Test("Draft limit rejection is reported on the affected draft and clears after retry")
   func draftLimitRejectionClearsPendingCreate() async throws {
     let store = try store()
     let id = try store.saveDraft(draft("Over limit"), accountDID: account)
@@ -158,7 +158,13 @@ struct DraftSyncReconciliationTests {
     await service.syncDrafts(accountDID: account)
     let local = try #require(try store.fetchDraftModel(id: id))
     #expect(try store.syncState(for: local).pendingCreate == nil)
-    #expect(service.lastIssue == DraftSyncFailure.draftLimitReached.localizedDescription)
+    #expect(try store.syncState(for: local).issue == DraftSyncFailure.draftLimitReached.localizedDescription)
+    #expect(service.lastIssue == nil)
+
+    network.draftLimitReached = false
+    await service.syncDrafts(accountDID: account)
+    #expect(local.remoteId == "created")
+    #expect(try store.syncState(for: local).issue == nil)
   }
 
   @Test("A cursor cycle does not reconcile a partial list")

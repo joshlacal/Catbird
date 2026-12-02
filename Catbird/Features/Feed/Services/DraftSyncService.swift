@@ -522,7 +522,7 @@ enum DraftSyncFailure: LocalizedError, Equatable {
     case .incompleteListing:
       return String(localized: "Bluesky’s draft list could not be read completely. Your drafts are safe on this device.", comment: "Error when remote drafts cannot be listed completely")
     case .draftLimitReached:
-      return String(localized: "Bluesky’s draft limit was reached. Your new drafts are saved on this device.", comment: "Error when the Bluesky remote draft limit is reached")
+      return String(localized: "Bluesky’s draft limit was reached. This draft is saved on this device.", comment: "Error when the Bluesky remote draft limit is reached")
     case .http:
       return String(localized: "Bluesky could not sync drafts. Your drafts are safe on this device. Pull to retry.", comment: "Error when syncing drafts with Bluesky fails over HTTP")
     case .malformedResponse:
@@ -945,14 +945,19 @@ final class DraftSyncService {
       local.lastSyncedAt = Date()
       try persistence.saveSyncState(state, for: local)
       if state.deletedAt != nil { needsAnotherPass.insert(account) }
+    } catch DraftSyncFailure.draftLimitReached {
+      try checkAccount(account)
+      state = try persistence.syncState(for: local)
+      state.pendingCreate = nil
+      state.pendingCreateExcludedIDs = nil
+      state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
+      try persistence.saveSyncState(state, for: local)
     } catch {
       // A response lost after server commit is ambiguous. Retain the sent bytes
       // so the next complete pull can recover the identity without duplicating.
       let isDefinitiveClientRejection: Bool
       switch error {
       case DraftSyncFailure.http(let status) where (400..<500).contains(status):
-        isDefinitiveClientRejection = true
-      case DraftSyncFailure.draftLimitReached:
         isDefinitiveClientRejection = true
       default:
         isDefinitiveClientRejection = false
