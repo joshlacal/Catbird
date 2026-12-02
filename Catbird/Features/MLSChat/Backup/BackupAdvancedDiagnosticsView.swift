@@ -183,7 +183,12 @@ struct BackupAdvancedDiagnosticsView: View {
           )
         )
         .appFont(AppTextRole.body)
-        .disabled(isLoadingConversationToggle || isUpdatingConversationToggle || activeConversationId.isEmpty)
+        .disabled(
+          isLoadingConversationToggle
+            || isUpdatingConversationToggle
+            || selectedConversationId.isEmpty
+            || viewModel.coordinator == nil
+        )
       } else {
         Text("No conversations loaded yet.")
           .appFont(AppTextRole.footnote)
@@ -236,11 +241,16 @@ struct BackupAdvancedDiagnosticsView: View {
         String(localized: "Enter Conversation ID manually"),
         isExpanded: $showManualConversationInput
       ) {
-        BackupCodeTextField(
-          text: $manualConversationId,
-          prompt: String(localized: "Conversation ID"),
-          label: String(localized: "Conversation ID")
-        )
+        VStack(alignment: .leading, spacing: Space.xs) {
+          BackupCodeTextField(
+            text: $manualConversationId,
+            prompt: String(localized: "Conversation ID"),
+            label: String(localized: "Conversation ID")
+          )
+          Text("Used by Restore History and Verify & Re-Index above.")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+        }
         .padding(.top, Space.xs)
       }
       .appFont(AppTextRole.footnote.weight(.semibold))
@@ -440,13 +450,16 @@ struct BackupAdvancedDiagnosticsView: View {
     guard let coordinator = viewModel.coordinator, !conversationId.isEmpty else { return }
     isLoadingConversationToggle = true
     defer { isLoadingConversationToggle = false }
-    if let enabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId) {
+    if let enabled = try? await coordinator.historyBackupEnabled(conversationId: conversationId),
+       selectedConversationId == conversationId
+    {
       selectedHistoryBackupEnabled = enabled
     }
   }
 
   private func updateHistoryBackupFlag(enabled: Bool) async {
-    guard let coordinator = viewModel.coordinator, !activeConversationId.isEmpty else { return }
+    let targetConversationId = selectedConversationId
+    guard let coordinator = viewModel.coordinator, !targetConversationId.isEmpty else { return }
     let previous = selectedHistoryBackupEnabled
     selectedHistoryBackupEnabled = enabled
     isUpdatingConversationToggle = true
@@ -456,14 +469,16 @@ struct BackupAdvancedDiagnosticsView: View {
 
     do {
       try await coordinator.setHistoryBackupEnabled(
-        conversationId: activeConversationId,
+        conversationId: targetConversationId,
         enabled: enabled
       )
       historyActionFeedback = enabled
         ? String(localized: "History backup turned on for this conversation.")
         : String(localized: "History backup turned off for this conversation.")
     } catch {
-      selectedHistoryBackupEnabled = previous
+      if selectedConversationId == targetConversationId {
+        selectedHistoryBackupEnabled = previous
+      }
       historyActionError = error.localizedDescription
     }
   }
