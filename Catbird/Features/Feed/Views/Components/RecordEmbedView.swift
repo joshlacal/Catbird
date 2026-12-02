@@ -354,12 +354,12 @@ struct RecordEmbedView: View {
                     guard !isReadOnlyPreview else { return }
                     path.append(NavigationDestination.post(post.uri))
                 }
-                .padding(ConcentricCornerRadius.quoteCardPadding)
+                .padding(quotedPostPadding(for: post))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .concentricEmbedCard(
                     .embed,
                     radius: quoteCardRadius,
-                    contentInset: ConcentricCornerRadius.quoteCardPadding
+                    contentInset: quotedPostPadding(for: post)
                 )
                 .fixedSize(horizontal: false, vertical: true)
             } else if Self.containsTileEmbed(in: post) {
@@ -421,13 +421,20 @@ struct RecordEmbedView: View {
                 embeddedContent(for: post, media: moderation.media)
             }
         }
-        .padding(ConcentricCornerRadius.quoteCardPadding)
+        .padding(quotedPostPadding(for: post))
         .frame(maxWidth: .infinity, alignment: .leading)
         .concentricEmbedCard(
             .embed,
             radius: quoteCardRadius,
-            contentInset: ConcentricCornerRadius.quoteCardPadding
+            contentInset: quotedPostPadding(for: post)
         )
+    }
+
+    private func quotedPostPadding(for post: AppBskyEmbedRecord.ViewRecord) -> CGFloat {
+        let hasNestedEmbeds = !(post.embeds?.isEmpty ?? true)
+        return hasNestedEmbeds
+            ? ConcentricCornerRadius.quoteCardPadding
+            : ConcentricCornerRadius.textOnlyQuoteCardPadding
     }
 
     private static func containsTileEmbed(in post: AppBskyEmbedRecord.ViewRecord) -> Bool {

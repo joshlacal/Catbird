@@ -27,6 +27,9 @@ enum ConcentricCornerRadius {
   /// Uniform inset padding inside a quoted post card (`Space.sm` = 8pt).
   static let quoteCardPadding: CGFloat = Space.sm
 
+  /// Uniform inset padding inside a text-only quoted post card without nested embeds (`Space.md` = 12pt).
+  static let textOnlyQuoteCardPadding: CGFloat = Space.md
+
   /// Uniform inset padding around an external link card's thumbnail (`Space.xs` = 4pt).
   static let externalCardPadding: CGFloat = Space.xs
 
