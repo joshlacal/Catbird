@@ -91,6 +91,7 @@ public struct WelcomeOnboardingView: View {
               Button("Back", systemImage: "chevron.backward") {
                 previousStep()
               }
+              .disabled(sceneViewModel?.isCommitting == true)
               .accessibilityIdentifier("onboarding.nav.back")
             }
           }
@@ -99,6 +100,7 @@ public struct WelcomeOnboardingView: View {
               Button("Close", systemImage: "xmark") {
                 finishOnboarding()
               }
+              .disabled(sceneViewModel?.isCommitting == true)
               .accessibilityIdentifier("onboarding.replay.close")
             }
           } else if currentStep > 0 {
@@ -106,6 +108,7 @@ public struct WelcomeOnboardingView: View {
               Button("Skip") {
                 finishOnboarding()
               }
+              .disabled(sceneViewModel?.isCommitting == true)
               .accessibilityIdentifier("onboarding.nav.skip")
             }
           }
@@ -331,12 +334,6 @@ public struct WelcomeOnboardingView: View {
 
   @MainActor
   private func advanceFromExplorerToFeedsAndAccounts(vm: SceneOnboardingViewModel) async {
-    let interests = vm.interestsToPersist
-    if !interests.isEmpty {
-      Task {
-        try? await appState.preferencesManager.updateInterests(interests)
-      }
-    }
     appState.onboardingManager.saveExplorerSnapshot(
       vm.exportExplorerSnapshot(),
       for: appState.userDID
@@ -350,14 +347,10 @@ public struct WelcomeOnboardingView: View {
 
   @MainActor
   private func commitSetupAndFinish(vm: SceneOnboardingViewModel) async {
-    let interests = vm.interestsToPersist
-    if !interests.isEmpty {
-      try? await appState.preferencesManager.updateInterests(interests)
+    let receipt = await vm.commitStartingLineup(advanceToCelebration: false) { interests in
+      try await self.appState.preferencesManager.updateInterests(interests)
     }
-    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
-    guard receipt != nil || vm.errorBannerMessage == nil else {
-      return
-    }
+    guard receipt != nil else { return }
     finishOnboarding()
   }
 

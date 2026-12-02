@@ -106,7 +106,7 @@ struct StartingLineupBeatView: View {
             tone: viewModel.activeFollowCount > 0 ? .accent : .neutral
           )
 
-          if viewModel.activeFollowCount > 0 {
+          if viewModel.activeEstimatedDailyPosts > 0 {
             CatbirdBadge(
               Text("~\(viewModel.activeEstimatedDailyPosts) posts/day", comment: "Estimated daily post volume badge."),
               systemImage: "metronome.fill",
@@ -121,16 +121,18 @@ struct StartingLineupBeatView: View {
         .foregroundStyle(theme.text(.secondary))
         .accessibilityIdentifier("intel.lineup.summaryLine")
 
-      if !viewModel.currentSelectionsPayload.isEmpty {
+      if !viewModel.currentSelectionsPayload.isEmpty || viewModel.activeFollowCount > 0 {
         HStack(spacing: Space.sm) {
-          CatbirdChip(
-            title: Text("Feed Pace & Filters", comment: "Optional chip to open feed pace and repost filter settings."),
-            systemImage: "slider.horizontal.3",
-            isSelected: !viewModel.swipeAnswers.isEmpty || viewModel.pace != .value_balanced,
-            size: .sm,
-            action: { Task { await viewModel.openOptionalTasteTuneSheet() } }
-          )
-          .accessibilityIdentifier("intel.lineup.fineTuneTaste")
+          if !viewModel.currentSelectionsPayload.isEmpty {
+            CatbirdChip(
+              title: Text("Feed Pace & Filters", comment: "Optional chip to open feed pace and repost filter settings."),
+              systemImage: "slider.horizontal.3",
+              isSelected: !viewModel.swipeAnswers.isEmpty || viewModel.pace != .value_balanced,
+              size: .sm,
+              action: { Task { await viewModel.openOptionalTasteTuneSheet() } }
+            )
+            .accessibilityIdentifier("intel.lineup.fineTuneTaste")
+          }
 
           if viewModel.activeFollowCount > 0 {
             CatbirdChip(
@@ -275,18 +277,20 @@ struct StartingLineupBeatView: View {
 
         Spacer(minLength: Space.sm)
 
-        CatbirdChip(
-          title: allTopSelected
-            ? Text("Top \(topCount) selected", comment: "Chip state when top accounts in a group are selected.")
-            : Text("Select top \(topCount)", comment: "Chip action to opt into the top 3 accounts in a group."),
-          systemImage: allTopSelected ? "checkmark.circle.fill" : "plus.circle",
-          isSelected: allTopSelected,
-          size: .sm,
-          action: {
-            viewModel.toggleSelectTopAccounts(inScene: section.communityId, limit: previewLimit)
-          }
-        )
-        .accessibilityIdentifier("intel.lineup.selectTop3.\(section.communityId)")
+        if section.communityId != SceneOnboardingViewModel.individuallySelectedCommunityID {
+          CatbirdChip(
+            title: allTopSelected
+              ? Text("Top \(topCount) selected", comment: "Chip state when top accounts in a group are selected.")
+              : Text("Select top \(topCount)", comment: "Chip action to opt into the top 3 accounts in a group."),
+            systemImage: allTopSelected ? "checkmark.circle.fill" : "plus.circle",
+            isSelected: allTopSelected,
+            size: .sm,
+            action: {
+              viewModel.toggleSelectTopAccounts(inScene: section.communityId, limit: previewLimit)
+            }
+          )
+          .accessibilityIdentifier("intel.lineup.selectTop3.\(section.communityId)")
+        }
       }
 
       VStack(spacing: Space.sm) {
@@ -417,7 +421,7 @@ struct StartingLineupBeatView: View {
         Text(commitButtonTitle)
       }
       .buttonStyle(.catbird(.brand, size: .lg, fullWidth: true, isLoading: viewModel.isCommitting))
-      .disabled(!hasSelection && !viewModel.isCommitting)
+      .disabled(!hasSelection || viewModel.isCommitting || viewModel.isSolvingBundle)
       .accessibilityIdentifier("intel.lineup.commitButton")
 
       if let onSkipAll, viewModel.mode == .newAccountOnboarding {
@@ -571,7 +575,9 @@ private struct LineupAccountRowView: View {
       }
 
       HStack(spacing: Space.sm) {
-        CatbirdBadge(Text(role.badgeTitle), systemImage: role.symbolName, tone: .neutral)
+        if recommendation.communityId != SceneOnboardingViewModel.individuallySelectedCommunityID {
+          CatbirdBadge(Text(role.badgeTitle), systemImage: role.symbolName, tone: .neutral)
+        }
 
         if isEnabled && isOriginalsOnly {
           CatbirdBadge(
@@ -595,13 +601,15 @@ private struct LineupAccountRowView: View {
           )
         }
 
-        CatbirdChip(
-          title: Text("Swap"),
-          systemImage: "arrow.triangle.2.circlepath",
-          size: .sm,
-          action: onSwap
-        )
-        .accessibilityLabel(Text("Show another account", comment: "Accessibility action to swap out suggested account."))
+        if recommendation.communityId != SceneOnboardingViewModel.individuallySelectedCommunityID {
+          CatbirdChip(
+            title: Text("Swap"),
+            systemImage: "arrow.triangle.2.circlepath",
+            size: .sm,
+            action: onSwap
+          )
+          .accessibilityLabel(Text("Show another account", comment: "Accessibility action to swap out suggested account."))
+        }
       }
     }
     .padding(Space.lg)

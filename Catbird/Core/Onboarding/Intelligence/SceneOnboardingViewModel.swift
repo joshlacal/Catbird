@@ -357,6 +357,8 @@ public final class SceneOnboardingViewModel {
     return calibrationCards[activeDuelIndex]
   }
 
+  static let individuallySelectedCommunityID = 0
+
   /// Lineup accounts grouped by scene: picked scenes first, in the order they were picked, then any
   /// other scene (a pinned account's or an added neighbor's) in the order it first appears.
   public var lineupSceneSections: [LineupSceneSection] {
@@ -391,7 +393,7 @@ public final class SceneOnboardingViewModel {
   public var activeLineupTally: LineupTally {
     var tally = LineupTally()
     var scenes = Set<Int>()
-    for follow in lineupFollows where enabledFollowDIDs.contains(follow.did.didString()) {
+    for follow in lineupFollows where follow.communityId != Self.individuallySelectedCommunityID && enabledFollowDIDs.contains(follow.did.didString()) {
       scenes.insert(follow.communityId)
       tally.roleCounts[CommunityRole(rawRole: follow.role), default: 0] += 1
     }
@@ -408,6 +410,12 @@ public final class SceneOnboardingViewModel {
   /// how many already-followed accounts were omitted.
   public var lineupSummaryLine: String {
     let scenes = activeLineupTally.sceneCount
+    if scenes == 0, activeFollowCount > 0 {
+      return String(
+        localized: "You selected these accounts individually.",
+        comment: "Summary for accounts selected individually without picking a group."
+      )
+    }
     if alreadyFollowedInLineupScenes <= 0 {
       switch scenes {
       case 0:
@@ -535,7 +543,7 @@ public final class SceneOnboardingViewModel {
       let factor = originalsOnlyDIDs.contains(did) ? 0.55 : 1.0
       weeklySum += Double(item.estimatedPostsPerWeek) * factor
     }
-    guard activeCount > 0 else { return 0 }
+    guard activeCount > 0, weeklySum > 0 else { return 0 }
     return max(1, Int((weeklySum / 7.0).rounded()))
   }
 
@@ -1282,6 +1290,8 @@ public final class SceneOnboardingViewModel {
   public func solveStartingLineup() async {
     let selections = currentSelectionsPayload
     let firstPartyFeeds = buildFirstPartyRecommendedFeeds()
+    let pinnedSource = orderedPinnedDIDs.isEmpty ? pinnedDIDs.sorted() : orderedPinnedDIDs
+    let pinned = pinnedSource.prefix(Self.maxPinnedAuthors).compactMap { try? DID(didString: $0) }
 
     // Topic-only / Feeds-First path (0 scenes picked, >= 1 topic lens or interest selected):
     // Hydrate Discover + matched Topic Lenses immediately without requiring bulk follows.
@@ -1292,22 +1302,47 @@ public final class SceneOnboardingViewModel {
       errorBannerMessage = nil
       defer { if generation == solveGeneration { isSolvingBundle = false } }
 
-      let serviceFeeds = await service.hydrateFeeds(recommended: firstPartyFeeds)
+      async let serviceFeeds = service.hydrateFeeds(recommended: firstPartyFeeds)
+      async let serviceProfiles = pinned.isEmpty ? [:] : service.hydrateProfiles(dids: pinned)
+      let (feeds, profiles) = await (serviceFeeds, serviceProfiles)
       guard generation == solveGeneration else { return }
       let mergedFeeds = mergeAndFallbackHydratedFeeds(
         recommended: firstPartyFeeds,
-        serviceHydrated: serviceFeeds
+        serviceHydrated: feeds
+      )
+      let pinnedFollows = pinned.map {
+        BlueCatbirdOnboardingDefs.RecommendedFollow(
+          did: $0,
+          communityId: Self.individuallySelectedCommunityID,
+          communityTitle: String(localized: "Selected Accounts", comment: "Group label for accounts chosen individually during onboarding."),
+          role: "",
+          deliveryMode: "all_posts",
+          hideReposts: false,
+          whyPicked: String(localized: "You selected this account.", comment: "Explanation for an account the user chose during onboarding."),
+          estimatedPostsPerWeek: 0
+        )
+      }
+      let lineup = Self.assembleLineup(
+        follows: pinnedFollows,
+        bench: [],
+        profilesByDID: profiles,
+        excludedDIDs: excludedDIDs
       )
       self.solvedBundle = nil
       self.hasPreparedSetup = true
-      self.lineupFollows = []
-      self.lineupProfilesByDID = [:]
+      self.lineupFollows = lineup
+      self.lineupProfilesByDID = profiles
       self.lineupSamplePostsByDID = [:]
       self.alreadyFollowedInLineupScenes = 0
       self.hydratedFeeds = mergedFeeds
       self.hydratedStarterPacks = []
-      self.enabledFollowDIDs = []
-      self.originalsOnlyDIDs = []
+      self.enabledFollowDIDs = isFeedsOnlyMode ? [] : Self.computeDefaultEnabledFollows(
+        lineup: lineup,
+        pinnedDIDs: pinnedDIDs,
+        explicitlyEnabledDIDs: explicitlyEnabledDIDs,
+        explicitlyDisabledDIDs: explicitlyDisabledDIDs
+      )
+      self.originalsOnlyDIDs.formIntersection(lineup.map { $0.did.didString() })
       let validURIs = Set(mergedFeeds.map(\.uri))
       let defaultPinnedURIs = Set(firstPartyFeeds.map { $0.uri.uriString() }).intersection(validURIs)
       applyDefaultFeedSelections(defaultPinnedURIs: defaultPinnedURIs, validURIs: validURIs)
@@ -1320,9 +1355,7 @@ public final class SceneOnboardingViewModel {
     errorBannerMessage = nil
     defer { if generation == solveGeneration { isSolvingBundle = false } }
 
-    let pinnedSource = orderedPinnedDIDs.isEmpty ? pinnedDIDs.sorted() : orderedPinnedDIDs
     let excludedSource = orderedExcludedDIDs.isEmpty ? excludedDIDs.sorted() : orderedExcludedDIDs
-    let pinned = pinnedSource.prefix(Self.maxPinnedAuthors).compactMap { try? DID(didString: $0) }
     let excluded = excludedSource.prefix(Self.maxExcludedAuthors).compactMap { try? DID(didString: $0) }
     let seeds = seedFollowDIDs.prefix(Self.maxSeedFollows).compactMap { try? DID(didString: $0) }
 
@@ -1625,7 +1658,10 @@ public final class SceneOnboardingViewModel {
   // MARK: - Commit Action
 
   @discardableResult
-  public func commitStartingLineup(advanceToCelebration: Bool = true) async -> OnboardingCommitReceipt? {
+  public func commitStartingLineup(
+    advanceToCelebration: Bool = true,
+    persistInterests: (@MainActor ([String]) async throws -> Void)? = nil
+  ) async -> OnboardingCommitReceipt? {
     guard (solvedBundle != nil || hasPreparedSetup || !hydratedFeeds.isEmpty), !isCommitting else {
       return nil
     }
@@ -1640,6 +1676,20 @@ public final class SceneOnboardingViewModel {
     let orderedFeeds = hydratedFeeds
       .map(\.uri)
       .filter { selectedFeedURIs.contains($0) }
+
+    if let persistInterests {
+      do {
+        try await persistInterests(interestsToPersist)
+      } catch {
+        logger.error("Failed to save onboarding interests: \(error.localizedDescription)")
+        errorBannerMessage = String(
+          localized: "Couldn’t save your interests. Try finishing again.",
+          comment: "Error shown when onboarding interests could not be saved."
+        )
+        return nil
+      }
+    }
+    guard !Task.isCancelled else { return nil }
 
     do {
       let receipt = try await service.commitLineup(

@@ -129,6 +129,7 @@ public struct SceneIntelligenceOnboardingView: View {
         size: .sm,
         action: { vm.goBackOneBeat() }
       )
+      .disabled(vm.isCommitting)
       .accessibilityIdentifier("intel.nav.back")
 
       Spacer()
@@ -139,15 +140,11 @@ public struct SceneIntelligenceOnboardingView: View {
 
   @MainActor
   private func commitAndComplete(vm: SceneOnboardingViewModel) async {
-    let interests = vm.interestsToPersist
-    if !interests.isEmpty {
-      try? await appState.preferencesManager.updateInterests(interests)
+    let receipt = await vm.commitStartingLineup(advanceToCelebration: false) { interests in
+      try await self.appState.preferencesManager.updateInterests(interests)
     }
-    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
-    guard receipt != nil || vm.errorBannerMessage == nil else {
-      return
-    }
-    if mode == .tuneExistingFeed, let receipt {
+    guard let receipt else { return }
+    if mode == .tuneExistingFeed {
       let msg: String
       if receipt.pinnedFeedsCount > 0 && receipt.followedCount > 0 {
         msg = String(

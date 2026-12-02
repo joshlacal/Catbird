@@ -1456,6 +1456,79 @@ struct OnboardingIntelligenceTests {
     #expect(resumed.interestsToPersist == ["animals"])
   }
 
+  @Test("Topic-only setup keeps an explicitly selected Peek account through commit")
+  @MainActor
+  func topicOnlySetupKeepsPeekAccount() async throws {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    await model.loadInitialCatalog()
+
+    let community = try #require(model.featuredCommunities.first { $0.communityId == 497 })
+    model.addCustomTopic("Netflix")
+    await model.openPeek(for: community)
+    let pickedDID = "did:plc:synthanchor1"
+    model.togglePinAuthor(did: pickedDID)
+    await model.advanceFromExplorerToSetup()
+
+    #expect(model.currentSelectionsPayload.isEmpty)
+    #expect(model.enabledFollowDIDs == [pickedDID])
+    #expect(model.lineupFollows.map { $0.did.didString() } == [pickedDID])
+
+    let receipt = await model.commitStartingLineup(advanceToCelebration: false)
+    #expect(receipt?.followedCount == 1)
+    #expect(service.committedFollows == [pickedDID])
+  }
+
+  @Test("Finishing owns the commit before saving interests and ignores a duplicate Finish")
+  @MainActor
+  func finishSerializesInterestSaveAndLineupCommit() async {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    model.addCustomTopic("Netflix")
+    await model.advanceFromExplorerToSetup()
+    var interestSaves = 0
+
+    let receipt = await model.commitStartingLineup(advanceToCelebration: false) { _ in
+      interestSaves += 1
+      #expect(model.isCommitting)
+      let duplicate = await model.commitStartingLineup(advanceToCelebration: false) { _ in
+        interestSaves += 1
+      }
+      #expect(duplicate == nil)
+      #expect(service.committedPinnedFeeds.isEmpty)
+    }
+
+    #expect(receipt != nil)
+    #expect(interestSaves == 1)
+    #expect(!model.isCommitting)
+  }
+
+  @Test("An interest save failure holds setup open and allows retry")
+  @MainActor
+  func finishSurfacesInterestSaveFailureAndRetries() async {
+    enum SaveFailure: Error { case offline }
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    model.addCustomTopic("Netflix")
+    await model.advanceFromExplorerToSetup()
+
+    let failed = await model.commitStartingLineup(advanceToCelebration: false) { _ in
+      throw SaveFailure.offline
+    }
+    #expect(failed == nil)
+    #expect(model.errorBannerMessage != nil)
+    #expect(model.currentBeat == .lineup)
+    #expect(service.committedPinnedFeeds.isEmpty)
+    #expect(!model.isCommitting)
+
+    let retry = await model.commitStartingLineup(advanceToCelebration: false) { interests in
+      #expect(interests.contains("Netflix"))
+    }
+    #expect(retry != nil)
+    #expect(model.errorBannerMessage == nil)
+    #expect(!service.committedPinnedFeeds.isEmpty)
+  }
+
   @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")
   @MainActor
   func explorerSnapshotPersistsAndRestoresForResumedSetup() async throws {
