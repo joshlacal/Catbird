@@ -401,6 +401,7 @@ struct LinkNewDeviceStepView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   @State private var activePairing: OtcInitiatedPairing?
+  @State private var pairingGeneration: UInt64 = 0
   @State private var isStarting = false
   @State private var isChecking = false
   @State private var isExpired = false
@@ -571,9 +572,16 @@ struct LinkNewDeviceStepView: View {
       await runPollingLoop()
     }
     .task(id: activePairing?.sessionIdHex) {
-      guard activePairing != nil else { return }
+      guard let expectedSessionId = activePairing?.sessionIdHex else { return }
+      let expectedGeneration = pairingGeneration
       while !Task.isCancelled && !didComplete && !isExpired {
         try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled,
+              pairingGeneration == expectedGeneration,
+              activePairing?.sessionIdHex == expectedSessionId
+        else {
+          break
+        }
         now = Date()
         if remainingSeconds == 0 && previewPairing == nil {
           isExpired = true
@@ -582,6 +590,7 @@ struct LinkNewDeviceStepView: View {
       }
     }
     .onDisappear {
+      pairingGeneration &+= 1
       guard previewPairing == nil, !didComplete, let coordinator = viewModel.coordinator else { return }
       Task { @MainActor in
         try? await coordinator.cancelOtcPairing()
@@ -591,26 +600,45 @@ struct LinkNewDeviceStepView: View {
 
   private func startFreshPairing() async {
     guard let coordinator = viewModel.coordinator else { return }
+    pairingGeneration &+= 1
+    let generation = pairingGeneration
     isStarting = true
+    isChecking = false
     isExpired = false
     localError = nil
-    defer { isStarting = false }
+    defer {
+      if pairingGeneration == generation {
+        isStarting = false
+      }
+    }
 
     do {
       try? await coordinator.cancelOtcPairing()
+      guard !Task.isCancelled, pairingGeneration == generation else { return }
       let pairing = try await coordinator.startOtcPairingWithGeneratedCode()
+      guard !Task.isCancelled, pairingGeneration == generation else { return }
       activePairing = pairing
       now = Date()
     } catch {
+      guard !Task.isCancelled, pairingGeneration == generation else { return }
       logger.error("Failed to start device pairing session: \(error.localizedDescription, privacy: .public)")
       localError = error.localizedDescription
     }
   }
 
   private func runPollingLoop() async {
+    guard let expectedSessionId = activePairing?.sessionIdHex else { return }
+    let expectedGeneration = pairingGeneration
     while !Task.isCancelled && !didComplete && !isExpired {
       try? await Task.sleep(for: .milliseconds(2500))
-      guard !Task.isCancelled, !didComplete, !isExpired else { break }
+      guard !Task.isCancelled,
+            !didComplete,
+            !isExpired,
+            pairingGeneration == expectedGeneration,
+            activePairing?.sessionIdHex == expectedSessionId
+      else {
+        break
+      }
       // Pause polling while the app is backgrounded.
       guard scenePhase == .active else { continue }
       await pollOnce(manual: false)
@@ -619,17 +647,31 @@ struct LinkNewDeviceStepView: View {
 
   private func pollOnce(manual: Bool) async {
     guard let coordinator = viewModel.coordinator,
-          let activePairing,
+          let currentPairing = activePairing,
+          !isStarting,
           !isChecking,
           !didComplete
     else {
       return
     }
+    let polledSessionId = currentPairing.sessionIdHex
+    let polledGeneration = pairingGeneration
     if manual { isChecking = true }
-    defer { if manual { isChecking = false } }
+    defer {
+      if manual && pairingGeneration == polledGeneration {
+        isChecking = false
+      }
+    }
 
     do {
-      let outcome = try await coordinator.pollOtcPairing(sixDigitCode: activePairing.sixDigitCode)
+      let outcome = try await coordinator.pollOtcPairing(sixDigitCode: currentPairing.sixDigitCode)
+      guard !Task.isCancelled,
+            pairingGeneration == polledGeneration,
+            activePairing?.sessionIdHex == polledSessionId,
+            !didComplete
+      else {
+        return
+      }
       switch outcome {
       case .waitingForApproval:
         if manual {
@@ -647,6 +689,12 @@ struct LinkNewDeviceStepView: View {
         onCompleted(message)
       }
     } catch {
+      guard !Task.isCancelled,
+            pairingGeneration == polledGeneration,
+            activePairing?.sessionIdHex == polledSessionId
+      else {
+        return
+      }
       // Non-destructive poll: preserve initiator state across transient failures.
       if manual {
         localError = error.localizedDescription
