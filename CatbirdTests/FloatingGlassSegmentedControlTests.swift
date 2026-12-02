@@ -72,7 +72,7 @@ struct FloatingGlassSegmentedControlTests {
     let expectedDefaultFont = AppUIFont.font(
       fontManager,
       size: Typography.Size.subheadline,
-      weight: .medium,
+      weight: .regular,
       textStyle: .subheadline
     )
     #expect(defaultNormalFont == expectedDefaultFont)
@@ -92,7 +92,7 @@ struct FloatingGlassSegmentedControlTests {
     let expectedNormal = AppUIFont.font(
       fontManager,
       size: Typography.Size.subheadline,
-      weight: .medium,
+      weight: .regular,
       textStyle: .subheadline
     )
     #expect(updatedNormalFont == expectedNormal)
