@@ -84,6 +84,7 @@ private extension ContentView {
     .modifier(CommunityStandardsGate(accountDID: appState.userDID) {
       await appStateManager.logout()
     })
+    .background(FirstInstallSetupSheetHost())
   }
 
   /// Runs when an account's main content appears (this view is rebuilt for every account).
