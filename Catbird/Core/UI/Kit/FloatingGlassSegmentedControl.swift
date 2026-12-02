@@ -197,7 +197,7 @@ final class FloatingGlassSegmentedControlView: UIView {
     }
 
     // Both labels use the same face and width as the notification tabs. The fill marks selection.
-    let weight: UIFont.Weight = boldText ? .semibold : .medium
+    let weight: UIFont.Weight = boldText ? .semibold : .regular
     resolvedTraits.performAsCurrent {
       titleFont = AppUIFont.font(
         fontManager,
@@ -212,7 +212,6 @@ final class FloatingGlassSegmentedControlView: UIView {
     segmentedControl.setTitleTextAttributes([.font: titleFont], for: .selected)
     invalidateIntrinsicContentSize()
   }
-
 }
 
 /// SwiftUI wrapper around `FloatingGlassSegmentedControlView` for iOS 26+ floating Liquid Glass
