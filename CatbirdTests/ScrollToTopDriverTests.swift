@@ -193,10 +193,12 @@ final class ScrollToTopDriverTests: XCTestCase {
 
     offer.present(returningTo: first, lifetime: .milliseconds(80))
     XCTAssertTrue(offer.isVisible)
+    let firstPresentationID = offer.presentationID
 
     try await Task.sleep(for: .milliseconds(40))
     // Re-presenting replaces the anchor and resets the expiry timer.
     offer.present(returningTo: second, lifetime: .milliseconds(160))
+    XCTAssertGreaterThan(offer.presentationID, firstPresentationID)
     try await Task.sleep(for: .milliseconds(60))
     XCTAssertTrue(offer.isVisible, "re-presenting must cancel the earlier expiry timer")
     XCTAssertEqual(offer.anchor?.postID, "p20")
@@ -211,6 +213,74 @@ final class ScrollToTopDriverTests: XCTestCase {
     offer.dismiss()
     XCTAssertFalse(offer.isVisible)
     XCTAssertNil(offer.anchor)
+  }
+
+  func testSwipePhysicsDismissesDownLeftRightAndRejectsUpwardOrSmallDrags() {
+    // Tracking follows horizontal & downward 1:1 and rubber-bands upward drags.
+    XCTAssertEqual(
+      ScrollReturnSwipePhysics.trackedOffset(for: CGSize(width: -36, height: 24)),
+      CGSize(width: -36, height: 24)
+    )
+    let upwardTracked = ScrollReturnSwipePhysics.trackedOffset(for: CGSize(width: 10, height: -50))
+    XCTAssertEqual(upwardTracked.width, 10, accuracy: 0.01)
+    XCTAssertEqual(upwardTracked.height, -10, accuracy: 0.01)
+
+    // Dismiss progress clamps cleanly in 0...1 and ignores upward motion.
+    XCTAssertEqual(ScrollReturnSwipePhysics.dismissProgress(for: .zero), 0, accuracy: 0.01)
+    XCTAssertEqual(ScrollReturnSwipePhysics.dismissProgress(for: CGSize(width: 0, height: -40)), 0, accuracy: 0.01)
+    XCTAssertEqual(ScrollReturnSwipePhysics.dismissProgress(for: CGSize(width: 0, height: 40)), 0.5, accuracy: 0.01)
+    XCTAssertEqual(ScrollReturnSwipePhysics.dismissProgress(for: CGSize(width: -200, height: 0)), 1.0, accuracy: 0.01)
+
+    // Easy dismissal across down, left, right, diagonal-down, and brisk short flicks.
+    XCTAssertTrue(ScrollReturnSwipePhysics.shouldDismiss(translation: CGSize(width: 0, height: 30), velocity: .zero))
+    XCTAssertTrue(ScrollReturnSwipePhysics.shouldDismiss(translation: CGSize(width: -44, height: 0), velocity: .zero))
+    XCTAssertTrue(ScrollReturnSwipePhysics.shouldDismiss(translation: CGSize(width: 44, height: 0), velocity: .zero))
+    XCTAssertTrue(ScrollReturnSwipePhysics.shouldDismiss(translation: CGSize(width: -30, height: 30), velocity: .zero))
+    XCTAssertTrue(
+      ScrollReturnSwipePhysics.shouldDismiss(
+        translation: CGSize(width: 0, height: 12),
+        velocity: CGSize(width: 0, height: 400)
+      )
+    )
+    XCTAssertTrue(
+      ScrollReturnSwipePhysics.shouldDismiss(
+        translation: CGSize(width: -16, height: 0),
+        velocity: CGSize(width: -500, height: 0)
+      )
+    )
+
+    // Small wiggles and straight upward drags stay put and spring back.
+    XCTAssertFalse(
+      ScrollReturnSwipePhysics.shouldDismiss(
+        translation: CGSize(width: 10, height: 8),
+        velocity: CGSize(width: 40, height: 40)
+      )
+    )
+    XCTAssertFalse(
+      ScrollReturnSwipePhysics.shouldDismiss(
+        translation: CGSize(width: 0, height: -70),
+        velocity: CGSize(width: 0, height: -900)
+      )
+    )
+
+    // Exit throw preserves swipe direction.
+    let leftExit = ScrollReturnSwipePhysics.exitOffset(
+      for: CGSize(width: -50, height: 8),
+      velocity: CGSize(width: -400, height: 20)
+    )
+    XCTAssertLessThanOrEqual(leftExit.width, -170)
+
+    let rightExit = ScrollReturnSwipePhysics.exitOffset(
+      for: CGSize(width: 50, height: 4),
+      velocity: CGSize(width: 450, height: 0)
+    )
+    XCTAssertGreaterThanOrEqual(rightExit.width, 170)
+
+    let downExit = ScrollReturnSwipePhysics.exitOffset(
+      for: CGSize(width: 6, height: 40),
+      velocity: CGSize(width: 0, height: 380)
+    )
+    XCTAssertGreaterThanOrEqual(downExit.height, 120)
   }
 
   func testDriverRoundTripWithReturnAnchorRestoresDeepReadingPosition() async throws {
