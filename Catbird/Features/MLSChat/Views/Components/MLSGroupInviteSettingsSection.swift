@@ -844,9 +844,8 @@ struct MLSSoloSendViaBlueskySheet: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
 
-  let conversationId: String
   let groupTitle: String
-  let inviteURLString: String
+  let inviteLink: MLSInviteRoutingLink
 
   @State private var selectedDIDs: Set<String> = []
   @State private var selectionOrder: [String] = []
@@ -879,11 +878,10 @@ struct MLSSoloSendViaBlueskySheet: View {
     .catbirdSheetChrome(detents: [.large])
     .sheet(isPresented: $showingRouting) {
       MLSInviteRoutingSheet(
-        conversationId: conversationId,
         groupTitle: groupTitle,
-        inviteURLString: inviteURLString,
+        inviteLink: inviteLink,
         directMembers: [],
-        scopedMembers: selectedParticipants,
+        recipients: selectedParticipants,
         onOpenGroup: {
           showingRouting = false
           dismiss()

@@ -27,11 +27,11 @@ struct NewConversationView: View {
     }
   }
 
-  private struct InviteRoutingPayload: Identifiable {
-    let id = UUID()
+  private struct InviteRoutingPayload {
+    let accountDID: String
     let conversationId: String
     let groupTitle: String
-    let inviteURLString: String
+    let inviteLink: MLSInviteRoutingLink
     let directMembers: [MLSParticipantViewModel]
     let scopedMembers: [MLSParticipantViewModel]
     let excludedAllowIncomingNone: [MLSParticipantViewModel]
@@ -52,6 +52,7 @@ struct NewConversationView: View {
   @State private var smartSplitTask: Task<Void, Never>?
   @State private var truncatedOverflowCount = 0
   @State private var inviteRoutingPayload: InviteRoutingPayload?
+  @State private var showingInviteRouting = false
 
   @State private var introductionText = ""
   @State private var invitationNotes: MLSGroupInvitationNotes?
@@ -196,21 +197,19 @@ struct NewConversationView: View {
           openEncryptedConversation(conversationID)
         }
       }
-      .sheet(item: $inviteRoutingPayload) { payload in
-        MLSInviteRoutingSheet(
-          conversationId: payload.conversationId,
-          groupTitle: payload.groupTitle,
-          inviteURLString: payload.inviteURLString,
-          directMembers: payload.directMembers,
-          scopedMembers: payload.scopedMembers,
-          excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
-          excludedBlocked: payload.excludedBlocked,
-          onOpenGroup: {
-            inviteRoutingPayload = nil
-            openEncryptedConversation(payload.conversationId)
-          }
-        )
-        .applyAppStateEnvironment(appState)
+      .sheet(isPresented: $showingInviteRouting, onDismiss: finishInviteRouting) {
+        if let payload = inviteRoutingPayload {
+          MLSInviteRoutingSheet(
+            groupTitle: payload.groupTitle,
+            inviteLink: payload.inviteLink,
+            directMembers: payload.directMembers,
+            recipients: payload.scopedMembers,
+            excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
+            excludedBlocked: payload.excludedBlocked,
+            onOpenGroup: { showingInviteRouting = false }
+          )
+          .applyAppStateEnvironment(appState)
+        }
       }
       .navigationTitle(
         invitationNotes == nil
@@ -272,6 +271,7 @@ struct NewConversationView: View {
         dismiss()
         invitationNotes = nil
         inviteRoutingPayload = nil
+        showingInviteRouting = false
         introductionText = ""
         directDraft = nil
         kindModel = nil
@@ -909,8 +909,16 @@ struct NewConversationView: View {
   // MARK: - MLS Group Creation
 
   @MainActor
+  private func finishInviteRouting() {
+    guard let payload = inviteRoutingPayload else { return }
+    inviteRoutingPayload = nil
+    guard AppStateManager.shared.lifecycle.userDID == payload.accountDID else { return }
+    openEncryptedConversation(payload.conversationId)
+  }
+
+  @MainActor
   private func createMLSGroup() async {
-    guard !isCreating, pendingGroupCreation == nil else { return }
+    guard !isCreating, pendingGroupCreation == nil, inviteRoutingPayload == nil else { return }
     isCreating = true
     defer { isCreating = false }
     let accountDID = appState.userDID
@@ -1023,20 +1031,21 @@ struct NewConversationView: View {
         )
         await appState.reloadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
-        if let inviteURL = scopedLink?.inviteUrl {
+        if let scopedLink, let inviteLink = MLSInviteRoutingLink(scopedLink) {
           let resolveProfile: (String) -> MLSParticipantViewModel = { did in
             profilesSnapshot[did] ?? MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
           }
           inviteRoutingPayload = InviteRoutingPayload(
+            accountDID: accountDID,
             conversationId: created.conversationId,
             groupTitle: effectiveTitle,
-            inviteURLString: inviteURL,
+            inviteLink: inviteLink,
             directMembers: resolvedSplit.directNativeInvite.map(resolveProfile),
             scopedMembers: resolvedSplit.scopedInviteLink.map(resolveProfile),
             excludedAllowIncomingNone: resolvedSplit.excludedAllowIncomingNone.map(resolveProfile),
             excludedBlocked: resolvedSplit.excludedBlocked.map(resolveProfile)
           )
-          step = .configureGroup
+          showingInviteRouting = true
           return
         }
         appState.toastManager.show(ToastItem(message: MLSInviteLinkDefaults.linkUnavailableAfterCreation))

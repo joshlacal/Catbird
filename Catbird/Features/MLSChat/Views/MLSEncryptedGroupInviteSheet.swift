@@ -256,7 +256,7 @@ struct MLSEncryptedGroupInviteSheet: View {
         }
       }
 
-      if let expiresAt = preview.expiresAt, let formatted = formatExpiry(expiresAt) {
+      if let expiresAt = preview.expiresAt, let formatted = MLSInviteLinkDefaults.formattedExpiry(expiresAt) {
         Text(
           "Link expires \(formatted)",
           comment: "Expiry footnote on encrypted group invite sheet (%@ = formatted date)"
@@ -707,14 +707,6 @@ struct MLSEncryptedGroupInviteSheet: View {
     navigation.tabSelection?(AppNavigationManager.chatTabIndex)
     #endif
     sceneContext.navigationManager.targetMLSConversationId = conversationId
-  }
-
-  private func formatExpiry(_ isoString: String) -> String? {
-    let parser = ISO8601DateFormatter()
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let date = parser.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
-    guard let date else { return nil }
-    return date.formatted(date: .abbreviated, time: .shortened)
   }
 }
 

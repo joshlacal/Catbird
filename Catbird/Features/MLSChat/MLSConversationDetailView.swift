@@ -322,11 +322,10 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(isPresented: $showingSoloDMSharePicker) {
       if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
-         let inviteURL = soloLink.inviteUrl {
+         let inviteLink = MLSInviteRoutingLink(soloLink) {
         MLSSoloSendViaBlueskySheet(
-          conversationId: conversationId,
           groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
-          inviteURLString: inviteURL
+          inviteLink: inviteLink
         )
         .applyAppStateEnvironment(appState)
       }

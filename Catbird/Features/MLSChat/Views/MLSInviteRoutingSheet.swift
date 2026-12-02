@@ -2,21 +2,17 @@ import CatbirdMLSCore
 import OSLog
 import SwiftUI
 
-/// Post-creation explicit invite-routing sheet shown when Smart Split routes one or more
-/// selected contacts to an `allowedDids`-scoped invite link (`Spec §7.1`).
+/// Explicit invite routing for scoped invitations and general-purpose group links.
 ///
 /// Anti-goal: NEVER sends a Bluesky DM or Bluesky group message silently. Every Bluesky
 /// send requires an explicit user tap on a pre-filled editable composer.
 struct MLSInviteRoutingSheet: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.dismiss) private var dismiss
-
-  let conversationId: String
   let groupTitle: String
-  let inviteURLString: String
+  let inviteLink: MLSInviteRoutingLink
   let directMembers: [MLSParticipantViewModel]
-  let scopedMembers: [MLSParticipantViewModel]
+  let recipients: [MLSParticipantViewModel]
   let excludedAllowIncomingNone: [MLSParticipantViewModel]
   let excludedBlocked: [MLSParticipantViewModel]
   var onOpenGroup: () -> Void
@@ -37,51 +33,48 @@ struct MLSInviteRoutingSheet: View {
   @State private var errorMessage: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSInviteRoutingSheet")
+  private var inviteURLString: String { inviteLink.urlString }
 
   init(
-    conversationId: String,
     groupTitle: String,
-    inviteURLString: String,
+    inviteLink: MLSInviteRoutingLink,
     directMembers: [MLSParticipantViewModel],
-    scopedMembers: [MLSParticipantViewModel],
+    recipients: [MLSParticipantViewModel],
     excludedAllowIncomingNone: [MLSParticipantViewModel] = [],
     excludedBlocked: [MLSParticipantViewModel] = [],
     onOpenGroup: @escaping () -> Void
   ) {
-    self.conversationId = conversationId
     self.groupTitle = groupTitle
-    self.inviteURLString = inviteURLString
+    self.inviteLink = inviteLink
     self.directMembers = directMembers
-    self.scopedMembers = scopedMembers
+    self.recipients = recipients
     self.excludedAllowIncomingNone = excludedAllowIncomingNone
     self.excludedBlocked = excludedBlocked
     self.onOpenGroup = onOpenGroup
     self._messageText = State(
       initialValue: MLSInviteLinkDefaults.defaultInviteMessage(
         groupTitle: groupTitle,
-        inviteUrl: inviteURLString
+        inviteUrl: inviteLink.urlString
       )
     )
   }
 
   #if DEBUG
   init(
-    conversationId: String,
     groupTitle: String,
-    inviteURLString: String,
+    inviteLink: MLSInviteRoutingLink,
     directMembers: [MLSParticipantViewModel],
-    scopedMembers: [MLSParticipantViewModel],
+    recipients: [MLSParticipantViewModel],
     excludedAllowIncomingNone: [MLSParticipantViewModel] = [],
     excludedBlocked: [MLSParticipantViewModel] = [],
     fixtureCanMessageByDID: [String: Bool],
     onOpenGroup: @escaping () -> Void
   ) {
     self.init(
-      conversationId: conversationId,
       groupTitle: groupTitle,
-      inviteURLString: inviteURLString,
+      inviteLink: inviteLink,
       directMembers: directMembers,
-      scopedMembers: scopedMembers,
+      recipients: recipients,
       excludedAllowIncomingNone: excludedAllowIncomingNone,
       excludedBlocked: excludedBlocked,
       onOpenGroup: onOpenGroup
@@ -92,7 +85,7 @@ struct MLSInviteRoutingSheet: View {
 
   private var routingPlan: MLSInviteRoutingPlan {
     MLSInviteRoutingPlan.make(
-      scopedDIDs: scopedMembers.map(\.id),
+      scopedDIDs: recipients.map(\.id),
       canMessageByDID: canMessageByDID
     )
   }
@@ -142,8 +135,8 @@ struct MLSInviteRoutingSheet: View {
       MLSInviteQRCodeSheet(
         groupTitle: groupTitle,
         inviteURLString: inviteURLString,
-        mode: .open,
-        restrictedByAllowlist: true
+        mode: inviteLink.mode,
+        restrictedByAllowlist: inviteLink.restrictedByAllowlist
       )
     }
     .task {
@@ -163,28 +156,47 @@ struct MLSInviteRoutingSheet: View {
           .appFont(AppTextRole.headline)
           .foregroundStyle(theme.text(.primary))
         Spacer()
-        CatbirdBadge("Invite-only · 14d", systemImage: "checkmark.seal", tone: .accent)
+        if inviteLink.restrictedByAllowlist {
+          CatbirdBadge("Invite-only", systemImage: "checkmark.seal", tone: .accent)
+        } else if inviteLink.mode == .approvalRequired {
+          CatbirdBadge("Approval required", systemImage: "person.badge.shield.checkmark", tone: .warning)
+        } else {
+          CatbirdBadge("Open invite", systemImage: "lock.open.fill", tone: .success)
+        }
       }
 
       if !directMembers.isEmpty {
         Text(
-          "\(directMembers.count) \(directMembers.count == 1 ? "person was" : "people were") added directly. Send this scoped invite link to the remaining \(scopedMembers.count) \(scopedMembers.count == 1 ? "person" : "people") — only they can use it.",
-          comment: "Summary when some members joined directly and others need a scoped invite link"
+          "\(directMembers.count) \(directMembers.count == 1 ? "person was" : "people were") added directly.",
+          comment: "Number of people added directly before sharing an invite link"
         )
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
-      } else {
-        Text(
-          "Your encrypted group is ready. Send this scoped invite link to the \(scopedMembers.count) \(scopedMembers.count == 1 ? "person" : "people") you selected — only they can use it.",
-          comment: "Summary when all selected members are invited via a scoped invite link"
-        )
+      }
+
+      Text(linkAccessDescription)
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
+
+      if let expiresAt = inviteLink.expiresAt, let formatted = MLSInviteLinkDefaults.formattedExpiry(expiresAt) {
+        Text("Link expires \(formatted)", comment: "Expiry date for the invite being shared")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
       }
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.panel)
+  }
+
+  private var linkAccessDescription: String {
+    if inviteLink.restrictedByAllowlist {
+      return String(localized: "Only the people this link was created for can use it.", comment: "Access for an invite restricted to specific accounts")
+    }
+    if inviteLink.mode == .approvalRequired {
+      return String(localized: "Anyone with the link can request to join. An admin must approve them.", comment: "Access for an unrestricted invite that requires approval")
+    }
+    return String(localized: "Anyone with the link can use it, including anyone it’s forwarded to.", comment: "Access for an unrestricted invite")
   }
 
   private var messageComposerSection: some View {
@@ -264,12 +276,12 @@ struct MLSInviteRoutingSheet: View {
   private var scopedContactsSection: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       CatbirdSectionHeader(
-        "People to Invite (\(scopedMembers.count))",
+        "People to Invite (\(recipients.count))",
         subtitle: isCheckingDM ? "Checking Bluesky DM availability…" : "Send individually or share the link directly."
       )
 
       VStack(spacing: 0) {
-        ForEach(Array(scopedMembers.enumerated()), id: \.element.id) { index, member in
+        ForEach(Array(recipients.enumerated()), id: \.element.id) { index, member in
           if index > 0 {
             CatbirdHairline()
           }
@@ -408,7 +420,7 @@ struct MLSInviteRoutingSheet: View {
     defer { isCheckingDM = false }
     let viewerDID = appState.userDID
     var map: [String: Bool] = [:]
-    for member in scopedMembers {
+    for member in recipients {
       let allowed = await appState.chatManager.canMessage(members: [viewerDID, member.id])
       map[member.id] = (allowed == true)
     }

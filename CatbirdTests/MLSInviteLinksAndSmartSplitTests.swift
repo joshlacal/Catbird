@@ -202,6 +202,47 @@ struct MLSInviteLinksAndSmartSplitTests {
 
   // MARK: - Invite Routing Planner & Link Facets
 
+  @Test("Invite routing retains the actual expiry, mode, and allowlist on the link being shared")
+  func inviteRoutingUsesLinkRestrictions() throws {
+    var link = InviteLinkInfo(
+      inviteLinkId: "invite",
+      conversationId: "conversation",
+      sequencerDid: "did:web:chat.catbird.blue",
+      generation: 0,
+      createdSeq: 1,
+      createdByDid: "did:plc:member",
+      createdByDeviceId: "device",
+      inviteKeyId: "key",
+      mode: .open,
+      allowedDids: nil,
+      maxUses: nil,
+      useCount: 0,
+      expiresAt: nil,
+      status: "active",
+      createdAt: "2026-12-02T00:00:00Z",
+      revokedAt: nil,
+      revokedByDid: nil,
+      replacedByInviteLinkId: nil,
+      inviteUrl: "https://catbird.blue/join#fixture"
+    )
+    let open = try #require(MLSInviteRoutingLink(link))
+    #expect(!open.restrictedByAllowlist)
+    #expect(open.expiresAt == nil)
+    #expect(open.mode == .open)
+
+    link.allowedDids = ["did:plc:recipient"]
+    link.expiresAt = "2026-12-09T00:00:00Z"
+    link.mode = .approvalRequired
+    let restricted = try #require(MLSInviteRoutingLink(link))
+    #expect(restricted.restrictedByAllowlist)
+    #expect(restricted.expiresAt == link.expiresAt)
+    #expect(restricted.mode == .approvalRequired)
+    #expect(restricted.urlString == link.inviteUrl)
+
+    link.inviteUrl = nil
+    #expect(MLSInviteRoutingLink(link) == nil)
+  }
+
   @Test("Invite routing planner selects group DM for >=2 messageable, per-contact for 1, fallback for 0")
   func inviteRoutingPlannerModes() {
     let planGroup = MLSInviteRoutingPlan.make(

@@ -247,6 +247,21 @@ enum MLSGroupTitleHelper {
   }
 }
 
+struct MLSInviteRoutingLink {
+  let urlString: String
+  let mode: InviteLinkModeDto
+  let restrictedByAllowlist: Bool
+  let expiresAt: String?
+
+  init?(_ link: InviteLinkInfo) {
+    guard let urlString = link.inviteUrl else { return nil }
+    self.urlString = urlString
+    self.mode = link.mode
+    self.restrictedByAllowlist = !(link.allowedDids ?? []).isEmpty
+    self.expiresAt = link.expiresAt
+  }
+}
+
 enum MLSInviteLinkDefaults {
   /// Default 14-day expiry for `allowedDids`-scoped invite links (`Spec §7.1`, `§7.2`).
   static let scopedLinkLifetimeSeconds: TimeInterval = 14 * 24 * 60 * 60
@@ -259,6 +274,13 @@ enum MLSInviteLinkDefaults {
 
   static func defaultScopedLinkExpiry(from now: Date = Date()) -> String {
     iso8601Expiry(adding: scopedLinkLifetimeSeconds, from: now)
+  }
+
+  static func formattedExpiry(_ isoString: String) -> String? {
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let date = parser.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
+    return date?.formatted(date: .abbreviated, time: .shortened)
   }
 
   static var linkUnavailableAfterCreation: String {
