@@ -186,11 +186,7 @@ actor IntentClientProvider {
         suffix: "blue.catbird.shared")
     #endif
 
-    let oauthConfig = OAuthConfiguration(
-      clientId: "https://catbird.blue/oauth-client-metadata.json",
-      redirectUri: "https://catbird.blue/oauth/callback",
-      scope: "atproto transition:generic transition:chat.bsky"
-    )
+    let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
 
     let client: ATProtoClient
     do {
