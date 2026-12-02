@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 @testable import Catbird
 
 @Suite("Search filter wiring")
@@ -203,10 +206,78 @@ struct SearchFilterWiringTests {
     #expect(cancelledOnFocusedClear)
     #expect(!clearWhileFocused.isPending(token: clearToken))
 
-    // Verify RefinedSearchView wires RecentSearchesSection.onFill through fillRecentSearch.
+    // Verify RefinedSearchView wires RecentSearchesSection.onFill through fillRecentSearch
+    // and scopes UIKit window inspection strictly to its own hostWindowRef (never all connectedScenes).
     let refined = try sourceFile("Catbird/Features/Search/Views/RefinedSearchView.swift")
     #expect(refined.contains("fillRecentSearch(entry)"))
+    #expect(refined.contains("SearchHostWindowAnchor(windowRef: hostWindowRef)"))
+    #expect(!refined.contains("UIApplication.shared.connectedScenes"))
   }
+
+  #if os(iOS)
+  @Test("reconcileFocusedSearchFieldText only modifies the originating window and never another window (ctl #13)")
+  @MainActor
+  func reconcileFocusedSearchFieldScopedToOriginatingWindow() {
+    let activeScene = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive }
+    let makeWindow: () -> UIWindow = {
+      if let activeScene {
+        return UIWindow(windowScene: activeScene)
+      }
+      return UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+    }
+
+    let windowA = makeWindow()
+    let vcA = UIViewController()
+    let searchBarA = UISearchBar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+    searchBarA.text = ""
+    vcA.view.addSubview(searchBarA)
+    windowA.rootViewController = vcA
+    windowA.isHidden = false
+
+    let windowB = makeWindow()
+    let vcB = UIViewController()
+    let searchBarB = UISearchBar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+    searchBarB.text = "other window query"
+    vcB.view.addSubview(searchBarB)
+    windowB.rootViewController = vcB
+    windowB.isHidden = false
+
+    defer {
+      searchBarA.searchTextField.resignFirstResponder()
+      searchBarB.searchTextField.resignFirstResponder()
+      windowA.isHidden = true
+      windowB.isHidden = true
+    }
+
+    windowB.makeKeyAndVisible()
+    _ = searchBarB.searchTextField.becomeFirstResponder()
+
+    // Reconciling for windowA (or nil / hidden window) must NOT touch windowB's focused search field.
+    let touchedNil = RefinedSearchView.reconcileFocusedSearchFieldText(expected: "tmz", in: nil)
+    #expect(!touchedNil)
+    let touchedOther = RefinedSearchView.reconcileFocusedSearchFieldText(expected: "tmz", in: windowA)
+    #expect(!touchedOther)
+    #expect(searchBarB.searchTextField.text == "other window query")
+
+    // Hidden originating window is also a no-op.
+    windowB.isHidden = true
+    let touchedHidden = RefinedSearchView.reconcileFocusedSearchFieldText(expected: "tmz", in: windowB)
+    #expect(!touchedHidden)
+    #expect(searchBarB.searchTextField.text == "other window query")
+
+    // When windowA itself owns the focused search field, reconciliation updates windowA only.
+    windowB.isHidden = false
+    windowA.makeKeyAndVisible()
+    let focusedA = searchBarA.searchTextField.becomeFirstResponder()
+    #expect(focusedA)
+    let touchedOriginating = RefinedSearchView.reconcileFocusedSearchFieldText(expected: "tmz", in: windowA)
+    #expect(touchedOriginating)
+    #expect(searchBarA.searchTextField.text == "tmz")
+    #expect(searchBarB.searchTextField.text == "other window query")
+  }
+  #endif
 
   private func sourceFile(_ relativePath: String) throws -> String {
     let testsDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

@@ -42,8 +42,25 @@ enum FeedRowMetrics {
   static let actionBarHeight: CGFloat = 45   // FeedActionBar.height
   static let actionBarBottom: CGFloat = 3
   static let dividerHeight: CGFloat = 0.5
-  /// EnhancedFeedPost's content width in a regular horizontal size class; the row is centered.
-  static let maxRegularWidthContent: CGFloat = 600
+  /// Default reference content width in a regular horizontal size class at 17pt normal body (`596pt`).
+  /// Live rows compute font-relative widths via `regularWidthContent(for:lineSpacingMultiplier:)`.
+  static let maxRegularWidthContent: CGFloat = Measure.width(
+    for: .feed,
+    bodyPointSize: Typography.Size.body
+  )
+
+  /// Font-relative content width for a regular horizontal size class, matching SwiftUI's
+  /// `.catbirdMeasure(.feed)` pixel-for-pixel.
+  static func regularWidthContent(
+    for bodyPointSize: CGFloat,
+    lineSpacingMultiplier: CGFloat = 1.0
+  ) -> CGFloat {
+    Measure.width(
+      for: .feed,
+      bodyPointSize: bodyPointSize,
+      lineSpacingMultiplier: lineSpacingMultiplier
+    )
+  }
 
   // MARK: - Repost Banner (EnhancedFeedPost.FeedRepostHeader)
 

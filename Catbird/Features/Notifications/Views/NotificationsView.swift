@@ -371,10 +371,7 @@ struct NotificationsView: View {
       List {
         if appState.circlesEnabled {
           CircleNotificationsSection(appState: appState, navigationPath: navigationPath)
-            #if os(macOS)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity, alignment: .center)
-            #endif
+            .catbirdMeasure(.feed)
             .listSectionSeparator(.hidden, edges: .top)
         }
 
@@ -424,10 +421,6 @@ struct NotificationsView: View {
               }, path: navigationPath
             )
             .equatable()
-            #if os(macOS)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity, alignment: .center)
-            #endif
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.visible)
             .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
@@ -453,10 +446,7 @@ struct NotificationsView: View {
             }
             .frame(maxWidth: .infinity)
             .padding()
-            #if os(macOS)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity, alignment: .center)
-            #endif
+            .catbirdMeasure(.feed)
             .listRowSeparator(.hidden)
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           } else if viewModel.hasMoreNotifications {
@@ -466,10 +456,7 @@ struct NotificationsView: View {
                 .padding()
               Spacer()
             }
-            #if os(macOS)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity, alignment: .center)
-            #endif
+            .catbirdMeasure(.feed)
             .id("loadingIndicator")
             .listRowSeparator(.hidden)
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -559,11 +546,6 @@ struct NotificationCard: View, Equatable {
     return true
   }
   @Environment(AppState.self) private var appState: AppState
-  @Environment(\.horizontalSizeClass) private var hSizeClass
-
-  private var contentMaxWidth: CGFloat {
-    hSizeClass == .compact ? .infinity : 600
-  }
 
   @State private var isFollowExpanded = false
   @Environment(\.moderationPolicy) private var moderationPolicy
@@ -602,8 +584,7 @@ struct NotificationCard: View, Equatable {
     // column as avatars in the home feed, instead of hugging the screen edge.
     .padding(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 16))
     .animation(.none, value: isFollowExpanded)
-    .frame(maxWidth: contentMaxWidth, alignment: .center)
-    .frame(maxWidth: .infinity, alignment: .center)
+    .catbirdMeasure(.feed)
     .background(
       group.hasUnreadNotifications ? Color.accentColor.opacity(0.2) : Color.clear
     )

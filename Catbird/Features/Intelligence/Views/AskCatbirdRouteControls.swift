@@ -74,6 +74,7 @@ struct AskCatbirdQuotaNotice: View {
     )
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.xs)
+    .catbirdMeasure(.prose)
     .accessibilityIdentifier("ask-catbird-quota-notice")
   }
 

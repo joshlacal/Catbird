@@ -13,7 +13,6 @@ struct LikesView: View {
     var title: String? = nil
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
-    @Environment(\.horizontalSizeClass) private var hSizeClass
     @State private var likes: [AppBskyFeedGetLikes.Like] = []
 
     private var resolvedTitle: String {
@@ -26,9 +25,6 @@ struct LikesView: View {
         return String(localized: "Likes", comment: "Navigation bar title for users who liked a post")
     }
 
-    private var contentMaxWidth: CGFloat {
-        hSizeClass == .compact ? .infinity : 600
-    }
     @State private var loading: Bool = true
     @State private var isLoadingPage: Bool = false
     @State private var initialError: Error?
@@ -87,8 +83,7 @@ struct LikesView: View {
                 .refreshable {
                     await loadLikes()
                 }
-                .frame(maxWidth: contentMaxWidth)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .catbirdMeasure(.feed)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

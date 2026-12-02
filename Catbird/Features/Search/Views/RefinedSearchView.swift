@@ -116,6 +116,49 @@ struct SearchHistoryRefillState: Equatable, Sendable {
   }
 }
 
+#if os(iOS)
+@MainActor
+final class SearchHostWindowRef {
+  weak var window: UIWindow?
+}
+
+private struct SearchHostWindowAnchor: UIViewRepresentable {
+  let windowRef: SearchHostWindowRef
+
+  func makeUIView(context: Context) -> ProbeView {
+    let view = ProbeView()
+    view.backgroundColor = .clear
+    view.isUserInteractionEnabled = false
+    view.windowRef = windowRef
+    return view
+  }
+
+  func updateUIView(_ uiView: ProbeView, context: Context) {
+    uiView.windowRef = windowRef
+    if let window = uiView.window {
+      windowRef.window = window
+    }
+  }
+
+  final class ProbeView: UIView {
+    weak var windowRef: SearchHostWindowRef?
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      windowRef?.window = window
+    }
+  }
+}
+#else
+@MainActor
+final class SearchHostWindowRef {}
+
+private struct SearchHostWindowAnchor: View {
+  let windowRef: SearchHostWindowRef
+  var body: some View { EmptyView() }
+}
+#endif
+
 /// A modernized search view that leverages iOS 18 features for a better search experience
 struct RefinedSearchView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -140,6 +183,7 @@ struct RefinedSearchView: View {
     @FocusState private var isSearchFieldFocused: Bool
     @State private var refillState = SearchHistoryRefillState()
     @State private var refillFocusTask: Task<Void, Never>?
+    @State private var hostWindowRef = SearchHostWindowRef()
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
     @State private var showingSettings = false
@@ -160,6 +204,11 @@ struct RefinedSearchView: View {
     
     var body: some View {
         navigationStack
+        .background(
+            SearchHostWindowAnchor(windowRef: hostWindowRef)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        )
         .onChange(of: selectedTab) { _, newTab in
             handleTabChange(newTab)
             if newTab == 1 {
@@ -902,43 +951,51 @@ struct RefinedSearchView: View {
     #if os(iOS)
     @MainActor
     private func hasActiveSearchTransitionCoordinator() -> Bool {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-            .flatMap(\.windows)
-        for window in windows where !window.isHidden {
-            var cursor: UIViewController? = window.rootViewController
-            while let vc = cursor {
-                if vc.transitionCoordinator != nil {
-                    return true
-                }
-                if let nav = vc as? UINavigationController, nav.transitionCoordinator != nil {
-                    return true
-                }
-                cursor = vc.presentedViewController
+        Self.hasActiveSearchTransitionCoordinator(in: hostWindowRef.window)
+    }
+
+    @MainActor
+    static func hasActiveSearchTransitionCoordinator(in window: UIWindow?) -> Bool {
+        guard let window, !window.isHidden else { return false }
+        if let scene = window.windowScene, scene.activationState != .foregroundActive {
+            return false
+        }
+        var cursor: UIViewController? = window.rootViewController
+        while let vc = cursor {
+            if vc.transitionCoordinator != nil {
+                return true
             }
+            if let nav = vc as? UINavigationController, nav.transitionCoordinator != nil {
+                return true
+            }
+            cursor = vc.presentedViewController
         }
         return false
     }
 
     @MainActor
     private func reconcileFocusedSearchFieldText(expected: String) {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-            .flatMap(\.windows)
-        for window in windows where !window.isHidden {
-            guard let rootView = window.rootViewController?.view else { continue }
-            if let field = Self.findFocusedSearchTextField(in: rootView) {
-                if field.text != expected {
-                    field.text = expected
-                    field.sendActions(for: .editingChanged)
-                }
-                let end = field.endOfDocument
-                field.selectedTextRange = field.textRange(from: end, to: end)
-                return
-            }
+        Self.reconcileFocusedSearchFieldText(expected: expected, in: hostWindowRef.window)
+    }
+
+    @MainActor
+    @discardableResult
+    static func reconcileFocusedSearchFieldText(expected: String, in window: UIWindow?) -> Bool {
+        guard let window, !window.isHidden else { return false }
+        if let scene = window.windowScene, scene.activationState != .foregroundActive {
+            return false
         }
+        guard let rootView = window.rootViewController?.view,
+              let field = Self.findFocusedSearchTextField(in: rootView) else {
+            return false
+        }
+        if field.text != expected {
+            field.text = expected
+            field.sendActions(for: .editingChanged)
+        }
+        let end = field.endOfDocument
+        field.selectedTextRange = field.textRange(from: end, to: end)
+        return true
     }
 
     @MainActor

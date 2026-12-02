@@ -385,6 +385,7 @@ struct SceneExplorerBeatView: View {
   private var selectionBottomDock: some View {
     let hasPickedChips = !viewModel.selectedTopicLenses.isEmpty
       || !viewModel.customTopics.isEmpty
+      || !viewModel.selectedBlueskyInterests.isEmpty
       || !viewModel.selectedCommunities.isEmpty
 
     return VStack(spacing: Space.sm) {
@@ -398,6 +399,16 @@ struct SceneExplorerBeatView: View {
                 isSelected: true,
                 size: .sm,
                 action: { viewModel.toggleTopicLens(lens) }
+              )
+            }
+
+            ForEach(viewModel.selectedBlueskyInterests.sorted(), id: \.self) { interest in
+              CatbirdChip(
+                title: Text(verbatim: BlueskyInterests.displayName(for: interest)),
+                systemImage: "xmark",
+                isSelected: true,
+                size: .sm,
+                action: { viewModel.toggleBlueskyInterest(interest) }
               )
             }
 

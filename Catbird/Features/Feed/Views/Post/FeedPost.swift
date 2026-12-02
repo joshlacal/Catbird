@@ -31,11 +31,6 @@ struct FeedPost: View, Equatable {
   /// Which parent the row shows above the post; nil when it shows none.
   private let parentKind: ParentKind?
   @Binding var path: NavigationPath
-  @Environment(\.horizontalSizeClass) private var hSizeClass
-
-  private var contentMaxWidth: CGFloat {
-    hSizeClass == .compact ? .infinity : 600
-  }
 
   // MARK: - Layout Constants
   fileprivate static let baseUnit: CGFloat = 3
@@ -93,8 +88,7 @@ struct FeedPost: View, Equatable {
     .padding(.horizontal, FeedPost.baseUnit * 2)
     .padding(.vertical, FeedPost.baseUnit * 1)
     .fixedSize(horizontal: false, vertical: true)
-    .frame(maxWidth: contentMaxWidth, alignment: .center)
-    .frame(maxWidth: .infinity, alignment: .center)
+    .catbirdMeasure(.feed)
   }
 
   // MARK: - Row Flags

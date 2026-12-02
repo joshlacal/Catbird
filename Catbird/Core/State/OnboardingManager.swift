@@ -58,17 +58,20 @@ final class OnboardingManager {
     public var topicLensSlugs: [String]
     public var customTopics: [String]
     public var pinnedDIDs: [String]
+    public var blueskyInterestIDs: [String]?
 
     public init(
       communities: [PickedCommunity] = [],
       topicLensSlugs: [String] = [],
       customTopics: [String] = [],
-      pinnedDIDs: [String] = []
+      pinnedDIDs: [String] = [],
+      blueskyInterestIDs: [String]? = nil
     ) {
       self.communities = communities
       self.topicLensSlugs = topicLensSlugs
       self.customTopics = customTopics
       self.pinnedDIDs = pinnedDIDs
+      self.blueskyInterestIDs = blueskyInterestIDs
     }
   }
   

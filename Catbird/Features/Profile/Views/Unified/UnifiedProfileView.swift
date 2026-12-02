@@ -13,13 +13,12 @@ import AppKit
 /// A unified profile view that handles both current user and other user profiles using SwiftUI
 struct UnifiedProfileView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
-  #if os(macOS)
-  static let maxResponsiveContentWidth: CGFloat = 700
-  #else
-  static let maxResponsiveContentWidth: CGFloat = 600
-  #endif
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var currentColorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  #if !os(macOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
   /// Holds the one view model of this screen; see `ProfileViewModelSlot`.
   @State private var viewModelSlot: ProfileViewModelSlot
   /// Builds the view model on first use. The first use is the first line of `initialLoad()`,
@@ -121,8 +120,33 @@ struct UnifiedProfileView: View {
     }
   }
   
+  private var resolvedFeedMeasureWidth: CGFloat {
+    let category: CrossPlatformContentSizeCategory
+    #if DEBUG
+    if let overridden = FontManager.overrideCrossPlatformContentSizeCategory {
+      category = overridden
+    } else {
+      category = CrossPlatformContentSizeCategory(from: dynamicTypeSize)
+    }
+    #else
+    category = CrossPlatformContentSizeCategory(from: dynamicTypeSize)
+    #endif
+    return Measure.width(
+      for: .feed,
+      fontManager: appState.fontManager,
+      contentSizeCategory: category
+    )
+  }
+
   private func contentMaxWidth(for availableWidth: CGFloat) -> CGFloat {
-    min(max(availableWidth, 0), Self.maxResponsiveContentWidth)
+    let clampedWidth = max(availableWidth, 0)
+    #if os(macOS)
+    return min(clampedWidth, resolvedFeedMeasureWidth)
+    #else
+    return horizontalSizeClass == .regular
+      ? min(clampedWidth, resolvedFeedMeasureWidth)
+      : clampedWidth
+    #endif
   }
 
   @ViewBuilder

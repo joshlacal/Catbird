@@ -30,7 +30,7 @@ struct ThreadRowView: View {
   @Binding var path: NavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
-  let maxContentWidth: CGFloat
+  let measureRole: MeasureRole?
   /// Loading state of the action behind `.readMoreUp` / `.showOtherReplies`.
   let isActionLoading: Bool
   let onAction: (() -> Void)?
@@ -43,7 +43,7 @@ struct ThreadRowView: View {
     path: Binding<NavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
-    maxContentWidth: CGFloat = .infinity,
+    measureRole: MeasureRole? = nil,
     isActionLoading: Bool = false,
     onAction: (() -> Void)? = nil
   ) {
@@ -64,7 +64,7 @@ struct ThreadRowView: View {
     self._path = path
     self.appState = appState
     self.visibilityContext = visibilityContext
-    self.maxContentWidth = maxContentWidth
+    self.measureRole = measureRole
     self.isActionLoading = isActionLoading
     self.onAction = onAction
   }
@@ -77,8 +77,7 @@ struct ThreadRowView: View {
         Divider()
       }
       rowContent
-        .frame(maxWidth: maxContentWidth)
-        .frame(maxWidth: .infinity)
+        .modifier(ThreadRowMeasureModifier(role: measureRole))
     }
   }
 
@@ -183,6 +182,20 @@ struct ThreadRowView: View {
     }
     .buttonStyle(.plain)
     .disabled(isActionLoading || onAction == nil)
+  }
+}
+
+/// Applies `.catbirdMeasure(_:)` when a row constrains its own column (iOS collection cells),
+/// or expands to fill a parent-constrained container (macOS SwiftUI thread).
+private struct ThreadRowMeasureModifier: ViewModifier {
+  let role: MeasureRole?
+
+  func body(content: Content) -> some View {
+    if let role {
+      content.catbirdMeasure(role)
+    } else {
+      content.frame(maxWidth: .infinity)
+    }
   }
 }
 

@@ -1421,6 +1421,41 @@ struct OnboardingIntelligenceTests {
     #expect((mock.lastSolveInput?.pinnedDids ?? []).isEmpty)
   }
 
+  @Test("Selecting an account from Peek after clearing selected accounts restores follows")
+  @MainActor
+  func selectingPeekAccountExitsFeedsOnlyMode() async throws {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    await model.loadInitialCatalog()
+
+    let community = try #require(model.featuredCommunities.first { $0.communityId == 497 })
+    model.toggleCommunity(community)
+    await model.advanceFromExplorerToSetup()
+
+    model.setFeedsOnlyMode(true)
+    #expect(model.isFeedsOnlyMode)
+    model.togglePinAuthor(did: "did:plc:synthanchor1")
+    await model.advanceFromExplorerToSetup()
+
+    #expect(!model.isFeedsOnlyMode)
+    #expect(model.enabledFollowDIDs == ["did:plc:synthanchor1"])
+  }
+
+  @Test("Resuming setup preserves removal of an existing saved interest")
+  @MainActor
+  func explorerSnapshotPreservesSavedInterestRemoval() async {
+    let existingInterests = ["nature", "animals"]
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService(), initialInterests: existingInterests)
+    original.toggleBlueskyInterest("nature")
+    let snapshot = original.exportExplorerSnapshot()
+
+    let resumed = SceneOnboardingViewModel(service: MockIntelligenceService(), initialInterests: existingInterests)
+    await resumed.restoreExplorerSnapshot(snapshot)
+
+    #expect(resumed.selectedBlueskyInterests == ["animals"])
+    #expect(resumed.interestsToPersist == ["animals"])
+  }
+
   @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")
   @MainActor
   func explorerSnapshotPersistsAndRestoresForResumedSetup() async throws {

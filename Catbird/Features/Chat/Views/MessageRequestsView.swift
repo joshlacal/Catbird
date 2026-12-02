@@ -614,8 +614,8 @@ struct MessageRequestDetailView: View {
       }
       .padding(.horizontal, DesignTokens.Spacing.xl)
       .padding(.vertical, DesignTokens.Spacing.xl)
-      .frame(maxWidth: 720, alignment: .leading)
-      .frame(maxWidth: .infinity)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .catbirdMeasure(.wide)
     }
     .safeAreaInset(edge: .bottom) {
       RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
@@ -680,11 +680,13 @@ struct MessageRequestDetailView: View {
         Text(verbatim: text)
           .designBody()
           .textSelection(.enabled)
+          .catbirdMeasure(.prose, alignment: .leading)
           .accessibilityIdentifier("messageRequests.detail.message")
       case .description(let text):
         Text(text)
           .designBody()
           .foregroundStyle(.secondary)
+          .catbirdMeasure(.prose, alignment: .leading)
       }
       if let date = item.date {
         Text(date.formatted(date: .abbreviated, time: .shortened))

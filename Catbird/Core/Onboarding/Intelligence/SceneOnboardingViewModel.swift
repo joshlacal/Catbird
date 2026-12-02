@@ -131,7 +131,7 @@ public final class SceneOnboardingViewModel {
   public private(set) var selectedTopicLenses: Set<OnboardingTopicLens> = []
   /// Free-text topics added by the user (e.g. "chicken news", "interior decorators", "Netflix").
   public private(set) var customTopics: [String] = []
-  /// Canonical Bluesky interest IDs selected or inferred for `PreferencesManager`.
+  /// Explicit canonical Bluesky interests, including selections restored from preferences.
   public private(set) var selectedBlueskyInterests: Set<String> = []
 
   /// Ordered community IDs in the order the user picked them
@@ -804,12 +804,17 @@ public final class SceneOnboardingViewModel {
       communities: communities,
       topicLensSlugs: lensSlugs,
       customTopics: customTopics,
-      pinnedDIDs: Array(orderedPinnedDIDs.prefix(Self.maxPinnedAuthors))
+      pinnedDIDs: Array(orderedPinnedDIDs.prefix(Self.maxPinnedAuthors)),
+      blueskyInterestIDs: selectedBlueskyInterests.sorted()
     )
   }
 
   /// Restores persisted Step 1 (`Choose Topics`) selections before solving a resumed Step 2 lineup.
   func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
+    if let interestIDs = snapshot.blueskyInterestIDs {
+      selectedBlueskyInterests = Set(interestIDs.compactMap(BlueskyInterests.normalizedID))
+    }
+    customTopics.removeAll()
     for slug in snapshot.topicLensSlugs {
       if let lens = OnboardingTopicLens(rawValue: slug) {
         selectedTopicLenses.insert(lens)
@@ -1158,6 +1163,7 @@ public final class SceneOnboardingViewModel {
         errorBannerMessage = Self.maxPinnedBannerMessage
         return
       }
+      isFeedsOnlyMode = false
       pinnedDIDs.insert(did)
       orderedPinnedDIDs.removeAll { $0 == did }
       orderedPinnedDIDs.append(did)
