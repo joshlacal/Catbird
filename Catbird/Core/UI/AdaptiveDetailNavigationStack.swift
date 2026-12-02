@@ -174,6 +174,7 @@ struct AdaptiveDetailNavigationStack<
   /// a detail pane, appending to it replaces what that pane shows.
   @ViewBuilder var root: (Binding<NavigationPath>) -> Root
   @ViewBuilder var destination: (NavigationDestination, Binding<NavigationPath>) -> Destination
+  var onDetailVisibilityChange: (Bool) -> Void = { _ in }
   var detailDestinations: (Binding<NavigationPath>) -> DetailDestinations
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -225,6 +226,9 @@ struct AdaptiveDetailNavigationStack<
     } action: { newLayout in
       layout = newLayout
     }
+    .onChange(of: showsDetail, initial: true) { _, isVisible in
+      onDetailVisibilityChange(isVisible)
+    }
     .catbirdAnimation(Motion.enter, value: showsDetail)
   }
 }
@@ -232,6 +236,7 @@ struct AdaptiveDetailNavigationStack<
 extension AdaptiveDetailNavigationStack where DetailDestinations == EmptyModifier {
   init(
     path: Binding<NavigationPath>,
+    onDetailVisibilityChange: @escaping (Bool) -> Void = { _ in },
     @ViewBuilder root: @escaping (Binding<NavigationPath>) -> Root,
     @ViewBuilder destination: @escaping (NavigationDestination, Binding<NavigationPath>) -> Destination
   ) {
@@ -241,6 +246,7 @@ extension AdaptiveDetailNavigationStack where DetailDestinations == EmptyModifie
       destination: destination,
       detailDestinations: { _ in EmptyModifier() }
     )
+    self.onDetailVisibilityChange = onDetailVisibilityChange
   }
 }
 

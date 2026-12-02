@@ -582,6 +582,31 @@ struct NativeFeedRowCoordinatorTests {
     #expect(imgRequests.allSatisfy { !$0.processors.isEmpty || $0.userInfo[.thumbnailKey] != nil })
   }
 
+  @Test("A prefetched cell receives engagement changes when it is about to display")
+  func prefetchedCellRefreshesEngagementOnDisplay() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let post = try FeedRowTestPosts.cachedPost(likeCount: 4, postKey: "prefetched", liked: false)
+    fixture.show([post])
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
+    let content = try #require(fixture.coordinator.content(for: row, width: 402))
+    let typography = try #require(fixture.coordinator.typography)
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: fixture.coordinator.actions(for: row),
+                   shadowUpdates: nil)
+    let like = try #require(cell.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "likeButton" })
+    #expect(like.accessibilityLabel == "Like, 4 likes")
+
+    let manager = fixture.appState.postShadowManager
+    await manager.setLiked(postUri: row.postURIString, isLiked: true)
+    await manager.setReposted(postUri: row.postURIString, isReposted: true)
+    fixture.coordinator.refreshActionBars(for: cell)
+
+    #expect(like.accessibilityLabel == "Unlike, 5 likes")
+    let repost = try #require(cell.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "repostButton" })
+    #expect(repost.accessibilityLabel?.hasPrefix("Remove Repost") == true)
+  }
+
   @Test("Frame-0 content reads synchronous shadow state and RowTime stays cached for older posts")
   func synchronousShadowAndOlderRowTimeCaching() async throws {
     let fixture = try await Fixture()
@@ -596,6 +621,11 @@ struct NativeFeedRowCoordinatorTests {
     let content = try #require(fixture.coordinator.content(for: row, width: 402))
     #expect(content.actionBarState.isLiked)
     #expect(content.actionBarState.likeCount == 5)
+    for await _ in await fixture.coordinator.shadowUpdates(for: row)(uri) { break }
+    await fixture.appState.postShadowManager.removeShadow(forUri: uri)
+    let refreshed = try #require(fixture.coordinator.content(for: row, width: 402))
+    #expect(!refreshed.actionBarState.isLiked)
+    #expect(refreshed.actionBarState.likeCount == 4)
 
     // Older posts (>= 23h) cache RowTime across repeated scroll checks instead of reformatting.
     let now = Date(timeIntervalSince1970: 1_750_000_000)

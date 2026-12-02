@@ -565,6 +565,7 @@ struct ReplyFilterTests {
       let feedPost = AppBskyFeedDefs.FeedViewPost(post: blockedPost, reply: nil, reason: nil, feedContext: nil, reqId: nil)
       #expect(!ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOn))
       #expect(!ContentFilterService().shouldShowPostView(blockedPost, settings: hideOn))
+      #expect(ContentFilterService().shouldShowPostView(blockedPost, settings: hideOn, appliesFeedFilters: false))
       #expect(await FeedTuner().tune([feedPost], filterSettings: hideOn).isEmpty)
 
       #expect(ContentFilterService().shouldShowFeedViewPost(feedPost, settings: hideOff))

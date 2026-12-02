@@ -1143,7 +1143,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       results = applyLanguageFiltering(to: results)
     }
     let filterSettings = await appState.buildFilterSettings()
-    return await contentFilterService.filterPostViews(results, settings: filterSettings)
+    return await contentFilterService.filterSearchPostViews(results, settings: filterSettings)
   }
 
   private func resetPaginationCursors() {

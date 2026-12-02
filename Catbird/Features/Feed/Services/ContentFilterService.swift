@@ -40,6 +40,14 @@ actor ContentFilterService {
     filterPostViewsSync(posts, settings: settings)
   }
 
+  /// Search applies account moderation while leaving feed-only preferences to feed surfaces.
+  func filterSearchPostViews(
+    _ posts: [AppBskyFeedDefs.PostView],
+    settings: FeedTunerSettings
+  ) -> [AppBskyFeedDefs.PostView] {
+    posts.filter { shouldShowPostView($0, settings: settings, appliesFeedFilters: false) }
+  }
+
   /// Synchronous nonisolated batch PostView filter.
   nonisolated func filterPostViewsSync(
     _ posts: [AppBskyFeedDefs.PostView],
@@ -339,7 +347,11 @@ actor ContentFilterService {
   }
 
   /// Check if a PostView should be shown based on filtering rules
-  nonisolated func shouldShowPostView(_ post: AppBskyFeedDefs.PostView, settings: FeedTunerSettings) -> Bool {
+  nonisolated func shouldShowPostView(
+    _ post: AppBskyFeedDefs.PostView,
+    settings: FeedTunerSettings,
+    appliesFeedFilters: Bool = true
+  ) -> Bool {
     let authorDID = post.author.did.didString()
     let normalizedCurrentUserDid = settings.currentUserDid.flatMap { $0.isEmpty ? nil : $0 }
     let isOwnPost = normalizedCurrentUserDid != nil && authorDID == normalizedCurrentUserDid
@@ -349,17 +361,17 @@ actor ContentFilterService {
     if !settings.mutedUsers.isEmpty && settings.mutedUsers.contains(authorDID) {
       return false
     }
-    if settings.hideBlockedEmbeds && !isOwnPost && Self.containsBlockedEmbed(post, blockedUsers: settings.blockedUsers) {
+    if appliesFeedFilters && settings.hideBlockedEmbeds && !isOwnPost && Self.containsBlockedEmbed(post, blockedUsers: settings.blockedUsers) {
       return false
     }
-    if settings.hideReplyGatedPosts && !isOwnPost && post.viewer?.replyDisabled == true {
+    if appliesFeedFilters && settings.hideReplyGatedPosts && !isOwnPost && post.viewer?.replyDisabled == true {
       return false
     }
     if settings.compiledMutedWords.matches(post: post) {
       return false
     }
 
-    if settings.hideNonPreferredLanguages,
+    if appliesFeedFilters && settings.hideNonPreferredLanguages,
        case .knownType(let record) = post.record,
        let feedPost = record as? AppBskyFeedPost,
        !ReadingLanguagePolicy.allows(

@@ -98,13 +98,9 @@ final class CircleAppViewAuthCoordinator {
 
   /// Drops local belief in an AppView grant for the given DID (or active DID if nil).
   func invalidate(for did: String? = nil) {
-    let target = did ?? authorizedDID ?? authorizingDID ?? ""
-    if target.isEmpty {
-      clearConfirmedDIDs()
-    } else {
-      removeConfirmedDID(target)
-    }
-    if target.isEmpty || target == authorizedDID || target == authorizingDID {
+    guard let target = did ?? authorizedDID ?? authorizingDID, !target.isEmpty else { return }
+    removeConfirmedDID(target)
+    if target == authorizedDID || target == authorizingDID {
       generation += 1
       authorizingDID = nil
       authorizedDID = nil
@@ -196,12 +192,6 @@ final class CircleAppViewAuthCoordinator {
 
   private func removeConfirmedDID(_ did: String) {
     guard confirmedDIDs.remove(did) != nil else { return }
-    persistConfirmedDIDs()
-  }
-
-  private func clearConfirmedDIDs() {
-    guard !confirmedDIDs.isEmpty else { return }
-    confirmedDIDs.removeAll()
     persistConfirmedDIDs()
   }
 

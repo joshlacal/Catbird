@@ -73,7 +73,7 @@ struct FeedFilterSettingsView: View {
             ), in: 0...100) { Text("Minimum Likes: \(minimum)") }
           }
         } header: { Text("Reply Details · Catbird") } footer: {
-          Text("In Following and list feeds, hides replies to accounts you don’t follow while keeping self-threads and direct replies to people you follow. Turn it off to show all replies. Syncs across Catbird via your account preferences (Bluesky’s official app ignores these legacy fields) and stays saved while all replies are hidden.")
+          Text("In Following and list feeds, this keeps self-threads and direct replies to people you follow. Catbird saves these settings with your account, including when all replies are hidden.")
         }
         .disabled(!isEditable || repliesAreHidden)
       }
