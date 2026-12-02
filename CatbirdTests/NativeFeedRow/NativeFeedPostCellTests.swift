@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import Petrel
+import SwiftUI
 import Synchronization
 import Testing
 import UIKit
@@ -9,6 +10,72 @@ import UIKit
 @MainActor
 @Suite("Native feed post cell")
 struct NativeFeedPostCellTests {
+  @Test("The native repost banner draws Apple's secondary lettering", arguments: [false, true])
+  func repostUsesSystemSecondaryText(bold: Bool) async throws {
+    let manager = FontManager()
+    let typography = FeedRowTypography.resolved(fontManager: manager, boldText: bold, contentSize: .large)
+    let name = "grimm"
+    let title = "Reposted by grimm"
+    let banner = FeedPostRepostBannerView(frame: CGRect(x: 0, y: 120, width: 300, height: FeedRowMetrics.repostBannerHeight))
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let controller = UIViewController()
+    window.rootViewController = controller
+    controller.view.backgroundColor = .white
+    controller.view.addSubview(banner)
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    banner.configure(.init(reposterDID: "did:plc:fixture", reposterName: name, verification: nil,
+                           accessibilityLabel: title),
+                     typography: typography, metadataColor: .black, accentColor: .tintColor)
+    window.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(200))
+
+    // Compare ink rather than row height. A regular font at 85% filled the same banner frame.
+    let scale = scene.screen.scale
+    let reference = ImageRenderer(content: Text(verbatim: title)
+      .appFont(AppTextRole.body).textScale(.secondary)
+      .environment(\.fontManager, manager).environment(\.legibilityWeight, bold ? .bold : .regular)
+      .dynamicTypeSize(.large).foregroundStyle(.black).fixedSize())
+    reference.scale = scale
+    let expected = try RenderedPixels(image: #require(reference.cgImage), scale: scale)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    let region = banner.convert(banner.bounds, to: window)
+    var drewWindow = false
+    let image = UIGraphicsImageRenderer(size: region.size, format: format).image { context in
+      context.cgContext.translateBy(x: -region.minX, y: -region.minY)
+      drewWindow = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    try #require(drewWindow)
+    // The symbol precedes the label, and their gap is always clear. Count only the lettering.
+    let pixels = try RenderedPixels(image: #require(image.cgImage), scale: scale)
+    let symbol = try #require(UIImage(systemName: "arrow.2.squarepath",
+      withConfiguration: UIImage.SymbolConfiguration(font: typography.subheadline)))
+    let gap = FeedRowMetrics.repostBannerLeadInset + symbol.size.width + Space.xs / 2
+    func lettering(_ pixels: RenderedPixels, startingAt start: Int) -> (width: Int, ink: Int) {
+      var first = pixels.width
+      var last = 0
+      var ink = 0
+      for x in start..<pixels.width {
+        for y in 0..<pixels.height where pixels.color(column: x, row: y).isDark(threshold: 128) {
+          first = min(first, x)
+          last = x
+          ink += 1
+        }
+      }
+      return (max(0, last - first + 1), ink)
+    }
+    let actual = lettering(pixels, startingAt: Int(gap * scale))
+    let referenceInk = lettering(expected, startingAt: 0)
+    #expect(referenceInk.ink > 0)
+    #expect(abs(actual.width - referenceInk.width) <= 1)
+    #expect(abs(actual.ink - referenceInk.ink) < max(8, referenceInk.ink / 20))
+  }
+
   @Test("Preferred height is the layout height, without measuring subviews")
   func preferredHeightFromLayout() throws {
     let (cell, content) = try NativeFeedRowTestFactory.configuredCell(text: "hello world")
@@ -396,7 +463,7 @@ struct NativeFeedPostCellTests {
     let layout = FeedRowLayoutEngine.layout(input)
     let repost = NativeFeedRowRepostContent(
       reposterDID: "did:plc:reposter", reposterName: "Bob", verification: nil,
-      text: "Reposted by Bob", accessibilityLabel: "Reposted by Bob")
+      accessibilityLabel: "Reposted by Bob")
     let content = NativeFeedRowContent(
       post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
       timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
@@ -527,7 +594,6 @@ struct NativeFeedPostCellTests {
     let quoteURI = try ATProtocolURI(uriString: "at://did:plc:quoted/app.bsky.feed.post/q1")
     let bodyAttr = NSAttributedString(string: "Original post", attributes: [.font: typography.body])
     let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
-      displayName: "Quoted", handle: "@quoted.test", timeText: "5m", verificationSymbol: nil,
       text: bodyAttr, mediaAspectRatio: nil, mediaCount: 0)
     let input = FeedRowLayoutInput(
       postID: "q-1", width: NativeFeedRowTestFactory.width, typography: typography,
@@ -538,9 +604,6 @@ struct NativeFeedPostCellTests {
     let quoteContent = NativeFeedRowEmbedContent.QuoteContent(
       uri: quoteURI, authorDID: "did:plc:quoted", displayName: "Quoted", handle: "@quoted.test",
       timeText: "5m", timeAccessibilityLabel: "5 minutes ago", verification: nil, avatarURL: nil,
-      nameAttributedText: NSAttributedString(string: "Quoted", attributes: typography.quoteNameHeaderAttributes),
-      handleAttributedText: NSAttributedString(string: "@quoted.test", attributes: [.font: typography.quoteMetadata]),
-      timeAttributedText: NSAttributedString(string: "·  5m", attributes: [.font: typography.quoteMetadata]),
       bodyAttributedText: bodyAttr, images: nil)
     let content = NativeFeedRowContent(
       post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
@@ -573,7 +636,7 @@ struct NativeFeedPostCellTests {
     let layout = FeedRowLayoutEngine.layout(input)
     let repost = NativeFeedRowRepostContent(
       reposterDID: "did:plc:reposter", reposterName: "Reposter", verification: nil,
-      text: "Reposted by Reposter", accessibilityLabel: "Reposted by Reposter")
+      accessibilityLabel: "Reposted by Reposter")
     let content = NativeFeedRowContent(
       post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
       timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
@@ -682,7 +745,7 @@ struct NativeFeedPostCellTests {
       postID: "directpush", width: NativeFeedRowTestFactory.width, typography: typography,
       displayName: base.displayName, handle: base.handle, timeText: base.timeText,
       verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
-      displayScale: 3, pronouns: "she/her", hasReplyIndicator: true)
+      displayScale: 3, pronounSize: typography.secondary.pronounSize("she/her"), hasReplyIndicator: true)
     let layout = FeedRowLayoutEngine.layout(input)
     let content = NativeFeedRowContent(
       post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
@@ -695,7 +758,7 @@ struct NativeFeedPostCellTests {
     cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
     layOut(cell, content)
 
-    #expect(cell.headerViewForTesting.pronounsLabelForTesting?.text == "she/her")
+    #expect(cell.headerViewForTesting.pronounsLabelForTesting?.accessibilityLabel == "she/her")
     let indicatorView = try #require(cell.replyIndicatorViewForTesting)
     #expect(!indicatorView.isHidden)
     #expect(indicatorView.accessibilityActivate())
@@ -770,7 +833,6 @@ struct NativeFeedPostCellTests {
     let extInput = FeedRowEmbedLayoutInput.ExternalInput(
       hasThumbnail: true, authorityText: authAttr, titleText: titleAttr, descriptionText: descAttr)
     let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
-      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
       text: bodyAttr, mediaAspectRatio: nil, mediaCount: 0, external: extInput)
     let input = FeedRowLayoutInput(
       postID: "q-ext-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
@@ -785,9 +847,6 @@ struct NativeFeedPostCellTests {
     let quoteContent = NativeFeedRowEmbedContent.QuoteContent(
       uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
       timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
-      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
-      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
-      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
       bodyAttributedText: bodyAttr, images: nil, external: extContent)
     let content = NativeFeedRowContent(
       post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
@@ -818,7 +877,6 @@ struct NativeFeedPostCellTests {
     }
     let ratio = ViewImageGridView.layoutAspectRatio(for: imgView.images)
     let quoteImgInput = FeedRowEmbedLayoutInput.QuoteInput(
-      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
       text: bodyAttr, mediaAspectRatio: ratio, mediaCount: 2, external: nil)
     let imgLayout = FeedRowLayoutEngine.layout(FeedRowLayoutInput(
       postID: "q-img-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
@@ -828,9 +886,6 @@ struct NativeFeedPostCellTests {
     let quoteImgContent = NativeFeedRowEmbedContent.QuoteContent(
       uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
       timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
-      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
-      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
-      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
       bodyAttributedText: bodyAttr, images: .init(images: imgView.images, aspectRatio: ratio), external: nil)
     let imgCellContent = NativeFeedRowContent(
       post: base.post, layout: imgLayout, text: base.text, displayName: base.displayName, handle: base.handle,
