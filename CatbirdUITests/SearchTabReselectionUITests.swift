@@ -136,6 +136,41 @@ final class SearchTabReselectionUITests: XCTestCase {
     capture("10-home-reselection-at-top")
   }
 
+  func testHomeScrollReturnDismissesAndCanBeOfferedAgain() throws {
+    waitForState(timeout: 15) { ($0["timelineReads"] as? Int ?? 0) > 0 }
+    let feed = app.collectionViews.firstMatch
+    XCTAssertTrue(feed.waitForExistence(timeout: 5))
+    let returnButton = app.buttons["feed.scroll-return"]
+    let dismissButton = app.buttons["feed.scroll-return.dismiss"]
+
+    showScrollReturnPrompt(in: feed)
+    XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
+    XCTAssertTrue(dismissButton.isHittable)
+    capture("home-scroll-return-prompt")
+    dismissButton.tap()
+    XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
+    XCTAssertFalse(dismissButton.exists)
+    waitForState { abs($0["homeOffset"] as? Double ?? -100) < 5 }
+
+    showScrollReturnPrompt(in: feed)
+    XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
+    XCTAssertTrue(dismissButton.exists)
+    returnButton.tap()
+    XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
+    let viewportHeight = feed.frame.height
+    waitForState { ($0["homeOffset"] as? Double ?? 0) > viewportHeight }
+  }
+
+  private func showScrollReturnPrompt(in feed: XCUIElement) {
+    let minimumOffset = feed.frame.height * 1.5
+    for _ in 0..<6 where (state()["homeOffset"] as? Double ?? 0) <= minimumOffset {
+      feed.swipeUp()
+    }
+    waitForState { ($0["homeOffset"] as? Double ?? 0) > minimumOffset }
+    tapTab("home")
+    waitForState { abs($0["homeOffset"] as? Double ?? -100) < 5 }
+  }
+
   private func tapTab(_ name: String) {
     let identified = app.buttons["tab_\(name)"].firstMatch
     let named = app.tabBars.buttons[name.capitalized].firstMatch
