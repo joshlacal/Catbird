@@ -218,13 +218,13 @@ extension OnboardingIntelligenceTests {
     #expect(unpicked.lineupCount == 6)
     #expect(unpicked.lineup.map { $0.did.didString() } == Array(members.prefix(6)))
     #expect(unpicked.more.map { $0.did.didString() } == Array(members.dropFirst(6)))
-    #expect(vm.peekLineupHeading(count: unpicked.lineup.count) == "Joins your lineup if picked (6)")
+    #expect(vm.peekLineupHeading(count: unpicked.lineup.count) == "Top accounts in this group (6)")
 
     vm.toggleCommunity(community)
     let picked = try #require(vm.peekMemberSections)
     #expect(picked.lineup.count == 6)
     #expect(picked.more.count == 24)
-    #expect(vm.peekLineupHeading(count: picked.lineup.count) == "In your lineup (6)")
+    #expect(vm.peekLineupHeading(count: picked.lineup.count) == "Suggested in this group (6)")
   }
 
   @Test("Hearting the scene with the sheet open moves the split to the boosted lineup")
@@ -239,7 +239,7 @@ extension OnboardingIntelligenceTests {
     #expect(hearted.lineupCount == 12)
     #expect(hearted.lineup.map { $0.did.didString() } == Array(members.prefix(12)))
     #expect(hearted.more.count == 18)
-    #expect(vm.peekLineupHeading(count: hearted.lineup.count) == "In your lineup (12)")
+    #expect(vm.peekLineupHeading(count: hearted.lineup.count) == "Suggested in this group (12)")
 
     vm.toggleHeartBoost(for: community)
     #expect(vm.selectionWeight(for: Self.sceneCommunityId) == 1)
@@ -315,7 +315,7 @@ extension OnboardingIntelligenceTests {
     #expect(after.profiles.map(\.did) == [samples[0], samples[1], samples[3], samples[4], samples[5]])
     #expect(
       SceneCardFacesRow.accessibilitySummary(for: after)
-        == "You'll follow Creator eface0, Creator eface1, Creator eface3, Creator eface4 and Creator eface5"
+        == "Includes Creator eface0, Creator eface1, Creator eface3, Creator eface4 and Creator eface5"
     )
   }
 
@@ -345,10 +345,10 @@ extension OnboardingIntelligenceTests {
       )
     }
     #expect(SceneCardFacesRow.accessibilitySummary(for: faces([])) == nil)
-    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada"])) == "You'll follow Ada")
-    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben"])) == "You'll follow Ada and Ben")
+    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada"])) == "Includes Ada")
+    #expect(SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben"])) == "Includes Ada and Ben")
     #expect(
-      SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben", "Cy"])) == "You'll follow Ada, Ben and Cy"
+      SceneCardFacesRow.accessibilitySummary(for: faces(["Ada", "Ben", "Cy"])) == "Includes Ada, Ben and Cy"
     )
   }
 
@@ -374,9 +374,9 @@ extension OnboardingIntelligenceTests {
   @MainActor
   func paceWordingFollowsEngine() async throws {
     let oldVM = SceneOnboardingViewModel(service: MockIntelligenceService())
-    #expect(oldVM.paceSubtitle(for: .value_calm) == "~18 voices")
-    #expect(oldVM.paceSubtitle(for: .value_balanced) == "~25 voices")
-    #expect(oldVM.paceSubtitle(for: .value_lively) == "~34 voices")
+    #expect(oldVM.paceSubtitle(for: .value_calm) == "~18 accounts")
+    #expect(oldVM.paceSubtitle(for: .value_balanced) == "~25 accounts")
+    #expect(oldVM.paceSubtitle(for: .value_lively) == "~34 accounts")
     #expect(oldVM.paceFootnote == nil)
 
     let (liveVM, _, _) = try await Self.liveViewModelWithOpenSheet(memberCount: 1)
@@ -389,7 +389,7 @@ extension OnboardingIntelligenceTests {
     liveVM.originalsOnlyForHeavyReposters = false
     #expect(liveVM.paceSubtitle(for: .value_calm) == "Every post")
     for option in [BlueCatbirdOnboardingDefs.BundleControlsPace.value_calm, .value_balanced, .value_lively] {
-      #expect(!liveVM.paceSubtitle(for: option).contains("voices"))
+      #expect(!liveVM.paceSubtitle(for: option).contains("accounts"))
     }
   }
 }
