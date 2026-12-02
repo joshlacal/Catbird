@@ -297,6 +297,8 @@ extension DesignConsistencySnapshotTests {
       #expect(abs(defaultRect.height - circlesRect.height) <= 1.0)
       #expect(hideRect.width >= ControlHeight.minHitTarget - 0.5)
       #expect(hideRect.height >= ControlHeight.minHitTarget - 0.5)
+      #expect(abs(hideRect.midY - circlesRect.minY) <= Space.md, "Hide badge must sit near the tile's top edge")
+      #expect(abs(hideRect.midX - circlesRect.maxX) <= Space.md, "Hide badge must sit near the tile's trailing edge")
       #expect(result.containsOCR("Circles"))
     }
 
@@ -420,14 +422,17 @@ extension DesignConsistencySnapshotTests {
     let fixture = FeedsCirclesVisualFixture(
       displayMode: displayMode,
       isEditingFeeds: isEditingFeeds,
-      theme: theme,
-      recorder: recorder
+      theme: theme
     )
     .environment(\.catbirdTheme, theme)
     .environment(\.colorScheme, colorScheme)
     .environment(\.dynamicTypeSize, dynamicTypeSize)
     .environment(\.inSideDrawer, true)
+    .environment(\.layoutDirection, .leftToRight)
     .environment(\.fontManager, FontManager())
+    .environment(\.feedsDrawerFrameObserver) { id, frame in
+      recorder.frames[id] = frame
+    }
 
     let controller = UIHostingController(rootView: fixture)
     controller.safeAreaRegions = []
@@ -447,6 +452,17 @@ extension DesignConsistencySnapshotTests {
       window.rootViewController = nil
     }
 
+    var expectedFrames = ["defaultFeed", "pinnedHeader"]
+    switch displayMode {
+    case .entry:
+      expectedFrames.append("circles")
+      if isEditingFeeds { expectedFrames.append("hideCircles") }
+    case .editModeRestorePill:
+      expectedFrames.append("restoreCircles")
+    case .hidden:
+      break
+    }
+
     var image = UIImage()
     var didDraw = false
     for _ in 0..<8 {
@@ -461,7 +477,7 @@ extension DesignConsistencySnapshotTests {
         ctx.fill(controller.view.bounds)
         didDraw = controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
       }
-      if didDraw && recorder.frames["defaultFeed"] != nil {
+      if didDraw && expectedFrames.allSatisfy({ recorder.frames[$0] != nil }) {
         break
       }
     }
@@ -495,7 +511,6 @@ private struct FeedsCirclesVisualFixture: View {
   let displayMode: FeedsDrawerCirclesDisplayMode
   let isEditingFeeds: Bool
   let theme: CatbirdThemeColors
-  let recorder: FrameRecorder
   @Namespace private var defaultFeedGlassNamespace
 
   private var matchesCompanionHeight: Bool {
@@ -549,7 +564,7 @@ private struct FeedsCirclesVisualFixture: View {
         .appFont(AppTextRole.headline)
         .foregroundStyle(theme.text(.secondary))
         .padding(.top, Space.sm)
-        .feedsDrawerLayoutAnchor("pinnedHeader")
+        .reportFeedsDrawerFrame("pinnedHeader")
 
         LazyVGrid(
           columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: 4),
@@ -564,15 +579,7 @@ private struct FeedsCirclesVisualFixture: View {
       .padding(.horizontal, Space.lg)
       .padding(.bottom, Space.xl)
     }
-    .overlayPreferenceValue(FeedsDrawerLayoutAnchors.self) { anchors in
-      GeometryReader { proxy in
-        Color.clear.preference(key: FixtureFrameKey.self, value: anchors.mapValues { proxy[$0] })
-      }
-      .allowsHitTesting(false)
-    }
-    .onPreferenceChange(FixtureFrameKey.self) { frames in
-      recorder.frames = frames
-    }
+    .coordinateSpace(name: FeedsDrawerLayoutProbe.coordinateSpace)
   }
 
   private var defaultFeedFixtureCard: some View {
@@ -598,7 +605,7 @@ private struct FeedsCirclesVisualFixture: View {
       )
     )
     .contentShape(Radius.xl.shape)
-    .feedsDrawerLayoutAnchor("defaultFeed")
+    .reportFeedsDrawerFrame("defaultFeed")
   }
 
   private func headerCircle(_ symbol: String) -> some View {
@@ -628,12 +635,5 @@ private struct FeedsCirclesVisualFixture: View {
     )
   }
 
-}
-
-private struct FixtureFrameKey: PreferenceKey {
-  static let defaultValue: [String: CGRect] = [:]
-  static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-    value.merge(nextValue()) { _, new in new }
-  }
 }
 #endif

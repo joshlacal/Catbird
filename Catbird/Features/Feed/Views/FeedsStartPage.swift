@@ -1834,7 +1834,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
       heroContainer
       if displayMode == .editModeRestorePill {
         FeedsCirclesRestorePill(action: onRestoreCircles)
-          .feedsDrawerLayoutAnchor("restoreCircles")
+          .reportFeedsDrawerFrame("restoreCircles")
           .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
       }
     }
@@ -1871,7 +1871,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
           onTap: onOpenCircles,
           onHide: onHideCircles
         )
-        .feedsDrawerLayoutAnchor("circles")
+        .reportFeedsDrawerFrame("circles")
         .transition(.opacity.combined(with: .scale(scale: 0.92)))
       }
     }
@@ -1883,6 +1883,7 @@ struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
 /// switching to a compact 44pt capsule pill under Accessibility Dynamic Type or narrow drawers.
 struct FeedsCirclesEntryButton: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.layoutDirection) private var layoutDirection
   let layout: FeedsDrawerCirclesLayout
   let isEditingFeeds: Bool
   let isCirclesEnabled: Bool
@@ -1932,12 +1933,13 @@ struct FeedsCirclesEntryButton: View {
     .accessibilityIdentifier("feeds.circles.entry")
     .overlay(alignment: .topTrailing) {
       if isEditingFeeds {
-        hideCirclesBadgeButton
-          .padding(.top, Space.xs)
-          .padding(.trailing, Space.xs)
-          .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-          .alignmentGuide(.trailing) { $0[HorizontalAlignment.center] }
-          .transition(.scale.combined(with: .opacity))
+        GeometryReader { geometry in
+          hideCirclesBadgeButton.position(
+            x: layoutDirection == .rightToLeft ? Space.sm : geometry.size.width - Space.sm,
+            y: Space.sm
+          )
+        }
+        .transition(.scale.combined(with: .opacity))
       }
     }
   }
@@ -2016,7 +2018,7 @@ struct FeedsCirclesEntryButton: View {
     .accessibilityLabel("Hide Circles")
     .accessibilityHint("Hides Circles from the Feeds menu")
     .accessibilityIdentifier("feeds.circles.hide")
-    .feedsDrawerLayoutAnchor("hideCircles")
+    .reportFeedsDrawerFrame("hideCircles")
   }
 
   private var primaryAccessibilityHint: Text {
@@ -2059,19 +2061,34 @@ struct FeedsCirclesRestorePill: View {
 }
 
 #if DEBUG
-struct FeedsDrawerLayoutAnchors: PreferenceKey {
-  static let defaultValue: [String: Anchor<CGRect>] = [:]
+extension EnvironmentValues {
+  @Entry var feedsDrawerFrameObserver: ((String, CGRect) -> Void)? = nil
+}
 
-  static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
-    value.merge(nextValue()) { _, new in new }
+struct FeedsDrawerLayoutProbe: ViewModifier {
+  nonisolated static let coordinateSpace = "feedsDrawerLayout"
+  let id: String
+  @Environment(\.feedsDrawerFrameObserver) private var observeFrame
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if let observeFrame {
+      content.onGeometryChange(for: CGRect.self) { geometry in
+        geometry.frame(in: .named(Self.coordinateSpace))
+      } action: { frame in
+        observeFrame(id, frame)
+      }
+    } else {
+      content
+    }
   }
 }
 #endif
 
 extension View {
-  func feedsDrawerLayoutAnchor(_ id: String) -> some View {
+  func reportFeedsDrawerFrame(_ id: String) -> some View {
     #if DEBUG
-    anchorPreference(key: FeedsDrawerLayoutAnchors.self, value: .bounds) { [id: $0] }
+    modifier(FeedsDrawerLayoutProbe(id: id))
     #else
     self
     #endif
