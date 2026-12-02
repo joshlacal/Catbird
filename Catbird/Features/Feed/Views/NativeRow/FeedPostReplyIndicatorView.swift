@@ -1,43 +1,24 @@
 #if os(iOS)
+import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Reply Indicator View
 
-/// Pure UIKit "In reply to @handle" indicator line drawn below the header of a parent post
+/// "In reply to @handle" indicator line drawn below the header of a parent post
 /// (`reply.grandparentAuthor`) or reposted reply (`reasonRepost` + `reply.parent`).
 /// Mirrors `PostView.replyIndicatorView(replyTarget:)` with `.textScale(.secondary)` sizing,
 /// `arrow.up.forward.circle` glyph, accented `@handle`, and tap-to-open-profile routing.
 final class FeedPostReplyIndicatorView: UIView {
-  private let iconView = UIImageView(image: UIImage(systemName: "arrow.up.forward.circle"))
-  private let label = UILabel()
-  private var currentIconFont: UIFont?
-  private var deferredAccessibilityLabel: String?
-
+  private let indicator = FeedMetadataHost()
   var onTap: (() -> Void)?
-
-  var labelForTesting: UILabel { label }
-  var iconViewForTesting: UIImageView { iconView }
-
-  override var accessibilityLabel: String? {
-    get { deferredAccessibilityLabel ?? super.accessibilityLabel }
-    set {
-      deferredAccessibilityLabel = newValue
-      super.accessibilityLabel = newValue
-    }
-  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    iconView.contentMode = .scaleAspectFit
-    iconView.isAccessibilityElement = false
-
-    label.numberOfLines = 1
-    label.lineBreakMode = .byTruncatingTail
-    label.allowsDefaultTighteningForTruncation = true
-    label.isAccessibilityElement = false
-
-    addSubview(iconView)
-    addSubview(label)
+    indicator.isUserInteractionEnabled = false
+    indicator.accessibilityElementsHidden = true
+    indicator.frame = bounds
+    indicator.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(indicator)
 
     isAccessibilityElement = true
     accessibilityTraits = .button
@@ -52,46 +33,17 @@ final class FeedPostReplyIndicatorView: UIView {
     typography: FeedRowTypography,
     metadataColor: UIColor
   ) {
-    if currentIconFont !== typography.repostText {
-      currentIconFont = typography.repostText
-      iconView.image = NativeRowSymbolCache.image(
-        systemName: "arrow.up.forward.circle", font: typography.repostText)
+    let title = Text(AttributedString(content.attributedText))
+    indicator.setContent {
+      typography.secondary.styled(FeedReplyIndicatorLabel(title: title, color: Color(uiColor: metadataColor)))
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    if iconView.tintColor !== metadataColor {
-      iconView.tintColor = metadataColor
-    }
-    label.attributedText = content.attributedText
-    deferredAccessibilityLabel = content.attributedText.string
-    setNeedsLayout()
+    accessibilityLabel = content.attributedText.string
   }
 
   func prepareForReuse() {
     onTap = nil
-    deferredAccessibilityLabel = nil
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let iconSize = iconView.image?.size ?? iconView.intrinsicContentSize
-    let iconSide = max(0, min(bounds.height, max(iconSize.width, iconSize.height)))
-    let iconW = iconSize.width > 0 ? iconSize.width : iconSide
-    let iconH = iconSize.height > 0 ? iconSize.height : iconSide
-    iconView.frame = CGRect(
-      x: 0,
-      y: (bounds.height - iconH) / 2,
-      width: iconW,
-      height: iconH
-    )
-
-    let textX = iconView.frame.maxX + FeedRowMetrics.replyIndicatorSpacing
-    let textW = max(0, bounds.width - textX)
-    // Mirrors `PostView.replyIndicatorView` `.offset(y: -1)` optical alignment.
-    label.frame = CGRect(
-      x: textX,
-      y: -1,
-      width: textW,
-      height: bounds.height
-    )
+    accessibilityLabel = nil
   }
 
   /// Effective touch-target rectangle in local coordinates, expanded to meet
@@ -125,6 +77,21 @@ final class FeedPostReplyIndicatorView: UIView {
     guard let onTap else { return false }
     onTap()
     return true
+  }
+}
+struct FeedReplyIndicatorLabel: View {
+  let title: Text
+  let color: Color
+
+  var body: some View {
+    HStack(spacing: FeedRowMetrics.replyIndicatorSpacing) {
+      Image(systemName: "arrow.up.forward.circle")
+      title.offset(y: -1)
+    }
+    .appFont(AppTextRole.body)
+    .foregroundStyle(color)
+    .textScale(.secondary)
+    .lineLimit(1)
   }
 }
 #endif

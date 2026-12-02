@@ -91,8 +91,19 @@ extension NativeFeedRowSupport {
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
-    init(_ cached: CachedFeedViewPost) {
+    let pronounSize: CGSize?
+    let parentPronounSize: CGSize?
+
+    @MainActor
+    init(_ cached: CachedFeedViewPost, typography: FeedMetadataTypography? = nil) {
       itemBox = try? cached.feedViewPostBox
+      pronounSize = typography?.pronounSize(itemBox?.value.post.author.pronouns)
+      if let itemBox, itemBox.value.reason == nil,
+         case .appBskyFeedDefsPostView(let parent) = itemBox.value.reply?.parent {
+        parentPronounSize = typography?.pronounSize(parent.author.pronouns)
+      } else {
+        parentPronounSize = nil
+      }
       threadDisplayMode = cached.threadDisplayMode
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
@@ -110,14 +121,13 @@ extension NativeFeedRowSupport {
   /// which the SwiftUI row shows a feature that stays hosted:
   /// - unsupported embeds (video, gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
   ///   moderated/blurred/labeled embeds, non-post/blocked/muted/automated/moderated quotes)
-  /// - pin reasons, reposted replies, replies with a grandparent author or non-post parent
-  ///   (notFound/blocked/unexpected), replies whose parent post is not natively supported, and
-  ///   consolidated thread slices
+  /// - pin reasons, ordinary replies with missing or unsupported parents, and consolidated threads
   /// - Smart Filter and intent states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
-  /// - reading time, pronouns and the automated badge: `PostContentLayout.postHeader`
+  /// - reading time and the automated badge: `PostContentLayout.postHeader`
+  @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
     policy: ModerationPolicy? = nil

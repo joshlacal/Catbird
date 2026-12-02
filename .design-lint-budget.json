@@ -1100,7 +1100,6 @@
     "Catbird/Features/Feed/Views/RepostHeaderView.swift" : {
       "off_grid_spacing" : 1,
       "raw_font" : 1,
-      "raw_spacing" : 1,
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/SocialActionsUIFixture.swift" : {
@@ -2044,7 +2043,7 @@
     "raw_color" : 1057,
     "raw_corner_radius" : 292,
     "raw_font" : 495,
-    "raw_spacing" : 2006,
+    "raw_spacing" : 2005,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 12,
@@ -2057,5 +2056,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5708
+  "totalViolations" : 5707
 }

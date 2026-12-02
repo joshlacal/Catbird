@@ -50,11 +50,7 @@ private final class SingleLineWidthCache: Sendable {
     var name: [String: CGFloat] = [:]
     var metadataZeroKern: [String: CGFloat] = [:]
     var metadataKern: [String: CGFloat] = [:]
-    var quoteName: [String: CGFloat] = [:]
-    var quoteMetadataZeroKern: [String: CGFloat] = [:]
-    var quoteMetadataKern: [String: CGFloat] = [:]
     var captionZeroKern: [String: CGFloat] = [:]
-    var repostTextZeroKern: [String: CGFloat] = [:]
   }
 
   private static let capacity = 1024
@@ -93,39 +89,6 @@ private final class SingleLineWidthCache: Sendable {
     return measured
   }
 
-  func quoteNameWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-    if text.isEmpty { return 0 }
-    if let hit = state.withLock({ $0.quoteName[text] }) { return hit }
-    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
-    state.withLock {
-      if $0.quoteName.count >= Self.capacity { $0.quoteName.removeAll(keepingCapacity: true) }
-      $0.quoteName[text] = measured
-    }
-    return measured
-  }
-
-  func quoteMetadataZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-    if text.isEmpty { return 0 }
-    if let hit = state.withLock({ $0.quoteMetadataZeroKern[text] }) { return hit }
-    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
-    state.withLock {
-      if $0.quoteMetadataZeroKern.count >= Self.capacity { $0.quoteMetadataZeroKern.removeAll(keepingCapacity: true) }
-      $0.quoteMetadataZeroKern[text] = measured
-    }
-    return measured
-  }
-
-  func quoteMetadataKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-    if text.isEmpty { return 0 }
-    if let hit = state.withLock({ $0.quoteMetadataKern[text] }) { return hit }
-    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
-    state.withLock {
-      if $0.quoteMetadataKern.count >= Self.capacity { $0.quoteMetadataKern.removeAll(keepingCapacity: true) }
-      $0.quoteMetadataKern[text] = measured
-    }
-    return measured
-  }
-
   func captionZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
     if text.isEmpty { return 0 }
     if let hit = state.withLock({ $0.captionZeroKern[text] }) { return hit }
@@ -137,16 +100,6 @@ private final class SingleLineWidthCache: Sendable {
     return measured
   }
 
-  func repostTextZeroKernWidth(_ text: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-    if text.isEmpty { return 0 }
-    if let hit = state.withLock({ $0.repostTextZeroKern[text] }) { return hit }
-    let measured = ceil((text as NSString).size(withAttributes: attributes).width)
-    state.withLock {
-      if $0.repostTextZeroKern.count >= Self.capacity { $0.repostTextZeroKern.removeAll(keepingCapacity: true) }
-      $0.repostTextZeroKern[text] = measured
-    }
-    return measured
-  }
 }
 
 // MARK: - Feed Row Typography
@@ -154,19 +107,17 @@ private final class SingleLineWidthCache: Sendable {
 /// Fonts and text metrics for a native feed row, resolved once per font-settings change.
 /// `@unchecked Sendable`: `UIFont` is immutable and thread-safe; layouts are computed off the main actor.
 struct FeedRowTypography: Equatable, @unchecked Sendable {
-  /// SwiftUI `.textScale(.secondary)` scale factor on iOS.
-  static let secondaryTextScale: CGFloat = 0.85
+  let secondary: FeedMetadataTypography
+  let replyLineHeight: CGFloat
+  let quoteHeaderHeight: CGFloat
 
   let body: UIFont
   let name: UIFont
   let metadata: UIFont
   let subheadline: UIFont
   let caption: UIFont
-  let repostText: UIFont
   let altBadgeRegular: UIFont
   let altBadgeLarge: UIFont
-  let quoteName: UIFont
-  let quoteMetadata: UIFont
   let bodyLineSpacing: CGFloat
   let subheadlineLineSpacing: CGFloat
   let captionLineSpacing: CGFloat
@@ -177,8 +128,6 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let metadataLine: AppLineHeightPlacement?
   let subheadlineLine: AppLineHeightPlacement?
   let captionLine: AppLineHeightPlacement?
-  let quoteNameLine: AppLineHeightPlacement?
-  let quoteMetadataLine: AppLineHeightPlacement?
   let kerning: CGFloat
   /// The size of the options ellipsis glyph. The SwiftUI row draws it as an `Image` in the
   /// environment's font, the system body style, so its size follows Dynamic Type but not the
@@ -189,8 +138,6 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   /// settings, and from Extra Extra Extra Large up it is the header's tallest line. At "Tight" it
   /// takes the constant line height like the time beside it (`appLineSpacing()`).
   let separatorLineHeight: CGFloat
-  /// The line height of a quote card header's "·" separator under `.textScale(.secondary)`.
-  let quoteSeparatorLineHeight: CGFloat
   /// Changes whenever any input above changes; part of every layout cache key.
   let generationKey: Int
 
@@ -202,21 +149,14 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let nameParagraphStyle: NSParagraphStyle?
   let handleParagraphStyle: NSParagraphStyle?
   let timeParagraphStyle: NSParagraphStyle?
-  let quoteNameParagraphStyle: NSParagraphStyle?
-  let quoteHandleParagraphStyle: NSParagraphStyle?
-  let quoteTimeParagraphStyle: NSParagraphStyle?
   let nameHeaderAttributes: [NSAttributedString.Key: Any]
-  let quoteNameHeaderAttributes: [NSAttributedString.Key: Any]
   private let nameMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
   private let metadataKernMeasureAttributes: [NSAttributedString.Key: Any]
-  private let quoteNameMeasureAttributes: [NSAttributedString.Key: Any]
-  private let quoteMetadataZeroKernMeasureAttributes: [NSAttributedString.Key: Any]
-  private let quoteMetadataKernMeasureAttributes: [NSAttributedString.Key: Any]
   private let captionMeasureAttributes: [NSAttributedString.Key: Any]
-  private let repostTextMeasureAttributes: [NSAttributedString.Key: Any]
   private let widthCache = SingleLineWidthCache()
 
+  @MainActor
   init(
     body: UIFont,
     name: UIFont,
@@ -237,8 +177,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     kerning: CGFloat,
     optionsGlyphSize: CGSize,
     separatorLineHeight: CGFloat,
-    quoteSeparatorLineHeight: CGFloat? = nil,
-    generationKey: Int
+    generationKey: Int,
+    secondary: FeedMetadataTypography? = nil
   ) {
     self.body = body
     self.name = name
@@ -247,18 +187,14 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let resolvedCaption = caption ?? body.withSize(max(10, body.pointSize * (Typography.Size.caption / Typography.Size.body)))
     let resolvedAltRegular = altBadgeRegular ?? name.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
     let resolvedAltLarge = altBadgeLarge ?? resolvedSubheadline
-    // In RecordEmbedView, PostHeaderView uses `.appHeadline()` and `.appBody()` (fixed-size
-    // scaled fonts) which SwiftUI's `.textScale(.secondary)` does not rescale — only the
-    // unstyled environment-font "·" separator scales by `secondaryTextScale`.
-    let resolvedQuoteName = name
-    let resolvedQuoteMetadata = metadata
+    let secondary = secondary ?? FeedMetadataTypography(fontManager: .environmentDefault, bold: false, contentSize: .large)
+    self.secondary = secondary
+    self.replyLineHeight = secondary.replyLineHeight
+    self.quoteHeaderHeight = secondary.quoteHeaderHeight
     self.subheadline = resolvedSubheadline
     self.caption = resolvedCaption
-    self.repostText = body.withSize(body.pointSize * Self.secondaryTextScale)
     self.altBadgeRegular = resolvedAltRegular
     self.altBadgeLarge = resolvedAltLarge
-    self.quoteName = resolvedQuoteName
-    self.quoteMetadata = resolvedQuoteMetadata
     self.bodyLineSpacing = bodyLineSpacing
     let resolvedSubSpacing = subheadlineLineSpacing ?? (bodyLineSpacing * (Typography.Size.subheadline / Typography.Size.body))
     let resolvedCapSpacing = captionLineSpacing ?? (bodyLineSpacing * (Typography.Size.caption / Typography.Size.body))
@@ -270,16 +206,11 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let inferredFactor: CGFloat? = lineHeightFactor ?? bodyLine.map { $0.lineHeight / max(1, body.pointSize) }
     let resolvedSubLine = subheadlineLine ?? inferredFactor.map { .resolve(font: resolvedSubheadline, factor: $0) }
     let resolvedCapLine = captionLine ?? inferredFactor.map { .resolve(font: resolvedCaption, factor: $0) }
-    let resolvedQuoteNameLine = nameLine
-    let resolvedQuoteMetaLine = metadataLine
     self.subheadlineLine = resolvedSubLine
     self.captionLine = resolvedCapLine
-    self.quoteNameLine = resolvedQuoteNameLine
-    self.quoteMetadataLine = resolvedQuoteMetaLine
     self.kerning = kerning
     self.optionsGlyphSize = optionsGlyphSize
     self.separatorLineHeight = separatorLineHeight
-    self.quoteSeparatorLineHeight = quoteSeparatorLineHeight ?? separatorLineHeight
     self.generationKey = generationKey
 
     let bodyPara = NSMutableParagraphStyle()
@@ -333,43 +264,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       self.timeParagraphStyle = nil
     }
 
-    if let resolvedQuoteNameLine {
-      let qp = NSMutableParagraphStyle()
-      resolvedQuoteNameLine.apply(to: qp)
-      qp.lineBreakMode = .byTruncatingTail
-      let copied = qp.copy() as? NSParagraphStyle ?? qp
-      self.quoteNameParagraphStyle = copied
-      self.quoteNameHeaderAttributes = [
-        .font: resolvedQuoteName, .kern: CGFloat(0), .foregroundColor: UIColor.label, .paragraphStyle: copied,
-      ]
-    } else {
-      self.quoteNameParagraphStyle = nil
-      self.quoteNameHeaderAttributes = [.font: resolvedQuoteName, .kern: CGFloat(0), .foregroundColor: UIColor.label]
-    }
-
-    if let resolvedQuoteMetaLine {
-      let qhp = NSMutableParagraphStyle()
-      resolvedQuoteMetaLine.apply(to: qhp)
-      qhp.lineBreakMode = .byTruncatingTail
-      self.quoteHandleParagraphStyle = qhp.copy() as? NSParagraphStyle ?? qhp
-
-      let qtp = NSMutableParagraphStyle()
-      resolvedQuoteMetaLine.apply(to: qtp)
-      qtp.lineBreakMode = .byClipping
-      self.quoteTimeParagraphStyle = qtp.copy() as? NSParagraphStyle ?? qtp
-    } else {
-      self.quoteHandleParagraphStyle = nil
-      self.quoteTimeParagraphStyle = nil
-    }
-
     self.nameMeasureAttributes = [.font: name, .kern: CGFloat(0)]
     self.metadataZeroKernMeasureAttributes = [.font: metadata, .kern: CGFloat(0)]
     self.metadataKernMeasureAttributes = [.font: metadata, .kern: kerning]
-    self.quoteNameMeasureAttributes = [.font: resolvedQuoteName, .kern: CGFloat(0)]
-    self.quoteMetadataZeroKernMeasureAttributes = [.font: resolvedQuoteMetadata, .kern: CGFloat(0)]
-    self.quoteMetadataKernMeasureAttributes = [.font: resolvedQuoteMetadata, .kern: kerning]
     self.captionMeasureAttributes = [.font: resolvedCaption, .kern: CGFloat(0)]
-    self.repostTextMeasureAttributes = [.font: self.repostText, .kern: CGFloat(0)]
   }
 
   func singleLineNameWidth(_ text: String) -> CGFloat {
@@ -386,30 +284,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       : widthCache.metadataKernWidth(text, attributes: metadataKernMeasureAttributes)
   }
 
-  func singleLineQuoteNameWidth(_ text: String) -> CGFloat {
-    widthCache.quoteNameWidth(text, attributes: quoteNameMeasureAttributes)
-  }
-
-  func singleLineQuoteMetadataZeroKernWidth(_ text: String) -> CGFloat {
-    widthCache.quoteMetadataZeroKernWidth(text, attributes: quoteMetadataZeroKernMeasureAttributes)
-  }
-
-  func singleLineQuoteHandleWidth(_ text: String) -> CGFloat {
-    kerning == 0
-      ? widthCache.quoteMetadataZeroKernWidth(text, attributes: quoteMetadataZeroKernMeasureAttributes)
-      : widthCache.quoteMetadataKernWidth(text, attributes: quoteMetadataKernMeasureAttributes)
-  }
-
   func singleLineCaptionWidth(_ text: String) -> CGFloat {
     widthCache.captionZeroKernWidth(text, attributes: captionMeasureAttributes)
-  }
-
-  func singleLinePronounsWidth(_ text: String) -> CGFloat {
-    widthCache.repostTextZeroKernWidth(text, attributes: repostTextMeasureAttributes)
-  }
-
-  func singleLineRepostTextWidth(_ text: String) -> CGFloat {
-    widthCache.repostTextZeroKernWidth(text, attributes: repostTextMeasureAttributes)
   }
 
   static func == (lhs: FeedRowTypography, rhs: FeedRowTypography) -> Bool {
@@ -430,7 +306,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       && lhs.kerning == rhs.kerning
       && lhs.optionsGlyphSize == rhs.optionsGlyphSize
       && lhs.separatorLineHeight == rhs.separatorLineHeight
-      && lhs.quoteSeparatorLineHeight == rhs.quoteSeparatorLineHeight
+      && lhs.replyLineHeight == rhs.replyLineHeight
+      && lhs.quoteHeaderHeight == rhs.quoteHeaderHeight
   }
 
   /// `contentSize` is the feed's trait collection's, which `FontManager` caps at the app's Dynamic
@@ -485,8 +362,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       kerning: fontManager.letterSpacingValue,
       optionsGlyphSize: Self.optionsGlyphSize(contentSize: contentSize),
       separatorLineHeight: Self.separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      quoteSeparatorLineHeight: Self.quoteSeparatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      generationKey: key)
+      generationKey: key, secondary: .init(fontManager: fontManager, bold: boldText, contentSize: contentSize))
     cache = resolved
     return resolved
   }
@@ -516,13 +392,6 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let font = environmentFont(contentSize: contentSize)
     return lineHeightFactor.map { AppLineHeightPlacement.resolve(font: font, factor: $0).height(lines: 1) }
       ?? font.lineHeight
-  }
-
-  /// The line height of a quote header's "·" separator, matching `PostHeaderView`'s system body
-  /// separator line height (which `RecordEmbedView`'s `.textScale(.secondary)` does not shrink
-  /// below the header's unscaled separator metric at large Dynamic Type sizes).
-  static func quoteSeparatorLineHeight(contentSize: UIContentSizeCategory, lineHeightFactor: CGFloat? = nil) -> CGFloat {
-    separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor)
   }
 
   /// The size of the ellipsis glyph drawn with `optionsGlyphConfiguration(contentSize:)`.
@@ -557,8 +426,7 @@ extension FeedRowTypography {
       kerning: fontManager.letterSpacingValue,
       optionsGlyphSize: Self.optionsGlyphSize(contentSize: contentSize),
       separatorLineHeight: Self.separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      quoteSeparatorLineHeight: Self.quoteSeparatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
-      generationKey: generationKey)
+      generationKey: generationKey, secondary: .init(fontManager: fontManager, bold: false, contentSize: contentSize))
   }
 }
 #endif

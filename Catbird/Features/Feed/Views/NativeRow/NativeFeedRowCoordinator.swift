@@ -64,6 +64,7 @@ final class NativeFeedRowCoordinator {
     /// `nil` for a blank display name and when badges are hidden, as on the hosted row.
     let verification: VerificationBadgeKind?
     let pronouns: String?
+    let pronounSize: CGSize?
     let replyIndicator: NativeFeedRowReplyIndicatorContent?
     let text: NSAttributedString
     let signature: FeedPostContentSignature
@@ -95,6 +96,7 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: NSAttributedString,
       verification: VerificationBadgeKind?,
       pronouns: String? = nil,
+      pronounSize: CGSize? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
       text: NSAttributedString,
       signature: FeedPostContentSignature,
@@ -118,6 +120,7 @@ final class NativeFeedRowCoordinator {
       self.handleAttributedText = handleAttributedText
       self.verification = verification
       self.pronouns = pronouns
+      self.pronounSize = pronounSize
       self.replyIndicator = replyIndicator
       self.text = text
       self.signature = signature
@@ -143,6 +146,7 @@ final class NativeFeedRowCoordinator {
       let handleAttributedText: NSAttributedString
       let verification: VerificationBadgeKind?
       let pronouns: String?
+      let pronounSize: CGSize?
       let replyIndicator: NativeFeedRowReplyIndicatorContent?
       let text: NSAttributedString
       let counts: FeedActionBarCounts
@@ -163,6 +167,7 @@ final class NativeFeedRowCoordinator {
         handleAttributedText: NSAttributedString,
         verification: VerificationBadgeKind?,
         pronouns: String? = nil,
+        pronounSize: CGSize? = nil,
         replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
         text: NSAttributedString,
         counts: FeedActionBarCounts,
@@ -182,6 +187,7 @@ final class NativeFeedRowCoordinator {
         self.handleAttributedText = handleAttributedText
         self.verification = verification
         self.pronouns = pronouns
+        self.pronounSize = pronounSize
         self.replyIndicator = replyIndicator
         self.text = text
         self.counts = counts
@@ -215,8 +221,6 @@ final class NativeFeedRowCoordinator {
       let indexedAt: Date
       let verification: VerificationBadgeKind?
       let avatarURL: URL?
-      let nameAttributedText: NSAttributedString
-      let handleAttributedText: NSAttributedString
       let bodyAttributedText: NSAttributedString?
       let images: NativeFeedRowEmbedContent.ImagesContent?
       let external: NativeFeedRowEmbedContent.ExternalContent?
@@ -285,7 +289,6 @@ final class NativeFeedRowCoordinator {
   /// Cached attributed header time strings (`"·  3m"`) under the current `settings`.
   private var timeAttributedStrings: [String: NSAttributedString] = [:]
   /// Cached attributed quote-header time strings (`"·  3m"`) under the current `settings`.
-  private var quoteTimeAttributedStrings: [String: NSAttributedString] = [:]
   private lazy var sharedOpenPost: (AppBskyFeedDefs.PostView) -> Void = { [weak self] post in
     self?.openPost(post)
   }
@@ -356,7 +359,6 @@ final class NativeFeedRowCoordinator {
       parentRowTimes.removeAll()
       parentQuoteRowTimes.removeAll()
       timeAttributedStrings.removeAll(keepingCapacity: true)
-      quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
       mergedPosts.removeAll()
       rowPostIDsByURI.removeAll()
       postModels.values.forEach { $0.cancel() }
@@ -441,7 +443,7 @@ final class NativeFeedRowCoordinator {
     guard let cached = posts[postID], let signature = signatures[postID], let settings else { return nil }
     if let entry = decisions[postID], entry.signature == signature { return entry.decision }
     let decision = Self.decide(
-      postID: postID, entry: NativeFeedRowSupport.Entry(cached), signature: signature, settings: settings)
+      postID: postID, entry: NativeFeedRowSupport.Entry(cached, typography: settings.typography.secondary), signature: signature, settings: settings)
     mainActorDecisionCount += 1
     record(decision, forPostID: postID, signature: signature)
     return decision
@@ -510,12 +512,12 @@ final class NativeFeedRowCoordinator {
     }
     let layout = layoutStore.layout(
       for: Self.layoutInput(
-        for: row, width: width, timeText: time.text, quoteTimeText: quoteTime?.text,
-        parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text, settings: settings))
+        for: row, width: width, timeText: time.text,
+        parentTimeText: parentTime?.text, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
     let displayed = liveDisplayedPost(for: row.post, uri: row.postURIString)
     let timeAttr = attributedTime(time.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
-    let embedContent = row.embed.map { resolveEmbedContent($0, quoteTime: quoteTime, settings: settings) }
+    let embedContent = row.embed.map { resolveEmbedContent($0, quoteTime: quoteTime) }
 
     let parentContent: NativeFeedRowContent.ParentPostContent?
     if let parent = row.parentPost, let pTime = parentTime {
@@ -523,7 +525,7 @@ final class NativeFeedRowCoordinator {
       let pTimeAttr = attributedTime(
         pTime.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
       let parentEmbedContent = parent.embed.map {
-        resolveEmbedContent($0, quoteTime: parentQuoteTime, settings: settings)
+        resolveEmbedContent($0, quoteTime: parentQuoteTime)
       }
       parentContent = NativeFeedRowContent.ParentPostContent(
         post: parent.post,
@@ -570,8 +572,7 @@ final class NativeFeedRowCoordinator {
 
   private func resolveEmbedContent(
     _ preparedEmbed: Row.PreparedEmbed,
-    quoteTime: NativeFeedRowPreparation.RowTime?,
-    settings: Settings
+    quoteTime: NativeFeedRowPreparation.RowTime?
   ) -> NativeFeedRowEmbedContent {
     switch preparedEmbed {
     case .images(let images):
@@ -580,15 +581,11 @@ final class NativeFeedRowCoordinator {
       return .external(external)
     case .quote(let quote):
       let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
-      let qTimeAttr = attributedTime(
-        qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
-      return .quote(Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
+      return .quote(Self.resolvedQuoteContent(quote, time: qTime))
     case .recordWithMedia(let media, let quote):
       let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
-      let qTimeAttr = attributedTime(
-        qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
       return .recordWithMedia(
-        media: media, quote: Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
+        media: media, quote: Self.resolvedQuoteContent(quote, time: qTime))
     }
   }
 
@@ -606,8 +603,7 @@ final class NativeFeedRowCoordinator {
 
   private static func resolvedQuoteContent(
     _ quote: Row.PreparedQuote,
-    time: NativeFeedRowPreparation.RowTime,
-    timeAttributedText: NSAttributedString
+    time: NativeFeedRowPreparation.RowTime
   ) -> NativeFeedRowEmbedContent.QuoteContent {
     NativeFeedRowEmbedContent.QuoteContent(
       uri: quote.uri,
@@ -618,9 +614,6 @@ final class NativeFeedRowCoordinator {
       timeAccessibilityLabel: time.accessibilityLabel,
       verification: quote.verification,
       avatarURL: quote.avatarURL,
-      nameAttributedText: quote.nameAttributedText,
-      handleAttributedText: quote.handleAttributedText,
-      timeAttributedText: timeAttributedText,
       bodyAttributedText: quote.bodyAttributedText,
       images: quote.images,
       external: quote.external)
@@ -665,19 +658,19 @@ final class NativeFeedRowCoordinator {
   }
 
   nonisolated static func layoutInput(
-    for row: Row, width: CGFloat, timeText: String, quoteTimeText: String? = nil,
-    parentTimeText: String? = nil, parentQuoteTimeText: String? = nil, settings: Settings
+    for row: Row, width: CGFloat, timeText: String,
+    parentTimeText: String? = nil, settings: Settings
   ) -> FeedRowLayoutInput {
-    let embedInput = row.embed.map { Self.embedLayoutInput($0, quoteTimeText: quoteTimeText) }
+    let embedInput = row.embed.map(Self.embedLayoutInput)
     let parentInput = row.parentPost.map { parent -> FeedRowLayoutInput.ParentPostInput in
       let pTime = parentTimeText ?? shortTimeAgoString(from: parent.createdAt)
-      let pEmbed = parent.embed.map { Self.embedLayoutInput($0, quoteTimeText: parentQuoteTimeText) }
+      let pEmbed = parent.embed.map(Self.embedLayoutInput)
       return FeedRowLayoutInput.ParentPostInput(
         displayName: parent.displayName,
         handle: parent.handle,
         timeText: pTime,
         verificationSymbol: parent.verification?.symbolName,
-        pronouns: parent.pronouns,
+        pronounSize: parent.pronounSize,
         hasReplyIndicator: parent.replyIndicator != nil,
         text: parent.text,
         embed: pEmbed)
@@ -686,7 +679,7 @@ final class NativeFeedRowCoordinator {
       postID: row.postID, width: width, typography: settings.typography, displayName: row.displayName,
       handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName, text: row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
-      displayScale: settings.displayScale, pronouns: row.pronouns,
+      displayScale: settings.displayScale, pronounSize: row.pronounSize,
       hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
       embed: embedInput, parentPost: parentInput)
   }
@@ -702,8 +695,7 @@ final class NativeFeedRowCoordinator {
   }
 
   private nonisolated static func embedLayoutInput(
-    _ prepared: Row.PreparedEmbed,
-    quoteTimeText: String?
+    _ prepared: Row.PreparedEmbed
   ) -> FeedRowEmbedLayoutInput {
     switch prepared {
     case .images(let images):
@@ -711,26 +703,16 @@ final class NativeFeedRowCoordinator {
     case .external(let external):
       return .external(externalLayoutInput(external))
     case .quote(let quote):
-      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .quote(.init(
-        displayName: quote.displayName,
-        handle: quote.handle,
-        timeText: qTime,
-        verificationSymbol: quote.verification?.symbolName,
         text: quote.bodyAttributedText,
         mediaAspectRatio: quote.images?.aspectRatio,
         mediaCount: quote.images?.images.count ?? 0,
         external: quote.external.map(externalLayoutInput)))
     case .recordWithMedia(let media, let quote):
-      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .recordWithMedia(
         mediaAspectRatio: media.aspectRatio,
         mediaCount: media.images.count,
         quote: .init(
-          displayName: quote.displayName,
-          handle: quote.handle,
-          timeText: qTime,
-          verificationSymbol: quote.verification?.symbolName,
           text: quote.bodyAttributedText,
           mediaAspectRatio: quote.images?.aspectRatio,
           mediaCount: quote.images?.images.count ?? 0,
@@ -1196,7 +1178,6 @@ final class NativeFeedRowCoordinator {
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
     timeAttributedStrings.removeAll(keepingCapacity: true)
-    quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     layoutStore.invalidateAll()
     onSettingsChanged?()
   }
@@ -1216,7 +1197,6 @@ final class NativeFeedRowCoordinator {
     preparer.discardAll()
     decisions.removeAll(keepingCapacity: true)
     timeAttributedStrings.removeAll(keepingCapacity: true)
-    quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     return true
   }
 
@@ -1246,7 +1226,7 @@ final class NativeFeedRowCoordinator {
       repostedParentAuthor = nil
     }
     let mainPrepared = preparePost(
-      item.post, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
+      item.post, feedPost: feedPost, replyTarget: repostedParentAuthor, pronounSize: entry.pronounSize, settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
     if item.reason == nil,
@@ -1255,7 +1235,7 @@ final class NativeFeedRowCoordinator {
        case .knownType(let parentRecord) = parentPost.record,
        let parentFeedPost = parentRecord as? AppBskyFeedPost {
       preparedParent = preparePost(
-        parentPost, feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor, settings: settings)
+        parentPost, feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor, pronounSize: entry.parentPronounSize, settings: settings)
     } else {
       preparedParent = nil
     }
@@ -1281,7 +1261,6 @@ final class NativeFeedRowCoordinator {
         reposterDID: reposter.did.didString(),
         reposterName: reposterName,
         verification: reposterVerification,
-        text: textString,
         accessibilityLabel: a11yLabel)
     } else {
       repostContent = nil
@@ -1295,7 +1274,7 @@ final class NativeFeedRowCoordinator {
       createdAt: mainPrepared.createdAt, displayName: mainPrepared.displayName,
       handle: mainPrepared.handle, nameAttributedText: mainPrepared.nameAttributedText,
       handleAttributedText: mainPrepared.handleAttributedText,
-      verification: mainPrepared.verification, pronouns: mainPrepared.pronouns,
+      verification: mainPrepared.verification, pronouns: mainPrepared.pronouns, pronounSize: mainPrepared.pronounSize,
       replyIndicator: mainPrepared.replyIndicator, text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, repost: repostContent, embed: mainPrepared.embed,
@@ -1306,6 +1285,7 @@ final class NativeFeedRowCoordinator {
     _ post: AppBskyFeedDefs.PostView,
     feedPost: AppBskyFeedPost,
     replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
+    pronounSize: CGSize?,
     settings: Settings
   ) -> Row.PreparedParentPost {
     let author = post.author
@@ -1345,7 +1325,7 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: handleAttributedText,
       verification: isBlank
         ? nil : VerificationBadge.kind(for: author.verification, did: author.did, hideBadges: settings.hideBadges),
-      pronouns: resolvedPronouns,
+      pronouns: resolvedPronouns, pronounSize: resolvedPronouns == nil ? nil : pronounSize,
       replyIndicator: replyIndicator,
       text: text,
       counts: FeedActionBarCounts(
@@ -1369,7 +1349,6 @@ final class NativeFeedRowCoordinator {
     let attr = NSMutableAttributedString(
       string: localized,
       attributes: [
-        .font: settings.typography.repostText,
         .foregroundColor: settings.colors.metadata,
       ]
     )
@@ -1489,11 +1468,6 @@ final class NativeFeedRowCoordinator {
       ? nil
       : VerificationBadge.metadataKind(for: author.verification, hideBadges: settings.hideBadges)
 
-    let nameAttr = NSAttributedString(
-      string: resolvedDisplayName, attributes: settings.typography.quoteNameHeaderAttributes)
-    let handleAttr = NSAttributedString(
-      string: handle, attributes: settings.quoteHandleHeaderAttributes)
-
     let bodyAttr: NSAttributedString?
     if !feedPost.text.isEmpty {
       let attrs: [NSAttributedString.Key: Any] = [
@@ -1528,8 +1502,6 @@ final class NativeFeedRowCoordinator {
       indexedAt: quoted.indexedAt.date,
       verification: verification,
       avatarURL: author.finalAvatarURL(),
-      nameAttributedText: nameAttr,
-      handleAttributedText: handleAttr,
       bodyAttributedText: bodyAttr,
       images: nestedImages,
       external: nestedExternal)
@@ -1565,7 +1537,7 @@ extension NativeFeedRowCoordinator {
       if let entry = coordinator.decisions[postID], entry.signature == signature {
         return .decided(postID: postID, signature: signature, decision: entry.decision)
       }
-      return .classify(postID: postID, signature: signature, source: NativeFeedRowSupport.Entry(cached))
+      return .classify(postID: postID, signature: signature, source: NativeFeedRowSupport.Entry(cached, typography: coordinator.settings?.typography.secondary))
     }
 
     func store(_ prepared: NativeFeedRowPreparation.Prepared) {
@@ -1756,8 +1728,6 @@ extension NativeFeedRowCoordinator {
     let reduceMotion: Bool
     let handleHeaderAttributes: [NSAttributedString.Key: Any]
     let timeHeaderAttributes: [NSAttributedString.Key: Any]
-    let quoteHandleHeaderAttributes: [NSAttributedString.Key: Any]
-    let quoteTimeHeaderAttributes: [NSAttributedString.Key: Any]
 
     init(
       support: NativeFeedRowSupport.Settings,
@@ -1803,26 +1773,6 @@ extension NativeFeedRowCoordinator {
         timeAttrs[.paragraphStyle] = timePara
       }
       self.timeHeaderAttributes = timeAttrs
-
-      var qHandleAttrs: [NSAttributedString.Key: Any] = [
-        .font: typography.quoteMetadata,
-        .kern: typography.kerning,
-        .foregroundColor: colors.metadata,
-      ]
-      if let qHandlePara = typography.quoteHandleParagraphStyle {
-        qHandleAttrs[.paragraphStyle] = qHandlePara
-      }
-      self.quoteHandleHeaderAttributes = qHandleAttrs
-
-      var qTimeAttrs: [NSAttributedString.Key: Any] = [
-        .font: typography.quoteMetadata,
-        .kern: CGFloat(0),
-        .foregroundColor: colors.metadata,
-      ]
-      if let qTimePara = typography.quoteTimeParagraphStyle {
-        qTimeAttrs[.paragraphStyle] = qTimePara
-      }
-      self.quoteTimeHeaderAttributes = qTimeAttrs
     }
 
     static func == (lhs: Settings, rhs: Settings) -> Bool {
