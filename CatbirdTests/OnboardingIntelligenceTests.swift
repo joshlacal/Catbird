@@ -392,14 +392,20 @@ struct OnboardingIntelligenceTests {
     func hydrateFeeds(
       recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
     ) async -> [HydratedFeedOption] {
-      recommended.map {
-        HydratedFeedOption(
-          uri: $0.uri.uriString(),
+      recommended.map { item in
+        if let builtIn = OnboardingTopicLensCatalog.builtInHydratedFeed(
+          for: item.uri.uriString(),
+          preferredCommunityTitle: item.communityTitle
+        ) {
+          return builtIn
+        }
+        return HydratedFeedOption(
+          uri: item.uri.uriString(),
           displayName: "SwiftUI Craft Feed",
           creatorHandle: "synthfeed.example",
           description: "Curated SwiftUI posts.",
           likeCount: 320,
-          communityTitle: $0.communityTitle
+          communityTitle: item.communityTitle
         )
       }
     }
@@ -505,28 +511,36 @@ struct OnboardingIntelligenceTests {
     await vm.updatePace(.value_calm)
     #expect(vm.previewEstimatedDailyPosts == 22)
 
-    // Advance to Beat 4 (Starting Lineup)
+    // Advance to Beat 4 (Starting Lineup — strictly opt-in: 0 auto-follows unless explicitly selected/pinned)
     await vm.advanceToStartingLineup()
     #expect(vm.currentBeat == .lineup)
     #expect(vm.lineupSceneSections.map(\.communityId) == [497])
-    #expect(vm.activeFollowCount == 5)
-    #expect(vm.activeOriginalsOnlyCount == 1)
+    #expect(vm.lineupFollows.count == 5)
+    #expect(vm.activeFollowCount == 0)
     #expect(vm.originalsOnlyDIDs.contains("did:plc:synthcurator1"))
 
-    // Swap out one account -> re-solves cleanly excluding that DID
+    // Opt in to top 3 accounts in group + explicitly tick the curator in Originals Only mode
+    vm.toggleSelectTopAccounts(inScene: 497)
+    #expect(vm.activeFollowCount == 3)
+    vm.toggleFollowAccount("did:plc:synthcurator1")
+    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeOriginalsOnlyCount == 1)
+
+    // Swap out one account -> re-solves cleanly excluding that DID while preserving explicit selections
     await vm.excludeAndSwapAccount("did:plc:synthconvo1")
     #expect(vm.excludedDIDs.contains("did:plc:synthconvo1"))
-    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeFollowCount == 3)
+    #expect(vm.enabledFollowDIDs.contains("did:plc:synthcurator1"))
     #expect(
       mock.lastSolveInput?.pinnedDids?.map { $0.didString() } == ["did:plc:synthpreview1"]
     )
 
-    // Commit -> Beat 5 (Celebration)
+    // Commit -> commits explicitly selected accounts + Catbird Discover + SwiftUI Craft Feed
     await vm.commitStartingLineup()
     #expect(vm.currentBeat == .celebration)
-    #expect(vm.commitReceipt?.followedCount == 4)
+    #expect(vm.commitReceipt?.followedCount == 3)
     #expect(vm.commitReceipt?.originalsOnlyCount == 1)
-    #expect(vm.commitReceipt?.pinnedFeedsCount == 1)
+    #expect(vm.commitReceipt?.pinnedFeedsCount == 2)
     #expect(mock.committedOriginalsOnly == Set(["did:plc:synthcurator1"]))
   }
 
@@ -677,6 +691,9 @@ struct OnboardingIntelligenceTests {
       sections.last?.items.map { $0.did.didString() }
         == ["did:plc:synthanchor1", "did:plc:synthconvo1", "did:plc:synthcurator1"]
     )
+    #expect(vm.activeFollowCount == 0)
+    vm.toggleSelectTopAccounts(inScene: 2421)
+    vm.toggleSelectTopAccounts(inScene: 497)
     #expect(vm.activeFollowCount == 5)
   }
 
@@ -693,6 +710,10 @@ struct OnboardingIntelligenceTests {
 
     let listed = vm.lineupSceneSections.flatMap(\.items).map { $0.did.didString() }
     #expect(listed == ["did:plc:synthmaker1", "did:plc:synthcurator1", "did:plc:synthbackup1"])
+    #expect(vm.activeFollowCount == 0)
+    #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
+
+    vm.toggleSelectTopAccounts(inScene: 497)
     #expect(vm.activeFollowCount == 3)
     #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
 
@@ -730,7 +751,9 @@ struct OnboardingIntelligenceTests {
         "did:plc:synthbackup1"
       ]
     )
-    #expect(vm.activeFollowCount == 5)
+    #expect(vm.activeFollowCount == 0)
+    vm.toggleSelectTopAccounts(inScene: 497)
+    #expect(vm.activeFollowCount == 3)
     #expect(vm.enabledFollowDIDs.contains("did:plc:benchswift2"))
     #expect(vm.lineupProfilesByDID["did:plc:benchswift2"] != nil)
   }
@@ -751,20 +774,21 @@ struct OnboardingIntelligenceTests {
     #expect(!listed.contains("did:plc:synthmaker1"))
     #expect(!listed.contains("did:plc:benchgame1"))
     #expect(listed.count == 4)
-    #expect(vm.activeFollowCount == 4)
+    #expect(vm.activeFollowCount == 0)
+
+    vm.toggleSelectTopAccounts(inScene: 497)
+    #expect(vm.activeFollowCount == 3)
 
     await vm.commitStartingLineup()
     #expect(!mock.committedFollows.contains("did:plc:synthmaker1"))
-    #expect(vm.commitReceipt?.followedCount == 4)
+    #expect(vm.commitReceipt?.followedCount == 3)
   }
 
-  @Test("Voice counts read as singular for one account and plural otherwise")
-  func voiceCountWording() {
-    #expect(SceneOnboardingViewModel.voiceCount(0) == "0 Voices")
-    #expect(SceneOnboardingViewModel.voiceCount(1) == "1 Voice")
-    #expect(SceneOnboardingViewModel.voiceCount(12) == "12 Voices")
-    #expect(SceneOnboardingViewModel.voiceCount(1, describedAs: "Vetted") == "1 Vetted Voice")
-    #expect(SceneOnboardingViewModel.voiceCount(6, describedAs: "Vetted") == "6 Vetted Voices")
+  @Test("Account counts read as singular for one account and plural otherwise")
+  func accountCountWording() {
+    #expect(SceneOnboardingViewModel.accountCount(0) == "0 accounts")
+    #expect(SceneOnboardingViewModel.accountCount(1) == "1 account")
+    #expect(SceneOnboardingViewModel.accountCount(12) == "12 accounts")
   }
 
   @Test("Lineup headline, summary and scene and role tallies follow the accounts switched on")
@@ -783,8 +807,18 @@ struct OnboardingIntelligenceTests {
     vm.toggleCommunity(gameScene)
     await vm.advanceToStartingLineup()
 
-    #expect(vm.lineupHeadline == "5 Vetted Voices")
-    #expect(vm.lineupSummaryLine == "Picked from 2 scenes, in the order you chose them.")
+    #expect(vm.lineupHeadline == "0 accounts")
+    #expect(
+      vm.lineupSummaryLine
+        == "No accounts selected. Accounts are optional — check any account below to follow."
+    )
+    #expect(vm.activeLineupTally.sceneCount == 0)
+
+    vm.toggleSelectTopAccounts(inScene: 497)
+    vm.toggleSelectTopAccounts(inScene: 2421)
+
+    #expect(vm.lineupHeadline == "5 accounts")
+    #expect(vm.lineupSummaryLine == "Selected from 2 groups, in the order you chose them.")
     var tally = vm.activeLineupTally
     #expect(tally.sceneCount == 2)
     #expect(tally.count(for: .anchorCreator) == 1)
@@ -796,18 +830,21 @@ struct OnboardingIntelligenceTests {
     vm.toggleFollowAccount("did:plc:synthmaker1")
     vm.toggleFollowAccount("did:plc:synthbackup1")
     tally = vm.activeLineupTally
-    #expect(vm.lineupHeadline == "3 Vetted Voices")
-    #expect(vm.lineupSummaryLine == "Picked from 1 scene.")
+    #expect(vm.lineupHeadline == "3 accounts")
+    #expect(vm.lineupSummaryLine == "Selected from 1 group.")
     #expect(tally.sceneCount == 1)
     #expect(tally.count(for: .visualMaker) == 0)
 
     vm.toggleFollowAccount("did:plc:synthanchor1")
     vm.toggleFollowAccount("did:plc:synthconvo1")
-    #expect(vm.lineupHeadline == "1 Vetted Voice")
+    #expect(vm.lineupHeadline == "1 account")
 
     vm.toggleFollowAccount("did:plc:synthcurator1")
-    #expect(vm.lineupHeadline == "0 Vetted Voices")
-    #expect(vm.lineupSummaryLine == "Switch accounts on below to follow them.")
+    #expect(vm.lineupHeadline == "0 accounts")
+    #expect(
+      vm.lineupSummaryLine
+        == "No accounts selected. Accounts are optional — check any account below to follow."
+    )
     #expect(vm.activeLineupTally.sceneCount == 0)
   }
 
@@ -825,7 +862,13 @@ struct OnboardingIntelligenceTests {
     #expect(vm.alreadyFollowedInLineupScenes == 2)
     #expect(
       vm.lineupSummaryLine
-        == "Picked from 1 scene. 2 accounts you already follow there are left out."
+        == "No accounts selected. 2 accounts you already follow there are left out."
+    )
+
+    vm.toggleSelectTopAccounts(inScene: 497)
+    #expect(
+      vm.lineupSummaryLine
+        == "Selected from 1 group. 2 accounts you already follow there are left out."
     )
   }
 
@@ -843,7 +886,14 @@ struct OnboardingIntelligenceTests {
 
     #expect(vm.alreadyFollowedInLineupScenes == 1)
     #expect(
-      vm.lineupSummaryLine == "Picked from 1 scene. 1 account you already follow there is left out."
+      vm.lineupSummaryLine
+        == "No accounts selected. 1 account you already follow there is left out."
+    )
+
+    vm.toggleSelectTopAccounts(inScene: 497)
+    #expect(
+      vm.lineupSummaryLine
+        == "Selected from 1 group. 1 account you already follow there is left out."
     )
 
     await vm.resetSession()
@@ -859,14 +909,12 @@ struct OnboardingIntelligenceTests {
     let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
     vm.toggleCommunity(scene)
     await vm.advanceToStartingLineup()
-    #expect(vm.celebrationSummaryLine == "Tailored to the scenes you chose.")
+    #expect(vm.celebrationSummaryLine == "Feeds and optional accounts ready to save.")
 
-    for did in ["did:plc:synthmaker1", "did:plc:synthconvo1", "did:plc:synthcurator1", "did:plc:synthbackup1"] {
-      vm.toggleFollowAccount(did)
-    }
+    vm.toggleFollowAccount("did:plc:synthanchor1")
     await vm.commitStartingLineup()
     #expect(vm.commitReceipt?.followedCount == 1)
-    #expect(vm.celebrationSummaryLine == "You now follow 1 new voice from the scenes you chose.")
+    #expect(vm.celebrationSummaryLine == "Followed 1 account.")
 
     let fullMock = MockIntelligenceService()
     let fullVM = SceneOnboardingViewModel(service: fullMock)
@@ -874,9 +922,10 @@ struct OnboardingIntelligenceTests {
     let fullScene = try #require(fullVM.featuredCommunities.first { $0.communityId == 497 })
     fullVM.toggleCommunity(fullScene)
     await fullVM.advanceToStartingLineup()
+    fullVM.toggleSelectTopAccounts(inScene: 497)
     await fullVM.commitStartingLineup()
-    #expect(fullVM.commitReceipt?.followedCount == 5)
-    #expect(fullVM.celebrationSummaryLine == "You now follow 5 new voices from the scenes you chose.")
+    #expect(fullVM.commitReceipt?.followedCount == 3)
+    #expect(fullVM.celebrationSummaryLine == "Followed 3 accounts.")
 
     let feedsMock = MockIntelligenceService()
     let feedsVM = SceneOnboardingViewModel(service: feedsMock)
@@ -884,12 +933,9 @@ struct OnboardingIntelligenceTests {
     let feedsScene = try #require(feedsVM.featuredCommunities.first { $0.communityId == 497 })
     feedsVM.toggleCommunity(feedsScene)
     await feedsVM.advanceToStartingLineup()
-    for did in feedsVM.enabledFollowDIDs {
-      feedsVM.toggleFollowAccount(did)
-    }
     await feedsVM.commitStartingLineup()
     #expect(feedsVM.commitReceipt?.followedCount == 0)
-    #expect(feedsVM.celebrationSummaryLine == "Your feeds are set up for the scenes you chose.")
+    #expect(feedsVM.celebrationSummaryLine == "Pinned feeds saved to your home bar.")
   }
 
   @Test("Out-of-order listCommunities responses cannot overwrite newer search queries or resets")
@@ -1125,5 +1171,218 @@ struct OnboardingIntelligenceTests {
     settings.clearMutedRepostAuthors()
     #expect(settings.mutedRepostAuthorDIDs.isEmpty)
     #expect(!settings.isRepostMuted(for: "did:plc:loud1"))
+  }
+
+  @Test("Fast 2-step flow & Mom topics match canonical Topic Lenses and pin Feeds-First with 0 follows")
+  @MainActor
+  func fastTwoStepFlowAndMomTopicsMatchCanonicalTopicLenses() async throws {
+    // Verify canonical 7 Topic Lens AT-URIs match feed-proto & catbird-intel contract
+    let expectedURIs: [OnboardingTopicLens: String] = [
+      .interiorHome: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-interior-home",
+      .houseplantsGarden: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-houseplants-garden",
+      .chickensHomestead: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-chickens-homestead",
+      .streamingTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-streaming-tv",
+      .cozyTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-cozy-tv",
+      .craftsMakers: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-crafts-makers",
+      .homeCooking: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-home-cooking",
+    ]
+    for (lens, uri) in expectedURIs {
+      #expect(lens.feedURI == uri)
+    }
+
+    // Polysemy safety: "Rooster Teeth" and "chicken sandwich" never match Backyard Chickens
+    #expect(OnboardingTopicLensCatalog.matchLenses(forQuery: "Rooster Teeth").isEmpty)
+    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken sandwich").contains(.chickensHomestead))
+    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken nuggets").contains(.chickensHomestead))
+
+    // Mom topics ("interior decorators", "chicken news", "Netflix") work even with 0 picked scenes!
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    await vm.loadInitialCatalog()
+    #expect(!vm.canAdvanceFromExplorer)
+
+    vm.addCustomTopic("interior decorators")
+    vm.addCustomTopic("chicken news")
+    vm.addCustomTopic("Netflix")
+    #expect(vm.canAdvanceFromExplorer)
+    #expect(vm.activeTopicLenses == [.interiorHome, .chickensHomestead, .streamingTV])
+    #expect(vm.interestsToPersist.contains("art"))
+    #expect(vm.interestsToPersist.contains("animals"))
+    #expect(vm.interestsToPersist.contains("tv"))
+    #expect(vm.interestsToPersist.contains("interior decorators"))
+    #expect(vm.interestsToPersist.contains("chicken news"))
+
+    // Fast 2-step jump straight from Explorer -> Tailored Setup (skipping mandatory duels & preview!)
+    await vm.advanceFromExplorerToSetup()
+    #expect(vm.currentBeat == .lineup)
+    #expect(vm.activeFollowCount == 0)
+    #expect(vm.hydratedFeeds.map(\.uri) == [
+      OnboardingTopicLensCatalog.discoverFeedURI,
+      OnboardingTopicLens.interiorHome.feedURI,
+      OnboardingTopicLens.chickensHomestead.feedURI,
+      OnboardingTopicLens.streamingTV.feedURI,
+    ])
+    #expect(vm.activePinnedFeedCount == 4)
+
+    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
+    #expect(receipt?.followedCount == 0)
+    #expect(receipt?.pinnedFeedsCount == 4)
+    #expect(mock.committedPinnedFeeds.count == 4)
+  }
+
+  @Test("Built-in hydration fallback provides metadata for unpublished Catbird Topic Lenses & Discover")
+  func builtInFeedHydrationFallbackHandlesUnpublishedTopicLenses() async throws {
+    let fallbackSvc = UnavailableCatbirdIntelligenceService()
+    var recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed] = [
+      .init(
+        uri: try ATProtocolURI(uriString: OnboardingTopicLensCatalog.discoverFeedURI),
+        communityId: 0,
+        communityTitle: "Catbird Discovery"
+      ),
+      .init(
+        uri: try ATProtocolURI(uriString: OnboardingTopicLensCatalog.forYouFeedURI),
+        communityId: 0,
+        communityTitle: "Catbird Personal"
+      ),
+    ]
+    for lens in OnboardingTopicLens.allCases {
+      recommended.append(
+        .init(
+          uri: try ATProtocolURI(uriString: lens.feedURI),
+          communityId: 0,
+          communityTitle: lens.communityTitle
+        )
+      )
+    }
+
+    let hydrated = await fallbackSvc.hydrateFeeds(recommended: recommended)
+    #expect(hydrated.count == 9)
+    #expect(hydrated.allSatisfy { $0.creatorHandle == "catbird.blue" && !$0.description.isEmpty })
+  }
+
+  @Test("Suggested accounts default to 0 auto-follows, with explicit pins and per-group Select top 3 opt-in")
+  @MainActor
+  func suggestedAccountsDefaultToZeroAutoFollowsWithPerGroupSelectTopThree() async throws {
+    var bigLineup: [BlueCatbirdOnboardingDefs.RecommendedFollow] = []
+    for sceneIdx in 1...8 {
+      for memberIdx in 1...6 {
+        let did = try DID(didString: "did:plc:capscene\(sceneIdx)m\(memberIdx)")
+        bigLineup.append(
+          BlueCatbirdOnboardingDefs.RecommendedFollow(
+            did: did,
+            communityId: 5000 + sceneIdx,
+            communityTitle: "Group \(sceneIdx)",
+            role: "visual_maker",
+            deliveryMode: "follow_all",
+            hideReposts: false,
+            whyPicked: "Frequent poster",
+            estimatedPostsPerWeek: 7
+          )
+        )
+      }
+    }
+
+    // Strictly opt-in: 0 auto-follows by default
+    let defaultEnabled = SceneOnboardingViewModel.computeDefaultEnabledFollows(
+      lineup: bigLineup,
+      pinnedDIDs: []
+    )
+    #expect(defaultEnabled.isEmpty)
+
+    // Pinned and explicitly checked DIDs are respected unless explicitly disabled
+    let pinnedDID = "did:plc:capscene1m1"
+    let extraDID = "did:plc:capscene1m4"
+    let expanded = SceneOnboardingViewModel.computeDefaultEnabledFollows(
+      lineup: bigLineup,
+      pinnedDIDs: [pinnedDID],
+      explicitlyEnabledDIDs: [extraDID]
+    )
+    #expect(expanded == Set([pinnedDID, extraDID]))
+
+    // Per-group "Select top 3" toggles top 3 on first tap, then unchecks them on second tap
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock)
+    await vm.loadInitialCatalog()
+    let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
+    vm.toggleCommunity(scene)
+    await vm.advanceToStartingLineup()
+
+    #expect(vm.activeFollowCount == 0)
+    #expect(!vm.hasSelectedTopAccounts(inScene: 497, limit: 3))
+
+    vm.toggleSelectTopAccounts(inScene: 497, limit: 3)
+    #expect(vm.activeFollowCount == 3)
+    #expect(vm.hasSelectedTopAccounts(inScene: 497, limit: 3))
+
+    vm.toggleSelectTopAccounts(inScene: 497, limit: 3)
+    #expect(vm.activeFollowCount == 0)
+    #expect(!vm.hasSelectedTopAccounts(inScene: 497, limit: 3))
+  }
+
+  @Test("Removing custom topics clears derived lenses and interests while preserving explicit picks")
+  @MainActor
+  func removingCustomTopicClearsInferredSelections() async throws {
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock)
+
+    vm.addCustomTopic("SwiftUI")
+    vm.addCustomTopic("Netflix")
+    #expect(vm.activeTopicLenses == [.streamingTV])
+    #expect(vm.interestsToPersist.contains("dev"))
+    #expect(vm.interestsToPersist.contains("tv"))
+
+    vm.removeCustomTopic("SwiftUI")
+    #expect(!vm.interestsToPersist.contains("dev"))
+    #expect(vm.activeTopicLenses == [.streamingTV])
+
+    vm.removeCustomTopic("Netflix")
+    #expect(vm.activeTopicLenses.isEmpty)
+    #expect(vm.interestsToPersist.isEmpty)
+    #expect(!vm.canAdvanceFromExplorer)
+
+    // Explicit selections remain independent of custom topic removal
+    vm.toggleTopicLens(.homeCooking)
+    vm.addCustomTopic("Netflix")
+    vm.removeCustomTopic("Netflix")
+    #expect(vm.activeTopicLenses == [.homeCooking])
+    #expect(!vm.interestsToPersist.contains("tv"))
+    #expect(vm.interestsToPersist.contains("food"))
+  }
+
+  @Test("Explicitly deselected first-party feeds remain off across pace sheet refreshes and topic re-solves")
+  @MainActor
+  func explicitlyDeselectedFeedsRemainOffAcrossRefreshes() async throws {
+    let mock = MockIntelligenceService()
+    let vm = SceneOnboardingViewModel(service: mock)
+    await vm.loadInitialCatalog()
+
+    // Topic-only solve
+    vm.addCustomTopic("Netflix")
+    await vm.advanceFromExplorerToSetup()
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+
+    vm.togglePinnedFeed(OnboardingTopicLensCatalog.discoverFeedURI)
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+
+    vm.toggleTopicLens(.homeCooking)
+    await vm.solveStartingLineup()
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.homeCooking.feedURI))
+
+    // Scene bundle solve + Feed Pace & Filters sheet refresh
+    let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
+    vm.toggleCommunity(scene)
+    await vm.solveStartingLineup()
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+
+    vm.togglePinnedFeed(OnboardingTopicLens.streamingTV.feedURI)
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+
+    await vm.closeOptionalTasteTuneSheetAndRefresh()
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.homeCooking.feedURI))
   }
 }
