@@ -370,6 +370,8 @@ struct DraftSyncState: Codable {
   var baselineRemote: Data?
   var pendingCreate: Data?
   var pendingCreateExcludedIDs: [String]?
+  /// Retry a known quota rejection only after a complete listing shows fewer drafts.
+  var createRejectedAtRemoteCount: Int?
   var deletedAt: Date?
   var recoveryReason: String?
   var issue: String?
@@ -379,7 +381,7 @@ struct DraftSyncState: Codable {
 
   var isEmpty: Bool {
     baselineLocal == nil && baselineRemote == nil && pendingCreate == nil
-      && pendingCreateExcludedIDs == nil && deletedAt == nil
+      && pendingCreateExcludedIDs == nil && createRejectedAtRemoteCount == nil && deletedAt == nil
       && recoveryReason == nil && issue == nil && staysLocalOnly == nil
   }
 
@@ -849,7 +851,8 @@ final class DraftSyncService {
               )
               try persistence.saveSyncState(state, for: local)
             }
-          } else if state.recoveryReason == nil && state.staysLocalOnly != true {
+          } else if state.recoveryReason == nil && state.staysLocalOnly != true,
+            state.createRejectedAtRemoteCount.map({ knownRemoteIDs.count < $0 }) ?? true {
             try await create(local, state: state, transport: transport, account: accountDID, knownRemoteIDs: knownRemoteIDs)
           }
         }
@@ -929,6 +932,7 @@ final class DraftSyncService {
     let payload = try projected(draft)
     state.pendingCreate = payload
     state.pendingCreateExcludedIDs = Array(knownRemoteIDs)
+    state.createRejectedAtRemoteCount = nil
     state.baselineLocal = draft
     try persistence.saveSyncState(state, for: local)
     do {
@@ -950,6 +954,7 @@ final class DraftSyncService {
       state = try persistence.syncState(for: local)
       state.pendingCreate = nil
       state.pendingCreateExcludedIDs = nil
+      state.createRejectedAtRemoteCount = knownRemoteIDs.count
       state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
       try persistence.saveSyncState(state, for: local)
     } catch {

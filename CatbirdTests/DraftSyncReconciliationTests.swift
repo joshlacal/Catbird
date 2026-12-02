@@ -154,6 +154,7 @@ struct DraftSyncReconciliationTests {
     let id = try store.saveDraft(draft("Over limit"), accountDID: account)
     let network = MockDraftTransport()
     network.draftLimitReached = true
+    network.records = [try remote("existing", text: "Existing remote draft")]
     let service = service(store, transport: network, account: { account })
     await service.syncDrafts(accountDID: account)
     let local = try #require(try store.fetchDraftModel(id: id))
@@ -161,6 +162,10 @@ struct DraftSyncReconciliationTests {
     #expect(try store.syncState(for: local).issue == DraftSyncFailure.draftLimitReached.localizedDescription)
     #expect(service.lastIssue == nil)
 
+    await service.syncDrafts(accountDID: account)
+    #expect(network.operations.filter { $0 == "create" }.count == 1)
+
+    network.records = []
     network.draftLimitReached = false
     await service.syncDrafts(accountDID: account)
     #expect(local.remoteId == "created")
