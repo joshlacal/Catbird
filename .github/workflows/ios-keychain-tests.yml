@@ -22,6 +22,10 @@ on:
       - "scripts/verify_ios_ci_dependencies.py"
   workflow_dispatch:
 
+concurrency:
+  group: ios-keychain-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   keychain-tests:
     # Standard GitHub-hosted arm64 image, not a paid larger or self-hosted runner.
