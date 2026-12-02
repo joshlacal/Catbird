@@ -5,6 +5,8 @@ import Petrel
 struct FeedLibrarySettingsView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
+  private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
   var initialFocus: SettingsControlID? = nil
   @State private var isLoading = true
   @State private var names: [String: String] = [:]
@@ -14,6 +16,16 @@ struct FeedLibrarySettingsView: View {
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: !isLoading) {
       SettingsScopeSection()
+      if FeedsDrawerCirclesPolicy.showsSettingsToggle(isCirclesAvailable: appState.circlesOffered) {
+        Section {
+          Toggle("Show Circles in Feeds Menu", isOn: $showCirclesEntry)
+            .accessibilityIdentifier("settings.feeds.showCirclesEntry")
+        } header: {
+          Text("Feeds Menu")
+        } footer: {
+          Text("This choice applies to the Feeds menu for all accounts on this device.")
+        }
+      }
       Section {
         if isLoading { ProgressView("Loading feed library…") }
         if let error = actions.refreshError {
