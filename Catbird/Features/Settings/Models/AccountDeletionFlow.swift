@@ -572,6 +572,9 @@ struct AccountDeletionCoordinator {
     let deviceId = appState?.resolvedMLSDeviceID()
       ?? AppState.existingMLSDeviceID(for: did)
       ?? UUID().uuidString.lowercased()
+    guard deviceId != AppState.unpersistedLockedDeviceID else {
+      throw HostedPeerErasureError.unverified
+    }
     let config = CatbirdMlsClientConfig(
       storageRoot: resolvedRoot.path,
       accountDid: did,

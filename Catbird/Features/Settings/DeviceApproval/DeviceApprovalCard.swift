@@ -10,6 +10,7 @@ import SwiftUI
 /// loads the state and presents the screens the card opens, so they outlive the card.
 struct DeviceApprovalCard: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let model: DeviceApprovalModel
 
   var body: some View {
@@ -25,30 +26,29 @@ struct DeviceApprovalCard: View {
           .appFont(AppTextRole.headline)
       } icon: {
         Image(systemName: copy.tone == .blocking ? "lock.shield" : "person.badge.shield.checkmark")
-          .foregroundStyle(copy.tone == .blocking ? Color.orange : Color.accentColor)
+          .foregroundStyle(copy.tone == .blocking ? catbirdTheme.semantic(.warning) : catbirdTheme.accentChrome)
       }
 
       Text(copy.message)
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(catbirdTheme.text(.secondary))
         .fixedSize(horizontal: false, vertical: true)
 
       if let failure = model.failure {
         Text(failure.message)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.red)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("device-approval-failure")
         if let detail = failure.detail {
           DisclosureGroup("Details for Support") {
             Text(verbatim: detail)
-              .appFont(AppTextRole.caption2)
-              .monospaced()
+              .appFont(AppTextRole.caption2.monospaced())
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
           .accessibilityIdentifier("device-approval-failure-details")
         }
       }
@@ -136,7 +136,8 @@ struct DeviceApprovalTracking: ViewModifier {
           case .restore:
             LabyrinthSettingsAndRestoreView(
               coordinator: appState.mlsCoordinator,
-              currentDeviceId: appState.resolvedMLSDeviceID()
+              currentDeviceId: appState.resolvedMLSDeviceID(),
+              initialPresentation: .restore
             )
             .id(appState.mlsCoordinator?.accountDidHash)
           case .devices:

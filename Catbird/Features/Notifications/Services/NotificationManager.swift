@@ -2110,7 +2110,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     do {
       guard try await client.getDid() == account else { return false }
+      guard appState.userDID == account else { return false }
       let deviceId = appState.resolvedMLSDeviceID()
+      guard deviceId != AppState.unpersistedLockedDeviceID else { return false }
       let tokenHex = hexString(from: token)
 
       #if DEBUG

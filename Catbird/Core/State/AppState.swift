@@ -239,7 +239,7 @@ final class AppState {
         let recordedAtEpochSeconds: Int64
 
         var id: String {
-            "\(accountDidHash):\(targetDeviceId):\(recordedAtEpochSeconds)"
+            "\(accountDidHash):\(targetDeviceId):\(recoveryGeneration ?? 0):\(recordedAtEpochSeconds)"
         }
 
         func isCurrent(for status: LabyrinthBackupStatus) -> Bool {
@@ -276,7 +276,7 @@ final class AppState {
         let recordedAtEpochSeconds: Int64
 
         var id: String {
-            "\(accountDidHash):\(recordedAtEpochSeconds)"
+            "\(accountDidHash):\(recoveryGeneration ?? 0):\(recordedAtEpochSeconds)"
         }
 
         func isCurrent(for status: LabyrinthBackupStatus) -> Bool {
@@ -295,6 +295,50 @@ final class AppState {
             self.requiresDeviceSafetyConfirmation = requiresDeviceSafetyConfirmation
             self.recoveryGeneration = recoveryGeneration
             self.recordedAtEpochSeconds = recordedAtEpochSeconds
+        }
+    }
+
+    /// Persisted across app restarts when removing a recovery method re-keys sibling passkey
+    /// recovery bundles without minting a replacement 40-character recovery code (Option 2A).
+    /// Cleared only after native `acknowledgeRecoveryGeneration` succeeds (or on `wipeLocalMLSArtifacts`).
+    struct PendingMLSPasskeyRekeyReceipt: Codable, Equatable, Identifiable, Sendable {
+        let accountDidHash: String
+        let recoveryGeneration: UInt64
+        let rekeyedPasskeyCount: Int
+        let recordedAtEpochSeconds: Int64
+
+        var id: String {
+            "\(accountDidHash):\(recoveryGeneration):\(recordedAtEpochSeconds)"
+        }
+
+        func isCurrent(for status: LabyrinthBackupStatus) -> Bool {
+            status.recoveryGeneration > 0 && recoveryGeneration == status.recoveryGeneration
+        }
+
+        init(
+            accountDidHash: String,
+            recoveryGeneration: UInt64,
+            rekeyedPasskeyCount: Int,
+            recordedAtEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+        ) {
+            self.accountDidHash = accountDidHash
+            self.recoveryGeneration = recoveryGeneration
+            self.rekeyedPasskeyCount = rekeyedPasskeyCount
+            self.recordedAtEpochSeconds = recordedAtEpochSeconds
+        }
+
+        init(
+            recoveryGeneration: UInt64,
+            rekeyedPasskeyCount: Int,
+            accountDidHash: String,
+            recordedAtEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+        ) {
+            self.init(
+                accountDidHash: accountDidHash,
+                recoveryGeneration: recoveryGeneration,
+                rekeyedPasskeyCount: rekeyedPasskeyCount,
+                recordedAtEpochSeconds: recordedAtEpochSeconds
+            )
         }
     }
 
@@ -565,6 +609,27 @@ final class AppState {
     /// Loaded from this-device-only Keychain storage on each account launch.
     private(set) var pendingMLSRecoveryCodeReceipt: PendingMLSRecoveryCodeReceipt?
 
+    /// A passkey-only recovery epoch rotation awaiting explicit confirmation (Option 2A).
+    /// Loaded from this-device-only Keychain storage on each account launch.
+    private(set) var pendingMLSPasskeyRekeyReceipt: PendingMLSPasskeyRekeyReceipt?
+
+    /// Set when the local MLS device identity (`device_id` vs Ed25519 signing key) has diverged
+    /// from `mls-ds` and cannot be safely auto-recovered without explicit user confirmation.
+    var mlsDeviceIdentityMismatch: Bool = false
+
+    /// Account DIDs whose one automatic identity-mismatch recovery has been claimed in this
+    /// launch. A claim is made before the first suspension point of the recovery decision;
+    /// see `claimIdentityMismatchAutoRecovery`.
+    @ObservationIgnored private var attemptedIdentityMismatchAutoRecoveryDIDs: Set<String> = []
+
+    /// The identity reset in flight. Overlapping callers await it instead of starting a second
+    /// wipe, which would delete the identity the first caller had just minted and enrolled.
+    @ObservationIgnored private var localChatIdentityResetTask: Task<Bool, Never>?
+    /// True from the moment a local chat reset closes the coordinator until its files are
+    /// erased. `getOrOpenMLSCoordinator` opens nothing while it is set: a coordinator opened in
+    /// that window would hold the database that is about to be deleted.
+    @ObservationIgnored var isErasingLocalMLSStorage = false
+
     /// Default home sequencer DID for creating new groups (`D1`)
     var defaultMLSSequencerDID: String {
         CatbirdGatewayConfiguration.current.mlsServiceDID(for: userDID) ?? "did:web:chat.catbird.blue#atproto_mls"
@@ -714,6 +779,8 @@ final class AppState {
             try? Self.loadPendingMLSDeviceRevocationReceipt(forDID: userDID)
         self.pendingMLSRecoveryCodeReceipt =
             try? Self.loadPendingMLSRecoveryCodeReceipt(forDID: userDID)
+        self.pendingMLSPasskeyRekeyReceipt =
+            try? Self.loadPendingMLSPasskeyRekeyReceipt(forDID: userDID)
         logger.info("AppState initializing for account: \(userDID)")
         appSettings.configure(accountDID: userDID)
 
@@ -1782,53 +1849,43 @@ final class AppState {
         return "blue.catbird.mls.deviceId.\(normalized)"
     }
 
-    /// Resolves or creates a canonical lowercase UUIDv4 `deviceId` for `accountDid` inside `defaults`.
-    nonisolated static func resolveOrCreateMLSDeviceID(
-        for accountDid: String,
-        in defaults: UserDefaults
-    ) -> String {
-        let canonical = ((try? MLSAppGroupStorage.canonicalizeAccountDid(accountDid)) ?? accountDid)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let canonicalKey = mlsDeviceIDDefaultsKey(for: canonical)
-        let rawKey = mlsDeviceIDDefaultsKey(for: accountDid)
-
-        for candidateKey in [canonicalKey, rawKey] {
-            if let existing = defaults.string(forKey: candidateKey), !existing.isEmpty {
-                let trimmed = existing.hasPrefix("dev-") ? String(existing.dropFirst(4)) : existing
-                if UUID(uuidString: trimmed) != nil {
-                    let normalizedUUID = trimmed.lowercased()
-                    if candidateKey != canonicalKey {
-                        defaults.set(normalizedUUID, forKey: canonicalKey)
-                    }
-                    return normalizedUUID
-                }
+    /// Validates a canonical RFC 4122 UUIDv4 string (version nibble `'4'`, variant nibble in `8/9/a/b`),
+    /// returning its trimmed lowercase form or `nil` if malformed.
+    private nonisolated static func canonicalMLSDeviceUUIDv4(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.hasPrefix("dev-") ? String(trimmed.dropFirst(4)) : trimmed
+        let lowered = stripped.lowercased()
+        guard lowered.utf8.count == 36 else { return nil }
+        let bytes = Array(lowered.utf8)
+        for idx in 0..<36 {
+            let byte = bytes[idx]
+            switch idx {
+            case 8, 13, 18, 23:
+                guard byte == 0x2D else { return nil }
+            case 14:
+                guard byte == 0x34 else { return nil }
+            case 19:
+                guard byte == 0x38 || byte == 0x39 || byte == 0x61 || byte == 0x62 else { return nil }
+            default:
+                let isDigit = byte >= 0x30 && byte <= 0x39
+                let isLowerHex = byte >= 0x61 && byte <= 0x66
+                guard isDigit || isLowerHex else { return nil }
             }
         }
-
-        let created = UUID().uuidString.lowercased()
-        defaults.set(created, forKey: canonicalKey)
-        return created
+        return lowered
     }
 
-    /// Reads an already-persisted installation `deviceId` UUIDv4 for `accountDid` without minting a new one.
-    nonisolated static func existingMLSDeviceID(
+    private nonisolated static func existingMLSDeviceIDInDefaults(
         for accountDid: String,
-        in defaultsOverride: UserDefaults? = nil
+        canonicalDid: String,
+        didHash: String?,
+        in defaults: UserDefaults
     ) -> String? {
-        let defaults = defaultsOverride
-            ?? UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier)
-            ?? .standard
-        let trimmed = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let canonical = ((try? MLSAppGroupStorage.canonicalizeAccountDid(trimmed)) ?? trimmed)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
         var candidateKeys = [
-            mlsDeviceIDDefaultsKey(for: canonical),
-            mlsDeviceIDDefaultsKey(for: trimmed),
+            mlsDeviceIDDefaultsKey(for: canonicalDid),
+            mlsDeviceIDDefaultsKey(for: accountDid),
         ]
-        if let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmed) {
+        if let didHash {
             candidateKeys.append("mlsDeviceId_\(didHash)")
         }
         for key in candidateKeys {
@@ -1842,14 +1899,159 @@ final class AppState {
         return nil
     }
 
+    private nonisolated static let mlsDeviceIDLock = NSLock()
+
+    /// Resolves or creates a canonical lowercase UUIDv4 `deviceId` for `accountDid`.
+    ///
+    /// Primary source of truth is `ThisDeviceOnly` Keychain (`device-id:<didHash>`), mirrored to
+    /// App Group `UserDefaults` strictly as a read cache for NSE and lightweight UI lookups:
+    /// - If Keychain contains a valid `device-id:<didHash>`, mirror it to `defaults` and return it.
+    /// - If Keychain throws a lock/storage error (e.g. `errSecInteractionNotAllowed`), NEVER mint
+    ///   a replacement UUID or overwrite `defaults`.
+    /// - If Keychain returns `nil` (`errSecItemNotFound`), migrate an existing valid UUIDv4 from
+    ///   `defaults` ONLY when `<didHash>.db` already exists on disk; otherwise (fresh install, wipe,
+    ///   or iCloud device restore), ignore stale `UserDefaults`, mint a fresh UUIDv4, store it in
+    ///   Keychain, and mirror it to `defaults`.
+    nonisolated static func resolveOrCreateMLSDeviceID(
+        for accountDid: String,
+        in defaults: UserDefaults,
+        keystore: KeychainPlatformKeyStore = KeychainPlatformKeyStore(),
+        storageRoot: URL? = nil
+    ) -> String {
+        let trimmed = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = ((try? MLSAppGroupStorage.canonicalizeAccountDid(trimmed)) ?? trimmed)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let canonicalKey = mlsDeviceIDDefaultsKey(for: canonical)
+
+        guard let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmed) else {
+            return Self.unpersistedLockedDeviceID
+        }
+
+        mlsDeviceIDLock.lock()
+        defer { mlsDeviceIDLock.unlock() }
+
+        // 1. Keychain is the source of truth.
+        do {
+            if let keychainID = try keystore.loadDeviceId(accountDidHash: didHash) {
+                if defaults.string(forKey: canonicalKey)?.lowercased() != keychainID {
+                    defaults.set(keychainID, forKey: canonicalKey)
+                }
+                return keychainID
+            }
+        } catch {
+            // Review Focus #1: Locked Keychain (`errSecInteractionNotAllowed`) or storage error
+            // must NEVER mint or overwrite `device_id`.
+            Logger(subsystem: "blue.catbird", category: "MLS").warning(
+                "MLS: Keychain device-id read failed (\(error.localizedDescription, privacy: .public)); deferring without minting"
+            )
+            return Self.unpersistedLockedDeviceID
+        }
+
+        // 2. Safe one-time migration from UserDefaults ONLY if the local encrypted DB exists on disk.
+        let hasLocalDatabase: Bool = {
+            guard let root = storageRoot ?? (try? MLSAppGroupStorage.defaultStorageRoot()) else {
+                return false
+            }
+            let fm = FileManager.default
+            if let canonicalURL = try? MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: canonical),
+               fm.fileExists(atPath: canonicalURL.path) {
+                return true
+            }
+            let directURL = root.appendingPathComponent("\(didHash).db")
+            return fm.fileExists(atPath: directURL.path)
+        }()
+
+        if hasLocalDatabase,
+           let cached = existingMLSDeviceIDInDefaults(
+               for: trimmed,
+               canonicalDid: canonical,
+               didHash: didHash,
+               in: defaults
+           ),
+           let migratedUUIDv4 = canonicalMLSDeviceUUIDv4(cached)
+        {
+            do {
+                try keystore.storeDeviceId(migratedUUIDv4, accountDidHash: didHash)
+            } catch {
+                Logger(subsystem: "blue.catbird", category: "MLS").warning(
+                    "MLS: Failed migrating existing device-id into Keychain: \(error.localizedDescription, privacy: .public)"
+                )
+                return Self.unpersistedLockedDeviceID
+            }
+            if defaults.string(forKey: canonicalKey)?.lowercased() != migratedUUIDv4 {
+                defaults.set(migratedUUIDv4, forKey: canonicalKey)
+            }
+            return migratedUUIDv4
+        }
+
+        // 3. Fresh install, wiped storage, or iCloud device restore (no local DB):
+        //    ignore stale UserDefaults and mint a fresh UUIDv4.
+        let created = UUID().uuidString.lowercased()
+        do {
+            try keystore.storeDeviceId(created, accountDidHash: didHash)
+        } catch {
+            Logger(subsystem: "blue.catbird", category: "MLS").warning(
+                "MLS: Failed storing minted device-id in Keychain: \(error.localizedDescription, privacy: .public)"
+            )
+            return Self.unpersistedLockedDeviceID
+        }
+        defaults.set(created, forKey: canonicalKey)
+        return created
+    }
+
+    /// Reads an already-persisted installation `deviceId` UUIDv4 for `accountDid` without minting a new one.
+    /// Checks `ThisDeviceOnly` Keychain (`device-id:<didHash>`) first before falling back to App Group `UserDefaults`.
+    nonisolated static func existingMLSDeviceID(
+        for accountDid: String,
+        in defaultsOverride: UserDefaults? = nil,
+        keystore: KeychainPlatformKeyStore = KeychainPlatformKeyStore()
+    ) -> String? {
+        let trimmed = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmed)
+        if let didHash, let keychainID = try? keystore.loadDeviceId(accountDidHash: didHash) {
+            return keychainID
+        }
+        let defaults = defaultsOverride
+            ?? UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier)
+            ?? .standard
+        let canonical = ((try? MLSAppGroupStorage.canonicalizeAccountDid(trimmed)) ?? trimmed)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return existingMLSDeviceIDInDefaults(
+            for: trimmed,
+            canonicalDid: canonical,
+            didHash: didHash,
+            in: defaults
+        )
+    }
+
     /// Successful signed erasure revokes this installation's previous UUID on the PDS.
     /// If a hosted provider subsequently rejects the email code, a new enrollment must use a new UUID.
     nonisolated static func clearErasedMLSDeviceID(
-        for accountDid: String, expected: String, in defaultsOverride: UserDefaults? = nil
+        for accountDid: String,
+        expected: String,
+        in defaultsOverride: UserDefaults? = nil,
+        keystore: KeychainPlatformKeyStore = KeychainPlatformKeyStore(),
+        keychainBackend: any KeychainBackend = SystemKeychainBackend()
     ) {
         let defaults = defaultsOverride ?? UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
         guard let canonical = try? MLSAppGroupStorage.canonicalizeAccountDid(accountDid),
               let hash = try? MLSAppGroupStorage.accountDidHash(for: canonical) else { return }
+        if let stored = try? keystore.loadDeviceId(accountDidHash: hash),
+           stored.caseInsensitiveCompare(expected) == .orderedSame
+        {
+            var deleteQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: keystore.service,
+                kSecAttrAccount as String: KeychainPlatformKeyStore.deviceIdAccount(for: hash),
+            ]
+            if let accessGroup = keystore.accessGroup, !accessGroup.isEmpty {
+                deleteQuery[kSecAttrAccessGroup as String] = accessGroup
+            }
+            _ = keychainBackend.delete(deleteQuery)
+        }
         for key in [mlsDeviceIDDefaultsKey(for: canonical), mlsDeviceIDDefaultsKey(for: accountDid), "mlsDeviceId_\(hash)"] {
             guard let raw = defaults.string(forKey: key) else { continue }
             let identifier = raw.hasPrefix("dev-") ? String(raw.dropFirst(4)) : raw
@@ -1962,6 +2164,11 @@ final class AppState {
             return nil
         }
 
+        if isErasingLocalMLSStorage {
+            logger.info("MLS: Coordinator access deferred while local chat storage is being erased")
+            return nil
+        }
+
         if let existing = mlsCoordinator, !existing.isClosedForSession {
             if existing.isHandleClosed {
                 try? await existing.resumeFromBackground()
@@ -1981,10 +2188,11 @@ final class AppState {
             return nil
         }
 
+        let deviceId = resolvedMLSDeviceID()
+        guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
         mlsServiceState.status = .initializing
         let targetUserDID = userDID
         let activeClient = client
-        let deviceId = resolvedMLSDeviceID()
 
         let initTask = Task<MLSClientCoordinator?, Never> { @MainActor [weak self] in
             guard let self else { return nil }
@@ -2007,10 +2215,11 @@ final class AppState {
                 let bareHomeDsDid = environment.bareServiceDID
                 let homeDsEndpointString = environment.endpointURL.absoluteString
 
+                var effectiveDeviceId = deviceId
                 let config = CatbirdMlsClientConfig(
                     storageRoot: storageRoot.path,
                     accountDid: targetUserDID,
-                    deviceId: deviceId,
+                    deviceId: effectiveDeviceId,
                     homeDsDid: bareHomeDsDid,
                     homeDsEndpoint: homeDsEndpointString,
                     pdsEndpoint: pdsEndpoint
@@ -2022,7 +2231,7 @@ final class AppState {
                     homeDsEndpoint: environment.endpointURL,
                     homeDsDid: bareHomeDsDid,
                     ownPdsEndpoint: clientBaseURL,
-                    actorDeviceId: deviceId
+                    actorDeviceId: effectiveDeviceId
                 )
 
                 let coordinator: MLSClientCoordinator
@@ -2034,22 +2243,58 @@ final class AppState {
                     )
                 } catch CatbirdMLS.MlsError.LocalStateFormatUnsupported(let message) {
                     self.logger.warning(
-                        "MLS: Local database format unsupported (\(message, privacy: .public)); wiping SQLite files while preserving Keychain recovery keys and retrying once"
+                        "MLS: Local database format unsupported (\(message, privacy: .public)); wiping local MLS artifacts, minting a fresh deviceId, and retrying once"
                     )
-                    Self.wipeUnsupportedLocalMLSDatabaseFiles(
+                    // The database cannot be read by this build, so it has to go. An unsaved
+                    // recovery code lives in the Keychain, not the database, and may be the
+                    // only way back into the backup: keep the pending receipts.
+                    Self.wipeLocalMLSArtifacts(
+                        for: targetUserDID,
                         storageRoot: storageRoot,
-                        accountDid: targetUserDID
+                        keystore: keystore,
+                        preservingRecoveryReceipts: true
+                    )
+                    if self.userDID == targetUserDID {
+                        self.mlsDeviceIdentityMismatch = false
+                    }
+                    guard self.userDID == targetUserDID else { throw CancellationError() }
+                    let freshDeviceId = self.resolvedMLSDeviceID()
+                    guard freshDeviceId != Self.unpersistedLockedDeviceID else {
+                        throw CatbirdMLS.MlsError.LocalStateFormatUnsupported(message: message)
+                    }
+                    effectiveDeviceId = freshDeviceId
+                    let retryConfig = CatbirdMlsClientConfig(
+                        storageRoot: storageRoot.path,
+                        accountDid: targetUserDID,
+                        deviceId: freshDeviceId,
+                        homeDsDid: bareHomeDsDid,
+                        homeDsEndpoint: homeDsEndpointString,
+                        pdsEndpoint: pdsEndpoint
+                    )
+                    let retryTransport = PetrelPlatformTransport(
+                        atProtoClient: activeClient,
+                        boundAccountDid: targetUserDID,
+                        homeDsEndpoint: environment.endpointURL,
+                        homeDsDid: bareHomeDsDid,
+                        ownPdsEndpoint: clientBaseURL,
+                        actorDeviceId: freshDeviceId
                     )
                     coordinator = try await MLSClientCoordinator.open(
-                        config: config,
+                        config: retryConfig,
                         keystore: keystore,
-                        transport: transport
+                        transport: retryTransport
                     )
                 }
                 if let sharedDefaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) {
-                    sharedDefaults.set(deviceId, forKey: "mlsDeviceId_\(coordinator.accountDidHash)")
+                    sharedDefaults.set(effectiveDeviceId, forKey: "mlsDeviceId_\(coordinator.accountDidHash)")
                     sharedDefaults.set(homeDsEndpointString, forKey: "mlsHomeDsEndpoint_\(coordinator.accountDidHash)")
                     sharedDefaults.set(pdsEndpoint, forKey: "mlsPdsEndpoint_\(coordinator.accountDidHash)")
+                }
+                // An open that was cancelled, or that a reset overtook, must not be installed:
+                // its database is being erased or already belongs to a newer coordinator.
+                if Task.isCancelled || self.isErasingLocalMLSStorage {
+                    await coordinator.close()
+                    return nil
                 }
                 coordinator.onChangeCallback = { [weak self] _ in
                     Task { @MainActor [weak self] in
@@ -2533,7 +2778,8 @@ final class AppState {
         keystore: any PlatformKeyStore = KeychainPlatformKeyStore(),
         sharedDefaults: UserDefaults? = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier),
         legacyKeychainBackend: (any KeychainBackend)? = nil,
-        receiptPurgeDefaults: UserDefaults = .standard
+        receiptPurgeDefaults: UserDefaults = .standard,
+        preservingRecoveryReceipts: Bool = false
     ) {
         let trimmedDid = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedDid.isEmpty else { return }
@@ -2560,10 +2806,12 @@ final class AppState {
 
         if let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmedDid) {
             let resolvedPrevDevice = previousDeviceId ?? sharedDefaults?.string(forKey: "mlsDeviceId_\(didHash)")
-            purgeMLSReceiptsForAccountRemoval(
-                accountDidHash: didHash, backend: legacyKeychainBackend ?? SystemKeychainBackend(),
-                defaults: receiptPurgeDefaults
-            )
+            if !preservingRecoveryReceipts {
+                purgeMLSRecoveryReceipts(
+                    accountDidHash: didHash, backend: legacyKeychainBackend ?? SystemKeychainBackend(),
+                    defaults: receiptPurgeDefaults
+                )
+            }
             try? keystore.deleteAccountKeys(accountDidHash: didHash)
             if let residualBackend = legacyKeychainBackend ?? (keystore is KeychainPlatformKeyStore ? SystemKeychainBackend() : nil) {
                 wipeAccountScopedSystemKeychainResiduals(
@@ -2665,6 +2913,17 @@ final class AppState {
         }
     }
 
+    private struct MLSPasskeyRekeyReceiptStoreError: LocalizedError {
+        let operation: String
+        let status: OSStatus
+
+        var errorDescription: String? {
+            let detail = SecCopyErrorMessageString(status, nil).map { $0 as String }
+                ?? "OSStatus \(status)"
+            return "Couldn’t \(operation) the passkey update confirmation securely: \(detail)"
+        }
+    }
+
     nonisolated static let deviceRevocationReceiptKeychainService =
         "blue.catbird.mls.device-revocation-receipt.v1"
 
@@ -2701,9 +2960,27 @@ final class AppState {
         return query
     }
 
+    nonisolated static let passkeyRekeyReceiptKeychainService =
+        "blue.catbird.mls.passkey-rekey-receipt.v1"
+
+    private nonisolated static func passkeyRekeyReceiptKeychainQuery(
+        accountDidHash: String
+    ) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: passkeyRekeyReceiptKeychainService,
+            kSecAttrAccount as String: accountDidHash,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
     private nonisolated static let receiptLifecycleLock = NSLock()
 
-    private nonisolated static func purgeMLSReceiptsForAccountRemoval(
+    nonisolated static func purgeMLSRecoveryReceipts(
         accountDidHash: String, backend: any KeychainBackend, defaults: UserDefaults
     ) {
         receiptLifecycleLock.lock()
@@ -2726,11 +3003,15 @@ final class AppState {
         guard defaults.bool(forKey: key) else { return }
         let codeStatus = backend.delete(recoveryCodeReceiptKeychainQuery(accountDidHash: accountDidHash))
         let reportStatus = backend.delete(deviceRevocationReceiptKeychainQuery(accountDidHash: accountDidHash))
+        let passkeyStatus = backend.delete(passkeyRekeyReceiptKeychainQuery(accountDidHash: accountDidHash))
         guard codeStatus == errSecSuccess || codeStatus == errSecItemNotFound else {
             throw MLSRecoveryCodeReceiptStoreError(operation: "remove", status: codeStatus)
         }
         guard reportStatus == errSecSuccess || reportStatus == errSecItemNotFound else {
             throw MLSDeviceRevocationReceiptStoreError(operation: "remove", status: reportStatus)
+        }
+        guard passkeyStatus == errSecSuccess || passkeyStatus == errSecItemNotFound else {
+            throw MLSPasskeyRekeyReceiptStoreError(operation: "remove", status: passkeyStatus)
         }
         defaults.removeObject(forKey: key)
     }
@@ -2862,6 +3143,68 @@ final class AppState {
         }
     }
 
+    nonisolated static func loadPendingMLSPasskeyRekeyReceipt(
+        forDID accountDid: String,
+        backend: any KeychainBackend = SystemKeychainBackend(),
+        purgeDefaults: UserDefaults = .standard
+    ) throws -> PendingMLSPasskeyRekeyReceipt? {
+        let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+        receiptLifecycleLock.lock()
+        defer { receiptLifecycleLock.unlock() }
+        try completePendingMLSReceiptPurge(accountDidHash: didHash, backend: backend, defaults: purgeDefaults)
+        var query = passkeyRekeyReceiptKeychainQuery(accountDidHash: didHash)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let (status, item) = backend.copyMatching(query)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess, let data = item as? Data else {
+            throw MLSPasskeyRekeyReceiptStoreError(operation: "read", status: status)
+        }
+        return try JSONDecoder().decode(PendingMLSPasskeyRekeyReceipt.self, from: data)
+    }
+
+    nonisolated static func storePendingMLSPasskeyRekeyReceipt(
+        _ receipt: PendingMLSPasskeyRekeyReceipt,
+        backend: any KeychainBackend = SystemKeychainBackend(),
+        purgeDefaults: UserDefaults = .standard
+    ) throws {
+        receiptLifecycleLock.lock()
+        defer { receiptLifecycleLock.unlock() }
+        try completePendingMLSReceiptPurge(accountDidHash: receipt.accountDidHash, backend: backend, defaults: purgeDefaults)
+        let data = try JSONEncoder().encode(receipt)
+        let query = passkeyRekeyReceiptKeychainQuery(accountDidHash: receipt.accountDidHash)
+        let updateStatus = backend.update(query, [kSecValueData as String: data])
+        if updateStatus == errSecSuccess {
+            return
+        }
+        guard updateStatus == errSecItemNotFound else {
+            throw MLSPasskeyRekeyReceiptStoreError(operation: "save", status: updateStatus)
+        }
+
+        var attributes = query
+        attributes[kSecValueData as String] = data
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = backend.add(attributes)
+        guard addStatus == errSecSuccess else {
+            throw MLSPasskeyRekeyReceiptStoreError(operation: "save", status: addStatus)
+        }
+    }
+
+    nonisolated static func clearPendingMLSPasskeyRekeyReceipt(
+        forDID accountDid: String,
+        backend: any KeychainBackend = SystemKeychainBackend()
+    ) throws {
+        receiptLifecycleLock.lock()
+        defer { receiptLifecycleLock.unlock() }
+        let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+        let status = backend.delete(passkeyRekeyReceiptKeychainQuery(accountDidHash: didHash))
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw MLSPasskeyRekeyReceiptStoreError(operation: "remove", status: status)
+        }
+    }
+
     /// Captures the full report before any caller dismisses or refreshes the destructive flow.
     /// If Keychain persistence fails, the observed in-memory receipt remains visible and the error
     /// is rethrown so automatic retirement reconciliation keeps its retry marker.
@@ -2892,11 +3235,16 @@ final class AppState {
 
     /// Persists the one-shot code before the UI claims recovery is ready. Native attention remains
     /// set until explicit acknowledgement, so a crash before this write can safely retry generation.
+    ///
+    /// Pass `keepingInMemoryIfStorageFails` for a code that cannot be generated again, such as
+    /// the replacement issued when a recovery method is removed: if the Keychain write fails the
+    /// code is still held for this launch, so it can be shown and saved, and the error is thrown.
     @MainActor
     @discardableResult
     func retainGeneratedMLSRecoveryCode(
         _ material: GeneratedRecoveryCode,
-        requiresDeviceSafetyConfirmation: Bool
+        requiresDeviceSafetyConfirmation: Bool,
+        keepingInMemoryIfStorageFails: Bool = false
     ) throws -> PendingMLSRecoveryCodeReceipt {
         let didHash = try MLSAppGroupStorage.accountDidHash(for: userDID)
         let receipt = PendingMLSRecoveryCodeReceipt(
@@ -2915,6 +3263,9 @@ final class AppState {
             return receipt
         } catch {
             logger.error("Couldn’t persist the generated recovery code in Keychain: \(error.localizedDescription)")
+            if keepingInMemoryIfStorageFails {
+                pendingMLSRecoveryCodeReceipt = receipt
+            }
             throw error
         }
     }
@@ -2973,6 +3324,70 @@ final class AppState {
             return true
         } catch {
             logger.error("Couldn’t acknowledge the generated recovery code: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Persists a passkey-only epoch rotation receipt in device-only Keychain (Option 2A) so the
+    /// confirmation prompt survives restarts without forcing a 40-character recovery code.
+    @MainActor
+    @discardableResult
+    func retainPasskeyRekeyReceipt(
+        _ receipt: PendingMLSPasskeyRekeyReceipt
+    ) throws -> PendingMLSPasskeyRekeyReceipt {
+        if let prior = pendingMLSPasskeyRekeyReceipt, prior.recoveryGeneration > receipt.recoveryGeneration {
+            return prior
+        }
+        do {
+            try Self.storePendingMLSPasskeyRekeyReceipt(receipt)
+            pendingMLSPasskeyRekeyReceipt = receipt
+            return receipt
+        } catch {
+            logger.error("Couldn’t persist the passkey update confirmation in Keychain: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    /// Clears the retained passkey-only rekey receipt from Keychain and memory.
+    @MainActor
+    func clearRetainedPasskeyRekeyReceipt() throws {
+        try Self.clearPendingMLSPasskeyRekeyReceipt(forDID: userDID)
+        pendingMLSPasskeyRekeyReceipt = nil
+    }
+
+    /// Clears all pending recovery receipts from Keychain and memory without touching the device
+    /// identity or signing key. Called after "Start fresh" replaces the backup chain.
+    @MainActor
+    func clearPendingMLSRecoveryReceipts() {
+        if let accountDidHash = try? MLSAppGroupStorage.accountDidHash(for: userDID) {
+            Self.purgeMLSRecoveryReceipts(
+                accountDidHash: accountDidHash, backend: SystemKeychainBackend(), defaults: .standard
+            )
+        }
+        pendingMLSDeviceRevocationReceipt = nil
+        pendingMLSRecoveryCodeReceipt = nil
+        pendingMLSPasskeyRekeyReceipt = nil
+    }
+
+    /// Acknowledges a passkey-only recovery rotation natively before clearing its Keychain receipt.
+    @MainActor
+    @discardableResult
+    func acknowledgePendingMLSPasskeyRekeyReceipt(
+        expected: PendingMLSPasskeyRekeyReceipt,
+        nativeAcknowledger: @MainActor () async throws -> Void
+    ) async -> Bool {
+        do {
+            try await Self.completeMLSDeviceRevocationAcknowledgement(
+                nativeAcknowledger: nativeAcknowledger,
+                receiptClearer: {
+                    guard self.pendingMLSPasskeyRekeyReceipt == expected else { throw CancellationError() }
+                    try Self.clearPendingMLSPasskeyRekeyReceipt(forDID: self.userDID)
+                }
+            )
+            pendingMLSPasskeyRekeyReceipt = nil
+            return true
+        } catch {
+            logger.error("Couldn’t acknowledge the passkey update confirmation: \(error.localizedDescription)")
             return false
         }
     }
@@ -3408,6 +3823,8 @@ final class AppState {
         let accountDid = userDID
         pendingMLSDeviceRevocationReceipt = nil
         pendingMLSRecoveryCodeReceipt = nil
+        pendingMLSPasskeyRekeyReceipt = nil
+        mlsDeviceIdentityMismatch = false
         let existingDeviceId = Self.existingMLSDeviceID(for: accountDid)
         mlsCoordinatorInitTask?.cancel()
         mlsCoordinatorInitTask = nil
@@ -3949,7 +4366,8 @@ final class AppState {
         using coordinator: MLSClientCoordinator
     ) async {
         let currentDeviceId = resolvedMLSDeviceID()
-        guard let didHash = try? MLSAppGroupStorage.accountDidHash(for: userDID),
+        guard currentDeviceId != Self.unpersistedLockedDeviceID,
+              let didHash = try? MLSAppGroupStorage.accountDidHash(for: userDID),
               Self.pendingMLSDeviceRetirements().contains(where: { record in
                   guard record.accountDidHash == didHash,
                         let target = record.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3990,6 +4408,249 @@ final class AppState {
         }
     }
 
+    /// Returns `true` when `error` reports `EnrollmentDeviceIdentityMismatch`, meaning this
+    /// device's `device_id` already exists on `mls-ds` under a different Ed25519 signing key.
+    nonisolated static func isDeviceIdentityMismatchError(_ error: Error) -> Bool {
+        if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+            return message.contains("EnrollmentDeviceIdentityMismatch")
+        }
+        let text = "\(error) \(error.localizedDescription)"
+        return text.contains("EnrollmentDeviceIdentityMismatch")
+    }
+
+    /// Returns `true` when a signed delivery-service device read failed with an authentication or
+    /// signature-verification error (`401` / `NotAuthorized` / `InsufficientPermissions` /
+    /// `AuthRequired` / `InvalidSignature` / `DeviceKeyMismatch`), excluding 5xx/network/offline errors.
+    ///
+    /// This is **not** evidence that the device key is wrong. The chat server answers
+    /// `NotAuthorized` for a replayed request and for a device still awaiting approval, and
+    /// the other codes come from the session, scope and gateway layers. Callers show the
+    /// failure; only `isDeviceIdentityMismatchError`, which the SDK raises on proof, may lead
+    /// to an identity reset.
+    nonisolated static func isSignedDeviceReadAuthError(_ error: Error) -> Bool {
+        if case CatbirdMLS.MlsError.InsufficientPermissions = error {
+            return true
+        }
+        if case CatbirdMLS.MlsError.InvalidState(let code) = error {
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["NotAuthorized", "InsufficientPermissions", "AuthRequired", "InvalidSignature", "DeviceKeyMismatch"].contains(trimmed) {
+                return true
+            }
+            return containsSignedReadAuthMarker(trimmed)
+        }
+        if case CatbirdMLS.MlsError.Internal(let message) = error {
+            return containsSignedReadAuthMarker(message)
+        }
+        let text = "\(error) \(error.localizedDescription)"
+        return containsSignedReadAuthMarker(text)
+    }
+
+    private nonisolated static func containsSignedReadAuthMarker(_ text: String) -> Bool {
+        let markers = [
+            "NotAuthorized",
+            "InsufficientPermissions",
+            "AuthRequired",
+            "InvalidSignature",
+            "DeviceKeyMismatch",
+            "HTTP 401",
+            "status 401",
+            "statusCode: 401",
+        ]
+        return markers.contains { text.contains($0) }
+    }
+
+    /// Returns `true` when `error` reports that this device's local MLS signing keypair is not
+    /// enrolled (e.g. after an uncommitted diverged signer was rolled back).
+    nonisolated static func isUnenrolledSignerError(_ error: Error) -> Bool {
+        if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+            return message.localizedCaseInsensitiveContains("MLS device signer is not enrolled")
+        }
+        let text = "\(error) \(error.localizedDescription)"
+        return text.localizedCaseInsensitiveContains("MLS device signer is not enrolled")
+    }
+
+    /// What an identity reset would erase besides the local database and keys.
+    enum UnsavedMLSRecoveryMaterial: Equatable, Sendable {
+        /// No recovery code is waiting to be saved.
+        case none
+        /// A recovery code the user has not confirmed saving. It may be the only way to
+        /// restore the backup once the local database is gone.
+        case recoveryCode(String)
+        /// The Keychain could not be read, so an unsaved code cannot be ruled out.
+        case unreadable
+
+        var blocksUnconfirmedReset: Bool { self != .none }
+    }
+
+    /// Reads the receipts once per load; a Keychain failure is `.unreadable`, never `.none`.
+    nonisolated static func unsavedMLSRecoveryMaterial(
+        inMemoryRecoveryCode: String?,
+        loadRecoveryCodeReceipt: () throws -> PendingMLSRecoveryCodeReceipt?,
+        loadRevocationReceipt: () throws -> PendingMLSDeviceRevocationReceipt?
+    ) -> UnsavedMLSRecoveryMaterial {
+        if let inMemoryRecoveryCode {
+            return .recoveryCode(inMemoryRecoveryCode)
+        }
+        do {
+            if let code = try loadRecoveryCodeReceipt()?.recoveryCode {
+                return .recoveryCode(code)
+            }
+            if let code = try loadRevocationReceipt()?.replacementRecoveryCode {
+                return .recoveryCode(code)
+            }
+            return .none
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// The recovery code, if any, that `resetLocalChatIdentity` would erase for this account.
+    @MainActor
+    func unsavedMLSRecoveryMaterial() -> UnsavedMLSRecoveryMaterial {
+        let accountDid = userDID
+        return Self.unsavedMLSRecoveryMaterial(
+            inMemoryRecoveryCode: pendingMLSRecoveryCodeReceipt?.recoveryCode
+                ?? pendingMLSDeviceRevocationReceipt?.replacementRecoveryCode,
+            loadRecoveryCodeReceipt: { try Self.loadPendingMLSRecoveryCodeReceipt(forDID: accountDid) },
+            loadRevocationReceipt: { try Self.loadPendingMLSDeviceRevocationReceipt(forDID: accountDid) }
+        )
+    }
+
+    /// How long an automatic identity-mismatch recovery stays claimed across launches. Each
+    /// recovery leaves a device row behind on the chat server, so a failure that repeats on
+    /// every launch must not mint a new device every launch.
+    nonisolated static let identityMismatchAutoRecoveryInterval: TimeInterval = 24 * 3600
+
+    /// Claims the one automatic identity-mismatch recovery for `accountDid`. Synchronous on
+    /// purpose: the caller claims before its first suspension point, so two overlapping
+    /// `initializeMLS` calls cannot both win.
+    nonisolated static func claimIdentityMismatchAutoRecovery(
+        accountDid: String,
+        claimedThisLaunch: inout Set<String>,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) -> Bool {
+        guard !claimedThisLaunch.contains(accountDid) else { return false }
+        claimedThisLaunch.insert(accountDid)
+        let didKey = (try? MLSAppGroupStorage.accountDidHash(for: accountDid)) ?? accountDid
+        let key = "blue.catbird.mls.identity-auto-recovery.\(didKey)"
+        let last = defaults.double(forKey: key)
+        if last > 0, now.timeIntervalSince1970 - last < identityMismatchAutoRecoveryInterval {
+            return false
+        }
+        defaults.set(now.timeIntervalSince1970, forKey: key)
+        return true
+    }
+
+    /// Whether every read needed to call this device's chat state empty succeeded and said so.
+    /// A failed read is not an empty result: automatic recovery wipes the database, so anything
+    /// unknown has to count as "there may be something here".
+    nonisolated static func localChatStateIsProvablyEmpty(
+        conversationCount: Result<Int, Error>,
+        archiveEstablished: Result<Bool, Error>,
+        pendingOutboxCount: Result<Int, Error>,
+        unsavedRecoveryMaterial: UnsavedMLSRecoveryMaterial,
+        hasPendingReceipts: Bool
+    ) -> Bool {
+        guard case .success(0) = conversationCount,
+              case .success(false) = archiveEstablished,
+              case .success(0) = pendingOutboxCount
+        else {
+            return false
+        }
+        return unsavedRecoveryMaterial == .none && !hasPendingReceipts
+    }
+
+    @MainActor
+    private func localChatStateIsProvablyEmpty(using coordinator: MLSClientCoordinator) async -> Bool {
+        func attempt<T: Sendable>(_ read: () async throws -> T) async -> Result<T, Error> {
+            do { return .success(try await read()) } catch { return .failure(error) }
+        }
+        let conversations = await attempt { try await coordinator.listConversations(limit: 1).count }
+        let archive = await attempt { try await coordinator.labyrinthStatus().archiveEstablished }
+        let outbox = await attempt { try await coordinator.listPendingLabyrinthQueue(limit: 1).count }
+        return Self.localChatStateIsProvablyEmpty(
+            conversationCount: conversations,
+            archiveEstablished: archive,
+            pendingOutboxCount: outbox,
+            unsavedRecoveryMaterial: unsavedMLSRecoveryMaterial(),
+            hasPendingReceipts: pendingMLSDeviceRevocationReceipt != nil
+                || pendingMLSRecoveryCodeReceipt != nil
+                || pendingMLSPasskeyRekeyReceipt != nil
+        )
+    }
+
+    /// Erases this device's local chat database, message history, signing key, device ID and
+    /// pending receipts, then mints a fresh identity, reopens the coordinator and re-enrolls.
+    ///
+    /// Returns `false` without erasing anything when a recovery code is waiting to be saved
+    /// (or the Keychain cannot be read to rule that out) and the caller has not passed
+    /// `discardingUnsavedRecoveryMaterial`. Overlapping calls share one reset.
+    @MainActor
+    @discardableResult
+    func resetLocalChatIdentity(discardingUnsavedRecoveryMaterial: Bool = false) async -> Bool {
+        if let inFlight = localChatIdentityResetTask {
+            return await inFlight.value
+        }
+        guard discardingUnsavedRecoveryMaterial || !unsavedMLSRecoveryMaterial().blocksUnconfirmedReset else {
+            logger.warning("MLS: Local chat identity reset refused: an unsaved recovery code would be erased")
+            return false
+        }
+        let task = Task { @MainActor [weak self] in
+            await self?.performLocalChatIdentityReset()
+            return true
+        }
+        localChatIdentityResetTask = task
+        let result = await task.value
+        localChatIdentityResetTask = nil
+        return result
+    }
+
+    @MainActor
+    private func performLocalChatIdentityReset() async {
+        let accountDid = userDID
+        // Nothing may open the database between closing it and erasing it. An open already
+        // under way is cancelled by `prepareMLSStorageReset` and closes itself; wait for it.
+        isErasingLocalMLSStorage = true
+        let openInFlight = mlsCoordinatorInitTask
+        await prepareMLSStorageReset()
+        _ = await openInFlight?.value
+        pendingMLSDeviceRevocationReceipt = nil
+        pendingMLSRecoveryCodeReceipt = nil
+        pendingMLSPasskeyRekeyReceipt = nil
+        mlsDeviceIdentityMismatch = false
+        Self.wipeLocalMLSArtifacts(for: accountDid)
+        isErasingLocalMLSStorage = false
+
+        guard let freshCoordinator = await getOrOpenMLSCoordinator() else {
+            logger.error("MLS: Coordinator unavailable after resetting local chat identity")
+            return
+        }
+
+        let grantedScopes = await resolveGrantedOAuthScopes()
+        let status = try? await freshCoordinator.checkSpacesEligibility(grantedScopes: grantedScopes)
+        if let status {
+            spacesEligibility = status
+        }
+        if status?.eligible == true {
+            do {
+                _ = try await freshCoordinator.enrollDevice(grantedScopes: grantedScopes)
+                mlsDeviceIdentityMismatch = false
+                ExperimentalSettings.shared.recordMLSEnrollment(for: accountDid)
+                logger.info("MLS: Re-enrolled fresh device identity after local reset")
+                await reconcilePendingMLSDeviceRetirements(using: freshCoordinator)
+            } catch {
+                if Self.isDeviceIdentityMismatchError(error) {
+                    mlsDeviceIdentityMismatch = true
+                    logger.error("MLS: Device identity mismatch persisted after reset: \(error.localizedDescription)")
+                } else {
+                    logger.warning("MLS: Re-enrollment after local identity reset deferred: \(error.localizedDescription)")
+                }
+            }
+        }
+        await reloadMLSConversations()
+    }
+
     /// Initialize MLS for the current account via the unified Rust `CatbirdMlsClient` SDK (`Spec §4`, `§6.3`, `I15`).
     @MainActor
     func initializeMLS() async throws {
@@ -4010,11 +4671,35 @@ final class AppState {
         if status.eligible {
             do {
                 _ = try await coordinator.enrollDevice(grantedScopes: grantedScopes)
+                mlsDeviceIdentityMismatch = false
                 ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
                 logger.info("MLS: Device enrolled with post-quantum credentials (I16)")
                 await reconcilePendingMLSDeviceRetirements(using: coordinator)
             } catch {
-                logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
+                if Self.isDeviceIdentityMismatchError(error) {
+                    // Claimed before any suspension point: `initializeMLS` has many callers, and
+                    // two of them must never both decide to wipe.
+                    let accountDid = userDID
+                    let claimed = Self.claimIdentityMismatchAutoRecovery(
+                        accountDid: accountDid,
+                        claimedThisLaunch: &attemptedIdentityMismatchAutoRecoveryDIDs
+                    )
+                    let provablyEmpty = claimed
+                        ? await localChatStateIsProvablyEmpty(using: coordinator)
+                        : false
+                    if claimed, provablyEmpty, userDID == accountDid {
+                        logger.warning("MLS: Detected EnrollmentDeviceIdentityMismatch on provably empty local state; performing single-shot auto-recovery")
+                        if await resetLocalChatIdentity() {
+                            scheduleBlockReconcileIfNeeded()
+                            logger.info("MLS: Initialized via MLSClientCoordinator after identity auto-recovery")
+                            return
+                        }
+                    }
+                    logger.error("MLS: EnrollmentDeviceIdentityMismatch requires explicit user reset (claimed=\(claimed), provablyEmpty=\(provablyEmpty))")
+                    mlsDeviceIdentityMismatch = true
+                } else {
+                    logger.warning("MLS: Device enrollment deferred (possibly offline): \(error.localizedDescription)")
+                }
             }
         }
 

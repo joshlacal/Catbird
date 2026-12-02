@@ -642,9 +642,18 @@ struct MLSResurrectionWave0Tests {
     let aliceDID = "did:plc:aliceprimary01"
     let bobDID = "did:plc:bobsecondary02"
 
-    let firstAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(for: aliceDID, in: defaults)
-    let repeatAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(for: aliceDID, in: defaults)
-    let bobDeviceID = AppState.resolveOrCreateMLSDeviceID(for: bobDID, in: defaults)
+    let receipts = RevocationReceiptKeychainBackend()
+    let keystore = KeychainPlatformKeyStore(accessGroup: nil, backend: receipts)
+
+    let firstAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(
+      for: aliceDID, in: defaults, keystore: keystore, storageRoot: tempRoot
+    )
+    let repeatAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(
+      for: aliceDID, in: defaults, keystore: keystore, storageRoot: tempRoot
+    )
+    let bobDeviceID = AppState.resolveOrCreateMLSDeviceID(
+      for: bobDID, in: defaults, keystore: keystore, storageRoot: tempRoot
+    )
     #expect(firstAliceDeviceID == repeatAliceDeviceID)
     #expect(UUID(uuidString: firstAliceDeviceID) != nil)
 
@@ -653,11 +662,9 @@ struct MLSResurrectionWave0Tests {
     defaults.set(firstAliceDeviceID, forKey: "mlsDeviceId_\(aliceHash)")
     defaults.set(bobDeviceID, forKey: "mlsDeviceId_\(bobHash)")
 
-    let keystore = Wave0RecordingKeyStore()
     _ = try keystore.loadOrCreateDbKey(accountDidHash: aliceHash)
     let bobKeyBefore = try keystore.loadOrCreateDbKey(accountDidHash: bobHash)
 
-    let receipts = RevocationReceiptKeychainBackend()
     for hash in [aliceHash, bobHash] {
       try AppState.storePendingMLSRecoveryCodeReceipt(
         .init(recoveryCode: "test-code", accountDidHash: hash, recoveryGeneration: 1), backend: receipts
@@ -675,10 +682,16 @@ struct MLSResurrectionWave0Tests {
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: aliceDID, backend: receipts) == nil)
     #expect(try AppState.loadPendingMLSRecoveryCodeReceipt(forDID: bobDID, backend: receipts) != nil)
     // Subsequent sign-in for Alice mints a brand-new deviceId UUIDv4 while Bob stays untouched
-    let postReSignInAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(for: aliceDID, in: defaults)
+    let postReSignInAliceDeviceID = AppState.resolveOrCreateMLSDeviceID(
+      for: aliceDID, in: defaults, keystore: keystore, storageRoot: tempRoot
+    )
     #expect(postReSignInAliceDeviceID != firstAliceDeviceID)
     #expect(UUID(uuidString: postReSignInAliceDeviceID) != nil)
-    #expect(AppState.resolveOrCreateMLSDeviceID(for: bobDID, in: defaults) == bobDeviceID)
+    #expect(
+      AppState.resolveOrCreateMLSDeviceID(
+        for: bobDID, in: defaults, keystore: keystore, storageRoot: tempRoot
+      ) == bobDeviceID
+    )
     #expect(defaults.string(forKey: "mlsDeviceId_\(aliceHash)") == nil)
     #expect(defaults.string(forKey: "mlsDeviceId_\(bobHash)") == bobDeviceID)
     #expect(try keystore.loadOrCreateDbKey(accountDidHash: bobHash) == bobKeyBefore)

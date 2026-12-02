@@ -54,6 +54,8 @@ struct CatbirdCatalogSurfaceView: View {
         CatalogNotificationsSurface(appState: session.appState)
       case .widgets:
         CatalogWidgetsSurface()
+      case .encryptedBackups:
+        BackupCatalogPreviewSurface(showsControls: !config.hideChrome)
       }
     }
     .environment(session.appState)

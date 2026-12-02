@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AccountSecuritySettingsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.dismiss) private var dismiss
     let initialFocus: SettingsControlID?
     @State private var changingAppLock = false
@@ -35,11 +36,11 @@ struct AccountSecuritySettingsView: View {
             if #available(iOS 18.0, macOS 13.0, *) {
                 Section {
                     let localDeviceId = appState.resolvedMLSDeviceID()
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
+                    HStack(spacing: Space.sm) {
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            HStack(spacing: Space.xs) {
                                 Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
-                                    .appFont(AppTextRole.subheadline).fontWeight(.medium)
+                                    .appFont(AppTextRole.subheadline.weight(.medium))
                                 CatbirdBadge("This Device", tone: .accent)
                                 let isActive = appState.mlsCoordinator != nil
                                 if signOutApproval?.isPending == true {
@@ -49,8 +50,8 @@ struct AccountSecuritySettingsView: View {
                                 }
                             }
                             Text(verbatim: "Device ID: \(localDeviceId.prefix(8))…")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
+                                .appFont(AppTextRole.caption2.monospaced())
+                                .foregroundStyle(catbirdTheme.text(.secondary))
                         }
                         Spacer()
                     }
@@ -66,13 +67,14 @@ struct AccountSecuritySettingsView: View {
                         )
                         .id(appState.mlsCoordinator?.accountDidHash)
                     ) {
-                        Label("Labyrinth Backup & Device Pairing", systemImage: "key.icloud.fill")
+                        Label("Encrypted Chat Backups", systemImage: "key.icloud.fill")
                     }
+                    .accessibilityIdentifier("settings.encryptedChatBackups")
                     .settingsControl(.init(rawValue: "account.labyrinthBackup"))
                 } header: {
-                    Text("Encrypted Chat Devices")
+                    Text("Backup & Devices")
                 } footer: {
-                    Text("Pair another device with a 6-digit post-quantum code, inspect active or dormant devices, or revoke lost devices. Sign out below to remove this device.")
+                    Text("Protect your encrypted chat history with a passkey or recovery code, link another device, or manage authorized devices. Sign out below to remove this device.")
                 }
             }
             if AppStateManager.shared.authentication.biometricType != .none {
