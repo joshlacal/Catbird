@@ -39,10 +39,13 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
 
   var accessibilityContainerViewForTesting: UIView { accessibilityContainerView }
 
+  private static let cardRadius: Radius = .lg
+  private static let nestedEmbedRadius: Radius = cardRadius.concentricInner(inset: FeedRowMetrics.quoteCardPadding)
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     clipsToBounds = true
-    applyCatbirdCornerRadius(.md)
+    applyCatbirdCornerRadius(Self.cardRadius)
 
     // Tapping anywhere on the quote card (including the mini avatar) opens the quoted post,
     // matching RecordEmbedView's Button wrapping the whole card.
@@ -159,6 +162,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         grid = existing
       } else {
         let created = FeedPostImageGridView()
+        created.setCornerRadius(Self.nestedEmbedRadius)
         addSubview(created)
         imagesView = created
         grid = created
@@ -190,6 +194,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         card = existing
       } else {
         let created = FeedPostExternalEmbedView()
+        created.setCornerRadius(Self.nestedEmbedRadius)
         addSubview(created)
         externalView = created
         card = created

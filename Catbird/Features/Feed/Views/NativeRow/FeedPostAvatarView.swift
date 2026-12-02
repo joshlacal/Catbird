@@ -48,6 +48,7 @@ final class FeedPostAvatarView: UIView {
     super.init(frame: frame)
     imageView.contentMode = .scaleAspectFill
     imageView.clipsToBounds = true
+    imageView.layer.cornerCurve = .continuous
     imageView.backgroundColor = Self.loadingBackground
     placeholderGlyph.contentMode = .scaleAspectFit
     placeholderGlyph.tintColor = .systemGray

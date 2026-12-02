@@ -23,6 +23,7 @@ final class FeedPostExternalEmbedView: UIView {
   private var currentURL: URL?
   private var currentLayout: FeedRowEmbedLayout.ExternalLayout?
   private var currentColors: NativeFeedRowCardColors = .fallback
+  private var cardCornerRadius: Radius = .md
   private var titleLinePlacement: AppLineHeightPlacement?
   private var descriptionLinePlacement: AppLineHeightPlacement?
   private var captionLinePlacement: AppLineHeightPlacement?
@@ -36,6 +37,18 @@ final class FeedPostExternalEmbedView: UIView {
   var thumbnailImageForTesting: UIImage? { thumbnailImageView.image }
   var titleLabelForTesting: UILabel { titleLabel }
   var descriptionLabelForTesting: UILabel { descriptionLabel }
+  var thumbnailContainerForTesting: UIView { thumbnailContainer }
+  var authorityPillForTesting: UIView { thumbAuthorityPill }
+
+  /// Updates the card's corner radius and derives concentric `.continuous` inner radii for its
+  /// thumbnail container (`outer - externalCardPadding`) and authority pill (`thumb - Space.xs`).
+  func setCornerRadius(_ radius: Radius) {
+    cardCornerRadius = radius
+    applyCatbirdCornerRadius(radius)
+    let thumbRadius = radius.concentricInner(inset: FeedRowMetrics.externalCardPadding)
+    thumbnailContainer.applyCatbirdCornerRadius(thumbRadius)
+    thumbAuthorityPill.applyCatbirdCornerRadius(thumbRadius.concentricInner(inset: Space.xs))
+  }
 
   override var accessibilityLabel: String? {
     get {
@@ -58,10 +71,8 @@ final class FeedPostExternalEmbedView: UIView {
   override init(frame: CGRect) {
     super.init(frame: frame)
     clipsToBounds = true
-    applyCatbirdCornerRadius(.md)
 
     thumbnailContainer.clipsToBounds = true
-    thumbnailContainer.applyCatbirdCornerRadius(.sm)
     thumbnailContainer.isHidden = true
     addSubview(thumbnailContainer)
 
@@ -70,8 +81,9 @@ final class FeedPostExternalEmbedView: UIView {
     thumbnailContainer.addSubview(thumbnailImageView)
 
     thumbAuthorityPill.clipsToBounds = true
-    thumbAuthorityPill.applyCatbirdCornerRadius(.sm)
     thumbnailContainer.addSubview(thumbAuthorityPill)
+
+    setCornerRadius(.md)
 
     thumbAuthorityLabel.numberOfLines = 1
     thumbAuthorityLabel.lineBreakMode = .byTruncatingTail
@@ -231,7 +243,7 @@ final class FeedPostExternalEmbedView: UIView {
   private func layoutAuthorityPill(
     in containerBounds: CGRect, authority: String, typography: FeedRowTypography
   ) {
-    let inset = Space.sm
+    let inset = Space.xs
     let padH = Space.sm
     let padV = Space.xs
     let maxLabelWidth = max(0, containerBounds.width - inset * 2 - padH * 2)

@@ -362,6 +362,15 @@ struct NativeFeedPostCellTests {
     let banner = try #require(cell.repostBannerViewForTesting)
     #expect(!banner.isHidden)
     #expect(banner.frame == layout.repostBannerFrame)
+    let bannerHit = banner.effectiveHitTargetBounds
+    #expect(bannerHit.height >= ControlHeight.minHitTarget)
+    #expect(banner.frame.minY + bannerHit.minY >= 0)
+    let bannerProbeX = banner.frame.midX
+    let bannerTopPt = CGPoint(x: bannerProbeX, y: banner.frame.minY + bannerHit.minY + 1)
+    let bannerBottomPt = CGPoint(x: bannerProbeX, y: banner.frame.minY + bannerHit.maxY - 1)
+    #expect(cell.contentView.hitTest(bannerTopPt, with: nil) === banner)
+    #expect(cell.contentView.hitTest(bannerBottomPt, with: nil) === banner)
+    #expect(cell.contentView.hitTest(center(of: layout.avatarFrame), with: nil)?.isDescendant(of: cell.avatarViewForTesting) == true)
     #expect(cell.tapOpensPost(at: center(of: banner.frame)) == false)
     #expect(banner.accessibilityActivate())
     #expect(recorder.openedProfiles == ["did:plc:reposter"])
@@ -402,6 +411,19 @@ struct NativeFeedPostCellTests {
     #expect(grid.visibleSlotCountForTesting == 3)
     #expect(grid.isAltBadgeVisibleForTesting(at: 0))
     #expect(cell.tapOpensPost(at: center(of: grid.frame)) == false)
+    let slot0 = try #require(grid.slotViewForTesting(at: 0))
+    let altButton0 = try #require(grid.altButtonForTesting(at: 0))
+    let altHit0 = try #require(grid.altButtonHitRectForTesting(at: 0))
+    #expect(altHit0.width >= ControlHeight.minHitTarget)
+    #expect(altHit0.height >= ControlHeight.minHitTarget)
+    #expect(slot0.bounds.contains(altHit0))
+    let altTopLeftInCell = slot0.convert(CGPoint(x: altHit0.minX + 1, y: altHit0.minY + 1), to: cell.contentView)
+    let altBottomRightInCell = slot0.convert(CGPoint(x: altHit0.maxX - 1, y: altHit0.maxY - 1), to: cell.contentView)
+    #expect(cell.contentView.hitTest(altTopLeftInCell, with: nil) === altButton0)
+    #expect(cell.contentView.hitTest(altBottomRightInCell, with: nil) === altButton0)
+    #expect(cell.tapOpensPost(at: altTopLeftInCell) == false)
+    #expect(cell.tapOpensPost(at: altBottomRightInCell) == false)
+
     let slot1 = try #require(grid.slotViewForTesting(at: 1))
     #expect(slot1.accessibilityActivate())
     #expect(recorder.openedImagesCount == 3)
@@ -490,7 +512,7 @@ struct NativeFeedPostCellTests {
     #expect(recorder.openedPostURIs == [quoteURI.uriString(), quoteURI.uriString()])
   }
 
-  @Test("Repost banner sits behind avatarView and clamps downward hit expansion to gap")
+  @Test("Repost banner sits behind avatarView and keeps its full 44pt hit target inside the cell")
   func repostBannerZOrderAndHitBounds() throws {
     let recorder = ActionRecorder()
     let base = try NativeFeedRowTestFactory.content(text: "reposted text")
@@ -520,13 +542,17 @@ struct NativeFeedPostCellTests {
     let avatarIndex = try #require(cell.contentView.subviews.firstIndex(of: cell.avatarViewForTesting))
     #expect(bannerIndex < avatarIndex)
 
-    // Point at top of avatarView must NOT hit repostBannerView.
-    let avatarTopInBanner = cell.contentView.convert(
-      CGPoint(x: cell.avatarViewForTesting.frame.midX, y: cell.avatarViewForTesting.frame.minY + 1),
-      to: banner)
-    #expect(banner.point(inside: avatarTopInBanner, with: nil) == false)
-    // Point inside the 6pt gap below the banner is still hittable.
-    #expect(banner.point(inside: CGPoint(x: 20, y: banner.bounds.maxY + FeedRowMetrics.repostBannerBottom - 0.5), with: nil))
+    // Avatar sits above repostBannerView in z-order, so tapping the top of avatarView hits avatarView.
+    let avatarTopInCell = CGPoint(x: cell.avatarViewForTesting.frame.midX, y: cell.avatarViewForTesting.frame.minY + 1)
+    #expect(cell.contentView.hitTest(avatarTopInCell, with: nil)?.isDescendant(of: cell.avatarViewForTesting) == true)
+
+    // The repost banner's expanded 44pt target stays inside contentView's top bound and is reachable.
+    let hitBounds = banner.effectiveHitTargetBounds
+    #expect(hitBounds.height >= ControlHeight.minHitTarget)
+    #expect(banner.frame.minY + hitBounds.minY >= 0)
+    let bannerTextX = banner.frame.midX
+    #expect(cell.contentView.hitTest(CGPoint(x: bannerTextX, y: banner.frame.minY + hitBounds.minY + 1), with: nil) === banner)
+    #expect(cell.contentView.hitTest(CGPoint(x: bannerTextX, y: banner.frame.minY + hitBounds.maxY - 1), with: nil) === banner)
   }
 
   @Test("Native 2-post reply cell renders parent and child independently and routes taps to each post")
@@ -655,6 +681,122 @@ struct NativeFeedPostCellTests {
 
     cell.prepareForReuse()
     #expect(indicatorView.isHidden)
+  }
+
+  @Test("Embed and quote cards enforce concentric .continuous corner radii")
+  func concentricContinuousNestedCorners() throws {
+    // Radius.concentricInner math strictly on the Catbird 4/8/12/16/24 scale.
+    #expect(Radius.lg.concentricInner(inset: Space.sm) == .sm)
+    #expect(Radius.md.concentricInner(inset: Space.xs) == .sm)
+    #expect(Radius.sm.concentricInner(inset: Space.xs) == .xs)
+    #expect(Radius.xs.concentricInner(inset: Space.sm) == .xs)
+
+    // Standalone external card: 12pt -> 8pt thumb -> 4pt pill, all .continuous.
+    let standaloneExternal = FeedPostExternalEmbedView()
+    #expect(standaloneExternal.layer.cornerRadius == Radius.md.value)
+    #expect(standaloneExternal.layer.cornerCurve == .continuous)
+    #expect(standaloneExternal.thumbnailContainerForTesting.layer.cornerRadius == Radius.sm.value)
+    #expect(standaloneExternal.thumbnailContainerForTesting.layer.cornerCurve == .continuous)
+    #expect(standaloneExternal.authorityPillForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(standaloneExternal.authorityPillForTesting.layer.cornerCurve == .continuous)
+
+    // Standalone image grid: 12pt .continuous outer container, 0pt inner slots.
+    let standaloneGrid = FeedPostImageGridView()
+    #expect(standaloneGrid.layer.cornerRadius == Radius.md.value)
+    #expect(standaloneGrid.layer.cornerCurve == .continuous)
+    #expect(standaloneGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
+
+    // Quote card (16pt, 8pt padding) wrapping nested external card (8pt -> 4pt thumb -> 4pt pill)
+    // and nested image grid (8pt, 0pt inner slots).
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "quoting link")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let quoteURI = try ATProtocolURI(uriString: "at://did:plc:quoted/app.bsky.feed.post/q-nested")
+    let linkURL = try #require(URL(string: "https://www.gimp.org/news/2026/11/"))
+    let thumbURL = try #require(URL(string: "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:quoted/thumb@jpeg"))
+    let authAttr = NSAttributedString(string: "www.gimp.org", attributes: [.font: typography.caption])
+    let titleAttr = NSAttributedString(string: "GIMP Update", attributes: [.font: typography.name])
+    let descAttr = NSAttributedString(string: "New shape tool", attributes: [.font: typography.subheadline])
+    let bodyAttr = NSAttributedString(string: "Progress update", attributes: [.font: typography.body])
+
+    let extInput = FeedRowEmbedLayoutInput.ExternalInput(
+      hasThumbnail: true, authorityText: authAttr, titleText: titleAttr, descriptionText: descAttr)
+    let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
+      text: bodyAttr, mediaAspectRatio: nil, mediaCount: 0, external: extInput)
+    let input = FeedRowLayoutInput(
+      postID: "q-ext-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .quote(quoteInput))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let extContent = NativeFeedRowEmbedContent.ExternalContent(
+      url: linkURL, authority: "www.gimp.org", thumbURL: thumbURL,
+      title: "GIMP Update", description: "New shape tool",
+      authorityAttributedText: authAttr, titleAttributedText: titleAttr, descriptionAttributedText: descAttr)
+    let quoteContent = NativeFeedRowEmbedContent.QuoteContent(
+      uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
+      timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
+      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
+      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
+      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
+      bodyAttributedText: bodyAttr, images: nil, external: extContent)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .quote(quoteContent))
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let quoteCard = try #require(cell.quoteCardViewForTesting)
+    #expect(quoteCard.layer.cornerRadius == Radius.lg.value)
+    #expect(quoteCard.layer.cornerCurve == .continuous)
+    let nestedExternal = try #require(quoteCard.externalViewForTesting)
+    #expect(nestedExternal.layer.cornerRadius == Radius.sm.value)
+    #expect(nestedExternal.layer.cornerCurve == .continuous)
+    #expect(nestedExternal.thumbnailContainerForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(nestedExternal.thumbnailContainerForTesting.layer.cornerCurve == .continuous)
+    #expect(nestedExternal.authorityPillForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(nestedExternal.authorityPillForTesting.layer.cornerCurve == .continuous)
+
+    // Quote card with nested images: 16pt quote -> 8pt .continuous nested grid, 0pt inner slots.
+    guard case .appBskyEmbedImagesView(let imgView) = FeedRowTestPosts.imagesEmbed(count: 2) else {
+      Issue.record("Expected images embed")
+      return
+    }
+    let ratio = ViewImageGridView.layoutAspectRatio(for: imgView.images)
+    let quoteImgInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
+      text: bodyAttr, mediaAspectRatio: ratio, mediaCount: 2, external: nil)
+    let imgLayout = FeedRowLayoutEngine.layout(FeedRowLayoutInput(
+      postID: "q-img-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .quote(quoteImgInput)))
+    let quoteImgContent = NativeFeedRowEmbedContent.QuoteContent(
+      uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
+      timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
+      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
+      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
+      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
+      bodyAttributedText: bodyAttr, images: .init(images: imgView.images, aspectRatio: ratio), external: nil)
+    let imgCellContent = NativeFeedRowContent(
+      post: base.post, layout: imgLayout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .quote(quoteImgContent))
+    cell.configure(imgCellContent, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, imgCellContent)
+
+    let nestedGrid = try #require(quoteCard.imagesViewForTesting)
+    #expect(nestedGrid.layer.cornerRadius == Radius.sm.value)
+    #expect(nestedGrid.layer.cornerCurve == .continuous)
+    #expect(nestedGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
   }
 
   // MARK: - Helpers

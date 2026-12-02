@@ -609,7 +609,7 @@ enum FeedRowLayoutEngine {
     return FeedRowEmbedLayout.ImagesLayout(frame: frame, slotFrames: slots)
   }
 
-  /// Mirrors `ExternalEmbedView.linkCardContent()` (`VStack(spacing: 3)` inside `.padding(6)`).
+  /// Mirrors `ExternalEmbedView.linkCardContent()` (`VStack(spacing: 4)` inside `.padding(4)`).
   private static func layoutExternal(
     _ input: FeedRowEmbedLayoutInput.ExternalInput,
     origin: CGPoint,
@@ -633,7 +633,7 @@ enum FeedRowLayoutEngine {
       cursorY += thumbH
     } else {
       thumbnailFrame = nil
-      let headerPad = m.externalCardPadding
+      let headerPad = m.externalDetailsPadding
       let iconSize = m.externalNoThumbIconSize
       let textX = pad + headerPad + iconSize + m.externalNoThumbSpacing
       let textW = max(0, innerWidth - headerPad * 2 - iconSize - m.externalNoThumbSpacing)
@@ -651,7 +651,7 @@ enum FeedRowLayoutEngine {
     // VStack spacing between thumbnailImageContent and linkDetails.
     cursorY += m.externalCardInnerSpacing
 
-    // linkDetails: VStack(alignment: .leading, spacing: 3) inside .padding(6).
+    // linkDetails: VStack(alignment: .leading, spacing: 4) inside .padding(8) (4 + 8 = 12pt total inset).
     let detailsPad = m.externalDetailsPadding
     let detailsTextX = pad + detailsPad
     let detailsTextW = max(0, innerWidth - detailsPad * 2)
@@ -683,7 +683,7 @@ enum FeedRowLayoutEngine {
       descriptionFrame: descriptionFrame)
   }
 
-  /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(12)`).
+  /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(8)` with `Radius.lg`).
   private static func layoutQuote(
     _ input: FeedRowEmbedLayoutInput.QuoteInput,
     origin: CGPoint,

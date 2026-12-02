@@ -61,20 +61,20 @@ enum FeedRowMetrics {
 
   // MARK: - External Link Card (ExternalEmbedView.linkCardContent)
 
-  static let externalCardPadding: CGFloat = 6
-  static let externalCardInnerSpacing: CGFloat = 3
+  static let externalCardPadding: CGFloat = Space.xs        // 4pt (12 - 4 = 8pt thumb; nested 8 - 4 = 4pt thumb)
+  static let externalCardInnerSpacing: CGFloat = Space.xs   // 4pt
   static let externalThumbAspectRatio: CGFloat = 1.91
   static let externalNoThumbIconSize: CGFloat = 20
-  static let externalNoThumbSpacing: CGFloat = 8
-  static let externalDetailsPadding: CGFloat = 6
+  static let externalNoThumbSpacing: CGFloat = Space.sm     // 8pt
+  static let externalDetailsPadding: CGFloat = Space.sm     // 8pt (4 + 8 = 12pt total text inset)
 
   // MARK: - Quote Post Card (RecordEmbedView.quotedPostView)
 
-  static let quoteCardPadding: CGFloat = 12
-  static let quoteCardSpacing: CGFloat = 8
+  static let quoteCardPadding: CGFloat = Space.sm           // 8pt (Radius.lg 16pt - 8pt = Radius.sm 8pt nested embed)
+  static let quoteCardSpacing: CGFloat = Space.sm           // 8pt
   static let quoteAvatarSize: CGFloat = 20
-  static let quoteHeaderSpacing: CGFloat = 8
-  static let quoteNestedMediaTopPadding: CGFloat = 6
+  static let quoteHeaderSpacing: CGFloat = Space.sm         // 8pt
+  static let quoteNestedMediaTopPadding: CGFloat = Space.xs // 4pt
 
   // MARK: - Record With Media (PostEmbed.recordWithMediaEmbed)
 

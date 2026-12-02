@@ -62,6 +62,17 @@ enum Radius: CGFloat, CaseIterable, Sendable {
 
   /// Pill shape (continuous).
   static var capsule: Capsule { Capsule(style: .continuous) }
+
+  /// Concentric inner corner radius (`outer - inset`) snapped to the Catbird `4/8/12/16/24` scale
+  /// and clamped to `Radius.xs` (`4pt`).
+  func concentricInner(inset: CGFloat) -> Radius {
+    let target = rawValue - inset
+    if target >= Radius.xl.rawValue { return .xl }
+    if target >= Radius.lg.rawValue { return .lg }
+    if target >= Radius.md.rawValue { return .md }
+    if target >= Radius.sm.rawValue { return .sm }
+    return .xs
+  }
 }
 
 extension View {

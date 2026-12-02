@@ -147,19 +147,27 @@ final class FeedPostRepostBannerView: UIView {
     }
   }
 
-  /// Expand the vertical touch area to meet `ControlHeight.minHitTarget` (44pt) cleanly without
-  /// overlapping the avatar below (`FeedRowMetrics.repostBannerBottom` gap).
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    let needed = max(0, ControlHeight.minHitTarget - bounds.height)
-    let bottomPad = min(needed / 2, FeedRowMetrics.repostBannerBottom)
-    let topPad = max(0, needed - bottomPad)
-    let expanded = CGRect(
-      x: bounds.minX,
+  /// Effective touch-target rectangle in local coordinates, expanded to meet
+  /// `ControlHeight.minHitTarget` (44×44pt) while staying inside the cell's top bound
+  /// (`frame.minY`). Because `repostBannerView` sits below `avatarView` and `optionsButton` in
+  /// z-order and above the non-interactive header line, shifting any overflow downward keeps the
+  /// full 44pt target reachable without stealing taps from the avatar or options button.
+  var effectiveHitTargetBounds: CGRect {
+    let neededHeight = max(0, ControlHeight.minHitTarget - bounds.height)
+    let availableAbove = superview != nil ? max(0, frame.minY) : neededHeight / 2
+    let topPad = min(neededHeight / 2, availableAbove)
+    let bottomPad = max(0, neededHeight - topPad)
+    let horizontalPad = max(0, ControlHeight.minHitTarget - bounds.width) / 2
+    return CGRect(
+      x: bounds.minX - horizontalPad,
       y: bounds.minY - topPad,
-      width: bounds.width,
+      width: bounds.width + horizontalPad * 2,
       height: bounds.height + topPad + bottomPad
     )
-    return expanded.contains(point)
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    effectiveHitTargetBounds.contains(point)
   }
 
   @objc private func tapped() {

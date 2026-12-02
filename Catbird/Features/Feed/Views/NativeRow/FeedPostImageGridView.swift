@@ -32,6 +32,21 @@ final class FeedPostImageGridView: UIView {
     guard slots.indices.contains(index) else { return false }
     return slots[index].isAltBadgeVisible
   }
+  func altButtonForTesting(at index: Int) -> UIButton? {
+    guard slots.indices.contains(index) else { return nil }
+    return slots[index].altButtonForTesting
+  }
+  func altButtonHitRectForTesting(at index: Int) -> CGRect? {
+    guard slots.indices.contains(index) else { return nil }
+    return slots[index].altButtonHitRect
+  }
+
+  /// Updates the outer grid container's continuous corner radius (`.md` standalone, `.sm` when
+  /// nested inside a `Radius.lg` quote card with `Space.sm` padding). Inner image slots remain
+  /// square (`0pt`) so the outer `.continuous` clip owns all 4 exterior corners cleanly.
+  func setCornerRadius(_ radius: Radius) {
+    applyCatbirdCornerRadius(radius)
+  }
 
   override init(frame: CGRect) {
     self.slots = (0..<4).map { ImageSlotView(index: $0) }
@@ -132,6 +147,7 @@ final class FeedPostImageGridView: UIView {
 
     var displayedImage: UIImage? { imageView.image }
     var isAltBadgeVisible: Bool { !altButton.isHidden }
+    var altButtonForTesting: UIButton { altButton }
 
     override var accessibilityLabel: String? {
       get {
@@ -170,7 +186,6 @@ final class FeedPostImageGridView: UIView {
       self.index = index
       super.init(frame: .zero)
       clipsToBounds = true
-      applyCatbirdCornerRadius(.md)
 
       imageView.contentMode = .scaleAspectFill
       imageView.clipsToBounds = true
@@ -320,14 +335,24 @@ final class FeedPostImageGridView: UIView {
       }
     }
 
+    /// Effective hit target for the ALT button in slot coordinates, guaranteed to be at least
+    /// `ControlHeight.minHitTarget` (44×44pt) and kept completely inside this slot's bounds
+    /// (shifted inward from the bottom-right corner so ancestor `FeedPostImageGridView` hit
+    /// testing never clips the target).
+    var altButtonHitRect: CGRect {
+      let targetW = min(bounds.width, max(altButton.frame.width, ControlHeight.minHitTarget))
+      let targetH = min(bounds.height, max(altButton.frame.height, ControlHeight.minHitTarget))
+      let desiredMinX = altButton.frame.midX - targetW / 2
+      let desiredMinY = altButton.frame.midY - targetH / 2
+      let clampedMinX = max(bounds.minX, min(desiredMinX, bounds.maxX - targetW))
+      let clampedMinY = max(bounds.minY, min(desiredMinY, bounds.maxY - targetH))
+      return CGRect(x: clampedMinX, y: clampedMinY, width: targetW, height: targetH)
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-      if !altButton.isHidden {
-        let expandedH = max(0, (ControlHeight.minHitTarget - altButton.bounds.height) / 2)
-        let expandedW = max(0, (ControlHeight.minHitTarget - altButton.bounds.width) / 2)
-        let altPoint = convert(point, to: altButton)
-        if altButton.bounds.insetBy(dx: -expandedW, dy: -expandedH).contains(altPoint) {
-          return altButton
-        }
+      guard self.point(inside: point, with: event) else { return nil }
+      if !altButton.isHidden, altButtonHitRect.contains(point) {
+        return altButton
       }
       return super.hitTest(point, with: event)
     }
