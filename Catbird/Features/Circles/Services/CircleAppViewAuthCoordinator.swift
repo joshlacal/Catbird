@@ -20,7 +20,9 @@ import UIKit
 @MainActor
 @Observable
 final class CircleAppViewAuthCoordinator {
-  static let shared = CircleAppViewAuthCoordinator()
+  static let shared = CircleAppViewAuthCoordinator(userDefaults: .standard)
+
+  private static let confirmedGrantDIDsKey = "blue.catbird.circles.appViewConfirmedGrantDIDs"
 
   enum State: Equatable {
     case idle
@@ -33,18 +35,42 @@ final class CircleAppViewAuthCoordinator {
   private(set) var authorizingDID: String?
   private(set) var authorizedDID: String?
   private var generation: Int = 0
+  private var grantConfirmed: Bool = false
+  private var authorizedAt: Date?
+  private var confirmedDIDs: Set<String>
+
+  /// What a refusal from the AppView means for the consent screen.
+  enum RefusalOutcome: Equatable {
+    /// The AppView holds no usable grant for the account; presenting consent can fix it.
+    case consentNeeded
+    /// Consent was just given and the AppView still refuses. Asking again would show the
+    /// same sign-in for the same answer, so the refusal is reported instead.
+    case consentDidNotHelp
+  }
+
+  /// How long a consent that the AppView has never honored is trusted before a refusal
+  /// may present the consent screen again.
+  static let consentRetryInterval: TimeInterval = 5 * 60
 
   private let baseURL: URL
   private let callbackScheme: String
+  private let now: () -> Date
+  private let userDefaults: UserDefaults?
   // Written once on the main actor at init, read once in a nonisolated deinit.
   nonisolated(unsafe) private var invalidationObserver: NSObjectProtocol?
 
   init(
     baseURL: URL = CircleConfiguration.appViewBaseURL,
-    callbackScheme: String = "blue.catbird"
+    callbackScheme: String = "blue.catbird",
+    now: @escaping () -> Date = Date.init,
+    userDefaults: UserDefaults? = nil
   ) {
     self.baseURL = baseURL
     self.callbackScheme = callbackScheme
+    self.now = now
+    self.userDefaults = userDefaults
+    let stored = userDefaults?.stringArray(forKey: Self.confirmedGrantDIDsKey) ?? []
+    self.confirmedDIDs = Set(stored.filter { !$0.isEmpty })
 
     // Logout, account switch, and account removal all post this. The grant
     // itself lives in the AppView; this only drops local belief in it, so a
@@ -73,20 +99,61 @@ final class CircleAppViewAuthCoordinator {
   /// Drops local belief in an AppView grant for the given DID (or active DID if nil).
   func invalidate(for did: String? = nil) {
     let target = did ?? authorizedDID ?? authorizingDID ?? ""
+    if target.isEmpty {
+      clearConfirmedDIDs()
+    } else {
+      removeConfirmedDID(target)
+    }
     if target.isEmpty || target == authorizedDID || target == authorizingDID {
       generation += 1
       authorizingDID = nil
       authorizedDID = nil
+      grantConfirmed = false
+      authorizedAt = nil
       state = .idle
     }
   }
 
+  /// Records that the AppView accepted a call made under `did`'s grant.
+  func confirmGrant(for did: String) {
+    guard !did.isEmpty else { return }
+    if state == .authorized, authorizedDID == did {
+      grantConfirmed = true
+      recordConfirmedDID(did)
+    } else if state == .idle {
+      recordConfirmedDID(did)
+    }
+  }
+
+  /// Records that the AppView refused a call for want of a grant for `did`, and says
+  /// whether presenting consent again can help.
+  @discardableResult
+  func reportRefusal(for did: String) -> RefusalOutcome {
+    guard !did.isEmpty else {
+      invalidate(for: did)
+      return .consentNeeded
+    }
+    if state == .authorized,
+       authorizedDID == did,
+       !grantConfirmed,
+       let authorizedAt,
+       now().timeIntervalSince(authorizedAt) < Self.consentRetryInterval {
+      return .consentDidNotHelp
+    }
+    invalidate(for: did)
+    return .consentNeeded
+  }
+
   /// True when a Circle read failed for want of an AppView grant for the given DID.
   func needsAuthorization(for did: String) -> Bool {
+    guard !did.isEmpty else { return true }
     if state == .authorized, authorizedDID == did {
       return false
     }
     if state == .authorizing, authorizingDID == did {
+      return false
+    }
+    if confirmedDIDs.contains(did) {
       return false
     }
     return true
@@ -103,6 +170,10 @@ final class CircleAppViewAuthCoordinator {
   /// Requires completed consent, not merely an authorization attempt.
   func ensureAuthorization(did: DID, using session: WebAuthenticationSession) async throws {
     let targetDID = did.didString()
+    if (state == .authorized && authorizedDID == targetDID)
+      || (authorizingDID != targetDID && confirmedDIDs.contains(targetDID)) {
+      return
+    }
     if needsAuthorization(for: targetDID) {
       await authorize(did: did, using: session)
     }
@@ -118,6 +189,31 @@ final class CircleAppViewAuthCoordinator {
     }
   }
 
+  private func recordConfirmedDID(_ did: String) {
+    guard confirmedDIDs.insert(did).inserted else { return }
+    persistConfirmedDIDs()
+  }
+
+  private func removeConfirmedDID(_ did: String) {
+    guard confirmedDIDs.remove(did) != nil else { return }
+    persistConfirmedDIDs()
+  }
+
+  private func clearConfirmedDIDs() {
+    guard !confirmedDIDs.isEmpty else { return }
+    confirmedDIDs.removeAll()
+    persistConfirmedDIDs()
+  }
+
+  private func persistConfirmedDIDs() {
+    guard let userDefaults else { return }
+    if confirmedDIDs.isEmpty {
+      userDefaults.removeObject(forKey: Self.confirmedGrantDIDsKey)
+    } else {
+      userDefaults.set(confirmedDIDs.sorted(), forKey: Self.confirmedGrantDIDsKey)
+    }
+  }
+
   /// Presents the AppView-hosted authorization page, resolving when the AppView
   /// redirects to `blue.catbird://oauth/circle-appview`.
   ///
@@ -129,6 +225,9 @@ final class CircleAppViewAuthCoordinator {
     generation += 1
     let localGeneration = generation
     authorizingDID = targetDID
+    authorizedDID = nil
+    grantConfirmed = false
+    authorizedAt = nil
     state = .authorizing
 
     var components = URLComponents(
@@ -138,6 +237,7 @@ final class CircleAppViewAuthCoordinator {
     components?.queryItems = [URLQueryItem(name: "did", value: targetDID)]
     guard let startURL = components?.url else {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
+      removeConfirmedDID(targetDID)
       state = .failed(String(localized: "Could not build the Circle authorization URL.", comment: "Error when constructing the OAuth start URL for Circles fails."))
       authorizingDID = nil
       return
@@ -177,6 +277,7 @@ final class CircleAppViewAuthCoordinator {
       authorizingDID = nil
     } catch {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
+      removeConfirmedDID(targetDID)
       state = .failed(error.localizedDescription)
       authorizingDID = nil
     }
@@ -214,17 +315,29 @@ final class CircleAppViewAuthCoordinator {
 
     let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
     if let failure = query.first(where: { $0.name == "error" })?.value {
+      if let target = expectedDID ?? authorizingDID, !target.isEmpty {
+        removeConfirmedDID(target)
+      }
       state = .failed(failure)
+      authorizedDID = nil
       authorizingDID = nil
+      grantConfirmed = false
+      authorizedAt = nil
     } else {
       let targetDID = expectedDID ?? authorizingDID
       if let callbackDID = query.first(where: { $0.name == "did" })?.value,
          let targetDID, !targetDID.isEmpty, callbackDID != targetDID {
         return false
       }
+      if let targetDID, !targetDID.isEmpty {
+        // Fresh consent starts unconfirmed until the AppView accepts a call under it.
+        removeConfirmedDID(targetDID)
+      }
       state = .authorized
       authorizedDID = targetDID
       authorizingDID = nil
+      grantConfirmed = false
+      authorizedAt = now()
     }
     return true
   }
