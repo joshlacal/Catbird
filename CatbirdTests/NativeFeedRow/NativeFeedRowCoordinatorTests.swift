@@ -604,7 +604,7 @@ struct NativeFeedRowCoordinatorTests {
 
     #expect(like.accessibilityLabel == "Unlike, 5 likes")
     let repost = try #require(cell.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "repostButton" })
-    #expect(repost.accessibilityLabel?.hasPrefix("Undo repost") == true)
+    #expect(repost.accessibilityLabel?.hasPrefix("Remove Repost") == true)
   }
 
   @Test("Frame-0 content reads synchronous shadow state and RowTime stays cached for older posts")
