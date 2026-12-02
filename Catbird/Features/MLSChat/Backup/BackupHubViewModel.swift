@@ -967,13 +967,8 @@ final class BackupHubViewModel {
     // Avoid remote reads during unacknowledged recovery attention to keep ack flows strictly local.
     guard !hasUnacknowledgedRecoveryAttention else { return }
 
-    if let methods = try? await coordinator.listRecoveryMethods() {
-      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
-      recoveryMethods = methods
-      serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
-        methods.map { ($0.mechanism, $0.revoked) }
-      )
-    }
+    await refreshRecoveryMethods(expectedRefreshRevision: expectedRefreshRevision)
+    guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
 
     if !isPendingDeviceApproval,
        let sessions = try? await coordinator.listPendingOtcSessions()
@@ -981,6 +976,19 @@ final class BackupHubViewModel {
       guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
       pendingOtcSessions = sessions
     }
+  }
+
+  func refreshRecoveryMethods(expectedRefreshRevision: UInt64? = nil) async {
+    guard let coordinator else { return }
+    let revision = expectedRefreshRevision ?? statusRefreshRevision
+    guard !Task.isCancelled, revision == statusRefreshRevision,
+          let methods = try? await coordinator.listRecoveryMethods(),
+          !Task.isCancelled, revision == statusRefreshRevision
+    else { return }
+    recoveryMethods = methods
+    serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
+      methods.map { ($0.mechanism, $0.revoked) }
+    )
   }
 
   /// Fetches `coordinator.listDevices()` without masking auth 401 or unenrolled-signer mismatches.
@@ -1395,7 +1403,9 @@ final class BackupHubViewModel {
     vdeviceId: Data,
     appState: AppState?
   ) async -> RecoveryMethodRemovalResult? {
-    guard let coordinator else { return nil }
+    guard let coordinator, !isWorking else { return nil }
+    let accountDid = coordinator.accountDid
+    if let appState, appState.userDID != accountDid { return nil }
     isWorking = true
     workingMessage = String(localized: "Removing recovery method…")
     errorMessage = nil
@@ -1404,20 +1414,19 @@ final class BackupHubViewModel {
 
     do {
       let outcome = try await coordinator.removeRecoveryMethod(vdeviceId: vdeviceId)
+      // The removal committed. Discard pre-removal reads before asking for updated inventory.
+      statusRefreshRevision &+= 1
+      recoveryMethods.removeAll { $0.vdeviceId == vdeviceId }
+      serverHasPasskey = outcome.status.hasPasskeyPrf
       let result = try handleRecoveryMethodRemovalOutcome(
         outcome,
-        accountDid: coordinator.accountDid,
+        accountDid: accountDid,
         appState: appState
       )
       if case .removed = result {
         statusBanner = String(localized: "Recovery method removed.")
       }
-      if let methods = try? await coordinator.listRecoveryMethods() {
-        recoveryMethods = methods
-        serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
-          methods.map { ($0.mechanism, $0.revoked) }
-        )
-      }
+      await refreshRecoveryMethods()
       return result
     } catch {
       errorMessage = error.localizedDescription

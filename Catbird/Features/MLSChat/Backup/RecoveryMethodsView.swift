@@ -366,20 +366,11 @@ struct RecoveryMethodsView: View {
   // MARK: - Actions & Formatting Helpers
 
   private func loadMethods() async {
-    guard let coordinator = viewModel.coordinator,
-          viewModel.status?.archiveEstablished == true
-    else {
-      return
-    }
+    guard viewModel.coordinator != nil, viewModel.status?.archiveEstablished == true else { return }
     isLoadingMethods = true
     defer { isLoadingMethods = false }
 
-    if let methods = try? await coordinator.listRecoveryMethods() {
-      viewModel.recoveryMethods = methods
-      viewModel.serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
-        methods.map { ($0.mechanism, $0.revoked) }
-      )
-    }
+    await viewModel.refreshRecoveryMethods()
   }
 
   private func performRemoval(_ method: LabyrinthRecoveryMethodInfo) async {
