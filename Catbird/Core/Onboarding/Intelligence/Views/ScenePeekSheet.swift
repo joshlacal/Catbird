@@ -10,7 +10,7 @@ struct ScenePeekSheet: View {
   let memberSections: SceneOnboardingViewModel.PeekMemberSections?
   let lineupHeading: (Int) -> String
   let profilesByDID: [String: HydratedRecommendedProfile]
-  let isAuthorPinned: (String) -> Bool
+  let isAccountSelected: (String) -> Bool
   let onTogglePick: () -> Void
   let onToggleBoost: () -> Void
   let onTogglePinAuthor: (String) -> Void
@@ -154,7 +154,7 @@ struct ScenePeekSheet: View {
         ForEach(state.posts) { post in
           HydratedPostCardView(
             post: post,
-            isPinned: isAuthorPinned(post.authorDID),
+            isPinned: isAccountSelected(post.authorDID),
             onTogglePin: { onTogglePinAuthor(post.authorDID) }
           )
         }
@@ -169,7 +169,7 @@ struct ScenePeekSheet: View {
         sections: memberSections,
         lineupHeading: lineupHeading(memberSections.lineup.count),
         profilesByDID: profilesByDID,
-        isAuthorPinned: isAuthorPinned,
+        isAccountSelected: isAccountSelected,
         onTogglePinAuthor: onTogglePinAuthor,
         onMemberAppear: onMemberAppear
       )

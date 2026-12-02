@@ -509,7 +509,7 @@ struct OnboardingIntelligenceTests {
 
     // Pin preview post author & adjust pace to Calm
     vm.togglePinAuthor(did: "did:plc:synthpreview1")
-    #expect(vm.isAuthorPinned("did:plc:synthpreview1"))
+    #expect(vm.isAccountSelected("did:plc:synthpreview1"))
     await vm.updatePace(.value_calm)
     #expect(vm.previewEstimatedDailyPosts == 22)
 
@@ -614,7 +614,7 @@ struct OnboardingIntelligenceTests {
     #expect(vm.pinnedDIDs.count == 200)
     vm.togglePinAuthor(did: "did:plc:synthpin201")
     #expect(vm.pinnedDIDs.count == 200)
-    #expect(!vm.isAuthorPinned("did:plc:synthpin201"))
+    #expect(!vm.isAccountSelected("did:plc:synthpin201"))
 
     // Exclusion cap = 500 (FIFO eviction preserves bounded payload)
     for idx in 1...505 {
@@ -1404,7 +1404,7 @@ struct OnboardingIntelligenceTests {
     let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
     vm.toggleCommunity(scene)
     vm.togglePinAuthor(did: "did:plc:synthanchor1")
-    #expect(vm.isAuthorPinned("did:plc:synthanchor1"))
+    #expect(vm.isAccountSelected("did:plc:synthanchor1"))
 
     await vm.advanceFromExplorerToSetup()
     #expect(vm.enabledFollowDIDs == ["did:plc:synthanchor1"])
@@ -1413,7 +1413,7 @@ struct OnboardingIntelligenceTests {
     vm.setFeedsOnlyMode(true)
     #expect(vm.enabledFollowDIDs.isEmpty)
     #expect(vm.pinnedDIDs.isEmpty)
-    #expect(!vm.isAuthorPinned("did:plc:synthanchor1"))
+    #expect(!vm.isAccountSelected("did:plc:synthanchor1"))
 
     // Select a different account (exiting feeds-only mode) and refresh through Feed Pace & Filters
     vm.toggleFollowAccount("did:plc:synthconvo1")
@@ -1503,6 +1503,63 @@ struct OnboardingIntelligenceTests {
     #expect(receipt != nil)
     #expect(interestSaves == 1)
     #expect(!model.isCommitting)
+  }
+
+  @Test("Interest changes can finish with no feeds or accounts selected", arguments: [true, false])
+  @MainActor
+  func interestOnlySetupCanFinish(removeLastSavedInterest: Bool) async {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(
+      service: service,
+      mode: .tuneExistingFeed,
+      initialInterests: removeLastSavedInterest ? ["nature"] : []
+    )
+    if removeLastSavedInterest {
+      model.toggleBlueskyInterest("nature")
+    } else {
+      model.addCustomTopic("SwiftUI")
+    }
+    #expect(model.canAdvanceFromExplorer)
+    await model.advanceFromExplorerToSetup()
+    for uri in model.selectedFeedURIs {
+      model.togglePinnedFeed(uri)
+    }
+    #expect(model.activeFollowCount == 0)
+    #expect(model.activePinnedFeedCount == 0)
+    #expect(model.canCommitSetup)
+
+    var saved: [String]?
+    let receipt = await model.commitStartingLineup(advanceToCelebration: false) { saved = $0 }
+    #expect(receipt != nil)
+    if removeLastSavedInterest {
+      #expect(saved == [])
+    } else {
+      #expect(saved?.contains("dev") == true)
+    }
+  }
+
+  @Test("Deselecting a final-step account in Peek removes it from the next solve and commit")
+  @MainActor
+  func deselectingFinalStepAccountInPeekClearsFollow() async throws {
+    let service = MockIntelligenceService()
+    let model = SceneOnboardingViewModel(service: service)
+    let pickedDID = "did:plc:synthanchor1"
+    await model.loadInitialCatalog()
+    let community = try #require(model.featuredCommunities.first { $0.communityId == 497 })
+    model.toggleCommunity(community)
+    await model.advanceFromExplorerToSetup()
+    model.toggleFollowAccount(pickedDID)
+    model.goBackOneBeat()
+    await model.openPeek(for: community)
+    #expect(model.isAccountSelected(pickedDID))
+
+    model.togglePinAuthor(did: pickedDID)
+    #expect(!model.isAccountSelected(pickedDID))
+    model.closePeek()
+    await model.advanceFromExplorerToSetup()
+    #expect(!model.enabledFollowDIDs.contains(pickedDID))
+    _ = await model.commitStartingLineup(advanceToCelebration: false)
+    #expect(service.committedFollows.isEmpty)
   }
 
   @Test("An interest save failure holds setup open and allows retry")

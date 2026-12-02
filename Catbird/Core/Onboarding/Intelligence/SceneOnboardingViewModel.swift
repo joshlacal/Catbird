@@ -248,6 +248,12 @@ public final class SceneOnboardingViewModel {
       || !customTopics.isEmpty
       || !selectedBlueskyInterests.isEmpty
       || individuallySelectedAccountCount > 0
+      || hasInterestChanges
+  }
+
+  var canCommitSetup: Bool {
+    hasPreparedSetup && !isSolvingBundle && !isCommitting
+      && (activeFollowCount > 0 || activePinnedFeedCount > 0 || hasInterestChanges)
   }
 
   public var matchedSearchTopicLenses: [OnboardingTopicLens] {
@@ -328,6 +334,15 @@ public final class SceneOnboardingViewModel {
       }
     }
     return ordered
+  }
+
+  var hasInterestChanges: Bool {
+    let initialKeys = initialInterests.compactMap { raw -> String? in
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return nil }
+      return (BlueskyInterests.normalizedID(trimmed) ?? trimmed).lowercased()
+    }
+    return Set(interestsToPersist.map { $0.lowercased() }) != Set(initialKeys)
   }
 
   public var selectedCommunities: [BlueCatbirdIntelDefs.CommunitySummary] {
@@ -1188,12 +1203,12 @@ public final class SceneOnboardingViewModel {
 
   public func togglePinAuthor(did: String) {
     guard !did.isEmpty else { return }
-    if pinnedDIDs.contains(did) {
+    if isAccountSelected(did) {
       pinnedDIDs.remove(did)
       orderedPinnedDIDs.removeAll { $0 == did }
-      if !explicitlyEnabledDIDs.contains(did) {
-        enabledFollowDIDs.remove(did)
-      }
+      explicitlyEnabledDIDs.remove(did)
+      explicitlyDisabledDIDs.insert(did)
+      enabledFollowDIDs.remove(did)
       if errorBannerMessage == Self.maxPinnedBannerMessage {
         errorBannerMessage = nil
       }
@@ -1215,8 +1230,9 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  public func isAuthorPinned(_ did: String) -> Bool {
-    pinnedDIDs.contains(did)
+  public func isAccountSelected(_ did: String) -> Bool {
+    !explicitlyDisabledDIDs.contains(did)
+      && (pinnedDIDs.contains(did) || explicitlyEnabledDIDs.contains(did))
   }
 
   public func advanceToStartingLineup() async {

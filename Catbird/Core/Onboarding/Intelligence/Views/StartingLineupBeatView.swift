@@ -408,9 +408,7 @@ struct StartingLineupBeatView: View {
   // MARK: - Single Brand Finish Button Dock
 
   private var commitBottomDock: some View {
-    let hasSelection = viewModel.activeFollowCount > 0 || viewModel.activePinnedFeedCount > 0
-
-    return VStack(spacing: Space.sm) {
+    VStack(spacing: Space.sm) {
       Button {
         if let onCommitAndLaunch {
           onCommitAndLaunch()
@@ -421,7 +419,7 @@ struct StartingLineupBeatView: View {
         Text(commitButtonTitle)
       }
       .buttonStyle(.catbird(.brand, size: .lg, fullWidth: true, isLoading: viewModel.isCommitting))
-      .disabled(!hasSelection || viewModel.isCommitting || viewModel.isSolvingBundle)
+      .disabled(!viewModel.canCommitSetup)
       .accessibilityIdentifier("intel.lineup.commitButton")
 
       if let onSkipAll, viewModel.mode == .newAccountOnboarding {
@@ -461,7 +459,7 @@ struct StartingLineupBeatView: View {
       if accounts == 0 {
         return feeds > 0
           ? String(localized: "Pin \(feedPhrase)", comment: "Commit button title when pinning feeds only in Settings mode.")
-          : String(localized: "Done", comment: "Fallback commit button title when nothing is selected.")
+          : String(localized: "Save Interests", comment: "Commit button title when only interests changed in Settings mode.")
       }
       return String(
         localized: "Follow \(accountPhrase)",

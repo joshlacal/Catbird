@@ -481,7 +481,7 @@ struct WelcomeOnboardingSheetsModifier: ViewModifier {
             memberSections: vm.peekMemberSections,
             lineupHeading: { count in vm.peekLineupHeading(count: count) },
             profilesByDID: vm.sceneProfiles.profilesByDID,
-            isAuthorPinned: { did in vm.isAuthorPinned(did) },
+            isAccountSelected: { did in vm.isAccountSelected(did) },
             onTogglePick: { vm.toggleCommunity(peek.community) },
             onToggleBoost: { vm.toggleHeartBoost(for: peek.community) },
             onTogglePinAuthor: { did in vm.togglePinAuthor(did: did) },

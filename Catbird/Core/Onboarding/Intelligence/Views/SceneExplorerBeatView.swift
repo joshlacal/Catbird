@@ -486,6 +486,9 @@ struct SceneExplorerBeatView: View {
       if accounts > 0 {
         return SceneOnboardingViewModel.accountCount(accounts)
       }
+      if viewModel.hasInterestChanges {
+        return String(localized: "Interests changed", comment: "Bottom dock status after removing saved interests.")
+      }
       return String(localized: "Select a topic or group", comment: "Bottom dock prompt before any topics or groups are selected.")
     }
     let feedText = feeds == 1

@@ -8,7 +8,7 @@ struct ScenePeekMembersSection: View {
   let sections: SceneOnboardingViewModel.PeekMemberSections
   let lineupHeading: String
   let profilesByDID: [String: HydratedRecommendedProfile]
-  let isAuthorPinned: (String) -> Bool
+  let isAccountSelected: (String) -> Bool
   let onTogglePinAuthor: (String) -> Void
   let onMemberAppear: (String) -> Void
 
@@ -69,7 +69,7 @@ struct ScenePeekMembersSection: View {
         ScenePeekMemberRow(
           member: member,
           profile: profilesByDID[didString],
-          isPinned: isAuthorPinned(didString),
+          isPinned: isAccountSelected(didString),
           onTogglePin: { onTogglePinAuthor(didString) }
         )
         .onAppear { onMemberAppear(didString) }

@@ -113,7 +113,7 @@ struct TimelinePreviewBeatView: View {
         ForEach(viewModel.previewPosts) { post in
           HydratedPostCardView(
             post: post,
-            isPinned: viewModel.isAuthorPinned(post.authorDID),
+            isPinned: viewModel.isAccountSelected(post.authorDID),
             onTogglePin: { viewModel.togglePinAuthor(did: post.authorDID) }
           )
         }
@@ -123,7 +123,7 @@ struct TimelinePreviewBeatView: View {
         ForEach(viewModel.previewPosts) { post in
           HydratedPostCardView(
             post: post,
-            isPinned: viewModel.isAuthorPinned(post.authorDID),
+            isPinned: viewModel.isAccountSelected(post.authorDID),
             onTogglePin: { viewModel.togglePinAuthor(did: post.authorDID) }
           )
         }
