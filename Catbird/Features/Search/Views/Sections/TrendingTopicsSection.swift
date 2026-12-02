@@ -150,13 +150,13 @@ struct TrendingTopicsSection: View {
     // Extract the row view to a separate function
     private func topicRow(topic: AppBskyUnspeccedDefs.TrendView) -> some View {
         Button {
-            // Create a full URL from the relative path
-            if topic.link.starts(with: "http"), let fullURL = URL(string: topic.link) {
+            if let uri = appState.seedTrendingFeedPlaceholder(for: topic) {
+                sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+            } else if topic.link.starts(with: "http"), let fullURL = URL(string: topic.link) {
                 _ = sceneContext.urlHandler.handle(fullURL, tabIndex: 1)
             } else if let url = URL(string: "https://bsky.app\(topic.link)") {
                 _ = sceneContext.urlHandler.handle(url, tabIndex: 1)
             }
-            
         } label: {
             topicLabel(topic)
         }

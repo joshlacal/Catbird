@@ -311,7 +311,7 @@ private struct InlineTopicSummaryLine: View {
 }
 
     let topics: [AppBskyUnspeccedDefs.TrendView]
-    let onSelect: (String) -> Void
+    let onSelect: (AppBskyUnspeccedDefs.TrendView) -> Void
     
     // Get unique categories from topics
     private var categories: [String] {
@@ -465,9 +465,7 @@ private struct InlineTopicSummaryLine: View {
     
     private func topicCard(topic: AppBskyUnspeccedDefs.TrendView) -> some View {
         Button {
-            if let url = URL(string: topic.link, relativeTo: URL(string: "https://bsky.app"))?.absoluteURL {
-                onSelect(url.absoluteString)
-            }
+            onSelect(topic)
             dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 16) {
@@ -504,9 +502,7 @@ private struct InlineTopicSummaryLine: View {
 
     private func compactTopicCard(topic: AppBskyUnspeccedDefs.TrendView) -> some View {
         Button {
-            if let url = URL(string: topic.link, relativeTo: URL(string: "https://bsky.app"))?.absoluteURL {
-                onSelect(url.absoluteString)
-            }
+            onSelect(topic)
             dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 12) {

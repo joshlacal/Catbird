@@ -269,6 +269,7 @@ public struct WelcomeOnboardingView: View {
         }
         .sheet(isPresented: $isShowingFeedDiscovery) {
             AddFeedSheet(onOpen: { feed in
+                appState.feedGeneratorInfoCache.store(feed)
                 finishOnboarding()
                 sceneContext.navigationManager.navigate(to: .feed(feed.uri))
             })

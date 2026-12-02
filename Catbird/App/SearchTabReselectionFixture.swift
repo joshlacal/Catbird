@@ -24,6 +24,9 @@ struct SearchTabReselectionFixture: View {
   static let hashtagArgument = "--search-visual-hashtag"
   static let moderatedHashtagArgument = "--search-visual-hashtag-moderated-page"
   static let profileArgument = "--search-visual-profile"
+  /// Seeds a `trending.bsky.app` topic, `getFeedGenerator(s)` responses, and local feed posts
+  /// so `FeedScreen` mounts `FeedScreenMetadataHeader` above rendered posts without auth.
+  static let feedScreensArgument = "--search-visual-feed-screens"
   /// Adds a notification that another account reposted the viewer's post, for the repost
   /// menu and notification tab-switch journeys.
   static let repostNotificationArgument = "--repost-notification-fixture"
@@ -81,6 +84,7 @@ struct SearchTabReselectionFixture: View {
       let hashtag = arguments.contains(Self.hashtagArgument)
       let moderatedHashtag = arguments.contains(Self.moderatedHashtagArgument)
       let profile = arguments.contains(Self.profileArgument)
+      let feedScreens = arguments.contains(Self.feedScreensArgument)
       let repostNotification = arguments.contains(Self.repostNotificationArgument)
       // Each launch starts on the timeline; Home otherwise restores the previous run's feed.
       UserDefaults.standard.removeObject(forKey: "lastSelectedFeed_\(Self.accountDID)")
@@ -88,7 +92,8 @@ struct SearchTabReselectionFixture: View {
       preparationStage = "local transport"
       try SearchTabLocalProtocol.prepare(visual: visual, topics: topics,
                                          hashtag: hashtag, moderatedHashtag: moderatedHashtag,
-                                         profile: profile, repostNotification: repostNotification)
+                                         profile: profile, feedScreens: feedScreens,
+                                         repostNotification: repostNotification)
       if visual {
         let queryCount = arguments.contains(Self.shortHistoryArgument) ? 1
           : arguments.contains(Self.overflowHistoryArgument) ? 10 : nil
@@ -112,10 +117,10 @@ struct SearchTabReselectionFixture: View {
       state.composerDraftManager.configureForTesting(modelContext: memory.mainContext)
       // The seeded library rows below belong to the fixture account; feed library actions refuse a
       // row from any other account.
-      if visual || topics || hashtag || profile {
+      if visual || topics || hashtag || profile || feedScreens {
         state.preferencesManager.configure(accountDID: state.userDID)
       }
-      if topics || hashtag || profile {
+      if topics || hashtag || profile || feedScreens {
         state.preferencesManager.updateClient(client)
       }
       state.preferencesManager.setModelContext(memory.mainContext)
@@ -159,6 +164,11 @@ struct SearchTabReselectionFixture: View {
       let home = FeedStateStore.shared.stateManager(for: .timeline, appState: state)
       preparationStage = "timeline restore"
       await home.restorePersistedPosts(rows, cursor: nil)
+      if feedScreens {
+        preparationStage = "feed screens restore"
+        state.appSettings.showTrendingTopics = true
+        try await SearchTrendingPayloads.restoreFeedScreenPosts(in: state)
+      }
       preparationStage = "scene context"
       let scene = SceneNavigationContext(appState: state, sceneID: UUID())
       if profile {
@@ -198,11 +208,14 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) private static var timelineReads = 0
   nonisolated(unsafe) private static var hashtagResponses: [String: Data] = [:]
   nonisolated(unsafe) private static var hashtagRequests: [[String: String]] = []
+  nonisolated(unsafe) private static var feedGeneratorResponses: [String: Data] = [:]
+  nonisolated(unsafe) private static var feedGeneratorPayloads: [String: [String: Any]] = [:]
 
   @MainActor
   static func prepare(visual: Bool = false, topics: Bool = false,
                       hashtag: Bool = false, moderatedHashtag: Bool = false,
-                      profile: Bool = false, repostNotification: Bool = false) throws {
+                      profile: Bool = false, feedScreens: Bool = false,
+                      repostNotification: Bool = false) throws {
     let timestamp = ISO8601DateFormatter().string(from: Date())
     func post(_ index: Int, text: String) -> [String: Any] {
       ["uri": "at://did:plc:searchtabfixtureauthor/app.bsky.feed.post/row\(index)",
@@ -232,7 +245,14 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
       "app.bsky.bookmark.getBookmarks": ["bookmarks": []]
     ]
     var merged = visual ? payloads.merging(SearchVisualPayloads.make(timestamp: timestamp, post: post)) { $1 } : payloads
-    if topics { merged.merge(SearchTrendingPayloads.make(post: post)) { $1 } }
+    if topics || feedScreens {
+      let trendPayloads = SearchTrendingPayloads.make(post: post, includeFeedScreens: feedScreens)
+      if topics {
+        merged.merge(trendPayloads) { $1 }
+      } else if let trends = trendPayloads["app.bsky.unspecced.getTrends"] {
+        merged["app.bsky.unspecced.getTrends"] = trends
+      }
+    }
     if hashtag {
       merged["app.bsky.graph.getMutes"] = [
         "mutes": moderatedHashtag ? [SearchHashtagPayloads.mutedProfile] : []
@@ -280,10 +300,26 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
       ? try SearchHashtagPayloads.make(timestamp: timestamp, moderated: moderatedHashtag, post: post)
         .mapValues { try JSONSerialization.data(withJSONObject: $0) }
       : [:]
-    let localImages = topics ? SearchTrendingPayloads.images().compactMapValues { $0.pngData() } : [:]
+    let localImages = (topics || feedScreens) ? SearchTrendingPayloads.images().compactMapValues { $0.pngData() } : [:]
+    var generatorResponses: [String: Data] = [:]
+    var generatorObjects: [String: [String: Any]] = [:]
+    if feedScreens {
+      let allGenerators = [
+        SearchTrendingPayloads.trendingGenerator(timestamp: timestamp),
+        SearchTrendingPayloads.localTopicGenerator(timestamp: timestamp)
+      ] + SearchVisualPayloads.feedGenerators(timestamp: timestamp)
+      for generator in allGenerators {
+        guard let uri = generator["uri"] as? String else { continue }
+        generatorObjects[uri] = generator
+        generatorResponses[uri] = try JSONSerialization.data(
+          withJSONObject: ["view": generator, "isOnline": true, "isValid": true]
+        )
+      }
+    }
     lock.withLock {
       responses = encoded; images = localImages; searches = 0; timelineReads = 0
       hashtagResponses = hashtagData; hashtagRequests = []
+      feedGeneratorResponses = generatorResponses; feedGeneratorPayloads = generatorObjects
     }
   }
 
@@ -333,6 +369,19 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
         Self.hashtagRequests.append(query)
         let key = SearchHashtagPayloads.responseKey(query)
         return Self.hashtagResponses[key]
+      }
+      if method == "app.bsky.feed.getFeedGenerator", !Self.feedGeneratorResponses.isEmpty {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let feedURI = items.first(where: { $0.name == "feed" })?.value {
+          return Self.feedGeneratorResponses[feedURI]
+        }
+        return Data?.none
+      }
+      if method == "app.bsky.feed.getFeedGenerators", !Self.feedGeneratorPayloads.isEmpty {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let requested = items.filter { $0.name == "feeds" }.compactMap(\.value)
+        let matched = requested.compactMap { Self.feedGeneratorPayloads[$0] }
+        return try? JSONSerialization.data(withJSONObject: ["feeds": matched])
       }
       guard let data = Self.responses[method] else { return Data?.none }
       if method == "app.bsky.feed.searchPostsV2" { Self.searches += 1 }
@@ -391,7 +440,7 @@ private enum SearchVisualHistory {
 
 /// Typeahead profiles, popular feeds, a pinned saved feed and preview posts.
 private enum SearchVisualPayloads {
-  static func make(timestamp: String, post: (Int, String) -> [String: Any]) -> [String: [String: Any]] {
+  static func feedGenerators(timestamp: String) -> [[String: Any]] {
     let creator: [String: Any] = ["did": "did:plc:searchvisualcreator", "handle": "spacecowboy17.test",
                                   "displayName": "Space Cowboy"]
     func feed(_ index: Int, _ name: String, _ description: String) -> [String: Any] {
@@ -400,7 +449,7 @@ private enum SearchVisualPayloads {
        "did": "did:web:feeds.search-visual.test", "creator": creator, "displayName": name,
        "description": description, "likeCount": 1200 - index * 100, "indexedAt": timestamp]
     }
-    let feeds = [
+    return [
       feed(0, "For You", "A personalized algorithmic feed based on your likes."),
       feed(1, "Quiet Posters", "Posts from people you follow who post less often, so they don’t get lost in the timeline."),
       feed(2, "Science", "Research, papers and field notes from working scientists."),
@@ -408,6 +457,10 @@ private enum SearchVisualPayloads {
       feed(4, "Digital Art", "Illustration, comics, watercolor, and indie photography."),
       feed(5, "Breaking News", "Live dispatches from journalists and reporters worldwide.")
     ]
+  }
+
+  static func make(timestamp: String, post: (Int, String) -> [String: Any]) -> [String: [String: Any]] {
+    let feeds = feedGenerators(timestamp: timestamp)
     let texts = [
       "last pic in the van! gg",
       "new pds who this\n\n(my account is now on a new host!!!)",
@@ -525,19 +578,77 @@ private enum SearchHashtagPayloads {
 private enum SearchTrendingPayloads {
   static let title = "Local Night Sky"
   static let link = "/profile/did:plc:searchtrendcreator/feed/localtopic"
+  static let localTopicURI = "at://did:plc:searchtrendcreator/app.bsky.feed.generator/localtopic"
+  static let trendingFeedTitle = "Solar Eclipse"
+  static let trendingFeedLink = "/profile/trending.bsky.app/feed/solareclipse"
+  static let trendingFeedURI = "at://did:plc:qrz3lhbyuxbeilrc6nekdqme/app.bsky.feed.generator/solareclipse"
+  static let trendingFeedDescription = "Observers across North America share eclipse photos, totality videos, and live sky-watching reports as the shadow crosses the continent."
+  static let scienceFeedURI = "at://did:plc:searchvisualcreator/app.bsky.feed.generator/feed2"
 
-  static func make(post: (Int, String) -> [String: Any]) -> [String: [String: Any]] {
+  static func trendingGenerator(timestamp: String) -> [String: Any] {
+    [
+      "uri": trendingFeedURI,
+      "cid": CID.fromDAGCBOR(Data("search-visual-trending-solareclipse".utf8)).string,
+      "did": "did:web:trending.bsky.app",
+      "creator": [
+        "did": "did:plc:qrz3lhbyuxbeilrc6nekdqme",
+        "handle": "trending.bsky.app",
+        "displayName": "Bluesky Trending"
+      ],
+      "displayName": trendingFeedTitle,
+      "description": trendingFeedDescription,
+      "likeCount": 0,
+      "acceptsInteractions": true,
+      "indexedAt": timestamp
+    ]
+  }
+
+  static func localTopicGenerator(timestamp: String) -> [String: Any] {
+    [
+      "uri": localTopicURI,
+      "cid": CID.fromDAGCBOR(Data("search-visual-local-topic".utf8)).string,
+      "did": "did:web:feeds.search-trend.test",
+      "creator": [
+        "did": "did:plc:searchtrendcreator",
+        "handle": "skywatch.test",
+        "displayName": "Sky Watch"
+      ],
+      "displayName": title,
+      "description": "Local observers share clear views of the night sky, compare telescope notes, and explain how to spot the brightest planets from the city.",
+      "likeCount": 420,
+      "acceptsInteractions": true,
+      "indexedAt": timestamp
+    ]
+  }
+
+  static func make(post: (Int, String) -> [String: Any], includeFeedScreens: Bool = false) -> [String: [String: Any]] {
     let actors: [[String: Any]] = (0..<3).map { index in
       ["did": "did:plc:searchtrendactor\(index)", "handle": "observer\(index).test",
        "displayName": "Local Observer \(index + 1)",
        "avatar": "https://127.0.0.1/fixture/trend-avatar-\(index).png"]
     }
-    let trend: [String: Any] = [
+    let startedAt = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-7200))
+    let localTrend: [String: Any] = [
       "topic": "local-night-sky", "displayName": title, "link": link,
       "description": "Local observers share clear views of the night sky, compare telescope notes, and explain how to spot the brightest planets from the city.",
-      "startedAt": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-7200)),
+      "startedAt": startedAt,
       "postCount": 12400, "status": "hot", "category": "science", "actors": actors
     ]
+    var trends: [[String: Any]] = [localTrend]
+    if includeFeedScreens {
+      let trendingTopic: [String: Any] = [
+        "topic": "solar-eclipse",
+        "displayName": trendingFeedTitle,
+        "link": trendingFeedLink,
+        "description": trendingFeedDescription,
+        "startedAt": startedAt,
+        "postCount": 18600,
+        "status": "hot",
+        "category": "science",
+        "actors": actors
+      ]
+      trends.insert(trendingTopic, at: 0)
+    }
     let posts: [[String: Any]] = (0..<3).map { index in
       var item = post(300 + index, "Local topic preview \(index + 1)")
       item["author"] = actors[index]
@@ -547,8 +658,83 @@ private enum SearchTrendingPayloads {
       ]]
       return ["post": item]
     }
-    return ["app.bsky.unspecced.getTrends": ["trends": [trend]],
+    return ["app.bsky.unspecced.getTrends": ["trends": trends],
             "app.bsky.feed.getFeed": ["feed": posts]]
+  }
+
+  @MainActor
+  static func restoreFeedScreenPosts(in state: AppState) async throws {
+    let eclipseSpecs: [(did: String, handle: String, name: String, text: String, likes: Int, replies: Int, reposts: Int)] = [
+      ("did:plc:eclipseauthor0", "skywatch.test", "Elena Ortiz",
+       "Totality just swept across the ridge — temperature dropped ten degrees and Venus popped out immediately.", 428, 25, 21),
+      ("did:plc:eclipseauthor1", "astroclub.test", "Marcus Chen",
+       "Wild seeing the 360-degree sunset horizon all the way around the valley. Best four minutes of the year.", 1840, 39, 119),
+      ("did:plc:eclipseauthor2", "fieldnotes.test", "Nadia Patel",
+       "Shadow bands rippled across the white sheet right before second contact. Managed to catch them on video too.", 612, 18, 44),
+      ("did:plc:eclipseauthor3", "opticslab.test", "Samira Brooks",
+       "Prominences along the southern limb were bright enough to spot naked-eye once the solar filter came off.", 935, 31, 62),
+      ("did:plc:eclipseauthor4", "weatherdesk.test", "Devon Alvarez",
+       "High cirrus thinned out fifteen minutes before totality. Everyone at the overlook cheered at once.", 274, 12, 19)
+    ]
+    let scienceSpecs: [(did: String, handle: String, name: String, text: String, likes: Int, replies: Int, reposts: Int)] = [
+      ("did:plc:scienceauthor0", "geolab.test", "Dr. Priya Nair",
+       "New core samples from the abyssal plain preserve millimeter-scale dust layers spanning 400,000 years.", 512, 22, 68),
+      ("did:plc:scienceauthor1", "botanyfield.test", "Hannah Kim",
+       "Alpine cushion plants act as tiny thermal shelters that increase neighboring seedling survival by 3x.", 389, 14, 41),
+      ("did:plc:scienceauthor2", "spectroscopy.test", "Tomasz Nowak",
+       "Updated atmospheric spectra confirm strong water-vapor absorption bands on the temperate sub-Neptune.", 790, 29, 95),
+      ("did:plc:scienceauthor3", "marinebio.test", "Claire Moreau",
+       "Hydrophone arrays recorded a completely new foraging call sequence off the continental shelf this spring.", 264, 11, 27),
+      ("did:plc:scienceauthor4", "materials.test", "Kenji Sato",
+       "Open-source benchmark dataset for solid-state electrolyte conductivity is live with reproducible notebooks.", 448, 17, 53)
+    ]
+    try await restorePosts(eclipseSpecs, forFeedURI: trendingFeedURI, keyPrefix: "eclipse", in: state)
+    try await restorePosts(scienceSpecs, forFeedURI: scienceFeedURI, keyPrefix: "science", in: state)
+  }
+
+  @MainActor
+  private static func restorePosts(
+    _ specs: [(did: String, handle: String, name: String, text: String, likes: Int, replies: Int, reposts: Int)],
+    forFeedURI feedURIString: String,
+    keyPrefix: String,
+    in state: AppState
+  ) async throws {
+    let uri = try ATProtocolURI(uriString: feedURIString)
+    let fetchType: FetchType = .feed(uri)
+    let now = Date()
+    let iso = ISO8601DateFormatter()
+    let payload: [[String: Any]] = specs.enumerated().map { index, spec in
+      let createdAt = iso.string(from: now.addingTimeInterval(-Double((index + 1) * 900)))
+      let postObj: [String: Any] = [
+        "uri": "at://\(spec.did)/app.bsky.feed.post/\(keyPrefix)\(index)",
+        "cid": CID.fromDAGCBOR(Data("search-visual-\(keyPrefix)-\(index)".utf8)).string,
+        "author": [
+          "did": spec.did,
+          "handle": spec.handle,
+          "displayName": spec.name
+        ],
+        "record": [
+          "$type": "app.bsky.feed.post",
+          "text": spec.text,
+          "createdAt": createdAt
+        ],
+        "indexedAt": createdAt,
+        "replyCount": spec.replies,
+        "repostCount": spec.reposts,
+        "likeCount": spec.likes
+      ]
+      return ["post": postObj]
+    }
+    let data = try JSONSerialization.data(withJSONObject: payload)
+    let feedPosts = try JSONDecoder().decode([AppBskyFeedDefs.FeedViewPost].self, from: data)
+    let rows = feedPosts.enumerated().compactMap { index, post in
+      CachedFeedViewPost(from: post, feedType: fetchType.identifier, feedOrder: index)
+    }
+    guard rows.count == feedPosts.count, !rows.isEmpty else {
+      throw URLError(.cannotDecodeContentData)
+    }
+    let manager = FeedStateStore.shared.stateManager(for: fetchType, appState: state)
+    await manager.restorePersistedPosts(rows, cursor: nil)
   }
 
   @MainActor

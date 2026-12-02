@@ -1161,15 +1161,17 @@ struct RefinedSearchView: View {
         }
     }
     
-    private func handleTopicSelection(_ term: String) {
-        // If term looks like a trending topic link, route directly to the feed via URLHandler
-        if term.hasPrefix("http://") || term.hasPrefix("https://") {
-            if let url = URL(string: term) {
-                _ = sceneContext.urlHandler.handle(url)
-                return
-            }
+    private func handleTopicSelection(_ topic: AppBskyUnspeccedDefs.TrendView) {
+        if let uri = appState.seedTrendingFeedPlaceholder(for: topic) {
+            sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+            return
+        }
+        if let url = URL(string: topic.link, relativeTo: URL(string: "https://bsky.app"))?.absoluteURL {
+            _ = sceneContext.urlHandler.handle(url, tabIndex: 1)
+            return
         }
         if let client = appState.atProtoClient {
+            let term = topic.displayName.isEmpty ? topic.topic : topic.displayName
             searchText = term
             viewModel.searchQuery = term
             viewModel.commitSearch(client: client)
