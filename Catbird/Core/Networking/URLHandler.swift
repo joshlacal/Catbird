@@ -137,7 +137,7 @@ final class URLHandler {
         let requestConfigurationID = configurationID
         // Keep this request's tab stable across asynchronous resolution.
         let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
-        logger.info("📲 URLHandler processing URL: \(url.absoluteString, privacy: .private)")
+        logger.info("📲 URLHandler processing URL for host \(url.host ?? "none", privacy: .private)")
 
         // OAuth callbacks, external intents, and custom schemes are handled
         // synchronously; entity/web URLs are dispatched asynchronously.
@@ -165,7 +165,7 @@ final class URLHandler {
             Task {
                 let handled = await routeResolvedURL(url, tabIndex: effectiveTabIndex, configurationID: requestConfigurationID)
                 if !handled {
-                    logger.warning("❓ URL not recognized: \(url.absoluteString, privacy: .private)")
+                    logger.warning("❓ URL not recognized for host \(url.host ?? "none", privacy: .private)")
                 }
             }
             return .handled
@@ -192,7 +192,7 @@ final class URLHandler {
         let requestConfigurationID = configurationID
         // Keep this request's tab stable across asynchronous resolution.
         let effectiveTabIndex = tabIndex ?? navigationManager?.currentTabIndex
-        logger.info("📲 URLHandler handleURL: \(url.absoluteString, privacy: .private)")
+        logger.info("📲 URLHandler handling URL for host \(url.host ?? "none", privacy: .private)")
 
         if isOAuthCallbackURL(url) {
             handleOAuthCallback(url)
