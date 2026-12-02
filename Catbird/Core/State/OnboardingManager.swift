@@ -42,7 +42,7 @@ final class OnboardingManager {
   }
 
   /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
-  /// Step 2 (`Feeds & Accounts`) restores the chosen topics, groups, and account selections.
+  /// Step 2 (`Feeds & Accounts`) restores the chosen topics, groups, feeds, and accounts.
   public struct ExplorerSelectionSnapshot: Codable, Equatable, Sendable {
     public struct PickedCommunity: Codable, Equatable, Sendable {
       public let communityId: Int
@@ -66,12 +66,25 @@ final class OnboardingManager {
       }
     }
 
+    public struct FeedChoices: Codable, Equatable, Sendable {
+      public let selectedURIs: [String]
+      public let deselectedURIs: [String]
+      public let introducedDefaultURIs: [String]
+
+      public init(selectedURIs: [String], deselectedURIs: [String], introducedDefaultURIs: [String]) {
+        self.selectedURIs = selectedURIs
+        self.deselectedURIs = deselectedURIs
+        self.introducedDefaultURIs = introducedDefaultURIs
+      }
+    }
+
     public var communities: [PickedCommunity]
     public var topicLensSlugs: [String]
     public var customTopics: [String]
     public var pinnedDIDs: [String]
     public var blueskyInterestIDs: [String]?
     public var followChoices: FollowChoices?
+    public var feedChoices: FeedChoices?
 
     public init(
       communities: [PickedCommunity] = [],
@@ -79,7 +92,8 @@ final class OnboardingManager {
       customTopics: [String] = [],
       pinnedDIDs: [String] = [],
       blueskyInterestIDs: [String]? = nil,
-      followChoices: FollowChoices? = nil
+      followChoices: FollowChoices? = nil,
+      feedChoices: FeedChoices? = nil
     ) {
       self.communities = communities
       self.topicLensSlugs = topicLensSlugs
@@ -87,6 +101,7 @@ final class OnboardingManager {
       self.pinnedDIDs = pinnedDIDs
       self.blueskyInterestIDs = blueskyInterestIDs
       self.followChoices = followChoices
+      self.feedChoices = feedChoices
     }
   }
   

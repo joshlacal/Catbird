@@ -1456,7 +1456,7 @@ struct OnboardingIntelligenceTests {
     #expect(resumed.interestsToPersist == ["animals"])
   }
 
-  @Test("Topic-only setup keeps an explicitly selected Peek account through commit")
+  @Test("A sole Peek-selected account advances to setup and survives commit")
   @MainActor
   func topicOnlySetupKeepsPeekAccount() async throws {
     let service = MockIntelligenceService()
@@ -1464,10 +1464,10 @@ struct OnboardingIntelligenceTests {
     await model.loadInitialCatalog()
 
     let community = try #require(model.featuredCommunities.first { $0.communityId == 497 })
-    model.addCustomTopic("Netflix")
     await model.openPeek(for: community)
     let pickedDID = "did:plc:synthanchor1"
     model.togglePinAuthor(did: pickedDID)
+    #expect(model.canAdvanceFromExplorer)
     await model.advanceFromExplorerToSetup()
 
     #expect(model.currentSelectionsPayload.isEmpty)
@@ -1554,6 +1554,22 @@ struct OnboardingIntelligenceTests {
     await cleared.advanceFromExplorerToSetup()
     #expect(cleared.isFeedsOnlyMode)
     #expect(cleared.enabledFollowDIDs.isEmpty)
+  }
+
+  @Test("Resumed setup keeps a default feed unchecked")
+  @MainActor
+  func explorerSnapshotKeepsFeedChoices() async {
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
+    original.addCustomTopic("Netflix")
+    await original.advanceFromExplorerToSetup()
+    original.togglePinnedFeed(OnboardingTopicLensCatalog.discoverFeedURI)
+    #expect(!original.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+
+    let resumed = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await resumed.restoreExplorerSnapshot(original.exportExplorerSnapshot())
+    await resumed.advanceFromExplorerToSetup()
+    #expect(!resumed.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(resumed.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
   }
 
   @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")

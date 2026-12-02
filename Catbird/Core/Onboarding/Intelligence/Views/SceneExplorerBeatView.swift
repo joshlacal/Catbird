@@ -482,6 +482,10 @@ struct SceneExplorerBeatView: View {
     let feeds = viewModel.activeTopicLenses.count
     let custom = viewModel.customTopics.count
     if scenes == 0 && feeds == 0 && custom == 0 && viewModel.selectedBlueskyInterests.isEmpty {
+      let accounts = viewModel.individuallySelectedAccountCount
+      if accounts > 0 {
+        return SceneOnboardingViewModel.accountCount(accounts)
+      }
       return String(localized: "Select a topic or group", comment: "Bottom dock prompt before any topics or groups are selected.")
     }
     let feedText = feeds == 1

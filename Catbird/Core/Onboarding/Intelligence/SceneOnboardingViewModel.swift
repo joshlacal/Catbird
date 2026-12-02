@@ -237,11 +237,16 @@ public final class SceneOnboardingViewModel {
     selectionWeights.values.filter { $0 >= 2 }.count
   }
 
+  var individuallySelectedAccountCount: Int {
+    pinnedDIDs.union(explicitlyEnabledDIDs).subtracting(explicitlyDisabledDIDs).count
+  }
+
   public var canAdvanceFromExplorer: Bool {
     !orderedSelectedCommunityIds.isEmpty
       || !selectedTopicLenses.isEmpty
       || !customTopics.isEmpty
       || !selectedBlueskyInterests.isEmpty
+      || individuallySelectedAccountCount > 0
   }
 
   public var matchedSearchTopicLenses: [OnboardingTopicLens] {
@@ -796,8 +801,7 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  /// Exports Step 1 (`Choose Topics`) selections so `WelcomeOnboardingView` can resume Step 2
-  /// (`Feeds & Accounts`) after an app restart without losing picked groups, lenses, or pins.
+  /// Exports the user's choices so `WelcomeOnboardingView` can resume Feeds & Accounts.
   func exportExplorerSnapshot() -> OnboardingManager.ExplorerSelectionSnapshot {
     let communities = orderedSelectedCommunityIds
       .prefix(Self.maxSelectedCommunities)
@@ -818,11 +822,16 @@ public final class SceneOnboardingViewModel {
         enabledDIDs: explicitlyEnabledDIDs.sorted(),
         disabledDIDs: explicitlyDisabledDIDs.sorted(),
         isFeedsOnlyMode: isFeedsOnlyMode
+      ),
+      feedChoices: .init(
+        selectedURIs: selectedFeedURIs.sorted(),
+        deselectedURIs: explicitlyDeselectedFeedURIs.sorted(),
+        introducedDefaultURIs: introducedDefaultFeedURIs.sorted()
       )
     )
   }
 
-  /// Restores persisted Step 1 (`Choose Topics`) selections before solving a resumed Step 2 lineup.
+  /// Restores the saved choices before solving a resumed setup lineup.
   func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
     if let interestIDs = snapshot.blueskyInterestIDs {
       selectedBlueskyInterests = Set(interestIDs.compactMap(BlueskyInterests.normalizedID))
@@ -842,6 +851,11 @@ public final class SceneOnboardingViewModel {
     }
     for topic in snapshot.customTopics {
       addCustomTopic(topic)
+    }
+    if let choices = snapshot.feedChoices {
+      selectedFeedURIs = Set(choices.selectedURIs)
+      explicitlyDeselectedFeedURIs = Set(choices.deselectedURIs)
+      introducedDefaultFeedURIs = Set(choices.introducedDefaultURIs)
     }
     for pick in snapshot.communities.prefix(Self.maxSelectedCommunities) {
       let cid = pick.communityId
