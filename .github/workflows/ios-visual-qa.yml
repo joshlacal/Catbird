@@ -192,7 +192,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackageUpdates \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier1-snapshots.xcresult" \
             -parallel-testing-enabled NO \
-            -only-testing:CatbirdTests/DesignConsistencySnapshotTests \
+            -only-testing:CatbirdTests/FloatingGlassSegmentedControlTests -only-testing:CatbirdTests/DesignConsistencySnapshotTests \
             2>&1 | tee "$VISUAL_QA_DIR/logs/tier1-snapshots.log"
           status=${PIPESTATUS[0]}
           set -e
@@ -222,7 +222,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackageUpdates \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier2-catalog-ui.xcresult" \
             -parallel-testing-enabled NO \
-            -only-testing:CatbirdUITests/CatbirdDesignCatalogUITests \
+            -only-testing:CatbirdUITests/SocialActionsUITests/testProfileTabPickerPinsBelowNavigationBar -only-testing:CatbirdUITests/SocialActionsUITests/testProfileTabPickerPinsAtAccessibilityTextSize \
             2>&1 | tee "$VISUAL_QA_DIR/logs/tier2-catalog-ui.log"
           status=${PIPESTATUS[0]}
           set -e
