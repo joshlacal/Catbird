@@ -58,11 +58,21 @@ final class OnboardingManager {
       public let enabledDIDs: [String]
       public let disabledDIDs: [String]
       public let isFeedsOnlyMode: Bool
+      public let originalsOnlyOverrides: [String: Bool]?
+      public let excludedDIDs: [String]?
 
-      public init(enabledDIDs: [String], disabledDIDs: [String], isFeedsOnlyMode: Bool) {
+      public init(
+        enabledDIDs: [String],
+        disabledDIDs: [String],
+        isFeedsOnlyMode: Bool,
+        originalsOnlyOverrides: [String: Bool]? = nil,
+        excludedDIDs: [String]? = nil
+      ) {
         self.enabledDIDs = enabledDIDs
         self.disabledDIDs = disabledDIDs
         self.isFeedsOnlyMode = isFeedsOnlyMode
+        self.originalsOnlyOverrides = originalsOnlyOverrides
+        self.excludedDIDs = excludedDIDs
       }
     }
 

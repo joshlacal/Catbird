@@ -97,10 +97,11 @@ public final class SceneOnboardingViewModel {
   @ObservationIgnored private var searchGeneration: UInt64 = 0
   /// Counts lineup solves, so a slower earlier solve cannot overwrite a newer one.
   @ObservationIgnored private var solveGeneration: UInt64 = 0
-  @ObservationIgnored private var orderedPinnedDIDs: [String] = []
-  @ObservationIgnored private var orderedExcludedDIDs: [String] = []
-  @ObservationIgnored private var explicitlyEnabledDIDs: Set<String> = []
-  @ObservationIgnored private var explicitlyDisabledDIDs: Set<String> = []
+  private var orderedPinnedDIDs: [String] = []
+  private var orderedExcludedDIDs: [String] = []
+  private var explicitlyEnabledDIDs: Set<String> = []
+  private var explicitlyDisabledDIDs: Set<String> = []
+  private var originalsOnlyOverrides: [String: Bool] = [:]
   @ObservationIgnored private var explicitlyDeselectedFeedURIs: Set<String> = []
   @ObservationIgnored private var introducedDefaultFeedURIs: Set<String> = []
   @ObservationIgnored private var visitedIntermediateBeat: Bool = false
@@ -675,6 +676,7 @@ public final class SceneOnboardingViewModel {
     orderedExcludedDIDs = []
     explicitlyEnabledDIDs = []
     explicitlyDisabledDIDs = []
+    originalsOnlyOverrides = [:]
     explicitlyDeselectedFeedURIs = []
     introducedDefaultFeedURIs = []
     enabledFollowDIDs = []
@@ -821,7 +823,9 @@ public final class SceneOnboardingViewModel {
       followChoices: .init(
         enabledDIDs: explicitlyEnabledDIDs.sorted(),
         disabledDIDs: explicitlyDisabledDIDs.sorted(),
-        isFeedsOnlyMode: isFeedsOnlyMode
+        isFeedsOnlyMode: isFeedsOnlyMode,
+        originalsOnlyOverrides: originalsOnlyOverrides,
+        excludedDIDs: orderedExcludedDIDs
       ),
       feedChoices: .init(
         selectedURIs: selectedFeedURIs.sorted(),
@@ -840,6 +844,9 @@ public final class SceneOnboardingViewModel {
       explicitlyEnabledDIDs = Set(choices.enabledDIDs)
       explicitlyDisabledDIDs = Set(choices.disabledDIDs)
       isFeedsOnlyMode = choices.isFeedsOnlyMode
+      originalsOnlyOverrides = choices.originalsOnlyOverrides ?? [:]
+      orderedExcludedDIDs = Array((choices.excludedDIDs ?? []).prefix(Self.maxExcludedAuthors))
+      excludedDIDs = Set(orderedExcludedDIDs)
     }
     customTopics.removeAll()
     for slug in snapshot.topicLensSlugs {
@@ -1368,7 +1375,7 @@ public final class SceneOnboardingViewModel {
         explicitlyEnabledDIDs: explicitlyEnabledDIDs,
         explicitlyDisabledDIDs: explicitlyDisabledDIDs
       )
-      self.originalsOnlyDIDs.formIntersection(lineup.map { $0.did.didString() })
+      self.originalsOnlyDIDs = resolveOriginalsOnlyDIDs(in: lineup)
       let validURIs = Set(mergedFeeds.map(\.uri))
       let defaultPinnedURIs = Set(firstPartyFeeds.map { $0.uri.uriString() }).intersection(validURIs)
       applyDefaultFeedSelections(defaultPinnedURIs: defaultPinnedURIs, validURIs: validURIs)
@@ -1459,14 +1466,7 @@ public final class SceneOnboardingViewModel {
       self.hydratedFeeds = feeds
       self.hydratedStarterPacks = packs
 
-      var nextOriginalsOnly = Set<String>()
-      for rec in lineup {
-        let didStr = rec.did.didString()
-        if rec.hideReposts || rec.deliveryMode == "originals_only" {
-          nextOriginalsOnly.insert(didStr)
-        }
-      }
-      self.originalsOnlyDIDs = nextOriginalsOnly
+      self.originalsOnlyDIDs = resolveOriginalsOnlyDIDs(in: lineup)
 
       if isFeedsOnlyMode {
         self.enabledFollowDIDs = []
@@ -1578,9 +1578,21 @@ public final class SceneOnboardingViewModel {
   public func toggleOriginalsOnly(for did: String) {
     if originalsOnlyDIDs.contains(did) {
       originalsOnlyDIDs.remove(did)
+      originalsOnlyOverrides[did] = false
     } else {
       originalsOnlyDIDs.insert(did)
+      originalsOnlyOverrides[did] = true
     }
+  }
+
+  private func resolveOriginalsOnlyDIDs(
+    in lineup: [BlueCatbirdOnboardingDefs.RecommendedFollow]
+  ) -> Set<String> {
+    Set(lineup.compactMap { entry in
+      let did = entry.did.didString()
+      let recommended = entry.hideReposts || entry.deliveryMode == "originals_only"
+      return (originalsOnlyOverrides[did] ?? recommended) ? did : nil
+    })
   }
 
   public func excludeAndSwapAccount(_ did: String) async {
@@ -1598,6 +1610,7 @@ public final class SceneOnboardingViewModel {
     explicitlyDisabledDIDs.remove(did)
     enabledFollowDIDs.remove(did)
     originalsOnlyDIDs.remove(did)
+    originalsOnlyOverrides.removeValue(forKey: did)
     await solveStartingLineup()
   }
 

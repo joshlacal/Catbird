@@ -1,6 +1,8 @@
 import Foundation
+import Observation
 import Petrel
 import PetrelCatbird
+import Synchronization
 import Testing
 @testable import Catbird
 
@@ -1554,6 +1556,68 @@ struct OnboardingIntelligenceTests {
     await cleared.advanceFromExplorerToSetup()
     #expect(cleared.isFeedsOnlyMode)
     #expect(cleared.enabledFollowDIDs.isEmpty)
+  }
+
+  @Test("Individual follow edits notify the setup draft observer")
+  @MainActor
+  func editingFollowNotifiesExplorerSnapshotObserver() {
+    let model = SceneOnboardingViewModel(service: MockIntelligenceService())
+    let changed = Mutex(false)
+    withObservationTracking { _ = model.exportExplorerSnapshot() } onChange: {
+      changed.withLock { $0 = true }
+    }
+
+    model.toggleFollowAccount("did:plc:synthanchor1")
+
+    #expect(changed.withLock { $0 })
+  }
+
+  @Test("Manual repost choices and account swaps survive a second solve and resume")
+  @MainActor
+  func explorerSnapshotKeepsRepostChoicesAndSwaps() async throws {
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await original.loadInitialCatalog()
+    let community = try #require(original.featuredCommunities.first { $0.communityId == 497 })
+    let anchor = "did:plc:synthanchor1"
+    let curator = "did:plc:synthcurator1"
+    let replaced = "did:plc:synthconvo1"
+    original.toggleCommunity(community)
+    await original.advanceFromExplorerToSetup()
+    #expect(!original.originalsOnlyDIDs.contains(anchor))
+    #expect(original.originalsOnlyDIDs.contains(curator))
+
+    original.toggleFollowAccount(anchor)
+    original.toggleFollowAccount(curator)
+    original.toggleOriginalsOnly(for: anchor)
+    original.toggleOriginalsOnly(for: curator)
+    await original.excludeAndSwapAccount(replaced)
+    #expect(original.originalsOnlyDIDs == [anchor])
+
+    let resumedService = MockIntelligenceService()
+    let resumed = SceneOnboardingViewModel(service: resumedService)
+    await resumed.loadInitialCatalog()
+    await resumed.restoreExplorerSnapshot(original.exportExplorerSnapshot())
+    await resumed.advanceFromExplorerToSetup()
+    #expect(resumedService.lastSolveInput?.excludedDids?.map { $0.didString() } == [replaced])
+    #expect(resumed.originalsOnlyDIDs == [anchor])
+    _ = await resumed.commitStartingLineup(advanceToCelebration: false)
+    #expect(resumedService.committedOriginalsOnly == [anchor])
+  }
+
+  @Test("A manual repost choice survives resuming account-only setup")
+  @MainActor
+  func explorerSnapshotKeepsAccountOnlyRepostChoice() async {
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
+    let pickedDID = "did:plc:synthanchor1"
+    original.togglePinAuthor(did: pickedDID)
+    await original.advanceFromExplorerToSetup()
+    original.toggleOriginalsOnly(for: pickedDID)
+
+    let resumed = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await resumed.restoreExplorerSnapshot(original.exportExplorerSnapshot())
+    await resumed.advanceFromExplorerToSetup()
+    #expect(resumed.activeOriginalsOnlyCount == 1)
+    #expect(resumed.originalsOnlyDIDs == [pickedDID])
   }
 
   @Test("Resumed setup keeps a default feed unchecked")
