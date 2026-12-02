@@ -21,6 +21,7 @@ struct BackupAdvancedDiagnosticsView: View {
   @State private var isRunningHistoryAction = false
   @State private var historyActionFeedback: String?
   @State private var historyActionError: String?
+  @State private var restoreAllFeedback: String?
   @State private var syncFeedback: String?
   @State private var showManualConversationInput = false
   @State private var manualConversationId: String = ""
@@ -238,6 +239,12 @@ struct BackupAdvancedDiagnosticsView: View {
       .disabled(isRunningHistoryAction || viewModel.coordinator == nil)
       .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.md, bottom: Space.xs, trailing: Space.md))
       .listRowBackground(Color.clear)
+
+      if let restoreAllFeedback {
+        CatbirdNotice(tone: .success, message: Text(restoreAllFeedback))
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
 
       DisclosureGroup(
         String(localized: "Enter Conversation ID manually"),
@@ -555,6 +562,7 @@ struct BackupAdvancedDiagnosticsView: View {
     isRunningHistoryAction = true
     historyActionError = nil
     historyActionFeedback = nil
+    restoreAllFeedback = nil
     defer { isRunningHistoryAction = false }
 
     do {
@@ -574,7 +582,7 @@ struct BackupAdvancedDiagnosticsView: View {
           String(localized: "Some servers were unreachable and can be retried later.")
         )
       }
-      historyActionFeedback = parts.joined(separator: " ")
+      restoreAllFeedback = parts.joined(separator: " ")
       await loadConversations()
     } catch {
       historyActionError = error.localizedDescription
