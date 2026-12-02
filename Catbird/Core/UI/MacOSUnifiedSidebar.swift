@@ -366,6 +366,7 @@ struct MacOSUnifiedSidebar: View {
   private func persistSavedOrder(_ order: [String]) async {
     do {
       try await appState.preferencesManager.setSavedFeeds(order)
+      appState.stateInvalidationBus.notify(.feedListChanged)
       logger.debug("Persisted macOS saved feed order (\(order.count) items)")
     } catch {
       logger.error("Failed to persist saved feed order on macOS: \(error.localizedDescription)")
