@@ -79,7 +79,9 @@ struct CompactProfileComposeToolbar: ViewModifier {
         !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent), let compose
       {
         ToolbarItem(placement: .primaryAction) {
-          CatbirdIconButton(systemImage: "square.and.pencil", label: "New Post", action: compose)
+          CatbirdIconButton(systemImage: "square.and.pencil", label: "New Post") {
+            compose()
+          }
         }
       }
     }

@@ -266,14 +266,15 @@ final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate 
     _ interaction: UIContextMenuInteraction,
     configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
-    guard let url = currentURL, let open = onOpenLink,
+    guard let url = currentURL, onOpenLink != nil,
       url.scheme == "https" || url.scheme == "http"
     else { return nil }
 
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       UIMenu(children: [
         UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "arrow.up.right.square")) { _ in
-          open(url)
+          guard let self, self.currentURL == url else { return }
+          self.onOpenLink?(url)
         },
         UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
           PlatformApplication.copyToClipboard(url)
