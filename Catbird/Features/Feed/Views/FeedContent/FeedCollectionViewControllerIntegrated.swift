@@ -371,7 +371,8 @@ import os
     private let scrollRestoration: FeedViewportRestoration
     private let scrollToTopDriver = ScrollToTopDriver()
     /// True while UIKit runs the scroll a status-bar tap started.
-    private var isSystemScrollToTopInFlight = false
+    private var systemScrollToTopTimeout: Task<Void, Never>?
+    private var isSystemScrollToTopInFlight: Bool { systemScrollToTopTimeout != nil }
     private var isScrollingToTop: Bool { scrollToTopDriver.isActive || isSystemScrollToTopInFlight }
     private let scrollReturnPill = ScrollReturnPillHost()
     /// Native UIKit rows for the posts they support (`NativeFeedRowSupport`).
@@ -1525,7 +1526,7 @@ import os
       offerReturnBeforeScrollingToTop(in: collectionView)
       // Taking over from a status-bar scroll suppresses UIKit's completion callback, so clear
       // the system flag before starting our own driver.
-      isSystemScrollToTopInFlight = false
+      clearSystemScrollToTop()
       scrollToTopDriver.start(in: collectionView)
     }
 
@@ -1578,7 +1579,12 @@ import os
 
     private func cancelScrollToTop() {
       scrollToTopDriver.cancel()
-      isSystemScrollToTopInFlight = false
+      clearSystemScrollToTop()
+    }
+
+    private func clearSystemScrollToTop() {
+      systemScrollToTopTimeout?.cancel()
+      systemScrollToTopTimeout = nil
     }
 
     /// Once the person scrolls well away from the top again, the offer has served its purpose.
@@ -2041,14 +2047,24 @@ import os
       viewportInteractionGeneration += 1
       offerReturnBeforeScrollingToTop(in: collectionView)
       scrollToTopDriver.cancel()
-      // UIKit reports the end of this scroll only if there was a distance to cover.
-      isSystemScrollToTopInFlight = ScrollToTopDriver.distanceFromTop(in: collectionView) > 0.5
+      // UIKit can stop a system animation without delivering its completion.
+      clearSystemScrollToTop()
+      if ScrollToTopDriver.distanceFromTop(in: collectionView) > 0.5 {
+        systemScrollToTopTimeout = Task { @MainActor [weak self] in
+          do {
+            try await Task.sleep(for: .seconds(2))
+          } catch {
+            return
+          }
+          self?.systemScrollToTopTimeout = nil
+        }
+      }
       return true
     }
 
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
       guard isSystemScrollToTopInFlight, let collectionView else { return }
-      isSystemScrollToTopInFlight = false
+      clearSystemScrollToTop()
       let distance = ScrollToTopDriver.distanceFromTop(in: collectionView)
       if distance > 0.5 {
         scrollToTopDriver.start(in: collectionView)
