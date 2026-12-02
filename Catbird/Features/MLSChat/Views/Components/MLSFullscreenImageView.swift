@@ -19,6 +19,7 @@ struct MLSFullscreenImageView: View {
   let thumbnail: PlatformImage
   let imageEmbed: MLSImageEmbed?
   let userDID: String
+  let conversationID: String?
   let altText: String?
 
   @Environment(AppState.self) private var appState
@@ -37,11 +38,13 @@ struct MLSFullscreenImageView: View {
     thumbnail: PlatformImage,
     imageEmbed: MLSImageEmbed? = nil,
     userDID: String = "",
+    conversationID: String? = nil,
     altText: String? = nil
   ) {
     self.thumbnail = thumbnail
     self.imageEmbed = imageEmbed
     self.userDID = userDID
+    self.conversationID = conversationID
     self.altText = altText ?? imageEmbed?.altText
   }
 
@@ -99,10 +102,13 @@ struct MLSFullscreenImageView: View {
 
     // 2. On disk miss, download and decrypt via Space-credentialed read relay (I14, D1)
     do {
+      let cacheRevision = await MLSImageCache.shared.revision(for: effectiveDID)
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: imageEmbed.blobId,
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
+        coordinator: appState.mlsCoordinator,
+        conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: effectiveDID)
       )
 
@@ -117,7 +123,12 @@ struct MLSFullscreenImageView: View {
         expectedSHA256: imageEmbed.sha256
       )
 
-      await MLSImageCache.shared.put(blobId: imageEmbed.blobId, userDID: effectiveDID, imageData: plaintext)
+      guard !Task.isCancelled, await MLSImageCache.shared.put(
+        blobId: imageEmbed.blobId,
+        userDID: effectiveDID,
+        imageData: plaintext,
+        expectedRevision: cacheRevision
+      ) else { return }
 
       if let decodedOriginal = PlatformImage(data: plaintext) {
         fullImage = decodedOriginal

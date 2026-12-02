@@ -218,6 +218,7 @@ struct MacOSMLSOrdinaryConversationView: View {
               guard let coordinator = appState.mlsCoordinator else { return }
               do {
                 _ = try await coordinator.leaveConversation(conversationId: conversationId)
+                await MLSImageCache.shared.purge(for: coordinator.accountDid)
                 await appState.loadMLSConversations()
                 showingGroupInfo = false
                 NotificationCenter.default.post(

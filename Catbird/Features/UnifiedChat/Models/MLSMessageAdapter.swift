@@ -575,6 +575,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   // MARK: - UnifiedChatMessage
 
   var id: String { metadata.id }
+  var conversationID: String { metadata.convoID }
 
   var text: String { metadata.text }
 

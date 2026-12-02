@@ -50,6 +50,7 @@ actor MLSSpaceBlobFetcher {
   static let relaySpaceCredentialNSID = "blue.catbird.chat.relaySpaceCredential"
   static let relaySpaceReadNSID = "blue.catbird.chat.relaySpaceRead"
   static let spaceGetBlobNSID = "com.atproto.space.getBlob"
+  static let conversationSpaceType = "blue.catbird.labyrinth.conversation"
   static let personalMailboxSpaceType = "blue.catbird.labyrinth.mailbox"
 
   static let blobResponseLimits = NetworkResponseLimits(
@@ -115,10 +116,11 @@ actor MLSSpaceBlobFetcher {
   func fetchEncryptedBlob(
     blobId: String,
     using client: ATProtoClient,
+    authorizedAccountDID: String,
     actorDeviceId: String?,
     environment: MLSEnvironment
   ) async throws -> (responseCode: Int, data: Data?) {
-    let transport = Self.makeLiveTransport(client: client)
+    let transport = Self.makeLiveTransport(client: client, accountDID: authorizedAccountDID)
     return try await fetchEncryptedBlob(
       blobId: blobId,
       actorDeviceId: actorDeviceId,
@@ -461,12 +463,17 @@ actor MLSSpaceBlobFetcher {
 
   // MARK: - Live Transport
 
-  private static func makeLiveTransport(client: ATProtoClient) -> MLSSpaceBlobRelayTransport {
-    MLSSpaceBlobRelayTransport(
-      getAccountDID: {
-        try await client.getDid()
-      },
+  private static func makeLiveTransport(client: ATProtoClient, accountDID: String) -> MLSSpaceBlobRelayTransport {
+    let requireAccount: @Sendable () async throws -> String = {
+      guard try await client.getDid() == accountDID else {
+        throw MLSSpaceBlobLocatorError.unauthorizedSpace
+      }
+      return accountDID
+    }
+    return MLSSpaceBlobRelayTransport(
+      getAccountDID: requireAccount,
       getDelegationToken: { space in
+        _ = try await requireAccount()
         let (code, output) = try await client.com.atproto.space.getDelegationToken(
           input: ComAtprotoSpaceGetDelegationToken.Parameters(space: space)
         )
@@ -476,6 +483,7 @@ actor MLSSpaceBlobFetcher {
         return token
       },
       mintServiceAuth: { aud, lxm in
+        _ = try await requireAccount()
         let (code, output) = try await client.com.atproto.server.getServiceAuth(
           input: .init(
             aud: aud,
@@ -492,7 +500,8 @@ actor MLSSpaceBlobFetcher {
         try await performBoundedRequest(request, maxBytes: maxBytes)
       },
       fetchPersonalMailboxBlob: { space, repo, cid in
-        try await NetworkService.withResponseLimits(Self.blobResponseLimits) {
+        _ = try await requireAccount()
+        return try await NetworkService.withResponseLimits(Self.blobResponseLimits) {
           let (code, output) = try await client.com.atproto.space.getBlob(
             input: ComAtprotoSpaceGetBlob.Parameters(
               space: space,

@@ -37,6 +37,7 @@ struct ChatPresentationFixtureRecordsModifier: ViewModifier {
 struct UnifiedEmbedView: View {
   let embed: UnifiedEmbed
   var isOwnMessage: Bool = false
+  var mlsConversationID: String? = nil
   @Binding var navigationPath: NavigationPath
 
   @Environment(AppState.self) private var appState
@@ -166,7 +167,7 @@ struct UnifiedEmbedView: View {
       altText: imageData.altText,
       blurhash: imageData.blurhash
     )
-    MLSImageView(imageEmbed: embed)
+    MLSImageView(imageEmbed: embed, conversationID: mlsConversationID)
   }
 
   // MARK: - Audio Embed
@@ -175,7 +176,8 @@ struct UnifiedEmbedView: View {
   private func audioEmbed(_ audioData: AudioEmbedData) -> some View {
     VoiceMessagePlayerView(
       audioData: audioData,
-      isOwnMessage: isOwnMessage
+      isOwnMessage: isOwnMessage,
+      conversationID: mlsConversationID
     )
   }
 

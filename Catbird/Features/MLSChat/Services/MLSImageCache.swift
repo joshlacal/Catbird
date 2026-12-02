@@ -24,6 +24,14 @@ actor MLSImageCache {
   /// Keys inserted into the thumbnail tier, so one blob's size variants can be removed together.
   /// NSCache may evict entries on its own; a stale key here only costs a no-op removal.
   private var thumbnailKeys: Set<String> = []
+  private var accountRevisions: [String: UUID] = [:]
+
+  func revision(for userDID: String) -> UUID {
+    if let revision = accountRevisions[userDID] { return revision }
+    let revision = UUID()
+    accountRevisions[userDID] = revision
+    return revision
+  }
 
   private init() {
     let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -119,8 +127,11 @@ actor MLSImageCache {
   }
 
   /// Retrieve downsampled thumbnail from memory cache or decode from knownData / disk cache
-  func getThumbnail(blobId: String, userDID: String, maxPixelSize: CGFloat, knownData: Data? = nil) -> PlatformImage? {
-    guard !userDID.isEmpty, !blobId.isEmpty, maxPixelSize > 0 else { return nil }
+  func getThumbnail(
+    blobId: String, userDID: String, maxPixelSize: CGFloat, knownData: Data? = nil, expectedRevision: UUID? = nil
+  ) -> PlatformImage? {
+    guard !userDID.isEmpty, !blobId.isEmpty, maxPixelSize > 0,
+          expectedRevision == nil || expectedRevision == revision(for: userDID) else { return nil }
     let memKey = memoryKey(blobId: blobId, userDID: userDID, maxPixelSize: maxPixelSize)
     if let cached = thumbnailMemoryCache.object(forKey: memKey as NSString) {
       return cached
@@ -163,11 +174,14 @@ actor MLSImageCache {
   }
 
   /// Save original decrypted bytes to disk cache
-  func put(blobId: String, userDID: String, imageData: Data) {
-    guard !userDID.isEmpty, !blobId.isEmpty else { return }
+  @discardableResult
+  func put(blobId: String, userDID: String, imageData: Data, expectedRevision: UUID? = nil) -> Bool {
+    guard !userDID.isEmpty, !blobId.isEmpty,
+          expectedRevision == nil || expectedRevision == revision(for: userDID) else { return false }
     let fileURL = userCacheDir(for: userDID).appendingPathComponent(diskFileName(for: blobId))
     try? imageData.write(to: fileURL, options: [.atomic])
     evictIfNeeded()
+    return true
   }
 
   /// Remove the decrypted bytes and every downsampled variant of specific blobs, for a message
@@ -193,6 +207,7 @@ actor MLSImageCache {
   /// Purge all cached images for a specific user DID (called on logout or account removal)
   func purge(for userDID: String) {
     guard !userDID.isEmpty else { return }
+    accountRevisions[userDID] = UUID()
     let dir = baseCacheDir.appendingPathComponent(sanitizedDID(userDID), isDirectory: true)
     try? FileManager.default.removeItem(at: dir)
     thumbnailMemoryCache.removeAllObjects()
@@ -201,6 +216,7 @@ actor MLSImageCache {
 
   /// Purge all cached images across all accounts
   func purgeAll() {
+    accountRevisions.removeAll()
     try? FileManager.default.removeItem(at: baseCacheDir)
     try? FileManager.default.createDirectory(at: baseCacheDir, withIntermediateDirectories: true)
     thumbnailMemoryCache.removeAllObjects()
