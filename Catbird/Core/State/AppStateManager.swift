@@ -909,7 +909,10 @@ final class AppStateManager {
     // An older switch/rollback must settle before its retained source is retired.
     await accountSwitchOperationBarrier.waitUntilIdle()
     // Clear the outgoing account's app badge and push registration while its services still exist.
-    await loggingOutState?.notificationManager.cleanupNotifications(previousClient: authManager.client)
+    await loggingOutState?.notificationManager.cleanupNotifications(
+      previousClient: authManager.client,
+      departingDID: loggingOutDID
+    )
     if let currentUserDID = loggingOutDID {
       if let currentState = loggingOutState ?? authenticatedStates[currentUserDID] {
         await currentState.wipeMLSOnSignOut()

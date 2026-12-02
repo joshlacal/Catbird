@@ -5,7 +5,7 @@ import SwiftUI
 /// App Store-style Product Page for an ATProto feed generator:
 /// Header (crisp icon, title, tappable creator, instant +Add & Open actions),
 /// horizontally scrollable Metadata Strip (Likes, Velocity, Creator, Category),
-/// Live Posts rendered as interactive "Screenshots" (horizontal card carousel or vertical list),
+/// Live posts in a horizontal carousel or vertical list,
 /// and full description.
 struct FeedProductPageView: View {
   @Environment(AppState.self) private var appState
@@ -238,7 +238,7 @@ extension FeedProductPageView {
       case .loaded:
         switch previewStyle {
         case .carousel:
-          screenshotCardCarousel(posts: Array(preview.posts.prefix(5)))
+          FeedPreviewCarousel(posts: preview.posts.prefix(5), path: $path)
         case .list:
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(preview.posts, id: \.id) { post in
@@ -260,23 +260,6 @@ extension FeedProductPageView {
       ProgressView("Loading live posts…").padding(.vertical, 36)
       Spacer()
     }
-  }
-
-  private func screenshotCardCarousel(posts: [AppBskyFeedDefs.FeedViewPost]) -> some View {
-    ScrollView(.horizontal) {
-      LazyHStack(alignment: .top, spacing: 12) {
-        ForEach(posts, id: \.id) { post in
-          FeedPreviewScreenshotCard(post: post) {
-            path.append(NavigationDestination.post(post.post.uri))
-          }
-          .containerRelativeFrame(.horizontal) { width, _ in min(max(width - 52, 260), 336) }
-        }
-      }
-      .scrollTargetLayout()
-      .padding(.horizontal, 16)
-    }
-    .scrollIndicators(.hidden)
-    .scrollTargetBehavior(.viewAligned)
   }
 
   private var aboutSection: some View {

@@ -499,15 +499,21 @@ public struct AuthenticationDependencyOverrides: Sendable {
   public var startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)?
   public var handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)?
   public var switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
+  public var logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
+  public var logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)?
 
   public init(
     startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)? = nil,
     handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)? = nil,
-    switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil
+    switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
+    logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
+    logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)? = nil
   ) {
     self.startOAuth = startOAuth
     self.handleOAuthCallback = handleOAuthCallback
     self.switchAccount = switchAccount
+    self.logoutAccount = logoutAccount
+    self.logoutCurrentAccount = logoutCurrentAccount
   }
 }
 
@@ -2020,7 +2026,19 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     if let client = client {
       do {
-        try await client.logout()
+        if let departingDID {
+          if let logoutOverride = dependencyOverrides.logoutAccount {
+            try await logoutOverride(client, departingDID)
+          } else {
+            try await client.logout(did: departingDID)
+          }
+        } else {
+          if let logoutOverride = dependencyOverrides.logoutCurrentAccount {
+            try await logoutOverride(client)
+          } else {
+            try await client.logout()
+          }
+        }
         logger.info(.logoutSuccessful)
       } catch {
         logger.error(.logoutFailed)

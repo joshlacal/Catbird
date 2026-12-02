@@ -294,16 +294,12 @@ struct MessageRequestsButton: View {
     .task(id: appState.userDID) {
       isShowingRequests = false
       pendingCatbirdCount = 0
-      let bus = appState.stateInvalidationBus
-      let stream = AsyncStream<Void> { continuation in
-        let observer = MessageRequestsChangeObserver(continuation: continuation)
-        bus.subscribe(observer)
-        continuation.onTermination = { _ in bus.unsubscribe(observer) }
-      }
-      await refreshCatbirdCount()
-      for await _ in stream {
-        guard !Task.isCancelled else { return }
+      await appState.stateInvalidationBus.withMLSConversationListChanges(bufferingPolicy: .unbounded) { changes in
         await refreshCatbirdCount()
+        for await _ in changes {
+          guard !Task.isCancelled else { return }
+          await refreshCatbirdCount()
+        }
       }
     }
   }
@@ -328,16 +324,6 @@ struct MessageRequestsButton: View {
       // Keep the last known badge; the Inbox shows actionable load failures.
     }
   }
-}
-
-private final class MessageRequestsChangeObserver: StateInvalidationSubscriber {
-  let continuation: AsyncStream<Void>.Continuation
-  init(continuation: AsyncStream<Void>.Continuation) { self.continuation = continuation }
-  func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-    if case .mlsConversationListChanged = event { return true }
-    return false
-  }
-  func handleStateInvalidation(_ event: StateInvalidationEvent) async { continuation.yield() }
 }
 
 #Preview("ChatToolbarMenu") {
