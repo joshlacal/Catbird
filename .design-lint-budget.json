@@ -888,17 +888,15 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/Feed/Views/FeedProductPageComponents.swift" : {
-      "off_grid_spacing" : 12,
-      "raw_color" : 2,
-      "raw_font" : 13,
-      "raw_spacing" : 7,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_text_style_font" : 13
+      "off_grid_spacing" : 7,
+      "raw_font" : 9,
+      "raw_spacing" : 6,
+      "swiftlint.no_raw_text_style_font" : 9
     },
     "Catbird/Features/Feed/Views/FeedProductPageView.swift" : {
       "off_grid_spacing" : 4,
       "raw_color" : 1,
-      "raw_spacing" : 12
+      "raw_spacing" : 10
     },
     "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift" : {
       "raw_animation" : 1,
@@ -1960,23 +1958,23 @@
   "ruleTotals" : {
     "legacy_design_tokens" : 392,
     "legacy_material" : 45,
-    "off_grid_spacing" : 255,
+    "off_grid_spacing" : 250,
     "raw_animation" : 217,
-    "raw_color" : 1021,
+    "raw_color" : 1019,
     "raw_corner_radius" : 275,
-    "raw_font" : 482,
-    "raw_spacing" : 1839,
+    "raw_font" : 478,
+    "raw_spacing" : 1836,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 12,
     "swiftlint.no_legacy_design_tokens" : 248,
     "swiftlint.no_legacy_material" : 42,
-    "swiftlint.no_raw_corner_radius" : 178,
+    "swiftlint.no_raw_corner_radius" : 177,
     "swiftlint.no_raw_system_font_size" : 114,
     "swiftlint.no_raw_system_text_style_font" : 10,
-    "swiftlint.no_raw_text_style_font" : 178,
+    "swiftlint.no_raw_text_style_font" : 174,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5368
+  "totalViolations" : 5349
 }
