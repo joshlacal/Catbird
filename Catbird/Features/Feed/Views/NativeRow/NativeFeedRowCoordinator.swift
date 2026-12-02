@@ -950,12 +950,15 @@ final class NativeFeedRowCoordinator {
     for post: AppBskyFeedDefs.PostView, postID: String, isParentPost: Bool = false
   ) -> NativeRowPostModels {
     // A cell callback may have captured the previous viewer state with the same URI/CID.
-    let post = authoritativePost(forPostID: postID, fallback: post)
+    let (post, isParentInSnapshot) = authoritativePost(forPostID: postID, fallback: post)
+    let resolvedIsParent = isParentPost || isParentInSnapshot
     let uri = post.uri.uriString()
     rowPostIDsByURI[uri, default: []].insert(postID)
     if let existing = postModels[uri] {
       if existing.cid == post.cid {
-        existing.refresh(post: post, displayed: displayedPost(uri: uri, fallback: post), appState: appState)
+        existing.refresh(
+          post: post, displayed: displayedPost(uri: uri, fallback: post),
+          appState: appState, allowsThreadSummary: resolvedIsParent)
         return existing
       }
       if existing.postState.hasPresentation { return existing }
@@ -963,21 +966,23 @@ final class NativeFeedRowCoordinator {
     postModels[uri]?.cancel()
     let created = NativeRowPostModels(
       post: post, displayed: displayedPost(uri: uri, fallback: post), appState: appState,
-      allowsThreadSummary: isParentPost)
+      allowsThreadSummary: resolvedIsParent)
     postModels[uri] = created
     return created
   }
 
   private func authoritativePost(
     forPostID postID: String, fallback: AppBskyFeedDefs.PostView
-  ) -> AppBskyFeedDefs.PostView {
-    guard let cached = posts[postID], let currentBox = try? cached.feedViewPostBox else { return fallback }
-    if currentBox.value.post.uri == fallback.uri { return currentBox.value.post }
+  ) -> (post: AppBskyFeedDefs.PostView, isParentPost: Bool) {
+    guard let cached = posts[postID], let currentBox = try? cached.feedViewPostBox else {
+      return (fallback, false)
+    }
+    if currentBox.value.post.uri == fallback.uri { return (currentBox.value.post, false) }
     if case .appBskyFeedDefsPostView(let parentPost) = currentBox.value.reply?.parent,
        parentPost.uri == fallback.uri {
-      return parentPost
+      return (parentPost, true)
     }
-    return fallback
+    return (fallback, false)
   }
 
   /// The models created for the post at `uri`, if any.

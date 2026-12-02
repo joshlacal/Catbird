@@ -605,6 +605,40 @@ struct NativeFeedRowCoordinatorTests {
     #expect(rowTime.isStillValid(for: threeDaysAgo, at: now.addingTimeInterval(600)))
   }
 
+  @Test("Parent-post models preserve and upgrade allowsThreadSummary across action-bar and menu reuse")
+  func parentPostModelPreservesThreadSummaryCapability() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let reply = try FeedRowTestPosts.cachedPost(
+      text: "child reply", langs: ["en"], asReply: true, postKey: "parentcap")
+    fixture.show([reply])
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: reply.id))
+    let parentPost = try #require(row.parentPost?.post)
+
+    // Action-bar path (`isParentPost: false` default) on a parent post still derives parent role.
+    let fromActionBar = fixture.coordinator.postModels(for: parentPost, postID: reply.id)
+    #expect(fromActionBar.allowsThreadSummary == true)
+    #expect(fromActionBar.contextMenuViewModel.allowsThreadSummary == true)
+
+    // A standalone post model cached with `allowsThreadSummary: false` upgrades when later
+    // accessed with `isParentPost: true` (e.g. same URI appearing as a parent in another row).
+    let standalone = try FeedRowTestPosts.cachedPost(
+      text: "standalone parent", langs: ["en"], postKey: "standalone-cap", replyCount: 3)
+    fixture.show([standalone])
+    let standaloneRow = try #require(fixture.coordinator.nativeRow(forPostID: standalone.id))
+    let initial = fixture.coordinator.postModels(for: standaloneRow.post, postID: standalone.id, isParentPost: false)
+    #expect(initial.allowsThreadSummary == false)
+    #expect(initial.contextMenuViewModel.allowsThreadSummary == false)
+
+    let upgraded = fixture.coordinator.postModels(for: standaloneRow.post, postID: standalone.id, isParentPost: true)
+    #expect(upgraded === initial)
+    #expect(upgraded.allowsThreadSummary == true)
+    #expect(upgraded.contextMenuViewModel.allowsThreadSummary == true)
+    await upgraded.reconciled()
+    #expect(upgraded.contextMenuViewModel.allowsThreadSummary == true)
+  }
+
   /// `operation`'s result, or `nil` if it has not finished within two seconds, so a stream that
   /// never ends fails the test instead of hanging it.
   private static func withTimeout<Result: Sendable>(

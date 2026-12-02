@@ -29,7 +29,7 @@ final class NativeRowPostModels {
   var uri: String { postState.currentPostBox.value.uri.uriString() }
   var cid: CIDString { postState.currentPostBox.value.cid }
 
-  let allowsThreadSummary: Bool
+  private(set) var allowsThreadSummary: Bool
 
   /// - Parameters:
   ///   - post: The feed payload the row was configured with. The view models and their
@@ -86,8 +86,26 @@ final class NativeRowPostModels {
   /// Keeps presentation objects, but replaces their payload when the server refreshes viewer state.
   /// Each raw payload reconciles after the previous one, so an old actor hop cannot run after a
   /// newer reconciliation and acknowledge a fresh optimistic decision against stale server state.
-  func refresh(post: AppBskyFeedDefs.PostView, displayed: AppBskyFeedDefs.PostView, appState: AppState) {
-    guard !isCancelled, sourcePost != post else { return }
+  func refresh(
+    post: AppBskyFeedDefs.PostView,
+    displayed: AppBskyFeedDefs.PostView,
+    appState: AppState,
+    allowsThreadSummary: Bool = false
+  ) {
+    guard !isCancelled else { return }
+    let summaryUpgraded = allowsThreadSummary && !self.allowsThreadSummary
+    if summaryUpgraded {
+      self.allowsThreadSummary = true
+    }
+    guard sourcePost != post else {
+      if summaryUpgraded {
+        contextMenuViewModel.configure(
+          appState: appState, post: postState.currentPost,
+          allowsThreadSummary: (postState.currentPost.replyCount ?? 0) > 0,
+          visibilityContext: .public)
+      }
+      return
+    }
     let isRefresh = sourcePost != nil
     sourcePost = post
     revision += 1
@@ -96,12 +114,11 @@ final class NativeRowPostModels {
       postState.currentPost = displayed
       contextMenuViewModel.configure(
         appState: appState, post: displayed,
-        allowsThreadSummary: allowsThreadSummary && (displayed.replyCount ?? 0) > 0,
+        allowsThreadSummary: self.allowsThreadSummary && (displayed.replyCount ?? 0) > 0,
         visibilityContext: .public)
       postViewModel.configure(post: displayed, appState: appState, visibilityContext: .public)
     }
     let previous = reconciliation
-    let allowSummary = allowsThreadSummary
     reconciliation = Task { [weak self] in
       await previous?.value
       guard let self, !self.isCancelled, !Task.isCancelled, self.revision == requestedRevision else { return }
@@ -111,7 +128,7 @@ final class NativeRowPostModels {
       self.postState.currentPost = merged
       self.contextMenuViewModel.configure(
         appState: appState, post: merged,
-        allowsThreadSummary: allowSummary && (merged.replyCount ?? 0) > 0,
+        allowsThreadSummary: self.allowsThreadSummary && (merged.replyCount ?? 0) > 0,
         visibilityContext: .public)
     }
   }
