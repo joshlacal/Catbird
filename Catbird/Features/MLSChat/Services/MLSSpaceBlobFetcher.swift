@@ -533,13 +533,16 @@ private final class BoundedRelayHTTPClient: NSObject, URLSessionDataDelegate, @u
 
   private let lock = NSLock()
   private var states: [Int: TaskState] = [:]
-  private lazy var session: URLSession = {
+  private var session: URLSession!
+
+  private override init() {
+    super.init()
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-  }()
+    self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+  }
 
   func perform(
     _ request: URLRequest,
@@ -555,6 +558,9 @@ private final class BoundedRelayHTTPClient: NSObject, URLSessionDataDelegate, @u
           states[taskId] = state
         }
         task.resume()
+        if Task.isCancelled {
+          task.cancel()
+        }
       }
     } onCancel: {
       task.cancel()
