@@ -813,7 +813,12 @@ public final class SceneOnboardingViewModel {
       topicLensSlugs: lensSlugs,
       customTopics: customTopics,
       pinnedDIDs: Array(orderedPinnedDIDs.prefix(Self.maxPinnedAuthors)),
-      blueskyInterestIDs: selectedBlueskyInterests.sorted()
+      blueskyInterestIDs: selectedBlueskyInterests.sorted(),
+      followChoices: .init(
+        enabledDIDs: explicitlyEnabledDIDs.sorted(),
+        disabledDIDs: explicitlyDisabledDIDs.sorted(),
+        isFeedsOnlyMode: isFeedsOnlyMode
+      )
     )
   }
 
@@ -821,6 +826,11 @@ public final class SceneOnboardingViewModel {
   func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
     if let interestIDs = snapshot.blueskyInterestIDs {
       selectedBlueskyInterests = Set(interestIDs.compactMap(BlueskyInterests.normalizedID))
+    }
+    if let choices = snapshot.followChoices {
+      explicitlyEnabledDIDs = Set(choices.enabledDIDs)
+      explicitlyDisabledDIDs = Set(choices.disabledDIDs)
+      isFeedsOnlyMode = choices.isFeedsOnlyMode
     }
     customTopics.removeAll()
     for slug in snapshot.topicLensSlugs {
@@ -1302,15 +1312,17 @@ public final class SceneOnboardingViewModel {
       errorBannerMessage = nil
       defer { if generation == solveGeneration { isSolvingBundle = false } }
 
+      let individuallySelected = pinned + explicitlyEnabledDIDs.subtracting(pinnedDIDs).sorted()
+        .compactMap { try? DID(didString: $0) }
       async let serviceFeeds = service.hydrateFeeds(recommended: firstPartyFeeds)
-      async let serviceProfiles = pinned.isEmpty ? [:] : service.hydrateProfiles(dids: pinned)
+      async let serviceProfiles = individuallySelected.isEmpty ? [:] : service.hydrateProfiles(dids: individuallySelected)
       let (feeds, profiles) = await (serviceFeeds, serviceProfiles)
       guard generation == solveGeneration else { return }
       let mergedFeeds = mergeAndFallbackHydratedFeeds(
         recommended: firstPartyFeeds,
         serviceHydrated: feeds
       )
-      let pinnedFollows = pinned.map {
+      let pinnedFollows = individuallySelected.map {
         BlueCatbirdOnboardingDefs.RecommendedFollow(
           did: $0,
           communityId: Self.individuallySelectedCommunityID,

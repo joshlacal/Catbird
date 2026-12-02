@@ -10,7 +10,7 @@ public struct SceneIntelligenceOnboardingView: View {
 
   let mode: SceneOnboardingViewModel.ExperienceMode
   let entryPoint: SceneOnboardingViewModel.EntryPoint
-  let selectedInterests: [String]
+  let selectedInterests: [String]?
   let injectedService: (any CatbirdIntelligenceServicing)?
   let preconfiguredViewModel: SceneOnboardingViewModel?
   let onComplete: () -> Void
@@ -18,11 +18,12 @@ public struct SceneIntelligenceOnboardingView: View {
 
   @State private var viewModel: SceneOnboardingViewModel?
   @State private var boundUserDID: String?
+  @State private var didFailToLoadInterests = false
 
   public init(
     mode: SceneOnboardingViewModel.ExperienceMode = .newAccountOnboarding,
     entryPoint: SceneOnboardingViewModel.EntryPoint = .explorer,
-    selectedInterests: [String] = [],
+    selectedInterests: [String]? = nil,
     service: (any CatbirdIntelligenceServicing)? = nil,
     preconfiguredViewModel: SceneOnboardingViewModel? = nil,
     onComplete: @escaping () -> Void,
@@ -49,6 +50,14 @@ public struct SceneIntelligenceOnboardingView: View {
         } else {
           activeExperienceBody(vm: vm)
         }
+      } else if didFailToLoadInterests {
+        CatbirdNotice(
+          tone: .warning,
+          message: Text("Couldn’t load your saved interests."),
+          actionTitle: Text("Try Again"),
+          action: { Task { await prepareViewModel() } }
+        )
+        .padding(Space.screenMargin)
       } else {
         VStack(spacing: Space.md) {
           BirdSpinner()
@@ -61,34 +70,52 @@ public struct SceneIntelligenceOnboardingView: View {
     }
     .background(theme.surface(.canvas))
     .task(id: appState.userDID) {
-      if let preconfiguredViewModel {
-        if viewModel == nil {
-          self.viewModel = preconfiguredViewModel
-        }
-        return
-      }
-      if viewModel != nil && boundUserDID == appState.userDID {
-        return
-      }
-      self.boundUserDID = appState.userDID
-      let svc: any CatbirdIntelligenceServicing
-      if let injectedService {
-        svc = injectedService
-      } else if let client = appState.atProtoClient,
-                !appState.userDID.isEmpty,
-                !appState.isAccountSwitchSuspended {
-        svc = LiveCatbirdIntelligenceService(appState: appState, client: client)
-      } else {
-        svc = UnavailableCatbirdIntelligenceService()
-      }
-      let created = SceneOnboardingViewModel(
-        service: svc,
-        mode: mode,
-        initialInterests: selectedInterests
-      )
-      self.viewModel = created
-      await created.startEntry(entryPoint)
+      await prepareViewModel()
     }
+  }
+
+  @MainActor
+  private func prepareViewModel() async {
+    if let preconfiguredViewModel {
+      if viewModel == nil {
+        self.viewModel = preconfiguredViewModel
+      }
+      return
+    }
+    let accountDID = appState.userDID
+    if viewModel != nil && boundUserDID == accountDID { return }
+    viewModel = nil
+    didFailToLoadInterests = false
+
+    let initialInterests: [String]
+    do {
+      if let selectedInterests, mode != .tuneExistingFeed {
+        initialInterests = selectedInterests
+      } else {
+        let preferences = try await appState.preferencesManager.getPreferences()
+        initialInterests = preferences.interests
+      }
+    } catch {
+      guard !Task.isCancelled, appState.userDID == accountDID else { return }
+      didFailToLoadInterests = true
+      return
+    }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
+
+    let service: any CatbirdIntelligenceServicing
+    if let injectedService {
+      service = injectedService
+    } else if let client = appState.atProtoClient,
+              !accountDID.isEmpty,
+              !appState.isAccountSwitchSuspended {
+      service = LiveCatbirdIntelligenceService(appState: appState, client: client)
+    } else {
+      service = UnavailableCatbirdIntelligenceService()
+    }
+    let created = SceneOnboardingViewModel(service: service, mode: mode, initialInterests: initialInterests)
+    boundUserDID = accountDID
+    viewModel = created
+    await created.startEntry(entryPoint)
   }
 
   @ViewBuilder

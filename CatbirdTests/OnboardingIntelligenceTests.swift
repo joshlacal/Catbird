@@ -1529,6 +1529,33 @@ struct OnboardingIntelligenceTests {
     #expect(!service.committedPinnedFeeds.isEmpty)
   }
 
+  @Test("Resumed setup retains the final-step choices to uncheck, select, and clear accounts")
+  @MainActor
+  func explorerSnapshotKeepsFinalStepAccountChoices() async throws {
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await original.loadInitialCatalog()
+    let community = try #require(original.featuredCommunities.first { $0.communityId == 497 })
+    original.toggleCommunity(community)
+    original.togglePinAuthor(did: "did:plc:synthanchor1")
+    await original.advanceFromExplorerToSetup()
+    original.toggleFollowAccount("did:plc:synthanchor1")
+    original.toggleFollowAccount("did:plc:synthconvo1")
+
+    let resumed = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await resumed.loadInitialCatalog()
+    await resumed.restoreExplorerSnapshot(original.exportExplorerSnapshot())
+    await resumed.advanceFromExplorerToSetup()
+    #expect(resumed.enabledFollowDIDs == ["did:plc:synthconvo1"])
+
+    original.setFeedsOnlyMode(true)
+    let cleared = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await cleared.loadInitialCatalog()
+    await cleared.restoreExplorerSnapshot(original.exportExplorerSnapshot())
+    await cleared.advanceFromExplorerToSetup()
+    #expect(cleared.isFeedsOnlyMode)
+    #expect(cleared.enabledFollowDIDs.isEmpty)
+  }
+
   @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")
   @MainActor
   func explorerSnapshotPersistsAndRestoresForResumedSetup() async throws {

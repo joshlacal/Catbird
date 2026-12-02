@@ -21,6 +21,7 @@ public struct WelcomeOnboardingView: View {
   @State private var currentStep: Int = 0
   @State private var sceneViewModel: SceneOnboardingViewModel?
   @State private var boundUserDID: String?
+  @State private var didFailToLoadInterests = false
 
   // Starter Pack Finalization (when user joined via a Bluesky Starter Pack link)
   @State private var isFinalizingStarterPack: Bool = false
@@ -120,6 +121,11 @@ public struct WelcomeOnboardingView: View {
           restoreSavedState()
           await ensureSceneViewModelPrepared()
           await finalizeStarterPackIfNeeded()
+        }
+        .onChange(of: sceneViewModel?.exportExplorerSnapshot()) { _, snapshot in
+          if currentStep == 2, boundUserDID == appState.userDID, let snapshot {
+            appState.onboardingManager.saveExplorerSnapshot(snapshot, for: appState.userDID)
+          }
         }
       }
       .interactiveDismissDisabled(!isReplay)
@@ -223,14 +229,25 @@ public struct WelcomeOnboardingView: View {
     }
   }
 
+  @ViewBuilder
   private var loadingSceneStepPlaceholder: some View {
-    VStack(spacing: Space.md) {
-      BirdSpinner()
-      Text("Loading topics and groups…")
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(catbirdTheme.text(.secondary))
+    if didFailToLoadInterests {
+      CatbirdNotice(
+        tone: .warning,
+        message: Text("Couldn’t load your saved interests."),
+        actionTitle: Text("Try Again"),
+        action: { Task { await ensureSceneViewModelPrepared() } }
+      )
+      .padding(Space.screenMargin)
+    } else {
+      VStack(spacing: Space.md) {
+        BirdSpinner()
+        Text("Loading topics and groups…")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var starterPackNoticeView: AnyView? {
@@ -284,15 +301,21 @@ public struct WelcomeOnboardingView: View {
       return
     }
 
-    if sceneViewModel != nil && boundUserDID == appState.userDID {
+    let accountDID = appState.userDID
+    if sceneViewModel != nil && boundUserDID == accountDID { return }
+    sceneViewModel = nil
+    didFailToLoadInterests = false
+
+    let existingInterests: [String]
+    do {
+      let preferences = try await appState.preferencesManager.getPreferences()
+      existingInterests = preferences.interests
+    } catch {
+      guard !Task.isCancelled, appState.userDID == accountDID else { return }
+      didFailToLoadInterests = true
       return
     }
-    self.boundUserDID = appState.userDID
-
-    var existingInterests: [String] = []
-    if let prefs = try? await appState.preferencesManager.getPreferences() {
-      existingInterests = prefs.interests
-    }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
 
     let svc: any CatbirdIntelligenceServicing
     if let injectedService {
@@ -310,19 +333,23 @@ public struct WelcomeOnboardingView: View {
       mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
       initialInterests: existingInterests
     )
-    self.sceneViewModel = created
+    let snapshot = appState.onboardingManager.savedExplorerSnapshot(for: accountDID)
     await created.loadInitialCatalog()
-    if let snapshot = appState.onboardingManager.savedExplorerSnapshot(for: appState.userDID) {
+    if let snapshot {
       await created.restoreExplorerSnapshot(snapshot)
     }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
     if currentStep == 2 {
       if created.canAdvanceFromExplorer {
         await created.advanceFromExplorerToSetup()
       } else {
         self.currentStep = 1
-        appState.onboardingManager.saveStep(1, for: appState.userDID)
+        appState.onboardingManager.saveStep(1, for: accountDID)
       }
     }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
+    boundUserDID = accountDID
+    sceneViewModel = created
   }
 
   private func advanceFromAvatar() {
