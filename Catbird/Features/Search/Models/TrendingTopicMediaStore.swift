@@ -43,6 +43,8 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var requests: [UUID: Task<Void, Never>] = [:]
   /// Requests admitted past the gate. Their fetch outlives the requesting card.
   @ObservationIgnored private var startedRequests: Set<UUID> = []
+  @ObservationIgnored private var inFlightGeneratorPrefetchURIs: Set<String> = []
+  @ObservationIgnored private var generatorPrefetchTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored let prefetchCoordinator = TopicPreviewPrefetchCoordinator()
   /// Trend art is above-the-fold discovery content; warm it ahead of ordinary low-priority prefetch.
   @ObservationIgnored private let imagePrefetcher: ImagePrefetcher = {
@@ -124,6 +126,7 @@ final class TrendingTopicMediaStore {
 
   deinit {
     for request in requests.values { request.cancel() }
+    for task in generatorPrefetchTasks.values { task.cancel() }
     if let graphObserver { NotificationCenter.default.removeObserver(graphObserver) }
     if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
     if let inactivityObserver { NotificationCenter.default.removeObserver(inactivityObserver) }
@@ -199,6 +202,45 @@ final class TrendingTopicMediaStore {
 
   private func cancelRequests() {
     for request in requests.values { request.cancel() }
+    for task in generatorPrefetchTasks.values { task.cancel() }
+    generatorPrefetchTasks.removeAll()
+    inFlightGeneratorPrefetchURIs.removeAll()
+  }
+
+  /// Deduplicates candidate feed URIs against already-cached and in-flight prefetches,
+  /// bounding each request to 25 URIs (a single `getFeedGenerators` batch).
+  func beginGeneratorPrefetch(
+    uris: [ATProtocolURI],
+    alreadyCached: (String) -> Bool
+  ) -> [ATProtocolURI] {
+    guard isActive else { return [] }
+    var batch: [ATProtocolURI] = []
+    batch.reserveCapacity(min(uris.count, 25))
+    var seen = Set<String>()
+    for uri in uris {
+      let key = uri.uriString()
+      guard seen.insert(key).inserted,
+            !alreadyCached(key),
+            !inFlightGeneratorPrefetchURIs.contains(key)
+      else { continue }
+      batch.append(uri)
+      if batch.count == 25 { break }
+    }
+    for uri in batch {
+      inFlightGeneratorPrefetchURIs.insert(uri.uriString())
+    }
+    return batch
+  }
+
+  func registerGeneratorPrefetchTask(_ task: Task<Void, Never>, id: UUID) {
+    generatorPrefetchTasks[id] = task
+  }
+
+  func finishGeneratorPrefetch(uris: [ATProtocolURI], taskID: UUID) {
+    guard generatorPrefetchTasks.removeValue(forKey: taskID) != nil else { return }
+    for uri in uris {
+      inFlightGeneratorPrefetchURIs.remove(uri.uriString())
+    }
   }
 
   private func performLoad(
@@ -558,5 +600,83 @@ extension AppState {
   @MainActor
   func cancelTopicPreviewPrefetch(owner: TopicPreviewPrefetchOwner) {
     trendingTopicMediaStore.cancelPrefetch(owner: owner)
+  }
+
+  /// Synchronously seeds a lightweight title/description placeholder for a trending topic
+  /// and returns its resolved feed generator `ATProtocolURI` if known without network I/O.
+  @MainActor
+  @discardableResult
+  func seedTrendingFeedPlaceholder(for trend: AppBskyUnspeccedDefs.TrendView) -> ATProtocolURI? {
+    guard let uri = TrendingTopicPreviewPolicy.feedURI(for: trend.link) else { return nil }
+    let trimmedDisplayName = trend.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let title = trimmedDisplayName.isEmpty ? trend.topic : trimmedDisplayName
+    let description = TrendingTopicPresentation.description(for: trend)
+    feedGeneratorInfoCache.seedPlaceholder(
+      FeedGeneratorPlaceholder(displayName: title, description: description),
+      forFeedURI: uri.uriString()
+    )
+    return uri
+  }
+
+  @MainActor
+  func seedTrendingFeedPlaceholders(_ trends: [AppBskyUnspeccedDefs.TrendView]) {
+    for trend in trends {
+      _ = seedTrendingFeedPlaceholder(for: trend)
+    }
+  }
+
+  /// Seeds lightweight placeholders synchronously and prefetches full `GeneratorView`
+  /// metadata for all trending topic feeds in a single batched `getFeedGenerators` call.
+  @MainActor
+  func prefetchTrendingFeedGenerators(for trends: [AppBskyUnspeccedDefs.TrendView]) {
+    guard !trends.isEmpty else { return }
+    seedTrendingFeedPlaceholders(trends)
+    guard trendingTopicMediaStore.isActive,
+          !isAccountSwitchSuspended,
+          appSettings.showTrendingTopics,
+          let client = atProtoClient
+    else { return }
+
+    let candidateURIs = trends.compactMap { TrendingTopicPreviewPolicy.feedURI(for: $0.link) }
+    let missingURIs = trendingTopicMediaStore.beginGeneratorPrefetch(
+      uris: candidateURIs,
+      alreadyCached: { [weak self] uriString in
+        self?.feedGeneratorInfoCache.generator(for: uriString) != nil
+      }
+    )
+    guard !missingURIs.isEmpty else { return }
+
+    let viewerDID = userDID
+    let taskID = UUID()
+    let task = Task { @MainActor [weak self] in
+      defer {
+        self?.trendingTopicMediaStore.finishGeneratorPrefetch(uris: missingURIs, taskID: taskID)
+      }
+      guard let self,
+            !Task.isCancelled,
+            self.trendingTopicMediaStore.isActive,
+            !self.isAccountSwitchSuspended,
+            self.userDID == viewerDID
+      else { return }
+
+      await self.withTopicPreviewAccountOperation {
+        do {
+          let (status, output) = try await client.app.bsky.feed.getFeedGenerators(
+            input: .init(feeds: missingURIs)
+          )
+          guard !Task.isCancelled,
+                self.trendingTopicMediaStore.isActive,
+                !self.isAccountSwitchSuspended,
+                self.userDID == viewerDID,
+                status == 200,
+                let feeds = output?.feeds
+          else { return }
+          self.feedGeneratorInfoCache.store(feeds)
+        } catch {
+          // Non-fatal: placeholder title/description remains cached and FeedScreen fetches on open.
+        }
+      }
+    }
+    trendingTopicMediaStore.registerGeneratorPrefetchTask(task, id: taskID)
   }
 }

@@ -203,6 +203,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     hasLoadedTrendingTopics = true
     appliedTrendsVersion = cached.version
     appliedTrendsFetchedAt = cached.fetchedAt
+    appState.prefetchTrendingFeedGenerators(for: cached.trends)
     if isSubscribed, let displayScale {
       appState.prefetchTopicPreviews(trends: cached.trends, displayScale: displayScale, owner: .search)
     }
@@ -315,6 +316,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     appState.stateInvalidationBus.subscribe(self)
     isSubscribed = true
     syncCachedTrendingContent(displayScale: nil)
+    appState.prefetchTrendingFeedGenerators(for: trendingTopics)
     appState.prefetchTopicPreviews(trends: trendingTopics, displayScale: displayScale, owner: .search)
     logger.debug("RefinedSearchViewModel subscribed to state invalidation bus")
   }
@@ -421,6 +423,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
        let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
       adoptCachedTrendsIfNewer(cached, displayScale: displayScale)
       if cached.isFresh {
+        appState.prefetchTrendingFeedGenerators(for: trendingTopics)
         if isSubscribed {
           appState.prefetchTopicPreviews(trends: trendingTopics, displayScale: displayScale, owner: .search)
         }
@@ -459,6 +462,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         appliedTrendsVersion = nil
         appliedTrendsFetchedAt = nil
       }
+      appState.prefetchTrendingFeedGenerators(for: trends)
       if isSubscribed {
         appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .search)
       }

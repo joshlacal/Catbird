@@ -662,8 +662,13 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   // MARK: Actions
 
   @objc private func topicCardTapped(_ card: TrendingTopicCardView) {
-    guard let link = card.trendLink, let configuration,
-          let url = URL(string: link, relativeTo: URL(string: "https://bsky.app")) else { return }
+    guard let link = card.trendLink, let configuration else { return }
+    if let topic = model.topics.first(where: { $0.trend.link == link }),
+       let uri = configuration.appState.seedTrendingFeedPlaceholder(for: topic.trend) {
+      configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
+      return
+    }
+    guard let url = URL(string: link, relativeTo: URL(string: "https://bsky.app")) else { return }
     _ = configuration.sceneContext.urlHandler.handle(url.absoluteURL)
   }
 

@@ -486,7 +486,12 @@ struct TrendingTopicPreviewPolicyTests {
     let valid = "/profile/did:plc:trendauthor/feed/topic"
     #expect(TrendingTopicPreviewPolicy.feedURI(for: valid)?.uriString() == "at://did:plc:trendauthor/app.bsky.feed.generator/topic")
     #expect(TrendingTopicPreviewPolicy.feedURI(for: "https://bsky.app" + valid)?.uriString() == "at://did:plc:trendauthor/app.bsky.feed.generator/topic")
-    for link in ["https://other.example.test" + valid, "http://bsky.app" + valid, valid + "?cursor=one", valid + "#fragment", "/topic/topic", "/profile/actor.test/feed/topic"] {
+    let trendingRelative = "/profile/trending.bsky.app/feed/799760030"
+    let expectedTrendingURI = "at://did:plc:qrz3lhbyuxbeilrc6nekdqme/app.bsky.feed.generator/799760030"
+    #expect(TrendingTopicPreviewPolicy.feedURI(for: trendingRelative)?.uriString() == expectedTrendingURI)
+    #expect(TrendingTopicPreviewPolicy.feedURI(for: "https://bsky.app" + trendingRelative)?.uriString() == expectedTrendingURI)
+    #expect(TrendingTopicPreviewPolicy.feedURI(for: "/profile/TRENDING.BSKY.APP/feed/799760030")?.uriString() == expectedTrendingURI)
+    for link in ["https://other.example.test" + valid, "http://bsky.app" + valid, valid + "?cursor=one", valid + "#fragment", "/topic/topic", "/profile/actor.test/feed/topic", "https://other.example.test" + trendingRelative] {
       #expect(TrendingTopicPreviewPolicy.feedURI(for: link) == nil)
     }
   }

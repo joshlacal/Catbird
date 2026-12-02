@@ -144,7 +144,9 @@ struct FeedLibrarySettingsView: View {
         let batch = Array(uris[start..<min(start + 25, uris.count)])
         let response = try await client.app.bsky.feed.getFeedGenerators(input: .init(feeds: batch))
         guard !Task.isCancelled, appState.userDID == did else { return }
-        for feed in response.data?.feeds ?? [] {
+        let feeds = response.data?.feeds ?? []
+        appState.feedGeneratorInfoCache.store(feeds)
+        for feed in feeds {
           names[feed.uri.uriString()] = feed.displayName
           creators[feed.uri.uriString()] = "By @" + feed.creator.handle.description
         }

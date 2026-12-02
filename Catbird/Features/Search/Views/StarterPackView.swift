@@ -811,6 +811,7 @@ struct StarterPackView: View {
     
     private func feedRow(feed: AppBskyFeedDefs.GeneratorView, isLast: Bool) -> some View {
         Button {
+            appState.feedGeneratorInfoCache.store(feed)
             path.append(NavigationDestination.feed(feed.uri))
         } label: {
             VStack(spacing: 0) {

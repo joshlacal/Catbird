@@ -339,6 +339,7 @@ struct ProfileSectionView: View {
     } else {
       ForEach(viewModel.feeds, id: \.uri) { feed in
         Button {
+          appState.feedGeneratorInfoCache.store(feed)
           path.append(NavigationDestination.feed(feed.uri))
         } label: {
           FeedRowView(feed: feed)
