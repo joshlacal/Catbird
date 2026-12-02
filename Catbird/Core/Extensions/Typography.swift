@@ -637,7 +637,8 @@ extension Font {
         width: CGFloat = 120, 
         opticalSize: Bool = true, // Whether to apply optical size adjustments
         design: Font.Design = .default,
-        relativeTo textStyle: Font.TextStyle? = nil
+        relativeTo textStyle: Font.TextStyle? = nil,
+        maxContentSizeCategory: CrossPlatformContentSizeCategory? = nil
     ) -> Font {
         // Convert SwiftUI weight to numeric weight
         let numericWeight: CGFloat = {
@@ -652,6 +653,17 @@ extension Font {
             case .heavy:      return 800.0
             case .black:      return 900.0
             default:          return 400.0
+            }
+        }()
+
+        // Convert SwiftUI design to UIFont design
+        let uiDesign: UIFontDescriptor.SystemDesign = {
+            switch design {
+            case .default:    return .default
+            case .serif:      return .serif
+            case .rounded:    return .rounded
+            case .monospaced: return .monospaced
+            @unknown default: return .default
             }
         }()
 
@@ -674,8 +686,13 @@ extension Font {
         }
 
         return Font(UIFont.variableSystemFont(
-            size: size, weightValue: numericWeight, width: width,
-            opticalSize: opticalSize, scaledFor: uiTextStyle))
+            size: size,
+            weightValue: numericWeight,
+            width: width,
+            opticalSize: opticalSize,
+            scaledFor: uiTextStyle,
+            design: uiDesign,
+            maxContentSizeCategory: maxContentSizeCategory))
     }
     
     #elseif canImport(AppKit) && os(macOS) && !targetEnvironment(macCatalyst)
@@ -699,16 +716,23 @@ extension Font {
         return .system(size: baseSize, weight: weight, design: design)
     }
     
-    /// macOS version - simplified custom system font (pure macOS only, not Mac Catalyst)
+    /// macOS version - custom system font with width trait parity (pure macOS only, not Mac Catalyst)
     static func customSystemFont(
         size: CGFloat,
         weight: Font.Weight,
         width: CGFloat = 120,
         opticalSize: Bool = true,
         design: Font.Design = .default,
-        relativeTo textStyle: Font.TextStyle? = nil
+        relativeTo textStyle: Font.TextStyle? = nil,
+        maxContentSizeCategory: CrossPlatformContentSizeCategory? = nil
     ) -> Font {
-        return .system(size: size, weight: weight, design: design)
+        let base = Font.system(size: size, weight: weight, design: design)
+        if width > 100 {
+            return base.width(.expanded)
+        } else if width < 100 {
+            return base.width(.condensed)
+        }
+        return base
     }
     
     #endif
@@ -966,7 +990,9 @@ extension UIFont {
         weightValue: CGFloat,
         width: CGFloat,
         opticalSize: Bool = true,
-        scaledFor textStyle: UIFont.TextStyle?
+        scaledFor textStyle: UIFont.TextStyle?,
+        design: UIFontDescriptor.SystemDesign = .default,
+        maxContentSizeCategory: CrossPlatformContentSizeCategory? = nil
     ) -> UIFont {
         // OpenType variation axes as 4-char codes: 'wdth', 'wght', 'opsz'.
         let wdthAxisID: Int = 0x77647468
@@ -976,18 +1002,38 @@ extension UIFont {
         if opticalSize {
             variations[opszAxisID] = Double(size)
         }
-        let descriptor = UIFont.systemFont(ofSize: size).fontDescriptor.addingAttributes([
+        let baseFont = UIFont.systemFont(ofSize: size)
+        let baseDescriptor: UIFontDescriptor
+        if design == .default {
+            baseDescriptor = baseFont.fontDescriptor
+        } else {
+            baseDescriptor = baseFont.fontDescriptor.withDesign(design) ?? baseFont.fontDescriptor
+        }
+        let descriptor = baseDescriptor.addingAttributes([
             kCTFontVariationAttribute as UIFontDescriptor.AttributeName: variations
         ])
         let font = UIFont(descriptor: descriptor, size: 0)
         guard let textStyle else { return font }
+        let metrics = UIFontMetrics(forTextStyle: textStyle)
         #if DEBUG
-        if let overrideCategory = FontManager.overrideContentSizeCategory {
-            let traits = UITraitCollection(preferredContentSizeCategory: overrideCategory)
-            return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: font, compatibleWith: traits)
+        let overrideTraits: UITraitCollection? = FontManager.overrideContentSizeCategory.map {
+            UITraitCollection(preferredContentSizeCategory: $0)
         }
+        #else
+        let overrideTraits: UITraitCollection? = nil
         #endif
-        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: font)
+        if let maxCategory = maxContentSizeCategory {
+            let maxPointSize = UIFont.preferredFont(
+                forTextStyle: textStyle,
+                compatibleWith: UITraitCollection(preferredContentSizeCategory: maxCategory.uiContentSizeCategory)
+            ).pointSize
+            return metrics.scaledFont(
+                for: font,
+                maximumPointSize: maxPointSize,
+                compatibleWith: overrideTraits
+            )
+        }
+        return metrics.scaledFont(for: font, compatibleWith: overrideTraits)
     }
 }
 #endif

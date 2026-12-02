@@ -812,7 +812,8 @@ struct UnifiedProfileView: View {
             Text(profile.displayName.flatMap {
               $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
             } ?? profile.handle.description)
-              .appFont(AppTextRole.headline)
+              .appFont(AppTextRole.inlineNavigationTitle)
+              .lineLimit(1)
               .opacity(isHeaderScrolledPast ? 1 : 0)
               .animation(.easeInOut(duration: 0.2), value: isHeaderScrolledPast)
               .accessibilityHidden(!isHeaderScrolledPast)
