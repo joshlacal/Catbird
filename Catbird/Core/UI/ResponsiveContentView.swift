@@ -9,57 +9,36 @@ import SwiftUI
 
 // MARK: - Responsive Content Container
 
-/// A responsive container that adapts content width based on screen size and size class
-/// Provides optimal reading width on iPad while maintaining full width on iPhone
+/// A responsive container that adapts content width based on typography measure, font settings,
+/// and horizontal size class. Provides optimal reading width on iPad and macOS while maintaining
+/// full width in compact iOS layouts.
 struct ResponsiveContentView<Content: View>: View {
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   private let content: Content
+  private let role: MeasureRole
   private let maxWidth: CGFloat?
   private let alignment: HorizontalAlignment
-  
+
   init(
+    role: MeasureRole = .feed,
     maxWidth: CGFloat? = nil,
     alignment: HorizontalAlignment = .center,
     @ViewBuilder content: () -> Content
   ) {
     self.content = content()
+    self.role = role
     self.maxWidth = maxWidth
     self.alignment = alignment
   }
-  
+
   var body: some View {
-    HStack {
-      if alignment == .center {
-        Spacer(minLength: 0)
-      }
-      
+    if let maxWidth {
+      let frameAlignment = Alignment(horizontal: alignment, vertical: .center)
       content
-        .frame(maxWidth: effectiveMaxWidth)
-      
-      if alignment == .center {
-        Spacer(minLength: 0)
-      }
-    }
-  }
-  
-  private var effectiveMaxWidth: CGFloat? {
-    // Use custom maxWidth if provided
-    if let maxWidth = maxWidth {
-      return maxWidth
-    }
-    
-    // Default responsive behavior
-    #if os(macOS)
-    return 700
-    #else
-    if horizontalSizeClass == .regular {
-      // iPad or large iPhone in landscape
-      return 600
+        .frame(maxWidth: maxWidth, alignment: frameAlignment)
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
     } else {
-      // iPhone in portrait or compact width
-      return .infinity
+      content.catbirdMeasure(role, alignment: alignment)
     }
-    #endif
   }
 }
 
@@ -100,7 +79,7 @@ struct ResponsiveGridConfig {
 // MARK: - View Modifiers
 
 extension View {
-  /// Applies responsive content width constraints
+  /// Applies responsive content width constraints.
   func responsiveContentWidth(
     maxWidth: CGFloat? = nil,
     alignment: HorizontalAlignment = .center
@@ -109,19 +88,15 @@ extension View {
       self
     }
   }
-  
-  /// Applies wider horizontal padding when the scene has regular width
+
+  /// Applies wider horizontal padding when the scene has regular width.
   func responsivePadding() -> some View {
-    modifier(SizeClassHorizontalPadding(regular: 24, compact: 16))
+    modifier(SizeClassHorizontalPadding(regular: Space.xxl, compact: Space.lg))
   }
-  
-  /// Applies responsive frame constraints for main content areas
+
+  /// Applies font-relative `MeasureRole.feed` constraints for main content areas.
   func mainContentFrame() -> some View {
-    #if os(macOS)
-    self.responsiveContentWidth(maxWidth: 700)
-    #else
-    modifier(SizeClassContentWidth(regularMaxWidth: 600))
-    #endif
+    catbirdMeasure(.feed)
   }
 }
 
@@ -130,12 +105,12 @@ extension View {
 struct ResponsiveAdaptiveGrid<Content: View>: View {
   private let config: ResponsiveGridConfig
   private let content: Content
-  
+
   init(config: ResponsiveGridConfig, @ViewBuilder content: () -> Content) {
     self.config = config
     self.content = content()
   }
-  
+
   var body: some View {
     LazyVGrid(
       columns: Array(repeating: GridItem(.flexible(), spacing: config.spacing), count: config.columns),
@@ -149,69 +124,71 @@ struct ResponsiveAdaptiveGrid<Content: View>: View {
 // MARK: - Additional Modifiers for Common Cases
 
 extension View {
-  /// Applies responsive layout optimized for main app content (feeds, profiles, etc.)
+  /// Applies font-relative `MeasureRole.wide` layout for multi-card and product surfaces.
   func responsiveAppContent() -> some View {
-    modifier(SizeClassContentWidth(regularMaxWidth: 700))
+    catbirdMeasure(.wide)
   }
-  
-  /// Applies responsive layout optimized for reading content (articles, long text)
+
+  /// Applies font-relative `MeasureRole.prose` layout for reading content without an avatar gutter.
   func responsiveReadingContent() -> some View {
-    modifier(SizeClassContentWidth(regularMaxWidth: 600))
+    catbirdMeasure(.prose)
   }
-  
-  /// Applies responsive layout optimized for settings and forms
+
+  /// Applies font-relative `MeasureRole.form` layout for compact gates, settings, and forms.
   func responsiveFormContent() -> some View {
-    modifier(SizeClassContentWidth(regularMaxWidth: 500))
+    catbirdMeasure(.form)
   }
 }
 
 // MARK: - Size Class Modifiers
 
-/// Caps content width in a regular-width scene and leaves it full width in a
-/// compact one. Reads the size class where it is applied, so the cap follows
-/// the scene as it resizes (iPad Split View, an iPhone Duo folding or unfolding).
-private struct SizeClassContentWidth: ViewModifier {
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-  let regularMaxWidth: CGFloat
-
-  func body(content: Content) -> some View {
-    content.responsiveContentWidth(maxWidth: horizontalSizeClass == .regular ? regularMaxWidth : nil)
-  }
-}
-
 private struct SizeClassHorizontalPadding: ViewModifier {
+  #if !os(macOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
   let regular: CGFloat
   let compact: CGFloat
 
+  private var resolvedPadding: CGFloat {
+    #if os(macOS)
+    return regular
+    #else
+    return horizontalSizeClass == .regular ? regular : compact
+    #endif
+  }
+
   func body(content: Content) -> some View {
-    content.padding(.horizontal, horizontalSizeClass == .regular ? regular : compact)
+    content.padding(.horizontal, resolvedPadding)
   }
 }
 
 // MARK: - Preview
 
 #Preview("Responsive Content") {
-  VStack(spacing: 20) {
-    Text(verbatim: "Regular Content")
-      .frame(maxWidth: .infinity)
-      .padding()
-      .background { Color.blue.opacity(0.2) }
-    
-    Text(verbatim: "Responsive Content")
-      .responsiveContentWidth()
-      .padding()
-      .background { Color.green.opacity(0.2) }
-    
-    Text(verbatim: "Custom Max Width")
-      .responsiveContentWidth(maxWidth: 400)
-      .padding()
-      .background { Color.orange.opacity(0.2) }
-    
-    Text(verbatim: "App Content")
+  VStack(spacing: Space.xl) {
+    Text(verbatim: "Feed Measure")
+      .appFont(AppTextRole.body)
+      .padding(Space.lg)
+      .catbirdCard(.panel)
+      .mainContentFrame()
+
+    Text(verbatim: "Prose Measure")
+      .appFont(AppTextRole.body)
+      .padding(Space.lg)
+      .catbirdCard(.panel)
+      .responsiveReadingContent()
+
+    Text(verbatim: "Form Measure")
+      .appFont(AppTextRole.body)
+      .padding(Space.lg)
+      .catbirdCard(.panel)
+      .responsiveFormContent()
+
+    Text(verbatim: "Wide Measure")
+      .appFont(AppTextRole.body)
+      .padding(Space.lg)
+      .catbirdCard(.panel)
       .responsiveAppContent()
-      .padding()
-      .background { Color.purple.opacity(0.2) }
   }
-  .padding()
+  .padding(Space.lg)
 }

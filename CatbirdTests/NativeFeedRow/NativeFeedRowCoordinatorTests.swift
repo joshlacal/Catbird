@@ -140,10 +140,58 @@ struct NativeFeedRowCoordinatorTests {
     fixture.coordinator.beginSnapshot(posts: byID, signatures: byID.mapValues(FeedPostContentSignature.init), traits: regular)
     let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
     let layout = try #require(fixture.coordinator.content(for: row, width: 1000)).layout
+    let typography = try #require(fixture.coordinator.typography)
+    let expectedLaneWidth = FeedRowMetrics.regularWidthContent(
+      for: typography.body.pointSize,
+      lineSpacingMultiplier: fixture.appState.fontManager.lineSpacingMultiplier)
+    let expectedLaneX = (1000 - expectedLaneWidth) / 2
     #expect(layout.width == 1000)
-    #expect(layout.avatarFrame.minX == 200 + FeedRowMetrics.rowHorizontal + FeedRowMetrics.avatarColumnInset + 3)
+    #expect(layout.avatarFrame.minX == expectedLaneX + FeedRowMetrics.rowHorizontal + FeedRowMetrics.avatarColumnInset + 3)
     #expect(layout.dividerFrame.width == 1000)
   }
+
+  #if DEBUG
+  @Test("Regular-width native rows update their Measure lane when font size or line spacing changes")
+  func regularWidthFollowsFontSizeAndLineSpacing() async throws {
+    let previousOverride = FontManager.overrideContentSizeCategory
+    FontManager.overrideContentSizeCategory = .large
+    AppUIFont.clearCache()
+    defer {
+      FontManager.overrideContentSizeCategory = previousOverride
+      AppUIFont.clearCache()
+    }
+
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let post = try FeedRowTestPosts.cachedPost(postKey: "measure-dynamic")
+    let regular = UITraitCollection { traits in
+      traits.horizontalSizeClass = .regular
+      traits.preferredContentSizeCategory = .large
+      traits.displayScale = 2
+    }
+    let byID = [post.id: post]
+    let baseInset = FeedRowMetrics.rowHorizontal + FeedRowMetrics.avatarColumnInset + 3
+
+    let scenarios: [(fontSize: String, lineSpacing: String, expectedLaneWidth: CGFloat)] = [
+      ("small", "normal", 520),
+      ("default", "normal", 596),
+      ("large", "normal", 676),
+      ("default", "tight", 572),
+      ("default", "relaxed", 624),
+    ]
+
+    for scenario in scenarios {
+      fixture.appState.fontManager.fontSize = scenario.fontSize
+      fixture.appState.fontManager.lineSpacing = scenario.lineSpacing
+      AppUIFont.clearCache()
+      fixture.coordinator.beginSnapshot(posts: byID, signatures: byID.mapValues(FeedPostContentSignature.init), traits: regular)
+      let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
+      let layout = try #require(fixture.coordinator.content(for: row, width: 1000)).layout
+      let expectedX = (1000 - scenario.expectedLaneWidth) / 2 + baseInset
+      #expect(layout.avatarFrame.minX == expectedX, "fontSize=\(scenario.fontSize) lineSpacing=\(scenario.lineSpacing)")
+    }
+  }
+  #endif
 
   /// The hosted row's environment font follows the trait collection, which `FontManager` caps at
   /// the app's Dynamic Type limit; the system's own setting can be larger.

@@ -265,14 +265,16 @@ struct FeedRowLayoutEngineTests {
 
   @Test("A maximum content width centers the row's content and keeps a full-width divider")
   func maximumContentWidthCenters() throws {
-    let full = FeedRowLayoutEngine.layout(try input(text: "hello", width: 600))
-    let wide = FeedRowLayoutEngine.layout(try input(text: "hello", width: 1000, maxContentWidth: 600))
+    let maxWidth = FeedRowMetrics.maxRegularWidthContent
+    let full = FeedRowLayoutEngine.layout(try input(text: "hello", width: maxWidth))
+    let wide = FeedRowLayoutEngine.layout(try input(text: "hello", width: 1000, maxContentWidth: maxWidth))
+    let offset = (1000 - maxWidth) / 2
     #expect(wide.width == 1000)
     #expect(wide.height == full.height)
-    #expect(wide.avatarFrame == full.avatarFrame.offsetBy(dx: 200, dy: 0))
-    #expect(wide.textFrame == full.textFrame.offsetBy(dx: 200, dy: 0))
-    #expect(wide.actionBarFrame == full.actionBarFrame.offsetBy(dx: 200, dy: 0))
-    #expect(wide.optionsButtonFrame == full.optionsButtonFrame.offsetBy(dx: 200, dy: 0))
+    #expect(wide.avatarFrame == full.avatarFrame.offsetBy(dx: offset, dy: 0))
+    #expect(wide.textFrame == full.textFrame.offsetBy(dx: offset, dy: 0))
+    #expect(wide.actionBarFrame == full.actionBarFrame.offsetBy(dx: offset, dy: 0))
+    #expect(wide.optionsButtonFrame == full.optionsButtonFrame.offsetBy(dx: offset, dy: 0))
     #expect(wide.dividerFrame.minX == 0)
     #expect(wide.dividerFrame.width == 1000)
   }

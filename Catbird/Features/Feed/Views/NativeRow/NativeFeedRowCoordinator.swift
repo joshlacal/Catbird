@@ -1747,7 +1747,8 @@ extension NativeFeedRowCoordinator {
     let linkStyle: PostLinkPresentationStyle
     let hideBadges: Bool
     let largerAltTextBadges: Bool
-    /// `FeedRowMetrics.maxRegularWidthContent` unless the horizontal size class is compact.
+    /// `FeedRowMetrics.regularWidthContent(for:lineSpacingMultiplier:)` unless the horizontal size
+    /// class is compact.
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
     let colors: RowColors
@@ -1843,6 +1844,15 @@ extension NativeFeedRowCoordinator {
       let appSettings = appState.appSettings
       let fontManager = appState.fontManager
       let legibilityBold = traits.legibilityWeight == .bold
+      // `AppFontModifier` bolds for the app's bold-text setting or the system's legibility weight.
+      let typography = FeedRowTypography.resolved(
+        fontManager: fontManager, boldText: fontManager.effectiveBoldText || legibilityBold,
+        contentSize: contentSize(of: traits))
+      let maxContentWidth: CGFloat? = traits.horizontalSizeClass == .compact
+        ? nil
+        : FeedRowMetrics.regularWidthContent(
+            for: typography.body.pointSize,
+            lineSpacingMultiplier: fontManager.activeTypographySnapshot.lineSpacingMultiplier)
       return Settings(
         support: NativeFeedRowSupport.Settings(
           isEnabled: NativeFeedRows.isEnabled,
@@ -1851,15 +1861,12 @@ extension NativeFeedRowCoordinator {
           showLanguageIndicators: appSettings.showLanguageIndicators,
           showReadingTimeEstimates: appSettings.showReadingTimeEstimates),
         policy: appState.moderationPolicy,
-        // `AppFontModifier` bolds for the app's bold-text setting or the system's legibility weight.
-        typography: FeedRowTypography.resolved(
-          fontManager: fontManager, boldText: fontManager.effectiveBoldText || legibilityBold,
-          contentSize: contentSize(of: traits)),
+        typography: typography,
         linkStyle: PostLinkPresentationStyle.resolve(
           highlightLinks: appSettings.highlightLinks, linkStyle: appSettings.linkStyle),
         hideBadges: appState.preferencesManager.hideVerificationBadges,
         largerAltTextBadges: appSettings.largerAltTextBadges,
-        maxContentWidth: traits.horizontalSizeClass == .compact ? nil : FeedRowMetrics.maxRegularWidthContent,
+        maxContentWidth: maxContentWidth,
         displayScale: traits.displayScale,
         colors: RowColors(
           themeManager: appState.themeManager,
