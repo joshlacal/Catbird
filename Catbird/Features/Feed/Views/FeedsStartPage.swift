@@ -66,6 +66,71 @@ enum FeedsStartPageLayoutMetrics {
   }
 }
 
+// MARK: - Feeds Drawer Preferences & Circles Policy
+
+enum FeedsDrawerPreferences {
+  static let showCirclesEntryKey = "feedsStartPage.showCirclesEntry"
+  static let defaultShowCirclesEntry = true
+}
+
+enum FeedsDrawerCirclesLayout: Equatable, Sendable {
+  /// Compact neutral Liquid Glass companion tile paired beside Default Feed.
+  case companionTile
+  /// Compact single-line 44pt capsule pill stacked below Default Feed for AX Dynamic Type or narrow drawers.
+  case stackedCapsule
+}
+
+enum FeedsDrawerCirclesDisplayMode: Equatable, Sendable {
+  /// Circles is unavailable/unoffered on this account, or hidden by user outside edit mode.
+  case hidden
+  /// Shows the redesigned Circles entry (paired companion tile or stacked compact capsule).
+  case entry(FeedsDrawerCirclesLayout)
+  /// Circles is available/offered, hidden by user, and edit mode is active:
+  /// show a compact "Show Circles" glass recovery pill inside the drawer.
+  case editModeRestorePill
+}
+
+enum FeedsDrawerCirclesPolicy {
+  /// Minimum drawer width where Default Feed and the Circles companion tile sit side-by-side cleanly.
+  static let sideBySideMinimumWidth: CGFloat = 320
+  /// Fixed compact width for the neutral Circles companion tile (within 76–84pt on the 4pt grid).
+  static let companionTileWidth: CGFloat = 80
+
+  /// Returns `true` when Circles should stack below Default Feed as a compact capsule pill.
+  static func usesStackedLayout(
+    isAccessibilityDynamicType: Bool,
+    drawerWidth: CGFloat
+  ) -> Bool {
+    if isAccessibilityDynamicType { return true }
+    guard drawerWidth.isFinite, drawerWidth > 0 else { return false }
+    return drawerWidth < sideBySideMinimumWidth
+  }
+
+  /// Resolves what Circles UI (if any) should render in the Feeds drawer.
+  static func displayMode(
+    isCirclesAvailable: Bool,
+    showCirclesEntry: Bool,
+    isEditingFeeds: Bool,
+    isAccessibilityDynamicType: Bool,
+    drawerWidth: CGFloat
+  ) -> FeedsDrawerCirclesDisplayMode {
+    guard isCirclesAvailable else { return .hidden }
+    if showCirclesEntry {
+      let layout: FeedsDrawerCirclesLayout = usesStackedLayout(
+        isAccessibilityDynamicType: isAccessibilityDynamicType,
+        drawerWidth: drawerWidth
+      ) ? .stackedCapsule : .companionTile
+      return .entry(layout)
+    }
+    return isEditingFeeds ? .editModeRestorePill : .hidden
+  }
+
+  /// Returns whether Settings → Feed Library should show the "Show Circles in Feeds Menu" toggle.
+  static func showsSettingsToggle(isCirclesAvailable: Bool) -> Bool {
+    isCirclesAvailable
+  }
+}
+
 // MARK: - FeedsStartPage
 struct FeedsStartPage: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -74,6 +139,7 @@ struct FeedsStartPage: View {
   @Environment(\.modelContext) private var modelContext
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.displayScale) private var displayScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.containerViewportSize) private var parentViewportSize
@@ -87,6 +153,8 @@ struct FeedsStartPage: View {
   private var inSideDrawer: Bool { false }
   #endif
   @AppStorage("feedsStartPage.layoutMode") private var layoutModeRaw: String = FeedsLayoutMode.grid.rawValue
+  @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
+  private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
   private var layoutMode: FeedsLayoutMode {
     FeedsLayoutMode(rawValue: layoutModeRaw) ?? .grid
   }
@@ -366,21 +434,23 @@ struct FeedsStartPage: View {
   }
 
   @ViewBuilder
-  private var defaultFeedReorderTarget: some View {
+  private func defaultFeedReorderTarget(matchesCompanionHeight: Bool) -> some View {
     if let defaultFeed {
       ForEach([defaultFeed], id: \.self) { _ in
         // iOS 27 SwiftUI traps on drag lift ("Unexpected identifier type") when a
         // reorderable item's root is conditional content; ZStack pins a single root.
-        ZStack { bigDefaultFeedButton }
+        ZStack {
+          bigDefaultFeedButton(matchesCompanionHeight: matchesCompanionHeight)
+        }
       }
       .feedReorderable(collectionID: "default")
     } else {
-      bigDefaultFeedButton
+      bigDefaultFeedButton(matchesCompanionHeight: matchesCompanionHeight)
     }
   }
 
   @ViewBuilder
-  private var bigDefaultFeedButton: some View {
+  private func bigDefaultFeedButton(matchesCompanionHeight: Bool) -> some View {
     let selected = isDefaultFeedSelected()
     return Button {
       guard !isEditingFeeds else { return }
@@ -415,6 +485,7 @@ struct FeedsStartPage: View {
           defaultFeedIcon(iconSize: DesignTokens.Size.avatarLG)
         }
         .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
         .background {
           if !inSideDrawer {
             RoundedRectangle(cornerRadius: 24)
@@ -445,9 +516,10 @@ struct FeedsStartPage: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
       }
+      .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
     }
     .buttonStyle(PlainButtonStyle())
-    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
     .feedLegacyDragAndDrop { content in
       if let vm = viewModel {
         content
@@ -478,72 +550,55 @@ struct FeedsStartPage: View {
   }
 
   @ViewBuilder
-  private var circlesFeedEntry: some View {
-    if appState.circlesOffered {
-      Button {
-        guard !isEditingFeeds, !isEnablingCircles else { return }
-        #if os(iOS)
-        PlatformHaptics.rigid()
-        #endif
-        if appState.circlesEnabled {
-          openCirclesFeed()
-        } else {
-          Task { await enableCirclesThenOpen() }
-        }
-      } label: {
-        HStack(spacing: 21) {
-          ZStack {
-            HStack {
-              Image(systemName: "person.2.circle.fill")
-                .font(.system(size: 28))
-                .foregroundStyle(Color.accentColor)
+  private func defaultFeedAndCirclesHero(contentWidth: CGFloat) -> some View {
+    let effectiveWidth = contentWidth > 0 ? contentWidth : drawerWidth
+    let displayMode = FeedsDrawerCirclesPolicy.displayMode(
+      isCirclesAvailable: appState.circlesOffered,
+      showCirclesEntry: showCirclesEntry,
+      isEditingFeeds: isEditingFeeds,
+      isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize,
+      drawerWidth: effectiveWidth
+    )
+    FeedsDefaultAndCirclesRow(
+      displayMode: displayMode,
+      isEditingFeeds: isEditingFeeds,
+      isCirclesEnabled: appState.circlesEnabled,
+      isEnablingCircles: isEnablingCircles,
+      onOpenCircles: handleCirclesEntryTap,
+      onHideCircles: hideCirclesEntry,
+      onRestoreCircles: restoreCirclesEntry
+    ) {
+      defaultFeedReorderTarget(matchesCompanionHeight: displayMode == .entry(.companionTile))
+    }
+  }
 
-              VStack(alignment: .leading, spacing: 2) {
-                Text("Circles")
-                  .padding(.leading, 6)
-                  .appFont(AppTextRole.headline)
-                  .foregroundStyle(drawerPrimaryTextColor)
-                  .multilineTextAlignment(.leading)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                (appState.circlesEnabled ? Text("Private feeds and spaces") : Text("Turn on private feeds and spaces"))
-                  .padding(.leading, 6)
-                  .appFont(AppTextRole.caption)
-                  .foregroundStyle(drawerSecondaryTextColor)
-                  .multilineTextAlignment(.leading)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-              }
+  private func handleCirclesEntryTap() {
+    guard !isEditingFeeds, !isEnablingCircles else { return }
+    #if os(iOS)
+    PlatformHaptics.rigid()
+    #endif
+    if appState.circlesEnabled {
+      openCirclesFeed()
+    } else {
+      Task { await enableCirclesThenOpen() }
+    }
+  }
 
-              Spacer()
+  private func hideCirclesEntry() {
+    #if os(iOS)
+    PlatformHaptics.rigid()
+    #endif
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      showCirclesEntry = false
+    }
+  }
 
-              if isEnablingCircles {
-                ProgressView()
-              } else {
-                Image(systemName: "chevron.forward")
-                  .appFont(AppTextRole.caption)
-                  .foregroundColor(drawerSecondaryTextColor)
-              }
-            }
-          }
-          .padding(12)
-          .background {
-            if !inSideDrawer {
-              RoundedRectangle(cornerRadius: cardCornerRadius)
-                .fill(.ultraThinMaterial)
-            }
-          }
-          .modifier(LaunchpadGlassChip(cornerRadius: cardCornerRadius, isEnabled: inSideDrawer))
-          .contentShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
-        }
-      }
-      .buttonStyle(PlainButtonStyle())
-      .padding(.vertical, 4)
-      .accessibilityLabel("Circles")
-      .accessibilityHint(
-        appState.circlesEnabled
-          ? Text("Opens Circles feed and closes drawer")
-          : Text("Asks permission to use Circles, then opens Circles feed")
-      )
-      .accessibilityAddTraits(.isButton)
+  private func restoreCirclesEntry() {
+    #if os(iOS)
+    PlatformHaptics.rigid()
+    #endif
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      showCirclesEntry = true
     }
   }
 
@@ -1245,7 +1300,7 @@ struct FeedsStartPage: View {
           accountHeaderView(topInset: topInset)
 
           // Main content below the banner
-          feedsContent()
+          feedsContent(contentWidth: contentWidth)
             .frame(maxWidth: contentWidth)
         }
         .frame(maxWidth: contentWidth, alignment: .center)
@@ -1481,7 +1536,7 @@ struct FeedsStartPage: View {
   }
 
   @ViewBuilder
-  private func feedsContent() -> some View {
+  private func feedsContent(contentWidth: CGFloat) -> some View {
       VStack(spacing: 0) {
           // Scoped to just this row's three glass circles (search, grid/list
           // toggle, edit/done) — a small container INSIDE scroll content,
@@ -1540,9 +1595,8 @@ struct FeedsStartPage: View {
                   .accessibilityHint("Search community feeds using your current search")
               }
 
-              // Big default feed button as first feed in hierarchy
-              defaultFeedReorderTarget
-              circlesFeedEntry
+              // Big default feed hero paired with optional compact Circles companion tile
+              defaultFeedAndCirclesHero(contentWidth: contentWidth)
 
               // Pinned feeds section - continue the hierarchy
               if !filteredPinnedFeeds.isEmpty {
@@ -1754,6 +1808,273 @@ struct FeedsDefaultFeedLabel<Icon: View>: View {
         .accessibilityHidden(true)
     }
     .multilineTextAlignment(.leading)
+  }
+}
+
+/// Pairs the hero Default Feed pill with the redesigned Circles companion tile on a single
+/// equal-height row (or stacks a compact 44pt capsule under Accessibility Dynamic Type /
+/// narrow widths). Wrapped in a local `GlassEffectContainer` so the pair renders cleanly
+/// in one Liquid Glass pass without leaking off-screen layers.
+struct FeedsDefaultAndCirclesRow<DefaultFeedContent: View>: View {
+  let displayMode: FeedsDrawerCirclesDisplayMode
+  let isEditingFeeds: Bool
+  let isCirclesEnabled: Bool
+  let isEnablingCircles: Bool
+  let onOpenCircles: () -> Void
+  let onHideCircles: () -> Void
+  let onRestoreCircles: () -> Void
+  @ViewBuilder let defaultFeed: () -> DefaultFeedContent
+
+  private var isPairedHorizontal: Bool {
+    displayMode == .entry(.companionTile)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      heroContainer
+      if displayMode == .editModeRestorePill {
+        FeedsCirclesRestorePill(action: onRestoreCircles)
+          .feedsDrawerLayoutAnchor("restoreCircles")
+          .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+      }
+    }
+    .padding(.vertical, Space.sm)
+    .catbirdAnimation(Motion.enter, value: displayMode)
+    .catbirdAnimation(Motion.instant, value: isEditingFeeds)
+  }
+
+  @ViewBuilder
+  private var heroContainer: some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      GlassEffectContainer(spacing: Space.sm) {
+        heroLayout
+      }
+    } else {
+      heroLayout
+    }
+  }
+
+  @ViewBuilder
+  private var heroLayout: some View {
+    let layout = isPairedHorizontal
+      ? AnyLayout(HStackLayout(alignment: .center, spacing: Space.sm))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+    layout {
+      defaultFeed()
+
+      if case .entry(let circlesLayout) = displayMode {
+        FeedsCirclesEntryButton(
+          layout: circlesLayout,
+          isEditingFeeds: isEditingFeeds,
+          isCirclesEnabled: isCirclesEnabled,
+          isEnablingCircles: isEnablingCircles,
+          onTap: onOpenCircles,
+          onHide: onHideCircles
+        )
+        .feedsDrawerLayoutAnchor("circles")
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// Calm neutral Liquid Glass companion entry for Circles beside Default Feed,
+/// switching to a compact 44pt capsule pill under Accessibility Dynamic Type or narrow drawers.
+struct FeedsCirclesEntryButton: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  let layout: FeedsDrawerCirclesLayout
+  let isEditingFeeds: Bool
+  let isCirclesEnabled: Bool
+  let isEnablingCircles: Bool
+  let onTap: () -> Void
+  let onHide: () -> Void
+
+  var body: some View {
+    switch layout {
+    case .companionTile:
+      companionTile
+    case .stackedCapsule:
+      stackedCapsule
+    }
+  }
+
+  private var companionTile: some View {
+    Button(action: onTap) {
+      VStack(spacing: Space.xs) {
+        circlesSymbolView
+        Text("Circles")
+          .appFont(AppTextRole.caption.weight(.medium))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+          .minimumScaleFactor(0.85)
+      }
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.sm)
+      .frame(width: FeedsDrawerCirclesPolicy.companionTileWidth)
+      .frame(minHeight: ControlHeight.minHitTarget, maxHeight: .infinity)
+      .catbirdGlass(.regular, in: Radius.xl.shape, interactive: !isEditingFeeds)
+      .contentShape(Radius.xl.shape)
+    }
+    .buttonStyle(.plain)
+    .contextMenu {
+      if !isEditingFeeds {
+        Button(action: onHide) {
+          Label("Hide Circles", systemImage: "eye.slash")
+        }
+      }
+    }
+    .accessibilityLabel("Circles")
+    .accessibilityHint(primaryAccessibilityHint)
+    .accessibilityAction(named: "Hide Circles") {
+      onHide()
+    }
+    .accessibilityIdentifier("feeds.circles.entry")
+    .overlay(alignment: .topTrailing) {
+      if isEditingFeeds {
+        hideCirclesBadgeButton
+          .padding(.top, Space.xs)
+          .padding(.trailing, Space.xs)
+          .alignmentGuide(.top) { $0[VerticalAlignment.center] }
+          .alignmentGuide(.trailing) { $0[HorizontalAlignment.center] }
+          .transition(.scale.combined(with: .opacity))
+      }
+    }
+  }
+
+  private var stackedCapsule: some View {
+    HStack(spacing: Space.sm) {
+      Button(action: onTap) {
+        HStack(spacing: Space.sm) {
+          circlesSymbolView
+          Text("Circles")
+            .appFont(AppTextRole.subheadline.weight(.medium))
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+          Spacer(minLength: Space.xs)
+          if !isEditingFeeds {
+            Image(systemName: "chevron.forward")
+              .catbirdSymbol(.inline, weight: .semibold)
+              .foregroundStyle(catbirdTheme.text(.tertiary))
+              .accessibilityHidden(true)
+          }
+        }
+        .padding(.leading, Space.lg)
+        .padding(.trailing, isEditingFeeds ? 0 : Space.lg)
+        .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .contextMenu {
+        if !isEditingFeeds {
+          Button(action: onHide) {
+            Label("Hide Circles", systemImage: "eye.slash")
+          }
+        }
+      }
+      .accessibilityLabel("Circles")
+      .accessibilityHint(primaryAccessibilityHint)
+      .accessibilityAction(named: "Hide Circles") {
+        onHide()
+      }
+      .accessibilityIdentifier("feeds.circles.entry")
+
+      if isEditingFeeds {
+        hideCirclesBadgeButton
+          .transition(.scale.combined(with: .opacity))
+      }
+    }
+    .padding(.trailing, isEditingFeeds ? Space.xs : 0)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
+    .catbirdGlass(.regular, in: Radius.capsule, interactive: !isEditingFeeds)
+    .contentShape(Radius.capsule)
+  }
+
+  @ViewBuilder
+  private var circlesSymbolView: some View {
+    if isEnablingCircles {
+      ProgressView()
+        .controlSize(.small)
+        .frame(width: IconSize.md, height: IconSize.md)
+    } else {
+      Image(systemName: "person.2")
+        .catbirdSymbol(.row, weight: .medium)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .accessibilityHidden(true)
+    }
+  }
+
+  private var hideCirclesBadgeButton: some View {
+    Button(action: onHide) {
+      Image(systemName: "minus.circle.fill")
+        .catbirdSymbol(.row, weight: .semibold, renderingMode: .multicolor)
+        .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Hide Circles")
+    .accessibilityHint("Hides Circles from the Feeds menu")
+    .accessibilityIdentifier("feeds.circles.hide")
+    .feedsDrawerLayoutAnchor("hideCircles")
+  }
+
+  private var primaryAccessibilityHint: Text {
+    if isEditingFeeds {
+      return Text("Editing — tap Hide Circles to hide this shortcut")
+    }
+    return isCirclesEnabled
+      ? Text("Opens Circles feed and closes drawer")
+      : Text("Asks permission to use Circles, then opens Circles feed")
+  }
+}
+
+/// Compact edit-mode recovery pill shown only while editing feeds and Circles is hidden.
+struct FeedsCirclesRestorePill: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "plus.circle")
+          .catbirdSymbol(.compact, weight: .semibold)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+        Text("Show Circles")
+          .appFont(AppTextRole.subheadline.weight(.medium))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+      }
+      .padding(.horizontal, Space.lg)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
+      .contentShape(Radius.capsule)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Show Circles")
+    .accessibilityHint("Restores the Circles shortcut beside your default feed")
+    .accessibilityIdentifier("feeds.circles.restore")
+  }
+}
+
+#if DEBUG
+struct FeedsDrawerLayoutAnchors: PreferenceKey {
+  static let defaultValue: [String: Anchor<CGRect>] = [:]
+
+  static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+    value.merge(nextValue()) { _, new in new }
+  }
+}
+#endif
+
+extension View {
+  func feedsDrawerLayoutAnchor(_ id: String) -> some View {
+    #if DEBUG
+    anchorPreference(key: FeedsDrawerLayoutAnchors.self, value: .bounds) { [id: $0] }
+    #else
+    self
+    #endif
   }
 }
 
