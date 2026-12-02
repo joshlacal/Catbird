@@ -97,7 +97,7 @@ struct ComposerAccessoryBar: View {
   private var plusButton: some View {
     Button(action: { setMenu(!isPlusMenuOpen) }) {
       Image(systemName: isPlusMenuOpen ? "xmark" : "paperclip")
-        .font(.system(size: 17, weight: .semibold))
+        .font(.system(size: 20, weight: .semibold))
         .frame(width: 44, height: 44)
         .contentTransition(.symbolEffect(.replace))
         .contentShape(Circle())
@@ -108,14 +108,15 @@ struct ComposerAccessoryBar: View {
   }
 
   private var trailingControls: some View {
-    HStack(spacing: 14) {
+    HStack(spacing: Space.sm) {
       Button {
         guard !isAddToThreadDisabled else { return }
         setMenu(false)
         actions.onAddToThread()
       } label: {
-        Image(systemName: "plus")
-          .font(.system(size: 17, weight: .semibold))
+        Image(systemName: "plus.circle")
+          .font(.system(size: 20, weight: .semibold))
+          .padding(.trailing, Space.hairline)
           .frame(width: 44, height: 44)
           .contentShape(Rectangle())
       }
@@ -126,7 +127,8 @@ struct ComposerAccessoryBar: View {
       .accessibilityIdentifier("composer-add-thread-post")
       CharacterLimitIndicatorWrapper(currentCount: characterCount)
     }
-    .padding(.horizontal, 10)
+    .padding(.leading, Space.xs)
+    .padding(.trailing, Space.md)
     .padding(.vertical, 4)
   }
 
