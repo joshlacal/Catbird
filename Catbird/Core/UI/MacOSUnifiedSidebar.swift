@@ -454,14 +454,15 @@ struct MacOSUnifiedSidebar: View {
     resolvedFeedTitles = titles
   }
 
+  @MainActor
   private func observeFeedListChanges() async {
     let bus = appState.stateInvalidationBus
-    let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
-      let observer = MacOSFeedListObserver(continuation: continuation)
-      bus.subscribe(observer)
-      continuation.onTermination = { _ in
-        bus.unsubscribe(observer)
-      }
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let observer = MacOSFeedListObserver(continuation: continuation)
+    bus.subscribe(observer)
+    defer {
+      bus.unsubscribe(observer)
+      continuation.finish()
     }
     for await _ in stream {
       guard !Task.isCancelled else { break }

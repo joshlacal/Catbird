@@ -5,26 +5,6 @@ import SwiftUI
 
 #if os(iOS)
 
-// MARK: - MLSListChangeObserver
-
-/// Bridges StateInvalidationBus MLS events to an AsyncStream
-private final class MLSListChangeObserver: StateInvalidationSubscriber {
-  let continuation: AsyncStream<Void>.Continuation
-
-  init(continuation: AsyncStream<Void>.Continuation) {
-    self.continuation = continuation
-  }
-
-  func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-    if case .mlsConversationListChanged = event { return true }
-    return false
-  }
-
-  func handleStateInvalidation(_ event: StateInvalidationEvent) async {
-    continuation.yield()
-  }
-}
-
 // MARK: - MLS Conversation Prompt
 
 /// Single confirmation/status prompt for MLS conversation destructive actions.
@@ -1054,30 +1034,21 @@ struct ChatTabView: View {
   private func startMLSPolling() {
     mlsPollingTask?.cancel()
     mlsPollingTask = Task {
-      let bus = appState.stateInvalidationBus
-
-      // Coalesce burst bus events so N rapid notifications run at most 1 trailing reload
-      let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
-        let observer = MLSListChangeObserver(continuation: continuation)
-        bus.subscribe(observer)
-        continuation.onTermination = { _ in
-          bus.unsubscribe(observer)
-        }
-      }
-
-      // Run event-driven refresh and slow fallback poll concurrently
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask {
-          for await _ in stream {
-            guard !Task.isCancelled else { break }
-            await self.loadMLSConversations()
+      await appState.stateInvalidationBus.withMLSConversationListChanges { changes in
+        // Run event-driven refresh and slow fallback poll concurrently
+        await withTaskGroup(of: Void.self) { group in
+          group.addTask {
+            for await _ in changes {
+              guard !Task.isCancelled else { break }
+              await self.loadMLSConversations()
+            }
           }
-        }
-        group.addTask {
-          while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(120))
-            guard !Task.isCancelled else { break }
-            await self.loadMLSConversations()
+          group.addTask {
+            while !Task.isCancelled {
+              try? await Task.sleep(for: .seconds(120))
+              guard !Task.isCancelled else { break }
+              await self.loadMLSConversations()
+            }
           }
         }
       }

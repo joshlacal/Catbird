@@ -345,6 +345,7 @@ final class ChatManager: StateInvalidationSubscriber {
     return true
   }
 
+  @MainActor
   init(
     client: ATProtoClient? = nil,
     appState: AppState? = nil,
@@ -486,6 +487,7 @@ final class ChatManager: StateInvalidationSubscriber {
   }
   
   /// Update app state reference and subscribe to state invalidation events
+  @MainActor
   func updateAppState(_ appState: AppState?) {
     guard !pollingBarrier.isSuspended else { return }
     self.appState = appState
