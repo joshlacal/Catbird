@@ -24,7 +24,9 @@ public struct OnboardingAvatarStep: View {
   @State private var hasEditedInitials: Bool = false
   /// Becomes true once the person customizes an emblem, initials, or gradient, so an existing avatar
   /// is never overwritten silently by default.
-  @State private var hasCustomizedAvatar: Bool = false
+  @State private var customizedModes: Set<AvatarCreationMode> = []
+
+  private var hasCustomizedAvatar: Bool { customizedModes.contains(avatarMode) }
 
   @State private var isUploading: Bool = false
   @State private var uploadErrorMessage: String?
@@ -181,7 +183,7 @@ public struct OnboardingAvatarStep: View {
 
           if existingAvatarURL != nil && hasCustomizedAvatar && avatarMode != .photo {
             Button("Keep Current Photo") {
-              hasCustomizedAvatar = false
+              customizedModes.removeAll()
               avatarMode = .emblem
             }
             .buttonStyle(.catbird(.quiet, size: .sm))
@@ -204,9 +206,6 @@ public struct OnboardingAvatarStep: View {
         .onChange(of: avatarMode) { _, newMode in
           if newMode == .initials {
             seedInitialsIfNeeded(useFallbackIfEmpty: true)
-            if existingAvatarURL != nil {
-              hasCustomizedAvatar = true
-            }
           }
         }
 
@@ -345,7 +344,7 @@ public struct OnboardingAvatarStep: View {
             let isSelected = selectedEmblem == emblem && (existingAvatarURL == nil || hasCustomizedAvatar)
             Button {
               selectedEmblem = emblem
-              hasCustomizedAvatar = true
+              customizedModes.insert(avatarMode)
             } label: {
               ZStack {
                 Radius.md.shape
@@ -395,7 +394,7 @@ public struct OnboardingAvatarStep: View {
             Button("Reset") {
               customInitials = derivedProfileInitials
               hasEditedInitials = false
-              hasCustomizedAvatar = true
+              customizedModes.insert(avatarMode)
             }
             .buttonStyle(.catbird(.quiet, size: .sm))
           }
@@ -419,7 +418,7 @@ public struct OnboardingAvatarStep: View {
       set: { newValue in
         customInitials = OnboardingAvatarInitials.sanitize(newValue)
         hasEditedInitials = true
-        hasCustomizedAvatar = true
+        customizedModes.insert(avatarMode)
       }
     )
   }
@@ -474,7 +473,7 @@ public struct OnboardingAvatarStep: View {
           let isSelected = selectedGradient == gradient && (existingAvatarURL == nil || hasCustomizedAvatar)
           Button {
             selectedGradient = gradient
-            hasCustomizedAvatar = true
+            customizedModes.insert(avatarMode)
           } label: {
             ZStack {
               if isSelected {
