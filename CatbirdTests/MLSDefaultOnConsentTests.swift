@@ -197,6 +197,57 @@ struct MLSDefaultOnConsentTests {
     #expect(appState.isMLSRuntimeAllowed)
   }
 
+  @Test("Fresh sign-in stays 100% silent: zero MLS HTTP calls, zero key uploads, and zero intro prompts off the Chat tab (ctl #2)")
+  func freshSignInEmitsZeroMLSNetworkKeyUploadsOrPrompts() async throws {
+    let did = Self.freshDID("freshsilent")
+    defer { ExperimentalSettings.shared.resetMLSSettings(for: did) }
+
+    let loopbackURL = try #require(URL(string: "https://127.0.0.1"))
+    let previousProtocols = NetworkService.getNetworkTestProtocolClasses()
+    try #require(previousProtocols == nil, "The silent fresh sign-in test requires exclusive use of Petrel's network hook")
+    MLSDefaultOnConsentRefusalURLProtocol.resetRecordedRequests()
+    NetworkService.setNetworkTestProtocolClasses([MLSDefaultOnConsentRefusalURLProtocol.self])
+    defer { NetworkService.setNetworkTestProtocolClasses(previousProtocols) }
+
+    let client = await ATProtoClient(baseURL: loopbackURL)
+    let appState = AppState(userDID: did, client: client)
+    defer { appState.cleanup() }
+
+    #expect(!appState.isMLSRuntimeAllowed)
+    #expect(await appState.getOrOpenMLSCoordinator() == nil)
+    try await appState.initializeMLS()
+    await appState.loadMLSConversations()
+    await appState.reloadMLSConversations()
+    _ = await appState.markAllMLSConversationsAsRead()
+    await appState.resumeMLSFromBackground()
+    await appState.notificationManager.syncMLSPushGatewayRegistration()
+
+    #expect(MLSDefaultOnConsentRefusalURLProtocol.recordedRequestURLs().isEmpty)
+    #expect(appState.mlsCoordinator == nil)
+    #expect(appState.spacesEligibility == nil)
+    #expect(appState.mlsConversations.isEmpty)
+    #expect(!ExperimentalSettings.shared.hasRecordedMLSEnrollment(for: did))
+
+    // Fresh sign-in lands on the Feed tab (Chat tab inactive): never present MLS onboarding prompt.
+    #expect(
+      !MLSIntroSheetHost.shouldPresentIntroSheet(
+        isActive: false,
+        isRuntimeAllowed: appState.isMLSRuntimeAllowed,
+        shouldPresentIntro: ExperimentalSettings.shared.shouldPresentMLSIntro(for: did)
+      )
+    )
+
+    // Explicit opt-out keeps the prompt permanently suppressed even when visiting the Chat tab.
+    ExperimentalSettings.shared.disableMLSChat(for: did)
+    #expect(
+      !MLSIntroSheetHost.shouldPresentIntroSheet(
+        isActive: true,
+        isRuntimeAllowed: appState.isMLSRuntimeAllowed,
+        shouldPresentIntro: ExperimentalSettings.shared.shouldPresentMLSIntro(for: did)
+      )
+    )
+  }
+
   @Test("The app bundle carries no build switch for encrypted chat or Circles")
   func noBuildSwitchesInInfoPlist() {
     let features = Bundle.main.object(forInfoDictionaryKey: "CatbirdFeatures") as? [String: Any] ?? [:]
@@ -206,11 +257,24 @@ struct MLSDefaultOnConsentTests {
 }
 
 private final class MLSDefaultOnConsentRefusalURLProtocol: URLProtocol, @unchecked Sendable {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var requestURLs: [String] = []
+
+  static func resetRecordedRequests() {
+    lock.withLock { requestURLs.removeAll() }
+  }
+
+  static func recordedRequestURLs() -> [String] {
+    lock.withLock { requestURLs }
+  }
+
   override static func canInit(with request: URLRequest) -> Bool { true }
 
   override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    let url = request.url?.absoluteString ?? ""
+    Self.lock.withLock { Self.requestURLs.append(url) }
     client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
   }
 

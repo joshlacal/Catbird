@@ -2667,7 +2667,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         suffix: "blue.catbird.shared")
     #endif
 
-    let oauthConfig = CatbirdOAuthScopes.makeConfiguration(includeSpaces: true)
+    let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
 
     let client: ATProtoClient
     do {

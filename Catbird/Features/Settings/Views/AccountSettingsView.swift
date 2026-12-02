@@ -196,7 +196,7 @@ struct AccountSettingsView: View {
                     .disabled(appState.userDID.isEmpty || isExportingData)
                     .accessibilityIdentifier("AccountDeletion.Delete")
                 } footer: {
-                    Text("Opens your provider’s website to delete your hosted account. You can also erase the data Catbird holds for this account.")
+                    Text("Permanently delete your account directly in Catbird, or erase the data Catbird holds for this account.")
                 }
                 .settingsControl(.init(rawValue: "account.delete"))
             }

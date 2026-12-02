@@ -168,6 +168,46 @@ struct SearchFilterWiringTests {
     #expect(source.contains("SearchFiltersSheet("))
   }
 
+  @Test("recent search fill arrow restores focus after iPad deactivation while staying silent when focus holds (ctl #13)")
+  func recentSearchFillFocusStateMachine() throws {
+    // iPhone path: focus stays true across the fill tap, so no focus toggle is requested.
+    var iphoneState = SearchHistoryRefillState()
+    let iphoneToken = iphoneState.begin(query: "tmz", isCurrentlyFocused: true)
+    #expect(!iphoneState.shouldRestoreFocus(token: iphoneToken, currentText: "tmz", isCurrentlyFocused: true))
+    iphoneState.complete(token: iphoneToken)
+    #expect(!iphoneState.isPending(token: iphoneToken))
+
+    // iPad path A: UIKit deactivates search before onFill runs.
+    var ipadBefore = SearchHistoryRefillState()
+    let ipadTokenA = ipadBefore.begin(query: "tmz", isCurrentlyFocused: false)
+    #expect(ipadBefore.shouldRestoreFocus(token: ipadTokenA, currentText: "tmz", isCurrentlyFocused: false))
+    // An empty-string wipe pushed while unfocused mid-deactivation does not cancel the pending refill.
+    let cancelledOnUnfocusedEmpty = ipadBefore.cancelIfTextDiverged("", isFocused: false)
+    #expect(!cancelledOnUnfocusedEmpty)
+    #expect(ipadBefore.shouldRestoreFocus(token: ipadTokenA, currentText: "", isCurrentlyFocused: false))
+
+    // iPad path B: focus drops just after onFill runs.
+    var ipadAfter = SearchHistoryRefillState()
+    let ipadTokenB = ipadAfter.begin(query: "tmz", isCurrentlyFocused: true)
+    ipadAfter.recordFocusChange(false)
+    #expect(ipadAfter.shouldRestoreFocus(token: ipadTokenB, currentText: "tmz", isCurrentlyFocused: false))
+
+    // User editing or clearing the query while focused cancels the refill cleanly.
+    let cancelledOnUserEdit = ipadAfter.cancelIfTextDiverged("tmz news", isFocused: true)
+    #expect(cancelledOnUserEdit)
+    #expect(!ipadAfter.isPending(token: ipadTokenB))
+
+    var clearWhileFocused = SearchHistoryRefillState()
+    let clearToken = clearWhileFocused.begin(query: "tmz", isCurrentlyFocused: true)
+    let cancelledOnFocusedClear = clearWhileFocused.cancelIfTextDiverged("", isFocused: true)
+    #expect(cancelledOnFocusedClear)
+    #expect(!clearWhileFocused.isPending(token: clearToken))
+
+    // Verify RefinedSearchView wires RecentSearchesSection.onFill through fillRecentSearch.
+    let refined = try sourceFile("Catbird/Features/Search/Views/RefinedSearchView.swift")
+    #expect(refined.contains("fillRecentSearch(entry)"))
+  }
+
   private func sourceFile(_ relativePath: String) throws -> String {
     let testsDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     let repositoryRoot = testsDirectory.deletingLastPathComponent()

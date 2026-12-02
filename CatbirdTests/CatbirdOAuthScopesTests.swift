@@ -175,4 +175,32 @@ struct CatbirdOAuthScopesTests {
     }
     #expect(presented == 1)
   }
+
+  @Test("Fresh sign-in OAuth configurations omit all Spaces and MLS repository scopes (ctl #2)")
+  @MainActor
+  func freshSignInOAuthConfigOmitsSpacesScopes() throws {
+    let suiteName = "test-auth-fresh-scopes-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let authManager = AuthenticationManager(userDefaults: defaults)
+    let configs = [
+      CatbirdOAuthScopes.makeConfiguration(),
+      CatbirdOAuthScopes.makeConfiguration(profile: .legacy),
+      CatbirdOAuthScopes.makeConfiguration(profile: .granular),
+      authManager.oauthConfig,
+    ]
+    let spacesOnlyScopes = Set(MLSAppGroupStorage.requiredSpacesScopes)
+      .subtracting(["atproto", "blob:*/*"])
+      .union([
+        GatewayPermission.circleSpaces.rawValue,
+        GatewayPermission.circleEncryptedSpaces.rawValue,
+      ])
+
+    for config in configs {
+      let tokens = Set(config.scope.split(separator: " ").map(String.init))
+      #expect(tokens.isDisjoint(with: spacesOnlyScopes))
+      #expect(!tokens.contains(where: { $0.hasPrefix("space:") }))
+    }
+  }
 }

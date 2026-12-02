@@ -447,6 +447,8 @@ struct SettingsRuntimeWiringTests {
     #expect(source.contains("Button(\"Delete Account\""))
     #expect(source.contains("rawValue: \"account.management\""))
     #expect(source.contains("rawValue: \"account.delete\""))
+    #expect(source.contains("Permanently delete your account directly in Catbird"))
+    #expect(!source.contains("Opens your provider’s website to delete"))
     #expect(!source.contains("deleteAccount("))
 
     let securitySource = try settingsSource(named: "AccountSecuritySettingsView.swift")
