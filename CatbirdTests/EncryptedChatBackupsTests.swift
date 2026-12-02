@@ -852,10 +852,13 @@ struct EncryptedChatBackupsTests {
     // An explicit choice is kept across a reload.
     #expect(Selection.selection(afterLoading: ["a", "b"], previouslyWaiting: ["a", "b"], current: "b") == "b")
     #expect(!Selection.needsExplicitChoice(waitingSessionIds: ["a", "b"], selectedSessionId: "b"))
-    // A chosen device that stopped waiting is cleared, not swapped for another.
+    // A chosen device that stopped waiting is cleared, not swapped for another (even if only one remains).
     #expect(Selection.selection(afterLoading: ["a", "c"], previouslyWaiting: ["a", "b"], current: "b") == "")
-    // A scanned or typed session ID that was never in the list is kept.
+    #expect(Selection.selection(afterLoading: ["a"], previouslyWaiting: ["a", "b"], current: "b") == "")
+    // A scanned or typed session ID that was never in the list is kept (even if discovery returns one other device).
     #expect(Selection.selection(afterLoading: ["a", "c"], previouslyWaiting: ["a", "b"], current: "typed") == "typed")
+    #expect(Selection.selection(afterLoading: ["a"], previouslyWaiting: [], current: "typed") == "typed")
+    #expect(Selection.selection(afterLoading: ["a"], previouslyWaiting: ["b"], current: "typed") == "typed")
     #expect(Selection.selection(afterLoading: [], previouslyWaiting: ["a"], current: "typed") == "typed")
     // Nothing waiting needs no choice.
     #expect(!Selection.needsExplicitChoice(waitingSessionIds: [], selectedSessionId: ""))

@@ -727,19 +727,20 @@ enum PendingLinkSessionSelection {
       && selectedSessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// The selection after the waiting list reloads. A single waiting device is selected for the
-  /// approver. A list selection that is no longer waiting is cleared. A session ID that was never
-  /// in the list (scanned from a QR code or typed by hand) is kept. With several devices waiting
-  /// and nothing selected, nothing is selected for the approver.
+  /// The selection after the waiting list reloads. A single waiting device is auto-selected only
+  /// when no explicit selection exists. A list selection that is no longer waiting is cleared rather
+  /// than silently swapped to another device. A session ID that was never in the previous waiting
+  /// list (scanned from a QR code or typed by hand) is always preserved.
   static func selection(
     afterLoading waitingSessionIds: [String],
     previouslyWaiting: [String],
     current: String
   ) -> String {
-    if waitingSessionIds.count == 1, let only = waitingSessionIds.first {
-      return only
+    let trimmedCurrent = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmedCurrent.isEmpty {
+      return waitingSessionIds.count == 1 ? (waitingSessionIds.first ?? "") : ""
     }
-    if previouslyWaiting.contains(current), !waitingSessionIds.contains(current) {
+    if previouslyWaiting.contains(trimmedCurrent), !waitingSessionIds.contains(trimmedCurrent) {
       return ""
     }
     return current
@@ -935,7 +936,10 @@ private struct LinkAuthorizedDeviceStepView: View {
     let relativeAge = createdDate.formatted(.relative(presentation: .named))
 
     return Button {
-      selectedSessionId = session.sessionIdHex
+      if selectedSessionId != session.sessionIdHex {
+        selectedSessionId = session.sessionIdHex
+        scannedPayloadBanner = nil
+      }
     } label: {
       HStack(spacing: Space.md) {
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -985,11 +989,15 @@ private struct LinkAuthorizedDeviceStepView: View {
       let sessions = try await coordinator.listPendingOtcSessions()
       let previouslyWaiting = viewModel.pendingOtcSessions.map(\.sessionIdHex)
       viewModel.pendingOtcSessions = sessions
-      selectedSessionId = PendingLinkSessionSelection.selection(
+      let nextSelection = PendingLinkSessionSelection.selection(
         afterLoading: sessions.map(\.sessionIdHex),
         previouslyWaiting: previouslyWaiting,
         current: selectedSessionId
       )
+      if nextSelection != selectedSessionId {
+        selectedSessionId = nextSelection
+        scannedPayloadBanner = nil
+      }
     } catch {
       localError = error.localizedDescription
     }
