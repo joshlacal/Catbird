@@ -73,11 +73,20 @@ struct FeedLibraryButtonLabel: View {
   }
 }
 
+enum FeedLibraryButtonPresentation: Sendable {
+  /// Tinted capsule control for rows, headers, and cards.
+  case capsule
+  /// Chromeless native toolbar item for navigation bars.
+  case toolbar
+}
+
 struct FeedLibraryButton: View {
   @Environment(AppState.self) private var appState
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.catbirdTheme) private var theme
-  let feed: AppBskyFeedDefs.GeneratorView
+  let uri: ATProtocolURI
+  let displayName: String
+  var presentation: FeedLibraryButtonPresentation = .capsule
   var size: FeedLibraryButtonSize = .regular
   var onOpen: (() -> Void)?
   /// Show the saving spinner and the pending-sync / failed / success feedback rows
@@ -92,24 +101,78 @@ struct FeedLibraryButton: View {
 
   private let education = FeedDiscoveryEducationStore()
   private var actions: FeedLibraryActions { appState.feedLibraryActions }
-  private var actualMembership: FeedLibraryMembership { actions.membership(for: feed.uri) }
+  private var actualMembership: FeedLibraryMembership { actions.membership(for: uri) }
   private var displayedMembership: FeedLibraryMembership { optimisticMembership ?? actualMembership }
-  private var actionState: FeedLibraryActionState { actions.state(for: feed.uri) }
+  private var actionState: FeedLibraryActionState { actions.state(for: uri) }
+
+  private var hasRetryableIssue: Bool {
+    switch actionState {
+    case .pendingSync, .failed:
+      return true
+    default:
+      return false
+    }
+  }
+
+  init(
+    feed: AppBskyFeedDefs.GeneratorView,
+    size: FeedLibraryButtonSize = .regular,
+    onOpen: (() -> Void)? = nil,
+    showsStatus: Bool = false,
+    showsEducation: Bool = false,
+    alignsTrailing: Bool = false
+  ) {
+    self.uri = feed.uri
+    self.displayName = feed.displayName
+    self.presentation = .capsule
+    self.size = size
+    self.onOpen = onOpen
+    self.showsStatus = showsStatus
+    self.showsEducation = showsEducation
+    self.alignsTrailing = alignsTrailing
+  }
+
+  init(
+    uri: ATProtocolURI,
+    displayName: String,
+    presentation: FeedLibraryButtonPresentation = .capsule,
+    size: FeedLibraryButtonSize = .regular,
+    onOpen: (() -> Void)? = nil,
+    showsStatus: Bool = false,
+    showsEducation: Bool = false,
+    alignsTrailing: Bool = false
+  ) {
+    self.uri = uri
+    self.displayName = displayName
+    self.presentation = presentation
+    self.size = size
+    self.onOpen = onOpen
+    self.showsStatus = showsStatus
+    self.showsEducation = showsEducation
+    self.alignsTrailing = alignsTrailing
+  }
 
   var body: some View {
-    VStack(alignment: alignsTrailing ? .trailing : .leading, spacing: Space.sm) {
-      if showsStatus && actionState == .saving {
-        ProgressView("Saving")
-          .appFont(AppTextRole.caption)
-          .accessibilityLabel("Saving \(feed.displayName)")
-      } else {
-        control
-      }
-      if showsStatus {
-        feedback
+    Group {
+      switch presentation {
+      case .capsule:
+        VStack(alignment: alignsTrailing ? .trailing : .leading, spacing: Space.sm) {
+          if showsStatus && actionState == .saving {
+            ProgressView("Saving")
+              .appFont(AppTextRole.caption)
+              .accessibilityLabel("Saving \(displayName)")
+          } else {
+            capsuleControl
+          }
+          if showsStatus {
+            feedback
+          }
+        }
+        .fixedSize(horizontal: false, vertical: showsStatus)
+      case .toolbar:
+        toolbarControl
       }
     }
-    .fixedSize(horizontal: false, vertical: showsStatus)
     .catbirdAnimation(Motion.enter, value: displayedMembership)
     .onChange(of: actualMembership) { _, newValue in
       if optimisticMembership == newValue { optimisticMembership = nil }
@@ -121,38 +184,96 @@ struct FeedLibraryButton: View {
     }
   }
 
-  @ViewBuilder private var control: some View {
+  @ViewBuilder private var capsuleControl: some View {
     if displayedMembership == .absent {
       Button(action: quickAdd) {
         FeedLibraryButtonLabel(membership: .absent, size: size)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Add \(feed.displayName) to Saved")
-      .accessibilityIdentifier("feed.library.add.\(feed.uri.uriString())")
+      .accessibilityLabel("Add \(displayName) to Saved")
+      .accessibilityIdentifier("feed.library.add.\(uri.uriString())")
     } else {
       Menu {
-        if displayedMembership == .saved {
-          Button { perform(.pinned) } label: { Label("Pin to Feeds", systemImage: "pin") }
-        } else if displayedMembership == .pinned {
-          Button { perform(.unpinned) } label: { Label("Unpin Feed", systemImage: "pin.slash") }
-        }
-        if let onOpen {
-          Button("Open Feed", systemImage: "arrow.up.forward", action: onOpen)
-        }
-        Button(role: .destructive) { perform(nil) } label: {
-          Label("Remove from Library", systemImage: "trash")
-        }
+        membershipMenuItems
       } label: {
         FeedLibraryButtonLabel(membership: displayedMembership, size: size)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(
-        displayedMembership == .pinned
-          ? Text("\(feed.displayName), Pinned. Manage feed", comment: "Accessibility label for manage menu on a pinned feed — variable is feed name")
-          : Text("\(feed.displayName), Saved. Manage feed", comment: "Accessibility label for manage menu on a saved feed — variable is feed name")
-      )
-      .accessibilityIdentifier("feed.library.manage.\(feed.uri.uriString())")
+      .accessibilityLabel(manageAccessibilityLabel)
+      .accessibilityIdentifier("feed.library.manage.\(uri.uriString())")
     }
+  }
+
+  @ViewBuilder private var toolbarControl: some View {
+    if actionState == .saving {
+      ProgressView()
+        .accessibilityLabel("Saving \(displayName)")
+    } else if displayedMembership == .absent {
+      if hasRetryableIssue {
+        Menu {
+          Button(action: retry) {
+            Label("Try Again", systemImage: "arrow.clockwise")
+          }
+          Button(action: quickAdd) {
+            Label("Add", systemImage: "plus")
+          }
+        } label: {
+          Label("Add", systemImage: "plus")
+        }
+        .accessibilityLabel("Add \(displayName) to Saved")
+        .accessibilityIdentifier("feed.library.add.\(uri.uriString())")
+      } else {
+        Button(action: quickAdd) {
+          Label("Add", systemImage: "plus")
+        }
+        .accessibilityLabel("Add \(displayName) to Saved")
+        .accessibilityIdentifier("feed.library.add.\(uri.uriString())")
+      }
+    } else {
+      Menu {
+        if hasRetryableIssue {
+          Button(action: retry) {
+            Label("Try Again", systemImage: "arrow.clockwise")
+          }
+          Divider()
+        }
+        membershipMenuItems
+      } label: {
+        if displayedMembership == .pinned {
+          Label(
+            String(localized: "Pinned", comment: "Status badge indicating a feed is pinned"),
+            systemImage: "pin.fill"
+          )
+        } else {
+          Label(
+            String(localized: "Saved", comment: "Status badge indicating a feed is saved in the library"),
+            systemImage: "checkmark"
+          )
+        }
+      }
+      .accessibilityLabel(manageAccessibilityLabel)
+      .accessibilityIdentifier("feed.library.manage.\(uri.uriString())")
+    }
+  }
+
+  @ViewBuilder private var membershipMenuItems: some View {
+    if displayedMembership == .saved {
+      Button { perform(.pinned) } label: { Label("Pin to Feeds", systemImage: "pin") }
+    } else if displayedMembership == .pinned {
+      Button { perform(.unpinned) } label: { Label("Unpin Feed", systemImage: "pin.slash") }
+    }
+    if let onOpen {
+      Button("Open Feed", systemImage: "arrow.up.forward", action: onOpen)
+    }
+    Button(role: .destructive) { perform(nil) } label: {
+      Label("Remove from Library", systemImage: "trash")
+    }
+  }
+
+  private var manageAccessibilityLabel: Text {
+    displayedMembership == .pinned
+      ? Text("\(displayName), Pinned. Manage feed", comment: "Accessibility label for manage menu on a pinned feed — variable is feed name")
+      : Text("\(displayName), Saved. Manage feed", comment: "Accessibility label for manage menu on a saved feed — variable is feed name")
   }
 
   @ViewBuilder private var feedback: some View {
@@ -190,7 +311,7 @@ struct FeedLibraryButton: View {
   private func retry() {
     Task { @MainActor in
       do {
-        try await actions.retry(feed.uri)
+        try await actions.retry(uri)
         if showsEducation, actualMembership != .absent,
           !education.hasAcknowledged(accountDID: appState.userDID)
         {
@@ -205,12 +326,23 @@ struct FeedLibraryButton: View {
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) { optimisticMembership = .saved }
     Task { @MainActor in
       do {
-        _ = try await actions.add(feed.uri, to: .saved)
+        _ = try await actions.add(uri, to: .saved)
         optimisticMembership = nil
+        if presentation == .toolbar {
+          appState.toastManager.show(ToastItem(
+            message: String(localized: "Added to Saved", comment: "Toast confirming a custom feed was saved to the library"),
+            icon: "checkmark.circle.fill"
+          ))
+        }
         if showsEducation, !education.hasAcknowledged(accountDID: appState.userDID) { showExplanation = true }
       } catch let error as FeedLibraryActionError {
         optimisticMembership = nil
-        if case .pendingSync = error { return }
+        if case .pendingSync(let message) = error {
+          if presentation == .toolbar {
+            appState.toastManager.show(ToastItem(message: message, icon: "icloud.slash"))
+          }
+          return
+        }
         appState.toastManager.show(
           ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill"))
       } catch {
@@ -218,7 +350,7 @@ struct FeedLibraryButton: View {
         appState.toastManager.show(
           ToastItem(
             message: String(
-              localized: "Couldn’t add \(feed.displayName). Try again.",
+              localized: "Couldn’t add \(displayName). Try again.",
               comment: "Error toast when adding a feed to library fails — variable is the feed display name"
             ),
             icon: "exclamationmark.triangle.fill"))
@@ -238,17 +370,47 @@ struct FeedLibraryButton: View {
     Task { @MainActor in
       do {
         if let destination {
-          _ = try await actions.add(feed.uri, to: destination)
+          _ = try await actions.add(uri, to: destination)
+          if presentation == .toolbar {
+            switch destination {
+            case .pinned:
+              appState.toastManager.show(ToastItem(
+                message: String(localized: "Pinned to Feeds", comment: "Toast confirming a custom feed was pinned"),
+                icon: "pin.fill"
+              ))
+            case .unpinned:
+              appState.toastManager.show(ToastItem(
+                message: String(localized: "Unpinned from Feeds", comment: "Toast confirming a custom feed was unpinned"),
+                icon: "pin.slash"
+              ))
+            case .saved:
+              appState.toastManager.show(ToastItem(
+                message: String(localized: "Added to Saved", comment: "Toast confirming a custom feed was saved to the library"),
+                icon: "checkmark.circle.fill"
+              ))
+            }
+          }
           if showsEducation, destination == .pinned, !education.hasAcknowledged(accountDID: appState.userDID) {
             showExplanation = true
           }
         } else {
-          try await actions.remove(feed.uri)
+          try await actions.remove(uri)
+          if presentation == .toolbar {
+            appState.toastManager.show(ToastItem(
+              message: String(localized: "Removed from Library", comment: "Toast confirming a custom feed was removed from the library"),
+              icon: "trash"
+            ))
+          }
         }
         optimisticMembership = nil
       } catch let error as FeedLibraryActionError {
         optimisticMembership = nil
-        if case .pendingSync = error { return }
+        if case .pendingSync(let message) = error {
+          if presentation == .toolbar {
+            appState.toastManager.show(ToastItem(message: message, icon: "icloud.slash"))
+          }
+          return
+        }
         appState.toastManager.show(
           ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill"))
       } catch {
@@ -256,12 +418,81 @@ struct FeedLibraryButton: View {
         appState.toastManager.show(
           ToastItem(
             message: String(
-              localized: "Couldn’t update \(feed.displayName). Try again.",
+              localized: "Couldn’t update \(displayName). Try again.",
               comment: "Error toast when updating feed library status fails — variable is the feed display name"
             ),
             icon: "exclamationmark.triangle.fill"))
       }
     }
+  }
+}
+
+/// Persistent pending-sync and failure feedback row with `Try Again` action for headers whose
+/// primary library control lives in the navigation toolbar (`FeedLibraryButton(..., presentation: .toolbar)`).
+struct FeedLibraryStatusFeedback: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  let uri: ATProtocolURI
+  var showsEducation = false
+
+  @State private var showExplanation = false
+  private let education = FeedDiscoveryEducationStore()
+  private var actions: FeedLibraryActions { appState.feedLibraryActions }
+  private var actionState: FeedLibraryActionState { actions.state(for: uri) }
+
+  static func hasVisibleStatus(for state: FeedLibraryActionState) -> Bool {
+    switch state {
+    case .pendingSync, .failed:
+      return true
+    default:
+      return false
+    }
+  }
+
+  var body: some View {
+    Group {
+      switch actionState {
+      case .pendingSync:
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text("Saved on this device. It will sync when you’re back online.")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+          retryButton
+        }
+      case .failed(let message):
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(message)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.semantic(.danger))
+          retryButton
+        }
+      default:
+        EmptyView()
+      }
+    }
+    .alert("Saved and Pinned", isPresented: $showExplanation) {
+      Button("Got it") { education.acknowledge(accountDID: appState.userDID) }
+    } message: {
+      Text("Saved keeps a feed in your library. Pin to Feeds adds it to your pinned feeds without changing your default feed.")
+    }
+  }
+
+  private var retryButton: some View {
+    Button {
+      Task { @MainActor in
+        do {
+          try await actions.retry(uri)
+          if showsEducation, actions.membership(for: uri) != .absent,
+            !education.hasAcknowledged(accountDID: appState.userDID)
+          {
+            showExplanation = true
+          }
+        } catch {}
+      }
+    } label: {
+      Text("Try Again")
+    }
+    .buttonStyle(.catbird(.quiet, size: .sm))
   }
 }
 

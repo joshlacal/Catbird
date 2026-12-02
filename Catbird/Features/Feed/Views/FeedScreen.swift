@@ -8,19 +8,15 @@ import Observation
 struct FeedScreen: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Binding var path: NavigationPath
 
   let uri: ATProtocolURI
   let onShowInHome: (() -> Void)?
 
   @State private var metadata: FeedScreenMetadata
-  @State private var optimisticMembership: FeedLibraryMembership?
-  @State private var isShowingLibraryExplanation = false
   @State private var isShowingCopilot = false
   @State private var isShowingReportSheet = false
   @State private var pendingDedicatedProposal: CopilotProposal?
-  private let education = FeedDiscoveryEducationStore()
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedScreen")
 
   init(
@@ -41,10 +37,6 @@ struct FeedScreen: View {
     ))
   }
 
-  private var libraryActions: FeedLibraryActions { appState.feedLibraryActions }
-  private var actualMembership: FeedLibraryMembership { libraryActions.membership(for: uri) }
-  private var displayedMembership: FeedLibraryMembership { optimisticMembership ?? actualMembership }
-  private var libraryActionState: FeedLibraryActionState { libraryActions.state(for: uri) }
   private var hasOverflowMenuItems: Bool {
     metadata.generator != nil || onShowInHome != nil || CopilotAvailability.isAvailable
   }
@@ -62,25 +54,18 @@ struct FeedScreen: View {
     .modifier(FeedScreenTitleDisplayMode())
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
-        libraryToolbarControl
+        FeedLibraryButton(
+          uri: uri,
+          displayName: metadata.resolvedTitle,
+          presentation: .toolbar,
+          showsEducation: true
+        )
       }
       if hasOverflowMenuItems {
         ToolbarItem(placement: .primaryAction) {
           overflowMenu
         }
       }
-    }
-    .onChange(of: actualMembership) { _, newValue in
-      if optimisticMembership == newValue {
-        optimisticMembership = nil
-      }
-    }
-    .alert("Saved and Pinned", isPresented: $isShowingLibraryExplanation) {
-      Button("Got it") {
-        education.acknowledge(accountDID: appState.userDID)
-      }
-    } message: {
-      Text("Saved keeps a feed in your library. Pin to Feeds adds it to your pinned feeds without changing your default feed.")
     }
     .sheet(isPresented: $isShowingReportSheet) {
       if let client = appState.atProtoClient, let generatorView = metadata.generator {
@@ -130,64 +115,6 @@ struct FeedScreen: View {
   }
 
   // MARK: - Toolbar Controls
-
-  @ViewBuilder
-  private var libraryToolbarControl: some View {
-    if displayedMembership == .absent {
-      Button {
-        quickAddFeed()
-      } label: {
-        Label("Add", systemImage: "plus")
-      }
-      .disabled(libraryActionState == .saving)
-      .accessibilityLabel(
-        Text(
-          "Add \(metadata.resolvedTitle) to Saved",
-          comment: "Accessibility label for adding a custom feed to the saved library — variable is feed name"
-        )
-      )
-      .accessibilityIdentifier("feed.library.add.\(uri.uriString())")
-    } else {
-      Menu {
-        if displayedMembership == .saved {
-          Button {
-            performLibraryAction(.pinned)
-          } label: {
-            Label("Pin to Feeds", systemImage: "pin")
-          }
-        } else if displayedMembership == .pinned {
-          Button {
-            performLibraryAction(.unpinned)
-          } label: {
-            Label("Unpin Feed", systemImage: "pin.slash")
-          }
-        }
-        Button(role: .destructive) {
-          performLibraryAction(nil)
-        } label: {
-          Label("Remove from Library", systemImage: "trash")
-        }
-      } label: {
-        if displayedMembership == .pinned {
-          Label(
-            String(localized: "Pinned", comment: "Status badge indicating a feed is pinned"),
-            systemImage: "pin.fill"
-          )
-        } else {
-          Label(
-            String(localized: "Saved", comment: "Status badge indicating a feed is saved in the library"),
-            systemImage: "checkmark"
-          )
-        }
-      }
-      .accessibilityLabel(
-        displayedMembership == .pinned
-          ? Text("\(metadata.resolvedTitle), Pinned. Manage feed", comment: "Accessibility label for manage menu on a pinned feed — variable is feed name")
-          : Text("\(metadata.resolvedTitle), Saved. Manage feed", comment: "Accessibility label for manage menu on a saved feed — variable is feed name")
-      )
-      .accessibilityIdentifier("feed.library.manage.\(uri.uriString())")
-    }
-  }
 
   private var overflowMenu: some View {
     Menu {
@@ -255,120 +182,10 @@ struct FeedScreen: View {
   // child body so updates do not depend on replacing the AnyView configuration.
   private var headerAnyView: AnyView? {
     AnyView(FeedScreenMetadataHeader(
+      uri: uri,
       metadata: metadata,
       onRetry: { Task { await loadGenerator() } }
     ))
-  }
-
-  // MARK: - Library Actions
-
-  private func quickAddFeed() {
-    PlatformHaptics.light()
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-      optimisticMembership = .saved
-    }
-    let feedURI = uri
-    let feedTitle = metadata.resolvedTitle
-    Task { @MainActor in
-      do {
-        _ = try await libraryActions.add(feedURI, to: .saved)
-        optimisticMembership = nil
-        appState.toastManager.show(ToastItem(
-          message: String(localized: "Added to Saved", comment: "Toast confirming a custom feed was saved to the library"),
-          icon: "checkmark.circle.fill"
-        ))
-        if !education.hasAcknowledged(accountDID: appState.userDID) {
-          isShowingLibraryExplanation = true
-        }
-      } catch let error as FeedLibraryActionError {
-        optimisticMembership = nil
-        if case .pendingSync(let message) = error {
-          appState.toastManager.show(ToastItem(message: message, icon: "icloud.slash"))
-          return
-        }
-        appState.toastManager.show(ToastItem(
-          message: error.localizedDescription,
-          icon: "exclamationmark.triangle.fill"
-        ))
-      } catch {
-        optimisticMembership = nil
-        appState.toastManager.show(ToastItem(
-          message: String(
-            localized: "Couldn’t add \(feedTitle). Try again.",
-            comment: "Error toast when adding a feed to library fails — variable is the feed display name"
-          ),
-          icon: "exclamationmark.triangle.fill"
-        ))
-      }
-    }
-  }
-
-  private func performLibraryAction(_ destination: FeedLibraryDestination?) {
-    PlatformHaptics.light()
-    let target: FeedLibraryMembership =
-      switch destination {
-      case .saved, .unpinned: .saved
-      case .pinned: .pinned
-      case nil: .absent
-      }
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-      optimisticMembership = target
-    }
-    let feedURI = uri
-    let feedTitle = metadata.resolvedTitle
-    Task { @MainActor in
-      do {
-        if let destination {
-          _ = try await libraryActions.add(feedURI, to: destination)
-          switch destination {
-          case .pinned:
-            appState.toastManager.show(ToastItem(
-              message: String(localized: "Pinned to Feeds", comment: "Toast confirming a custom feed was pinned"),
-              icon: "pin.fill"
-            ))
-            if !education.hasAcknowledged(accountDID: appState.userDID) {
-              isShowingLibraryExplanation = true
-            }
-          case .unpinned:
-            appState.toastManager.show(ToastItem(
-              message: String(localized: "Unpinned from Feeds", comment: "Toast confirming a custom feed was unpinned"),
-              icon: "pin.slash"
-            ))
-          case .saved:
-            appState.toastManager.show(ToastItem(
-              message: String(localized: "Added to Saved", comment: "Toast confirming a custom feed was saved to the library"),
-              icon: "checkmark.circle.fill"
-            ))
-          }
-        } else {
-          try await libraryActions.remove(feedURI)
-          appState.toastManager.show(ToastItem(
-            message: String(localized: "Removed from Library", comment: "Toast confirming a custom feed was removed from the library"),
-            icon: "trash"
-          ))
-        }
-        optimisticMembership = nil
-      } catch let error as FeedLibraryActionError {
-        optimisticMembership = nil
-        if case .pendingSync(let message) = error {
-          appState.toastManager.show(ToastItem(message: message, icon: "icloud.slash"))
-          return
-        }
-        appState.toastManager.show(ToastItem(
-          message: error.localizedDescription,
-          icon: "exclamationmark.triangle.fill"
-        ))
-      } catch {
-        optimisticMembership = nil
-        appState.toastManager.show(ToastItem(
-          message: String(
-            localized: "Couldn’t update \(feedTitle). Try again.",
-            comment: "Error toast when updating feed library status fails — variable is the feed display name"
-          ),
-          icon: "exclamationmark.triangle.fill"
-        ))
-      }
-    }
   }
 
   // MARK: - Data
@@ -626,7 +443,9 @@ private final class FeedScreenMetadata {
 }
 
 private struct FeedScreenMetadataHeader: View {
+  @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
+  let uri: ATProtocolURI
   let metadata: FeedScreenMetadata
   let onRetry: () -> Void
 
@@ -638,8 +457,12 @@ private struct FeedScreenMetadataHeader: View {
     metadata.error != nil && metadata.generator == nil
   }
 
+  private var showsLibraryStatus: Bool {
+    FeedLibraryStatusFeedback.hasVisibleStatus(for: appState.feedLibraryActions.state(for: uri))
+  }
+
   private var hasContent: Bool {
-    metadata.resolvedDescription != nil || showsCreatorMetadata || showsError
+    metadata.resolvedDescription != nil || showsCreatorMetadata || showsError || showsLibraryStatus
   }
 
   var body: some View {
@@ -661,6 +484,10 @@ private struct FeedScreenMetadataHeader: View {
               .foregroundStyle(catbirdTheme.text(.tertiary))
               .lineLimit(1)
               .truncationMode(.tail)
+          }
+
+          if showsLibraryStatus {
+            FeedLibraryStatusFeedback(uri: uri, showsEducation: true)
           }
 
           if let error = metadata.error, metadata.generator == nil {
