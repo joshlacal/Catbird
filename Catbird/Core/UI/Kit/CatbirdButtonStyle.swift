@@ -4,7 +4,7 @@
 //
 //  One capsule button style at three heights, plus a unified round icon button & Menu label.
 //
-//  Colour: solid/brand/glassProminent foregrounds use `catbirdTheme.onAccent` (pure `#FFFFFF`
+//  Colour: solid/brand/onAccent/glassProminent foregrounds use `catbirdTheme.onAccent` (pure `#FFFFFF`
 //  wherever white clears WCAG 2.1 AA UI/Large >= 3.0:1, deepening fills under High Contrast to
 //  >= 4.5:1; `#0B0D12` on bright pastels). `.muted` shares one soft neutral filled surface across
 //  capsule buttons and circular icon buttons (`surface(.card)` Light, `surface(.elevated)` Dim/OLED,
@@ -27,6 +27,8 @@ enum CatbirdButtonKind: CaseIterable, Sendable {
   /// subtle hairline only in OLED True Black or High Contrast), primary label.
   case muted
   case quiet
+  /// Chromeless button on an existing accent surface. Allows the label to wrap.
+  case onAccent
   case destructive
   /// Liquid Glass capsule, primary label. For secondary actions over imagery.
   /// Falls back cleanly pre-iOS 26, under Reduce Transparency, and in OLED True Black.
@@ -186,7 +188,7 @@ private struct CatbirdButtonBody: View {
 
   private var foreground: AnyShapeStyle {
     switch kind {
-    case .primary, .brand, .glassProminent: return AnyShapeStyle(theme.onAccent)
+    case .primary, .brand, .onAccent, .glassProminent: return AnyShapeStyle(theme.onAccent)
     case .tonal, .quiet: return AnyShapeStyle(theme.accentText)
     case .outline, .muted, .glass: return AnyShapeStyle(theme.text(.primary))
     case .destructive: return AnyShapeStyle(CatbirdButtonPalette.destructiveForeground(for: theme))
@@ -197,8 +199,8 @@ private struct CatbirdButtonBody: View {
     let pressed = configuration.isPressed
     configuration.label
       .appFont(size.textRole)
-      .lineLimit(1)
-      .minimumScaleFactor(0.85)
+      .lineLimit(kind == .onAccent ? nil : 1)
+      .minimumScaleFactor(kind == .onAccent ? 1 : 0.85)
       .opacity(isLoading ? 0 : 1)
       .overlay {
         if isLoading {
@@ -207,6 +209,7 @@ private struct CatbirdButtonBody: View {
       }
       .foregroundStyle(foreground)
       .padding(.horizontal, size.horizontalPadding)
+      .padding(.vertical, kind == .onAccent ? Space.sm : .zero)
       .frame(minHeight: size.height)
       .frame(maxWidth: fullWidth ? .infinity : nil)
       .background { background }
@@ -251,7 +254,7 @@ private struct CatbirdButtonBody: View {
     case .tonal: shape.fill(theme.accentChrome.opacity(tonal))
     case .muted: shape.fill(CatbirdButtonPalette.mutedFill(for: theme))
     case .destructive: shape.fill(theme.semantic(.danger).opacity(tonal))
-    case .outline, .quiet, .glass, .glassProminent: Color.clear
+    case .outline, .quiet, .onAccent, .glass, .glassProminent: Color.clear
     }
   }
 }
@@ -598,7 +601,9 @@ private struct CatbirdIconPressStyle: ButtonStyle {
     ForEach(CatbirdButtonKind.allCases, id: \.self) { kind in
       HStack {
         ForEach(CatbirdButtonSize.allCases, id: \.self) { size in
-          Button {} label: { Text(verbatim: "Label") }.buttonStyle(.catbird(kind, size: size))
+          Button {} label: { Text(verbatim: "Label") }
+            .buttonStyle(.catbird(kind, size: size))
+            .background(kind == .onAccent ? theme.accentChrome : .clear, in: Capsule(style: .continuous))
         }
       }
     }

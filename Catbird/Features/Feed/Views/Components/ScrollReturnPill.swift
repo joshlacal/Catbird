@@ -46,7 +46,14 @@ final class ScrollReturnOffer {
 struct ScrollReturnPill: View {
   let offer: ScrollReturnOffer
   let onReturn: () -> Void
-  @Environment(\.catbirdTheme) private var theme
+
+  private var glassStyle: CatbirdGlassStyle {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) { return .clear }
+    #endif
+    // The prominent fallback uses solid accent behind the on-accent labels.
+    return .prominent
+  }
 
   var body: some View {
     ZStack {
@@ -55,8 +62,7 @@ struct ScrollReturnPill: View {
           returnButton
           dismissButton
         }
-        .foregroundStyle(theme.onAccent)
-        .catbirdGlass(.clear, interactive: true, tinted: true)
+        .catbirdGlass(glassStyle, interactive: true, tinted: true)
         .catbirdElevation(.floating)
         .transition(.scale(scale: 0.9).combined(with: .opacity))
       }
@@ -71,7 +77,6 @@ struct ScrollReturnPill: View {
       Label {
         Text("Back to where you were",
           comment: "Button shown after jumping to the top of a feed; returns to the previous reading position")
-          .appFont(AppTextRole.subheadline.weight(.semibold))
           .multilineTextAlignment(.leading)
           .fixedSize(horizontal: false, vertical: true)
       } icon: {
@@ -79,13 +84,8 @@ struct ScrollReturnPill: View {
           .catbirdSymbol(.inline, weight: .semibold)
           .accessibilityHidden(true)
       }
-      .padding(.leading, Space.lg)
-      .padding(.trailing, Space.sm)
-      .padding(.vertical, Space.sm)
-      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.catbird(.onAccent, size: .md))
     .accessibilityIdentifier("feed.scroll-return")
     .accessibilityHint(Text(
       "Returns to the post you were reading before scrolling to the top",
