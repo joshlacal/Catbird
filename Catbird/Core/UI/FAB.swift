@@ -63,7 +63,10 @@ struct FAB: View {
   // Namespace for matched zoom transitions to the composer (provided by ContentView)
   @Environment(\.composerTransitionNamespace) private var composerNamespace
 
-  private let circleSize: CGFloat = 62
+  static let circleSize: CGFloat = 62
+  static let edgeInset: CGFloat = Space.xl
+
+  private var circleSize: CGFloat { Self.circleSize }
 
   init(
     composeAction: @escaping () -> Void,
@@ -123,7 +126,7 @@ struct FAB: View {
   /// Native bars and keyboards supply their own safe area; no extra inset is reserved.
   private var buttonInsets: EdgeInsets {
     #if os(iOS)
-    EdgeInsets(top: 0, leading: Space.xl, bottom: Space.xl, trailing: Space.xl)
+    EdgeInsets(top: 0, leading: Self.edgeInset, bottom: Self.edgeInset, trailing: Self.edgeInset)
     #else
     EdgeInsets(top: 0, leading: Space.lg, bottom: Space.x3l, trailing: Space.lg)
     #endif
