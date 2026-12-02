@@ -104,7 +104,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   private var lastFetchedTypeaheadTerm: String?
   @ObservationIgnored private var normalizedHistoryTerms: [(term: String, lowercased: String)] = []
   @ObservationIgnored private var normalizedTrendingTerms: [(term: String, lowercased: String)] = []
-  private var lastTrendingTopicsFetch: Date?
+  private var appliedTrendsVersion: UInt64?
+  private var appliedTrendsFetchedAt: Date?
+  private var appliedVideosVersion: UInt64?
+  private var appliedVideosFetchedAt: Date?
+  private var appliedHardInvalidationVersion: UInt64
+  @ObservationIgnored private var trendingCacheObserverID: UUID?
   private var hasLoadedLocalPreferencesAndStoredSearches = false
   private var isSubscribed = false
   /// Set when filters were restored from a recent or saved search, so typing a new query starts
@@ -135,18 +140,120 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   init(appState: AppState) {
     self.appState = appState
-    let viewerDID = appState.userDID
-    if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID), !cached.trends.isEmpty {
-      self.trendingTopics = cached.trends
-      self.hasLoadedTrendingTopics = true
-      if cached.isFresh {
-        self.lastTrendingTopicsFetch = Date()
-      }
-    }
-    if let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID), !cachedVideos.videos.isEmpty {
-      self.trendingVideos = TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy)
+    self.appliedHardInvalidationVersion = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+    syncCachedTrendingContent(displayScale: nil)
+    trendingCacheObserverID = appState.trendingTopicMediaStore.lists.addObserver(owner: self) { [weak self] accountDID in
+      self?.handleSharedTrendingCacheUpdate(for: accountDID)
     }
     rebuildNormalizedTrendingTerms()
+  }
+
+  isolated deinit {
+    if let trendingCacheObserverID {
+      appState.trendingTopicMediaStore.lists.removeObserver(trendingCacheObserverID)
+    }
+  }
+
+  private func handleSharedTrendingCacheUpdate(for accountDID: String) {
+    guard !appState.isAccountSwitchSuspended, accountDID == appState.userDID else { return }
+    clearIfHardInvalidated()
+    if !isTrendingTopicsLoading,
+       let cached = appState.trendingTopicMediaStore.cachedTrends(for: accountDID) {
+      adoptCachedTrendsIfNewer(cached, displayScale: nil)
+    }
+    if !isTrendingVideosLoading,
+       appState.appSettings.showTrendingVideos,
+       let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: accountDID) {
+      adoptCachedVideosIfNewer(cachedVideos)
+    }
+  }
+
+  @discardableResult
+  private func clearIfHardInvalidated() -> Bool {
+    let currentHard = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+    guard appliedHardInvalidationVersion != currentHard else { return false }
+    appliedHardInvalidationVersion = currentHard
+    let hadContent = !trendingTopics.isEmpty || !trendingVideos.isEmpty
+    trendingTopics = []
+    trendingVideos = []
+    appliedTrendsVersion = nil
+    appliedTrendsFetchedAt = nil
+    appliedVideosVersion = nil
+    appliedVideosFetchedAt = nil
+    return hadContent
+  }
+
+  @discardableResult
+  private func adoptCachedTrendsIfNewer(
+    _ cached: TrendingTopicListCache.CachedTrends,
+    displayScale: CGFloat?
+  ) -> Bool {
+    guard !cached.trends.isEmpty else { return false }
+    if !cached.isFresh,
+       let appliedFetchedAt = appliedTrendsFetchedAt,
+       cached.fetchedAt < appliedFetchedAt,
+       !trendingTopics.isEmpty {
+      return false
+    }
+    let needsAdoption = trendingTopics.isEmpty
+      || appliedTrendsVersion != cached.version
+      || (appliedTrendsFetchedAt.map { cached.fetchedAt > $0 } ?? false)
+    guard needsAdoption else { return false }
+    if trendingTopics != cached.trends {
+      trendingTopics = cached.trends
+    }
+    hasLoadedTrendingTopics = true
+    appliedTrendsVersion = cached.version
+    appliedTrendsFetchedAt = cached.fetchedAt
+    if isSubscribed, let displayScale {
+      appState.prefetchTopicPreviews(trends: cached.trends, displayScale: displayScale, owner: .search)
+    }
+    return true
+  }
+
+  @discardableResult
+  private func adoptCachedVideosIfNewer(_ cached: TrendingTopicListCache.CachedVideos) -> Bool {
+    guard appState.appSettings.showTrendingVideos, !cached.videos.isEmpty else { return false }
+    if !cached.isFresh,
+       let appliedFetchedAt = appliedVideosFetchedAt,
+       cached.fetchedAt < appliedFetchedAt,
+       !trendingVideos.isEmpty {
+      return false
+    }
+    let needsAdoption = (appliedVideosVersion != cached.version)
+      || (appliedVideosFetchedAt.map { cached.fetchedAt > $0 } ?? false)
+      || (trendingVideos.isEmpty && appliedVideosVersion == nil)
+    guard needsAdoption else { return false }
+    let listed = TrendingVideoModeration.listed(cached.videos, policy: appState.moderationPolicy)
+    if trendingVideos != listed {
+      trendingVideos = listed
+    }
+    appliedVideosVersion = cached.version
+    appliedVideosFetchedAt = cached.fetchedAt
+    return true
+  }
+
+  /// Syncs any newer trends or videos already sitting in the shared cache without hitting the network.
+  /// Returns true when a graph or labeler invalidation cleared previously visible content.
+  @discardableResult
+  public func syncCachedTrendingContent(displayScale: CGFloat? = nil) -> Bool {
+    guard !appState.isAccountSwitchSuspended else { return false }
+    let viewerDID = appState.userDID
+    guard !viewerDID.isEmpty else { return false }
+    let clearedForHardInvalidation = clearIfHardInvalidated()
+    if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
+      adoptCachedTrendsIfNewer(cached, displayScale: displayScale)
+    }
+    if appState.appSettings.showTrendingVideos {
+      if let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
+        adoptCachedVideosIfNewer(cachedVideos)
+      }
+    } else if !trendingVideos.isEmpty {
+      trendingVideos = []
+      appliedVideosVersion = nil
+      appliedVideosFetchedAt = nil
+    }
+    return clearedForHardInvalidation
   }
 
   private func rebuildNormalizedHistoryTerms() {
@@ -211,6 +318,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     guard !isSubscribed else { return }
     appState.stateInvalidationBus.subscribe(self)
     isSubscribed = true
+    syncCachedTrendingContent(displayScale: nil)
     appState.prefetchTopicPreviews(trends: trendingTopics, displayScale: displayScale, owner: .search)
     logger.debug("RefinedSearchViewModel subscribed to state invalidation bus")
   }
@@ -237,17 +345,18 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   public func initialize(client: ATProtoClient, displayScale: CGFloat) {
     ensureLocalPreferencesAndStoredSearchesLoaded()
+    let clearedForHardInvalidation = syncCachedTrendingContent(displayScale: displayScale)
     let viewerDID = appState.userDID
-    if trendingTopics.isEmpty,
-       let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID),
-       !cached.trends.isEmpty {
-      trendingTopics = cached.trends
-      hasLoadedTrendingTopics = true
-      if isSubscribed {
-        appState.prefetchTopicPreviews(trends: cached.trends, displayScale: displayScale, owner: .search)
+    guard !hasLoadedDiscoveryContent else {
+      if clearedForHardInvalidation {
+        Task {
+          async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale)
+          async let videosTask: Void = fetchTrendingVideos(client: client)
+          _ = await (trendsTask, videosTask)
+        }
       }
+      return
     }
-    guard !hasLoadedDiscoveryContent else { return }
     hasLoadedDiscoveryContent = true
     Task {
       let signpost = PerformanceSignposts.beginInterval("SearchOpen")
@@ -304,20 +413,20 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public func fetchTrendingTopics(client: ATProtoClient, displayScale: CGFloat, force: Bool = false) async {
     guard !isTrendingTopicsLoading else { return }
     let viewerDID = appState.userDID
-    if !force, let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID), !cached.trends.isEmpty {
-      if trendingTopics.isEmpty {
-        trendingTopics = cached.trends
-        hasLoadedTrendingTopics = true
-        if isSubscribed {
-          appState.prefetchTopicPreviews(trends: cached.trends, displayScale: displayScale, owner: .search)
-        }
-      }
+    if !appState.isAccountSwitchSuspended {
+      clearIfHardInvalidated()
+    }
+    let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+    if !force, !appState.isAccountSwitchSuspended,
+       let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID),
+       !cached.trends.isEmpty {
+      adoptCachedTrendsIfNewer(cached, displayScale: displayScale)
       if cached.isFresh {
+        if isSubscribed {
+          appState.prefetchTopicPreviews(trends: trendingTopics, displayScale: displayScale, owner: .search)
+        }
         return
       }
-    }
-    if !force, let last = lastTrendingTopicsFetch, Date().timeIntervalSince(last) < 900, !trendingTopics.isEmpty {
-      return
     }
     isTrendingTopicsLoading = true
     defer {
@@ -337,9 +446,20 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
         return response?.trends ?? []
       }
-      if !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID, !trends.isEmpty {
+      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+            appState.trendingTopicMediaStore.lists.hardInvalidationVersion == startHardInvalidation else {
+        clearIfHardInvalidated()
+        return
+      }
+      if !trends.isEmpty {
         trendingTopics = trends
-        lastTrendingTopicsFetch = Date()
+        if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID), cached.trends == trends {
+          appliedTrendsVersion = cached.version
+          appliedTrendsFetchedAt = cached.fetchedAt
+        } else {
+          appliedTrendsVersion = nil
+          appliedTrendsFetchedAt = nil
+        }
         if isSubscribed {
           appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .search)
         }
@@ -398,12 +518,20 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     }
     guard appState.appSettings.showTrendingVideos else {
       trendingVideos = []
+      appliedVideosVersion = nil
+      appliedVideosFetchedAt = nil
       return
     }
     let viewerDID = appState.userDID
-    if trendingVideos.isEmpty, let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID), !cached.videos.isEmpty {
-      trendingVideos = TrendingVideoModeration.listed(cached.videos, policy: appState.moderationPolicy)
-      if cached.isFresh && !force {
+    if !appState.isAccountSwitchSuspended {
+      clearIfHardInvalidated()
+    }
+    let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+    if !force, !appState.isAccountSwitchSuspended,
+       let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID),
+       !cached.videos.isEmpty {
+      adoptCachedVideosIfNewer(cached)
+      if cached.isFresh {
         return
       }
     }
@@ -422,10 +550,21 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
         return posts
       }
-      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return }
+      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+            appState.trendingTopicMediaStore.lists.hardInvalidationVersion == startHardInvalidation else {
+        clearIfHardInvalidated()
+        return
+      }
       // Previews the account's policy filters from lists are not kept; the
       // section re-filters with the live policy and covers moderated thumbnails.
       trendingVideos = TrendingVideoModeration.listed(posts, policy: appState.moderationPolicy)
+      if let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID), cached.videos == posts {
+        appliedVideosVersion = cached.version
+        appliedVideosFetchedAt = cached.fetchedAt
+      } else {
+        appliedVideosVersion = nil
+        appliedVideosFetchedAt = nil
+      }
     } catch {
       logger.error("Error fetching trending videos: \(error.localizedDescription)")
     }
@@ -1246,6 +1385,14 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         searchTask?.cancel()
         lastFetchedTypeaheadTerm = nil
         typeaheadProfiles = []
+        trendingTopics = []
+        trendingVideos = []
+        hasLoadedTrendingTopics = false
+        appliedTrendsVersion = nil
+        appliedTrendsFetchedAt = nil
+        appliedVideosVersion = nil
+        appliedVideosFetchedAt = nil
+        appliedHardInvalidationVersion = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
         loadRecentSearches()
         loadRecentProfileSearches()
         loadSavedSearches()

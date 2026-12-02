@@ -17,14 +17,34 @@ final class TrendingTopicListCache {
   /// How long a list fetched in this session skips the network.
   static let freshAge: TimeInterval = 10 * 60
 
+  struct CachedTrends: Equatable {
+    let trends: [Trend]
+    let fetchedAt: Date
+    let version: UInt64
+    let isFresh: Bool
+  }
+
+  struct CachedVideos: Equatable {
+    let videos: [Video]
+    let fetchedAt: Date
+    let version: UInt64
+    let isFresh: Bool
+  }
+
   private struct Cached<Value> {
     let value: [Value]
     let fetchedAt: Date
+    let version: UInt64
   }
 
   private struct InFlight<Value: Sendable> {
     let id: UUID
     let task: Task<[Value], Error>
+  }
+
+  private struct ListObserver {
+    weak var owner: AnyObject?
+    let handler: @MainActor (String) -> Void
   }
 
   private let disk: TrendingTopicsDiskCache
@@ -33,6 +53,12 @@ final class TrendingTopicListCache {
   private var videos: [String: Cached<Video>] = [:]
   private var trendsInFlight: [String: InFlight<Trend>] = [:]
   private var videosInFlight: [String: InFlight<Video>] = [:]
+  private var listObservers: [UUID: ListObserver] = [:]
+  private var nextVersion: UInt64 = 0
+  /// Incremented on every invalidation (suspension, graph change, labeler change).
+  private(set) var invalidationVersion: UInt64 = 0
+  /// Incremented only on hard invalidations that wipe disk as well (graph or labeler changes).
+  private(set) var hardInvalidationVersion: UInt64 = 0
   /// Lists fetched before this instant are never fresh.
   private var trustedSince: Date
   /// False while the account is suspended for a switch, when the shared client may already carry
@@ -46,20 +72,45 @@ final class TrendingTopicListCache {
     trustedSince = now()
   }
 
+  // MARK: Observation
+
+  /// Registers a weak-owner observer called whenever a fresh trend or video list is stored for an account.
+  @discardableResult
+  func addObserver(owner: AnyObject, handler: @escaping @MainActor (String) -> Void) -> UUID {
+    let id = UUID()
+    listObservers[id] = ListObserver(owner: owner, handler: handler)
+    return id
+  }
+
+  func removeObserver(_ id: UUID) {
+    listObservers.removeValue(forKey: id)
+  }
+
   // MARK: Trends
 
   /// This account's trends from memory, else from disk (up to `TrendingTopicsDiskCache.maxAge` old).
-  func cachedTrends(for accountDID: String) -> (trends: [Trend], isFresh: Bool)? {
+  func cachedTrends(for accountDID: String) -> CachedTrends? {
     guard !accountDID.isEmpty else { return nil }
     if let memory = trends[accountDID] {
       if now().timeIntervalSince(memory.fetchedAt) < TrendingTopicsDiskCache.maxAge {
-        return (memory.value, isFresh(memory.fetchedAt))
+        return CachedTrends(
+          trends: memory.value,
+          fetchedAt: memory.fetchedAt,
+          version: memory.version,
+          isFresh: isFresh(memory.fetchedAt)
+        )
       }
       trends[accountDID] = nil
     }
     guard let stored = disk.load(accountDID: accountDID) else { return nil }
-    trends[accountDID] = Cached(value: stored.trends, fetchedAt: stored.savedAt)
-    return (stored.trends, isFresh(stored.savedAt))
+    let version = allocateVersion()
+    trends[accountDID] = Cached(value: stored.trends, fetchedAt: stored.savedAt, version: version)
+    return CachedTrends(
+      trends: stored.trends,
+      fetchedAt: stored.savedAt,
+      version: version,
+      isFresh: isFresh(stored.savedAt)
+    )
   }
 
   func fetchOrCoalesceTrends(
@@ -78,15 +129,21 @@ final class TrendingTopicListCache {
   private func storeTrends(_ list: [Trend], for accountDID: String) {
     guard !accountDID.isEmpty, !list.isEmpty else { return }
     let fetchedAt = now()
-    trends[accountDID] = Cached(value: list, fetchedAt: fetchedAt)
+    trends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: allocateVersion())
     disk.store(list, accountDID: accountDID, savedAt: fetchedAt)
+    notifyObservers(for: accountDID)
   }
 
   // MARK: Videos (memory only)
 
-  func cachedVideos(for accountDID: String) -> (videos: [Video], isFresh: Bool)? {
+  func cachedVideos(for accountDID: String) -> CachedVideos? {
     guard !accountDID.isEmpty, let memory = videos[accountDID] else { return nil }
-    return (memory.value, isFresh(memory.fetchedAt))
+    return CachedVideos(
+      videos: memory.value,
+      fetchedAt: memory.fetchedAt,
+      version: memory.version,
+      isFresh: isFresh(memory.fetchedAt)
+    )
   }
 
   func fetchOrCoalesceVideos(
@@ -98,9 +155,14 @@ final class TrendingTopicListCache {
       return cached.videos
     }
     return try await coalesce(\.videosInFlight, accountDID: accountDID, fetch: fetch) { cache, list in
-      guard !accountDID.isEmpty, !list.isEmpty else { return }
-      cache.videos[accountDID] = Cached(value: list, fetchedAt: cache.now())
+      cache.storeVideos(list, for: accountDID)
     }
+  }
+
+  private func storeVideos(_ list: [Video], for accountDID: String) {
+    guard !accountDID.isEmpty, !list.isEmpty else { return }
+    videos[accountDID] = Cached(value: list, fetchedAt: now(), version: allocateVersion())
+    notifyObservers(for: accountDID)
   }
 
   // MARK: Invalidation
@@ -115,16 +177,38 @@ final class TrendingTopicListCache {
     trendsInFlight.removeAll()
     videosInFlight.removeAll()
     trustedSince = now()
+    invalidationVersion &+= 1
   }
 
   /// `invalidate()`, and also removes every account's stored trends. Used after a mute, block or
   /// labeler change, which every stored list predates.
   func invalidateIncludingDisk() {
     invalidate()
+    hardInvalidationVersion &+= 1
     disk.removeAll()
   }
 
   // MARK: Helpers
+
+  private func allocateVersion() -> UInt64 {
+    nextVersion &+= 1
+    return nextVersion
+  }
+
+  private func notifyObservers(for accountDID: String) {
+    var staleIDs: [UUID] = []
+    let snapshot = Array(listObservers)
+    for (id, entry) in snapshot {
+      if entry.owner == nil {
+        staleIDs.append(id)
+      } else {
+        entry.handler(accountDID)
+      }
+    }
+    for id in staleIDs {
+      listObservers.removeValue(forKey: id)
+    }
+  }
 
   private func isFresh(_ fetchedAt: Date) -> Bool {
     fetchedAt >= trustedSince && now().timeIntervalSince(fetchedAt) < Self.freshAge
@@ -162,7 +246,7 @@ final class TrendingTopicListCache {
 }
 
 extension TrendingTopicMediaStore {
-  func cachedTrends(for accountDID: String) -> (trends: [TrendingTopicListCache.Trend], isFresh: Bool)? {
+  func cachedTrends(for accountDID: String) -> TrendingTopicListCache.CachedTrends? {
     lists.cachedTrends(for: accountDID)
   }
 
@@ -174,7 +258,7 @@ extension TrendingTopicMediaStore {
     try await lists.fetchOrCoalesceTrends(for: accountDID, force: force, fetch: fetch)
   }
 
-  func cachedVideos(for accountDID: String) -> (videos: [TrendingTopicListCache.Video], isFresh: Bool)? {
+  func cachedVideos(for accountDID: String) -> TrendingTopicListCache.CachedVideos? {
     lists.cachedVideos(for: accountDID)
   }
 
