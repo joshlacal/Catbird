@@ -788,6 +788,59 @@ public final class SceneOnboardingViewModel {
     }
   }
 
+  /// Exports Step 1 (`Choose Topics`) selections so `WelcomeOnboardingView` can resume Step 2
+  /// (`Feeds & Accounts`) after an app restart without losing picked groups, lenses, or pins.
+  func exportExplorerSnapshot() -> OnboardingManager.ExplorerSelectionSnapshot {
+    let communities = orderedSelectedCommunityIds
+      .prefix(Self.maxSelectedCommunities)
+      .compactMap { cid -> OnboardingManager.ExplorerSelectionSnapshot.PickedCommunity? in
+        guard let weight = selectionWeights[cid], weight > 0 else { return nil }
+        return .init(communityId: cid, weight: weight)
+      }
+    let lensSlugs = OnboardingTopicLens.allCases
+      .filter { selectedTopicLenses.contains($0) }
+      .map(\.slug)
+    return OnboardingManager.ExplorerSelectionSnapshot(
+      communities: communities,
+      topicLensSlugs: lensSlugs,
+      customTopics: customTopics,
+      pinnedDIDs: Array(orderedPinnedDIDs.prefix(Self.maxPinnedAuthors))
+    )
+  }
+
+  /// Restores persisted Step 1 (`Choose Topics`) selections before solving a resumed Step 2 lineup.
+  func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
+    for slug in snapshot.topicLensSlugs {
+      if let lens = OnboardingTopicLens(rawValue: slug) {
+        selectedTopicLenses.insert(lens)
+        explicitlyDeselectedFeedURIs.remove(lens.feedURI)
+        introducedDefaultFeedURIs.remove(lens.feedURI)
+      }
+    }
+    for topic in snapshot.customTopics {
+      addCustomTopic(topic)
+    }
+    for pick in snapshot.communities.prefix(Self.maxSelectedCommunities) {
+      let cid = pick.communityId
+      guard cid > 0 else { continue }
+      if knownCommunitiesById[cid] == nil,
+         let fetched = try? await service.getCommunity(communityId: cid).community {
+        rememberCommunity(fetched)
+      }
+      let clampedWeight = max(1, min(2, pick.weight))
+      selectionWeights[cid] = clampedWeight
+      if !orderedSelectedCommunityIds.contains(cid) {
+        orderedSelectedCommunityIds.append(cid)
+      }
+    }
+    for did in snapshot.pinnedDIDs.prefix(Self.maxPinnedAuthors) where !did.isEmpty {
+      if !pinnedDIDs.contains(did) {
+        pinnedDIDs.insert(did)
+        orderedPinnedDIDs.append(did)
+      }
+    }
+  }
+
   public func selectMacroCategory(_ category: OnboardingMacroCategory) async {
     selectedMacroCategory = category
     selectedSceneSlug = nil

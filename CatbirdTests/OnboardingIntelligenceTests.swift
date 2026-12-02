@@ -1420,4 +1420,50 @@ struct OnboardingIntelligenceTests {
     #expect(!vm.enabledFollowDIDs.contains("did:plc:synthanchor1"))
     #expect((mock.lastSolveInput?.pinnedDids ?? []).isEmpty)
   }
+
+  @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")
+  @MainActor
+  func explorerSnapshotPersistsAndRestoresForResumedSetup() async throws {
+    let suiteName = "blue.catbird.test.explorer.snapshot.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let onboardingManager = OnboardingManager(userDefaults: defaults)
+    let did = "did:plc:resumedviewer"
+
+    let mock1 = MockIntelligenceService()
+    let vm1 = SceneOnboardingViewModel(service: mock1)
+    await vm1.loadInitialCatalog()
+
+    let swiftScene = try #require(vm1.featuredCommunities.first { $0.communityId == 497 })
+    let gameScene = try #require(vm1.featuredCommunities.first { $0.communityId == 2421 })
+    vm1.toggleCommunity(swiftScene)
+    vm1.toggleHeartBoost(for: gameScene)
+    vm1.toggleTopicLens(.homeCooking)
+    vm1.addCustomTopic("Netflix")
+    vm1.togglePinAuthor(did: "did:plc:synthanchor1")
+
+    onboardingManager.saveExplorerSnapshot(vm1.exportExplorerSnapshot(), for: did)
+    onboardingManager.saveStep(2, for: did)
+
+    // Simulate app restart resuming onboarding at Step 2 with a fresh ViewModel
+    let mock2 = MockIntelligenceService()
+    let vm2 = SceneOnboardingViewModel(service: mock2)
+    await vm2.loadInitialCatalog()
+    let saved = try #require(onboardingManager.savedExplorerSnapshot(for: did))
+    await vm2.restoreExplorerSnapshot(saved)
+    await vm2.advanceFromExplorerToSetup()
+
+    #expect(vm2.orderedSelectedCommunityIds == [497, 2421])
+    #expect(vm2.selectionWeight(for: 497) == 1)
+    #expect(vm2.selectionWeight(for: 2421) == 2)
+    #expect(vm2.selectedTopicLenses == [.homeCooking])
+    #expect(vm2.activeTopicLenses == [.homeCooking, .streamingTV])
+    #expect(vm2.enabledFollowDIDs == ["did:plc:synthanchor1"])
+    #expect(!vm2.lineupFollows.isEmpty)
+    #expect(mock2.lastSolveInput?.selections.map(\.communityId) == [497, 2421])
+
+    onboardingManager.completeWelcomeOnboarding(for: did)
+    #expect(onboardingManager.savedExplorerSnapshot(for: did) == nil)
+  }
 }

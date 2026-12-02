@@ -38,6 +38,38 @@ final class OnboardingManager {
     static let onboardingVersion = "onboarding.version"
     static let currentStep = "onboarding.currentStep"
     static let pendingWelcomeReplay = "onboarding.pendingWelcomeReplay"
+    static let explorerSnapshot = "onboarding.explorerSnapshot"
+  }
+
+  /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
+  /// Step 2 (`Feeds & Accounts`) restores chosen groups, Topic Lenses, custom topics, and pins.
+  public struct ExplorerSelectionSnapshot: Codable, Equatable, Sendable {
+    public struct PickedCommunity: Codable, Equatable, Sendable {
+      public let communityId: Int
+      public let weight: Int
+
+      public init(communityId: Int, weight: Int) {
+        self.communityId = communityId
+        self.weight = weight
+      }
+    }
+
+    public var communities: [PickedCommunity]
+    public var topicLensSlugs: [String]
+    public var customTopics: [String]
+    public var pinnedDIDs: [String]
+
+    public init(
+      communities: [PickedCommunity] = [],
+      topicLensSlugs: [String] = [],
+      customTopics: [String] = [],
+      pinnedDIDs: [String] = []
+    ) {
+      self.communities = communities
+      self.topicLensSlugs = topicLensSlugs
+      self.customTopics = customTopics
+      self.pinnedDIDs = pinnedDIDs
+    }
   }
   
   /// Set when the user asks to replay tips; the app resets TipKit's datastore before configuring it on next launch.
@@ -140,6 +172,29 @@ final class OnboardingManager {
     defaults.set(step, forKey: key)
   }
 
+  /// Persist Step 1 (`Choose Topics`) selections for `did` before advancing to Step 2.
+  func saveExplorerSnapshot(_ snapshot: ExplorerSelectionSnapshot, for did: String) {
+    guard !did.isEmpty else { return }
+    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
+    if let encoded = try? JSONEncoder().encode(snapshot) {
+      defaults.set(encoded, forKey: key)
+    }
+  }
+
+  /// Load persisted Step 1 (`Choose Topics`) selections for `did`, if any.
+  func savedExplorerSnapshot(for did: String) -> ExplorerSelectionSnapshot? {
+    guard !did.isEmpty else { return nil }
+    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
+    guard let data = defaults.data(forKey: key) else { return nil }
+    return try? JSONDecoder().decode(ExplorerSelectionSnapshot.self, from: data)
+  }
+
+  /// Remove persisted Step 1 (`Choose Topics`) selections for `did`.
+  func clearExplorerSnapshot(for did: String) {
+    guard !did.isEmpty else { return }
+    defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
+  }
+
   /// True when the user asked to replay onboarding on the next launch for `did`.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
     let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
@@ -162,6 +217,9 @@ final class OnboardingManager {
     if let targetDID {
       self.accountDID = targetDID
       saveStep(clampedStep, for: targetDID)
+      if clampedStep == 0 {
+        clearExplorerSnapshot(for: targetDID)
+      }
       let replayKey = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID)
       defaults.removeObject(forKey: replayKey)
     }
@@ -231,6 +289,7 @@ final class OnboardingManager {
     if let targetDID {
       setCompletedWelcome(true, for: targetDID)
       saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
       defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
     } else {
       saveOnboardingState()
@@ -266,6 +325,7 @@ final class OnboardingManager {
     if let targetDID {
       setCompletedWelcome(false, for: targetDID)
       saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
       defaults.set(true, forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
     }
     saveOnboardingState(for: targetDID)

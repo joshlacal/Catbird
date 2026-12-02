@@ -309,8 +309,16 @@ public struct WelcomeOnboardingView: View {
     )
     self.sceneViewModel = created
     await created.loadInitialCatalog()
+    if let snapshot = appState.onboardingManager.savedExplorerSnapshot(for: appState.userDID) {
+      await created.restoreExplorerSnapshot(snapshot)
+    }
     if currentStep == 2 {
-      await created.solveStartingLineup()
+      if created.canAdvanceFromExplorer {
+        await created.advanceFromExplorerToSetup()
+      } else {
+        self.currentStep = 1
+        appState.onboardingManager.saveStep(1, for: appState.userDID)
+      }
     }
   }
 
@@ -329,6 +337,10 @@ public struct WelcomeOnboardingView: View {
         try? await appState.preferencesManager.updateInterests(interests)
       }
     }
+    appState.onboardingManager.saveExplorerSnapshot(
+      vm.exportExplorerSnapshot(),
+      for: appState.userDID
+    )
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       currentStep = 2
     }
