@@ -72,9 +72,13 @@ struct MacOSUnifiedSidebar: View {
         // MARK: - Primary Navigation
         Section {
           Label("Timeline", systemImage: "house")
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
             .tag(SidebarItem.feed(.timeline))
 
           Label("Search", systemImage: "magnifyingglass")
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
             .tag(SidebarItem.search)
 
           notificationsRow
@@ -82,6 +86,8 @@ struct MacOSUnifiedSidebar: View {
           chatRow
 
           Label("Bookmarks", systemImage: "bookmark")
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
             .tag(SidebarItem.bookmarks)
         }
         .listItemTint(theme.accentChrome)
@@ -139,6 +145,8 @@ struct MacOSUnifiedSidebar: View {
         )
       }
     }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
     .tag(SidebarItem.notifications)
   }
 
@@ -155,6 +163,8 @@ struct MacOSUnifiedSidebar: View {
         )
       }
     }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
     .tag(SidebarItem.chat)
   }
 
@@ -186,6 +196,8 @@ struct MacOSUnifiedSidebar: View {
         Image(systemName: feedIcon(for: feedURI))
       }
     }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
     .tag(feedTag(for: feedURI))
     .contextMenu {
       feedContextMenu(for: feedURI, isPinned: isPinned)
