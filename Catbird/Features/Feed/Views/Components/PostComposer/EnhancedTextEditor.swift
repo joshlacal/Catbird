@@ -50,6 +50,7 @@ struct ModernTextEditor: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
                 .background(Color.clear)
+                .platformClearScrollBackground()
                 // Enforce links-only formatting via SwiftUI definition API
                 .attributedTextFormattingDefinition(LinksOnlyFormatting())
                 // Enhanced context menu with multiple options

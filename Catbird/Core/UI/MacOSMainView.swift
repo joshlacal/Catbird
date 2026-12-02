@@ -7,21 +7,38 @@ import SwiftUI
 /// sidebar (functional items + feeds) and a detail pane routed by SidebarItem selection.
 struct MacOSMainView: View {
   @Environment(AppState.self) private var appState
+  @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.openWindow) private var openWindow
 
   @State private var selectedItem: SidebarItem? = .feed(.timeline)
   @State private var navigationPaths: [SidebarItem: NavigationPath] = [:]
+  @State private var resolvedFeedTitles: [String: String] = [:]
   @State private var newConversationRecipient: NewConversationRecipient?
+  @State private var showingNewConversationSheet = false
+  @State private var showingAccountSwitcher = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSMainView")
+
+  init(initialSelection: SidebarItem = .feed(.timeline)) {
+    _selectedItem = State(initialValue: initialSelection)
+  }
 
   var body: some View {
     mainSplitView
       .frame(minWidth: 900, minHeight: 600)
+      .macOSThemedWindowSurface()
       .onKeyPress(.escape) { handleEscape() }
-      .background { keyboardShortcutButtons }
+      .focusedSceneValue(\.macOSWindowActions, windowActions)
       .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
+      .onAppear {
+        registerNavigationCallbacks()
+      }
+      .onChange(of: selectedItem) { _, newValue in
+        if let tabIndex = newValue?.tabIndex {
+          sceneContext.navigationManager.updateCurrentTab(tabIndex)
+        }
+      }
       .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
         guard let recipient else { return }
         sceneContext.navigationManager.pendingNewConversationRecipient = nil
@@ -31,59 +48,111 @@ struct MacOSMainView: View {
         PlatformAgeProtectedContent(operation: .directMessaging) {
           NewConversationView(preselectedRecipient: recipient)
         }
-        .frame(minWidth: 450, minHeight: 500)
+        .frame(minWidth: 460, minHeight: 500)
+      }
+      .sheet(isPresented: $showingNewConversationSheet) {
+        PlatformAgeProtectedContent(operation: .directMessaging) {
+          NewConversationView()
+        }
+        .frame(minWidth: 460, minHeight: 500)
+      }
+      .sheet(isPresented: $showingAccountSwitcher) {
+        AccountSwitcherView()
+          .environment(appStateManager)
       }
   }
 
   private var mainSplitView: some View {
     NavigationSplitView {
-      MacOSUnifiedSidebar(selection: $selectedItem)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+      MacOSUnifiedSidebar(
+        selection: $selectedItem,
+        resolvedFeedTitles: $resolvedFeedTitles,
+        onSwitchAccount: { showingAccountSwitcher = true },
+        onOpenSettings: { openWindow(id: "settings") }
+      )
+      .navigationSplitViewColumnWidth(min: 224, ideal: 256, max: 320)
     } detail: {
       MacOSDetailRouter(
         selection: selectedItem,
-        navigationPaths: $navigationPaths
+        navigationPaths: $navigationPaths,
+        resolvedFeedTitles: resolvedFeedTitles,
+        onNewConversation: { showingNewConversationSheet = true }
       )
     }
     .navigationSplitViewStyle(.balanced)
     .navigationTitle(windowTitle)
     .toolbar {
+      refreshToolbarItem
       composeToolbarItem
       settingsToolbarItem
     }
   }
 
-  // MARK: - Keyboard Shortcut Buttons (hidden, provide Cmd+key navigation)
+  // MARK: - Focused Window Actions (Wired to Native Menu Bar Commands)
 
-  @ViewBuilder
-  private var keyboardShortcutButtons: some View {
-    Group {
-      Button("Search") { selectedItem = .search }
-        .keyboardShortcut("f", modifiers: .command)
-      Button("Feeds") { selectedItem = .feed(.timeline) }
-        .keyboardShortcut("1", modifiers: .command)
-      Button("Notifications") { selectedItem = .notifications }
-        .keyboardShortcut("2", modifiers: .command)
-      Button("Chat") { selectedItem = .chat }
-        .keyboardShortcut("3", modifiers: .command)
+  private var windowActions: MacOSWindowActions {
+    MacOSWindowActions(
+      selectItem: { item in
+        if selectedItem == item {
+          popToRoot(for: item)
+        } else {
+          selectedItem = item
+        }
+      },
+      navigateBack: {
+        _ = popActiveStack()
+      },
+      canNavigateBack: canPopActiveStack,
+      refreshActiveView: {
+        NotificationCenter.default.post(name: .macOSRefreshActiveContent, object: nil)
+      },
+      newConversation: {
+        selectedItem = .chat
+        showingNewConversationSheet = true
+      },
+      openAccountSwitcher: {
+        showingAccountSwitcher = true
+      }
+    )
+  }
+
+  // MARK: - Navigation Manager Bridge
+
+  private func registerNavigationCallbacks() {
+    sceneContext.navigationManager.registerTabSelectionCallback { tabIndex in
+      guard let item = SidebarItem(tabIndex: tabIndex) else { return }
+      selectedItem = item
     }
-    .frame(width: 0, height: 0)
-    .opacity(0)
-    .allowsHitTesting(false)
+    sceneContext.navigationManager.settingsPresenter = { route in
+      MacOSSettingsRouteCoordinator.shared.request(route)
+      openWindow(id: "settings")
+    }
+    if let tabIndex = selectedItem?.tabIndex {
+      sceneContext.navigationManager.updateCurrentTab(tabIndex)
+    }
   }
 
   // MARK: - Toolbar Items
+
+  private var refreshToolbarItem: some ToolbarContent {
+    ToolbarItem(placement: .primaryAction) {
+      Button {
+        NotificationCenter.default.post(name: .macOSRefreshActiveContent, object: nil)
+      } label: {
+        Label("Refresh", systemImage: "arrow.clockwise")
+      }
+      .help(Text("Refresh (⌘R)", comment: "Tooltip for the macOS toolbar refresh button."))
+    }
+  }
 
   private var composeToolbarItem: some ToolbarContent {
     ToolbarItem(placement: .primaryAction) {
       Button {
         openWindow(id: "compose")
       } label: {
-        Image(systemName: "pencil")
+        Label("New Post", systemImage: "square.and.pencil")
       }
-      .tint(.accentColor)
-      .keyboardShortcut("n", modifiers: .command)
-      .help("New Post (Cmd+N)")
+      .help(Text("New Post (⌘N)", comment: "Tooltip for the macOS toolbar compose button."))
     }
   }
 
@@ -92,8 +161,7 @@ struct MacOSMainView: View {
       SettingsAvatarToolbarButton {
         openWindow(id: "settings")
       }
-      .keyboardShortcut(",", modifiers: .command)
-      .help("Settings (Cmd+,)")
+      .help(Text("Settings (⌘,) · Hold to switch accounts", comment: "Tooltip for the macOS toolbar account and settings button."))
     }
   }
 
@@ -109,25 +177,75 @@ struct MacOSMainView: View {
       return String(localized: "Chat", comment: "macOS window title for Chat section.")
     case .profile:
       return String(localized: "Profile", comment: "macOS window title for Profile section.")
+    case .bookmarks:
+      return String(localized: "Bookmarks", comment: "macOS window title for Bookmarks section.")
     case .feed(let type):
-      return type.description.isEmpty
-        ? String(localized: "Timeline", comment: "macOS window title for Timeline feed.")
-        : type.description
+      return SidebarItem.resolvedFeedTitle(for: type, cachedTitle: cachedTitle(for: type))
     case nil:
       return String(localized: "Catbird", comment: "macOS window title when no sidebar item is selected.")
     }
   }
 
-  // MARK: - Keyboard
+  private func cachedTitle(for type: FetchType) -> String? {
+    switch type {
+    case .feed(let uri), .list(let uri):
+      return resolvedFeedTitles[uri.uriString()]
+    default:
+      return nil
+    }
+  }
 
-  private func handleEscape() -> KeyPress.Result {
-    if let item = selectedItem, let path = navigationPaths[item], !path.isEmpty {
+  // MARK: - Stack Navigation & Keyboard Back
+
+  private var canPopActiveStack: Bool {
+    guard let item = selectedItem else { return false }
+    if let tabIndex = sharedTabIndexForPath(of: item) {
+      return sceneContext.navigationManager.hasItems(in: tabIndex)
+    }
+    return navigationPaths[item]?.isEmpty == false
+  }
+
+  @discardableResult
+  private func popActiveStack() -> Bool {
+    guard let item = selectedItem else { return false }
+    if let tabIndex = sharedTabIndexForPath(of: item) {
+      let binding = sceneContext.navigationManager.pathBinding(for: tabIndex)
+      guard !binding.wrappedValue.isEmpty else { return false }
+      var path = binding.wrappedValue
+      path.removeLast()
+      binding.wrappedValue = path
+      return true
+    }
+    if let path = navigationPaths[item], !path.isEmpty {
       var mutablePath = path
       mutablePath.removeLast()
       navigationPaths[item] = mutablePath
-      return .handled
+      return true
     }
-    return .ignored
+    return false
+  }
+
+  private func popToRoot(for item: SidebarItem) {
+    if let tabIndex = sharedTabIndexForPath(of: item) {
+      sceneContext.navigationManager.clearPath(for: tabIndex)
+    } else {
+      navigationPaths[item] = NavigationPath()
+    }
+  }
+
+  private func sharedTabIndexForPath(of item: SidebarItem) -> Int? {
+    switch item {
+    case .feed(.timeline): return 0
+    case .search: return 1
+    case .notifications: return 2
+    case .profile: return 3
+    case .chat: return 4
+    case .bookmarks, .feed: return nil
+    }
+  }
+
+  private func handleEscape() -> KeyPress.Result {
+    popActiveStack() ? .handled : .ignored
   }
 }
 

@@ -6,6 +6,9 @@
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+import UniformTypeIdentifiers
 #endif
 
 struct RichEditorContainer: View {
@@ -48,7 +51,12 @@ struct RichEditorContainer: View {
       attributedText: $attributedText,
       linkFacets: $linkFacets,
       placeholder: placeholder,
-      onImagePasted: { _ in },
+      onImagePasted: { image in
+        if let pngData = Self.pngData(from: image) {
+          let provider = NSItemProvider(item: pngData as NSData, typeIdentifier: UTType.png.identifier)
+          onMediaPasted([provider])
+        }
+      },
       onGenmojiDetected: onGenmojiDetected,
       onTextChanged: nil,
       onAttributedTextAndCursorChanged: { attributed, cursor in
@@ -97,4 +105,14 @@ struct RichEditorContainer: View {
     .frame(minHeight: editorHeight)
     #endif
   }
+
+  #if os(macOS)
+  private static func pngData(from image: NSImage) -> Data? {
+    guard let tiffData = image.tiffRepresentation,
+          let rep = NSBitmapImageRep(data: tiffData) else {
+      return nil
+    }
+    return rep.representation(using: .png, properties: [:])
+  }
+  #endif
 }

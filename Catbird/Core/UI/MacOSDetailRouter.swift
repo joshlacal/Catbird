@@ -4,14 +4,23 @@ import Petrel
 import SwiftUI
 
 /// Routes the detail pane content based on the selected sidebar item.
-/// Each sidebar item gets its own NavigationStack with a preserved NavigationPath.
+/// Each sidebar item gets its own NavigationStack with a preserved NavigationPath,
+/// bridged to `AppNavigationManager` for deep links and menu-bar Back (`⌘[`) support.
 struct MacOSDetailRouter: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var theme
 
   let selection: SidebarItem?
 
-  /// Per-item navigation paths, preserved across sidebar switches
+  /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
   @Binding var navigationPaths: [SidebarItem: NavigationPath]
+
+  /// Feed display names resolved by the sidebar so window/nav titles never show raw AT URIs.
+  var resolvedFeedTitles: [String: String] = [:]
+
+  /// Opens the New Conversation sheet from Chat empty/header actions.
+  var onNewConversation: () -> Void = {}
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSDetailRouter")
 
@@ -30,6 +39,9 @@ struct MacOSDetailRouter: View {
       case .profile:
         profileDetail
 
+      case .bookmarks:
+        bookmarksDetail
+
       case .chat:
         chatDetail
 
@@ -39,6 +51,8 @@ struct MacOSDetailRouter: View {
         } description: {
           Text("Select an item from the sidebar")
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surface(.canvas))
       }
     }
   }
@@ -48,7 +62,12 @@ struct MacOSDetailRouter: View {
   @ViewBuilder
   private func feedDetail(fetchType: FetchType) -> some View {
     let sidebarItem = SidebarItem.feed(fetchType)
-    let pathBinding = pathBinding(for: sidebarItem)
+    let pathBinding: Binding<NavigationPath> = {
+      if case .timeline = fetchType {
+        return sceneContext.navigationManager.pathBinding(for: 0)
+      }
+      return localPathBinding(for: sidebarItem)
+    }()
 
     NavigationStack(path: pathBinding) {
       FeedView(
@@ -69,12 +88,11 @@ struct MacOSDetailRouter: View {
   }
 
   private func feedName(for fetchType: FetchType) -> String {
-    switch fetchType {
-    case .timeline:
-      return String(localized: "Timeline", comment: "Navigation title for the primary Following timeline feed.")
-    default:
-      return fetchType.description
+    let cached: String? = switch fetchType {
+    case .feed(let uri), .list(let uri): resolvedFeedTitles[uri.uriString()]
+    default: nil
     }
+    return SidebarItem.resolvedFeedTitle(for: fetchType, cachedTitle: cached)
   }
 
   // MARK: - Search Detail
@@ -100,7 +118,7 @@ struct MacOSDetailRouter: View {
   // MARK: - Profile Detail
 
   private var profileDetail: some View {
-    let pathBinding = pathBinding(for: .profile)
+    let pathBinding = sceneContext.navigationManager.pathBinding(for: 3)
     return NavigationStack(path: pathBinding) {
       UnifiedProfileView(
         appState: appState,
@@ -120,16 +138,33 @@ struct MacOSDetailRouter: View {
     }
   }
 
+  // MARK: - Bookmarks Detail
+
+  private var bookmarksDetail: some View {
+    let pathBinding = localPathBinding(for: .bookmarks)
+    return NavigationStack(path: pathBinding) {
+      BookmarksView(path: pathBinding)
+        .navigationDestination(for: NavigationDestination.self) { destination in
+          NavigationHandler.viewForDestination(
+            destination,
+            path: pathBinding,
+            appState: appState,
+            selectedTab: .constant(0)
+          )
+        }
+    }
+  }
+
   // MARK: - Chat Detail
 
   private var chatDetail: some View {
-    MacOSChatContentView()
+    MacOSChatContentView(onExternalNewConversation: onNewConversation)
       .id(appState.userDID)
   }
 
   // MARK: - Path Management
 
-  private func pathBinding(for item: SidebarItem) -> Binding<NavigationPath> {
+  private func localPathBinding(for item: SidebarItem) -> Binding<NavigationPath> {
     Binding(
       get: { navigationPaths[item] ?? NavigationPath() },
       set: { navigationPaths[item] = $0 }

@@ -75,17 +75,19 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
 @available(macOS 13.0, *)
 struct FeedCollectionViewIntegrated: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.catbirdTheme) private var theme
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: NavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     var body: some View {
-        VStack {
+        VStack(spacing: Space.xs) {
             Text("Feed collection view not available on macOS")
-                .foregroundColor(.secondary)
+                .appFont(AppTextRole.body)
+                .foregroundStyle(theme.text(.secondary))
             Text("Using fallback SwiftUI implementation")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.tertiary))
         }
     }
 }
@@ -144,18 +146,21 @@ struct FeedCollectionViewWrapper: View {
 #else
 // MARK: - macOS Implementation
 
-/// macOS implementation using native SwiftUI List
+/// macOS implementation using native SwiftUI List with themed canvas and menu-bar refresh support.
 @available(macOS 13.0, *)
 struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.catbirdTheme) private var theme
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: NavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     var headerView: AnyView? = nil
 
+    @State private var isManualRefreshing = false
+
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
             if stateManager.contentState == .error {
                 ContentUnavailableStateView(
                     title: String(localized: "Couldn’t Load Feed", comment: "Empty state title when loading a feed fails"),
@@ -179,7 +184,7 @@ struct FeedCollectionViewWrapper: View {
                 // A successful request established an empty feed.
                 if stateManager.currentFeedType == .timeline {
                     ContentUnavailableStateView.emptyFollowingFeed {
-                        // Switch to the Search tab to discover people
+                        // Switch to the Search section to discover people
                         sceneContext.navigationManager.tabSelection?(1)
                     }
                 } else {
@@ -187,12 +192,21 @@ struct FeedCollectionViewWrapper: View {
                         feedName: stateManager.currentFeedType.displayName
                     ) {
                         // Refresh action for non-timeline feeds
-                        Task { await stateManager.refreshUserInitiated(displayScale: displayScale) }
+                        Task { await performManualRefresh() }
                     }
                 }
             } else {
                 // Content list - use explicit ForEach to avoid generic confusion
                 List {
+                    if let headerView {
+                        headerView
+                            .frame(maxWidth: 700)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+
                     ForEach(stateManager.posts, id: \.id) { cachedPost in
                         FeedPostRow(
                             viewModel: stateManager.viewModel(for: cachedPost),
@@ -204,6 +218,7 @@ struct FeedCollectionViewWrapper: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                         .onAppear {
                             // Trigger load more when nearing end (last 5 items)
                             if let lastIndex = stateManager.posts.lastIndex(where: { $0.id == cachedPost.id }),
@@ -217,36 +232,35 @@ struct FeedCollectionViewWrapper: View {
                     }
 
                     if stateManager.isLoading {
-                        HStack {
+                        HStack(spacing: Space.sm) {
                             Spacer()
                             ProgressView("Loading more…")
-                                .foregroundStyle(.secondary)
+                                .appFont(AppTextRole.footnote)
+                                .foregroundStyle(theme.text(.secondary))
                             Spacer()
                         }
                         .frame(maxWidth: 700)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
-                        .padding(.vertical, 8)
+                        .listRowBackground(Color.clear)
+                        .padding(.vertical, Space.sm)
                     }
                 }
                 .listStyle(.plain)
-                .contentMargins(.top, 8, for: .scrollContent)
+                .scrollContentBackground(.hidden)
+                .background(theme.surface(.canvas))
+                .contentMargins(.top, Space.sm, for: .scrollContent)
                 .refreshable {
                     await stateManager.refreshUserInitiated(displayScale: displayScale)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surface(.canvas))
         .catalystPlainButtons()
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await stateManager.refreshUserInitiated(displayScale: displayScale) }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .keyboardShortcut("r", modifiers: .command)
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { _ in
+            Task { await performManualRefresh() }
         }
         .task {
             // Always try to load initial data if posts are empty
@@ -254,6 +268,14 @@ struct FeedCollectionViewWrapper: View {
                 await stateManager.loadInitialData()
             }
         }
+    }
+
+    @MainActor
+    private func performManualRefresh() async {
+        guard !isManualRefreshing else { return }
+        isManualRefreshing = true
+        defer { isManualRefreshing = false }
+        await stateManager.refreshUserInitiated(displayScale: displayScale)
     }
 }
 #endif
@@ -294,17 +316,19 @@ struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
 @available(macOS 13.0, *)
 struct FeedCollectionViewLegacy: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(\.catbirdTheme) private var theme
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: NavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
     
     var body: some View {
-        VStack {
+        VStack(spacing: Space.xs) {
             Text("Legacy feed collection view not available on macOS")
-                .foregroundColor(.secondary)
+                .appFont(AppTextRole.body)
+                .foregroundStyle(theme.text(.secondary))
             Text("Using fallback SwiftUI implementation")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.tertiary))
         }
     }
 }

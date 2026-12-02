@@ -28,11 +28,16 @@ private final class MacOSMLSListChangeObserver: StateInvalidationSubscriber {
 // MARK: - macOS Chat Content View
 
 /// Full-featured macOS chat view that merges Bluesky DMs and MLS encrypted
-/// conversations into a unified sidebar + detail NavigationSplitView.
+/// conversations into a clean two-pane HSplitView inside the main detail area
+/// (avoiding nested NavigationSplitView chrome conflicts).
 @available(macOS 13.0, *)
 struct MacOSChatContentView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.isPreviewMode) private var isPreviewMode
+
+  var onExternalNewConversation: (() -> Void)?
 
   @State private var selectedConvoId: String?
   @State private var searchText = ""
@@ -55,25 +60,43 @@ struct MacOSChatContentView: View {
   }
 
   var body: some View {
-    NavigationSplitView {
+    HSplitView {
       MacOSChatSidebar(
         coordinator: coordinator,
         selectedConvoId: $selectedConvoId,
         searchText: $searchText,
-        onNewConversation: { showingNewMessageSheet = true }
+        onNewConversation: {
+          if let onExternalNewConversation {
+            onExternalNewConversation()
+          } else {
+            showingNewMessageSheet = true
+          }
+        },
+        onRefresh: {
+          Task { await refreshAllConversations() }
+        }
       )
-      .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 380)
-    } detail: {
+      .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+
       MacOSChatDetailRouter(
         coordinator: coordinator,
         selectedConvoId: selectedConvoId,
         selectedTab: .constant(4)
       )
+      .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
     }
+    .background(theme.surface(.canvas))
     .navigationSubtitle(selectedConversationSubtitle)
-    .background(MLSIntroSheetHost())
+    .background {
+      if !isPreviewMode {
+        MLSIntroSheetHost()
+      }
+    }
     .onAppear(perform: handleOnAppear)
     .onDisappear(perform: handleOnDisappear)
+    .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { _ in
+      Task { await refreshAllConversations() }
+    }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
       resetUnifiedListForCurrentAccountIfNeeded()
       guard coordinatorAccountDID == appState.userDID else { return }
@@ -112,20 +135,13 @@ struct MacOSChatContentView: View {
         selectedConvoId = nil
       }
     }
-    .alert(isPresented: $isShowingErrorAlert) {
-      let messageView: Text = if let lastErrorMessage {
-        Text(lastErrorMessage)
-      } else {
-        Text("An unknown error occurred")
+    .alert("Chat Error", isPresented: $isShowingErrorAlert) {
+      Button("OK", role: .cancel) {
+        appState.chatManager.errorState = nil
+        lastErrorMessage = nil
       }
-      return Alert(
-        title: Text("Chat Error"),
-        message: messageView,
-        dismissButton: .default(Text("OK")) {
-          appState.chatManager.errorState = nil
-          lastErrorMessage = nil
-        }
-      )
+    } message: {
+      Text(lastErrorMessage ?? String(localized: "An unknown error occurred", comment: "Fallback chat error alert message."))
     }
     .onKeyPress(.escape) {
       if selectedConvoId != nil {
@@ -135,12 +151,24 @@ struct MacOSChatContentView: View {
       return .ignored
     }
     .sheet(isPresented: $showingNewMessageSheet) {
-      NewConversationView()
-        .frame(minWidth: 450, minHeight: 500)
+      PlatformAgeProtectedContent(operation: .directMessaging) {
+        NewConversationView()
+      }
+      .frame(minWidth: 460, minHeight: 500)
     }
   }
 
   // MARK: - Event Handlers
+
+  @MainActor
+  private func refreshAllConversations() async {
+    await appState.chatManager.loadConversations(refresh: true)
+    coordinator.blueskyConversations = appState.chatManager.acceptedConversations
+    if mlsChatEnabledForCurrentAccount {
+      await appState.reloadMLSConversations()
+      await loadMLSConversations()
+    }
+  }
 
   private func handleOnAppear() {
     resetUnifiedListForCurrentAccountIfNeeded()
@@ -499,11 +527,11 @@ struct MacOSChatContentView: View {
     switch item {
     case .bluesky(let convo):
       let otherMembers = convo.members.filter { $0.did.description != appState.userDID }
-      return otherMembers.first?.displayName ?? otherMembers.first?.handle.description ?? ""
+      return otherMembers.first?.displayName.macOSNonEmpty ?? otherMembers.first?.handle.description ?? ""
     case .mls(let convo, let participants, _, _, _, _):
-      if let title = convo.title, !title.isEmpty { return title }
+      if let title = convo.title.macOSNonEmpty { return title }
       let others = participants.filter { $0.id != appState.userDID }
-      return Array(others.prefix(2).map { $0.displayName ?? $0.handle }).joined(separator: ", ")
+      return Array(others.prefix(2).map { $0.displayName.macOSNonEmpty ?? $0.handle }).joined(separator: ", ")
     }
   }
 }

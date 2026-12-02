@@ -6,63 +6,133 @@ import SwiftUI
 
 // MARK: - macOS Chat Sidebar
 
-/// Unified conversation list sidebar for macOS. Shows both Bluesky DM and MLS
-/// conversations sorted by last activity, with search, context menus, and message requests.
+/// Unified conversation list pane for macOS. Shows both Bluesky DM and MLS
+/// conversations sorted by last activity, with inline search, message requests,
+/// and right-click context menus.
 @available(macOS 13.0, *)
 struct MacOSChatSidebar: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Bindable var coordinator: UnifiedChatCoordinator
   @Binding var selectedConvoId: String?
   @Binding var searchText: String
 
   var onNewConversation: () -> Void = {}
+  var onRefresh: () -> Void = {}
   @State private var deviceApproval = DeviceApprovalModel()
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSChatSidebar")
 
   var body: some View {
-    List(selection: $selectedConvoId) {
-      if !searchText.isEmpty {
-        searchResultsContent
-      } else {
-        if appState.isMLSRuntimeAllowed, deviceApproval.copy != nil {
-          Section {
-            DeviceApprovalCard(model: deviceApproval)
+    VStack(spacing: 0) {
+      sidebarHeader
+      CatbirdHairline(extent: .fullWidth)
+
+      List(selection: $selectedConvoId) {
+        if !searchText.isEmpty {
+          searchResultsContent
+        } else {
+          if appState.isMLSRuntimeAllowed, deviceApproval.copy != nil {
+            Section {
+              DeviceApprovalCard(model: deviceApproval)
+            }
+          }
+          conversationListContent
+        }
+      }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .background(theme.surface(.canvas))
+      .modifier(DeviceApprovalTracking(model: deviceApproval))
+      .onChange(of: searchText) { _, newValue in
+        appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
+      }
+      .overlay {
+        if coordinator.conversations.isEmpty && !appState.chatManager.loadingConversations && searchText.isEmpty {
+          ContentUnavailableView {
+            Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
+          } description: {
+            Text("Start a conversation to see it here.")
+          } actions: {
+            Button("New Conversation") {
+              onNewConversation()
+            }
+            .buttonStyle(.catbird(.primary, size: .sm))
           }
         }
-        conversationListContent
       }
     }
-    .listStyle(.sidebar)
-    .modifier(DeviceApprovalTracking(model: deviceApproval))
-    .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
-    .onChange(of: searchText) { _, newValue in
-      appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
-    }
-    .overlay {
-      if coordinator.conversations.isEmpty && !appState.chatManager.loadingConversations {
-        ContentUnavailableView {
-          Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
-        } description: {
-          Text("Start a conversation to see it here.")
-        }
-      }
-    }
-    .navigationTitle("Messages")
-    .toolbar {
-      ToolbarItem(placement: .primaryAction) {
+    .background(theme.surface(.canvas))
+  }
+
+  // MARK: - Column Header & Search
+
+  private var sidebarHeader: some View {
+    VStack(spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Text("Messages")
+          .appFont(AppTextRole.headline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+
+        Spacer(minLength: Space.xs)
+
         MessageRequestsButton()
-      }
-      ToolbarItem(placement: .primaryAction) {
-        Button {
-          onNewConversation()
-        } label: {
-          Image(systemName: "plus")
+          .help(Text("Message Requests", comment: "Tooltip for Message Requests button in macOS chat sidebar."))
+
+        CatbirdIconButton(
+          systemImage: "arrow.clockwise",
+          label: Text("Refresh Conversations", comment: "Accessibility label for refreshing macOS chat conversations."),
+          kind: .quiet,
+          size: .sm
+        ) {
+          onRefresh()
         }
-        .keyboardShortcut("n", modifiers: .command)
-        .help("New Conversation")
+        .help(Text("Refresh Conversations (⌘R)", comment: "Tooltip for refresh button in macOS chat sidebar."))
+
+        CatbirdIconButton(
+          systemImage: "square.and.pencil",
+          label: Text("New Conversation", comment: "Accessibility label for starting a new conversation on macOS."),
+          kind: .quiet,
+          size: .sm
+        ) {
+          onNewConversation()
+        }
+        .help(Text("New Conversation (⌘⇧N)", comment: "Tooltip for new conversation button in macOS chat sidebar."))
       }
+
+      HStack(spacing: Space.xs) {
+        Image(systemName: "magnifyingglass")
+          .catbirdSymbol(.inline)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+
+        TextField(
+          "",
+          text: $searchText,
+          prompt: Text("Filter conversations…", comment: "Search placeholder in macOS chat conversation list.")
+        )
+        .textFieldStyle(.plain)
+        .appFont(AppTextRole.subheadline)
+
+        if !searchText.isEmpty {
+          Button {
+            searchText = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+              .catbirdSymbol(.inline)
+              .foregroundStyle(theme.text(.tertiary))
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Text("Clear search", comment: "Accessibility label for clearing chat search on macOS."))
+        }
+      }
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.xs)
+      .frame(minHeight: ControlHeight.sm)
+      .catbirdCard(.embed, radius: .sm)
     }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
   }
 
   // MARK: - Conversation List
@@ -72,6 +142,7 @@ struct MacOSChatSidebar: View {
     ForEach(coordinator.conversations) { item in
       MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)
         .tag(item.id)
+        .listRowBackground(selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
         .contextMenu {
           conversationContextMenu(for: item)
         }
@@ -80,7 +151,8 @@ struct MacOSChatSidebar: View {
     if shouldShowPagination {
       ProgressView()
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, Space.sm)
+        .listRowBackground(Color.clear)
         .onAppear {
           Task {
             await appState.chatManager.loadConversations(refresh: false)
@@ -99,12 +171,19 @@ struct MacOSChatSidebar: View {
           Button {
             startConversation(with: profile)
           } label: {
-            HStack(spacing: 8) {
-              ChatProfileAvatarView(profile: profile, size: 32)
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                  Text(verbatim: profile.displayName ?? profile.handle.description)
+            HStack(spacing: Space.sm) {
+              CatbirdAvatar(
+                url: profile.avatar.flatMap { URL(string: $0.description) },
+                displayName: profile.displayName,
+                handle: profile.handle.description,
+                size: AvatarSize.sm,
+                did: profile.did.didString()
+              )
+              VStack(alignment: .leading, spacing: Space.hairline) {
+                HStack(spacing: Space.xs) {
+                  Text(verbatim: profile.displayName.macOSNonEmpty ?? profile.handle.description)
                     .appFont(AppTextRole.body)
+                    .foregroundStyle(theme.text(.primary))
                     .lineLimit(1)
                     .truncationMode(.tail)
                   if let badgeKind = VerificationBadge.kind(
@@ -117,12 +196,16 @@ struct MacOSChatSidebar: View {
                 }
                 Text(verbatim: "@\(profile.handle.description)")
                   .appFont(AppTextRole.caption)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(theme.text(.secondary))
                   .lineLimit(1)
               }
+              Spacer(minLength: 0)
             }
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .listRowBackground(Color.clear)
         }
       }
     }
@@ -135,11 +218,20 @@ struct MacOSChatSidebar: View {
             currentUserDID: appState.userDID
           )
           .tag(convo.id)
+          .listRowBackground(selectedConvoId == convo.id ? theme.surface(.elevated) : Color.clear)
           .contextMenu {
             conversationContextMenu(for: .bluesky(convo))
           }
         }
       }
+    }
+
+    if appState.chatManager.filteredProfiles.isEmpty && appState.chatManager.filteredConversations.isEmpty {
+      Text("No matching conversations or contacts")
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .padding(.vertical, Space.md)
+        .listRowBackground(Color.clear)
     }
   }
 
