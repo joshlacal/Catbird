@@ -17,8 +17,20 @@ struct RecordEmbedView: View {
     @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     // When true, render full post styling for quoted posts (used in thread main post view)
     var useFullPostStyle: Bool = false
+
+    private var quoteCardRadius: Radius {
+        ConcentricCornerRadius.quoteContainerRadius(enclosing: embedCornerRadius)
+    }
+
+    private var nestedEmbedRadius: Radius {
+        ConcentricCornerRadius.inner(
+            outer: quoteCardRadius,
+            inset: ConcentricCornerRadius.quoteCardPadding
+        )
+    }
     /// DID of the post author enclosing this record embed, used for cross-author tile moderation.
     var enclosingAuthorDID: String? = nil
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
@@ -303,11 +315,11 @@ struct RecordEmbedView: View {
         Group {
             if useFullPostStyle || isReadOnlyPreview {
                 // Render a fuller post style with standard card background and let tap navigate
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.sm) {
                     // Author row
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.sm) {
                         quotedAvatar(post, size: 36, concealed: moderation.concealsAvatar)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: Space.hairline) {
                             EmbeddedAuthorNameView(
                                 name: post.author.displayName ?? post.author.handle.description,
                                 verification: post.author.verification,
@@ -332,7 +344,7 @@ struct RecordEmbedView: View {
                             .appFont(AppTextRole.body)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 4)
+                            .padding(.top, Space.xs)
                     }
                     // Embeds
                     embeddedContent(for: post, media: moderation.media)
@@ -342,9 +354,13 @@ struct RecordEmbedView: View {
                     guard !isReadOnlyPreview else { return }
                     path.append(NavigationDestination.post(post.uri))
                 }
-                .padding(12)
+                .padding(ConcentricCornerRadius.quoteCardPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .feedEmbedCardStyle()
+                .concentricEmbedCard(
+                    .embed,
+                    radius: quoteCardRadius,
+                    contentInset: ConcentricCornerRadius.quoteCardPadding
+                )
                 .fixedSize(horizontal: false, vertical: true)
             } else if Self.containsTileEmbed(in: post) {
                 compactQuotedPostContent(post, moderation: moderation)
@@ -371,9 +387,9 @@ struct RecordEmbedView: View {
         _ post: AppBskyEmbedRecord.ViewRecord,
         moderation: PostModerationPresentation
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             // Author info
-            HStack(spacing: 8) {
+            HStack(spacing: Space.sm) {
                 quotedAvatar(post, size: 20, concealed: moderation.concealsAvatar)
 
                 PostHeaderView(
@@ -405,9 +421,13 @@ struct RecordEmbedView: View {
                 embeddedContent(for: post, media: moderation.media)
             }
         }
-        .padding(12)
+        .padding(ConcentricCornerRadius.quoteCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
+        .concentricEmbedCard(
+            .embed,
+            radius: quoteCardRadius,
+            contentInset: ConcentricCornerRadius.quoteCardPadding
+        )
     }
 
     private static func containsTileEmbed(in post: AppBskyEmbedRecord.ViewRecord) -> Bool {
@@ -448,16 +468,16 @@ struct RecordEmbedView: View {
                         ViewImageGridView(viewImages: imageView.images, shouldBlur: false)
                             .modifier(ReadOnlyPostMediaModifier())
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding(.top, 6)
+                    .catbirdClip(nestedEmbedRadius)
+                    .padding(.top, Space.xs)
 
                 case .appBskyEmbedGalleryView(let galleryView):
                     ModerationMediaGate(ui: media) {
                         GalleryEmbedView(gallery: galleryView, shouldBlur: false)
                             .modifier(ReadOnlyPostMediaModifier())
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding(.top, 6)
+                    .catbirdClip(nestedEmbedRadius)
+                    .padding(.top, Space.xs)
 
                 case .appBskyEmbedExternalView(let external):
                     ModerationMediaGate(ui: media) {
@@ -468,14 +488,14 @@ struct RecordEmbedView: View {
                             presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
                         )
                     }
-                    .padding(.top, 6)
+                    .padding(.top, Space.xs)
 
                 case .appBskyEmbedVideoView(let video):
                     ModerationMediaGate(ui: media) {
                         PostVideoEmbedContent(video: video, postID: postID)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding(.top, 6)
+                    .catbirdClip(nestedEmbedRadius)
+                    .padding(.top, Space.xs)
 
                 case .appBskyEmbedRecordView(let record):
                     // For a record within a record, we'll just show a minimal reference
@@ -489,7 +509,7 @@ struct RecordEmbedView: View {
                     } else {
                         switch record.record {
                         case .appBskyEmbedRecordViewRecord(let viewRecord):
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: Space.xs) {
                                 HStack {
                                     Image(systemName: "chevron.forward.circle")
                                         .appFont(AppTextRole.caption)
@@ -513,35 +533,35 @@ struct RecordEmbedView: View {
                                         .textScale(.secondary)
                                 }
                             }
-                            .padding(.top, 6)
+                            .padding(.top, Space.xs)
                         case .appBskyEmbedRecordViewNotFound:
                             Text("Quoting a deleted post")
                                 .appFont(AppTextRole.caption)
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 6)
+                                .padding(.top, Space.xs)
                         case .appBskyEmbedRecordViewBlocked(let nestedBlocked):
                             blockedView(nestedBlocked)
-                                .padding(.top, 6)
+                                .padding(.top, Space.xs)
                         case .appBskyFeedDefsGeneratorView(let generator):
                             Text("Quoting feed: \(generator.displayName)")
                                 .appFont(AppTextRole.caption)
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 6)
+                                .padding(.top, Space.xs)
                         case .appBskyGraphDefsListView(let list):
                             Text("Quoting list: \(list.name)")
                                 .appFont(AppTextRole.caption)
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 6)
+                                .padding(.top, Space.xs)
                         default:
                             Text("Quoting a post")
                                 .appFont(AppTextRole.caption)
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 6)
+                                .padding(.top, Space.xs)
                         }
                     }
                 case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
                     // For record with media, we prioritize showing the media
-                    VStack(spacing: 8) {
+                    VStack(spacing: Space.sm) {
                         switch recordWithMediaView.media {
                         case .appBskyEmbedImagesView(let imagesView):
                             ModerationMediaGate(
@@ -551,16 +571,16 @@ struct RecordEmbedView: View {
                                 ViewImageGridView(viewImages: imagesView.images, shouldBlur: false)
                                     .modifier(ReadOnlyPostMediaModifier())
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .padding(.top, 6)
+                            .catbirdClip(nestedEmbedRadius)
+                            .padding(.top, Space.xs)
 
                         case .appBskyEmbedGalleryView(let galleryView):
                             ModerationMediaGate(ui: media) {
                                 GalleryEmbedView(gallery: galleryView, shouldBlur: false)
                                     .modifier(ReadOnlyPostMediaModifier())
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .padding(.top, 6)
+                            .catbirdClip(nestedEmbedRadius)
+                            .padding(.top, Space.xs)
 
                         case .appBskyEmbedExternalView(let externalView):
                             ModerationMediaGate(ui: media) {
@@ -571,14 +591,14 @@ struct RecordEmbedView: View {
                                     presentationMode: useFullPostStyle ? .inlineWithSheetExpand : .sheetOnly
                                 )
                             }
-                            .padding(.top, 6)
+                            .padding(.top, Space.xs)
 
                         case .appBskyEmbedVideoView(let videoView):
                             ModerationMediaGate(ui: media) {
                                 PostVideoEmbedContent(video: videoView, postID: "\(postID)-embedded-\(videoView.cid)")
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .padding(.top, 6)
+                            .catbirdClip(nestedEmbedRadius)
+                            .padding(.top, Space.xs)
 
                         case .unexpected:
                             EmptyView()
@@ -590,7 +610,7 @@ struct RecordEmbedView: View {
                     Text("This content can’t be shown")
                         .appFont(AppTextRole.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 6)
+                        .padding(.top, Space.xs)
 
                 }
             }
@@ -718,8 +738,8 @@ struct RecordEmbedView: View {
 
 extension View {
     /// Shared chrome for quote, link and site cards so sibling embeds share one
-    /// radius, fill and hairline.
-    func feedEmbedCardStyle() -> some View {
-        catbirdCard(.embed)
+    /// continuous radius, fill and hairline, and propagate concentric inner radii.
+    func feedEmbedCardStyle(contentInset: CGFloat = 0) -> some View {
+        concentricEmbedCard(.embed, contentInset: contentInset)
     }
 }

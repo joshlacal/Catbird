@@ -10,9 +10,10 @@ struct RecordWithMediaView: View {
     /// The parent post's `ui(.contentMedia)`.
     let mediaModeration: ModerationUI
     @Binding var path: NavigationPath
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             mediaContent
                 .layoutPriority(1)
 
@@ -30,13 +31,13 @@ struct RecordWithMediaView: View {
             ModerationMediaGate(ui: mediaModeration) {
                 ViewImageGridView(viewImages: imageView.images, shouldBlur: false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .catbirdClip(embedCornerRadius)
 
         case .appBskyEmbedGalleryView(let galleryView):
             ModerationMediaGate(ui: mediaModeration) {
                 GalleryEmbedView(gallery: galleryView, shouldBlur: false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .catbirdClip(embedCornerRadius)
 
         case .appBskyEmbedExternalView(let externalView):
             ModerationMediaGate(ui: mediaModeration) {
@@ -54,7 +55,7 @@ struct RecordWithMediaView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .catbirdClip(embedCornerRadius)
 
         case .unexpected:
             EmptyView()
