@@ -1,14 +1,13 @@
-import NukeUI
 import Petrel
 import PetrelCatbird
 import SwiftUI
 
+/// Modal sheet for inspecting a group's accounts, sample posts, and related groups,
+/// built 100% with Catbird Design System (`Core/UI/Kit/`) primitives and `CatbirdSheetChrome`.
 struct ScenePeekSheet: View {
   let state: SceneOnboardingViewModel.PeekSheetState
   let selectionWeight: Int
-  /// The scene's members split where the lineup stops; nil while the sheet has no scene open.
   let memberSections: SceneOnboardingViewModel.PeekMemberSections?
-  /// The heading over the members a pick follows, given how many there are.
   let lineupHeading: (Int) -> String
   let profilesByDID: [String: HydratedRecommendedProfile]
   let isAuthorPinned: (String) -> Bool
@@ -19,24 +18,26 @@ struct ScenePeekSheet: View {
   let onMemberAppear: (String) -> Void
   let onClose: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   private var isPicked: Bool { selectionWeight >= 1 }
   private var isBoosted: Bool { selectionWeight >= 2 }
 
   var body: some View {
     NavigationStack {
       ScrollView(.vertical) {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: Space.xl) {
           headerCard
 
           if state.isLoading {
-            VStack(spacing: 12) {
-              ProgressView()
-              Text("Hydrating live posts & creators…")
+            VStack(spacing: Space.md) {
+              BirdSpinner()
+              Text("Loading sample posts and accounts…")
                 .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.text(.secondary))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
+            .padding(.vertical, Space.x4l)
           } else {
             membersSection
             samplePostsSection
@@ -46,10 +47,11 @@ struct ScenePeekSheet: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(Space.screenMargin)
       }
-      .navigationTitle("Scene Peek")
-      .inlinePeekToolbarTitle()
+      .background(theme.surface(.canvas))
+      .navigationTitle("Group Preview")
+      .modifier(PeekInlineToolbarTitleModifier())
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done", action: onClose)
@@ -57,56 +59,55 @@ struct ScenePeekSheet: View {
         }
       }
     }
+    .accessibilityIdentifier("intel.peek.sheet")
   }
 
   private var headerCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.sm) {
         CatbirdBadge(
-          Text(verbatim: state.community.sceneTitle), systemImage: state.community.symbolName,
-          tone: .accent)
+          Text(verbatim: state.community.sceneTitle),
+          systemImage: state.community.symbolName,
+          tone: .accent
+        )
 
         Spacer()
 
-        Text("\(state.community.eligibleCount) vetted voices", comment: "Count of vetted accounts in scene peek header.")
-          .appFont(AppTextRole.caption)
-          .monospacedDigit()
-          .foregroundStyle(.secondary)
+        Text("\(state.community.eligibleCount) accounts", comment: "Count of accounts in group preview header.")
+          .appFont(AppTextRole.caption.monospaced())
+          .foregroundStyle(theme.text(.secondary))
       }
 
       Text(state.community.title)
-        .appFont(AppTextRole.title3)
-        .fontWeight(.bold)
+        .appFont(AppTextRole.title3.weight(.bold))
+        .foregroundStyle(theme.text(.primary))
 
       Text(state.community.description)
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.text(.secondary))
 
       if let alreadyFollowing = SceneOnboardingViewModel.alreadyFollowingLine(
         count: state.community.alreadyFollowingCount
       ) {
         Label(alreadyFollowing, systemImage: "person.crop.circle.badge.checkmark")
-          .appFont(AppTextRole.footnote)
-          .fontWeight(.medium)
-          .foregroundStyle(.secondary)
+          .appFont(AppTextRole.footnote.weight(.medium))
+          .foregroundStyle(theme.text(.secondary))
           .accessibilityIdentifier("intel.peek.alreadyFollowing")
       }
 
-      HStack(spacing: 10) {
+      HStack(spacing: Space.sm) {
         Button(action: onTogglePick) {
-          Group {
-            if isPicked {
-              Label {
-                Text("In Your Orbit", comment: "Button state showing scene is selected in onboarding.")
-              } icon: {
-                Image(systemName: "checkmark.circle.fill")
-              }
-            } else {
-              Label {
-                Text("Add Scene", comment: "Button action to add scene in onboarding.")
-              } icon: {
-                Image(systemName: "plus.circle.fill")
-              }
+          if isPicked {
+            Label {
+              Text("Group Selected", comment: "Button state showing group is selected in onboarding.")
+            } icon: {
+              Image(systemName: "checkmark.circle.fill")
+            }
+          } else {
+            Label {
+              Text("Select Group", comment: "Button action to select group in onboarding.")
+            } icon: {
+              Image(systemName: "plus.circle.fill")
             }
           }
         }
@@ -114,19 +115,17 @@ struct ScenePeekSheet: View {
         .accessibilityIdentifier("intel.peek.togglePick")
 
         Button(action: onToggleBoost) {
-          Group {
-            if isBoosted {
-              Label {
-                Text("Boosted 2×", comment: "Button state showing scene is heart-boosted 2x.")
-              } icon: {
-                Image(systemName: "heart.fill")
-              }
-            } else {
-              Label {
-                Text("Favorite 2×", comment: "Button action to heart-boost scene 2x.")
-              } icon: {
-                Image(systemName: "heart")
-              }
+          if isBoosted {
+            Label {
+              Text("Priority 2×", comment: "Button state showing group is 2x-weighted.")
+            } icon: {
+              Image(systemName: "heart.fill")
+            }
+          } else {
+            Label {
+              Text("Prioritize 2×", comment: "Button action to 2x-weight group.")
+            } icon: {
+              Image(systemName: "heart")
             }
           }
         }
@@ -134,30 +133,23 @@ struct ScenePeekSheet: View {
         .accessibilityIdentifier("intel.peek.toggleBoost")
       }
     }
-    .padding(16)
-    .adaptiveGlassEffect(
-      style: .regular,
-      in: Radius.xl.shape
-    )
+    .padding(Space.lg)
+    .catbirdGlass(.regular, in: Radius.xl.shape)
   }
 
   @ViewBuilder
   private var samplePostsSection: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Label("Recent Community Posts", systemImage: "text.bubble.fill")
-          .appFont(AppTextRole.headline)
-        Spacer()
-        Text("Tap Pin to lock a creator")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-      }
+    VStack(alignment: .leading, spacing: Space.md) {
+      CatbirdSectionHeader(
+        "Recent Public Posts",
+        subtitle: "Tap Select Account to opt into following an author"
+      )
 
       if state.posts.isEmpty {
-        Text("Live sample posts are refreshing right now — inspect key community voices below.")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(.secondary)
-          .padding(.vertical, 8)
+        CatbirdNotice(
+          tone: .info,
+          message: Text("No recent sample posts cached right now — browse accounts in this group above.")
+        )
       } else {
         ForEach(state.posts) { post in
           HydratedPostCardView(
@@ -175,7 +167,6 @@ struct ScenePeekSheet: View {
     if let memberSections {
       ScenePeekMembersSection(
         sections: memberSections,
-        isScenePicked: isPicked,
         lineupHeading: lineupHeading(memberSections.lineup.count),
         profilesByDID: profilesByDID,
         isAuthorPinned: isAuthorPinned,
@@ -186,106 +177,76 @@ struct ScenePeekSheet: View {
   }
 
   private var neighborsSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Label("Adjacent Scenes", systemImage: "point.3.connected.trianglepath.dotted")
-        .appFont(AppTextRole.headline)
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader("Related Groups")
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.sm) {
           ForEach(state.neighbors, id: \.communityId) { neighbor in
             CatbirdChip(
-              title: Text(verbatim: neighbor.title), systemImage: neighbor.symbolName, size: .sm,
-              action: { onOpenNeighbor(neighbor) })
+              title: Text(verbatim: neighbor.title),
+              systemImage: neighbor.symbolName,
+              size: .sm,
+              action: { onOpenNeighbor(neighbor) }
+            )
           }
         }
       }
+      .scrollIndicators(.hidden)
     }
   }
 }
 
-private extension View {
-  @ViewBuilder
-  func inlinePeekToolbarTitle() -> some View {
+private struct PeekInlineToolbarTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
     #if os(iOS)
-    self.toolbarTitleDisplayMode(.inline)
+    content.toolbarTitleDisplayMode(.inline)
     #else
-    self
+    content
     #endif
   }
 }
 
-// MARK: - Shared Hydrated Post & Avatar Subviews
-
-/// Thin wrapper over the canonical avatar (`AsyncProfileImage`). Kept as its own type because
-/// `CommunityCardTileView` and the lineup rows call it. Pass an `AvatarSize` token for `size`.
-/// With no URL it keeps the initial-letter placeholder the onboarding rows rely on.
-struct AvatarThumbView: View {
-  let url: URL?
-  let fallbackText: String
-  let size: CGFloat
-  /// Unused: `AsyncProfileImage` reads the display scale from the environment. Kept so call sites compile.
-  let scale: CGFloat
-
-  var body: some View {
-    if url != nil {
-      AsyncProfileImage(url: url, size: size)
-    } else {
-      placeholderCircle
-    }
-  }
-
-  private var placeholderCircle: some View {
-    Circle()
-      .fill(Color.accentColor.opacity(0.18))
-      .frame(width: size, height: size)
-      .overlay(
-        Text(verbatim: String(fallbackText.prefix(1)).uppercased())
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.bold)
-          .foregroundStyle(Color.accentColor)
-      )
-  }
-}
+// MARK: - Shared Hydrated Post Card
 
 struct HydratedPostCardView: View {
   let post: HydratedSamplePost
   let isPinned: Bool
   let onTogglePin: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      if let commTitle = post.communityTitle {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "sparkles")
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(Color.accentColor)
-          Text(commTitle)
-            .appFont(AppTextRole.caption2)
-            .fontWeight(.semibold)
-            .foregroundStyle(Color.accentColor)
-            .lineLimit(1)
-          if let role = post.authorRole {
-            Text(verbatim: "· \(role.badgeTitle)")
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          if isPinned {
-            CatbirdChip(
-              title: Text("Pinned", comment: "Button state showing post author is pinned into starting lineup."),
-              systemImage: "pin.fill", isSelected: true, size: .sm, action: onTogglePin)
-          } else {
-            CatbirdChip(
-              title: Text("Pin Voice", comment: "Button action to pin post author into starting lineup."),
-              systemImage: "pin", size: .sm, action: onTogglePin)
-          }
-        }.padding(.horizontal, Space.md)
+      HStack(spacing: Space.sm) {
+        if let commTitle = post.communityTitle {
+          CatbirdBadge(Text(verbatim: commTitle), systemImage: "sparkles", tone: .accent)
+        }
+        if let role = post.authorRole {
+          CatbirdBadge(Text(role.badgeTitle), tone: .neutral)
+        }
+        Spacer()
+        CatbirdChip(
+          title: isPinned
+            ? Text("Selected", comment: "Button state showing post author is selected to follow.")
+            : Text("Select Account", comment: "Button action to select post author to follow."),
+          systemImage: isPinned ? "checkmark.circle.fill" : "plus",
+          isSelected: isPinned,
+          size: .sm,
+          action: onTogglePin
+        )
       }
+      .padding(.horizontal, Space.md)
 
       CompactPostCard(
-        avatarURL: post.authorAvatarURL, displayName: post.authorDisplayName,
-        handle: post.authorHandle, text: post.text, imageURL: post.imageThumbURLs.first,
-        did: post.authorDID, lineLimit: 6, showsChrome: false,
+        avatarURL: post.authorAvatarURL,
+        displayName: post.authorDisplayName,
+        handle: post.authorHandle,
+        text: post.text,
+        imageURL: post.imageThumbURLs.first,
+        did: post.authorDID,
+        lineLimit: 5,
+        showsChrome: false,
         footer: {
           HStack(spacing: Space.lg) {
             Label {
@@ -304,21 +265,10 @@ struct HydratedPostCardView: View {
               Image(systemName: "heart")
             }
           }
-          .appFont(AppTextRole.caption2)
-          .monospacedDigit()
-          .foregroundStyle(.secondary)
+          .appFont(AppTextRole.caption2.monospaced())
+          .foregroundStyle(theme.text(.secondary))
         }
       )
-      .overlay(alignment: .topTrailing) {
-        if post.communityTitle == nil {
-          CatbirdIconButton(
-            systemImage: isPinned ? "pin.fill" : "pin",
-            label: isPinned
-              ? Text("Unpin \(post.authorDisplayName)", comment: "Accessibility action to unpin post author.")
-              : Text("Pin \(post.authorDisplayName)", comment: "Accessibility action to pin post author."),
-            size: .sm, style: isPinned ? .tonal : .quiet, action: onTogglePin)
-        }
-      }
     }
     .padding(.top, Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)

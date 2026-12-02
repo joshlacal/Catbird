@@ -1,495 +1,501 @@
 import Foundation
 import OSLog
 import Petrel
+import PetrelCatbird
 import SwiftUI
 
-/// Interactive multi-step onboarding flow (Avatar, Interests, Suggested Accounts, Finish)
+/// Streamlined 3-step Welcome Onboarding flow:
+/// 1. Your Profile (`OnboardingAvatarStep`)
+/// 2. Choose Topics (`SceneExplorerBeatView`)
+/// 3. Feeds & Accounts (`StartingLineupBeatView` — feeds ON by default, suggested accounts opt-in)
+///
+/// Single unified progress chrome, zero nested progress bars, zero duplicate interest screens,
+/// and zero double completion screens.
 public struct WelcomeOnboardingView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
-    @Environment(AppState.self) private var appState
-    @Environment(\.dismiss) private var dismiss
-    
-    @State private var currentStep: Int = 0
-    @State private var isShowingFeedDiscovery = false
-    @State private var selectedInterests: Set<String> = []
-    @State private var isSavingInterests: Bool = false
-    @State private var interestsErrorMessage: String?
-    
-    // Starter Pack Finalization
-    @State private var isFinalizingStarterPack: Bool = false
-    @State private var starterPackResult: StarterPackFinalizationResult?
-    @State private var starterPackContext: StarterPackPendingContext?
-    @State private var starterPackError: String?
-    private let isReplay: Bool
-    private let initialStep: Int?
-    private let logger = Logger(subsystem: "blue.catbird", category: "WelcomeOnboarding")
-    
-    /// Bluesky interest ids, ordered by their display names.
-    private let availableInterests = BlueskyInterests.ids.sorted {
-        BlueskyInterests.displayName(for: $0) < BlueskyInterests.displayName(for: $1)
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dismiss) private var dismiss
+
+  @State private var currentStep: Int = 0
+  @State private var sceneViewModel: SceneOnboardingViewModel?
+  @State private var boundUserDID: String?
+
+  // Starter Pack Finalization (when user joined via a Bluesky Starter Pack link)
+  @State private var isFinalizingStarterPack: Bool = false
+  @State private var starterPackResult: StarterPackFinalizationResult?
+  @State private var starterPackContext: StarterPackPendingContext?
+  @State private var starterPackError: String?
+
+  private let isReplay: Bool
+  private let initialStep: Int?
+  private let injectedService: (any CatbirdIntelligenceServicing)?
+  private let preconfiguredSceneViewModel: SceneOnboardingViewModel?
+  private let onDismissOverride: (() -> Void)?
+  private let logger = Logger(subsystem: "blue.catbird", category: "WelcomeOnboarding")
+
+  public init(
+    isReplay: Bool = false,
+    initialStep: Int? = nil,
+    service: (any CatbirdIntelligenceServicing)? = nil,
+    preconfiguredSceneViewModel: SceneOnboardingViewModel? = nil,
+    onDismissOverride: (() -> Void)? = nil
+  ) {
+    self.isReplay = isReplay
+    self.initialStep = initialStep
+    self.injectedService = service
+    self.preconfiguredSceneViewModel = preconfiguredSceneViewModel
+    self.onDismissOverride = onDismissOverride
+    if let initialStep {
+      _currentStep = State(initialValue: min(max(initialStep, 0), 2))
     }
-    
-    public init(isReplay: Bool = false, initialStep: Int? = nil) {
-        self.isReplay = isReplay
-        self.initialStep = initialStep
-        if let initialStep {
-            _currentStep = State(initialValue: min(max(initialStep, 0), 3))
+  }
+
+  public var body: some View {
+    if appState.onboardingManager.isSignupQueued {
+      SignupQueuedView(
+        initialPlaceInQueue: appState.onboardingManager.signupQueueState?.placeInQueue,
+        initialEstimatedTimeMs: appState.onboardingManager.signupQueueState?.estimatedTimeMs,
+        onActivated: {
+          appState.onboardingManager.isSignupQueued = false
+          restoreSavedState()
+        },
+        onSignOut: {
+          Task { @MainActor in
+            let did = appState.userDID
+            appState.onboardingManager.isSignupQueued = false
+            appState.onboardingManager.signupQueueState = nil
+            appState.onboardingManager.showWelcomeSheet = false
+            closeOnboardingSheet()
+            try? await AppStateManager.shared.authentication.removeAccount(did: did)
+          }
         }
-    }
-    
-    public var body: some View {
-        if appState.onboardingManager.isSignupQueued {
-            SignupQueuedView(
-                initialPlaceInQueue: appState.onboardingManager.signupQueueState?.placeInQueue,
-                initialEstimatedTimeMs: appState.onboardingManager.signupQueueState?.estimatedTimeMs,
-                onActivated: {
-                    appState.onboardingManager.isSignupQueued = false
-                    restoreSavedState()
-                },
-                onSignOut: {
-                    Task { @MainActor in
-                        let did = appState.userDID
-                        appState.onboardingManager.isSignupQueued = false
-                        appState.onboardingManager.signupQueueState = nil
-                        appState.onboardingManager.showWelcomeSheet = false
-                        dismiss()
-                        // Removing the signed-in account signs it out first and returns to sign-in.
-                        try? await AppStateManager.shared.authentication.removeAccount(did: did)
-                    }
-                }
-            )
-        } else {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    // Top Progress Bar
-                    progressHeader
-                        .padding(.horizontal, 24)
-                        .padding(.top, 12)
-                        .padding(.bottom, 8)
-                    
-                    // Active Step Content
-                    ZStack {
-                        switch currentStep {
-                        case 0:
-                            OnboardingAvatarStep(
-                                onContinue: { advanceStep() },
-                                onSkip: { advanceStep() }
-                            )
-                            .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
-                        case 1:
-                            interestsStepView
-                                .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
-                        case 2:
-                            SceneIntelligenceOnboardingView(
-                                mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
-                                selectedInterests: Array(selectedInterests),
-                                onComplete: { advanceStep() },
-                                onSkip: { advanceStep() }
-                            )
-                            .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
-                        default:
-                            finishStepView
-                                .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)))
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.3), value: currentStep)
-                }
-                #if os(iOS)
-                .toolbarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    if currentStep > 0 && currentStep < 3 {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Back", systemImage: "chevron.backward") {
-                                previousStep()
-                            }
-                        }
-                    }
-                    if isReplay {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Close", systemImage: "xmark") {
-                                finishOnboarding()
-                            }
-                            .accessibilityIdentifier("onboarding.replay.close")
-                        }
-                    }
-                }
-                .task {
-                    if let client = appState.atProtoClient {
-                        _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
-                    }
-                    restoreSavedState()
-                    await loadExistingPreferences()
-                }
-            }
-            .interactiveDismissDisabled(!isReplay)
-        }
-    }
-    
-    // MARK: - Progress Header
-    
-    private var progressHeader: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<4, id: \.self) { stepIndex in
-                Capsule(style: .continuous)
-                    .fill(stepIndex <= currentStep ? Color.accentColor : Color.secondary.opacity(0.2))
-                    .frame(height: 4)
-                    .animation(.easeInOut(duration: 0.25), value: currentStep)
-            }
-        }
-    }
-    
-    // MARK: - Interests Step View
-    
-    private var interestsStepView: some View {
+      )
+    } else {
+      NavigationStack {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 20) {
-                    VStack(spacing: 8) {
-                        Text("Choose Your Interests")
-                            .appFont(AppTextRole.title2)
-                            .fontWeight(.bold)
-                        
-                        Text("Select topics you care about to discover tailored feeds and creators.")
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                    .padding(.top, 16)
-                    
-                    // Interest Tags Flow
-                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(availableInterests, id: \.self) { interest in
-                            InterestTag(
-                                interest: BlueskyInterests.displayName(for: interest),
-                                isSelected: selectedInterests.contains(interest),
-                                onTap: {
-                                    if selectedInterests.contains(interest) {
-                                        selectedInterests.remove(interest)
-                                    } else {
-                                        selectedInterests.insert(interest)
-                                    }
-                                }
-                            )
-                            .accessibilityAddTraits(selectedInterests.contains(interest) ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    
-                    if let error = interestsErrorMessage {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(error)
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.red)
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.top, 4)
-                    }
-                }
-            }
-            
-            // Bottom Action Area
-            VStack(spacing: 12) {
-                Button(action: saveInterestsAndAdvance) {
-                    Group {
-                        if selectedInterests.isEmpty {
-                            Text("Continue", comment: "Button to advance past interests step without selections.")
-                        } else {
-                            Text("Save & Continue (\(selectedInterests.count))", comment: "Button to save selected interests and advance — variable is selected count.")
-                        }
-                    }
-                }
-                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isSavingInterests))
-                
-                Button("Skip for Now") {
-                    advanceStep()
-                }
-                .buttonStyle(.catbird(.quiet, size: .md))
-                .disabled(isSavingInterests)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
-            .background(.ultraThinMaterial)
-        }
-    }
-    
-    // MARK: - Finish Step View
-    
-    private var finishStepView: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                Spacer(minLength: 24)
-                
-                Image(systemName: "checkmark.circle.fill")
-                    .appFont(size: 80, weight: .regular, relativeTo: .body)
-                    .foregroundStyle(.tint)
-                    .symbolEffect(.bounce.wholeSymbol, options: .repeat(1))
-                
-                VStack(spacing: 12) {
-                    Text("You’re All Set")
-                        .appFont(AppTextRole.largeTitle)
-                        .fontWeight(.bold)
-                    
-                    Text("Welcome to Bluesky on Catbird. Choose community feeds or start exploring now.")
-                        .appFont(AppTextRole.body)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
-                
-                // Starter Pack Finalization Card (if joining via starter pack)
-                if let context = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext {
-                    starterPackSummaryCard(context)
-                }
-                
-                Spacer(minLength: 32)
-                
-                VStack(spacing: 12) {
-                    Button {
-                        isShowingFeedDiscovery = true
-                    } label: {
-                        Label("Choose Feeds", systemImage: "plus.circle")
-                    }
-                    .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-                    .accessibilityHint("Optional. Discover and save community feeds")
+          progressHeader
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.top, Space.sm)
+            .padding(.bottom, Space.sm)
 
-                    Button(action: finishOnboarding) {
-                        Text("Start Exploring")
-                    }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 32)
-            }
+          activeStepContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .sheet(isPresented: $isShowingFeedDiscovery) {
-            AddFeedSheet(onOpen: { feed in
+        .background(catbirdTheme.surface(.canvas))
+        .modifier(WelcomeInlineToolbarTitleModifier())
+        .toolbar {
+          if currentStep > 0 {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Back", systemImage: "chevron.backward") {
+                previousStep()
+              }
+              .accessibilityIdentifier("onboarding.nav.back")
+            }
+          }
+          if isReplay {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Close", systemImage: "xmark") {
                 finishOnboarding()
-                sceneContext.navigationManager.navigate(to: .feed(feed.uri))
-            })
-        }
-        .task {
-            await finalizeStarterPackIfNeeded()
-        }
-    }
-    
-    private func starterPackSummaryCard(_ context: StarterPackPendingContext) -> some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles.rectangle.stack.fill")
-                    .appFont(AppTextRole.title2)
-                    .foregroundStyle(.accent)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    if let name = context.name {
-                        Text(name)
-                            .appFont(AppTextRole.headline)
-                    } else {
-                        Text("Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
-                            .appFont(AppTextRole.headline)
-                    }
-                    Text(starterPackStatusText)
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                if isFinalizing {
-                    ProgressView()
-                } else if effectiveResult != nil {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .accessibilityHidden(true)
-                } else if effectiveError != nil {
-                    Button {
-                        Task { await finalizeStarterPackIfNeeded() }
-                    } label: {
-                        Text("Try Again", comment: "Retry button when starter pack finalization fails.")
-                    }
-                    .appFont(AppTextRole.caption)
-                    .fontWeight(.bold)
-                }
+              }
+              .accessibilityIdentifier("onboarding.replay.close")
             }
-            
-            if let error = effectiveError {
-                Text(error)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+          } else if currentStep > 0 {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Skip") {
+                finishOnboarding()
+              }
+              .accessibilityIdentifier("onboarding.nav.skip")
             }
-            
-            if let result = effectiveResult {
-                HStack(spacing: 16) {
-                    Label {
-                        Text("\(result.followedCount) Followed", comment: "Count of accounts followed from a starter pack.")
-                    } icon: {
-                        Image(systemName: "person.badge.plus")
-                    }
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                    if result.pinnedFeedsCount > 0 {
-                        Label {
-                            Text("\(result.pinnedFeedsCount) Feeds Pinned", comment: "Count of feeds pinned from a starter pack.")
-                        } icon: {
-                            Image(systemName: "pin.fill")
-                        }
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
+          }
         }
-        .padding(16)
-        .background(Color.secondary.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, 24)
+        .task(id: appState.userDID) {
+          if let client = appState.atProtoClient, preconfiguredSceneViewModel == nil, injectedService == nil {
+            _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
+          }
+          restoreSavedState()
+          await ensureSceneViewModelPrepared()
+          await finalizeStarterPackIfNeeded()
+        }
+      }
+      .interactiveDismissDisabled(!isReplay)
+      .modifier(WelcomeOnboardingSheetsModifier(viewModel: sceneViewModel))
     }
-    
-    private var isFinalizing: Bool {
-        isFinalizingStarterPack || StarterPackOnboardingManager.shared.isFinalizing
+  }
+
+  // MARK: - Unified 3-Step Progress Header (Single Chrome)
+
+  private var activeFlowStep: OnboardingFlowStep {
+    OnboardingFlowStep(rawValue: min(max(currentStep, 0), 2)) ?? .avatar
+  }
+
+  private var progressHeader: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        ForEach(OnboardingFlowStep.allCases) { step in
+          Capsule(style: .continuous)
+            .fill(
+              step.rawValue <= currentStep
+                ? catbirdTheme.accentChrome
+                : catbirdTheme.border(.subtle)
+            )
+            .frame(height: Space.xs)
+        }
+      }
+      .catbirdAnimation(Motion.enter, value: currentStep)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(
+        Text(
+          "Step \(currentStep + 1) of \(OnboardingFlowStep.allCases.count): \(activeFlowStep.title)",
+          comment: "Accessibility summary for unified 3-step onboarding progress bar."
+        )
+      )
+      .accessibilityIdentifier("onboarding.progress.bar")
     }
-    
-    private var effectiveResult: StarterPackFinalizationResult? {
-        starterPackResult ?? StarterPackOnboardingManager.shared.storedResult
+  }
+
+  // MARK: - Step Router
+
+  @ViewBuilder
+  private var activeStepContent: some View {
+    switch currentStep {
+    case 0:
+      OnboardingAvatarStep(
+        onContinue: { advanceFromAvatar() },
+        onSkip: { advanceFromAvatar() }
+      )
+    case 1:
+      topicsAndScenesStepView
+    default:
+      feedsAndAccountsStepView
     }
-    
-    private var effectiveError: String? {
-        starterPackError ?? StarterPackOnboardingManager.shared.storedError
+  }
+
+  @ViewBuilder
+  private var topicsAndScenesStepView: some View {
+    if let vm = sceneViewModel {
+      if vm.shouldFallbackToLegacySuggested, !isReplay {
+        OnboardingSuggestedAccountsStep(
+          selectedInterests: vm.interestsToPersist,
+          onContinue: { finishOnboarding() },
+          onSkip: { finishOnboarding() }
+        )
+      } else {
+        SceneExplorerBeatView(
+          viewModel: vm,
+          onContinueToSetup: {
+            Task { await advanceFromExplorerToFeedsAndAccounts(vm: vm) }
+          }
+        )
+      }
+    } else {
+      loadingSceneStepPlaceholder
+    }
+  }
+
+  @ViewBuilder
+  private var feedsAndAccountsStepView: some View {
+    if let vm = sceneViewModel {
+      if vm.shouldFallbackToLegacySuggested, !isReplay {
+        OnboardingSuggestedAccountsStep(
+          selectedInterests: vm.interestsToPersist,
+          onContinue: { finishOnboarding() },
+          onSkip: { finishOnboarding() }
+        )
+      } else {
+        StartingLineupBeatView(
+          viewModel: vm,
+          starterPackBanner: starterPackNoticeView,
+          onCommitAndLaunch: {
+            Task { await commitSetupAndFinish(vm: vm) }
+          },
+          onSkipAll: {
+            finishOnboarding()
+          }
+        )
+      }
+    } else {
+      loadingSceneStepPlaceholder
+    }
+  }
+
+  private var loadingSceneStepPlaceholder: some View {
+    VStack(spacing: Space.md) {
+      BirdSpinner()
+      Text("Loading topics and groups…")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var starterPackNoticeView: AnyView? {
+    guard let context = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext else {
+      return nil
+    }
+    let packTitle = context.name ?? String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
+    if let error = starterPackError ?? StarterPackOnboardingManager.shared.storedError {
+      return AnyView(
+        CatbirdNotice(
+          tone: .warning,
+          title: Text(packTitle),
+          message: Text(error),
+          actionTitle: Text("Try Again"),
+          action: { Task { await finalizeStarterPackIfNeeded() } }
+        )
+      )
+    }
+    if let result = starterPackResult ?? StarterPackOnboardingManager.shared.storedResult {
+      return AnyView(
+        CatbirdNotice(
+          tone: .success,
+          title: Text(packTitle),
+          message: Text(
+            "Joined starter pack · Followed \(result.followedCount) accounts, pinned \(result.pinnedFeedsCount) feeds.",
+            comment: "Starter pack completion banner inside onboarding."
+          )
+        )
+      )
+    }
+    return AnyView(
+      CatbirdNotice(
+        tone: .info,
+        title: Text(packTitle),
+        message: Text("Joining your starter pack in the background…")
+      )
+    )
+  }
+
+  // MARK: - ViewModel Preparation & Step Navigation
+
+  @MainActor
+  private func ensureSceneViewModelPrepared() async {
+    if let preconfiguredSceneViewModel {
+      if sceneViewModel == nil {
+        self.sceneViewModel = preconfiguredSceneViewModel
+      }
+      if currentStep == 2 && !preconfiguredSceneViewModel.hasPreparedSetup && !preconfiguredSceneViewModel.isSolvingBundle {
+        await preconfiguredSceneViewModel.solveStartingLineup()
+      }
+      return
     }
 
-    private var starterPackStatusText: String {
-        if let result = effectiveResult {
-            return String(
-                localized: "Joined • Followed \(result.followedCount), pinned \(result.pinnedFeedsCount) feeds",
-                comment: "Starter pack completion status — %1$lld is accounts followed, %2$lld is feeds pinned."
+    if sceneViewModel != nil && boundUserDID == appState.userDID {
+      return
+    }
+    self.boundUserDID = appState.userDID
+
+    var existingInterests: [String] = []
+    if let prefs = try? await appState.preferencesManager.getPreferences() {
+      existingInterests = prefs.interests
+    }
+
+    let svc: any CatbirdIntelligenceServicing
+    if let injectedService {
+      svc = injectedService
+    } else if let client = appState.atProtoClient,
+              !appState.userDID.isEmpty,
+              !appState.isAccountSwitchSuspended {
+      svc = LiveCatbirdIntelligenceService(appState: appState, client: client)
+    } else {
+      svc = UnavailableCatbirdIntelligenceService()
+    }
+
+    let created = SceneOnboardingViewModel(
+      service: svc,
+      mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding,
+      initialInterests: existingInterests
+    )
+    self.sceneViewModel = created
+    await created.loadInitialCatalog()
+    if currentStep == 2 {
+      await created.solveStartingLineup()
+    }
+  }
+
+  private func advanceFromAvatar() {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      currentStep = 1
+    }
+    appState.onboardingManager.saveStep(1, for: appState.userDID)
+  }
+
+  @MainActor
+  private func advanceFromExplorerToFeedsAndAccounts(vm: SceneOnboardingViewModel) async {
+    let interests = vm.interestsToPersist
+    if !interests.isEmpty {
+      Task {
+        try? await appState.preferencesManager.updateInterests(interests)
+      }
+    }
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      currentStep = 2
+    }
+    appState.onboardingManager.saveStep(2, for: appState.userDID)
+    await vm.advanceFromExplorerToSetup()
+  }
+
+  @MainActor
+  private func commitSetupAndFinish(vm: SceneOnboardingViewModel) async {
+    let interests = vm.interestsToPersist
+    if !interests.isEmpty {
+      try? await appState.preferencesManager.updateInterests(interests)
+    }
+    let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
+    guard receipt != nil || vm.errorBannerMessage == nil else {
+      return
+    }
+    finishOnboarding()
+  }
+
+  private func previousStep() {
+    guard currentStep > 0 else { return }
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      currentStep -= 1
+    }
+    appState.onboardingManager.saveStep(currentStep, for: appState.userDID)
+  }
+
+  private func restoreSavedState() {
+    if let requested = initialStep ?? appState.onboardingManager.requestedWelcomeStartStep {
+      let clamped = min(max(requested, 0), 2)
+      self.currentStep = clamped
+      appState.onboardingManager.requestedWelcomeStartStep = nil
+      return
+    }
+    let saved = appState.onboardingManager.savedStep(for: appState.userDID)
+    if saved > 0 {
+      self.currentStep = min(saved, 2)
+      logger.debug("Restored onboarding step \(self.currentStep) for user: \(self.appState.userDID)")
+    }
+  }
+
+  private func finalizeStarterPackIfNeeded() async {
+    guard let pendingContext = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext,
+          let client = appState.atProtoClient else { return }
+
+    if starterPackContext == nil {
+      starterPackContext = pendingContext
+    }
+
+    let alreadyFinalizing = isFinalizingStarterPack || StarterPackOnboardingManager.shared.isFinalizing
+    guard !alreadyFinalizing else { return }
+    isFinalizingStarterPack = true
+    starterPackError = nil
+    do {
+      let result = try await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
+        client: client,
+        appState: appState,
+        context: pendingContext
+      )
+      self.starterPackResult = result
+      self.isFinalizingStarterPack = false
+    } catch {
+      self.isFinalizingStarterPack = false
+      self.starterPackError = UserFacingError.message(
+        for: error,
+        action: String(localized: "follow everyone in this starter pack", comment: "Action phrase in error message when starter pack finalization fails.")
+      ) ?? String(localized: "Couldn’t follow everyone in this starter pack. Try again.", comment: "Fallback error message when starter pack finalization fails.")
+      logger.error("Failed starter pack finalization: \(error)")
+    }
+  }
+
+  private func finishOnboarding() {
+    logger.info("Completing onboarding flow for: \(self.appState.userDID)")
+    appState.onboardingManager.completeWelcomeOnboarding(for: appState.userDID)
+    closeOnboardingSheet()
+  }
+
+  private func closeOnboardingSheet() {
+    if let onDismissOverride {
+      onDismissOverride()
+    } else {
+      dismiss()
+    }
+  }
+}
+
+private struct WelcomeInlineToolbarTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+/// Shared sheet presenter for `ScenePeekSheet` and the optional `Feed Pace & Filters` sheet.
+struct WelcomeOnboardingSheetsModifier: ViewModifier {
+  let viewModel: SceneOnboardingViewModel?
+
+  func body(content: Content) -> some View {
+    content
+      .sheet(
+        item: Binding(
+          get: { viewModel?.activePeek },
+          set: { next in
+            if next == nil {
+              viewModel?.closePeek()
+            }
+          }
+        )
+      ) { peek in
+        if let vm = viewModel {
+          ScenePeekSheet(
+            state: peek,
+            selectionWeight: vm.selectionWeight(for: peek.community.communityId),
+            memberSections: vm.peekMemberSections,
+            lineupHeading: { count in vm.peekLineupHeading(count: count) },
+            profilesByDID: vm.sceneProfiles.profilesByDID,
+            isAuthorPinned: { did in vm.isAuthorPinned(did) },
+            onTogglePick: { vm.toggleCommunity(peek.community) },
+            onToggleBoost: { vm.toggleHeartBoost(for: peek.community) },
+            onTogglePinAuthor: { did in vm.togglePinAuthor(did: did) },
+            onOpenNeighbor: { neighbor in
+              Task { await vm.openPeek(for: neighbor) }
+            },
+            onMemberAppear: { did in vm.requestPeekProfiles(aroundMember: did) },
+            onClose: { vm.closePeek() }
+          )
+          .catbirdSheetChrome(detents: [.medium, .large])
+        }
+      }
+      .sheet(
+        isPresented: Binding(
+          get: { viewModel?.isShowingTasteTuneSheet ?? false },
+          set: { presented in
+            if !presented, let vm = viewModel, vm.isShowingTasteTuneSheet {
+              Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+            }
+          }
+        )
+      ) {
+        if let vm = viewModel {
+          NavigationStack {
+            TasteCalibrationBeatView(
+              viewModel: vm,
+              isPresentedAsOptionalSheet: true,
+              onDoneSheet: {
+                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+              }
             )
-        }
-        if isFinalizing {
-            return String(localized: "Joining starter pack…", comment: "Status message while joining a starter pack in onboarding.")
-        }
-        if effectiveError != nil {
-            return String(localized: "Couldn’t join", comment: "Status message when joining a starter pack fails.")
-        }
-        return String(localized: "Joining starter pack…", comment: "Status message while joining a starter pack in onboarding.")
-    }
-    
-    // MARK: - Navigation & State Helpers
-    
-    private func advanceStep() {
-        if currentStep < 3 {
-            withAnimation(.easeInOut(duration: 0.3)) {
-                currentStep += 1
-            }
-            appState.onboardingManager.saveStep(currentStep, for: appState.userDID)
-        } else {
-            finishOnboarding()
-        }
-    }
-    
-    private func previousStep() {
-        if currentStep > 0 {
-            withAnimation(.easeInOut(duration: 0.3)) {
-                currentStep -= 1
-            }
-            appState.onboardingManager.saveStep(currentStep, for: appState.userDID)
-        }
-    }
-    
-    private func restoreSavedState() {
-        if let requested = initialStep ?? appState.onboardingManager.requestedWelcomeStartStep {
-            let clamped = min(max(requested, 0), 3)
-            self.currentStep = clamped
-            appState.onboardingManager.requestedWelcomeStartStep = nil
-            return
-        }
-        let saved = appState.onboardingManager.savedStep(for: appState.userDID)
-        if saved > 0 && saved <= 3 {
-            self.currentStep = saved
-            logger.debug("Restored onboarding step \(saved) for user: \(self.appState.userDID)")
-        }
-    }
-    
-    private func loadExistingPreferences() async {
-        do {
-            let prefs = try await appState.preferencesManager.getPreferences()
-            // Only interests with a Bluesky id can be shown as chips; others would be selected invisibly.
-            let knownInterests = Set(prefs.interests.compactMap(BlueskyInterests.normalizedID))
-            if !knownInterests.isEmpty {
-                await MainActor.run {
-                    self.selectedInterests = knownInterests
-                }
-            }
-        } catch {
-            logger.debug("Could not load existing preferences: \(error.localizedDescription)")
-        }
-    }
-    
-    private func saveInterestsAndAdvance() {
-        guard !selectedInterests.isEmpty else {
-            advanceStep()
-            return
-        }
-        
-        isSavingInterests = true
-        interestsErrorMessage = nil
-        Task {
-            do {
-                try await appState.preferencesManager.updateInterests(Array(selectedInterests))
-                await MainActor.run {
-                    isSavingInterests = false
-                    advanceStep()
-                }
-            } catch {
-                await MainActor.run {
-                    isSavingInterests = false
-                    interestsErrorMessage = UserFacingError.message(
-                        for: error,
-                        action: String(localized: "save your interests", comment: "Action phrase in error message when saving onboarding interests fails.")
-                    )
-                    logger.error("Failed to save interests: \(error)")
-                }
-            }
-        }
-    }
-    
-    private func finalizeStarterPackIfNeeded() async {
-        guard let pendingContext = starterPackContext ?? StarterPackOnboardingManager.shared.pendingContext,
-              let client = appState.atProtoClient else { return }
-        
-        if starterPackContext == nil {
-            starterPackContext = pendingContext
-        }
-        
-        guard !isFinalizing else { return }
-        isFinalizingStarterPack = true
-        starterPackError = nil
-        do {
-            let result = try await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
-                client: client,
-                appState: appState,
-                context: pendingContext
+            .navigationTitle(Text("Feed Pace & Filters", comment: "Modal sheet title for optional feed pace and repost filters."))
+            .modifier(WelcomeInlineToolbarTitleModifier())
+            .catbirdSheetToolbar(
+              cancelTitle: "Close",
+              onCancel: {
+                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+              },
+              confirmTitle: "Apply",
+              onConfirm: {
+                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+              }
             )
-            self.starterPackResult = result
-            self.isFinalizingStarterPack = false
-        } catch {
-            self.isFinalizingStarterPack = false
-            self.starterPackError = UserFacingError.message(
-                for: error,
-                action: String(localized: "follow everyone in this starter pack", comment: "Action phrase in error message when starter pack finalization fails.")
-            ) ?? String(localized: "Couldn’t follow everyone in this starter pack. Try again.", comment: "Fallback error message when starter pack finalization fails.")
-            logger.error("Failed starter pack finalization: \(error)")
+          }
+          .catbirdSheetChrome(detents: [.medium, .large])
         }
-    }
-    
-    private func finishOnboarding() {
-        logger.info("Completing onboarding flow for: \(self.appState.userDID)")
-        appState.onboardingManager.completeWelcomeOnboarding(for: appState.userDID)
-        dismiss()
-    }
+      }
+  }
 }

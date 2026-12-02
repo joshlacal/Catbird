@@ -31,11 +31,11 @@ public final class SceneOnboardingViewModel {
 
     public var title: String {
       switch self {
-      case .explorer: String(localized: "Explore Scenes", comment: "Scene onboarding step 1 title.")
-      case .calibration: String(localized: "Taste Duels", comment: "Scene onboarding step 2 title.")
-      case .preview: String(localized: "Future Feed", comment: "Scene onboarding step 3 title.")
-      case .lineup: String(localized: "Starting Lineup", comment: "Scene onboarding step 4 title.")
-      case .celebration: String(localized: "Ready to Fly", comment: "Scene onboarding step 5 title.")
+      case .explorer: String(localized: "Choose Topics", comment: "Onboarding step title for topic and group picker.")
+      case .calibration: String(localized: "Feed Pace", comment: "Onboarding optional feed pace title.")
+      case .preview: String(localized: "Sample Posts", comment: "Onboarding sample post preview title.")
+      case .lineup: String(localized: "Feeds & Accounts", comment: "Onboarding feeds and optional accounts setup title.")
+      case .celebration: String(localized: "Setup Saved", comment: "Onboarding completion title.")
       }
     }
 
@@ -80,12 +80,14 @@ public final class SceneOnboardingViewModel {
     }
   }
 
-  // MARK: - Dependencies & Mode
+  // MARK: - Constants & Dependencies
 
   public static let maxSelectedCommunities = 24
   public static let maxPinnedAuthors = 200
   public static let maxExcludedAuthors = 500
   public static let maxSeedFollows = 100
+  /// Per-group quick-select chip size (`"Select top 3"`). Default auto-follows = 0.
+  public static let quickSelectPerScene = 3
 
   public let mode: ExperienceMode
   public let initialInterests: [String]
@@ -97,6 +99,9 @@ public final class SceneOnboardingViewModel {
   @ObservationIgnored private var solveGeneration: UInt64 = 0
   @ObservationIgnored private var orderedPinnedDIDs: [String] = []
   @ObservationIgnored private var orderedExcludedDIDs: [String] = []
+  @ObservationIgnored private var explicitlyEnabledDIDs: Set<String> = []
+  @ObservationIgnored private var explicitlyDisabledDIDs: Set<String> = []
+  @ObservationIgnored private var visitedIntermediateBeat: Bool = false
 
   // MARK: - Navigation & Service Availability
 
@@ -105,7 +110,7 @@ public final class SceneOnboardingViewModel {
   public private(set) var shouldFallbackToLegacySuggested: Bool = false
   public var errorBannerMessage: String?
 
-  // MARK: - Beat 1: Explorer State
+  // MARK: - Step 1: Unified Topic, Lens & Scene Explorer State
 
   public private(set) var catalogVersion: String = ""
   public private(set) var totalCommunitiesCount: Int = 0
@@ -120,6 +125,13 @@ public final class SceneOnboardingViewModel {
   public var selectedSceneSlug: String?
   public private(set) var isSearching: Bool = false
 
+  /// First-party Catbird Topic Lenses explicitly picked by the user (`topic-*`).
+  public private(set) var selectedTopicLenses: Set<OnboardingTopicLens> = []
+  /// Free-text topics added by the user (e.g. "chicken news", "interior decorators", "Netflix").
+  public private(set) var customTopics: [String] = []
+  /// Canonical Bluesky interest IDs selected or inferred for `PreferencesManager`.
+  public private(set) var selectedBlueskyInterests: Set<String> = []
+
   /// Ordered community IDs in the order the user picked them
   public private(set) var orderedSelectedCommunityIds: [Int] = []
   /// Weight per community (`1` = picked, `2` = heart-boosted)
@@ -128,7 +140,6 @@ public final class SceneOnboardingViewModel {
 
   /// True once the server has shown it personalizes communities for this viewer
   /// (`alreadyFollowingCount` on a community, or lineup counts on a community detail).
-  /// A live server sizes the lineup per scene, so the solve request leaves out `targetSize`.
   public private(set) var isLiveEngine: Bool = false
 
   /// Peek sheet state
@@ -137,8 +148,9 @@ public final class SceneOnboardingViewModel {
   /// Profiles for the accounts shown on scene cards and in the scene sheet.
   public let sceneProfiles: SceneProfileStore
 
-  // MARK: - Beat 2: Calibration Duels & Rhythm Controls
+  // MARK: - Optional Taste Calibration & Rhythm Controls
 
+  public var isShowingTasteTuneSheet: Bool = false
   public private(set) var isLoadingSwipes: Bool = false
   public private(set) var calibrationCards: [BlueCatbirdOnboardingDefs.CalibrationSwipeCard] = []
   public private(set) var activeDuelIndex: Int = 0
@@ -148,22 +160,23 @@ public final class SceneOnboardingViewModel {
   public var pace: BlueCatbirdOnboardingDefs.BundleControlsPace = .value_balanced
   public var originalsOnlyForHeavyReposters: Bool = true
 
-  // MARK: - Beat 3: Live Future Timeline Preview
+  // MARK: - Optional Live Future Timeline Preview
 
   public private(set) var isLoadingPreview: Bool = false
   public private(set) var previewPosts: [HydratedSamplePost] = []
   public private(set) var previewEstimatedDailyPosts: Int = 0
 
-  // MARK: - Beat 4: Role-Grouped Starting Lineup
+  // MARK: - Step 2: Feeds & Optional Suggested Accounts Setup
 
   public private(set) var isSolvingBundle: Bool = false
+  public private(set) var hasPreparedSetup: Bool = false
   public private(set) var solvedBundle: BlueCatbirdOnboardingSolveBundle.Output?
   /// The accounts the lineup offers, in solve order: accounts already followed are left out, and a
   /// blocked or muted pick is replaced by the next bench account from the same scene.
   public private(set) var lineupFollows: [BlueCatbirdOnboardingDefs.RecommendedFollow] = []
   public private(set) var lineupProfilesByDID: [String: HydratedRecommendedProfile] = [:]
-  /// Accounts in the lineup's scenes that the viewer already follows. A live server reports this
-  /// directly; for other servers it is the number of solved picks the lineup left out as followed.
+  public private(set) var lineupSamplePostsByDID: [String: HydratedSamplePost] = [:]
+  /// Accounts in the lineup's scenes that the viewer already follows.
   public private(set) var alreadyFollowedInLineupScenes: Int = 0
   public private(set) var hydratedFeeds: [HydratedFeedOption] = []
   public private(set) var hydratedStarterPacks: [HydratedStarterPackOption] = []
@@ -173,8 +186,9 @@ public final class SceneOnboardingViewModel {
   public private(set) var enabledFollowDIDs: Set<String> = []
   public private(set) var originalsOnlyDIDs: Set<String> = []
   public private(set) var selectedFeedURIs: Set<String> = []
+  public private(set) var isFeedsOnlyMode: Bool = false
 
-  // MARK: - Beat 5: Commit & Celebration
+  // MARK: - Commit State
 
   public private(set) var isCommitting: Bool = false
   public private(set) var commitReceipt: OnboardingCommitReceipt?
@@ -192,6 +206,21 @@ public final class SceneOnboardingViewModel {
     self.sceneProfiles = SceneProfileStore { [service] dids in
       await service.hydrateProfiles(dids: dids)
     }
+    seedInitialInterests(initialInterests)
+  }
+
+  private func seedInitialInterests(_ rawInterests: [String]) {
+    for item in rawInterests {
+      let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { continue }
+      if let normalized = BlueskyInterests.normalizedID(trimmed) {
+        selectedBlueskyInterests.insert(normalized)
+      } else if !customTopics.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+        customTopics.append(trimmed)
+        let matched = OnboardingTopicLensCatalog.matchLenses(forQuery: trimmed)
+        selectedTopicLenses.formUnion(matched)
+      }
+    }
   }
 
   // MARK: - Computed Properties
@@ -200,12 +229,99 @@ public final class SceneOnboardingViewModel {
     orderedSelectedCommunityIds.count
   }
 
+  public var totalPickedItemsCount: Int {
+    orderedSelectedCommunityIds.count + selectedTopicLenses.count + customTopics.count
+  }
+
   public var boostedCount: Int {
     selectionWeights.values.filter { $0 >= 2 }.count
   }
 
   public var canAdvanceFromExplorer: Bool {
     !orderedSelectedCommunityIds.isEmpty
+      || !selectedTopicLenses.isEmpty
+      || !customTopics.isEmpty
+      || !selectedBlueskyInterests.isEmpty
+  }
+
+  public var matchedSearchTopicLenses: [OnboardingTopicLens] {
+    OnboardingTopicLensCatalog.matchLenses(forQuery: searchQuery)
+  }
+
+  public var trimmedSearchQuery: String {
+    searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  public var canAddCurrentSearchAsTopic: Bool {
+    let trimmed = trimmedSearchQuery
+    guard trimmed.count >= 2 else { return false }
+    return !customTopics.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+  }
+
+  /// Ordered union of explicitly picked Topic Lenses, lenses matched from custom free-text topics,
+  /// and lenses matched from picked scenes.
+  public var activeTopicLenses: [OnboardingTopicLens] {
+    var ordered: [OnboardingTopicLens] = []
+    var seen = Set<OnboardingTopicLens>()
+    func append(_ lens: OnboardingTopicLens) {
+      if seen.insert(lens).inserted {
+        ordered.append(lens)
+      }
+    }
+
+    for lens in OnboardingTopicLens.allCases where selectedTopicLenses.contains(lens) {
+      append(lens)
+    }
+    for topic in customTopics {
+      for lens in OnboardingTopicLensCatalog.matchLenses(forQuery: topic) {
+        append(lens)
+      }
+    }
+    for community in selectedCommunities {
+      for lens in OnboardingTopicLensCatalog.matchLenses(forCommunity: community) {
+        append(lens)
+      }
+    }
+    return ordered
+  }
+
+  /// Canonical Bluesky interest IDs + custom topic strings to save into `PreferencesManager`.
+  public var interestsToPersist: [String] {
+    var ordered: [String] = []
+    var seen = Set<String>()
+    func append(_ raw: String) {
+      let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard !key.isEmpty, seen.insert(key).inserted else { return }
+      ordered.append(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    for id in selectedBlueskyInterests.sorted() {
+      append(id)
+    }
+    for lens in activeTopicLenses {
+      for id in lens.blueskyInterestIDs {
+        append(id)
+      }
+    }
+    for topic in customTopics {
+      let matched = OnboardingTopicLensCatalog.matchLenses(forQuery: topic)
+      for id in OnboardingTopicLensCatalog.inferredBlueskyInterestIDs(forTopic: topic, matchedLenses: matched) {
+        append(id)
+      }
+      if BlueskyInterests.normalizedID(topic) == nil {
+        append(topic)
+      }
+    }
+    for community in selectedCommunities {
+      let matched = OnboardingTopicLensCatalog.matchLenses(forCommunity: community)
+      for id in OnboardingTopicLensCatalog.inferredBlueskyInterestIDs(
+        forTopic: "\(community.title) \(community.sceneTitle)",
+        matchedLenses: matched
+      ) {
+        append(id)
+      }
+    }
+    return ordered
   }
 
   public var selectedCommunities: [BlueCatbirdIntelDefs.CommunitySummary] {
@@ -268,6 +384,10 @@ public final class SceneOnboardingViewModel {
     lineupFollows.filter { enabledFollowDIDs.contains($0.did.didString()) }.count
   }
 
+  public var activePinnedFeedCount: Int {
+    hydratedFeeds.filter { selectedFeedURIs.contains($0.uri) }.count
+  }
+
   public var activeLineupTally: LineupTally {
     var tally = LineupTally()
     var scenes = Set<Int>()
@@ -279,107 +399,121 @@ public final class SceneOnboardingViewModel {
     return tally
   }
 
-  /// The hero line above the lineup, such as "12 Vetted Voices".
+  /// Plain factual count above the account list, such as "0 accounts" or "12 accounts".
   public var lineupHeadline: String {
-    Self.voiceCount(activeFollowCount, describedAs: "Vetted")
+    Self.accountCount(activeFollowCount)
   }
 
-  /// One sentence under the hero line: how many scenes the switched-on accounts come from, and how
-  /// many accounts in those scenes were left out because the viewer already follows them.
+  /// Plain factual summary under the headline: states whether optional accounts are selected and
+  /// how many already-followed accounts were omitted.
   public var lineupSummaryLine: String {
     let scenes = activeLineupTally.sceneCount
     if alreadyFollowedInLineupScenes <= 0 {
       switch scenes {
       case 0:
         return String(
-          localized: "Switch accounts on below to follow them.",
-          comment: "Summary above onboarding lineup when no accounts are currently enabled."
+          localized: "No accounts selected. Accounts are optional — check any account below to follow.",
+          comment: "Summary above onboarding account list when zero optional accounts are selected."
         )
       case 1:
         return String(
-          localized: "Picked from 1 scene.",
-          comment: "Summary above onboarding lineup when accounts come from a single chosen scene."
+          localized: "Selected from 1 group.",
+          comment: "Summary above onboarding account list when accounts come from 1 group."
         )
       default:
         return String(
-          localized: "Picked from \(scenes) scenes, in the order you chose them.",
-          comment: "Summary above onboarding lineup when accounts come from multiple chosen scenes — variable is scene count."
+          localized: "Selected from \(scenes) groups, in the order you chose them.",
+          comment: "Summary above onboarding account list when accounts come from multiple groups — variable is group count."
+        )
+      }
+    } else if alreadyFollowedInLineupScenes == 1 {
+      switch scenes {
+      case 0:
+        return String(
+          localized: "No accounts selected. 1 account you already follow there is left out.",
+          comment: "Summary when zero accounts are selected and 1 already-followed account was omitted."
+        )
+      case 1:
+        return String(
+          localized: "Selected from 1 group. 1 account you already follow there is left out.",
+          comment: "Summary for 1 group with 1 already-followed account omitted."
+        )
+      default:
+        return String(
+          localized: "Selected from \(scenes) groups, in the order you chose them. 1 account you already follow there is left out.",
+          comment: "Summary for multiple groups with 1 already-followed account omitted."
         )
       }
     } else {
       switch scenes {
       case 0:
         return String(
-          localized: "Switch accounts on below to follow them. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
-          comment: "Summary above onboarding lineup when no accounts are enabled and some already-followed accounts were omitted — variable is omitted account count."
+          localized: "No accounts selected. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
+          comment: "Summary when zero accounts are selected and multiple already-followed accounts were omitted."
         )
       case 1:
         return String(
-          localized: "Picked from 1 scene. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
-          comment: "Summary above onboarding lineup for 1 scene with already-followed accounts omitted — variable is omitted account count."
+          localized: "Selected from 1 group. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
+          comment: "Summary for 1 group with multiple already-followed accounts omitted."
         )
       default:
         return String(
-          localized: "Picked from \(scenes) scenes, in the order you chose them. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
-          comment: "Summary above onboarding lineup for multiple scenes with already-followed accounts omitted — %1$lld is scene count, %2$lld is omitted account count."
+          localized: "Selected from \(scenes) groups, in the order you chose them. \(alreadyFollowedInLineupScenes) accounts you already follow there are left out.",
+          comment: "Summary for multiple groups with multiple already-followed accounts omitted."
         )
       }
     }
   }
 
-  /// The celebration line once the lineup is committed, stating how many accounts were followed.
+  /// Plain factual completion line stating what was saved.
   public var celebrationSummaryLine: String {
     guard let receipt = commitReceipt else {
       return String(
-        localized: "Tailored to the scenes you chose.",
-        comment: "Default celebration subtitle in scene onboarding before commit receipt is available."
+        localized: "Feeds and optional accounts ready to save.",
+        comment: "Default completion summary before commit receipt is available."
       )
     }
     switch receipt.followedCount {
     case 0:
       return String(
-        localized: "Your feeds are set up for the scenes you chose.",
-        comment: "Celebration subtitle when onboarding saved feeds without following new accounts."
+        localized: "Pinned feeds saved to your home bar.",
+        comment: "Completion summary when onboarding saved feeds with zero new follows."
+      )
+    case 1:
+      return String(
+        localized: "Followed 1 account.",
+        comment: "Completion summary stating that 1 account was followed."
       )
     default:
       return String(
-        localized: "You now follow \(receipt.followedCount) new voices from the scenes you chose.",
-        comment: "Celebration subtitle stating how many new accounts were followed — variable is followed count."
+        localized: "Followed \(receipt.followedCount) accounts.",
+        comment: "Completion summary stating how many accounts were followed — variable is followed count."
       )
     }
   }
 
-  /// "1 Voice" or "N Voices", with an optional word before the noun ("12 Vetted Voices").
-  public nonisolated static func voiceCount(_ count: Int, describedAs adjective: String? = nil) -> String {
-    guard let adjective else {
-      return String(
-        localized: "\(count) Voices",
-        comment: "Count of community voices in onboarding — variable is account count."
-      )
-    }
-    if adjective == "Vetted" {
-      return String(
-        localized: "\(count) Vetted Voices",
-        comment: "Hero headline count of vetted community voices in onboarding lineup — variable is account count."
-      )
+  /// Plain factual count: "1 account" or "N accounts".
+  public nonisolated static func accountCount(_ count: Int) -> String {
+    if count == 1 {
+      return String(localized: "1 account", comment: "Singular count of 1 account.")
     }
     return String(
-      localized: "\(count) \(adjective) Voices",
-      comment: "Count of community voices with descriptor — %1$lld is count, %2$@ is descriptor."
+      localized: "\(count) accounts",
+      comment: "Plural count of accounts — variable is account count."
     )
   }
 
   private static var maxScenesBannerMessage: String {
     String(
-      localized: "You can pick up to \(maxSelectedCommunities) scenes at once.",
-      comment: "Validation banner when user reaches maximum selected scenes in onboarding — variable is max scene count."
+      localized: "You can pick up to \(maxSelectedCommunities) groups at once.",
+      comment: "Validation banner when user reaches maximum selected groups in onboarding."
     )
   }
 
   private static var maxPinnedBannerMessage: String {
     String(
-      localized: "You can pin up to \(maxPinnedAuthors) voices.",
-      comment: "Validation banner when user reaches maximum pinned authors in onboarding — variable is max pinned author count."
+      localized: "You can select up to \(maxPinnedAuthors) accounts.",
+      comment: "Validation banner when user reaches maximum selected accounts in onboarding."
     )
   }
 
@@ -393,12 +527,15 @@ public final class SceneOnboardingViewModel {
   public var activeEstimatedDailyPosts: Int {
     guard !lineupFollows.isEmpty else { return 0 }
     var weeklySum = 0.0
+    var activeCount = 0
     for item in lineupFollows {
       let did = item.did.didString()
       guard enabledFollowDIDs.contains(did) else { continue }
+      activeCount += 1
       let factor = originalsOnlyDIDs.contains(did) ? 0.55 : 1.0
       weeklySum += Double(item.estimatedPostsPerWeek) * factor
     }
+    guard activeCount > 0 else { return 0 }
     return max(1, Int((weeklySum / 7.0).rounded()))
   }
 
@@ -407,7 +544,52 @@ public final class SceneOnboardingViewModel {
     return scenes.filter { $0.macroCategory == cat }
   }
 
-  // MARK: - Beat 1 Actions: Load, Filter, Search, Pick, Boost, Peek
+  // MARK: - Topic, Lens & Interest Actions
+
+  public func toggleTopicLens(_ lens: OnboardingTopicLens) {
+    if selectedTopicLenses.contains(lens) {
+      selectedTopicLenses.remove(lens)
+    } else {
+      selectedTopicLenses.insert(lens)
+      selectedBlueskyInterests.formUnion(lens.blueskyInterestIDs)
+    }
+  }
+
+  public func toggleBlueskyInterest(_ interestID: String) {
+    let key = BlueskyInterests.normalizedID(interestID) ?? interestID.lowercased()
+    if selectedBlueskyInterests.contains(key) {
+      selectedBlueskyInterests.remove(key)
+    } else {
+      selectedBlueskyInterests.insert(key)
+    }
+  }
+
+  public func addCustomTopic(_ rawTopic: String) {
+    let trimmed = rawTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count >= 2 else { return }
+    if !customTopics.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+      customTopics.append(trimmed)
+    }
+    let matchedLenses = OnboardingTopicLensCatalog.matchLenses(forQuery: trimmed)
+    selectedTopicLenses.formUnion(matchedLenses)
+    let inferredInterests = OnboardingTopicLensCatalog.inferredBlueskyInterestIDs(
+      forTopic: trimmed,
+      matchedLenses: matchedLenses
+    )
+    selectedBlueskyInterests.formUnion(inferredInterests)
+  }
+
+  public func addCurrentSearchAsTopic() {
+    let trimmed = trimmedSearchQuery
+    guard !trimmed.isEmpty else { return }
+    addCustomTopic(trimmed)
+  }
+
+  public func removeCustomTopic(_ topic: String) {
+    customTopics.removeAll { $0.caseInsensitiveCompare(topic) == .orderedSame }
+  }
+
+  // MARK: - Explorer Actions: Load, Filter, Search, Pick, Boost, Peek
 
   public func startEntry(_ entryPoint: EntryPoint) async {
     await loadInitialCatalog()
@@ -447,12 +629,18 @@ public final class SceneOnboardingViewModel {
     searchDebounceTask?.cancel()
     searchGeneration &+= 1
     currentBeat = .explorer
+    visitedIntermediateBeat = false
+    isShowingTasteTuneSheet = false
     errorBannerMessage = nil
     shouldFallbackToLegacySuggested = false
     searchQuery = ""
     selectedMacroCategory = .all
     selectedSceneSlug = nil
     isSearching = false
+    selectedTopicLenses = []
+    customTopics = []
+    selectedBlueskyInterests = []
+    seedInitialInterests(initialInterests)
     orderedSelectedCommunityIds = []
     selectionWeights = [:]
     activePeek = nil
@@ -462,9 +650,11 @@ public final class SceneOnboardingViewModel {
     duelPostsByURI = [:]
     previewPosts = []
     previewEstimatedDailyPosts = 0
+    hasPreparedSetup = false
     solvedBundle = nil
     lineupFollows = []
     lineupProfilesByDID = [:]
+    lineupSamplePostsByDID = [:]
     alreadyFollowedInLineupScenes = 0
     hydratedFeeds = []
     hydratedStarterPacks = []
@@ -472,9 +662,12 @@ public final class SceneOnboardingViewModel {
     orderedPinnedDIDs = []
     excludedDIDs = []
     orderedExcludedDIDs = []
+    explicitlyEnabledDIDs = []
+    explicitlyDisabledDIDs = []
     enabledFollowDIDs = []
     originalsOnlyDIDs = []
     selectedFeedURIs = []
+    isFeedsOnlyMode = false
     commitReceipt = nil
     if catalogVersion.isEmpty {
       await loadInitialCatalog()
@@ -721,10 +914,33 @@ public final class SceneOnboardingViewModel {
     activePeek = nil
   }
 
-  // MARK: - Beat Transitions
+  // MARK: - Beat Transitions & Optional Taste Calibration
+
+  /// Fast 2-step primary transition: jumps straight from Choose Topics to
+  /// Feeds & Accounts without forcing mandatory comparisons or intermediate screens.
+  public func advanceFromExplorerToSetup() async {
+    guard canAdvanceFromExplorer else { return }
+    visitedIntermediateBeat = false
+    await advanceToStartingLineup()
+  }
+
+  public func openOptionalTasteTuneSheet() async {
+    isShowingTasteTuneSheet = true
+    if calibrationCards.isEmpty && !currentSelectionsPayload.isEmpty {
+      await loadCalibrationSwipes()
+    }
+  }
+
+  public func closeOptionalTasteTuneSheetAndRefresh() async {
+    isShowingTasteTuneSheet = false
+    if currentBeat == .lineup && !currentSelectionsPayload.isEmpty {
+      await solveStartingLineup()
+    }
+  }
 
   public func advanceFromExplorerToCalibration() async {
     guard canAdvanceFromExplorer else { return }
+    visitedIntermediateBeat = true
     currentBeat = .calibration
     await loadCalibrationSwipes()
   }
@@ -778,7 +994,11 @@ public final class SceneOnboardingViewModel {
 
   public func answerCurrentDuel(_ choice: BlueCatbirdOnboardingDefs.CalibrationSwipeAnswerChoice) async {
     guard let card = activeDuelCard else {
-      await advanceToPreview()
+      if isShowingTasteTuneSheet {
+        await closeOptionalTasteTuneSheetAndRefresh()
+      } else {
+        await advanceToPreview()
+      }
       return
     }
     let answer = BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer(
@@ -792,16 +1012,23 @@ public final class SceneOnboardingViewModel {
 
     if activeDuelIndex + 1 < calibrationCards.count {
       activeDuelIndex += 1
+    } else if isShowingTasteTuneSheet {
+      await closeOptionalTasteTuneSheetAndRefresh()
     } else {
       await advanceToPreview()
     }
   }
 
   public func skipCalibrationDuels() async {
-    await advanceToPreview()
+    if isShowingTasteTuneSheet {
+      await closeOptionalTasteTuneSheetAndRefresh()
+    } else {
+      await advanceToPreview()
+    }
   }
 
   public func advanceToPreview() async {
+    visitedIntermediateBeat = true
     currentBeat = .preview
     await loadTimelinePreview()
   }
@@ -839,6 +1066,9 @@ public final class SceneOnboardingViewModel {
   public func updatePace(_ newPace: BlueCatbirdOnboardingDefs.BundleControlsPace) async {
     guard pace != newPace else { return }
     pace = newPace
+    if isShowingTasteTuneSheet {
+      return
+    }
     if currentBeat == .preview {
       await loadTimelinePreview()
     } else if currentBeat == .lineup {
@@ -849,6 +1079,9 @@ public final class SceneOnboardingViewModel {
   public func setSmartRepostTamer(_ enabled: Bool) async {
     guard originalsOnlyForHeavyReposters != enabled else { return }
     originalsOnlyForHeavyReposters = enabled
+    if isShowingTasteTuneSheet {
+      return
+    }
     if currentBeat == .preview {
       await loadTimelinePreview()
     } else if currentBeat == .lineup {
@@ -861,6 +1094,9 @@ public final class SceneOnboardingViewModel {
     if pinnedDIDs.contains(did) {
       pinnedDIDs.remove(did)
       orderedPinnedDIDs.removeAll { $0 == did }
+      if !explicitlyEnabledDIDs.contains(did) {
+        enabledFollowDIDs.remove(did)
+      }
       if errorBannerMessage == Self.maxPinnedBannerMessage {
         errorBannerMessage = nil
       }
@@ -874,6 +1110,10 @@ public final class SceneOnboardingViewModel {
       orderedPinnedDIDs.append(did)
       excludedDIDs.remove(did)
       orderedExcludedDIDs.removeAll { $0 == did }
+      explicitlyDisabledDIDs.remove(did)
+      if lineupFollows.contains(where: { $0.did.didString() == did }) {
+        enabledFollowDIDs.insert(did)
+      }
     }
   }
 
@@ -895,17 +1135,131 @@ public final class SceneOnboardingViewModel {
     case .preview:
       currentBeat = .calibration
     case .lineup:
-      currentBeat = .preview
+      currentBeat = visitedIntermediateBeat ? .preview : .explorer
     case .celebration:
       break
     }
   }
 
-  // MARK: - Beat 4 Actions: Solve Bundle, Toggle Accounts, Originals-Only, Swap, Pin Feeds
+  // MARK: - Feeds & Opt-In Suggested Accounts Solve & Controls
+
+  private func buildFirstPartyRecommendedFeeds() -> [BlueCatbirdOnboardingDefs.RecommendedFeed] {
+    var feeds: [BlueCatbirdOnboardingDefs.RecommendedFeed] = []
+    if let discoverURI = try? ATProtocolURI(uriString: OnboardingTopicLensCatalog.discoverFeedURI) {
+      feeds.append(
+        BlueCatbirdOnboardingDefs.RecommendedFeed(
+          uri: discoverURI,
+          communityId: 0,
+          communityTitle: String(localized: "Catbird Discovery", comment: "Attribution label for Catbird Discover feed.")
+        )
+      )
+    }
+    for lens in activeTopicLenses {
+      if let uri = try? ATProtocolURI(uriString: lens.feedURI) {
+        feeds.append(
+          BlueCatbirdOnboardingDefs.RecommendedFeed(
+            uri: uri,
+            communityId: 0,
+            communityTitle: lens.communityTitle
+          )
+        )
+      }
+    }
+    return feeds
+  }
+
+  private func mergeAndFallbackHydratedFeeds(
+    recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed],
+    serviceHydrated: [HydratedFeedOption]
+  ) -> [HydratedFeedOption] {
+    var byURI: [String: HydratedFeedOption] = [:]
+    for item in serviceHydrated {
+      byURI[item.uri] = item
+    }
+    var ordered: [HydratedFeedOption] = []
+    var seen = Set<String>()
+    for rec in recommended {
+      let key = rec.uri.uriString()
+      guard seen.insert(key).inserted else { continue }
+      if let builtIn = OnboardingTopicLensCatalog.builtInHydratedFeed(
+        for: key,
+        preferredCommunityTitle: rec.communityTitle
+      ) {
+        // Prefer real server hydration only when it came from an actual generator record with a
+        // real Catbird/topic display name rather than a generic stub, else use built-in metadata.
+        if let hydrated = byURI[key],
+           hydrated.creatorHandle == OnboardingTopicLensCatalog.creatorHandle
+             || hydrated.displayName == builtIn.displayName {
+          ordered.append(hydrated)
+        } else {
+          ordered.append(builtIn)
+        }
+      } else if let hydrated = byURI[key] {
+        ordered.append(hydrated)
+      }
+    }
+    return ordered
+  }
+
+  /// Suggested accounts are strictly opt-in (`0` auto-follows by default): only accounts the
+  /// user explicitly pinned or checked are enabled.
+  static func computeDefaultEnabledFollows(
+    lineup: [BlueCatbirdOnboardingDefs.RecommendedFollow],
+    pinnedDIDs: Set<String>,
+    explicitlyEnabledDIDs: Set<String> = [],
+    explicitlyDisabledDIDs: Set<String> = []
+  ) -> Set<String> {
+    var enabled = Set<String>()
+    for rec in lineup {
+      let did = rec.did.didString()
+      guard !explicitlyDisabledDIDs.contains(did) else { continue }
+      if pinnedDIDs.contains(did) || explicitlyEnabledDIDs.contains(did) {
+        enabled.insert(did)
+      }
+    }
+    return enabled
+  }
 
   public func solveStartingLineup() async {
     let selections = currentSelectionsPayload
-    guard !selections.isEmpty else { return }
+    let firstPartyFeeds = buildFirstPartyRecommendedFeeds()
+
+    // Topic-only / Feeds-First path (0 scenes picked, >= 1 topic lens or interest selected):
+    // Hydrate Discover + matched Topic Lenses immediately without requiring bulk follows.
+    if selections.isEmpty {
+      solveGeneration &+= 1
+      let generation = solveGeneration
+      isSolvingBundle = true
+      errorBannerMessage = nil
+      defer { if generation == solveGeneration { isSolvingBundle = false } }
+
+      let serviceFeeds = await service.hydrateFeeds(recommended: firstPartyFeeds)
+      guard generation == solveGeneration else { return }
+      let mergedFeeds = mergeAndFallbackHydratedFeeds(
+        recommended: firstPartyFeeds,
+        serviceHydrated: serviceFeeds
+      )
+      self.solvedBundle = nil
+      self.hasPreparedSetup = true
+      self.lineupFollows = []
+      self.lineupProfilesByDID = [:]
+      self.lineupSamplePostsByDID = [:]
+      self.alreadyFollowedInLineupScenes = 0
+      self.hydratedFeeds = mergedFeeds
+      self.hydratedStarterPacks = []
+      self.enabledFollowDIDs = []
+      self.originalsOnlyDIDs = []
+      if self.selectedFeedURIs.isEmpty {
+        self.selectedFeedURIs = Set(mergedFeeds.map(\.uri))
+      } else {
+        let validURIs = Set(mergedFeeds.map(\.uri))
+        self.selectedFeedURIs = self.selectedFeedURIs.intersection(validURIs).union(
+          Set(firstPartyFeeds.map { $0.uri.uriString() }).intersection(validURIs)
+        )
+      }
+      return
+    }
+
     solveGeneration &+= 1
     let generation = solveGeneration
     isSolvingBundle = true
@@ -923,8 +1277,6 @@ public final class SceneOnboardingViewModel {
         selections: selections,
         swipes: swipeAnswers.isEmpty ? nil : Array(swipeAnswers.prefix(8)),
         controls: currentBundleControls,
-        // A live server follows a fixed number of accounts from each scene; the
-        // pace-based total applies only to the static catalog engine.
         targetSize: isLiveEngine ? nil : targetBundleSize,
         pinnedDids: pinned.isEmpty ? nil : pinned,
         excludedDids: excluded.isEmpty ? nil : excluded,
@@ -933,15 +1285,48 @@ public final class SceneOnboardingViewModel {
       let output = try await service.solveBundle(input: input)
       guard generation == solveGeneration else { return }
       self.solvedBundle = output
+      self.hasPreparedSetup = true
       indexCommunities(output.harmoniousNeighbors)
+
+      var combinedRecommendedFeeds: [BlueCatbirdOnboardingDefs.RecommendedFeed] = []
+      var seenFeedURIs = Set<String>()
+      for item in firstPartyFeeds + output.feeds {
+        if seenFeedURIs.insert(item.uri.uriString()).inserted {
+          combinedRecommendedFeeds.append(item)
+        }
+      }
 
       let bench = output.bench ?? []
       let followDIDObjects = (output.follows + bench).map(\.did)
+      var postAttrByURI: [String: PostAttributionMetadata] = [:]
+      var samplePostURIs: [ATProtocolURI] = []
+      for rec in output.follows.prefix(24) {
+        if let sampleURI = rec.samplePostUri {
+          samplePostURIs.append(sampleURI)
+          postAttrByURI[sampleURI.uriString()] = PostAttributionMetadata(
+            communityId: rec.communityId,
+            communityTitle: rec.communityTitle,
+            authorRole: CommunityRole(rawRole: rec.role)
+          )
+        }
+      }
+
       async let profilesTask = service.hydrateProfiles(dids: followDIDObjects)
-      async let feedsTask = service.hydrateFeeds(recommended: output.feeds)
+      async let feedsTask = service.hydrateFeeds(recommended: combinedRecommendedFeeds)
       async let packsTask = service.hydrateStarterPacks(recommended: output.starterPacks)
-      let (profiles, feeds, packs) = await (profilesTask, feedsTask, packsTask)
+      async let samplePostsTask = samplePostURIs.isEmpty
+        ? [HydratedSamplePost]()
+        : service.hydratePosts(uris: samplePostURIs, attributionByURI: postAttrByURI)
+
+      let (profiles, rawFeeds, packs, samplePosts) = await (
+        profilesTask, feedsTask, packsTask, samplePostsTask
+      )
       guard generation == solveGeneration else { return }
+
+      let feeds = mergeAndFallbackHydratedFeeds(
+        recommended: combinedRecommendedFeeds,
+        serviceHydrated: rawFeeds
+      )
 
       let lineup = Self.assembleLineup(
         follows: output.follows,
@@ -951,24 +1336,46 @@ public final class SceneOnboardingViewModel {
       )
       self.lineupFollows = lineup
       self.lineupProfilesByDID = profiles
+      var postsByDID: [String: HydratedSamplePost] = [:]
+      for post in samplePosts where postsByDID[post.authorDID] == nil {
+        postsByDID[post.authorDID] = post
+      }
+      self.lineupSamplePostsByDID = postsByDID
       self.alreadyFollowedInLineupScenes = output.alreadyFollowingInScenes
         ?? output.follows.filter { profiles[$0.did.didString()]?.alreadyFollowing == true }.count
       self.hydratedFeeds = feeds
       self.hydratedStarterPacks = packs
 
-      var nextEnabled = Set<String>()
       var nextOriginalsOnly = Set<String>()
       for rec in lineup {
         let didStr = rec.did.didString()
-        nextEnabled.insert(didStr)
         if rec.hideReposts || rec.deliveryMode == "originals_only" {
           nextOriginalsOnly.insert(didStr)
         }
       }
-      self.enabledFollowDIDs = nextEnabled
       self.originalsOnlyDIDs = nextOriginalsOnly
+
+      if isFeedsOnlyMode {
+        self.enabledFollowDIDs = []
+      } else {
+        self.enabledFollowDIDs = Self.computeDefaultEnabledFollows(
+          lineup: lineup,
+          pinnedDIDs: pinnedDIDs,
+          explicitlyEnabledDIDs: explicitlyEnabledDIDs,
+          explicitlyDisabledDIDs: explicitlyDisabledDIDs
+        )
+      }
+
+      let defaultPinnedURIs = Set(
+        firstPartyFeeds.map { $0.uri.uriString() }
+          + output.feeds.prefix(2).map { $0.uri.uriString() }
+      ).intersection(Set(feeds.map(\.uri)))
       if self.selectedFeedURIs.isEmpty {
-        self.selectedFeedURIs = Set(feeds.prefix(2).map(\.uri))
+        self.selectedFeedURIs = defaultPinnedURIs
+      } else {
+        let firstPartySet = Set(firstPartyFeeds.map { $0.uri.uriString() })
+          .intersection(Set(feeds.map(\.uri)))
+        self.selectedFeedURIs.formUnion(firstPartySet)
       }
     } catch {
       logger.error("Failed to solve starting lineup: \(error.localizedDescription)")
@@ -979,11 +1386,69 @@ public final class SceneOnboardingViewModel {
     }
   }
 
+  public func setFeedsOnlyMode(_ feedsOnly: Bool) {
+    isFeedsOnlyMode = feedsOnly
+    if feedsOnly {
+      explicitlyEnabledDIDs.removeAll()
+      enabledFollowDIDs = []
+    } else {
+      enabledFollowDIDs = Self.computeDefaultEnabledFollows(
+        lineup: lineupFollows,
+        pinnedDIDs: pinnedDIDs,
+        explicitlyEnabledDIDs: explicitlyEnabledDIDs,
+        explicitlyDisabledDIDs: explicitlyDisabledDIDs
+      )
+    }
+  }
+
+  public func toggleFeedsOnlyMode() {
+    setFeedsOnlyMode(!isFeedsOnlyMode)
+  }
+
+  public func topAccountDIDs(inScene communityId: Int, limit: Int = quickSelectPerScene) -> [String] {
+    lineupFollows
+      .filter { $0.communityId == communityId }
+      .prefix(max(1, limit))
+      .map { $0.did.didString() }
+  }
+
+  public func hasSelectedTopAccounts(inScene communityId: Int, limit: Int = quickSelectPerScene) -> Bool {
+    let top = topAccountDIDs(inScene: communityId, limit: limit)
+    guard !top.isEmpty else { return false }
+    return top.allSatisfy { enabledFollowDIDs.contains($0) }
+  }
+
+  /// Toggles selecting the top `limit` (default 3) accounts in `communityId` when the user
+  /// explicitly taps `"Select top 3"` on that group.
+  public func toggleSelectTopAccounts(inScene communityId: Int, limit: Int = quickSelectPerScene) {
+    let top = topAccountDIDs(inScene: communityId, limit: limit)
+    guard !top.isEmpty else { return }
+    if top.allSatisfy({ enabledFollowDIDs.contains($0) }) {
+      for did in top {
+        enabledFollowDIDs.remove(did)
+        explicitlyEnabledDIDs.remove(did)
+        explicitlyDisabledDIDs.insert(did)
+      }
+    } else {
+      isFeedsOnlyMode = false
+      for did in top {
+        enabledFollowDIDs.insert(did)
+        explicitlyDisabledDIDs.remove(did)
+        explicitlyEnabledDIDs.insert(did)
+      }
+    }
+  }
+
   public func toggleFollowAccount(_ did: String) {
     if enabledFollowDIDs.contains(did) {
       enabledFollowDIDs.remove(did)
+      explicitlyEnabledDIDs.remove(did)
+      explicitlyDisabledDIDs.insert(did)
     } else {
+      isFeedsOnlyMode = false
       enabledFollowDIDs.insert(did)
+      explicitlyDisabledDIDs.remove(did)
+      explicitlyEnabledDIDs.insert(did)
     }
   }
 
@@ -1006,6 +1471,8 @@ public final class SceneOnboardingViewModel {
     excludedDIDs.insert(did)
     pinnedDIDs.remove(did)
     orderedPinnedDIDs.removeAll { $0 == did }
+    explicitlyEnabledDIDs.remove(did)
+    explicitlyDisabledDIDs.remove(did)
     enabledFollowDIDs.remove(did)
     originalsOnlyDIDs.remove(did)
     await solveStartingLineup()
@@ -1048,7 +1515,6 @@ public final class SceneOnboardingViewModel {
 
     for follow in follows {
       let did = follow.did.didString()
-      // An account returned under two scenes is listed, counted and followed once.
       guard seenDIDs.insert(did).inserted else { continue }
       let profile = profilesByDID[did]
       if profile?.alreadyFollowing == true { continue }
@@ -1073,10 +1539,13 @@ public final class SceneOnboardingViewModel {
     return lineup
   }
 
-  // MARK: - Beat 5 Actions: Commit & Celebration
+  // MARK: - Commit Action
 
-  public func commitStartingLineup() async {
-    guard solvedBundle != nil, !isCommitting else { return }
+  @discardableResult
+  public func commitStartingLineup(advanceToCelebration: Bool = true) async -> OnboardingCommitReceipt? {
+    guard (solvedBundle != nil || hasPreparedSetup || !hydratedFeeds.isEmpty), !isCommitting else {
+      return nil
+    }
     isCommitting = true
     errorBannerMessage = nil
     defer { isCommitting = false }
@@ -1096,10 +1565,14 @@ public final class SceneOnboardingViewModel {
         pinnedFeedURIs: orderedFeeds
       )
       self.commitReceipt = receipt
-      self.currentBeat = .celebration
+      if advanceToCelebration {
+        self.currentBeat = .celebration
+      }
+      return receipt
     } catch {
       logger.error("Failed to commit starting lineup: \(error.localizedDescription)")
       errorBannerMessage = error.localizedDescription
+      return nil
     }
   }
 }
