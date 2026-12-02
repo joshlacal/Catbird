@@ -403,6 +403,62 @@ struct NativeFeedRowCoordinatorTests {
     #expect(fixture.coordinator.layoutWidth(forBoundsWidth: 500) == 390)
   }
 
+  @Test("Alternating width reports under the same geometry do not loop reconfigures")
+  func alternatingWidthReportsDoNotLoop() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let post = try FeedRowTestPosts.cachedPost()
+    fixture.show([post])
+    let collectionView = UICollectionView(
+      frame: CGRect(x: 0, y: 0, width: 932, height: 430), collectionViewLayout: UICollectionViewFlowLayout())
+    fixture.coordinator.collectionView = collectionView
+    var requests = 0
+    fixture.coordinator.onNeedsReconfigure = { requests += 1 }
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
+    let actions = fixture.coordinator.actions(for: row)
+
+    actions.layoutWidthChanged(row.post, 814)
+    #expect(requests == 1)
+    #expect(fixture.coordinator.takeReconfigureRequest(postID: post.id))
+
+    actions.layoutWidthChanged(row.post, 932)
+    #expect(requests == 2)
+    #expect(fixture.coordinator.takeReconfigureRequest(postID: post.id))
+
+    // Alternating back to a previously requested width under the same geometry must stop.
+    actions.layoutWidthChanged(row.post, 814)
+    #expect(requests == 2)
+    #expect(!fixture.coordinator.takeReconfigureRequest(postID: post.id))
+    actions.layoutWidthChanged(row.post, 932)
+    #expect(requests == 2)
+    #expect(!fixture.coordinator.takeReconfigureRequest(postID: post.id))
+  }
+
+  @Test("Layout width subtracts horizontal safe-area insets")
+  func layoutWidthSubtractsHorizontalSafeArea() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 932, height: 430)
+    let controller = UIViewController()
+    controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+    let collectionView = UICollectionView(
+      frame: controller.view.bounds, collectionViewLayout: UICollectionViewFlowLayout())
+    collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    controller.view.addSubview(collectionView)
+    window.rootViewController = controller
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    window.layoutIfNeeded()
+
+    fixture.coordinator.collectionView = collectionView
+    #expect(fixture.coordinator.layoutWidth(forBoundsWidth: 932) == 814)
+  }
+
   // MARK: - Presentation Host
 
   @Test("The presentation host sits in the window at zero size, hidden from VoiceOver and touches")

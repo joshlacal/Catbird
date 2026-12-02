@@ -284,6 +284,54 @@ struct NativeFeedPostCellTests {
     #expect(recorder.widthChanges == [ActionRecorder.WidthChange(postURI: content.post.uri.uriString(), width: 600)])
   }
 
+  @Test("Self-sizing subtracts horizontal safe-area insets to match contentView width")
+  func selfSizingSubtractsHorizontalSafeAreaInsets() throws {
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 932, height: 430)
+    let root = UIViewController()
+    root.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+    window.rootViewController = root
+    window.isHidden = false
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+
+    let recorder = ActionRecorder()
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let base = try NativeFeedRowTestFactory.layoutInput(text: "landscape row")
+    let input = FeedRowLayoutInput(
+      postID: base.postID, width: 814, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: base.contentSignature,
+      maxContentWidth: FeedRowMetrics.maxRegularWidthContent, displayScale: 3)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let post = try FeedRowTestPosts.cachedPost(text: "landscape row").feedViewPost.post
+    let barState = NativeFeedRowTestFactory.actionBarState(for: post)
+    let content = NativeFeedRowContent(
+      post: post, layout: layout, text: input.text, displayName: base.displayName,
+      handle: base.handle, timeText: base.timeText,
+      timeAccessibilityLabel: NativeFeedRowTestFactory.timeAccessibilityLabel,
+      verification: nil, actionBarState: barState, metadataColor: .secondaryLabel,
+      actionBarCounts: FeedActionBarCounts(
+        replyCount: barState.replyCount, repostCount: barState.repostCount, likeCount: barState.likeCount,
+        fonts: barState.fonts),
+      avatarURL: post.author.finalAvatarURL())
+    let cell = NativeFeedPostCell(frame: CGRect(x: 0, y: 0, width: 932, height: layout.height))
+    cell.configure(
+      content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    root.view.addSubview(cell)
+    window.layoutIfNeeded()
+
+    let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+    attributes.frame = CGRect(x: 0, y: 0, width: 932, height: 44)
+    let fitted = cell.preferredLayoutAttributesFitting(attributes)
+    #expect(fitted.size.height == layout.height)
+    #expect(recorder.widthChanges.isEmpty)
+  }
+
   // MARK: - Live Counts
 
   @Test("Shadow updates refresh the action bar")

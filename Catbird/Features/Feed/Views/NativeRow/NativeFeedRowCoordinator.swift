@@ -250,13 +250,14 @@ final class NativeFeedRowCoordinator {
   private var rowPostIDsByURI: [String: Set<String>] = [:]
   /// Created the first time a row's menu or action bar needs them, per post URI.
   private var postModels: [String: NativeRowPostModels] = [:]
-  /// The width cells actually have when it differs from the collection view's width, keyed by the
-  /// collection view's width (reported through `NativeFeedRowActions.layoutWidthChanged`).
-  private var cellWidths: [CGFloat: CGFloat] = [:]
+  /// The width cells actually have when it differs from the collection view's safe-area-inset
+  /// width, keyed by collection view width and horizontal safe area (reported through
+  /// `NativeFeedRowActions.layoutWidthChanged`).
+  private var cellWidths: [WidthKey: CGFloat] = [:]
   private var pendingReconfigure: Set<String> = []
-  /// The width each post last asked to be reconfigured for, per collection view width (see
-  /// `cellWidthChanged`).
-  private var requestedCellWidths: [WidthRequest: CGFloat] = [:]
+  /// The widths each post has already asked to be reconfigured for under a given collection view
+  /// geometry (see `cellWidthChanged`). Tracking a set keeps alternating width reports from looping.
+  private var requestedCellWidths: [WidthRequest: Set<CGFloat>] = [:]
   private var settingsObserver: UIKitStateObserver<AppState>?
   private var policyObserver: NSObjectProtocol?
   private var shadowObserverTask: Task<Void, Never>?
@@ -479,9 +480,19 @@ final class NativeFeedRowCoordinator {
 
   // MARK: - Row Content
 
+  /// Horizontal safe-area inset that `UICollectionViewListCell` subtracts from each cell's
+  /// `contentView` width.
+  private var horizontalSafeAreaInset: CGFloat {
+    guard let insets = collectionView?.safeAreaInsets else { return 0 }
+    return max(0, insets.left) + max(0, insets.right)
+  }
+
   /// The width native rows are laid out at for a collection view of `boundsWidth`.
-  func layoutWidth(forBoundsWidth boundsWidth: CGFloat) -> CGFloat {
-    cellWidths[boundsWidth] ?? boundsWidth
+  func layoutWidth(forBoundsWidth boundsWidth: CGFloat, horizontalSafeArea: CGFloat? = nil) -> CGFloat {
+    let inset = max(0, horizontalSafeArea ?? horizontalSafeAreaInset)
+    let key = WidthKey(boundsWidth: boundsWidth, horizontalSafeArea: inset)
+    let expectedWidth = max(0, boundsWidth - inset)
+    return cellWidths[key] ?? expectedWidth
   }
 
   var typography: FeedRowTypography? { settings?.typography }
@@ -781,14 +792,16 @@ final class NativeFeedRowCoordinator {
   /// A native cell is sized to a width its layout was not computed for. Records the width cells
   /// have, so every later layout (prepared or configured) uses it, and asks once per post and width
   /// for a reconfigure of the item. A reconfigure that applies a layout for the reported width ends
-  /// the exchange; a post reporting the same width again is not asked for twice, so insets that
-  /// keep cells narrower than the collection view cannot cause a loop.
+  /// the exchange; a post reporting any width it already requested under the same collection view
+  /// geometry is ignored, so mismatched or alternating reports cannot cause a reconfigure loop.
   private func cellWidthChanged(postID: String, to width: CGFloat) {
     guard let boundsWidth = collectionView?.bounds.width, boundsWidth > 0, width > 0 else { return }
-    cellWidths[boundsWidth] = abs(width - boundsWidth) < 0.01 ? nil : width
-    let request = WidthRequest(postID: postID, boundsWidth: boundsWidth)
-    guard requestedCellWidths[request] != width else { return }
-    requestedCellWidths[request] = width
+    let horizontalSafeArea = horizontalSafeAreaInset
+    let expectedWidth = max(0, boundsWidth - horizontalSafeArea)
+    let key = WidthKey(boundsWidth: boundsWidth, horizontalSafeArea: horizontalSafeArea)
+    cellWidths[key] = abs(width - expectedWidth) < 0.01 ? nil : width
+    let request = WidthRequest(postID: postID, boundsWidth: boundsWidth, horizontalSafeArea: horizontalSafeArea)
+    guard requestedCellWidths[request, default: []].insert(width).inserted else { return }
     if pendingReconfigure.insert(postID).inserted { onNeedsReconfigure?() }
   }
 
@@ -1685,10 +1698,18 @@ extension NativeFeedRowCoordinator {
 // MARK: - Width Requests
 
 extension NativeFeedRowCoordinator {
-  /// A feed item's report of the width its cell has, under one collection view width.
+  /// A collection view's width and horizontal safe area, identifying the expected list-cell
+  /// `contentView` width.
+  fileprivate struct WidthKey: Hashable {
+    let boundsWidth: CGFloat
+    let horizontalSafeArea: CGFloat
+  }
+
+  /// A feed item's report of the width its cell has, under one collection view geometry.
   fileprivate struct WidthRequest: Hashable {
     let postID: String
     let boundsWidth: CGFloat
+    let horizontalSafeArea: CGFloat
   }
 }
 

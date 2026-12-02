@@ -158,5 +158,145 @@ struct NativeFeedRowControllerTests {
     }
     #expect(hidden != nil)
   }
+
+  @Test("Landscape horizontal safe-area insets settle without a reconfigure loop and align native and hosted rows")
+  func landscapeSafeAreaInsetsSettleWithoutHorizontalLoop() async throws {
+    let appState = try await makeAppState("nativerowlandscape")
+    defer { appState.cleanup() }
+    let first = try FeedRowTestPosts.cachedPost(text: "First landscape post", withImageEmbed: true, postKey: "land-1")
+    let second = try FeedRowTestPosts.cachedPost(text: "Second landscape post", withImageEmbed: true, postKey: "land-2")
+    let hosted = try FeedRowTestPosts.cachedPost(text: "Hosted landscape post", authorIsLive: true, postKey: "land-hosted")
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: [first, second, hosted], width: 932)
+    defer { host.tearDown() }
+    host.controller.traitOverrides.horizontalSizeClass = .regular
+    host.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+    host.window.layoutIfNeeded()
+    host.controller.enableUpdateDiagnostics()
+    await host.controller.performUpdate()
+    _ = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+
+    // Pump layout and any pending reconfigures to verify zero ping-pong loop.
+    var observedAvatarScreenXs: [CGFloat] = []
+    for _ in 0..<8 {
+      host.window.layoutIfNeeded()
+      host.controller.collectionView.layoutIfNeeded()
+      if host.controller.nativeRowsForTesting.hasPendingReconfigure {
+        await host.controller.performUpdate()
+        host.window.layoutIfNeeded()
+        host.controller.collectionView.layoutIfNeeded()
+      }
+      if let live0 = host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? NativeFeedPostCell {
+        let avatarInWindow = live0.avatarViewForTesting.convert(live0.avatarViewForTesting.bounds, to: host.window)
+        observedAvatarScreenXs.append(avatarInWindow.minX)
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+
+    let finalCell0 = try #require(
+      host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? NativeFeedPostCell
+    )
+    let finalCell1 = host.controller.collectionView.cellForItem(at: IndexPath(item: 1, section: 0)) as? NativeFeedPostCell
+    let m = FeedRowMetrics.self
+    let fullLaneAvatarX = m.rowHorizontal + m.avatarColumnInset + (m.avatarColumnWidth - m.avatarSize) / 2
+    let expectedAvatarScreenX = (932 - m.maxRegularWidthContent) / 2 + fullLaneAvatarX
+    let finalAvatar0ScreenX = finalCell0.avatarViewForTesting.convert(finalCell0.avatarViewForTesting.bounds, to: host.window).minX
+    let finalAvatar1ScreenX = finalCell1?.avatarViewForTesting.convert(finalCell1!.avatarViewForTesting.bounds, to: host.window).minX
+
+    // Scroll to the hosted row and verify its contentView frame matches the native row's.
+    host.controller.collectionView.scrollToItem(at: IndexPath(item: 2, section: 0), at: .top, animated: false)
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+    let hostedCell = try #require(
+      host.controller.collectionView.cellForItem(at: IndexPath(item: 2, section: 0)) as? FeedPostCollectionViewCell
+    )
+    #expect(abs(hostedCell.contentView.frame.minX - finalCell0.contentView.frame.minX) < 1.0)
+    #expect(abs(hostedCell.contentView.frame.width - finalCell0.contentView.frame.width) < 1.0)
+
+    let diag = try #require(host.controller.updateDiagnostics)
+    #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)
+    #expect(host.controller.nativeRowsForTesting.layoutWidth(forBoundsWidth: 932) == 814)
+    #expect(diag.postConfigurations <= 6, "Expected bounded postConfigurations, got \(diag.postConfigurations)")
+    #expect(Set(observedAvatarScreenXs).count == 1, "Expected stable avatar X, observed \(observedAvatarScreenXs)")
+    #expect(abs(finalAvatar0ScreenX - expectedAvatarScreenX) < 1.0,
+      "Expected cell0 avatar at \(expectedAvatarScreenX), got \(finalAvatar0ScreenX)")
+    if let finalAvatar1ScreenX {
+      #expect(abs(finalAvatar1ScreenX - expectedAvatarScreenX) < 1.0,
+        "Expected cell1 avatar at \(expectedAvatarScreenX), got \(finalAvatar1ScreenX)")
+    }
+  }
+
+  @Test("Compact landscape horizontal safe-area insets keep native rows inside the safe area")
+  func compactLandscapeSafeAreaInsetsKeepRowsInsideSafeArea() async throws {
+    let appState = try await makeAppState("nativerowcompactlandscape")
+    defer { appState.cleanup() }
+    let post = try FeedRowTestPosts.cachedPost(text: "Compact landscape post", withImageEmbed: true, postKey: "compact-land")
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: [post], width: 874)
+    defer { host.tearDown() }
+    host.controller.traitOverrides.horizontalSizeClass = .compact
+    host.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 62, bottom: 0, right: 62)
+    host.window.layoutIfNeeded()
+    await host.controller.performUpdate()
+
+    let cell = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+
+    let m = FeedRowMetrics.self
+    let fullLaneAvatarX = m.rowHorizontal + m.avatarColumnInset + (m.avatarColumnWidth - m.avatarSize) / 2
+    let avatarInWindow = cell.avatarViewForTesting.convert(cell.avatarViewForTesting.bounds, to: host.window)
+    #expect(abs(cell.contentView.frame.width - 750) < 1.0)
+    #expect(abs(avatarInWindow.minX - (62 + fullLaneAvatarX)) < 1.0)
+    #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)
+    #expect(host.controller.nativeRowsForTesting.layoutWidth(forBoundsWidth: 874) == 750)
+  }
+
+  @Test("Changing horizontal safe-area insets relays out visible native rows cleanly in both directions")
+  func horizontalSafeAreaTransitionRelaysOutVisibleRows() async throws {
+    let appState = try await makeAppState("nativerowsafeareatransition")
+    defer { appState.cleanup() }
+    let post = try FeedRowTestPosts.cachedPost(text: "Safe area transition post", postKey: "sa-transition")
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: [post], width: 932)
+    defer { host.tearDown() }
+    host.controller.traitOverrides.horizontalSizeClass = .regular
+    host.window.layoutIfNeeded()
+    await host.controller.performUpdate()
+
+    let m = FeedRowMetrics.self
+    let fullLaneAvatarX = m.rowHorizontal + m.avatarColumnInset + (m.avatarColumnWidth - m.avatarSize) / 2
+    let expectedAvatarScreenX = (932 - m.maxRegularWidthContent) / 2 + fullLaneAvatarX
+
+    let initial = try #require(try await host.waitForPostCell(NativeFeedPostCell.self))
+    #expect(abs(initial.avatarViewForTesting.convert(initial.avatarViewForTesting.bounds, to: host.window).minX - expectedAvatarScreenX) < 1.0)
+
+    // Apply landscape safe-area insets without resizing the window.
+    host.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 59, bottom: 0, right: 59)
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+
+    let insetCell = try #require(
+      host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? NativeFeedPostCell
+    )
+    let insetAvatarX = insetCell.avatarViewForTesting.convert(insetCell.avatarViewForTesting.bounds, to: host.window).minX
+    #expect(abs(insetAvatarX - expectedAvatarScreenX) < 1.0)
+    #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)
+
+    // Remove landscape safe-area insets.
+    host.controller.additionalSafeAreaInsets = .zero
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(50))
+    host.window.layoutIfNeeded()
+    host.controller.collectionView.layoutIfNeeded()
+
+    let restoredCell = try #require(
+      host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? NativeFeedPostCell
+    )
+    let restoredAvatarX = restoredCell.avatarViewForTesting.convert(restoredCell.avatarViewForTesting.bounds, to: host.window).minX
+    #expect(abs(restoredAvatarX - expectedAvatarScreenX) < 1.0)
+    #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)
+  }
 }
 #endif
