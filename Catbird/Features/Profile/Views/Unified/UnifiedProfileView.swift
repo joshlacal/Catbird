@@ -679,28 +679,7 @@ struct UnifiedProfileView: View {
     #else
     .toolbarBackground(.hidden, for: .automatic)
     #endif
-    .navigationDestination(for: ProfileNavigationDestination.self) { destination in
-      switch destination {
-      case .section(let tab, let did, let sectionViewModel):
-        // The view model comes from the value, not this screen's slot: SwiftUI first builds
-        // this destination from a short-lived copy of the profile screen whose slot is empty,
-        // and the host keeps the view model its first init gets.
-        ProfileSectionHostView(
-          did: did, tab: tab, appState: appState, path: $navigationPath,
-          profileViewModel: sectionViewModel
-        )
-        .id("\(did)_\(tab.rawValue)")
-      case .followers(let did):
-        FollowersView(userDID: did, client: appState.atProtoClient, path: $navigationPath)
-          .id(did)
-      case .following(let did):
-        FollowingView(userDID: did, client: appState.atProtoClient, path: $navigationPath)
-          .id(did)
-      case .knownFollowers(let did):
-        KnownFollowersView(userDID: did, path: $navigationPath)
-          .id(did)
-      }
-    }
+    .modifier(ProfileNavigationDestinationModifier(appState: appState, path: $navigationPath))
   }
 
   @ViewBuilder
