@@ -627,7 +627,20 @@ struct NativeFeedPostCellTests {
     #expect(indicatorView.accessibilityActivate())
     #expect(recorder.openedProfiles == ["did:plc:grandparent"])
     if let indFrame = layout.replyIndicatorFrame {
+      let hitBounds = indicatorView.effectiveHitTargetBounds
+      #expect(hitBounds.height >= ControlHeight.minHitTarget)
+      #expect(hitBounds.width >= ControlHeight.minHitTarget)
+      let probeX = indFrame.minX + 12
+      let topTargetPoint = CGPoint(x: probeX, y: indFrame.minY + hitBounds.minY + 1)
+      let bottomTargetPoint = CGPoint(x: probeX, y: indFrame.minY + hitBounds.maxY - 1)
+      #expect(cell.contentView.hitTest(topTargetPoint, with: nil) === indicatorView)
+      #expect(cell.contentView.hitTest(bottomTargetPoint, with: nil) === indicatorView)
       #expect(cell.tapOpensPost(at: center(of: indFrame)) == false)
+      #expect(cell.tapOpensPost(at: topTargetPoint) == false)
+      #expect(cell.tapOpensPost(at: bottomTargetPoint) == false)
+      // Sibling controls above/below in z-order keep priority on their own frames.
+      #expect(cell.contentView.hitTest(center(of: layout.optionsButtonFrame), with: nil) === cell.optionsButtonForTesting)
+      #expect(cell.tapOpensPost(at: center(of: layout.textFrame)) == true)
     }
 
     // Lazy accessibility labels resolve accurately when queried.

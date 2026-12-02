@@ -94,12 +94,27 @@ final class FeedPostReplyIndicatorView: UIView {
     )
   }
 
-  /// Expand the vertical touch target gently toward `ControlHeight.minHitTarget` without stealing
-  /// taps from adjacent header options or body links.
+  /// Effective touch-target rectangle in local coordinates, expanded to meet
+  /// `ControlHeight.minHitTarget` (44×44pt) while staying clear of body text below.
+  /// Because the indicator sits directly under the non-interactive header line and behind
+  /// `optionsButton` and `textView` in z-order, expanding upward into header space and capping
+  /// downward expansion to `FeedRowMetrics.textTop` preserves the full 44×44pt hit target without
+  /// stealing taps from body links or the post options button.
+  var effectiveHitTargetBounds: CGRect {
+    let neededHeight = max(0, ControlHeight.minHitTarget - bounds.height)
+    let bottomPad = min(neededHeight / 2, FeedRowMetrics.textTop)
+    let topPad = max(0, neededHeight - bottomPad)
+    let horizontalPad = max(0, ControlHeight.minHitTarget - bounds.width) / 2
+    return CGRect(
+      x: bounds.minX - horizontalPad,
+      y: bounds.minY - topPad,
+      width: bounds.width + horizontalPad * 2,
+      height: bounds.height + topPad + bottomPad
+    )
+  }
+
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    let needed = max(0, ControlHeight.minHitTarget - bounds.height)
-    let pad = min(needed / 2, Space.sm)
-    return bounds.insetBy(dx: 0, dy: -pad).contains(point)
+    effectiveHitTargetBounds.contains(point)
   }
 
   @objc private func tapped() {
