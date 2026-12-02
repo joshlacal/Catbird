@@ -137,6 +137,8 @@ struct CatbirdButtonStyle: ButtonStyle {
   var fullWidth = false
   var isLoading = false
   var haptic = true
+  var leadingAccessoryInset = false
+  var suppressPress = false
 
   func makeBody(configuration: Configuration) -> some View {
     CatbirdButtonBody(
@@ -145,7 +147,9 @@ struct CatbirdButtonStyle: ButtonStyle {
       size: size,
       fullWidth: fullWidth,
       isLoading: isLoading,
-      haptic: haptic
+      haptic: haptic,
+      leadingAccessoryInset: leadingAccessoryInset,
+      suppressPress: suppressPress
     )
   }
 }
@@ -156,14 +160,18 @@ extension ButtonStyle where Self == CatbirdButtonStyle {
     size: CatbirdButtonSize = .md,
     fullWidth: Bool = false,
     isLoading: Bool = false,
-    haptic: Bool = true
+    haptic: Bool = true,
+    leadingAccessoryInset: Bool = false,
+    suppressPress: Bool = false
   ) -> CatbirdButtonStyle {
     CatbirdButtonStyle(
       kind: kind,
       size: size,
       fullWidth: fullWidth,
       isLoading: isLoading,
-      haptic: haptic
+      haptic: haptic,
+      leadingAccessoryInset: leadingAccessoryInset,
+      suppressPress: suppressPress
     )
   }
 }
@@ -175,6 +183,8 @@ private struct CatbirdButtonBody: View {
   let fullWidth: Bool
   let isLoading: Bool
   let haptic: Bool
+  let leadingAccessoryInset: Bool
+  let suppressPress: Bool
 
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.catbirdTheme) private var theme
@@ -196,7 +206,7 @@ private struct CatbirdButtonBody: View {
   }
 
   var body: some View {
-    let pressed = configuration.isPressed
+    let pressed = configuration.isPressed && !suppressPress
     configuration.label
       .appFont(size.textRole)
       .lineLimit(kind == .onAccent ? nil : 1)
@@ -208,7 +218,8 @@ private struct CatbirdButtonBody: View {
         }
       }
       .foregroundStyle(foreground)
-      .padding(.horizontal, size.horizontalPadding)
+      .padding(.leading, leadingAccessoryInset ? Space.sm : size.horizontalPadding)
+      .padding(.trailing, size.horizontalPadding)
       .padding(.vertical, kind == .onAccent ? Space.sm : .zero)
       .frame(minHeight: size.height)
       .frame(maxWidth: fullWidth ? .infinity : nil)

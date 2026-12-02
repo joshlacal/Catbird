@@ -140,30 +140,66 @@ final class SearchTabReselectionUITests: XCTestCase {
     waitForState(timeout: 15) { ($0["timelineReads"] as? Int ?? 0) > 0 }
     let feed = app.collectionViews.firstMatch
     XCTAssertTrue(feed.waitForExistence(timeout: 5))
+    let composeButton = app.buttons["compose.fab"]
+    XCTAssertTrue(composeButton.waitForExistence(timeout: 5))
     let returnButton = app.buttons["feed.scroll-return"]
     let dismissButton = app.buttons["feed.scroll-return.dismiss"]
 
+    // 1. Present the pill and verify bottom alignment with the compose FAB, no X button, and swipe-down dismiss.
     showScrollReturnPrompt(in: feed)
     XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
     XCTAssertTrue(returnButton.isHittable)
     XCTAssertGreaterThanOrEqual(returnButton.frame.width, 44)
     XCTAssertGreaterThanOrEqual(returnButton.frame.height, 44)
-    XCTAssertTrue(dismissButton.isHittable)
-    XCTAssertGreaterThanOrEqual(dismissButton.frame.width, 44)
-    XCTAssertGreaterThanOrEqual(dismissButton.frame.height, 44)
+    XCTAssertFalse(dismissButton.exists, "The close X button should be removed in favor of swipe-to-dismiss")
+    XCTAssertEqual(
+      returnButton.frame.midY,
+      composeButton.frame.midY,
+      accuracy: 4,
+      "Return pill (\(returnButton.frame)) should sit at the same vertical level as the compose FAB (\(composeButton.frame))"
+    )
+    XCTAssertLessThanOrEqual(
+      returnButton.frame.maxX,
+      composeButton.frame.minX - 8,
+      "Return pill (\(returnButton.frame)) must leave breathing room before the compose FAB (\(composeButton.frame))"
+    )
     capture("home-scroll-return-prompt")
-    dismissButton.tap()
+
+    returnButton.swipeDown()
     XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
-    XCTAssertFalse(dismissButton.exists)
     waitForState { abs($0["homeOffset"] as? Double ?? -100) < 5 }
 
+    // 2. Re-offer and verify tapping the pill returns to the previous reading position.
     showScrollReturnPrompt(in: feed)
     XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
-    XCTAssertTrue(dismissButton.exists)
     returnButton.tap()
     XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
     let viewportHeight = feed.frame.height
     waitForState { ($0["homeOffset"] as? Double ?? 0) > viewportHeight }
+  }
+
+  func testHomeScrollReturnSwipesAwayHorizontallyWithoutOpeningDrawer() throws {
+    waitForState(timeout: 15) { ($0["timelineReads"] as? Int ?? 0) > 0 }
+    let feed = app.collectionViews.firstMatch
+    XCTAssertTrue(feed.waitForExistence(timeout: 5))
+    let composeButton = app.buttons["compose.fab"]
+    XCTAssertTrue(composeButton.waitForExistence(timeout: 5))
+    let returnButton = app.buttons["feed.scroll-return"]
+
+    // 1. Swipe left dismisses cleanly without scrolling the feed.
+    showScrollReturnPrompt(in: feed)
+    XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
+    returnButton.swipeLeft()
+    XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
+    waitForState { abs($0["homeOffset"] as? Double ?? -100) < 5 }
+
+    // 2. Swipe right dismisses cleanly without pulling open the Feeds side drawer.
+    showScrollReturnPrompt(in: feed)
+    XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
+    returnButton.swipeRight()
+    XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
+    waitForState { abs($0["homeOffset"] as? Double ?? -100) < 5 }
+    XCTAssertTrue(composeButton.isHittable, "Swiping the return pill right must not pull open the Feeds drawer")
   }
 
   private func showScrollReturnPrompt(in feed: XCUIElement) {
