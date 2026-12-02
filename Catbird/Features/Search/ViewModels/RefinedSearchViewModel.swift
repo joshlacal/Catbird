@@ -173,6 +173,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     let currentHard = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
     guard appliedHardInvalidationVersion != currentHard else { return false }
     appliedHardInvalidationVersion = currentHard
+    needsTrendingReload = true
     let hadContent = !trendingTopics.isEmpty || !trendingVideos.isEmpty
     trendingTopics = []
     trendingVideos = []
@@ -213,7 +214,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   @discardableResult
   private func adoptCachedVideosIfNewer(_ cached: TrendingTopicListCache.CachedVideos) -> Bool {
-    guard appState.appSettings.showTrendingVideos, !cached.videos.isEmpty else { return false }
+    guard appState.appSettings.showTrendingVideos else { return false }
     if !cached.isFresh,
        let appliedFetchedAt = appliedVideosFetchedAt,
        cached.fetchedAt < appliedFetchedAt,
@@ -342,13 +343,15 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   /// leave re-fetching to explicit pull-to-refresh (`refreshDiscoveryContent`). The view model is
   /// rebuilt per account via `.id(userDID)`, so account switches still load fresh content.
   private var hasLoadedDiscoveryContent = false
+  private var needsTrendingReload = false
 
   public func initialize(client: ATProtoClient, displayScale: CGFloat) {
     ensureLocalPreferencesAndStoredSearchesLoaded()
-    let clearedForHardInvalidation = syncCachedTrendingContent(displayScale: displayScale)
+    syncCachedTrendingContent(displayScale: displayScale)
     let viewerDID = appState.userDID
     guard !hasLoadedDiscoveryContent else {
-      if clearedForHardInvalidation {
+      if needsTrendingReload, !appState.isAccountSwitchSuspended, !viewerDID.isEmpty {
+        needsTrendingReload = false
         Task {
           async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale)
           async let videosTask: Void = fetchTrendingVideos(client: client)
@@ -358,6 +361,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       return
     }
     hasLoadedDiscoveryContent = true
+    needsTrendingReload = false
     Task {
       let signpost = PerformanceSignposts.beginInterval("SearchOpen")
       defer { PerformanceSignposts.endInterval("SearchOpen", signpost) }
@@ -377,6 +381,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       PerformanceSignposts.endInterval("SearchRefresh", signpost)
     }
     hasLoadedDiscoveryContent = true
+    needsTrendingReload = false
     async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale, force: true)
     async let suggestedTask: Void = fetchSuggestedUsers(category: selectedSuggestedCategory, client: client)
     async let videosTask: Void = fetchTrendingVideos(client: client, force: true)
@@ -528,8 +533,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     }
     let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
     if !force, !appState.isAccountSwitchSuspended,
-       let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID),
-       !cached.videos.isEmpty {
+       let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
       adoptCachedVideosIfNewer(cached)
       if cached.isFresh {
         return
@@ -547,7 +551,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
           cursor: nil,
           limit: 15
         )
-        guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+        guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+          throw CancellationError()
+        }
         return posts
       }
       guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
@@ -1392,6 +1398,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         appliedTrendsFetchedAt = nil
         appliedVideosVersion = nil
         appliedVideosFetchedAt = nil
+        needsTrendingReload = false
         appliedHardInvalidationVersion = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
         loadRecentSearches()
         loadRecentProfileSearches()

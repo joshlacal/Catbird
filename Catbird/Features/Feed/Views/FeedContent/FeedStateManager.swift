@@ -1143,8 +1143,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         if appState.appSettings.showTrendingVideos {
-            if let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID),
-               !cached.videos.isEmpty {
+            if let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
                 let wouldDowngrade = !cached.isFresh
                     && !updated.videos.isEmpty
                     && (videosFetchedAt.map { cached.fetchedAt < $0 } ?? false)

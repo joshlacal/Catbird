@@ -160,7 +160,7 @@ final class TrendingTopicListCache {
   }
 
   private func storeVideos(_ list: [Video], for accountDID: String) {
-    guard !accountDID.isEmpty, !list.isEmpty else { return }
+    guard !accountDID.isEmpty else { return }
     videos[accountDID] = Cached(value: list, fetchedAt: now(), version: allocateVersion())
     notifyObservers(for: accountDID)
   }

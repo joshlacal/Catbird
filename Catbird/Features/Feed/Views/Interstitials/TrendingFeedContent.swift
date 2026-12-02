@@ -74,8 +74,9 @@ struct TrendingFeedContent: Equatable {
                     cursor: nil
                 )
                 let (_, response) = try await client.app.bsky.feed.getFeed(input: input)
-                // An empty answer is never cached: a response for an account that was switched away from is dropped.
-                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+                    throw CancellationError()
+                }
                 return response?.feed ?? []
             }
             guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
