@@ -675,6 +675,7 @@ struct RecordEmbedView: View {
         .feedEmbedCardStyle()
         .onTapGesture {
             guard !isReadOnlyPreview else { return }
+            appState.feedGeneratorInfoCache.store(generator)
             path.append(NavigationDestination.feed(generator.uri))
         }
         // Use fixed sizing to prevent layout jumps

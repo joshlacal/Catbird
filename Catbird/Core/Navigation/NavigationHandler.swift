@@ -94,9 +94,22 @@ struct NavigationHandler {
       #endif
 
     case .feed(let uri):
-      FeedScreen(path: path, uri: uri)
-        .ignoresSafeArea()
-        .id(uri.uriString())
+      let feedURI = uri.uriString()
+      let (cachedGenerator, placeholder) = MainActor.assumeIsolated {
+        (
+          appState.feedGeneratorInfoCache.generator(for: feedURI),
+          appState.feedGeneratorInfoCache.placeholder(for: feedURI)
+        )
+      }
+      FeedScreen(
+        path: path,
+        uri: uri,
+        initialGenerator: cachedGenerator,
+        initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
+        initialDescription: cachedGenerator?.description ?? placeholder?.description
+      )
+      .ignoresSafeArea()
+      .id(feedURI)
 
     case .list(let uri):
       // The full list screen, with Report, Block/Unblock and Share, for every list link.

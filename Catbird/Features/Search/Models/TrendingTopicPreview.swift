@@ -71,13 +71,25 @@ enum TrendingTopicPreviewPolicy {
     return Set(applied) == required
   }
 
+  /// Canonical handle and DID for Bluesky's trending topic feed generator account,
+  /// allowing handle-based trend links to resolve synchronously without a network lookup.
+  static let trendingHandle = "trending.bsky.app"
+  static let trendingDID = "did:plc:qrz3lhbyuxbeilrc6nekdqme"
+
   static func feedURI(for link: String) -> ATProtocolURI? {
     guard let url = URL(string: link, relativeTo: URL(string: "https://bsky.app"))?.absoluteURL,
           url.scheme == "https", url.host == "bsky.app", url.query == nil, url.fragment == nil else { return nil }
     let parts = url.path.split(separator: "/").map(String.init)
-    guard parts.count == 4, parts[0] == "profile", parts[2] == "feed",
-          parts[1].hasPrefix("did:"), !parts[3].isEmpty else { return nil }
-    return try? ATProtocolURI(uriString: "at://\(parts[1])/app.bsky.feed.generator/\(parts[3])")
+    guard parts.count == 4, parts[0] == "profile", parts[2] == "feed", !parts[3].isEmpty else { return nil }
+    let did: String
+    if parts[1].hasPrefix("did:") {
+      did = parts[1]
+    } else if parts[1].lowercased() == trendingHandle {
+      did = trendingDID
+    } else {
+      return nil
+    }
+    return try? ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.generator/\(parts[3])")
   }
 
   /// getPosts accepts at most 25 URIs per request.

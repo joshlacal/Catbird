@@ -88,14 +88,12 @@ struct AddFeedSheet: View {
         )
       }
       .navigationDestination(for: FeedPreviewRoute.self) { route in
-        FeedScreen(path: $path, uri: route.feed.uri, initialGenerator: route.feed)
-          .navigationTitle(route.feed.displayName)
-          .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-              Button("Show in Home", systemImage: "house") { showInHome(route.feed) }
-                .accessibilityIdentifier("feed.discovery.showInHome")
-            }
-          }
+        FeedScreen(
+          path: $path,
+          uri: route.feed.uri,
+          initialGenerator: route.feed,
+          onShowInHome: { showInHome(route.feed) }
+        )
       }
       .navigationDestination(for: NavigationDestination.self) { destination in
         NavigationHandler.viewForDestination(
@@ -184,6 +182,7 @@ struct AddFeedSheet: View {
 
   /// Leaves discovery and shows the feed in the main feed view.
   private func showInHome(_ feed: AppBskyFeedDefs.GeneratorView) {
+    appState.feedGeneratorInfoCache.store(feed)
     if let onOpen {
       onOpen(feed)
     } else {

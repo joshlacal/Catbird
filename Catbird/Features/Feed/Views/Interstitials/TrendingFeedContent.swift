@@ -52,6 +52,7 @@ struct TrendingFeedContent: Equatable {
             guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
                 return ([], false)
             }
+            appState.prefetchTrendingFeedGenerators(for: trends)
             appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .timeline)
             return (trends, false)
         } catch {

@@ -987,6 +987,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             adoptCachedTrending(for: requestID, displayScale: displayScale, now: now)
         }
         guard force || shouldReloadTrending(for: requestID, now: now) else {
+            appState.prefetchTrendingFeedGenerators(for: trendingContent.trends)
             appState.prefetchTopicPreviews(trends: trendingContent.trends, displayScale: displayScale, owner: .timeline)
             return
         }
@@ -1184,8 +1185,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
         }
 
-        if let displayScale, !updated.trends.isEmpty {
-            appState.prefetchTopicPreviews(trends: updated.trends, displayScale: displayScale, owner: .timeline)
+        if !updated.trends.isEmpty {
+            appState.prefetchTrendingFeedGenerators(for: updated.trends)
+            if let displayScale {
+                appState.prefetchTopicPreviews(trends: updated.trends, displayScale: displayScale, owner: .timeline)
+            }
         }
     }
 

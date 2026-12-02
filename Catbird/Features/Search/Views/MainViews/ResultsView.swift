@@ -284,7 +284,10 @@ struct ResultsView: View {
         VStack(spacing: 0) {
           FeedDiscoveryHeaderView(
             feed: feed,
-            onTap: { path.append(NavigationDestination.feed(feed.uri)) }
+            onTap: {
+              appState.feedGeneratorInfoCache.store(feed)
+              path.append(NavigationDestination.feed(feed.uri))
+            }
           )
           .mainContentFrame()
           .padding(.horizontal, baseUnit * 1.5)
