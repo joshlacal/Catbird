@@ -1950,8 +1950,8 @@
     },
     "Catbird/Features/Settings/Views/MLSChatDiagnosticsView.swift" : {
       "off_grid_spacing" : 6,
-      "raw_color" : 11,
-      "raw_spacing" : 10
+      "raw_color" : 10,
+      "raw_spacing" : 9
     },
     "Catbird/Features/Settings/Views/MLSChatSettingsView.swift" : {
       "raw_color" : 1,
@@ -2130,10 +2130,10 @@
     "legacy_material" : 49,
     "off_grid_spacing" : 375,
     "raw_animation" : 226,
-    "raw_color" : 1125,
+    "raw_color" : 1124,
     "raw_corner_radius" : 369,
     "raw_font" : 508,
-    "raw_spacing" : 2093,
+    "raw_spacing" : 2092,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 68,
     "swiftlint.no_hardcoded_blue" : 13,
@@ -2146,5 +2146,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 6093
+  "totalViolations" : 6091
 }

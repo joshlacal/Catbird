@@ -1431,9 +1431,6 @@ struct MLSPendingGroupCreationBanner: View {
     case .pendingRetry:
       return String(localized: "Finishing encrypted group setup. Catbird can retry right now or cancel.", comment: "Banner message when encrypted group creation is awaiting retry")
     case .needsUserAction:
-      if let code = status.lastErrorCode, !code.isEmpty {
-        return String(localized: "Encrypted group setup paused (\(code)). Retry or cancel this pending group.", comment: "Banner message when encrypted group creation paused with an error code. %@ is the error code.")
-      }
       return String(localized: "Encrypted group setup needs your confirmation to retry or cancel.", comment: "Banner message when encrypted group creation requires user confirmation")
     }
   }
@@ -1446,6 +1443,12 @@ struct MLSPendingGroupCreationBanner: View {
       Text(statusMessage)
         .appFont(AppTextRole.footnote)
         .foregroundStyle(.secondary)
+      if let code = ChatFailureMessage.groupSetupSupportCode(status.lastErrorCode) {
+        Text("Support code: \(code)", comment: "Shareable group setup support code. %@ is an untranslated code.")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+      }
       HStack(spacing: Space.md) {
         Button {
           self.onRetry()
