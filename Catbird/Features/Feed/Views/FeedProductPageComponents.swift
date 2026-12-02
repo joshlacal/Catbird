@@ -1,4 +1,3 @@
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -142,148 +141,33 @@ struct FeedProductMetadataStrip: View {
   }
 }
 
-/// Interactive App Store "Screenshot" card rendering a live recent post (including live media
-/// when present) so feeds are judged by real content rather than blown-up avatars.
-struct FeedPreviewScreenshotCard: View {
-  let post: AppBskyFeedDefs.FeedViewPost
-  let onTap: () -> Void
+/// The standard feed post in a read-only card that opens its thread.
+struct FeedPreviewPostCard: View {
+  @Environment(AppState.self) private var appState
 
-  private var postText: String {
-    if case .knownType(let raw) = post.post.record, let feedPost = raw as? AppBskyFeedPost {
-      return feedPost.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    return ""
-  }
-
-  private var createdAt: Date {
-    if case .knownType(let raw) = post.post.record, let feedPost = raw as? AppBskyFeedPost {
-      return feedPost.createdAt.date
-    }
-    return post.post.indexedAt.date
-  }
-
-  private var mediaThumbURLs: [URL] {
-    guard let embed = post.post.embed else { return [] }
-    switch embed {
-    case .appBskyEmbedImagesView(let imagesView):
-      return imagesView.images.prefix(2).compactMap { URL(string: $0.thumb.uriString()) }
-    case .appBskyEmbedVideoView(let videoView):
-      if let thumb = videoView.thumbnail, let url = URL(string: thumb.uriString()) {
-        return [url]
-      }
-      return []
-    case .appBskyEmbedExternalView(let externalView):
-      if let thumb = externalView.external.thumb, let url = URL(string: thumb.uriString()) {
-        return [url]
-      }
-      return []
-    case .appBskyEmbedRecordWithMediaView(let rwm):
-      if case .appBskyEmbedImagesView(let imagesView) = rwm.media {
-        return imagesView.images.prefix(2).compactMap { URL(string: $0.thumb.uriString()) }
-      }
-      return []
-    default:
-      return []
-    }
-  }
-
-  private var authorDisplayName: String {
-    let name = post.post.author.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return name.isEmpty ? post.post.author.handle.description : name
-  }
+  let post: EquatableBox<AppBskyFeedDefs.PostView>
+  @Binding var path: NavigationPath
 
   var body: some View {
-    Button(action: onTap) {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          ProfileAvatarView(
-            url: post.post.author.finalAvatarURL(),
-            fallbackText: String(authorDisplayName.prefix(1)).uppercased(),
-            size: 30
-          )
+    PostView(
+      postBox: post,
+      grandparentAuthor: nil,
+      isParentPost: false,
+      isSelectable: false,
+      path: $path,
+      appState: appState
+    )
+    .environment(\.isReadOnlyPostPreview, true)
+    .environment(\.feedInteractionTarget, nil)
+    .padding(Space.sm)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.embed, radius: .lg)
+    .contentShape(Radius.lg.shape)
+    .onTapGesture(perform: openPost)
+    .accessibilityAction(named: Text("Open Post"), openPost)
+  }
 
-          VStack(alignment: .leading, spacing: 1) {
-            Text(authorDisplayName)
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-            Text(verbatim: "@\(post.post.author.handle.description)")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-
-          Spacer(minLength: 4)
-
-          Text(createdAt, style: .relative)
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-        }
-
-        if !postText.isEmpty {
-          Text(postText)
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.primary)
-            .lineLimit(mediaThumbURLs.isEmpty ? 6 : 3)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
-        if !mediaThumbURLs.isEmpty {
-          HStack(spacing: 6) {
-            ForEach(mediaThumbURLs, id: \.self) { url in
-              LazyImage(url: url) { state in
-                if let image = state.image {
-                  image
-                    .resizable()
-                    .scaledToFill()
-                } else {
-                  Rectangle()
-                    .fill(Color.secondary.opacity(0.12))
-                }
-              }
-              .frame(height: 120)
-              .frame(maxWidth: .infinity)
-              .clipShape(.rect(cornerRadius: Radius.md.value, style: .continuous))
-            }
-          }
-        }
-
-        Spacer(minLength: 0)
-
-        HStack(spacing: 14) {
-          Label {
-            Text(post.post.replyCount ?? 0, format: .number)
-          } icon: {
-            Image(systemName: "bubble.right")
-          }
-          Label {
-            Text(post.post.repostCount ?? 0, format: .number)
-          } icon: {
-            Image(systemName: "arrow.2.squarepath")
-          }
-          Label {
-            Text(post.post.likeCount ?? 0, format: .number)
-          } icon: {
-            Image(systemName: "heart")
-          }
-        }
-        .font(.caption2.monospacedDigit())
-        .foregroundStyle(.secondary)
-      }
-      .padding(14)
-      .frame(minHeight: 196, alignment: .topLeading)
-      .background(
-        Color(platformColor: .platformSecondarySystemBackground),
-        in: RoundedRectangle(cornerRadius: Radius.lg.value, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: Radius.lg.value, style: .continuous)
-          .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-      )
-      .contentShape(RoundedRectangle(cornerRadius: Radius.lg.value, style: .continuous))
-    }
-    .buttonStyle(.plain)
+  private func openPost() {
+    path.append(NavigationDestination.post(post.value.uri))
   }
 }

@@ -126,6 +126,16 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertTrue(app.buttons["feed.discovery.open"].firstMatch.exists)
     capture("feeds-03-product-page")
 
+    let carousel = app.scrollViews["feed.product.preview.carousel"].firstMatch
+    XCTAssertTrue(carousel.exists)
+    carousel.swipeLeft(velocity: .slow)
+    let portrait = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Portrait feed preview illustration")
+    ).firstMatch
+    XCTAssertTrue(portrait.waitForExistence(timeout: 5), "The feed image keeps its alt text in the carousel")
+    XCTAssertGreaterThan(portrait.frame.height, portrait.frame.width, "The preview preserves the portrait aspect ratio")
+    capture("feeds-03-product-page-portrait")
+
     // Return to storefront and test category chip filtering.
     app.navigationBars.buttons.firstMatch.tap()
     let scienceChip = app.buttons["feed.storefront.category.science"].firstMatch
