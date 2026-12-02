@@ -446,7 +446,7 @@ final class AppState {
     // MARK: - Component Managers
 
     /// Central event bus for coordinating state invalidation
-    @ObservationIgnored let stateInvalidationBus = StateInvalidationBus()
+    @ObservationIgnored let stateInvalidationBus: StateInvalidationBus
 
     // Settings change tracking to prevent loops
     @ObservationIgnored private var lastSettingsHash: Int = 0
@@ -771,6 +771,7 @@ final class AppState {
         client: ATProtoClient,
         regulatoryChecker: any AgeRegulatoryChecking = AppleAgeRangeAdapter.shared
     ) {
+        self.stateInvalidationBus = StateInvalidationBus()
         self.userDID = userDID
         self.client = client
         self.regulatoryChecker = regulatoryChecker
