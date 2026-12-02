@@ -122,8 +122,8 @@ struct MLSGroupInviteSettingsSection: View {
   @State private var showingModeRotationConfirmation = false
   @State private var pendingModeChange: InviteLinkModeDto?
   @State private var showingOptions = false
-  @State private var expiryPreset: MLSInviteExpiryPreset = .never
-  @State private var maxUsesPreset: MLSInviteMaxUsesPreset = .unlimited
+  @State private var expiryPreset: MLSInviteExpiryPreset?
+  @State private var maxUsesPreset: MLSInviteMaxUsesPreset?
   @State private var customMaxUsesText = "15"
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSGroupInviteSettings")
@@ -204,6 +204,12 @@ struct MLSGroupInviteSettingsSection: View {
                 )
               }
             }
+
+            if let expiresAt = link.expiresAt, let formatted = MLSInviteLinkDefaults.formattedExpiry(expiresAt) {
+              Text("Link expires \(formatted)", comment: "Expiration of the current group invite link")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+            }
           }
           .padding(.vertical, Space.xs)
 
@@ -246,7 +252,7 @@ struct MLSGroupInviteSettingsSection: View {
               .foregroundStyle(theme.text(.secondary))
 
             Button("Replace with My Link") {
-              Task { await createGeneralLink(mode: link.mode, replaceId: link.inviteLinkId) }
+              Task { await rotateGeneralLink(link) }
             }
             .buttonStyle(.catbird(.tonal, size: .sm))
             .disabled(isMutating)
@@ -276,14 +282,16 @@ struct MLSGroupInviteSettingsSection: View {
 
         DisclosureGroup("Link Options", isExpanded: $showingOptions) {
           Picker("Expires", selection: $expiryPreset) {
+            Text("Keep Current Expiry").tag(nil as MLSInviteExpiryPreset?)
             ForEach(MLSInviteExpiryPreset.allCases) { preset in
-              Text(preset.label).tag(preset)
+              Text(preset.label).tag(Optional(preset))
             }
           }
 
           Picker("Max Uses", selection: $maxUsesPreset) {
+            Text("Keep Current Limit").tag(nil as MLSInviteMaxUsesPreset?)
             ForEach(MLSInviteMaxUsesPreset.allCases) { preset in
-              Text(preset.label).tag(preset)
+              Text(preset.label).tag(Optional(preset))
             }
           }
 
@@ -293,12 +301,12 @@ struct MLSGroupInviteSettingsSection: View {
           }
 
           Button {
-            Task { await createGeneralLink(mode: link.mode, replaceId: link.inviteLinkId) }
+            Task { await applyLinkOptions(to: link) }
           } label: {
             Text("Apply Options & Rotate Link", comment: "Button applying expiry/maxUses options via atomic link rotation")
           }
           .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true, isLoading: isMutating))
-          .disabled(isMutating || (maxUsesPreset == .custom && maxUsesPreset.resolvedMaxUses(customInput: customMaxUsesText) == nil))
+          .disabled(isMutating || (maxUsesPreset == .custom && maxUsesPreset?.resolvedMaxUses(customInput: customMaxUsesText) == nil))
           .padding(.vertical, Space.xs)
         }
 
@@ -319,6 +327,10 @@ struct MLSGroupInviteSettingsSection: View {
     } footer: {
       Text("Anyone with an active open link can join this encrypted group. Invite secrets stay end-to-end encrypted and never leave your devices.")
     }
+    .onChange(of: generalLink?.inviteLinkId) { _, _ in
+      expiryPreset = nil
+      maxUsesPreset = nil
+    }
     .confirmationDialog(
       "Reset Invite Link?",
       isPresented: $showingResetConfirmation,
@@ -326,7 +338,7 @@ struct MLSGroupInviteSettingsSection: View {
     ) {
       Button("Reset Link", role: .destructive) {
         if let current = generalLink {
-          Task { await createGeneralLink(mode: current.mode, replaceId: current.inviteLinkId) }
+          Task { await rotateGeneralLink(current) }
         }
       }
       Button("Cancel", role: .cancel) {}
@@ -340,7 +352,7 @@ struct MLSGroupInviteSettingsSection: View {
     ) {
       Button("Rotate Link & Apply") {
         if let current = generalLink, let nextMode = pendingModeChange {
-          Task { await createGeneralLink(mode: nextMode, replaceId: current.inviteLinkId) }
+          Task { await rotateGeneralLink(current, mode: nextMode) }
         }
         pendingModeChange = nil
       }
@@ -436,8 +448,40 @@ struct MLSGroupInviteSettingsSection: View {
   // MARK: - Coordinator Mutations
 
   @MainActor
-  private func createGeneralLink(mode: InviteLinkModeDto, replaceId: String?) async {
-    guard let coordinator = appState.mlsCoordinator else { return }
+  private func rotateGeneralLink(_ link: InviteLinkInfo, mode: InviteLinkModeDto? = nil) async {
+    await createGeneralLink(
+      mode: mode ?? link.mode,
+      replaceId: link.inviteLinkId,
+      maxUses: link.maxUses,
+      expiresAt: link.expiresAt
+    )
+  }
+
+  @MainActor
+  private func applyLinkOptions(to link: InviteLinkInfo) async {
+    let maxUses = if let maxUsesPreset {
+      maxUsesPreset.resolvedMaxUses(customInput: customMaxUsesText)
+    } else {
+      link.maxUses
+    }
+    if maxUsesPreset == .custom, maxUses == nil { return }
+
+    let expiry = if let expiryPreset {
+      expiryPreset.iso8601Value()
+    } else {
+      link.expiresAt
+    }
+    await createGeneralLink(mode: link.mode, replaceId: link.inviteLinkId, maxUses: maxUses, expiresAt: expiry)
+  }
+
+  @MainActor
+  private func createGeneralLink(
+    mode: InviteLinkModeDto,
+    replaceId: String?,
+    maxUses: UInt32? = nil,
+    expiresAt: String? = nil
+  ) async {
+    guard !isMutating, let coordinator = appState.mlsCoordinator else { return }
     isMutating = true
     errorMessage = nil
     didCopyURL = false
@@ -448,8 +492,8 @@ struct MLSGroupInviteSettingsSection: View {
         conversationId: conversationId,
         mode: mode,
         allowedDids: nil,
-        maxUses: maxUsesPreset.resolvedMaxUses(customInput: customMaxUsesText),
-        expiresAt: expiryPreset.iso8601Value(),
+        maxUses: maxUses,
+        expiresAt: expiresAt,
         replaceInviteLinkId: replaceId,
         previewTitle: resolvedTitle,
         previewDescription: groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : groupDescription,
@@ -466,7 +510,7 @@ struct MLSGroupInviteSettingsSection: View {
 
   @MainActor
   private func revokeLink(_ link: InviteLinkInfo) async {
-    guard let coordinator = appState.mlsCoordinator else { return }
+    guard !isMutating, let coordinator = appState.mlsCoordinator else { return }
     isMutating = true
     errorMessage = nil
     defer { isMutating = false }
