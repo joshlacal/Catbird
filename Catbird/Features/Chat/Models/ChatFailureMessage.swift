@@ -115,6 +115,20 @@ enum ChatFailureMessage {
     )
   }
 
+  /// Safe to share in a screenshot. Never show arbitrary engine or server error text.
+  static func groupSetupSupportCode(_ code: String?) -> String? {
+    switch code {
+    case "CreationRequestInFlight", "GroupCreationRetryDeferred",
+         "GroupCreationTransportUnavailable", "GroupCreationAdoptionDeferred",
+         "CreationStateUnverified", "CreationEntryUnverified",
+         "ConversationExistsUnresolved", "CreationAttemptsMayStillCommit",
+         "UnverifiableGroupCreationAnswer":
+      return code
+    default:
+      return nil
+    }
+  }
+
   /// The delivery service's refusal code inside an engine `InvalidState` message.
   ///
   /// The engine passes the service's error name through as the whole message, for example
