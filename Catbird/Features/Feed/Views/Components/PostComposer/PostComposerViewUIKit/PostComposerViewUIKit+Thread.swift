@@ -95,7 +95,17 @@ extension PostComposerViewUIKit {
             }
 
             if index == vm.currentThreadIndex {
-              activeEntryMediaSection(vm: vm)
+              let hasMedia = hasActiveAttachments(vm: vm)
+              VStack(alignment: .leading, spacing: Space.sm) {
+                activeEntryMediaSection(vm: vm)
+              }
+              .padding(.bottom, hasMedia ? Space.md : .zero)
+              .id(ComposerAttachmentScrollPolicy.Anchor.threadEntry(entry.id))
+              .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(Self.composerScrollCoordinateSpace))
+              } action: { frame in
+                attachmentContainerFrame = frame
+              }
               activeEntryEmbedSection(vm: vm)
               submitValidationMessageView(vm: vm)
                 .padding(.horizontal, 16)
@@ -128,6 +138,7 @@ extension PostComposerViewUIKit {
 
   @ViewBuilder
   private func activeThreadEntry(vm: PostComposerViewModel) -> some View {
+      let minHeight = editorMinHeight(vm: vm)
       RichEditorContainer(
         attributedText: Binding(
           get: { vm.richAttributedText },
@@ -182,6 +193,7 @@ extension PostComposerViewUIKit {
         presentLinkCreation(vm: vm)
       },
       		allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
+      minEditorHeight: minHeight,
       onTextViewCreated: { textView in
         pcThreadLogger.debug("PostComposerThread: Text view created for active thread entry")
         #if os(iOS)
@@ -190,7 +202,7 @@ extension PostComposerViewUIKit {
       }
     )
     .id(appState.userDID ?? "composer-unknown-user")
-    .frame(minHeight: 120)
+    .frame(minHeight: minHeight, alignment: .topLeading)
     .frame(maxWidth: .infinity)
     .onAppear {
         pcThreadLogger.debug("PostComposerThread: Rendering active thread entry editor")

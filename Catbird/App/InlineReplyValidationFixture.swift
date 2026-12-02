@@ -305,11 +305,15 @@ private struct InlineReplyNativeProbe: UIViewRepresentable {
         if !didSendImagePaste,
            ProcessInfo.processInfo.arguments.contains(InlineReplyValidationFixture.imagePasteArgument),
            editor.isFirstResponder,
-           editor.text == InlineReplyValidationFixture.imagePasteTrigger {
+           (editor.text ?? "").hasSuffix(InlineReplyValidationFixture.imagePasteTrigger) {
           didSendImagePaste = true
-          let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+          let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 120)).image { context in
+            UIColor.secondarySystemFill.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
             UIColor.label.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+            context.fill(CGRect(x: 16, y: 16, width: 88, height: 88))
+            UIColor.systemBackground.setFill()
+            context.fill(CGRect(x: 36, y: 36, width: 48, height: 48))
           }
           // Exercise the source used for paste and drop, not an injected model mutation.
           Task { @MainActor [weak editor] in

@@ -36,12 +36,17 @@ struct RichEditorContainer: View {
   let onLinkAction: () -> Void
 
   let allowTenor: Bool
+  var minEditorHeight: CGFloat = 120
   #if os(iOS)
   var onTextViewCreated: ((UITextView) -> Void)? = nil
   #else
   var onTextViewCreated: ((Any) -> Void)? = nil
   #endif
-  @State private var editorHeight: CGFloat = 140
+  @State private var measuredTextHeight: CGFloat = 0
+
+  private var effectiveHeight: CGFloat {
+    max(measuredTextHeight, minEditorHeight)
+  }
 
   var body: some View {
     #if os(macOS)
@@ -65,7 +70,7 @@ struct RichEditorContainer: View {
       },
       onLinkCreationRequested: onLinkCreationRequested
     )
-    .frame(minHeight: editorHeight)
+    .frame(minHeight: effectiveHeight, alignment: .topLeading)
     #else
     EnhancedRichTextEditor(
       attributedText: $attributedText,
@@ -91,18 +96,18 @@ struct RichEditorContainer: View {
         onTextViewCreated?(tv)
       },
       onHeightChange: { newHeight in
-        // Allow height to grow dynamically, with a reasonable minimum
-        let clamped = max(newHeight, 140)
-        if abs(clamped - editorHeight) > 1 {
+        let next = max(newHeight, 1)
+        if abs(next - measuredTextHeight) > 1 {
           DispatchQueue.main.async {
-            if abs(clamped - editorHeight) > 1 {
-              editorHeight = clamped
+            if abs(next - measuredTextHeight) > 1 {
+              measuredTextHeight = next
             }
           }
         }
-      }
+      },
+      minHeight: minEditorHeight
     )
-    .frame(minHeight: editorHeight)
+    .frame(minHeight: effectiveHeight, alignment: .topLeading)
     #endif
   }
 

@@ -129,6 +129,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
   var onTextViewCreated: ((UITextView) -> Void)?
   // Notify SwiftUI when the intrinsic height changes so the field can grow instead of scrolling
   var onHeightChange: ((CGFloat) -> Void)?
+  // Floor returned from sizeThatFits so empty/short editors remain easy to tap without expanding
+  // to fill the entire composer scroll viewport and pushing media previews below the keyboard.
+  var minHeight: CGFloat = 1
   
   // Public method to sanitize text (call before submission)
   static func sanitizeTextView(_ textView: UITextView) {
@@ -368,6 +371,13 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     let needsMeasurement = needsFullUpdate || fontChanged || context.coordinator.lastMeasuredWidth == 0
     context.coordinator.updateHeight(for: uiView, force: needsMeasurement)
   }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    let width = proposal.width ?? uiView.bounds.width
+    guard width.isFinite, width > 0 else { return nil }
+    let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    return CGSize(width: width, height: max(fitting.height, minHeight, 1))
+  }
   
   func makeCoordinator() -> Coordinator {
     Coordinator(self)
@@ -402,7 +412,9 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       textView.layoutIfNeeded()
 
       let fittingSize = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-      let measuredHeight = max(fittingSize.height, textView.contentSize.height, 1)
+      // Use sizeThatFits rather than contentSize: UIKit pads contentSize.height up to
+      // bounds.height when a tall frame is assigned, which would latch stale excess height.
+      let measuredHeight = max(fittingSize.height, 1)
 
       lastMeasuredWidth = width
 

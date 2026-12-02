@@ -21,12 +21,13 @@ private let pcUIKitLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "C
 
 struct PostComposerViewUIKit: View {
   static let composerAvatarSize = DesignTokens.Size.avatarXL
+  static let composerScrollCoordinateSpace = "reply-composer-scroll-space"
 
   @Environment(\.dismiss) var dismiss
   @Environment(\.locale) var locale
   @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   
   // Store AppState reference locally to avoid global observation
   let appState: AppState
@@ -82,9 +83,14 @@ struct PostComposerViewUIKit: View {
   /// insets). The reply area fills exactly this so the editor can sit at the top
   /// without leaving scrollable blank space below it.
   @State private var replyVisibleHeight: CGFloat = 0
+  @State private var scrollVisibleMinY: CGFloat = 0
+  @State private var scrollVisibleMaxY: CGFloat = 0
+  @State var attachmentContainerFrame: CGRect = .zero
   @State private var replySourcePath = NavigationPath()
   @State private var replySourceSelectedTab = 0
   @State var mentionOverlayCooldownUntil: Date = .distantPast
+  @State private var attachmentScrollRevision = 0
+  @State private var pendingAttachmentScroll: ComposerAttachmentScrollPolicy.ScrollRequest?
 
   @State var autoSaveTask: Task<Void, Never>?
   @State var dismissReason: DismissReason = .none
@@ -459,6 +465,7 @@ struct PostComposerViewUIKit: View {
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
                   mediaAttachmentsSection(vm: vm)
+                    .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
                   metadataSection(vm: vm)
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
@@ -478,12 +485,20 @@ struct PostComposerViewUIKit: View {
             }
             .padding(.top, compactReply ? 0 : 8)
           }
+          .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
-          .onScrollGeometryChange(for: CGFloat.self) { scrollGeometry in
-            scrollGeometry.containerSize.height - scrollGeometry.contentInsets.top
-              - scrollGeometry.contentInsets.bottom
-          } action: { _, visibleHeight in
-            replyVisibleHeight = max(0, visibleHeight)
+          .onScrollGeometryChange(for: ComposerScrollViewportMetrics.self) { scrollGeometry in
+            let top = scrollGeometry.contentInsets.top
+            let bottom = scrollGeometry.containerSize.height - scrollGeometry.contentInsets.bottom
+            return ComposerScrollViewportMetrics(
+              visibleMinY: top,
+              visibleMaxY: bottom,
+              visibleHeight: max(0, bottom - top)
+            )
+          } action: { _, metrics in
+            replyVisibleHeight = metrics.visibleHeight
+            scrollVisibleMinY = metrics.visibleMinY
+            scrollVisibleMaxY = metrics.visibleMaxY
           }
           .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
@@ -502,6 +517,35 @@ struct PostComposerViewUIKit: View {
           }
           .onChange(of: vm.currentThreadIndex) { _, _ in
             if vm.isThreadMode { scrollToReplyEditor(proxy, vm: vm) }
+          }
+          .onChange(of: attachmentSnapshot(vm: vm)) { previous, current in
+            if let request = ComposerAttachmentScrollPolicy.scrollRequest(
+              from: previous,
+              to: current,
+              nextRevision: attachmentScrollRevision + 1
+            ) {
+              attachmentScrollRevision = request.revision
+              pendingAttachmentScroll = request
+            }
+          }
+          .task(id: pendingAttachmentScroll) {
+            guard let request = pendingAttachmentScroll else { return }
+            // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
+            // above the software keyboard and composer accessory bar.
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
+            let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
+              targetMinY: attachmentContainerFrame.minY,
+              targetMaxY: attachmentContainerFrame.maxY,
+              visibleMinY: scrollVisibleMinY,
+              visibleMaxY: scrollVisibleMaxY
+            )
+            guard let reveal else { return }
+            let anchor: UnitPoint = reveal == .top ? .top : .bottom
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+              proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+            }
           }
         }
       }
@@ -549,6 +593,33 @@ struct PostComposerViewUIKit: View {
     } else {
       proxy.scrollTo("reply-editor", anchor: .top)
     }
+  }
+
+  func hasActiveAttachments(vm: PostComposerViewModel) -> Bool {
+    !vm.mediaItems.isEmpty || vm.videoItem != nil || vm.selectedGif != nil || vm.pendingAudioURL != nil
+  }
+
+  func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
+    ComposerAttachmentScrollPolicy.editorMinHeight(
+      hasAttachments: hasActiveAttachments(vm: vm),
+      isCompactReply: usesCompactReplyLayout(vm: vm)
+    )
+  }
+
+  private func attachmentSnapshot(vm: PostComposerViewModel) -> ComposerAttachmentScrollPolicy.Snapshot {
+    let activeEntryID = vm.isThreadMode && vm.threadEntries.indices.contains(vm.currentThreadIndex)
+      ? vm.threadEntries[vm.currentThreadIndex].id
+      : nil
+    return ComposerAttachmentScrollPolicy.Snapshot(
+      claimToken: vm.editingClaim?.token,
+      isThreadMode: vm.isThreadMode,
+      activeThreadEntryID: activeEntryID,
+      imageCount: vm.mediaItems.count,
+      latestImageID: vm.mediaItems.last?.id,
+      videoItemID: vm.videoItem?.id,
+      selectedGifID: vm.selectedGif?.id,
+      pendingAudioURL: vm.pendingAudioURL
+    )
   }
 
   /// @ mention suggestions sit on top of the accessory bar, so they stay just above the keyboard
@@ -668,6 +739,7 @@ struct PostComposerViewUIKit: View {
   @ViewBuilder
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
     let avatarSize = usesCompactReplyLayout(vm: vm) ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+    let minHeight = editorMinHeight(vm: vm)
     HStack(alignment: .top, spacing: 12) {
       // Tappable avatar that opens account switcher
       Button(action: {
@@ -789,6 +861,7 @@ struct PostComposerViewUIKit: View {
           presentLinkCreation(vm: vm)
         },
         		allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
+        minEditorHeight: minHeight,
         onTextViewCreated: { textView in
           pcUIKitLogger.debug("PostComposerViewUIKit: Text view created")
           #if os(iOS)
@@ -796,7 +869,7 @@ struct PostComposerViewUIKit: View {
           #endif
         }
       )
-      .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
     }
     .padding(.horizontal, 16)
     .onAppear {
@@ -825,6 +898,12 @@ struct PostComposerViewUIKit: View {
   }
 }
 // MARK: - Isolated Keystroke Leaf Views (P175)
+
+private struct ComposerScrollViewportMetrics: Equatable {
+  let visibleMinY: CGFloat
+  let visibleMaxY: CGFloat
+  let visibleHeight: CGFloat
+}
 
 private struct ComposerPostToolbarButton: View {
   let vm: PostComposerViewModel
