@@ -124,14 +124,18 @@ enum MLSSpaceBlobLocator {
     environment: MLSEnvironment = .production
   ) async throws -> (responseCode: Int, data: Data?) {
     let locator = try parse(blobId)
-    guard let coordinator, coordinator.accountDid == (try await client.getDid()) else {
+    guard let coordinator else {
+      throw MLSSpaceBlobLocatorError.unauthorizedSpace
+    }
+    let accountDID = await coordinator.accountDid
+    guard accountDID == (try await client.getDid()) else {
       throw MLSSpaceBlobLocatorError.unauthorizedSpace
     }
     let spaceURI = locator.space.uriString()
     if locator.space.spaceType == MLSSpaceBlobFetcher.personalMailboxSpaceType {
       let status = try await coordinator.labyrinthStatus()
       guard LegacySpaceURI.normalized(status.mailboxSpaceUri) == spaceURI,
-            locator.repo.didString() == coordinator.accountDid else {
+            locator.repo.didString() == accountDID else {
         throw MLSSpaceBlobLocatorError.unauthorizedSpace
       }
     } else {
@@ -139,7 +143,7 @@ enum MLSSpaceBlobLocator {
       // the PDS to mint a token for a locator supplied by a message.
       guard let conversationID,
             locator.space.spaceType == MLSSpaceBlobFetcher.conversationSpaceType,
-            !MLSDeletedForMe(accountDID: coordinator.accountDid).isHidden(conversationID, latestMessageAt: nil)
+            !MLSDeletedForMe(accountDID: accountDID).isHidden(conversationID, latestMessageAt: nil)
       else {
         throw MLSSpaceBlobLocatorError.unauthorizedSpace
       }
@@ -164,7 +168,7 @@ enum MLSSpaceBlobLocator {
     return try await MLSSpaceBlobFetcher.shared.fetchEncryptedBlob(
       blobId: blobId,
       using: client,
-      authorizedAccountDID: coordinator.accountDid,
+      authorizedAccountDID: accountDID,
       actorDeviceId: actorDeviceId,
       environment: environment
     )
