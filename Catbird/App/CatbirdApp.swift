@@ -132,6 +132,15 @@ private var isCatbirdCatalog: Bool {
   #endif
 }
 
+private var isMacOSShellQA: Bool {
+  #if DEBUG && os(macOS)
+  ProcessInfo.processInfo.arguments.contains("-CatbirdMacShellQA")
+    || ProcessInfo.processInfo.arguments.contains("--macos-shell-qa")
+  #else
+  false
+  #endif
+}
+
 private var isFixtureGallery: Bool {
   #if DEBUG
   ProcessInfo.processInfo.arguments.contains("--fixture-gallery")
@@ -142,7 +151,7 @@ private var isFixtureGallery: Bool {
 
 /// Any presentation fixture: skips account bootstrap, MLS lifecycle, and URL handling.
 private var isPresentationUIFixture: Bool {
-  isCatbirdKitGallery || isCatbirdWebTilesQA || isCatbirdCatalog || isFixtureGallery || isConversationKindUIFixture || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture || isModerationUIFixture || isFeedPerformanceFixture
+  isCatbirdKitGallery || isCatbirdWebTilesQA || isCatbirdCatalog || isMacOSShellQA || isFixtureGallery || isConversationKindUIFixture || isEncryptedRequestUIFixture || isMessageRequestsUIFixture || isVideoFeedUIFixture || isSocialActionsUIFixture || isSettingsUIFixture || isOnboardingIntelUIFixture || isSceneRuntimeUIFixture || isInlineReplyUIFixture || isMessagesViewportUIFixture || isSearchTabReselectionUIFixture || isMessagesNavigationUIFixture || isModerationUIFixture || isFeedPerformanceFixture
 }
 
 private var isOnboardingIntelUIFixture: Bool {
@@ -1065,7 +1074,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
   // MARK: - macOS Window Scenes
   @SceneBuilder
   private var macOSWindowScenes: some Scene {
-    WindowGroup(id: "compose") {
+    WindowGroup(Text("New Post", comment: "macOS window title for Post Composer."), id: "compose") {
       CatbirdWindowRoot(
         appStateManager: appStateManager,
         onOpenURL: { url, scene in handleSceneURL(url, in: scene) },
@@ -1079,14 +1088,28 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
               appState: appState,
               editingSession: context.composerEditingSession
             )
-              .platformAgeProtected(.generalContent)
-              .frame(minWidth: 500, minHeight: 400)
+            .platformAgeProtected(.generalContent)
+            .frame(minWidth: 520, minHeight: 420)
           }
+          .applyTheme(appState.themeManager)
+          .fontManager(appState.fontManager)
+          .toastContainer(using: appState.toastManager)
+          .macOSThemedWindowSurface()
           .id(context.activityRegistrationID)
+        } else {
+          ContentUnavailableView {
+            Label("Sign In to Compose", systemImage: "square.and.pencil")
+          } description: {
+            Text("Sign in to your account in the main Catbird window to write a post.")
+          }
+          .frame(minWidth: 420, minHeight: 320)
         }
       }
     }
-    .defaultSize(width: 600, height: 500)
+    .windowStyle(.automatic)
+    .windowToolbarStyle(.unified)
+    .defaultSize(width: 620, height: 520)
+    .windowResizability(.contentMinSize)
 
     Window(Text("Settings", comment: "macOS window title for Settings."), id: "settings") {
       CatbirdWindowRoot(
@@ -1098,13 +1121,27 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
            let context = scene.context, !context.isInvalidated,
            context.accountDID == appState.userDID {
           SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
-            SettingsView()
+            MacOSSettingsView()
           }
+          .applyTheme(appState.themeManager)
+          .fontManager(appState.fontManager)
+          .toastContainer(using: appState.toastManager)
+          .macOSThemedWindowSurface()
           .id(context.activityRegistrationID)
+        } else {
+          ContentUnavailableView {
+            Label("Sign In to Manage Settings", systemImage: "gearshape")
+          } description: {
+            Text("Sign in to your account in the main Catbird window to configure preferences.")
+          }
+          .frame(minWidth: 420, minHeight: 320)
         }
       }
     }
-    .defaultSize(width: 700, height: 500)
+    .windowStyle(.automatic)
+    .windowToolbarStyle(.unified)
+    .defaultSize(width: 820, height: 600)
+    .windowResizability(.contentMinSize)
   }
   #endif
 
@@ -1168,6 +1205,12 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           #if DEBUG
           if isCatbirdCatalog {
             CatbirdCatalogHost()
+          } else if isMacOSShellQA {
+            #if os(macOS)
+            MacOSShellQAHost()
+            #else
+            EmptyView()
+            #endif
           } else if isCatbirdKitGallery {
             CatbirdKitGallery()
           } else if isCatbirdWebTilesQA {
@@ -1263,6 +1306,9 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     .windowToolbarStyle(.unified)
     .defaultSize(width: 1200, height: 800)
     .windowResizability(.contentMinSize)
+    .commands {
+      MacOSAppCommands(appStateManager: appStateManager)
+    }
     #endif
 
     #if os(macOS)

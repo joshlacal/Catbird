@@ -414,12 +414,19 @@ struct MLSImageView: View {
       )
 
       // Write original decrypted bytes to disk cache
-      guard !Task.isCancelled, await MLSImageCache.shared.put(
+      guard !Task.isCancelled else { return }
+      let cacheAcceptedImage = await MLSImageCache.shared.put(
         blobId: imageEmbed.blobId,
         userDID: userDID,
         imageData: plaintext,
         expectedRevision: cacheRevision
-      ) else { return }
+      )
+      guard !Task.isCancelled else { return }
+      guard cacheAcceptedImage else {
+        // A purge invalidated this load. Retry must fetch with a fresh revision.
+        loadState = .error(String(localized: "Could not load image"))
+        return
+      }
 
       // Decode and retain downsampled thumbnail
       guard let thumbnail = await MLSImageCache.shared.getThumbnail(

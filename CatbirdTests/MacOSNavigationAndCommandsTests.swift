@@ -1,0 +1,177 @@
+//
+//  MacOSNavigationAndCommandsTests.swift
+//  CatbirdTests
+//
+//  Verifies macOS sidebar mapping, feed title resolution, macOS Settings routing/filtering,
+//  and AppNavigationManager conversation deep-link routing.
+//
+
+import Foundation
+import Petrel
+import Testing
+@testable import Catbird
+
+@MainActor
+@Suite("macOS Navigation & Settings Polish")
+struct MacOSNavigationAndCommandsTests {
+
+  @Test("AppNavigationManager dispatches registered tab selection and settings presenter callbacks")
+  func navigationManagerDispatchesTabAndSettingsCallbacks() {
+    let manager = AppNavigationManager()
+    var selectedTabs: [Int] = []
+    manager.registerTabSelectionCallback { index in
+      selectedTabs.append(index)
+    }
+
+    manager.tabSelection?(2)
+    #expect(selectedTabs == [2])
+    #expect(manager.currentTabIndex == 2)
+
+    var presentedRoutes: [SettingsRoute] = []
+    manager.settingsPresenter = { route in
+      presentedRoutes.append(route)
+    }
+    manager.navigate(to: .settings(SettingsRoute(target: SettingsTarget(screen: .appearance))))
+    #expect(presentedRoutes.count == 1)
+    #expect(presentedRoutes.first?.target.screen == .appearance)
+  }
+
+  #if os(macOS)
+  @Test("SidebarItem maps canonical tab indices bidirectionally")
+  func sidebarItemTabIndexMapping() {
+    #expect(SidebarItem(tabIndex: 0) == .feed(.timeline))
+    #expect(SidebarItem(tabIndex: 1) == .search)
+    #expect(SidebarItem(tabIndex: 2) == .notifications)
+    #expect(SidebarItem(tabIndex: 3) == .profile)
+    #expect(SidebarItem(tabIndex: 4) == .chat)
+    #expect(SidebarItem(tabIndex: 99) == nil)
+
+    #expect(SidebarItem.feed(.timeline).tabIndex == 0)
+    #expect(SidebarItem.search.tabIndex == 1)
+    #expect(SidebarItem.notifications.tabIndex == 2)
+    #expect(SidebarItem.profile.tabIndex == 3)
+    #expect(SidebarItem.chat.tabIndex == 4)
+    #expect(SidebarItem.bookmarks.tabIndex == nil)
+  }
+
+  @Test("SidebarItem.resolvedFeedTitle prefers cached name and never leaks raw AT URIs")
+  func sidebarItemFeedTitleResolution() throws {
+    let feedURI = try ATProtocolURI(uriString: "at://did:plc:example123/app.bsky.feed.generator/whats-hot")
+    let listURI = try ATProtocolURI(uriString: "at://did:plc:example123/app.bsky.graph.list/design-team")
+
+    #expect(SidebarItem.resolvedFeedTitle(for: .feed(feedURI), cachedTitle: "Discover") == "Discover")
+    #expect(SidebarItem.resolvedFeedTitle(for: .feed(feedURI), cachedTitle: nil) == "whats-hot")
+    #expect(!SidebarItem.resolvedFeedTitle(for: .feed(feedURI), cachedTitle: nil).contains("at://"))
+    #expect(SidebarItem.resolvedFeedTitle(for: .list(listURI), cachedTitle: nil) == "design-team")
+    #expect(!SidebarItem.resolvedFeedTitle(for: .list(listURI), cachedTitle: nil).contains("at://"))
+  }
+
+  @Test("MacOSSettingsPane maps deep-linked subscreens to their root sidebar category")
+  func macOSSettingsRootPaneMapping() {
+    #expect(MacOSSettingsPane.rootPane(for: .accountDetails) == .screen(.accountSecurity))
+    #expect(MacOSSettingsPane.rootPane(for: .feedFiltering) == .screen(.feedsDiscovery))
+    #expect(MacOSSettingsPane.rootPane(for: .mutedAccounts) == .screen(.moderation))
+    #expect(MacOSSettingsPane.rootPane(for: .textReadability) == .screen(.accessibility))
+    #expect(MacOSSettingsPane.rootPane(for: .appIcon) == .screen(.appearance))
+    #expect(MacOSSettingsPane.rootPane(for: .providers) == .screen(.advanced))
+  }
+
+  @Test("MacOSSettingsPane search omits iOS-only App Icon and respects biometric availability")
+  func macOSSettingsSearchFiltering() {
+    let iconResults = MacOSSettingsPane.filteredSearchResults(for: "App Icon", supportsBiometrics: true)
+    #expect(iconResults.allSatisfy { $0.target.screen != .appIcon })
+
+    let lockWithoutBiometrics = MacOSSettingsPane.filteredSearchResults(
+      for: "Require App Unlock",
+      supportsBiometrics: false
+    )
+    #expect(lockWithoutBiometrics.allSatisfy { $0.target.control?.rawValue != "account.appLock" })
+
+    let lockWithBiometrics = MacOSSettingsPane.filteredSearchResults(
+      for: "Require App Unlock",
+      supportsBiometrics: true
+    )
+    #expect(lockWithBiometrics.contains { $0.target.control?.rawValue == "account.appLock" })
+  }
+
+  @Test("MacOSSettingsRouteCoordinator consumes pending target once")
+  func macOSSettingsRouteCoordinatorConsumesOnce() {
+    let coordinator = MacOSSettingsRouteCoordinator.shared
+    coordinator.request(SettingsRoute(target: SettingsTarget(screen: .appearance)))
+    let first = coordinator.consumeTarget()
+    let second = coordinator.consumeTarget()
+    #expect(first?.screen == .appearance)
+    #expect(second == nil)
+  }
+
+  @Test("macOSNonEmpty treats nil, empty, and whitespace-only display names as nil")
+  func macOSNonEmptyStringFallback() {
+    let nilName: String? = nil
+    let emptyName: String? = ""
+    let whitespaceName: String? = "   \n\t "
+    let realName: String? = "  Catbird Bot  "
+
+    #expect(nilName.macOSNonEmpty == nil)
+    #expect(emptyName.macOSNonEmpty == nil)
+    #expect(whitespaceName.macOSNonEmpty == nil)
+    #expect(realName.macOSNonEmpty == "Catbird Bot")
+  }
+
+  @Test("MacOSUnifiedSidebar preserves Timeline index when merging reordered pinned feeds")
+  func sidebarFeedReorderPreservesHiddenSlotPositions() {
+    // Custom feed pinned BEFORE Timeline (making customA the account's default feed).
+    let originalPinned = [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "following",
+      "at://did:plc:one/app.bsky.feed.generator/customB",
+      "at://did:plc:one/app.bsky.feed.generator/customC"
+    ]
+    let reorderedVisible = [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "at://did:plc:one/app.bsky.feed.generator/customC",
+      "at://did:plc:one/app.bsky.feed.generator/customB"
+    ]
+
+    let merged = MacOSUnifiedSidebar.mergingReorderedVisibleFeeds(
+      reorderedVisible,
+      into: originalPinned,
+      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
+    )
+
+    // Timeline remains at index 1 and customA remains the default first feed.
+    #expect(merged == [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "following",
+      "at://did:plc:one/app.bsky.feed.generator/customC",
+      "at://did:plc:one/app.bsky.feed.generator/customB"
+    ])
+
+    // Timeline at index 0 also stays at index 0.
+    let timelineFirst = ["following", "feed1", "feed2"]
+    let mergedFirst = MacOSUnifiedSidebar.mergingReorderedVisibleFeeds(
+      ["feed2", "feed1"],
+      into: timelineFirst,
+      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
+    )
+    #expect(mergedFirst == ["following", "feed2", "feed1"])
+  }
+
+  @Test("MacOSRefreshScope matches only notifications targeting the same sceneID")
+  func refreshScopeFiltersBySceneID() {
+    let windowA = UUID()
+    let windowB = UUID()
+
+    let matching = Notification(
+      name: .macOSRefreshActiveContent,
+      object: nil,
+      userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowA]
+    )
+    let unscoped = Notification(name: .macOSRefreshActiveContent, object: nil, userInfo: nil)
+
+    #expect(MacOSRefreshScope.matches(matching, sceneID: windowA))
+    #expect(!MacOSRefreshScope.matches(matching, sceneID: windowB))
+    #expect(!MacOSRefreshScope.matches(matching, sceneID: nil))
+    #expect(!MacOSRefreshScope.matches(unscoped, sceneID: windowA))
+  }
+  #endif
+}

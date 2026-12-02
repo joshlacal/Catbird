@@ -318,6 +318,7 @@ private struct TileLiveHeaderBar: View {
 
 private struct TileLiveChromeModifier: ViewModifier {
   let isExpandedSheet: Bool
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   func body(content: Content) -> some View {
     if isExpandedSheet {
@@ -325,7 +326,7 @@ private struct TileLiveChromeModifier: ViewModifier {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       content
-        .catbirdCard(.embed)
+        .catbirdCard(.embed, radius: embedCornerRadius)
     }
   }
 }

@@ -933,9 +933,6 @@ final class NativeFeedRowCoordinator {
     if let shadow = appState.postShadowManager.getShadow(forUri: uri), shadow.hasModifications {
       return appState.postShadowManager.mergeShadow(post: source)
     }
-    if !mergedPosts.isEmpty, let merged = mergedPosts[uri], merged.source == source {
-      return merged.displayed
-    }
     return source
   }
 
@@ -1009,6 +1006,16 @@ final class NativeFeedRowCoordinator {
         guard !Task.isCancelled, let self else { break }
         self.applyCoordinatedShadowUpdate(uri: uri, shadow: shadow)
       }
+    }
+  }
+
+  /// A cell dequeued early may have missed an engagement update while it was off screen.
+  func refreshActionBars(for cell: NativeFeedPostCell) {
+    if let uri = cell.postURI, let post = cell.postForShadowUpdate(uri: uri) {
+      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
+    }
+    if let uri = cell.parentPostURI, let post = cell.postForShadowUpdate(uri: uri) {
+      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
     }
   }
 

@@ -36,6 +36,11 @@ struct TileCardView: View {
   private let onOpenExternalURL: ((URL) -> Void)?
 
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
+
+  private var iconCornerRadius: Radius {
+    ConcentricCornerRadius.inner(outer: embedCornerRadius, inset: Space.md)
+  }
 
   init(
     tile: TileEmbedData,
@@ -99,7 +104,7 @@ struct TileCardView: View {
       }
       .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
       .contentShape(Rectangle())
-      .catbirdCard(.embed)
+      .catbirdCard(.embed, radius: embedCornerRadius)
     }
     .buttonStyle(.plain)
     .disabled(onActivate == nil)
@@ -169,7 +174,7 @@ struct TileCardView: View {
           }
         }
         .frame(width: AvatarSize.sm, height: AvatarSize.sm)
-        .catbirdClip(.sm)
+        .catbirdClip(iconCornerRadius)
       }
 
       VStack(alignment: .leading, spacing: Space.hairline) {
@@ -216,7 +221,7 @@ struct TileCardView: View {
   }
 
   private var tileIconPlaceholder: some View {
-    Radius.sm.shape
+    iconCornerRadius.shape
       .fill(catbirdTheme.surface(.elevated))
       .overlay(
         Image(systemName: "square.grid.2x2")

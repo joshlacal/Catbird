@@ -227,9 +227,10 @@ private struct BlockedContentCompactRow: View {
   /// The post whose thread a tap opens; nil when this direction offers no action.
   let tapTarget: EquatableBox<ATProtocolURI>?
   @Binding var path: NavigationPath
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   var body: some View {
-    let content = HStack(spacing: 6) {
+    let content = HStack(spacing: Space.xs) {
       Image(systemName: "hand.raised")
         .foregroundStyle(.secondary)
       Text(text)
@@ -238,8 +239,8 @@ private struct BlockedContentCompactRow: View {
         .lineLimit(2)
       Spacer(minLength: 0)
     }
-    .padding(12)
-    .catbirdCard(.panel, radius: .md)
+    .padding(Space.md)
+    .catbirdCard(.panel, radius: embedCornerRadius)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(text)
     .accessibilityHint(tapTarget != nil ? "Opens the blocked post's thread" : "")

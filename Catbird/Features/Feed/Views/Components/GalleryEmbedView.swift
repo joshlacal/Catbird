@@ -28,14 +28,14 @@ struct GalleryEmbedView: View {
   @State private var lastViewedIndex: Int = 0
   @State private var activeTransitionID: String?
   @Namespace private var imageTransition
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   #endif
 
   // MARK: - Constants
-  private static let cornerRadius: CGFloat = 10
-  private static let itemSpacing: CGFloat = 8
+  private static let itemSpacing: CGFloat = Space.sm
   private static let minItemAspectRatio: CGFloat = 2.0 / 3.0
   private static let maxItemAspectRatio: CGFloat = 3.0 / 2.0
   static let compactCarouselHeight: CGFloat = 200
@@ -151,7 +151,7 @@ struct GalleryEmbedView: View {
     let width = height * aspectRatio
 
     ZStack(alignment: .topTrailing) {
-      RoundedRectangle(cornerRadius: Self.cornerRadius)
+      embedCornerRadius.shape
         .fill(Color.gray.opacity(0.1))
         .frame(width: width, height: height)
 
@@ -163,21 +163,22 @@ struct GalleryEmbedView: View {
           viewImage: image,
           circle: circle,
           authorDID: authorDID,
+          cornerRadius: ConcentricCornerRadius.flushInnerCorner,
           shouldBlur: isBlurred
         )
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .catbirdClip(embedCornerRadius)
       } else if let cached = ImageLoadingManager.shared.pipeline.cache[request]?.image {
         Image(platformImage: cached)
           .resizable()
           .aspectRatio(contentMode: .fill)
           .frame(width: width, height: height)
-          .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
-          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: Self.cornerRadius))
-          .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+          .catbirdClip(embedCornerRadius)
+          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+          .contentShape(embedCornerRadius.shape)
           .matchedTransitionSource(id: image.id, in: imageTransition) { source in
             source
-              .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+              .clipShape(embedCornerRadius.shape)
           }
       } else {
         LazyImage(request: request) { state in
@@ -186,12 +187,12 @@ struct GalleryEmbedView: View {
               .resizable()
               .aspectRatio(contentMode: .fill)
               .frame(width: width, height: height)
-              .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
-              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: Self.cornerRadius))
-              .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+              .catbirdClip(embedCornerRadius)
+              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+              .contentShape(embedCornerRadius.shape)
               .matchedTransitionSource(id: image.id, in: imageTransition) { source in
                 source
-                  .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+                  .clipShape(embedCornerRadius.shape)
               }
           } else if state.error != nil {
             Image(systemName: "photo")
@@ -207,13 +208,12 @@ struct GalleryEmbedView: View {
       }
       if total > 1 {
         Text(verbatim: "\(index + 1)/\(total)")
-          .appFont(AppTextRole.caption2)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.caption2.weight(.medium))
           .foregroundStyle(.white)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 3)
-          .background(Color.black.opacity(0.55), in: Capsule())
-          .padding(6)
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.hairline)
+          .background(Color.black.opacity(0.55), in: Radius.capsule)
+          .padding(Space.xs)
           .allowsHitTesting(false)
       }
     }
@@ -292,26 +292,31 @@ struct GalleryEmbedView: View {
 
   @ViewBuilder
   private func circleGrid(images: [AppBskyEmbedImages.ViewImage], circle: CircleSummary) -> some View {
-    if images.count == 1, let first = images.first {
-      CircleMediaView(
-        viewImage: first,
-        circle: circle,
-        authorDID: authorDID,
-        shouldBlur: shouldBlur
-      )
-    } else {
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
-        ForEach(Array(images.enumerated()), id: \.element.id) { _, img in
-          CircleMediaView(
-            viewImage: img,
-            circle: circle,
-            authorDID: authorDID,
-            shouldBlur: shouldBlur
-          )
-          .frame(minHeight: 120)
+    Group {
+      if images.count == 1, let first = images.first {
+        CircleMediaView(
+          viewImage: first,
+          circle: circle,
+          authorDID: authorDID,
+          cornerRadius: ConcentricCornerRadius.flushInnerCorner,
+          shouldBlur: shouldBlur
+        )
+      } else {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Space.hairline) {
+          ForEach(Array(images.enumerated()), id: \.element.id) { _, img in
+            CircleMediaView(
+              viewImage: img,
+              circle: circle,
+              authorDID: authorDID,
+              cornerRadius: ConcentricCornerRadius.flushInnerCorner,
+              shouldBlur: shouldBlur
+            )
+            .frame(minHeight: 120)
+          }
         }
       }
     }
+    .catbirdClip(embedCornerRadius)
   }
 }
 

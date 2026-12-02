@@ -11,6 +11,7 @@ import SwiftUI
 @available(macOS 13.0, *)
 struct MacOSBlueskyConversationView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   let convoId: String
 
   @State private var dataSource: BlueskyConversationDataSource?
@@ -38,24 +39,26 @@ struct MacOSBlueskyConversationView: View {
           }
         )
       } else {
-        ProgressView("Loading...")
+        ProgressView("Loading…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .background(theme.surface(.canvas))
     .navigationTitle(conversationTitle)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xs) {
           Text(conversationTitle)
             .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
           if let badgeKind = conversationBadgeKind {
             VerificationBadgeView(kind: badgeKind)
               .appFont(AppTextRole.caption)
           }
           Image(systemName: "bubble.left.and.bubble.right")
-            .font(.system(size: 10))
-            .foregroundStyle(.secondary)
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.text(.secondary))
         }
       }
     }
@@ -114,7 +117,7 @@ struct MacOSBlueskyConversationView: View {
     }
     let otherMembers = convo.members.filter { $0.did.description != appState.userDID }
     if let first = otherMembers.first {
-      return first.displayName ?? first.handle.description
+      return first.displayName.macOSNonEmpty ?? first.handle.description
     }
     return String(localized: "Messages", comment: "Fallback navigation title for a direct message conversation on macOS")
   }

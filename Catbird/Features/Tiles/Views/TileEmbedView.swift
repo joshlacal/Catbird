@@ -142,6 +142,7 @@ struct TileEmbedView: View {
   @Environment(\.appSettings) private var appSettings
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
   @Environment(AppState.self) private var appState: AppState?
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(ActiveTileCoordinator.self) private var fallbackTileCoordinator: ActiveTileCoordinator?
@@ -298,7 +299,7 @@ struct TileEmbedView: View {
       .padding(.horizontal, Space.md)
       .padding(.bottom, Space.md)
     }
-    .catbirdCard(.embed)
+    .catbirdCard(.embed, radius: embedCornerRadius)
   }
 }
 

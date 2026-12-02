@@ -8,42 +8,64 @@ struct TrendingFeedContent: Equatable {
 
     var isEmpty: Bool { trends.isEmpty && videos.isEmpty }
 
+    struct LoadOutcome: Equatable {
+        var content: TrendingFeedContent
+        var trendsFailed: Bool
+        var videosFailed: Bool
+    }
+
     /// Loads both lists, reusing what Search or an earlier load fetched within
     /// `TrendingTopicListCache.freshAge` unless `force` (pull to refresh) asks for new ones.
     @MainActor
     static func load(appState: AppState, displayScale: CGFloat, force: Bool = false) async -> Self {
+        await loadOutcome(appState: appState, displayScale: displayScale, force: force).content
+    }
+
+    @MainActor
+    static func loadOutcome(appState: AppState, displayScale: CGFloat, force: Bool = false) async -> LoadOutcome {
         async let trends = loadTrends(appState: appState, displayScale: displayScale, force: force)
         async let videos = loadVideos(appState: appState, force: force)
-        return await Self(trends: trends, videos: videos)
+        let (trendsResult, videosResult) = await (trends, videos)
+        return LoadOutcome(
+            content: Self(trends: trendsResult.items, videos: videosResult.items),
+            trendsFailed: trendsResult.failed,
+            videosFailed: videosResult.failed
+        )
     }
 
     @MainActor
     private static func loadTrends(
         appState: AppState, displayScale: CGFloat, force: Bool
-    ) async -> [AppBskyUnspeccedDefs.TrendView] {
+    ) async -> (items: [AppBskyUnspeccedDefs.TrendView], failed: Bool) {
         guard appState.appSettings.showTrendingTopics, let client = appState.atProtoClient else {
-            return []
+            return ([], false)
         }
         let viewerDID = appState.userDID
         do {
             let trends = try await appState.trendingTopicMediaStore.fetchOrCoalesceTrends(for: viewerDID, force: force) {
                 let (_, output) = try await client.app.bsky.unspecced.getTrends(input: .init(limit: 10))
-                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+                    throw CancellationError()
+                }
                 return output?.trends ?? []
             }
-            guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+            guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+                return ([], false)
+            }
             appState.prefetchTopicPreviews(trends: trends, displayScale: displayScale, owner: .timeline)
-            return trends
+            return (trends, false)
         } catch {
-            // Never a stored list here: an empty set is what tells FeedStateManager to retry on the next appear.
-            return []
+            // Never a stored list here: an empty set plus `failed: true` tells FeedStateManager to retry on the next appear.
+            return ([], true)
         }
     }
 
     @MainActor
-    private static func loadVideos(appState: AppState, force: Bool) async -> [AppBskyFeedDefs.FeedViewPost] {
+    private static func loadVideos(
+        appState: AppState, force: Bool
+    ) async -> (items: [AppBskyFeedDefs.FeedViewPost], failed: Bool) {
         guard appState.appSettings.showTrendingVideos, let client = appState.atProtoClient else {
-            return []
+            return ([], false)
         }
         let viewerDID = appState.userDID
         do {
@@ -54,15 +76,19 @@ struct TrendingFeedContent: Equatable {
                     cursor: nil
                 )
                 let (_, response) = try await client.app.bsky.feed.getFeed(input: input)
-                // An empty answer is never cached: a response for an account that was switched away from is dropped.
-                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return [] }
+                guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+                    throw CancellationError()
+                }
                 return response?.feed ?? []
+            }
+            guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+                return ([], false)
             }
             // Previews the account's policy filters from lists are not kept; the
             // section re-filters with the live policy and covers moderated thumbnails.
-            return TrendingVideoModeration.listed(posts, policy: appState.moderationPolicy)
+            return (TrendingVideoModeration.listed(posts, policy: appState.moderationPolicy), false)
         } catch {
-            return []
+            return ([], true)
         }
     }
 }

@@ -20,6 +20,7 @@ struct HomeView: View {
 
   // Local state
   @State private var showingSettings = false
+  @State private var showsAdjacentDetail = false
   
   @State private var showingQuickFilter = false
 
@@ -49,7 +50,7 @@ struct HomeView: View {
       .onAppear {
         sceneContext.navigationManager.updateCurrentTab(0)
         // Sync isRootView on appear to recover from any stale or pre-populated state
-        let expectedIsRoot = navigationPath.wrappedValue.count == 0
+        let expectedIsRoot = navigationPath.wrappedValue.isEmpty || showsAdjacentDetail
         if isRootView != expectedIsRoot {
           isRootView = expectedIsRoot
         }
@@ -58,7 +59,7 @@ struct HomeView: View {
         // When returning to the Home tab, re-sync isRootView from navigation path
         if newTab == 0 {
           let currentPathCount = navigationPath.wrappedValue.count
-          let expectedIsRoot = currentPathCount == 0
+          let expectedIsRoot = currentPathCount == 0 || showsAdjacentDetail
           if isRootView != expectedIsRoot {
             isRootView = expectedIsRoot
             logger.debug("[\(id)] Synced isRootView to \(expectedIsRoot) on tab switch")
@@ -79,7 +80,7 @@ struct HomeView: View {
         // to recover from any state corruption during drawer navigation
         if !newValue {
           let tabPathCount = navigationPath.wrappedValue.count
-          if tabPathCount == 0 && !isRootView {
+          if (tabPathCount == 0 || showsAdjacentDetail) && !isRootView {
             isRootView = true
             logger.debug("[\(id)] Restored isRootView to true after drawer close")
           }
@@ -117,7 +118,10 @@ struct HomeView: View {
     }
     .navigationSplitViewStyle(.balanced)
     #else
-    AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
+    AdaptiveDetailNavigationStack(path: navigationPath, onDetailVisibilityChange: { isVisible in
+      showsAdjacentDetail = isVisible
+      isRootView = navigationPath.wrappedValue.isEmpty || isVisible
+    }) { listPath in
       feedContentView(navigationPath: listPath)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -245,7 +249,7 @@ struct HomeView: View {
   }
 
   private func handleNavigationChange(oldCount: Int, newCount: Int) {
-    let expectedIsRoot = (newCount == 0)
+    let expectedIsRoot = newCount == 0 || showsAdjacentDetail
     if isRootView != expectedIsRoot {
       isRootView = expectedIsRoot
     }

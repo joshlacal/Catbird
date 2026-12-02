@@ -1077,6 +1077,7 @@ private struct PostContentLayout: View {
         .accessibilityLabel("Post Options")
         .accessibilityAddTraits(.isButton)
     }
+    .platformBorderlessIconMenu()
   }
 
   // Reply indicator text

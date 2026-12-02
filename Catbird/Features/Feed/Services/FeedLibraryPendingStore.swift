@@ -14,6 +14,10 @@ final class FeedLibraryPendingStore {
     let uris: [String]
     let revision: UUID
   }
+  struct SavedOrder: Codable, Equatable {
+    let uris: [String]
+    let revision: UUID
+  }
 
   private let defaults: UserDefaults
   init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -61,6 +65,9 @@ final class FeedLibraryPendingStore {
     if let order = pinnedOrder(accountDID: accountDID) {
       pinned = Self.applyingPinnedOrder(order.uris, to: pinned)
     }
+    if let savedOrd = savedOrder(accountDID: accountDID) {
+      saved = Self.applyingSavedOrder(savedOrd.uris, to: saved)
+    }
   }
 
   func pinnedOrder(accountDID: String) -> PinnedOrder? {
@@ -80,6 +87,49 @@ final class FeedLibraryPendingStore {
     if let previous, let data = try? JSONEncoder().encode(previous) {
       defaults.set(data, forKey: orderKey(accountDID))
     } else { defaults.removeObject(forKey: orderKey(accountDID)) }
+  }
+
+  func savedOrder(accountDID: String) -> SavedOrder? {
+    guard let data = defaults.data(forKey: savedOrderKey(accountDID)) else { return nil }
+    return try? JSONDecoder().decode(SavedOrder.self, from: data)
+  }
+
+  @discardableResult
+  func recordSavedOrder(_ uris: [String], accountDID: String) -> SavedOrder {
+    let order = SavedOrder(uris: uris, revision: UUID())
+    if let data = try? JSONEncoder().encode(order) { defaults.set(data, forKey: savedOrderKey(accountDID)) }
+    return order
+  }
+
+  func completeSavedOrder(_ order: SavedOrder, accountDID: String, restoring previous: SavedOrder? = nil) {
+    guard savedOrder(accountDID: accountDID) == order else { return }
+    if let previous, let data = try? JSONEncoder().encode(previous) {
+      defaults.set(data, forKey: savedOrderKey(accountDID))
+    } else { defaults.removeObject(forKey: savedOrderKey(accountDID)) }
+  }
+
+  /// Preserve the slots of any entries absent from the requested order.
+  nonisolated static func applyingSavedOrder<Item>(
+    _ requested: [String], to existing: [Item], value: (Item) -> String
+  ) -> [Item] {
+    let requestedValues = Set(requested)
+    var remaining = existing.filter { requestedValues.contains(value($0)) }
+    var ordered: [Item] = []
+    for uri in requested {
+      if let index = remaining.firstIndex(where: { value($0) == uri }) {
+        ordered.append(remaining.remove(at: index))
+      }
+    }
+    ordered.append(contentsOf: remaining)
+    var iterator = ordered.makeIterator()
+    return existing.map { item in
+      guard requestedValues.contains(value(item)) else { return item }
+      return iterator.next() ?? item
+    }
+  }
+
+  nonisolated static func applyingSavedOrder(_ requested: [String], to existing: [String]) -> [String] {
+    applyingSavedOrder(requested, to: existing, value: { $0 })
   }
 
   /// An explicit order cannot add or remove membership, including unknown feeds.
@@ -112,10 +162,12 @@ final class FeedLibraryPendingStore {
   func clear(accountDID: String) {
     defaults.removeObject(forKey: key(accountDID))
     defaults.removeObject(forKey: orderKey(accountDID))
+    defaults.removeObject(forKey: savedOrderKey(accountDID))
   }
 
   private func key(_ accountDID: String) -> String { "feedLibrary.pendingIntents.\(accountDID)" }
   private func orderKey(_ accountDID: String) -> String { "feedLibrary.pendingPinnedOrder.\(accountDID)" }
+  private func savedOrderKey(_ accountDID: String) -> String { "feedLibrary.pendingSavedOrder.\(accountDID)" }
   private func write(_ entries: [Entry], accountDID: String) {
     // Entry contains only nonoptional strings/enums/UUIDs; encoding cannot fail.
     guard let data = try? JSONEncoder().encode(entries) else { return }

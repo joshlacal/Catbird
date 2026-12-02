@@ -246,7 +246,7 @@ struct HashtagView: View {
     /// Removes posts from muted or blocked accounts, muted words and hidden labels.
     private func applyModeration(to posts: [AppBskyFeedDefs.PostView]) async -> [AppBskyFeedDefs.PostView] {
         let settings = await appState.buildFilterSettings()
-        return await Self.contentFilterService.filterPostViews(posts, settings: settings)
+        return await Self.contentFilterService.filterSearchPostViews(posts, settings: settings)
     }
     
     private func loadPosts() async {

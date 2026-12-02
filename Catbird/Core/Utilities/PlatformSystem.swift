@@ -211,7 +211,11 @@ public struct PlatformApplication {
       applicationActivities: nil
     )
     
-    if let window = mainWindow {
+    let presentationWindow = sourceView == nil ? mainWindow : sourceView?.window
+    if let window = presentationWindow, var presenter = window.rootViewController {
+      while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+        presenter = presented
+      }
       // Configure for iPad popover presentation if needed
       if let popover = activityVC.popoverPresentationController {
         if let sourceView = sourceView {
@@ -224,7 +228,7 @@ public struct PlatformApplication {
         }
       }
       
-      window.rootViewController?.present(activityVC, animated: true) {
+      presenter.present(activityVC, animated: true) {
         completion?()
       }
     }

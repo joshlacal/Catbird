@@ -723,6 +723,7 @@ private struct ThreadMainPostOptionsMenu: View {
         .accessibilityAddTraits(.isButton)
 
     }
+    .platformBorderlessIconMenu()
   }
 }
 

@@ -549,6 +549,28 @@ struct DraftSyncTranslationTests {
     #expect(viewModel.thumbnailURLs.map(\.absoluteString) == [coverPath, threadPath])
   }
 
+  @Test("Preview text falls through empty thread entry text to media, quote, or reply labels")
+  func previewTextFallsThroughEmptyThreadEntry() {
+    let image = makeImage(path: "file:///tmp/photo.jpg")
+    let emptyEntryWithImage = makeEntry(text: "", mediaItems: [image])
+    let imageOnly = makeDraft(postText: "", mediaItems: [image], threadEntries: [emptyEntryWithImage])
+    #expect(!DraftPost.previewText(for: imageOnly).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+    let quoteOnly = makeDraft(
+      postText: "",
+      threadEntries: [makeEntry(text: "")],
+      quotedPostURI: "at://did:plc:author/app.bsky.feed.post/3k4duaz5vfs2b"
+    )
+    #expect(!DraftPost.previewText(for: quoteOnly).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+    let replyOnly = makeDraft(
+      postText: "   ",
+      threadEntries: [makeEntry(text: "")],
+      parentPostURI: "at://did:plc:author/app.bsky.feed.post/3k4duaz5vfs2b"
+    )
+    #expect(!DraftPost.previewText(for: replyOnly).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
   @Test("Video caption round trip preserves language, filename, and content")
   func videoCaptionRoundTripPreservesLanguageFilenameAndContent() throws {
     let caption = VideoCaption(
