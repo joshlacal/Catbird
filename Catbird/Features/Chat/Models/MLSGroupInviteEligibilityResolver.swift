@@ -9,9 +9,9 @@ import Petrel
 enum MLSGroupInviteBucket: String, Equatable, Hashable, Sendable, CaseIterable {
   /// Capable, not blocked, and `allowIncoming == .all` or (`allowIncoming == .following` && target follows viewer).
   case directNativeInvite
-  /// Not blocked; either not yet enrolled in Catbird encrypted chat OR `allowIncoming == .following` without following viewer.
+  /// Neither blocked nor opted out, and unable to receive a direct native invitation.
   case scopedInviteLink
-  /// Capable and not blocked, but explicitly opted out via `allowIncoming == .none` (`2a`).
+  /// Explicitly opted out via `allowIncoming == .none` (`2a`).
   case excludedAllowIncomingNone
   /// Blocked in either direction (direct block or list block).
   case excludedBlocked
@@ -73,17 +73,17 @@ enum MLSGroupSmartSplit {
       return .excludedBlocked
     }
 
-    guard let info = capabilityInfo, info.capability.isCapable else {
-      return .scopedInviteLink
-    }
-
-    switch info.allowIncoming ?? .all {
-    case .all:
-      return .directNativeInvite
-    case .following:
-      return rel.targetFollowsViewer ? .directNativeInvite : .scopedInviteLink
-    case .none:
+    let policy = capabilityInfo?.allowIncoming ?? .all
+    let isCapable = capabilityInfo?.isCapable == true
+    switch (policy, isCapable) {
+    case (.none, _):
       return .excludedAllowIncomingNone
+    case (.all, true):
+      return .directNativeInvite
+    case (.following, true) where rel.targetFollowsViewer:
+      return .directNativeInvite
+    default:
+      return .scopedInviteLink
     }
   }
 

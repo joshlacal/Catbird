@@ -122,7 +122,7 @@ struct MLSInviteLinksAndSmartSplitTests {
       "did:plc:scoped-not-followed": .init(capability: .capable, allowIncoming: .following),
       "did:plc:scoped-incapable": .init(capability: .incapable(.missingDeclaration), allowIncoming: nil),
       "did:plc:scoped-unknown": .init(capability: .unknown(.network), allowIncoming: nil),
-      "did:plc:excluded-none": .init(capability: .capable, allowIncoming: .none),
+      "did:plc:excluded-none": .init(capability: .capable, allowIncoming: .some(.none)),
       "did:plc:excluded-blocked": .init(capability: .capable, allowIncoming: .all),
     ]
 
@@ -149,6 +149,25 @@ struct MLSInviteLinksAndSmartSplitTests {
     #expect(result.totalEligibleCount == 5)
     #expect(result.hasScopedLinks)
     #expect(result.hasExcluded)
+  }
+
+  @Test(
+    "Smart Split excludes a declared opt-out even if device capability is unavailable",
+    arguments: [MLSChatCapability.unknown(.incompleteDeviceListing), .incapable(.noDevices)]
+  )
+  func smartSplitRespectsKnownOptOutWithoutCapability(_ capability: MLSChatCapability) {
+    let did = "did:plc:declared-opt-out"
+    let info = MLSChatCapabilityInfo(capability: capability, allowIncoming: .some(.none))
+
+    let result = MLSGroupSmartSplit.classify(
+      orderedDIDs: [did],
+      capabilities: [did: info],
+      relationships: [did: .init(targetFollowsViewer: true, isBlocked: false)]
+    )
+
+    #expect(result.excludedAllowIncomingNone == [did])
+    #expect(result.scopedInviteLink.isEmpty)
+    #expect(result.directNativeInvite.isEmpty)
   }
 
   // MARK: - Auto-Title & 99-Member Prefill Cap
