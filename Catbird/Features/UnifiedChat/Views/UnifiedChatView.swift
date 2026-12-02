@@ -47,13 +47,15 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
     }
   }
 
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
   @State private var unsendStatus: UnsendStatus?
 
   var body: some View {
     chatContent
-      .chatConversationHeaderOverhang(onTap: headerAvatar == nil ? nil : onHeaderTap)
+      .chatConversationHeaderOverhang(isActive: headerAvatar != nil, onTap: onHeaderTap)
       .navigationTitle(title)
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
@@ -67,10 +69,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
           }
         } else if kind.showsLock {
           ToolbarItem(placement: .principal) {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.xs) {
               Image(systemName: "lock.fill")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(catbirdTheme.semantic(.encryptionShield))
                 .accessibilityHidden(true)
               Text(title)
                 .appFont(AppTextRole.headline)
@@ -95,9 +97,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
             Image(systemName: unsendStatus.systemImage)
           }
           .appFont(AppTextRole.footnote)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 8)
-          .background(.regularMaterial, in: Capsule())
+          .padding(.horizontal, Space.md)
+          .padding(.vertical, Space.sm)
+          .catbirdGlass(.regular, in: Capsule())
+          .padding(.top, headerAvatar == nil ? Space.sm : ChatConversationHeaderMetrics.overhang + Space.sm)
           .accessibilityLabel(Text(unsendStatus.message))
           .accessibilityIdentifier("mls-unsend-status")
         }

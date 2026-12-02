@@ -29,6 +29,7 @@ struct MessagesViewportValidationFixture: View {
       .map { String($0.dropFirst(prefix.count)) }
   }
   private static var isPresentationFixture: Bool { presentationScenario != nil }
+  private static let hasHeader = ProcessInfo.processInfo.arguments.contains("--messages-header")
 
   @State private var presentationNarrow = false
   @State private var presentationLargeText = false
@@ -110,12 +111,13 @@ struct MessagesViewportValidationFixture: View {
           .environment(\.fontManager, account.fontManager)
           .environment(\.openURL, OpenURLAction { _ in .discarded })
           .chatConversationHeaderOverhang(
-            onTap: ProcessInfo.processInfo.arguments.contains("--messages-header") ? { NSLog("Messages fixture: chat header tapped") } : nil
+            isActive: Self.hasHeader,
+            onTap: Self.hasHeader ? { NSLog("Messages fixture: chat header tapped") } : nil
           )
           .navigationTitle(Text(verbatim: source.messages.count == 2 ? "Short local chat" : "Long local chat"))
           .toolbarTitleDisplayMode(.inline)
           .toolbar {
-            if ProcessInfo.processInfo.arguments.contains("--messages-header") {
+            if Self.hasHeader {
               ToolbarItem(placement: .principal) {
                 ChatConversationHeader(
                   title: "Local peer",

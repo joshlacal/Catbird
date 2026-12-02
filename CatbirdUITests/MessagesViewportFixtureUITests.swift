@@ -12,6 +12,19 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
   }
 
+  func testTranscriptExtendsBehindGlassHeaderWithTopClearance() throws {
+    let app = try launchFixture(showHeader: true)
+    try moveToEdge(.top, app: app)
+    let sample = try settled(app)
+    let navigationBar = app.navigationBars.firstMatch
+    XCTAssertTrue(navigationBar.exists)
+    let barBottom = Double(navigationBar.frame.maxY)
+    XCTAssertLessThan(sample.collectionFrame.y, barBottom - sample.epsilon)
+    XCTAssertGreaterThan(sample.collectionFrame.y - sample.legalTop, barBottom + sample.epsilon)
+    assertFooterReservation(sample)
+    capture("Transcript below the header at rest", app: app)
+  }
+
   func testLongTranscriptComposerGlassAndKeyboardGrowth() throws {
     let app = try launchFixture()
     let original = try settled(app)
@@ -463,11 +476,14 @@ final class MessagesViewportFixtureUITests: XCTestCase {
   private enum Edge { case top, bottom }
   private enum DragSurface: String { case center, gutter }
 
-  private func launchFixture(short: Bool = false, alignmentScenario: String? = nil) throws -> XCUIApplication {
+  private func launchFixture(
+    short: Bool = false, alignmentScenario: String? = nil, showHeader: Bool = false
+  ) throws -> XCUIApplication {
     let app = XCUIApplication()
     // This is the launch-only argument domain, never a persistent defaults edit.
     app.launchArguments = ["--messages-viewport-validation-fixture", "-defaultComposerLanguage", "en"]
       + (short ? ["--messages-viewport-short"] : [])
+      + (showHeader ? ["--messages-header"] : [])
     if let alignmentScenario {
       app.launchArguments += ["--messages-composer-alignment", "--messages-composer-scenario=" + alignmentScenario]
     }
@@ -757,9 +773,10 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     XCTAssertTrue(sample.bounces, file: file, line: line)
     XCTAssertTrue(sample.alwaysBounceVertical, file: file, line: line)
     XCTAssertFalse(sample.adjustsInsetAutomatically, file: file, line: line)
-    XCTAssertEqual(sample.insetBottom, sample.footerFrame.height, accuracy: sample.epsilon, file: file, line: line)
-    XCTAssertEqual(sample.adjustedInsetBottom, sample.footerFrame.height, accuracy: sample.epsilon, file: file, line: line)
-    XCTAssertEqual(sample.collectionFrame.maxY, sample.footerFrame.maxY, accuracy: sample.epsilon, file: file, line: line)
+    // The transcript can extend past the footer into the bottom safe area.
+    XCTAssertGreaterThanOrEqual(
+      sample.collectionFrame.maxY + sample.epsilon, sample.footerFrame.maxY, file: file, line: line)
+    XCTAssertEqual(sample.adjustedInsetBottom, sample.insetBottom, accuracy: sample.epsilon, file: file, line: line)
     XCTAssertEqual(sample.collectionFrame.maxY - sample.adjustedInsetBottom, sample.footerFrame.y,
       accuracy: sample.epsilon, file: file, line: line)
     XCTAssertGreaterThanOrEqual(sample.offsetY, sample.legalTop - sample.epsilon, file: file, line: line)
