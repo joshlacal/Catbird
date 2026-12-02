@@ -2,151 +2,122 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
+/// Step 2 of Welcome Onboarding ("Choose Topics"):
+/// Unified free-text topic search + first-party Topic Lenses + public Bluesky activity groups.
 struct SceneExplorerBeatView: View {
   @Bindable var viewModel: SceneOnboardingViewModel
+  var onContinueToSetup: (() -> Void)?
+
+  @Environment(\.catbirdTheme) private var theme
 
   private static let quickSearchSuggestions = [
-    "swiftui",
-    "indie games",
-    "urbanism",
-    "film photography",
-    "sci-fi books",
-    "astronomy",
+    "interior decorators",
+    "chicken news",
+    "Netflix",
+    "houseplants",
+    "Bake Off",
+    "SwiftUI",
   ]
 
   private let gridColumns = [
-    GridItem(.adaptive(minimum: 290, maximum: 440), spacing: 14, alignment: .top)
+    GridItem(.adaptive(minimum: 296, maximum: 460), spacing: Space.md, alignment: .top),
   ]
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: Space.lg) {
         heroHeader
+
         if let errorMsg = viewModel.errorBannerMessage {
-          HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundStyle(.orange)
-            Text(errorMsg)
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.primary)
-              .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Button("Retry") {
-              Task { await viewModel.reloadInitialCatalog() }
-            }
-            .buttonStyle(.catbird(.tonal, size: .sm))
-            .accessibilityIdentifier("intel.explorer.retry")
-          }
-          .padding(12)
-          .catbirdCard(.notice(.warning))
+          CatbirdNotice(
+            tone: .warning,
+            message: Text(errorMsg),
+            actionTitle: Text("Retry"),
+            action: { Task { await viewModel.reloadInitialCatalog() } }
+          )
+          .accessibilityIdentifier("intel.explorer.retry")
         }
-        searchAndSuggestionsSection
+
+        searchAndTopicIntentSection
+        topicLensesStrip
         macroCategoryStrip
         sceneSubfilterStrip
 
-        if !viewModel.warmStartCommunities.isEmpty && viewModel.searchQuery.isEmpty && viewModel.selectedMacroCategory == .all {
-          warmStartOrbitSection
+        if !viewModel.warmStartCommunities.isEmpty
+          && viewModel.trimmedSearchQuery.isEmpty
+          && viewModel.selectedMacroCategory == .all
+        {
+          relatedGroupsSection
         }
 
         communitiesGridSection
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
-      .padding(.bottom, 128)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.sm)
+      .padding(.bottom, Space.x6l * 2)
       .frame(maxWidth: 1040)
       .frame(maxWidth: .infinity)
     }
     .scrollDismissesKeyboard(.interactively)
     .safeAreaInset(edge: .bottom) {
-      orbitSelectionDock
+      selectionBottomDock
     }
+    .accessibilityIdentifier("intel.beat.explorer")
   }
 
-  // MARK: - Hero Header
+  // MARK: - Header
 
   private var heroHeader: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        if viewModel.totalCommunitiesCount > 0 {
-          CatbirdBadge(
-            Text("\(viewModel.totalCommunitiesCount) Live Communities", comment: "Badge count of live communities in scene explorer."),
-            systemImage: "sparkles", tone: .accent)
-        } else {
-          CatbirdBadge(
-            Text("Living Network Map", comment: "Badge title in scene explorer when count is loading."),
-            systemImage: "sparkles", tone: .accent)
-        }
-
-        if viewModel.boostedCount > 0 {
-          CatbirdBadge(
-            Text("\(viewModel.boostedCount) Boosted 2×", comment: "Badge count of heart-boosted 2x scenes in explorer."),
-            systemImage: "heart.fill", tone: .accent)
-        }
+    VStack(alignment: .leading, spacing: Space.sm) {
+      if viewModel.boostedCount > 0 {
+        CatbirdBadge(
+          Text("\(viewModel.boostedCount) prioritized 2×", comment: "Badge count of 2x-weighted groups."),
+          systemImage: "heart.fill",
+          tone: .accent
+        )
       }
 
-      Text("Find Your Corner of the Network")
-        .appFont(AppTextRole.title2)
-        .fontWeight(.bold)
-        .foregroundStyle(.primary)
+      Text("Choose Topics")
+        .appFont(AppTextRole.title2.weight(.bold))
+        .foregroundStyle(theme.text(.primary))
 
-      Text("Pick scenes that spark your curiosity. Tap the heart to double-weight favorites, or peek inside any card to read real posts before choosing.")
+      Text("Grouped automatically from public Bluesky activity. Preview posts before following.")
         .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.text(.secondary))
         .fixedSize(horizontal: false, vertical: true)
     }
   }
 
-  // MARK: - Search & Quick Chips
+  // MARK: - Search / Free-Text Topic Intent Section
 
-  private var searchAndSuggestionsSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
-
-        TextField(
-          "Search subcultures, tools, genres, cities…",
-          text: Binding(
-            get: { viewModel.searchQuery },
-            set: { viewModel.updateSearchQuery($0) }
-          )
-        )
-        .textFieldStyle(.plain)
-        .autocorrectionDisabled()
-        .submitLabel(.search)
-        .onSubmit {
+  private var searchAndTopicIntentSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdTextField(
+        text: Binding(
+          get: { viewModel.searchQuery },
+          set: { viewModel.updateSearchQuery($0) }
+        ),
+        prompt: String(
+          localized: "Search or add any topic: interior design, chickens, Netflix, SwiftUI…",
+          comment: "Search and free-text topic prompt in Choose Topics step."
+        ),
+        leadingSystemImage: "magnifyingglass",
+        autocorrectionDisabled: true,
+        submitLabel: .search,
+        onSubmit: {
           Task { await viewModel.performSearchNow() }
         }
-        .accessibilityIdentifier("intel.search.field")
-
-        if viewModel.isSearching {
-          ProgressView()
-            .controlSize(.small)
-        } else if !viewModel.searchQuery.isEmpty {
-          CatbirdIconButton(
-            systemImage: "xmark.circle.fill",
-            label: Text("Clear search"),
-            kind: .quiet,
-            size: .sm
-          ) {
-            viewModel.updateSearchQuery("")
-          }
-        }
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
-      .adaptiveGlassEffect(
-        style: .regular,
-        in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-        interactive: true
       )
+      .accessibilityIdentifier("intel.search.field")
 
-      if viewModel.searchQuery.isEmpty {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
-            Text("Try:")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+      if !viewModel.trimmedSearchQuery.isEmpty {
+        instantTopicMatchCard
+      } else {
+        ScrollView(.horizontal) {
+          HStack(spacing: Space.sm) {
+            Text("Examples:")
+              .appFont(AppTextRole.caption.weight(.semibold))
+              .foregroundStyle(theme.text(.secondary))
 
             ForEach(Self.quickSearchSuggestions, id: \.self) { term in
               CatbirdChip(
@@ -161,44 +132,143 @@ struct SceneExplorerBeatView: View {
             }
           }
         }
+        .scrollIndicators(.hidden)
       }
     }
   }
 
-  // MARK: - Macro-Category Filter Strip
+  private var instantTopicMatchCard: some View {
+    let query = viewModel.trimmedSearchQuery
+    let matchedLenses = viewModel.matchedSearchTopicLenses
+    let isTopicAdded = viewModel.customTopics.contains {
+      $0.caseInsensitiveCompare(query) == .orderedSame
+    }
 
-  private var macroCategoryStrip: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(OnboardingMacroCategory.allCases) { category in
-          let isSelected = viewModel.selectedMacroCategory == category
-          CatbirdChip(
-            title: Text(category.title),
-            systemImage: category.symbolName,
-            isSelected: isSelected,
-            size: .md,
-            action: { Task { await viewModel.selectMacroCategory(category) } }
-          )
-          .accessibilityIdentifier("intel.category.\(category.id)")
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "pin.circle.fill")
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.accentText)
+          .accessibilityHidden(true)
+
+        Text(
+          matchedLenses.isEmpty
+            ? String(localized: "Save “\(query)” as an interest", comment: "Prompt to save a free-text topic as an interest.")
+            : String(localized: "Topic feed matching “\(query)”", comment: "Heading when a typed query matches a Topic Lens feed.")
+        )
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
+
+        Spacer(minLength: Space.xs)
+
+        if viewModel.isSearching {
+          BirdSpinner(size: IconSize.lg)
         }
       }
+
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.sm) {
+          ForEach(matchedLenses) { lens in
+            let isLensSelected = viewModel.selectedTopicLenses.contains(lens)
+            CatbirdChip(
+              title: Text(lens.displayName),
+              systemImage: isLensSelected ? "checkmark.circle.fill" : "pin.fill",
+              isSelected: isLensSelected,
+              size: .md,
+              action: {
+                viewModel.toggleTopicLens(lens)
+              }
+            )
+            .accessibilityIdentifier("intel.search.lens.\(lens.slug)")
+          }
+
+          CatbirdChip(
+            title: isTopicAdded
+              ? Text("Saved “\(query)”", comment: "Chip state showing typed topic was saved.")
+              : Text("Add “\(query)”", comment: "Chip action to add typed topic as an interest."),
+            systemImage: isTopicAdded ? "checkmark" : "plus",
+            isSelected: isTopicAdded,
+            size: .md,
+            action: {
+              if isTopicAdded {
+                viewModel.removeCustomTopic(query)
+              } else {
+                viewModel.addCurrentSearchAsTopic()
+              }
+            }
+          )
+          .accessibilityIdentifier("intel.search.addTopic")
+        }
+      }
+      .scrollIndicators(.hidden)
+    }
+    .padding(Space.md)
+    .catbirdCard(.panel)
+  }
+
+  // MARK: - Topic Lenses Strip
+
+  private var topicLensesStrip: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(
+        "Topic Feeds",
+        subtitle: "Pin topic feeds to your home bar — no follows required"
+      )
+
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.sm) {
+          ForEach(OnboardingTopicLens.allCases) { lens in
+            let isSelected = viewModel.selectedTopicLenses.contains(lens)
+            CatbirdChip(
+              title: Text(lens.shortChipTitle),
+              systemImage: lens.symbolName,
+              isSelected: isSelected,
+              size: .md,
+              action: { viewModel.toggleTopicLens(lens) }
+            )
+            .accessibilityIdentifier("intel.topicLens.\(lens.slug)")
+          }
+        }
+      }
+      .scrollIndicators(.hidden)
     }
   }
 
-  // MARK: - Scene Sub-Filter Strip
+  // MARK: - Category & Sub-Group Filter Strips
+
+  private var macroCategoryStrip: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader("Public Activity Groups")
+
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.sm) {
+          ForEach(OnboardingMacroCategory.allCases) { category in
+            let isSelected = viewModel.selectedMacroCategory == category
+            CatbirdChip(
+              title: Text(category.title),
+              systemImage: category.symbolName,
+              isSelected: isSelected,
+              size: .md,
+              action: { Task { await viewModel.selectMacroCategory(category) } }
+            )
+            .accessibilityIdentifier("intel.category.\(category.id)")
+          }
+        }
+      }
+      .scrollIndicators(.hidden)
+    }
+  }
 
   @ViewBuilder
   private var sceneSubfilterStrip: some View {
-    let scenes = viewModel.filteredScenes
-    if viewModel.selectedMacroCategory != .all && !scenes.isEmpty {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          ForEach(scenes, id: \.sceneSlug) { scene in
+    let subScenes = viewModel.filteredScenes
+    if viewModel.selectedMacroCategory != .all && !subScenes.isEmpty {
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.sm) {
+          ForEach(subScenes, id: \.sceneSlug) { scene in
             let isSelected = viewModel.selectedSceneSlug == scene.sceneSlug
             CatbirdChip(
-              title: Text(verbatim: scene.sceneTitle) + Text(verbatim: " ")
-                + Text(scene.cardCount, format: .number)
-                  .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary),
+              title: Text(verbatim: "\(scene.sceneTitle) · \(scene.cardCount)"),
               systemImage: scene.symbolName,
               isSelected: isSelected,
               size: .sm,
@@ -207,25 +277,21 @@ struct SceneExplorerBeatView: View {
           }
         }
       }
+      .scrollIndicators(.hidden)
     }
   }
 
-  // MARK: - Warm-Start Orbit Strip
+  // MARK: - Related Groups Strip
 
-  private var warmStartOrbitSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 6) {
-        Image(systemName: "sparkles.rectangle.stack.fill")
-          .foregroundStyle(Color.accentColor)
-        Text("From Your Orbit")
-          .appFont(AppTextRole.headline)
-        Text("Based on accounts you already follow")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-      }
+  private var relatedGroupsSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(
+        "Related to Accounts You Follow",
+        subtitle: "Groups overlapping with accounts you already follow"
+      )
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 12) {
+      ScrollView(.horizontal) {
+        HStack(spacing: Space.md) {
           ForEach(viewModel.warmStartCommunities, id: \.communityId) { community in
             CommunityCardTileView(
               community: community,
@@ -239,46 +305,52 @@ struct SceneExplorerBeatView: View {
               onPeek: { Task { await viewModel.openPeek(for: community) } },
               onAppear: { viewModel.requestSampleProfiles(for: community) }
             )
-            .frame(width: 300)
+            .frame(width: 304)
           }
         }
       }
+      .scrollIndicators(.hidden)
     }
   }
 
-  // MARK: - Main Grid
+  // MARK: - Groups Grid
 
   @ViewBuilder
   private var communitiesGridSection: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.sm) {
         Text(gridSectionTitle)
           .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
         Spacer()
-        Text("\(viewModel.displayedCommunities.count) shown", comment: "Count of community cards currently displayed in explorer grid.")
-          .appFont(AppTextRole.caption)
-          .monospacedDigit()
-          .foregroundStyle(.secondary)
+        if !viewModel.displayedCommunities.isEmpty {
+          Text("\(viewModel.displayedCommunities.count) groups", comment: "Count of community cards currently displayed in grid.")
+            .appFont(AppTextRole.caption.monospaced())
+            .foregroundStyle(theme.text(.secondary))
+        }
       }
 
       if viewModel.isLoadingCatalog {
-        VStack(spacing: 14) {
-          ProgressView()
-          Text("Mapping live communities…")
+        VStack(spacing: Space.md) {
+          BirdSpinner()
+          Text("Loading public activity groups…")
             .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        .padding(.vertical, Space.x4l)
       } else if viewModel.displayedCommunities.isEmpty {
-        ContentUnavailableView(
-          "No Matching Scenes",
-          systemImage: "sparkle.magnifyingglass",
-          description: Text("Try a broader term like “design”, “linux”, “anime”, or clear filters.")
+        CatbirdNotice(
+          tone: .info,
+          title: Text("No Matching Activity Groups"),
+          message: Text("Tap Add above to save this topic and pin matching topic feeds, or try another search term."),
+          actionTitle: viewModel.canAddCurrentSearchAsTopic ? Text("Add Topic") : nil,
+          action: viewModel.canAddCurrentSearchAsTopic
+            ? { viewModel.addCurrentSearchAsTopic() }
+            : nil
         )
-        .padding(.vertical, 28)
       } else {
-        LazyVGrid(columns: gridColumns, spacing: 14) {
+        LazyVGrid(columns: gridColumns, spacing: Space.md) {
           ForEach(viewModel.displayedCommunities, id: \.communityId) { community in
             CommunityCardTileView(
               community: community,
@@ -299,93 +371,152 @@ struct SceneExplorerBeatView: View {
   }
 
   private var gridSectionTitle: String {
-    if !viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return String(localized: "Search Results", comment: "Section header in scene explorer when showing search results.")
+    if !viewModel.trimmedSearchQuery.isEmpty {
+      return String(localized: "Matching Groups", comment: "Section header when showing search results.")
     }
     if viewModel.selectedMacroCategory != .all {
       return viewModel.selectedMacroCategory.title
     }
-    return String(localized: "Diverse Scenes Across Bluesky", comment: "Default section header for featured scenes in scene explorer.")
+    return String(localized: "Featured Groups", comment: "Default section header for groups in topic picker.")
   }
 
-  // MARK: - Floating Liquid Glass Orbit Dock
+  // MARK: - Bottom Liquid Glass Dock
 
-  private var orbitSelectionDock: some View {
-    VStack(spacing: 10) {
-      if !viewModel.selectedCommunities.isEmpty {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
+  private var selectionBottomDock: some View {
+    let hasPickedChips = !viewModel.selectedTopicLenses.isEmpty
+      || !viewModel.customTopics.isEmpty
+      || !viewModel.selectedBlueskyInterests.isEmpty
+      || !viewModel.selectedCommunities.isEmpty
+
+    return VStack(spacing: Space.sm) {
+      if hasPickedChips {
+        ScrollView(.horizontal) {
+          HStack(spacing: Space.sm) {
+            ForEach(OnboardingTopicLens.allCases.filter { viewModel.selectedTopicLenses.contains($0) }) { lens in
+              CatbirdChip(
+                title: Text(lens.shortChipTitle),
+                systemImage: "pin.fill",
+                isSelected: true,
+                size: .sm,
+                action: { viewModel.toggleTopicLens(lens) }
+              )
+            }
+
+            ForEach(viewModel.selectedBlueskyInterests.sorted(), id: \.self) { interest in
+              CatbirdChip(
+                title: Text(verbatim: BlueskyInterests.displayName(for: interest)),
+                systemImage: "xmark",
+                isSelected: true,
+                size: .sm,
+                action: { viewModel.toggleBlueskyInterest(interest) }
+              )
+            }
+
+            ForEach(viewModel.customTopics, id: \.self) { topic in
+              CatbirdChip(
+                title: Text(verbatim: topic),
+                systemImage: "xmark",
+                isSelected: true,
+                size: .sm,
+                action: { viewModel.removeCustomTopic(topic) }
+              )
+            }
+
             ForEach(viewModel.selectedCommunities, id: \.communityId) { item in
               let isBoosted = viewModel.selectionWeight(for: item.communityId) >= 2
-              Button {
-                viewModel.removeSelection(communityId: item.communityId)
-              } label: {
-                HStack(spacing: 5) {
-                  if isBoosted {
-                    Image(systemName: "heart.fill")
-                  }
-                  Text(item.title)
-                    .lineLimit(1)
-                  Image(systemName: "xmark")
-                    .imageScale(.small)
-                }
-              }
-              .buttonStyle(.catbird(isBoosted ? .primary : .tonal, size: .sm))
+              CatbirdChip(
+                title: Text(verbatim: item.title),
+                systemImage: isBoosted ? "heart.fill" : "xmark",
+                isSelected: true,
+                size: .sm,
+                action: { viewModel.removeSelection(communityId: item.communityId) }
+              )
             }
           }
-          .padding(.horizontal, 4)
         }
+        .scrollIndicators(.hidden)
       }
 
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Group {
-            if viewModel.selectedCount == 0 {
-              Text("Pick 1–5 scenes to start", comment: "Bottom dock prompt in scene explorer before any scenes are picked.")
-            } else {
-              Text("\(viewModel.selectedCount) scenes in your orbit", comment: "Bottom dock status showing how many scenes the user picked.")
-            }
-          }
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.semibold)
+      HStack(spacing: Space.md) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(dockHeadline)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(1)
 
-          Group {
-            if viewModel.selectedCount == 0 {
-              Text("Peek inside any card to preview real posts", comment: "Bottom dock hint in scene explorer when 0 scenes are picked.")
-            } else if viewModel.selectedCount < 3 {
-              Text("Add \(3 - viewModel.selectedCount) more for richer variety, or continue now", comment: "Bottom dock hint suggesting how many more scenes to pick.")
-            } else {
-              Text("Great mix — ready to tune your feed rhythm", comment: "Bottom dock hint when 3 or more scenes are picked.")
-            }
-          }
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+          Text(dockSubheadline)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+            .lineLimit(1)
         }
 
-        Spacer(minLength: 8)
+        Spacer(minLength: Space.sm)
 
         Button {
-          Task { await viewModel.advanceFromExplorerToCalibration() }
+          if let onContinueToSetup {
+            onContinueToSetup()
+          } else {
+            Task { await viewModel.advanceFromExplorerToSetup() }
+          }
         } label: {
-          HStack(spacing: 6) {
-            Text("Tune My Taste", comment: "Primary button to advance from scene explorer to taste calibration.")
-            Image(systemName: "arrow.forward")
+          HStack(spacing: Space.xs) {
+            Text("Continue", comment: "Primary button to continue to Feeds & Accounts step.")
+            Image(systemName: "arrow.right")
           }
         }
         .buttonStyle(.catbird(.primary, size: .md))
+        .fixedSize(horizontal: true, vertical: false)
         .disabled(!viewModel.canAdvanceFromExplorer)
         .accessibilityIdentifier("intel.orbit.continue")
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .adaptiveGlassEffect(
-      style: .regular,
-      in: RoundedRectangle(cornerRadius: 24, style: .continuous),
-      interactive: true
-    )
-    .padding(.horizontal, 12)
-    .padding(.bottom, 6)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
+    .catbirdGlass(.regular, in: Radius.xl.shape, interactive: true)
+    .padding(.horizontal, Space.md)
+    .padding(.bottom, Space.sm)
+  }
+
+  private var dockHeadline: String {
+    let scenes = viewModel.selectedCount
+    let feeds = viewModel.activeTopicLenses.count
+    let custom = viewModel.customTopics.count
+    if scenes == 0 && feeds == 0 && custom == 0 && viewModel.selectedBlueskyInterests.isEmpty {
+      let accounts = viewModel.individuallySelectedAccountCount
+      if accounts > 0 {
+        return SceneOnboardingViewModel.accountCount(accounts)
+      }
+      if viewModel.hasInterestChanges {
+        return String(localized: "Interests changed", comment: "Bottom dock status after removing saved interests.")
+      }
+      return String(localized: "Select a topic or group", comment: "Bottom dock prompt before any topics or groups are selected.")
+    }
+    let feedText = feeds == 1
+      ? String(localized: "1 topic feed", comment: "Singular count of 1 topic feed in bottom dock.")
+      : String(localized: "\(feeds) topic feeds", comment: "Plural count of topic feeds in bottom dock.")
+    let groupText = scenes == 1
+      ? String(localized: "1 group", comment: "Singular count of 1 group in bottom dock.")
+      : String(localized: "\(scenes) groups", comment: "Plural count of groups in bottom dock.")
+
+    if scenes > 0 && feeds > 0 {
+      return "\(feedText) · \(groupText)"
+    }
+    if feeds > 0 {
+      return feedText
+    }
+    if scenes > 0 {
+      return groupText
+    }
+    let savedCount = max(1, custom + viewModel.selectedBlueskyInterests.count)
+    return savedCount == 1
+      ? String(localized: "1 topic saved", comment: "Singular count of 1 saved topic.")
+      : String(localized: "\(savedCount) topics saved", comment: "Plural count of saved topics.")
+  }
+
+  private var dockSubheadline: String {
+    if !viewModel.canAdvanceFromExplorer {
+      return String(localized: "Tap Peek to read sample posts", comment: "Bottom dock helper hint when nothing is selected.")
+    }
+    return String(localized: "Next: feeds & optional accounts", comment: "Bottom dock helper hint when ready to advance.")
   }
 }

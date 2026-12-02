@@ -103,19 +103,18 @@ extension SceneOnboardingViewModel {
     )
   }
 
-  /// The heading over the sheet's first section: "In your lineup" once the scene is picked, and
-  /// what picking it would add before that.
+  /// Heading over the sheet's first section of accounts in the group.
   public func peekLineupHeading(count: Int) -> String {
     guard let communityId = activePeek?.community.communityId,
           selectionWeight(for: communityId) > 0 else {
       return String(
-        localized: "Joins your lineup if picked (\(count))",
-        comment: "Section heading in scene peek sheet before scene is picked — variable is member count."
+        localized: "Top accounts in this group (\(count))",
+        comment: "Section heading in scene peek sheet before group is picked — variable is member count."
       )
     }
     return String(
-      localized: "In your lineup (\(count))",
-      comment: "Section heading in scene peek sheet after scene is picked — variable is member count."
+      localized: "Suggested in this group (\(count))",
+      comment: "Section heading in scene peek sheet after group is picked — variable is member count."
     )
   }
 

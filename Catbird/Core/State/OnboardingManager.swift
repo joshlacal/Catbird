@@ -38,6 +38,94 @@ final class OnboardingManager {
     static let onboardingVersion = "onboarding.version"
     static let currentStep = "onboarding.currentStep"
     static let pendingWelcomeReplay = "onboarding.pendingWelcomeReplay"
+    static let explorerSnapshot = "onboarding.explorerSnapshot"
+  }
+
+  /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
+  /// Step 2 (`Feeds & Accounts`) restores the chosen topics, groups, feeds, and accounts.
+  public struct ExplorerSelectionSnapshot: Codable, Equatable, Sendable {
+    public struct PickedCommunity: Codable, Equatable, Sendable {
+      public let communityId: Int
+      public let weight: Int
+
+      public init(communityId: Int, weight: Int) {
+        self.communityId = communityId
+        self.weight = weight
+      }
+    }
+
+    public struct FollowChoices: Codable, Equatable, Sendable {
+      public let enabledDIDs: [String]
+      public let disabledDIDs: [String]
+      public let isFeedsOnlyMode: Bool
+      public let originalsOnlyOverrides: [String: Bool]?
+      public let excludedDIDs: [String]?
+
+      public init(
+        enabledDIDs: [String],
+        disabledDIDs: [String],
+        isFeedsOnlyMode: Bool,
+        originalsOnlyOverrides: [String: Bool]? = nil,
+        excludedDIDs: [String]? = nil
+      ) {
+        self.enabledDIDs = enabledDIDs
+        self.disabledDIDs = disabledDIDs
+        self.isFeedsOnlyMode = isFeedsOnlyMode
+        self.originalsOnlyOverrides = originalsOnlyOverrides
+        self.excludedDIDs = excludedDIDs
+      }
+    }
+
+    public struct FeedChoices: Codable, Equatable, Sendable {
+      public let selectedURIs: [String]
+      public let deselectedURIs: [String]
+      public let introducedDefaultURIs: [String]
+
+      public init(selectedURIs: [String], deselectedURIs: [String], introducedDefaultURIs: [String]) {
+        self.selectedURIs = selectedURIs
+        self.deselectedURIs = deselectedURIs
+        self.introducedDefaultURIs = introducedDefaultURIs
+      }
+    }
+
+    public struct TasteControls: Codable, Equatable, Sendable {
+      public let pace: String
+      public let originalsOnlyForHeavyReposters: Bool
+
+      public init(pace: String, originalsOnlyForHeavyReposters: Bool) {
+        self.pace = pace
+        self.originalsOnlyForHeavyReposters = originalsOnlyForHeavyReposters
+      }
+    }
+
+    public var communities: [PickedCommunity]
+    public var topicLensSlugs: [String]
+    public var customTopics: [String]
+    public var pinnedDIDs: [String]
+    public var blueskyInterestIDs: [String]?
+    public var followChoices: FollowChoices?
+    public var feedChoices: FeedChoices?
+    public var tasteControls: TasteControls?
+
+    public init(
+      communities: [PickedCommunity] = [],
+      topicLensSlugs: [String] = [],
+      customTopics: [String] = [],
+      pinnedDIDs: [String] = [],
+      blueskyInterestIDs: [String]? = nil,
+      followChoices: FollowChoices? = nil,
+      feedChoices: FeedChoices? = nil,
+      tasteControls: TasteControls? = nil
+    ) {
+      self.communities = communities
+      self.topicLensSlugs = topicLensSlugs
+      self.customTopics = customTopics
+      self.pinnedDIDs = pinnedDIDs
+      self.blueskyInterestIDs = blueskyInterestIDs
+      self.followChoices = followChoices
+      self.feedChoices = feedChoices
+      self.tasteControls = tasteControls
+    }
   }
   
   /// Set when the user asks to replay tips; the app resets TipKit's datastore before configuring it on next launch.
@@ -140,6 +228,29 @@ final class OnboardingManager {
     defaults.set(step, forKey: key)
   }
 
+  /// Persist Step 1 (`Choose Topics`) selections for `did` before advancing to Step 2.
+  func saveExplorerSnapshot(_ snapshot: ExplorerSelectionSnapshot, for did: String) {
+    guard !did.isEmpty else { return }
+    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
+    if let encoded = try? JSONEncoder().encode(snapshot) {
+      defaults.set(encoded, forKey: key)
+    }
+  }
+
+  /// Load persisted Step 1 (`Choose Topics`) selections for `did`, if any.
+  func savedExplorerSnapshot(for did: String) -> ExplorerSelectionSnapshot? {
+    guard !did.isEmpty else { return nil }
+    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
+    guard let data = defaults.data(forKey: key) else { return nil }
+    return try? JSONDecoder().decode(ExplorerSelectionSnapshot.self, from: data)
+  }
+
+  /// Remove persisted Step 1 (`Choose Topics`) selections for `did`.
+  func clearExplorerSnapshot(for did: String) {
+    guard !did.isEmpty else { return }
+    defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
+  }
+
   /// True when the user asked to replay onboarding on the next launch for `did`.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
     let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
@@ -162,6 +273,9 @@ final class OnboardingManager {
     if let targetDID {
       self.accountDID = targetDID
       saveStep(clampedStep, for: targetDID)
+      if clampedStep == 0 {
+        clearExplorerSnapshot(for: targetDID)
+      }
       let replayKey = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID)
       defaults.removeObject(forKey: replayKey)
     }
@@ -231,6 +345,7 @@ final class OnboardingManager {
     if let targetDID {
       setCompletedWelcome(true, for: targetDID)
       saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
       defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
     } else {
       saveOnboardingState()
@@ -266,6 +381,7 @@ final class OnboardingManager {
     if let targetDID {
       setCompletedWelcome(false, for: targetDID)
       saveStep(0, for: targetDID)
+      clearExplorerSnapshot(for: targetDID)
       defaults.set(true, forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: targetDID))
     }
     saveOnboardingState(for: targetDID)

@@ -35,7 +35,7 @@ struct OnboardingContent {
       type: .welcome,
       title: String(localized: "Welcome to Catbird", comment: "Onboarding welcome screen title."),
       description: String(
-        localized: "A native Bluesky client for Apple platforms. Catbird makes it easy to connect with friends, discover new voices, and join conversations that matter to you.",
+        localized: "A native Bluesky client for Apple platforms. Connect with friends, follow topics, and join conversations.",
         comment: "Onboarding welcome screen description."
       ),
       imageName: "CatbirdIcon",
@@ -52,7 +52,7 @@ struct OnboardingContent {
       type: .feedDiscovery,
       title: String(localized: "Discover Custom Feeds", comment: "Onboarding step title for discovering custom feeds."),
       description: String(
-        localized: "Bluesky's custom feeds let you see exactly what you want. Tap Add Feed to explore feeds curated by the community.",
+        localized: "Bluesky custom feeds let you browse specific topics. Tap Add Feed to explore public feeds.",
         comment: "Onboarding step description explaining Bluesky custom feeds."
       ),
       imageName: "plus.circle.fill",
@@ -153,30 +153,33 @@ struct OnboardingTips {
   }
 }
 
-/// Interactive onboarding wizard steps
+/// Interactive 3-step onboarding wizard steps (Profile -> Choose Topics -> Feeds & Accounts)
 public enum OnboardingFlowStep: Int, CaseIterable, Identifiable, Sendable {
   case avatar = 0
-  case interests = 1
-  case suggestedAccounts = 2
-  case finish = 3
-  
+  case topicsAndScenes = 1
+  case feedsAndAccounts = 2
+
   public var id: Int { rawValue }
-  
+
   public var title: String {
     switch self {
-    case .avatar: return String(localized: "Your Profile", comment: "Onboarding wizard step title for profile avatar.")
-    case .interests: return String(localized: "Your Interests", comment: "Onboarding wizard step title for choosing interests.")
-    case .suggestedAccounts: return String(localized: "Suggested Accounts", comment: "Onboarding wizard step title for suggested accounts.")
-    case .finish: return String(localized: "You’re All Set", comment: "Onboarding wizard final step title.")
+    case .avatar:
+      return String(localized: "Your Profile", comment: "Onboarding wizard step title for profile avatar.")
+    case .topicsAndScenes:
+      return String(localized: "Choose Topics", comment: "Onboarding wizard step title for choosing topics and public groups.")
+    case .feedsAndAccounts:
+      return String(localized: "Feeds & Accounts", comment: "Onboarding wizard step title for feeds and optional accounts.")
     }
   }
-  
+
   public var subtitle: String {
     switch self {
-    case .avatar: return String(localized: "Choose a photo or build an avatar to help others find you.", comment: "Onboarding wizard avatar step subtitle.")
-    case .interests: return String(localized: "Select topics you care about to personalize your experience.", comment: "Onboarding wizard interests step subtitle.")
-    case .suggestedAccounts: return String(localized: "Follow interesting people to kickstart your timeline.", comment: "Onboarding wizard suggested accounts step subtitle.")
-    case .finish: return String(localized: "Catbird is ready for you. Let’s dive in.", comment: "Onboarding wizard final step subtitle.")
+    case .avatar:
+      return String(localized: "Choose a photo or build an avatar to help others recognize you.", comment: "Onboarding wizard avatar step subtitle.")
+    case .topicsAndScenes:
+      return String(localized: "Grouped automatically from public Bluesky activity. Preview posts before following.", comment: "Onboarding wizard topics step subtitle.")
+    case .feedsAndAccounts:
+      return String(localized: "Pin topic feeds and optionally select accounts to follow.", comment: "Onboarding wizard feeds and accounts step subtitle.")
     }
   }
 }
