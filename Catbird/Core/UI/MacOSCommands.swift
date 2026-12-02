@@ -108,14 +108,21 @@ struct MacOSAppCommands: Commands {
       .disabled(!isAuthenticated)
     }
 
-    // File → New Post / New Conversation / Switch Account
+    // File → New Window / New Post / New Conversation / Switch Account
     CommandGroup(replacing: .newItem) {
+      Button {
+        openWindow(id: "main")
+      } label: {
+        Text("New Window", comment: "macOS File menu item to open a new main Catbird window.")
+      }
+      .keyboardShortcut("n", modifiers: .command)
+
       Button {
         openWindow(id: "compose")
       } label: {
         Text("New Post", comment: "macOS File menu item to compose a new post.")
       }
-      .keyboardShortcut("n", modifiers: .command)
+      .keyboardShortcut("n", modifiers: [.command, .option])
       .disabled(!isAuthenticated)
 
       Button {

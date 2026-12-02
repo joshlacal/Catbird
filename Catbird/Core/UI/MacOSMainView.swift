@@ -152,7 +152,7 @@ struct MacOSMainView: View {
       } label: {
         Label("New Post", systemImage: "square.and.pencil")
       }
-      .help(Text("New Post (⌘N)", comment: "Tooltip for the macOS toolbar compose button."))
+      .help(Text("New Post (⌥⌘N)", comment: "Tooltip for the macOS toolbar compose button."))
     }
   }
 

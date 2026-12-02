@@ -891,6 +891,7 @@ final class PreferencesManager {
     let store = FeedLibraryPendingStore()
     let pending = store.entries(accountDID: operation.accountDID)
     let pendingOrder = store.pinnedOrder(accountDID: operation.accountDID)
+    let pendingSavedOrder = store.savedOrder(accountDID: operation.accountDID)
     let response = try await client.app.bsky.actor.getPreferences(input: .init())
     try validatePreferenceOperation(operation)
     guard (200..<300).contains(response.responseCode), let server = response.data else {
@@ -922,6 +923,7 @@ final class PreferencesManager {
     feeds = FeedLibraryServerMerge.normalize(feeds)
     feeds = FeedLibraryServerMerge.apply(pending, to: feeds, newIDs: newIDs, ensureTimeline: !hasV2)
     feeds = FeedLibraryServerMerge.applyPinnedOrder(pendingOrder, to: feeds)
+    feeds = FeedLibraryServerMerge.applySavedOrder(pendingSavedOrder, to: feeds)
     // An intervening local writer supersedes this captured operation.
     guard revision == feedLibraryWriteRevision else { throw PreferencesManagerError.invalidData }
     items.removeAll {
@@ -950,6 +952,7 @@ final class PreferencesManager {
     try validatePreferenceOperation(operation)
     for entry in pending { store.complete(entry, accountDID: operation.accountDID) }
     if let pendingOrder { store.completePinnedOrder(pendingOrder, accountDID: operation.accountDID) }
+    if let pendingSavedOrder { store.completeSavedOrder(pendingSavedOrder, accountDID: operation.accountDID) }
   }
 
   /// Syncs current preferences to the Bluesky API

@@ -22,6 +22,19 @@ enum FeedLibraryServerMerge {
     }
   }
 
+  /// Reorder the unpinned saved subsequence, leaving pinned and unknown records in their slots.
+  static func applySavedOrder(_ order: FeedLibraryPendingStore.SavedOrder?,
+                              to original: [AppBskyActorDefs.SavedFeed]) -> [AppBskyActorDefs.SavedFeed] {
+    guard let order else { return original }
+    let unpinned = original.filter { !$0.pinned }
+    var ordered = FeedLibraryPendingStore.applyingSavedOrder(order.uris, to: unpinned, value: \.value)
+      .makeIterator()
+    return original.map { item in
+      guard !item.pinned else { return item }
+      return ordered.next() ?? item
+    }
+  }
+
   /// Local pinned values after a sync. Catbird keeps the timeline pinned locally even when the
   /// server has it unpinned; it stays after the pinned feed it followed locally instead of moving
   /// to the front, so a default chosen with Make Default or a drag survives the sync.
