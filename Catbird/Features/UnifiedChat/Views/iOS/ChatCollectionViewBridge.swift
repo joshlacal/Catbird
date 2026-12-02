@@ -42,10 +42,47 @@ struct InlineComposerConfig {
 }
 
 @available(iOS 16.0, *)
-struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: UIViewControllerRepresentable {
+struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
+  let dataSource: DataSource
+  @Binding var navigationPath: NavigationPath
+  var onMessageLongPress: ((DataSource.Message) -> Void)?
+  var onRequestEmojiPicker: ((String) -> Void)?
+  var onRetryMessage: ((String) -> Void)?
+  var onEditMessage: ((DataSource.Message) -> Void)?
+  var onUnsendMessage: ((DataSource.Message) -> Void)?
+  var onReply: ((DataSource.Message) -> Void)?
+  var composerConfig: InlineComposerConfig?
+  var onDeleteMessage: ((DataSource.Message) -> Void)?
+  var onReportMessage: ((DataSource.Message) -> Void)?
+
+  var body: some View {
+    ChatCollectionViewRepresentable(
+      dataSource: dataSource,
+      navigationPath: $navigationPath,
+      onMessageLongPress: onMessageLongPress,
+      onRequestEmojiPicker: onRequestEmojiPicker,
+      onRetryMessage: onRetryMessage,
+      onEditMessage: onEditMessage,
+      onUnsendMessage: onUnsendMessage,
+      onReply: onReply,
+      composerConfig: composerConfig,
+      onDeleteMessage: onDeleteMessage,
+      onReportMessage: onReportMessage
+    )
+    // Extend the transcript behind the navigation bar and bottom home indicator
+    // while keeping SwiftUI keyboard avoidance active. ChatCollectionViewController
+    // folds view.safeAreaInsets + header overhang + composer height into contentInset
+    // so messages flow behind Liquid Glass instead of hard-clipping at the safe area.
+    .ignoresSafeArea(.container, edges: [.top, .bottom])
+  }
+}
+
+@available(iOS 16.0, *)
+private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource>: UIViewControllerRepresentable {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.chatTranscriptTopInset) private var topOverhangInset
   @Environment(\.chatTranscriptBottomInset) private var bottomInset
   #if DEBUG
   @Environment(\.chatPresentationFixtureRecords) private var fixtureRecords
@@ -73,6 +110,8 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: UIViewContro
     #if DEBUG
     controller.updateFixtureRecords(fixtureRecords)
     #endif
+    controller.updateTranscriptTopInset(topOverhangInset)
+    controller.updateTranscriptBottomInset(bottomInset)
     controller.onMessageLongPress = onMessageLongPress
     controller.onRequestEmojiPicker = onRequestEmojiPicker
     controller.onRetryMessage = onRetryMessage
@@ -90,6 +129,7 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: UIViewContro
     _ controller: ChatCollectionViewController<DataSource>,
     context: Context
   ) {
+    controller.updateTranscriptTopInset(topOverhangInset)
     controller.updateTranscriptBottomInset(bottomInset)
     controller.updateNavigationBinding($navigationPath)
     controller.updateAppState(appState)

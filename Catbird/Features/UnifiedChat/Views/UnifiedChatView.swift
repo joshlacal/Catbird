@@ -53,7 +53,8 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
 
   var body: some View {
     chatContent
-      .chatConversationHeaderOverhang(onTap: headerAvatar == nil ? nil : onHeaderTap)
+      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+      .chatConversationHeaderOverhang(isActive: headerAvatar != nil, onTap: onHeaderTap)
       .navigationTitle(title)
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
@@ -95,9 +96,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
             Image(systemName: unsendStatus.systemImage)
           }
           .appFont(AppTextRole.footnote)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 8)
-          .background(.regularMaterial, in: Capsule())
+          .padding(.horizontal, Space.md)
+          .padding(.vertical, Space.sm)
+          .catbirdGlass(.regular, in: Capsule())
+          .padding(.top, headerAvatar == nil ? Space.sm : ChatConversationHeaderMetrics.overhang + Space.sm)
           .accessibilityLabel(Text(unsendStatus.message))
           .accessibilityIdentifier("mls-unsend-status")
         }

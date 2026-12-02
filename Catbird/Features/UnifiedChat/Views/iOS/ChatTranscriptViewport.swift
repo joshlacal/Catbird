@@ -1,10 +1,21 @@
 import SwiftUI
 
+private struct ChatTranscriptTopInsetKey: EnvironmentKey {
+  static let defaultValue: CGFloat = 0
+}
+
 private struct ChatTranscriptBottomInsetKey: EnvironmentKey {
   static let defaultValue: CGFloat = 0
 }
 
 extension EnvironmentValues {
+  /// Extra top clearance below the navigation bar safe area reserved for
+  /// hanging header chrome (such as `ChatConversationHeader`'s name capsule).
+  var chatTranscriptTopInset: CGFloat {
+    get { self[ChatTranscriptTopInsetKey.self] }
+    set { self[ChatTranscriptTopInsetKey.self] = newValue }
+  }
+
   var chatTranscriptBottomInset: CGFloat {
     get { self[ChatTranscriptBottomInsetKey.self] }
     set { self[ChatTranscriptBottomInsetKey.self] = newValue }

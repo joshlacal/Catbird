@@ -1,5 +1,6 @@
 #if os(iOS)
 import Observation
+import Petrel
 import SwiftUI
 import UIKit
 import XCTest
@@ -228,6 +229,260 @@ final class ChatViewportIntegrationTests: XCTestCase {
     XCTAssertEqual(fixture.collection.bounds.height, height, accuracy: 2)
     XCTAssertEqual(fixture.collection.adjustedContentInset.bottom, 0, accuracy: 2)
     XCTAssertEqual(fixture.collection.contentOffset.y, fixture.bottom, accuracy: 2)
+  }
+
+  // MARK: - Top Safe Area & Header Overhang Regression Tests
+
+  private struct TopInsetProbeView: View {
+    @Environment(\.chatTranscriptTopInset) private var topInset
+    let onChange: (CGFloat) -> Void
+
+    var body: some View {
+      Color.clear
+        .onAppear { onChange(topInset) }
+        .onChange(of: topInset) { _, newValue in onChange(newValue) }
+    }
+  }
+
+  @MainActor @Observable
+  final class HeaderToggleState {
+    var isActive = true
+    var footerHeight: CGFloat = 56
+    var keyboardHeight: CGFloat = 0
+    var inlineComposerEnabled = false
+    @ObservationIgnored var footerFrame = CGRect.zero
+    @ObservationIgnored var observedTopInset: CGFloat = -1
+  }
+
+  struct HeaderOverhangScreen: View {
+    let state: HeaderToggleState
+    let dataSource: TestChatDataSource
+    let appState: AppState
+    let sceneContext: SceneNavigationContext
+    @State private var path = NavigationPath()
+
+    var body: some View {
+      NavigationStack {
+        ChatCollectionViewBridge(
+          dataSource: dataSource,
+          navigationPath: $path,
+          composerConfig: state.inlineComposerEnabled
+            ? InlineComposerConfig(onSend: { _ in }, onAttachTapped: {})
+            : nil
+        )
+        .chatTranscriptViewport {
+          if !state.inlineComposerEnabled {
+            Color.clear.frame(height: state.footerHeight)
+              .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.footerFrame = $0 }
+          }
+        }
+        .overlay {
+          TopInsetProbeView { state.observedTopInset = $0 }
+            .allowsHitTesting(false)
+        }
+        .chatConversationHeaderOverhang(isActive: state.isActive, onTap: {})
+        .navigationTitle("Local peer")
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+          if state.isActive {
+            ToolbarItem(placement: .principal) {
+              ChatConversationHeader(title: "Local peer", onTap: {}) {
+                Circle().fill(Color.secondary)
+              }
+            }
+          }
+        }
+      }
+      .environment(appState)
+      .environment(sceneContext)
+      .environment(\.fontManager, appState.fontManager)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        Color.clear.frame(height: state.keyboardHeight)
+      }
+    }
+  }
+
+  struct TestChatMessage: UnifiedChatMessage {
+    let id: String
+    let text: String
+    let senderID: String
+    let senderDisplayName: String?
+    var senderAvatarURL: URL? { nil }
+    let sentAt = Date(timeIntervalSince1970: 1_780_000_000)
+    let isFromCurrentUser: Bool
+    var reactions: [UnifiedReaction] { [] }
+    var embed: UnifiedEmbed? { nil }
+    var sendState: MessageSendState { .sent }
+  }
+
+  @MainActor @Observable
+  final class TestChatDataSource: UnifiedChatDataSource {
+    var messages: [TestChatMessage]
+    var draftText = ""
+    var isLoading: Bool { false }
+    var error: Error? { nil }
+    var hasMoreMessages: Bool { false }
+
+    init(count: Int = 24) {
+      messages = (0..<count).map { index in
+        TestChatMessage(
+          id: "msg-\(index)",
+          text: "Message \(index) spanning transcript viewport",
+          senderID: index.isMultiple(of: 2) ? "did:plc:peer" : "did:plc:self",
+          senderDisplayName: index.isMultiple(of: 2) ? "Peer" : "Me",
+          isFromCurrentUser: !index.isMultiple(of: 2)
+        )
+      }
+    }
+
+    func message(for id: String) -> TestChatMessage? { messages.first { $0.diffableID == id } }
+    func loadMessages() async {}
+    func loadMoreMessages() async {}
+    func sendMessage(text: String) async {}
+    func toggleReaction(messageID: String, emoji: String) {}
+    func addReaction(messageID: String, emoji: String) {}
+    func deleteMessage(messageID: String) async {}
+  }
+
+  private func findDescendants<T: UIView>(of root: UIView, as _: T.Type) -> [T] {
+    var matches: [T] = []
+    if let match = root as? T { matches.append(match) }
+    for subview in root.subviews {
+      matches.append(contentsOf: findDescendants(of: subview, as: T.self))
+    }
+    return matches
+  }
+
+  private func findController<T: UIViewController>(in root: UIViewController, as _: T.Type) -> T? {
+    if let match = root as? T { return match }
+    for child in root.children {
+      if let found = findController(in: child, as: T.self) { return found }
+    }
+    return nil
+  }
+
+  func testBridgeExtendsEdgeToEdgeBehindSafeAreasAndReservesHeaderOverhang() async throws {
+    let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    let appState = AppState(userDID: "did:plc:viewporttoptest", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let state = HeaderToggleState()
+    let dataSource = TestChatDataSource()
+
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let host = UIHostingController(
+      rootView: HeaderOverhangScreen(
+        state: state,
+        dataSource: dataSource,
+        appState: appState,
+        sceneContext: sceneContext
+      )
+    )
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+
+    for _ in 0..<12 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+
+    let collection = try XCTUnwrap(findDescendants(of: window, as: ChatTranscriptCollectionView.self).first)
+    let controller = try XCTUnwrap(findController(in: host, as: ChatCollectionViewController<TestChatDataSource>.self))
+    let collectionFrame = collection.convert(collection.bounds, to: window)
+
+    // Transcript extends behind top navigation bar and bottom home indicator.
+    XCTAssertEqual(collectionFrame.minY, 0, accuracy: 2)
+    XCTAssertEqual(collectionFrame.maxY, window.bounds.maxY, accuracy: 2)
+    XCTAssertEqual(collection.contentInsetAdjustmentBehavior, .never)
+
+    // Top inset equals navigation bar safe area + hanging capsule overhang (never double-counted).
+    XCTAssertGreaterThan(controller.view.safeAreaInsets.top, 0)
+    XCTAssertEqual(state.observedTopInset, ChatConversationHeaderMetrics.overhang, accuracy: 0.5)
+    let expectedTop = controller.view.safeAreaInsets.top + ChatConversationHeaderMetrics.overhang
+    XCTAssertEqual(collection.contentInset.top, expectedTop, accuracy: 2)
+    XCTAssertEqual(collection.adjustedContentInset.top, expectedTop, accuracy: 2)
+    XCTAssertEqual(collection.verticalScrollIndicatorInsets.top, expectedTop, accuracy: 2)
+
+    // Bottom inset folds bottom safe area + footer height cleanly without double-counting.
+    let expectedBottom = controller.view.safeAreaInsets.bottom + state.footerHeight
+    XCTAssertEqual(collection.contentInset.bottom, expectedBottom, accuracy: 2)
+    XCTAssertEqual(collection.adjustedContentInset.bottom, expectedBottom, accuracy: 2)
+    XCTAssertEqual(collectionFrame.maxY - collection.adjustedContentInset.bottom, state.footerFrame.minY, accuracy: 2)
+
+    // Navigation stack child registers the transcript collection for iOS 26 scroll-edge tracking.
+    var navOwner: UIViewController = controller
+    while let parent = navOwner.parent, !(parent is UINavigationController) {
+      navOwner = parent
+    }
+    if navOwner.parent is UINavigationController {
+      XCTAssertTrue(navOwner.contentScrollView(for: .top) === collection)
+      XCTAssertTrue(navOwner.contentScrollView(for: .bottom) === collection)
+    }
+
+    // Disabling the hanging header drops the extra overhang inset while keeping top safe area.
+    state.isActive = false
+    for _ in 0..<10 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+    XCTAssertEqual(state.observedTopInset, 0, accuracy: 0.5)
+    XCTAssertEqual(collection.contentInset.top, controller.view.safeAreaInsets.top, accuracy: 2)
+  }
+
+  func testInlineComposerFoldsSafeAreaAndHeaderOverhangCleanly() async throws {
+    let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    let appState = AppState(userDID: "did:plc:viewportmlstest", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let state = HeaderToggleState()
+    state.inlineComposerEnabled = true
+    let dataSource = TestChatDataSource()
+
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let host = UIHostingController(
+      rootView: HeaderOverhangScreen(
+        state: state,
+        dataSource: dataSource,
+        appState: appState,
+        sceneContext: sceneContext
+      )
+    )
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+
+    for _ in 0..<12 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+
+    let collection = try XCTUnwrap(findDescendants(of: window, as: ChatTranscriptCollectionView.self).first)
+    let controller = try XCTUnwrap(findController(in: host, as: ChatCollectionViewController<TestChatDataSource>.self))
+    let collectionFrame = collection.convert(collection.bounds, to: window)
+
+    XCTAssertEqual(collectionFrame.minY, 0, accuracy: 2)
+    XCTAssertEqual(collectionFrame.maxY, window.bounds.maxY, accuracy: 2)
+    XCTAssertEqual(
+      collection.contentInset.top,
+      controller.view.safeAreaInsets.top + ChatConversationHeaderMetrics.overhang,
+      accuracy: 2
+    )
+    XCTAssertGreaterThanOrEqual(
+      collection.contentInset.bottom,
+      controller.view.safeAreaInsets.bottom + 60 - 1
+    )
+
+    // Removing the inline composer drops composer inset while keeping bottom safe area.
+    state.inlineComposerEnabled = false
+    state.footerHeight = 0
+    for _ in 0..<10 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+    XCTAssertEqual(collection.contentInset.bottom, controller.view.safeAreaInsets.bottom, accuracy: 2)
   }
 
 }
