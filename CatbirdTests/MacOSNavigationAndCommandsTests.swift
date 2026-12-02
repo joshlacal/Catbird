@@ -116,5 +116,44 @@ struct MacOSNavigationAndCommandsTests {
     #expect(whitespaceName.macOSNonEmpty == nil)
     #expect(realName.macOSNonEmpty == "Catbird Bot")
   }
+
+  @Test("MacOSUnifiedSidebar preserves Timeline index when merging reordered pinned feeds")
+  func sidebarFeedReorderPreservesHiddenSlotPositions() {
+    // Custom feed pinned BEFORE Timeline (making customA the account's default feed).
+    let originalPinned = [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "following",
+      "at://did:plc:one/app.bsky.feed.generator/customB",
+      "at://did:plc:one/app.bsky.feed.generator/customC"
+    ]
+    let reorderedVisible = [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "at://did:plc:one/app.bsky.feed.generator/customC",
+      "at://did:plc:one/app.bsky.feed.generator/customB"
+    ]
+
+    let merged = MacOSUnifiedSidebar.mergingReorderedVisibleFeeds(
+      reorderedVisible,
+      into: originalPinned,
+      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
+    )
+
+    // Timeline remains at index 1 and customA remains the default first feed.
+    #expect(merged == [
+      "at://did:plc:one/app.bsky.feed.generator/customA",
+      "following",
+      "at://did:plc:one/app.bsky.feed.generator/customC",
+      "at://did:plc:one/app.bsky.feed.generator/customB"
+    ])
+
+    // Timeline at index 0 also stays at index 0.
+    let timelineFirst = ["following", "feed1", "feed2"]
+    let mergedFirst = MacOSUnifiedSidebar.mergingReorderedVisibleFeeds(
+      ["feed2", "feed1"],
+      into: timelineFirst,
+      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
+    )
+    #expect(mergedFirst == ["following", "feed2", "feed1"])
+  }
   #endif
 }

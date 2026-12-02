@@ -121,14 +121,16 @@ struct MacOSChatSidebar: View {
             Image(systemName: "xmark.circle.fill")
               .catbirdSymbol(.inline)
               .foregroundStyle(theme.text(.tertiary))
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityLabel(Text("Clear search", comment: "Accessibility label for clearing chat search on macOS."))
         }
       }
-      .padding(.horizontal, Space.sm)
-      .padding(.vertical, Space.xs)
-      .frame(minHeight: ControlHeight.sm)
+      .padding(.leading, Space.sm)
+      .padding(.trailing, searchText.isEmpty ? Space.sm : 0)
+      .frame(minHeight: ControlHeight.minHitTarget)
       .catbirdCard(.embed, radius: .sm)
     }
     .padding(.horizontal, Space.md)

@@ -299,11 +299,39 @@ struct MacOSUnifiedSidebar: View {
 
   // MARK: - Feed Reordering & Membership Persistence
 
+  /// Merges a reordered slice of visible feeds back into the full feed array while preserving
+  /// the exact index of every hidden entry (such as `following`/Timeline in pinned feeds, so
+  /// dragging custom feeds never changes the account's default first feed).
+  static func mergingReorderedVisibleFeeds(
+    _ reorderedVisible: [String],
+    into fullList: [String],
+    isHidden: (String) -> Bool
+  ) -> [String] {
+    var visibleIterator = reorderedVisible.makeIterator()
+    var merged: [String] = []
+    merged.reserveCapacity(max(fullList.count, reorderedVisible.count))
+
+    for item in fullList {
+      if isHidden(item) {
+        merged.append(item)
+      } else if let nextVisible = visibleIterator.next() {
+        merged.append(nextVisible)
+      }
+    }
+    while let remaining = visibleIterator.next() {
+      merged.append(remaining)
+    }
+    return merged
+  }
+
   private func movePinnedFeeds(from source: IndexSet, to destination: Int) {
     var filtered = pinnedFeedsFiltered
     filtered.move(fromOffsets: source, toOffset: destination)
-    let timelineEntries = pinnedFeeds.filter { SystemFeedTypes.isTimelineFeed($0) }
-    pinnedFeeds = timelineEntries + filtered
+    pinnedFeeds = Self.mergingReorderedVisibleFeeds(
+      filtered,
+      into: pinnedFeeds,
+      isHidden: { SystemFeedTypes.isTimelineFeed($0) }
+    )
     let requested = pinnedFeeds
     Task { await persistPinnedOrder(requested) }
   }
@@ -311,7 +339,12 @@ struct MacOSUnifiedSidebar: View {
   private func moveSavedFeeds(from source: IndexSet, to destination: Int) {
     var filtered = savedFeedsFiltered
     filtered.move(fromOffsets: source, toOffset: destination)
-    savedFeeds = filtered + savedFeeds.filter { pinnedFeedsFiltered.contains($0) || SystemFeedTypes.isTimelineFeed($0) }
+    let pinnedSet = Set(pinnedFeeds)
+    savedFeeds = Self.mergingReorderedVisibleFeeds(
+      filtered,
+      into: savedFeeds,
+      isHidden: { pinnedSet.contains($0) || SystemFeedTypes.isTimelineFeed($0) }
+    )
     let requested = savedFeeds
     Task { await persistSavedOrder(requested) }
   }
