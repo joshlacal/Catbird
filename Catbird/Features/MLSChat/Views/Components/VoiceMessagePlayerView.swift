@@ -153,6 +153,7 @@ struct VoiceMessagePlayerView: View {
         blobId: audioData.blobId,
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
+        coordinator: appState.mlsCoordinator,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
       )
       guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {

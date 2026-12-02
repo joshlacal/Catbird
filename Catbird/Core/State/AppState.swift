@@ -2100,6 +2100,7 @@ final class AppState {
     /// Prepare MLS coordinator for account switch or storage reset.
     @MainActor
     func prepareMLSStorageReset() async {
+        let accountDid = mlsCoordinator?.accountDid ?? userDID
         mlsCoordinatorInitTask?.cancel()
         mlsCoordinatorInitTask = nil
         let coordinator = mlsCoordinator
@@ -2109,6 +2110,8 @@ final class AppState {
         // I5: the key manager and opener belong to the coordinator being closed.
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
+        await MLSImageCache.shared.purge(for: accountDid)
+        await MLSSpaceBlobFetcher.shared.invalidateAllCredentials()
         await coordinator?.close()
     }
 

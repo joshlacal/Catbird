@@ -135,8 +135,12 @@ struct MLSImageCacheTests {
     // Warm memory cache
     _ = await cache.getThumbnail(blobId: blobID, userDID: userDID, maxPixelSize: 80)
 
-    // Purge user
+    let beforePurge = await cache.revision(for: userDID)
     await cache.purge(for: userDID)
+    let staleWriteAccepted = await cache.put(
+      blobId: blobID, userDID: userDID, imageData: testData, expectedRevision: beforePurge
+    )
+    #expect(!staleWriteAccepted)
 
     // Both thumbnail and original must be nil
     let thumbAfterPurge = await cache.getThumbnail(blobId: blobID, userDID: userDID, maxPixelSize: 80)

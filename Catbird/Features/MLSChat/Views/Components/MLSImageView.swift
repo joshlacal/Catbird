@@ -378,10 +378,12 @@ struct MLSImageView: View {
     loadState = .loading
 
     do {
+      let cacheRevision = await MLSImageCache.shared.revision(for: userDID)
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: imageEmbed.blobId,
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
+        coordinator: appState.mlsCoordinator,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: userDID)
       )
 
@@ -406,14 +408,18 @@ struct MLSImageView: View {
       )
 
       // Write original decrypted bytes to disk cache
-      await MLSImageCache.shared.put(blobId: imageEmbed.blobId, userDID: userDID, imageData: plaintext)
+      guard !Task.isCancelled, await MLSImageCache.shared.put(
+        blobId: imageEmbed.blobId,
+        userDID: userDID,
+        imageData: plaintext,
+        expectedRevision: cacheRevision
+      ) else { return }
 
       // Decode and retain downsampled thumbnail
       guard let thumbnail = await MLSImageCache.shared.getThumbnail(
         blobId: imageEmbed.blobId,
         userDID: userDID,
-        maxPixelSize: thumbnailMaxPixelSize,
-        knownData: plaintext
+        maxPixelSize: thumbnailMaxPixelSize
       ) else {
         loadState = .error(String(localized: "Invalid image data", comment: "Error when a decrypted image attachment cannot be decoded"))
         return

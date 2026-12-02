@@ -50,6 +50,7 @@ actor MLSSpaceBlobFetcher {
   static let relaySpaceCredentialNSID = "blue.catbird.chat.relaySpaceCredential"
   static let relaySpaceReadNSID = "blue.catbird.chat.relaySpaceRead"
   static let spaceGetBlobNSID = "com.atproto.space.getBlob"
+  static let conversationSpaceType = "blue.catbird.labyrinth.conversation"
   static let personalMailboxSpaceType = "blue.catbird.labyrinth.mailbox"
 
   static let blobResponseLimits = NetworkResponseLimits(

@@ -205,6 +205,7 @@ struct MacOSChatSidebar: View {
       guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
       do {
         _ = try await mlsCoordinator.leaveConversation(conversationId: convoID)
+        await MLSImageCache.shared.purge(for: mlsCoordinator.accountDid)
         await MainActor.run {
           var updatedState = coordinator.mlsState
           updatedState.conversations.removeAll { $0.conversationID == convoID }
