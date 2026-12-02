@@ -82,15 +82,17 @@ extension NativeFeedRowSupport {
   /// filter state. Captured on the main actor, where the SwiftData model is read, so the entry
   /// can be classified off it.
   struct Entry: Sendable {
-    /// The decoded feed entry; `nil` when it does not decode.
-    let item: AppBskyFeedDefs.FeedViewPost?
+    /// The decoded feed entry, boxed by reference so capturing on the main actor and moving into
+    /// off-main preparation batches avoids copying the ~7.5 KB `FeedViewPost` struct.
+    let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
+    var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
     let threadDisplayMode: String?
     let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
     init(_ cached: CachedFeedViewPost) {
-      item = try? cached.feedViewPost
+      itemBox = try? cached.feedViewPostBox
       threadDisplayMode = cached.threadDisplayMode
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
@@ -102,67 +104,278 @@ extension NativeFeedRowSupport {
 // MARK: - Classification
 
 extension NativeFeedRowSupport {
-  /// Phase 1 renders only standard text posts natively. Each check mirrors the
-  /// condition under which the SwiftUI row shows the feature:
-  /// - embed, reply parent and repost/pin reason: `EnhancedFeedPost` (`FeedStandardThread.showsParent`,
-  ///   `FeedEntryContent.isRepost` and `showsPinnedBadge`)
+  /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
+  /// 1–4 image grids, standard web link cards, quote post cards (including up to 4 quoted images),
+  /// and image+quote `recordWithMedia` embeds natively. Each check mirrors the condition under
+  /// which the SwiftUI row shows a feature that stays hosted:
+  /// - unsupported embeds (video, gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
+  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/automated/moderated quotes)
+  /// - pin reasons, reposted replies, replies with a grandparent author or non-post parent
+  ///   (notFound/blocked/unexpected), replies whose parent post is not natively supported, and
+  ///   consolidated thread slices
   /// - Smart Filter and intent states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
   /// - reading time, pronouns and the automated badge: `PostContentLayout.postHeader`
   static func classify(
-    _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings
+    _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
+    policy: ModerationPolicy? = nil
   ) -> NativeFeedRowSupport {
     guard settings.isEnabled else { return .hosted(.disabled) }
-    return classify(Entry(cached), moderation: moderation, settings: settings)
+    return classify(Entry(cached), moderation: moderation, settings: settings, policy: policy)
   }
 
   /// `classify` for an entry captured as values, which can run off the main actor. It gives the
   /// same result as classifying the cached post the entry was captured from.
   static func classify(
-    _ entry: Entry, moderation: PostModerationPresentation, settings: Settings
+    _ entry: Entry, moderation: PostModerationPresentation, settings: Settings,
+    policy: ModerationPolicy? = nil
   ) -> NativeFeedRowSupport {
     guard settings.isEnabled else { return .hosted(.disabled) }
     guard let item = entry.item else { return .hosted(.decodeFailed) }
     guard case .knownType(let record) = item.post.record, let post = record as? AppBskyFeedPost else {
       return .hosted(.recordNotPost)
     }
-    if item.post.embed != nil { return .hosted(.embed) }
-    if item.reason != nil { return .hosted(.reason) }
-    if item.reply != nil { return .hosted(.replyContext) }
+    if let embed = item.post.embed, !supportsEmbed(embed, moderation: moderation, policy: policy) {
+      return .hosted(.embed)
+    }
+    if let reason = item.reason {
+      switch reason {
+      case .appBskyFeedDefsReasonRepost:
+        break
+      case .appBskyFeedDefsReasonPin, .unexpected:
+        return .hosted(.reason)
+      }
+    }
     if let mode = entry.threadDisplayMode, mode == "expanded" || mode == "collapsed" {
       return .hosted(.threadSlice)
+    }
+    if let reply = item.reply {
+      if item.reason == nil {
+        // Standard 2-post reply row (including optional grandparent "In reply to @handle" banner
+        // on the parent post). Non-post or unsupported parents remain hosted.
+        guard case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
+              supportsParentPost(parentPost, settings: settings, policy: policy) else {
+          return .hosted(.replyContext)
+        }
+      } else if case .appBskyFeedDefsReasonRepost = item.reason {
+        // Reposted replies show no parent post row (`EnhancedFeedPost.FeedStandardThread`);
+        // they render the repost banner plus an optional "In reply to @parentHandle" line when
+        // `reply.parent` is a `postView`.
+      } else {
+        return .hosted(.replyContext)
+      }
     }
     if entry.intentHiddenRuleText != nil || entry.smartFilterCollapseRuleID != nil {
       return .hosted(.rowFilter)
     }
     if entry.isSmartFilterPending { return .hosted(.pendingClassification) }
-    if showsBlockedCard(for: item.post.author) { return .hosted(.blockedAuthor) }
-    if moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty {
-      return .hosted(.moderation)
-    }
-    if moderation.concealsAvatar { return .hosted(.avatarConcealment) }
-    if item.post.author.status?.isLiveNow == true { return .hosted(.liveStatus) }
-    if item.post.viewer?.pinned == true { return .hosted(.pinned) }
-    if hasCustomFacet(post) { return .hosted(.customFacet) }
-
-    if let langs = post.langs, !langs.isEmpty {
-      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
-      if offersTranslation(text: post.text, languages: languages, settings: settings) {
-        return .hosted(.translationOffered)
-      }
-      if showsLanguageIndicator(languages: languages, settings: settings) { return .hosted(.languageIndicator) }
-    }
-    if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: post.text) != nil {
-      return .hosted(.readingTime)
-    }
-    if post.tags?.isEmpty == false { return .hosted(.tags) }
-    if let pronouns = item.post.author.pronouns, !pronouns.isEmpty { return .hosted(.pronouns) }
-    if AutomationBadge.isSelfDeclared(labels: item.post.author.labels, authorDID: item.post.author.did) {
-      return .hosted(.automated)
+    if let postReason = unsupportedPostReason(
+      postView: item.post, feedPost: post, moderation: moderation, settings: settings,
+      policy: policy, checkPinned: true
+    ) {
+      return .hosted(postReason)
     }
     return .native
+  }
+
+  /// Whether a reply's parent `PostView` passes every native post & moderation check.
+  private static func supportsParentPost(
+    _ parentPost: AppBskyFeedDefs.PostView,
+    settings: Settings,
+    policy: ModerationPolicy?
+  ) -> Bool {
+    guard case .knownType(let record) = parentPost.record,
+          let feedPost = record as? AppBskyFeedPost else {
+      return false
+    }
+    let parentModeration: PostModerationPresentation
+    if let policy {
+      parentModeration = PostModerationPresentation.make(
+        post: parentPost, policy: policy, surface: .contentList, listFilterExemptDID: nil)
+    } else {
+      // Without a policy, conservatively keep any labeled parent post hosted.
+      if !(parentPost.labels ?? []).isEmpty
+          || !(parentPost.author.labels ?? []).isEmpty
+          || !PostModerationPresentation.recordSelfLabelValues(parentPost.record).isEmpty {
+        return false
+      }
+      parentModeration = .empty
+    }
+    if let embed = parentPost.embed, !supportsEmbed(embed, moderation: parentModeration, policy: policy) {
+      return false
+    }
+    return unsupportedPostReason(
+      postView: parentPost, feedPost: feedPost, moderation: parentModeration, settings: settings,
+      policy: policy, checkPinned: false
+    ) == nil
+  }
+
+  private static func unsupportedPostReason(
+    postView: AppBskyFeedDefs.PostView,
+    feedPost: AppBskyFeedPost,
+    moderation: PostModerationPresentation,
+    settings: Settings,
+    policy: ModerationPolicy?,
+    checkPinned: Bool
+  ) -> Reason? {
+    if showsBlockedCard(for: postView.author) { return .blockedAuthor }
+    if moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty {
+      return .moderation
+    }
+    if moderation.concealsAvatar { return .avatarConcealment }
+    if postView.author.status?.isLiveNow == true { return .liveStatus }
+    if checkPinned, postView.viewer?.pinned == true { return .pinned }
+    if hasCustomFacet(feedPost) { return .customFacet }
+
+    if let langs = feedPost.langs, !langs.isEmpty {
+      let languages = langs.map { $0.lang.baseLanguageCode?.lowercased() }
+      if offersTranslation(text: feedPost.text, languages: languages, settings: settings) {
+        return .translationOffered
+      }
+      if showsLanguageIndicator(languages: languages, settings: settings) { return .languageIndicator }
+    }
+    if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
+      return .readingTime
+    }
+    if feedPost.tags?.isEmpty == false { return .tags }
+    if AutomationBadge.isSelfDeclared(labels: postView.author.labels, authorDID: postView.author.did) {
+      return .automated
+    }
+    return nil
+  }
+
+  // MARK: - Embed Support
+
+  /// Whether `embed` can be drawn natively without losing moderation gates, rich players,
+  /// consent prompts, or specialized cards.
+  static func supportsEmbed(
+    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    moderation: PostModerationPresentation,
+    policy: ModerationPolicy?
+  ) -> Bool {
+    switch embed {
+    case .appBskyEmbedImagesView(let imagesView):
+      return !moderation.concealsMedia && !moderation.media.filter && supportsImages(imagesView)
+
+    case .appBskyEmbedExternalView(let externalView):
+      return !moderation.concealsMedia && !moderation.media.filter
+        && supportsExternal(externalView.external, policy: policy)
+
+    case .appBskyEmbedRecordView(let recordView):
+      return supportsQuoteRecord(recordView.record, policy: policy)
+
+    case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
+      guard !moderation.concealsMedia && !moderation.media.filter else { return false }
+      guard case .appBskyEmbedImagesView(let imagesView) = recordWithMedia.media,
+            supportsImages(imagesView) else {
+        return false
+      }
+      return supportsQuoteRecord(recordWithMedia.record.record, policy: policy)
+
+    case .appBskyEmbedVideoView, .appBskyEmbedGalleryView, .unexpected:
+      return false
+    }
+  }
+
+  private static func supportsImages(_ imagesView: AppBskyEmbedImages.View) -> Bool {
+    !imagesView.images.isEmpty && imagesView.images.count <= 4
+  }
+
+  /// Standard web link cards render natively. GIF providers (Tenor, Giphy, Klipy), third-party
+  /// interactive/consent media providers (YouTube, Vimeo, Twitch, Spotify, Apple Music, SoundCloud,
+  /// Flickr, Bandcamp), `StandardSiteCard` publications, and moderated/labeled links stay hosted.
+  static func supportsExternal(
+    _ external: AppBskyEmbedExternal.ViewExternal,
+    policy: ModerationPolicy?
+  ) -> Bool {
+    if ExternalEmbedSystemLabelVisibility.resolve(external.labels) != .show {
+      return false
+    }
+    if let labels = external.labels, !labels.isEmpty {
+      guard let policy else { return false }
+      let mediaUI = ExternalLinkModeration.mediaUI(labels: labels, policy: policy)
+      if mediaUI.blur || mediaUI.filter { return false }
+    }
+    if StandardSiteCard(external) != nil {
+      return false
+    }
+    if TileReference.detect(external: external) != nil {
+      return false
+    }
+    guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else {
+      return false
+    }
+    if isSpecialExternalMediaURL(url) {
+      return false
+    }
+    return true
+  }
+
+  /// Mirrors `ExternalEmbedView.isGifHost` and `ExternalEmbedView.detectProvider`.
+  static func isSpecialExternalMediaURL(_ url: URL) -> Bool {
+    if ExternalMediaType.detect(from: url) != nil { return true }
+    let host = url.host?.lowercased() ?? ""
+    return host == "media.tenor.com"
+      || host.contains("tenor.com")
+      || host.contains("giphy.com")
+      || host == "static.klipy.com"
+      || host.contains("klipy.com")
+      || host.contains("youtube.com")
+      || host.contains("youtu.be")
+      || host.contains("vimeo.com")
+      || host.contains("twitch.tv")
+      || host.contains("spotify.com")
+      || host.contains("music.apple.com")
+      || host.contains("soundcloud.com")
+      || host.contains("flickr.com")
+      || host.contains("flic.kr")
+      || host.contains("bandcamp.com")
+  }
+
+  /// Standard post quote cards (`viewRecord`) with no moderation gates, no mute/block state,
+  /// non-automated author, and at most one nested 1–4 image grid render natively.
+  static func supportsQuoteRecord(
+    _ record: AppBskyEmbedRecord.ViewRecordUnion,
+    policy: ModerationPolicy?
+  ) -> Bool {
+    guard case .appBskyEmbedRecordViewRecord(let quoted) = record else {
+      return false
+    }
+    if quoted.author.viewer?.muted == true { return false }
+    if quoted.author.viewer?.blockedBy == true { return false }
+    if BlockRelationship(viewer: quoted.author.viewer).direction != .unknown { return false }
+    if AutomationBadge.isSelfDeclared(labels: quoted.author.labels, authorDID: quoted.author.did) {
+      return false
+    }
+    guard case .knownType(let value) = quoted.value, value is AppBskyFeedPost else {
+      return false
+    }
+    if let policy {
+      let quotedModeration = PostModerationPresentation.make(quoted: quoted, policy: policy)
+      if quotedModeration.concealsBody || quotedModeration.concealsMedia
+          || quotedModeration.concealsAvatar || !quotedModeration.chips.isEmpty {
+        return false
+      }
+    } else {
+      if !(quoted.labels ?? []).isEmpty || !(quoted.author.labels ?? []).isEmpty
+          || !PostModerationPresentation.recordSelfLabelValues(quoted.value).isEmpty {
+        return false
+      }
+    }
+    if let embeds = quoted.embeds, !embeds.isEmpty {
+      guard embeds.count == 1 else { return false }
+      switch embeds[0] {
+      case .appBskyEmbedImagesView(let imagesView):
+        guard supportsImages(imagesView) else { return false }
+      case .appBskyEmbedExternalView(let externalView):
+        guard supportsExternal(externalView.external, policy: policy) else { return false }
+      default:
+        return false
+      }
+    }
+    return true
   }
 
   // MARK: - Conditions

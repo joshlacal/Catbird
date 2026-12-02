@@ -491,6 +491,9 @@ final class CachedFeedViewPost: Identifiable {
             return memo
         }
 
+        // A post restored from the store, or whose payload changed, is decoded where it is first read.
+        let decodeInterval = PerformanceSignposts.beginInterval("FeedModelDecode")
+        defer { PerformanceSignposts.endInterval("FeedModelDecode", decodeInterval) }
         do {
             let decoded = try CachedFeedJSONCodecPool.decode(AppBskyFeedDefs.FeedViewPost.self, from: data)
             let memo = DecodedFeedEntryMemo(box: EquatableBox(decoded), sourceData: data)

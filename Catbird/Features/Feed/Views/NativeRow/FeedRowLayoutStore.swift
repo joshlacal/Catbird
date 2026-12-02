@@ -28,9 +28,24 @@ final class FeedRowLayoutStore {
     let timeText: String
     /// Follows the hide-verification-badges preference and decides whether a badge frame exists.
     let verificationSymbol: String?
+    let pronouns: String?
+    let hasReplyIndicator: Bool
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
+    let hasRepostBanner: Bool
+    /// Changes with the clock for a quoted post's header time.
+    let quoteTimeText: String?
+    /// Whether the row renders a native parent post above the main post.
+    let hasParentPost: Bool
+    /// Changes with the clock for the parent post's header time.
+    let parentTimeText: String?
+    /// Follows hide-verification-badges for the parent post.
+    let parentVerificationSymbol: String?
+    let parentPronouns: String?
+    let parentHasReplyIndicator: Bool
+    /// Changes with the clock for a quoted post embedded inside the parent post.
+    let parentQuoteTimeText: String?
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -40,9 +55,19 @@ final class FeedRowLayoutStore {
       handle = input.handle
       timeText = input.timeText
       verificationSymbol = input.verificationSymbol
+      pronouns = input.pronouns
+      hasReplyIndicator = input.hasReplyIndicator
       signature = input.contentSignature
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
+      hasRepostBanner = input.hasRepostBanner
+      quoteTimeText = input.embed?.quoteTimeText
+      hasParentPost = input.parentPost != nil
+      parentTimeText = input.parentPost?.timeText
+      parentVerificationSymbol = input.parentPost?.verificationSymbol
+      parentPronouns = input.parentPost?.pronouns
+      parentHasReplyIndicator = input.parentPost?.hasReplyIndicator ?? false
+      parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
     }
   }
 
@@ -75,7 +100,10 @@ final class FeedRowLayoutStore {
   func layout(for input: FeedRowLayoutInput) -> FeedRowLayout {
     let key = Key(input)
     if let cached = layouts[key] { return cached }
+    // A miss: the row was not prepared ahead, so its text is laid out on the calling thread.
+    let interval = PerformanceSignposts.beginInterval("FeedRowLayoutOnDemand")
     let layout = FeedRowLayoutEngine.layout(input)
+    PerformanceSignposts.endInterval("FeedRowLayoutOnDemand", interval)
     computedOnCallCount += 1
     store(layout, for: key)
     return layout
