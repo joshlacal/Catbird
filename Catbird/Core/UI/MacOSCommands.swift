@@ -10,11 +10,34 @@ import AppKit
 import Observation
 import SwiftUI
 
-// MARK: - Refresh Notification
+// MARK: - Refresh Notification & Window Scoping
 
 extension Notification.Name {
-  /// Posted when the user invokes View → Refresh (`⌘R`) from the macOS menu bar.
+  /// Posted when the user invokes View → Refresh (`⌘R`) or the macOS toolbar refresh button.
+  /// Always carries `MacOSRefreshScope.sceneIDUserInfoKey` so only the active window refreshes.
   static let macOSRefreshActiveContent = Notification.Name("blue.catbird.macOSRefreshActiveContent")
+}
+
+/// Scopes macOS refresh notifications to the originating `SceneNavigationContext.sceneID`
+/// so invoking Refresh in one window never reloads feeds, threads, or chats in other windows.
+enum MacOSRefreshScope {
+  static let sceneIDUserInfoKey = "sceneID"
+
+  static func postRefresh(for sceneID: UUID) {
+    NotificationCenter.default.post(
+      name: .macOSRefreshActiveContent,
+      object: nil,
+      userInfo: [sceneIDUserInfoKey: sceneID]
+    )
+  }
+
+  static func matches(_ notification: Notification, sceneID: UUID?) -> Bool {
+    guard let sceneID,
+          let targetSceneID = notification.userInfo?[sceneIDUserInfoKey] as? UUID else {
+      return false
+    }
+    return targetSceneID == sceneID
+  }
 }
 
 // MARK: - Focused Window Actions
@@ -186,16 +209,12 @@ struct MacOSAppCommands: Commands {
     // View → Refresh & Sidebar toggle
     CommandGroup(after: .toolbar) {
       Button {
-        if let actions = windowActions {
-          actions.refreshActiveView()
-        } else {
-          NotificationCenter.default.post(name: .macOSRefreshActiveContent, object: nil)
-        }
+        windowActions?.refreshActiveView()
       } label: {
         Text("Refresh", comment: "macOS View menu item to refresh the current feed or view.")
       }
       .keyboardShortcut("r", modifiers: .command)
-      .disabled(!isAuthenticated)
+      .disabled(!isAuthenticated || windowActions == nil)
 
       Button {
         NSApp.keyWindow?.firstResponder?.tryToPerform(

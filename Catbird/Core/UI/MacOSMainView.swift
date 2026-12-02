@@ -104,7 +104,7 @@ struct MacOSMainView: View {
       },
       canNavigateBack: canPopActiveStack,
       refreshActiveView: {
-        NotificationCenter.default.post(name: .macOSRefreshActiveContent, object: nil)
+        MacOSRefreshScope.postRefresh(for: sceneContext.sceneID)
       },
       newConversation: {
         selectedItem = .chat
@@ -137,7 +137,7 @@ struct MacOSMainView: View {
   private var refreshToolbarItem: some ToolbarContent {
     ToolbarItem(placement: .primaryAction) {
       Button {
-        NotificationCenter.default.post(name: .macOSRefreshActiveContent, object: nil)
+        MacOSRefreshScope.postRefresh(for: sceneContext.sceneID)
       } label: {
         Label("Refresh", systemImage: "arrow.clockwise")
       }

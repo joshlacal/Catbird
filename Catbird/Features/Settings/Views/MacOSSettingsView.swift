@@ -366,7 +366,8 @@ struct MacOSSettingsView: View {
         .lineLimit(1)
         .truncationMode(.tail)
     }
-    .padding(.vertical, Space.hairline)
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
   }
 
   @ViewBuilder

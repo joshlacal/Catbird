@@ -259,7 +259,8 @@ struct FeedCollectionViewWrapper: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.surface(.canvas))
         .catalystPlainButtons()
-        .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
+            guard MacOSRefreshScope.matches(notification, sceneID: sceneContext.sceneID) else { return }
             Task { await performManualRefresh() }
         }
         .task {

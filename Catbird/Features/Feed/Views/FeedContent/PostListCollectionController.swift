@@ -967,6 +967,7 @@ struct PostListCollectionView: View {
 
 #if os(macOS)
 private struct MacOSPostListBody: View {
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var theme
   let list: PostListCollectionView
 
@@ -1044,7 +1045,8 @@ private struct MacOSPostListBody: View {
       .scrollContentBackground(.hidden)
       .background(theme.surface(.canvas))
       .refreshable { await list.onRefresh?() }
-      .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { _ in
+      .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
+        guard MacOSRefreshScope.matches(notification, sceneID: sceneContext?.sceneID) else { return }
         Task { await list.onRefresh?() }
       }
       .accessibilityIdentifier(list.accessibilityIdentifier ?? "post-list")

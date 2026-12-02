@@ -94,7 +94,8 @@ struct MacOSChatContentView: View {
     }
     .onAppear(perform: handleOnAppear)
     .onDisappear(perform: handleOnDisappear)
-    .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { _ in
+    .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
+      guard MacOSRefreshScope.matches(notification, sceneID: sceneContext.sceneID) else { return }
       Task { await refreshAllConversations() }
     }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in

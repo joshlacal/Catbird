@@ -155,5 +155,23 @@ struct MacOSNavigationAndCommandsTests {
     )
     #expect(mergedFirst == ["following", "feed2", "feed1"])
   }
+
+  @Test("MacOSRefreshScope matches only notifications targeting the same sceneID")
+  func refreshScopeFiltersBySceneID() {
+    let windowA = UUID()
+    let windowB = UUID()
+
+    let matching = Notification(
+      name: .macOSRefreshActiveContent,
+      object: nil,
+      userInfo: [MacOSRefreshScope.sceneIDUserInfoKey: windowA]
+    )
+    let unscoped = Notification(name: .macOSRefreshActiveContent, object: nil, userInfo: nil)
+
+    #expect(MacOSRefreshScope.matches(matching, sceneID: windowA))
+    #expect(!MacOSRefreshScope.matches(matching, sceneID: windowB))
+    #expect(!MacOSRefreshScope.matches(matching, sceneID: nil))
+    #expect(!MacOSRefreshScope.matches(unscoped, sceneID: windowA))
+  }
   #endif
 }
