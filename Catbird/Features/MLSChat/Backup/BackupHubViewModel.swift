@@ -1776,20 +1776,13 @@ final class BackupHubViewModel {
       cancelPendingTasks()
       statusRefreshRevision &+= 1
       let postResetRevision = statusRefreshRevision
-      if let appState {
+      if let appState, appState.userDID == targetAccountDid {
         appState.clearPendingMLSRecoveryReceipts()
-      } else {
-        try? AppState.clearPendingMLSDeviceRevocationReceipt(
-          forDID: targetAccountDid,
-          backend: keychainBackend
-        )
-        try? AppState.clearPendingMLSRecoveryCodeReceipt(
-          forDID: targetAccountDid,
-          backend: keychainBackend
-        )
-        try? AppState.clearPendingMLSPasskeyRekeyReceipt(
-          forDID: targetAccountDid,
-          backend: keychainBackend
+      } else if let hash = try? MLSAppGroupStorage.accountDidHash(for: targetAccountDid) {
+        AppState.purgeMLSRecoveryReceipts(
+          accountDidHash: hash,
+          backend: keychainBackend,
+          defaults: .standard
         )
       }
 

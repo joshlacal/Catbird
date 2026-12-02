@@ -834,7 +834,12 @@ final class DeviceManagementViewModel {
 
         do {
             logger.info("Loading devices...")
-            let actorDeviceId = currentDeviceId ?? appState.resolvedMLSDeviceID()
+            let actorDeviceId = appState.resolvedMLSDeviceID()
+            guard actorDeviceId != AppState.unpersistedLockedDeviceID else {
+                throw CatbirdMLS.MlsError.StorageError(
+                    message: Self.coordinatorUnavailableMessage
+                )
+            }
             currentDeviceId = actorDeviceId
             let coordinator = await appState.getOrOpenMLSCoordinator()
             if let coordinator,

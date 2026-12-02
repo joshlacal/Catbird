@@ -220,7 +220,7 @@ struct MLSDeviceIdentityLifecycleTests {
       storageRoot: root
     )
 
-    #expect(resolved == existingUUID)
+    #expect(resolved == AppState.unpersistedLockedDeviceID)
     #expect(defaults.string(forKey: AppState.mlsDeviceIDDefaultsKey(for: did)) == existingUUID)
     #expect(backend.addCount == 0)
     #expect(backend.updateCount == 0)

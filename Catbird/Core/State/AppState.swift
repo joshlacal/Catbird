@@ -1899,6 +1899,8 @@ final class AppState {
         return nil
     }
 
+    private nonisolated static let mlsDeviceIDLock = NSLock()
+
     /// Resolves or creates a canonical lowercase UUIDv4 `deviceId` for `accountDid`.
     ///
     /// Primary source of truth is `ThisDeviceOnly` Keychain (`device-id:<didHash>`), mirrored to
@@ -1923,18 +1925,11 @@ final class AppState {
         let canonicalKey = mlsDeviceIDDefaultsKey(for: canonical)
 
         guard let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmed) else {
-            if let existing = existingMLSDeviceIDInDefaults(
-                for: trimmed,
-                canonicalDid: canonical,
-                didHash: nil,
-                in: defaults
-            ) {
-                return existing
-            }
-            let created = UUID().uuidString.lowercased()
-            defaults.set(created, forKey: canonicalKey)
-            return created
+            return Self.unpersistedLockedDeviceID
         }
+
+        mlsDeviceIDLock.lock()
+        defer { mlsDeviceIDLock.unlock() }
 
         // 1. Keychain is the source of truth.
         do {
@@ -1950,12 +1945,7 @@ final class AppState {
             Logger(subsystem: "blue.catbird", category: "MLS").warning(
                 "MLS: Keychain device-id read failed (\(error.localizedDescription, privacy: .public)); deferring without minting"
             )
-            return existingMLSDeviceIDInDefaults(
-                for: trimmed,
-                canonicalDid: canonical,
-                didHash: didHash,
-                in: defaults
-            ) ?? Self.unpersistedLockedDeviceID
+            return Self.unpersistedLockedDeviceID
         }
 
         // 2. Safe one-time migration from UserDefaults ONLY if the local encrypted DB exists on disk.
@@ -1987,6 +1977,7 @@ final class AppState {
                 Logger(subsystem: "blue.catbird", category: "MLS").warning(
                     "MLS: Failed migrating existing device-id into Keychain: \(error.localizedDescription, privacy: .public)"
                 )
+                return Self.unpersistedLockedDeviceID
             }
             if defaults.string(forKey: canonicalKey)?.lowercased() != migratedUUIDv4 {
                 defaults.set(migratedUUIDv4, forKey: canonicalKey)
@@ -2003,12 +1994,7 @@ final class AppState {
             Logger(subsystem: "blue.catbird", category: "MLS").warning(
                 "MLS: Failed storing minted device-id in Keychain: \(error.localizedDescription, privacy: .public)"
             )
-            return existingMLSDeviceIDInDefaults(
-                for: trimmed,
-                canonicalDid: canonical,
-                didHash: didHash,
-                in: defaults
-            ) ?? Self.unpersistedLockedDeviceID
+            return Self.unpersistedLockedDeviceID
         }
         defaults.set(created, forKey: canonicalKey)
         return created
@@ -2202,10 +2188,11 @@ final class AppState {
             return nil
         }
 
+        let deviceId = resolvedMLSDeviceID()
+        guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
         mlsServiceState.status = .initializing
         let targetUserDID = userDID
         let activeClient = client
-        let deviceId = resolvedMLSDeviceID()
 
         let initTask = Task<MLSClientCoordinator?, Never> { @MainActor [weak self] in
             guard let self else { return nil }
@@ -2270,7 +2257,11 @@ final class AppState {
                     if self.userDID == targetUserDID {
                         self.mlsDeviceIdentityMismatch = false
                     }
+                    guard self.userDID == targetUserDID else { throw CancellationError() }
                     let freshDeviceId = self.resolvedMLSDeviceID()
+                    guard freshDeviceId != Self.unpersistedLockedDeviceID else {
+                        throw CatbirdMLS.MlsError.LocalStateFormatUnsupported(message: message)
+                    }
                     effectiveDeviceId = freshDeviceId
                     let retryConfig = CatbirdMlsClientConfig(
                         storageRoot: storageRoot.path,
@@ -2816,7 +2807,7 @@ final class AppState {
         if let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmedDid) {
             let resolvedPrevDevice = previousDeviceId ?? sharedDefaults?.string(forKey: "mlsDeviceId_\(didHash)")
             if !preservingRecoveryReceipts {
-                purgeMLSReceiptsForAccountRemoval(
+                purgeMLSRecoveryReceipts(
                     accountDidHash: didHash, backend: legacyKeychainBackend ?? SystemKeychainBackend(),
                     defaults: receiptPurgeDefaults
                 )
@@ -2989,7 +2980,7 @@ final class AppState {
 
     private nonisolated static let receiptLifecycleLock = NSLock()
 
-    private nonisolated static func purgeMLSReceiptsForAccountRemoval(
+    nonisolated static func purgeMLSRecoveryReceipts(
         accountDidHash: String, backend: any KeychainBackend, defaults: UserDefaults
     ) {
         receiptLifecycleLock.lock()
@@ -3368,9 +3359,11 @@ final class AppState {
     /// identity or signing key. Called after "Start fresh" replaces the backup chain.
     @MainActor
     func clearPendingMLSRecoveryReceipts() {
-        try? Self.clearPendingMLSDeviceRevocationReceipt(forDID: userDID)
-        try? Self.clearPendingMLSRecoveryCodeReceipt(forDID: userDID)
-        try? Self.clearPendingMLSPasskeyRekeyReceipt(forDID: userDID)
+        if let accountDidHash = try? MLSAppGroupStorage.accountDidHash(for: userDID) {
+            Self.purgeMLSRecoveryReceipts(
+                accountDidHash: accountDidHash, backend: SystemKeychainBackend(), defaults: .standard
+            )
+        }
         pendingMLSDeviceRevocationReceipt = nil
         pendingMLSRecoveryCodeReceipt = nil
         pendingMLSPasskeyRekeyReceipt = nil
@@ -4373,7 +4366,8 @@ final class AppState {
         using coordinator: MLSClientCoordinator
     ) async {
         let currentDeviceId = resolvedMLSDeviceID()
-        guard let didHash = try? MLSAppGroupStorage.accountDidHash(for: userDID),
+        guard currentDeviceId != Self.unpersistedLockedDeviceID,
+              let didHash = try? MLSAppGroupStorage.accountDidHash(for: userDID),
               Self.pendingMLSDeviceRetirements().contains(where: { record in
                   guard record.accountDidHash == didHash,
                         let target = record.deviceId?.trimmingCharacters(in: .whitespacesAndNewlines),
