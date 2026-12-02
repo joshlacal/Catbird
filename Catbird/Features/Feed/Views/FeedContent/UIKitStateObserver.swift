@@ -63,6 +63,7 @@ final class UIKitStateObserver<T: Observable> {
             } else if let themeManager = self.observedObject as? ThemeManager {
                 _ = themeManager.colorSchemeOverride
                 _ = themeManager.darkThemeMode
+                _ = themeManager.currentAccentColor
             } else if let sceneContext = self.observedObject as? SceneNavigationContext {
                 _ = sceneContext.tabTappedAgain
                 _ = sceneContext.isInvalidated

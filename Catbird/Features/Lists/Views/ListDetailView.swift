@@ -342,6 +342,7 @@ struct ListDetailView: View {
         tabPickerAndContent(viewModel: viewModel)
       }
     }
+    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .onChange(of: viewModel.selectedTab) { _, newTab in
       if newTab == .members, viewModel.members.isEmpty, viewModel.hasMoreMembers {
         Task {

@@ -80,6 +80,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var sceneContext: SceneNavigationContext
 
   private var observationTask: Task<Void, Never>?
+  private var themeObserver: UIKitStateObserver<ThemeManager>?
   private let embedPrefetchAdmission = ChatEmbedPrefetchAdmission()
   private var embedPrefetchTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
   private var lastMessageSignaturesByID: [String: String] = [:]
@@ -196,8 +197,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     fatalError("init(coder:) has not been implemented")
   }
 
-  deinit {
+  isolated deinit {
     observationTask?.cancel()
+    themeObserver?.stopObserving()
     for request in embedPrefetchTasks.values { request.task.cancel() }
     NotificationCenter.default.removeObserver(self)
   }
@@ -212,6 +214,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     (collectionView.collectionViewLayout as? ChatAnchoredLayout)?.measuredItemKey = { [weak self] indexPath in
       self?.diffableDataSource.itemIdentifier(for: indexPath).map(AnyHashable.init)
     }
+    bindThemeObserver()
     setupObservation()
     setupNewMessagesPill()
   }
@@ -256,6 +259,26 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     dismissMessageMenus()
     observationTask?.cancel()
     observationTask = nil
+    themeObserver?.stopObserving()
+    themeObserver = nil
+  }
+
+  private func bindThemeObserver() {
+    themeObserver?.stopObserving()
+    themeObserver = nil
+    guard let themeManager = appState?.themeManager else { return }
+    themeObserver = UIKitStateObserver(observing: themeManager) { [weak self] _ in
+      self?.handleLiveAppearanceChange()
+    }
+  }
+
+  private func handleLiveAppearanceChange() {
+    guard isViewLoaded, diffableDataSource != nil else { return }
+    var snapshot = diffableDataSource.snapshot()
+    let items = snapshot.itemIdentifiers
+    guard !items.isEmpty else { return }
+    snapshot.reconfigureItems(items)
+    diffableDataSource.apply(snapshot, animatingDifferences: false)
   }
 
   // MARK: - Setup
@@ -284,6 +307,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // Hide until initial snapshot is applied and scrolled to bottom to prevent
     // the user seeing messages appear from the top and then jump down.
     collectionView.alpha = 0
+
+    collectionView.registerForTraitChanges([
+      UITraitUserInterfaceStyle.self,
+      UITraitAccessibilityContrast.self,
+    ]) { [weak self] (_: UICollectionView, _: UITraitCollection) in
+      self?.handleLiveAppearanceChange()
+    }
 
     view.addSubview(collectionView)
   }
@@ -395,43 +425,61 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
 
     let dateSeparatorRegistration = UICollectionView.CellRegistration<ChatTranscriptCell, Date> {
-      cell, _, date in
+      [weak self] cell, _, date in
       cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
       cell.selectedBackgroundView = nil
+      let appState = self?.appState
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
-          Text(date, format: .dateTime.month().day().year())
+          let label = Text(date, format: .dateTime.month().day().year())
             .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, Space.sm)
+          if let appState {
+            label.applyAppStateEnvironment(appState)
+          } else {
+            label
+          }
         }
       }
       .margins(.all, 0)
     }
 
     let typingIndicatorRegistration = UICollectionView.CellRegistration<ChatTranscriptCell, TypingAvatarItem> {
-      cell, _, item in
+      [weak self] cell, _, item in
       cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+      let appState = self?.appState
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
-          TypingIndicatorView(avatarURL: item.avatarURL)
-            .padding(.vertical, 4)
+          let indicator = TypingIndicatorView(avatarURL: item.avatarURL)
+            .padding(.vertical, Space.xs)
+          if let appState {
+            indicator.applyAppStateEnvironment(appState)
+          } else {
+            indicator
+          }
         }
       }
       .margins(.all, 0)
     }
 
     let historyBoundaryRegistration = UICollectionView.CellRegistration<ChatTranscriptCell, String> {
-      cell, _, text in
+      [weak self] cell, _, text in
       cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
       cell.selectedBackgroundView = nil
+      let appState = self?.appState
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
-          HistoryBoundaryView(text: text)
+          let boundary = HistoryBoundaryView(text: text)
+          if let appState {
+            boundary.applyAppStateEnvironment(appState)
+          } else {
+            boundary
+          }
         }
       }
       .margins(.all, 0)
@@ -744,13 +792,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   func updateAppState(_ newAppState: AppState) {
-    if appState !== newAppState { cancelEmbedPrefetch() }
-    if appState !== newAppState || messageMenuAccountID != newAppState.userDID {
+    let didChangeAppState = appState !== newAppState
+    if didChangeAppState { cancelEmbedPrefetch() }
+    if didChangeAppState || messageMenuAccountID != newAppState.userDID {
       reactionDetailsController?.dismiss(animated: false)
       dismissMessageMenus()
     }
     appState = newAppState
     messageMenuAccountID = newAppState.userDID
+    if didChangeAppState, isViewLoaded {
+      bindThemeObserver()
+    }
   }
 
   // MARK: - Inline Composer Management

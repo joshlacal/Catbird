@@ -224,10 +224,12 @@ struct AllSavedSearchesView: View {
                     ForEach(filteredSearches) { search in
                         savedSearchDetailRow(search)
                             .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .background(Color.dynamicGroupedBackground(appState.themeManager, currentScheme: colorScheme))
             .navigationTitle("Saved Searches")
             #if os(iOS)

@@ -771,6 +771,7 @@ import os
       prefetchTasks.values.forEach { $0.task.cancel() }
       prefetchTasks.removeAll()
       updateScheduler.cancel()
+      themeObserver?.stopObserving()
       initialLoadTask?.cancel()
       firstUsePreparationTask?.cancel()
 
@@ -783,22 +784,6 @@ import os
 
       NotificationCenter.default.removeObserver(self)
       controllerLogger.debug("🧹 FeedCollectionViewControllerIntegrated deinitialized")
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-      super.traitCollectionDidChange(previousTraitCollection)
-      #if os(iOS)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-          rowHeightCache.removeAll()
-          nativeRows.invalidateLayouts()
-          forceCellReconfiguration()
-        }
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-          // System appearance changed; update dynamic backgrounds to reflect dim/black correctly
-          updateThemeColors()
-          forceCellReconfiguration()
-        }
-      #endif
     }
 
     override func didReceiveMemoryWarning() {
@@ -1906,22 +1891,46 @@ import os
       nativeRows.startObservingSettings()
       // The collection view's traits are the ones every snapshot reads; registering on the
       // controller would fire before the collection view's traits and bounds follow.
-      collectionView.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitDisplayScale.self]) {
-        [weak self] (_: UICollectionView, _: UITraitCollection) in
-        self?.nativeRowTraitsDidChange()
+      collectionView.registerForTraitChanges([
+        UITraitHorizontalSizeClass.self,
+        UITraitDisplayScale.self,
+        UITraitUserInterfaceStyle.self,
+        UITraitAccessibilityContrast.self,
+        UITraitPreferredContentSizeCategory.self,
+        UITraitLegibilityWeight.self,
+      ]) {
+        [weak self] (collectionView: UICollectionView, previousTraits: UITraitCollection) in
+        self?.collectionViewTraitsDidChange(from: previousTraits, to: collectionView.traitCollection)
       }
     }
 
-    /// A size class or display scale change re-resolves the row settings from the collection
-    /// view's new traits and relays out the visible native rows at once, so they move with the
-    /// hosted rows (whose lane follows the size class) instead of after the next snapshot. The
-    /// reconfigure that follows updates rows prepared but not on screen.
-    private func nativeRowTraitsDidChange() {
-      guard let collectionView, dataSource != nil, nativeRows.updateTraits(collectionView.traitCollection) else {
-        return
+    /// Re-resolves typography, theme, contrast, and native row layouts whenever the collection
+    /// view's traits change live (including Control Center Light ↔ Dark, Increase Contrast,
+    /// Dynamic Type, Bold Text, size class, or display scale).
+    private func collectionViewTraitsDidChange(
+      from previousTraits: UITraitCollection,
+      to currentTraits: UITraitCollection
+    ) {
+      guard let collectionView, dataSource != nil else { return }
+      let typographyChanged = previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory
+        || previousTraits.legibilityWeight != currentTraits.legibilityWeight
+      let appearanceChanged = previousTraits.userInterfaceStyle != currentTraits.userInterfaceStyle
+        || previousTraits.accessibilityContrast != currentTraits.accessibilityContrast
+      if typographyChanged {
+        rowHeightCache.removeAll()
+        nativeRows.invalidateLayouts()
       }
-      relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width)
-      forceCellReconfiguration()
+      if appearanceChanged {
+        updateThemeColors()
+        updateBackgroundState()
+      }
+      let nativeSettingsChanged = nativeRows.updateTraits(currentTraits)
+      if nativeSettingsChanged {
+        relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width)
+      }
+      if typographyChanged || appearanceChanged || nativeSettingsChanged {
+        forceCellReconfiguration()
+      }
     }
 
     private func configureNativeCell(_ cell: NativeFeedPostCell, row: NativeFeedRowCoordinator.Row) {
@@ -2301,7 +2310,7 @@ import os
         // Show appropriate background view
         let backgroundView = AnyView(
           backgroundViewForState(currentState)
-            .environment(stateManager.appState)
+            .applyAppStateEnvironment(stateManager.appState)
             .environment(\.fontManager, stateManager.appState.fontManager)
         )
 

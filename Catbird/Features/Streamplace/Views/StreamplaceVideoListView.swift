@@ -69,6 +69,7 @@ struct StreamplaceVideoListView: View {
             view.matchedTransitionSource(id: video.id, in: videoTransition)
           }
           .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+          .listRowBackground(Color.clear)
           .onAppear {
             if video == service.videos.last && service.hasMore && !service.isLoading {
               Task { await service.loadVideos(forDID: userDID) }
@@ -80,9 +81,12 @@ struct StreamplaceVideoListView: View {
         ProgressView()
           .frame(maxWidth: .infinity)
           .padding()
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
       }
     }
     .listStyle(.plain)
+    .scrollContentBackground(.hidden)
   }
 
   private var emptyState: some View {

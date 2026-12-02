@@ -157,9 +157,7 @@ struct ResultsView: View {
             .padding(.horizontal, baseUnit * 1.5)
             .padding(.top, baseUnit * 3)
 
-            Rectangle()
-              .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-              .frame(height: 0.5)
+            CatbirdHairline(extent: .fullWidth)
               .platformIgnoresSafeArea(.container, edges: .horizontal)
           }
         }
@@ -291,9 +289,7 @@ struct ResultsView: View {
           .padding(.top, baseUnit * 3)
 
           if feed.uri != lastFeedURI {
-            Rectangle()
-              .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-              .frame(height: 0.5)
+            CatbirdHairline(extent: .fullWidth)
               .platformIgnoresSafeArea(.container, edges: .horizontal)
           }
         }

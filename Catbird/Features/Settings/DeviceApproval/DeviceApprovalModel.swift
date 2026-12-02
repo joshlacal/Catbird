@@ -51,6 +51,10 @@ final class DeviceApprovalModel {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "DeviceApproval")
 
+  init(initialState: DeviceApprovalState? = nil) {
+    self.state = initialState
+  }
+
   var copy: DeviceApprovalCopy? {
     guard let state else { return nil }
     return DeviceApprovalCopy.make(for: state, restoreQueued: restoreQueued)

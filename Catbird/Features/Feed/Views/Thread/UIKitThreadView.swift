@@ -72,6 +72,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   private var composePromptHostingController: UIHostingController<AnyView>?
   private var composePromptBottomConstraint: NSLayoutConstraint?
   private var lastLoggedComposePromptInsetMismatch: CGFloat?
+  private var themeObserver: UIKitStateObserver<ThemeManager>?
   // MARK: - Snapshot Serialization
   // Prevent overlapping diffable snapshot applications which can cause
   // UICollectionView invalid item count crashes under rapid updates.
@@ -242,6 +243,10 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     optimisticRetryTasks.removeAll()
 
     cancelThreadOpenSignpost()
+
+    themeObserver?.stopObserving()
+    themeObserver = nil
+    NotificationCenter.default.removeObserver(self)
     
     // Unsubscribe from state invalidation events
     appState.stateInvalidationBus.unsubscribe(self)
@@ -258,9 +263,25 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     updateThemeColors()
     setupThemeObserver()
 
-    collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitHorizontalSizeClass.self]) {
-      (collectionView: UICollectionView, _: UITraitCollection) in
-      collectionView.collectionViewLayout.invalidateLayout()
+    collectionView.registerForTraitChanges([
+      UITraitPreferredContentSizeCategory.self,
+      UITraitHorizontalSizeClass.self,
+      UITraitUserInterfaceStyle.self,
+      UITraitAccessibilityContrast.self,
+    ]) { [weak self] (collectionView: UICollectionView, previousTraits: UITraitCollection) in
+      guard let self else { return }
+      let currentTraits = collectionView.traitCollection
+      if previousTraits.horizontalSizeClass != currentTraits.horizontalSizeClass,
+         self.threadManager?.threadData != nil {
+        self.rebuildRows()
+        self.updateDataSnapshot(animatingDifferences: false)
+      } else if previousTraits.preferredContentSizeCategory != currentTraits.preferredContentSizeCategory {
+        collectionView.collectionViewLayout.invalidateLayout()
+      }
+      if previousTraits.userInterfaceStyle != currentTraits.userInterfaceStyle
+        || previousTraits.accessibilityContrast != currentTraits.accessibilityContrast {
+        self.handleThemeChange()
+      }
     }
 
     // Prevent VoiceOver from auto-scrolling
@@ -332,25 +353,12 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     cancelThreadOpenSignpost()
   }
   
-  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    super.traitCollectionDidChange(previousTraitCollection)
-    
-    // The indent cap depends on width, so a size-class change re-lays out replies.
-    if previousTraitCollection?.horizontalSizeClass != traitCollection.horizontalSizeClass,
-      threadManager?.threadData != nil {
-      rebuildRows()
-      updateDataSnapshot(animatingDifferences: false)
-    }
-
-    // Update theme when system appearance changes
-    if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-      // Update themed colors
-      updateThemeColors()
-    }
-  }
-  
   // MARK: - Theme Observation and Updates
   private func setupThemeObserver() {
+    themeObserver?.stopObserving()
+    themeObserver = UIKitStateObserver(observing: appState.themeManager) { [weak self] _ in
+      self?.handleThemeChange()
+    }
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(handleThemeChangeNotification),
@@ -364,10 +372,14 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   private func handleThemeChange() {
+    guard isViewLoaded else { return }
     updateThemeColors()
-    // Force cells to re-read backgrounds where needed
-    let snapshot = dataSource.snapshot()
-    dataSource.apply(snapshot, animatingDifferences: false)
+    var snapshot = dataSource.snapshot()
+    let items = snapshot.itemIdentifiers
+    if !items.isEmpty {
+      snapshot.reconfigureItems(items)
+      dataSource.apply(snapshot, animatingDifferences: false)
+    }
   }
 
   private func updateThemeColors() {

@@ -267,6 +267,25 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
             self.colorSchemeOverride = resolvedOverride
         }
 
+        // Apply window-level appearance and clear global UIKit table/collection
+        // appearance overrides synchronously so UIKit trait collections and
+        // UIKitStateObserver<ThemeManager> reconfigurations see the new mode
+        // immediately rather than reading stale window traits for 100ms.
+        let appliedWindowsSynchronously: Bool
+        if Thread.isMainThread {
+            appliedWindowsSynchronously = MainActor.assumeIsolated {
+                self.clearLegacyListAppearanceOverrides()
+                return self.applyWindowAppearanceImmediately()
+            }
+        } else {
+            appliedWindowsSynchronously = false
+            Task { @MainActor in
+                self.clearLegacyListAppearanceOverrides()
+                _ = self.applyWindowAppearanceImmediately()
+            }
+        }
+        ThemeColorCache.shared.invalidateTheme(theme)
+
         // Invalidate font cache when theme changes (fonts may need regeneration)
         NavigationFontConfig.invalidateCache()
 
@@ -289,9 +308,10 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
             // Check if cancelled
             guard !Task.isCancelled else { return }
 
-            // Batch all theme updates to reduce main thread blocking
-            // Apply immediate window-level changes first (most visible)
-            await applyToAllWindows()
+            // Only re-apply window styles if no windows were attached during the synchronous pass.
+            if !appliedWindowsSynchronously {
+                await applyToAllWindows()
+            }
 
             // Apply UI component themes in batches
             await applyUIComponentThemes()
@@ -307,59 +327,94 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         }
     }
     
+    /// Apply current theme settings synchronously to every connected window scene.
+    /// Returns `true` when at least one window was updated.
+    @MainActor
+    @discardableResult
+    private func applyWindowAppearanceImmediately() -> Bool {
+        #if os(iOS)
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard !windowScenes.isEmpty else {
+            return false
+        }
+
+        let targetStyle: UIUserInterfaceStyle
+        if let override = colorSchemeOverride {
+            targetStyle = override == .dark ? .dark : .light
+        } else {
+            targetStyle = .unspecified
+        }
+
+        // Set window tint based on accent color selection.
+        // For the default .catbird palette we leave tint = nil so
+        // UIKit inherits from the asset catalog's AccentColor
+        // (#5192FF); this preserves iOS's contextual tint
+        // resolution, which determines when a given glyph or text
+        // uses tint vs label color. Forcing the tint here bled
+        // accent color into spots UIKit treats as non-tint by
+        // default (some text styles, list chevrons, etc.).
+        // Only custom palettes override.
+        let targetTint: UIColor?
+        if currentAccentColor == .catbird {
+            targetTint = nil
+        } else if let override = colorSchemeOverride {
+            targetTint = currentAccentColor.uiColor(for: override)
+        } else {
+            targetTint = currentAccentColor.dynamicUIColor
+        }
+
+        var windowCount = 0
+        for windowScene in windowScenes {
+            for window in windowScene.windows {
+                if window.overrideUserInterfaceStyle != targetStyle {
+                    window.overrideUserInterfaceStyle = targetStyle
+                }
+                if window.tintColor != targetTint {
+                    window.tintColor = targetTint
+                }
+                windowCount += 1
+            }
+        }
+
+        logger.info("Theme applied to \(windowCount) windows across \(windowScenes.count) scenes")
+        return windowCount > 0
+        #elseif os(macOS)
+        // Apply appearance at the application level too so newly opened windows
+        // (Settings, Compose, sheets, popovers) inherit the active override immediately.
+        let resolvedAppearance: NSAppearance? = if let override = colorSchemeOverride {
+            NSAppearance(named: override == .dark ? .darkAqua : .aqua)
+        } else {
+            nil
+        }
+        NSApplication.shared.appearance = resolvedAppearance
+        for window in NSApplication.shared.windows {
+            window.appearance = resolvedAppearance
+        }
+        logger.info("Theme applied to \(NSApplication.shared.windows.count) windows")
+        return !NSApplication.shared.windows.isEmpty
+        #else
+        return false
+        #endif
+    }
+
+    /// Clears legacy static dark `UIAppearance` overrides so `UITableView` and
+    /// `UICollectionView` surfaces never stay stuck dark after live Dark → Light toggles.
+    @MainActor
+    private func clearLegacyListAppearanceOverrides() {
+        #if os(iOS)
+        UITableView.appearance().backgroundColor = nil
+        UITableView.appearance().separatorColor = nil
+        UITableViewCell.appearance().backgroundColor = nil
+        UITableViewHeaderFooterView.appearance().tintColor = nil
+        UICollectionView.appearance().backgroundColor = nil
+        #endif
+    }
+
     /// Apply current theme settings to all windows
     private func applyToAllWindows() async {
-        #if os(iOS)
         await MainActor.run {
-            guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
-                logger.warning("No window scene found")
-                return
-            }
-            
-            for window in windowScene.windows {
-                // Apply color scheme override
-                if let override = colorSchemeOverride {
-                    window.overrideUserInterfaceStyle = override == .dark ? .dark : .light
-                } else {
-                    window.overrideUserInterfaceStyle = .unspecified
-                }
-                
-                // Set window tint based on accent color selection.
-                // For the default .catbird palette we leave tint = nil so
-                // UIKit inherits from the asset catalog's AccentColor
-                // (#5192FF); this preserves iOS's contextual tint
-                // resolution, which determines when a given glyph or text
-                // uses tint vs label color. Forcing the tint here bled
-                // accent color into spots UIKit treats as non-tint by
-                // default (some text styles, list chevrons, etc.).
-                // Only custom palettes override.
-                if self.currentAccentColor == .catbird {
-                    window.tintColor = nil
-                } else if let override = self.colorSchemeOverride {
-                    window.tintColor = self.currentAccentColor.uiColor(for: override)
-                } else {
-                    window.tintColor = self.currentAccentColor.dynamicUIColor
-                }
-            }
-            
-            logger.info("Theme applied to \(windowScene.windows.count) windows")
+            applyWindowAppearanceImmediately()
         }
-        #elseif os(macOS)
-        await MainActor.run {
-            // Apply appearance at the application level too so newly opened windows
-            // (Settings, Compose, sheets, popovers) inherit the active override immediately.
-            let resolvedAppearance: NSAppearance? = if let override = colorSchemeOverride {
-                NSAppearance(named: override == .dark ? .darkAqua : .aqua)
-            } else {
-                nil
-            }
-            NSApplication.shared.appearance = resolvedAppearance
-            for window in NSApplication.shared.windows {
-                window.appearance = resolvedAppearance
-            }
-            logger.info("Theme applied to \(NSApplication.shared.windows.count) windows")
-        }
-        #endif
     }
     
     /// Apply typography theming to navigation bars (colors handled by system)
@@ -733,34 +788,30 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         #endif
     }
     
-    /// Apply theme to table views
+    /// Apply theme to table views (keeps UIKit appearance proxies dynamic/unpinned so
+    /// live Dark ↔ Light switches never leave static dark colors behind).
     private func applyToTableView() async {
-        #if os(iOS)
-        let isDarkMode = await getCurrentEffectiveDarkMode()
         await MainActor.run {
-            if isDarkMode {
-                UITableView.appearance().backgroundColor = UIColor(Color.dynamicBackground(self, currentScheme: .dark))
-                UITableView.appearance().separatorColor = UIColor(Color.dynamicSeparator(self, currentScheme: .dark))
-                
-                UITableViewCell.appearance().backgroundColor = UIColor(Color.dynamicBackground(self, currentScheme: .dark))
-                
-                // Configure section headers
-                UITableViewHeaderFooterView.appearance().tintColor = UIColor(Color.dynamicSecondaryBackground(self, currentScheme: .dark))
-            }
+            clearLegacyListAppearanceOverrides()
         }
-        #endif
     }
     
-    /// Apply theme to collection views
+    /// Apply theme to collection views (individual lists and controllers paint their
+    /// own theme-reactive canvas via SwiftUI modifiers or transparent collection views).
     private func applyToCollectionView() async {
-        #if os(iOS)
-        let isDarkMode = await getCurrentEffectiveDarkMode()
         await MainActor.run {
-            if isDarkMode {
-                UICollectionView.appearance().backgroundColor = UIColor(Color.dynamicBackground(self, currentScheme: .dark))
-            }
+            clearLegacyListAppearanceOverrides()
         }
-        #endif
+    }
+
+    /// Called when the system appearance toggles live (e.g. Control Center Dark ↔ Light)
+    /// while the app follows System appearance.
+    @MainActor
+    func handleSystemColorSchemeChange(_ newScheme: ColorScheme) {
+        guard colorSchemeOverride == nil else { return }
+        clearLegacyListAppearanceOverrides()
+        ThemeColorCache.shared.invalidate()
+        NotificationCenter.default.post(name: NSNotification.Name("ThemeChanged"), object: nil)
     }
     
     /// Get current effective dark mode state
@@ -774,8 +825,10 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
             // Follow system
             #if os(iOS)
             return await MainActor.run {
-                if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-                   let window = windowScene.windows.first {
+                let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                let activeScene = windowScenes.first { $0.activationState == .foregroundActive } ?? windowScenes.first
+                let keyWindow = activeScene?.windows.first { $0.isKeyWindow } ?? activeScene?.windows.first
+                if let window = keyWindow {
                     return window.traitCollection.userInterfaceStyle == .dark
                 }
                 return false
@@ -882,6 +935,9 @@ struct ThemeModifier: ViewModifier {
             )
             .environment(\.themeManager, themeManager)
             .environment(\.catbirdTheme, resolvedTheme)
+            .onChange(of: systemColorScheme) { _, newScheme in
+                themeManager.handleSystemColorSchemeChange(newScheme)
+            }
     }
 }
 
