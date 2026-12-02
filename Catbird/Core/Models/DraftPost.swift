@@ -133,22 +133,39 @@ final class DraftPost {
 
   /// Generate the list-display preview text for a composer draft
   static func previewText(for draft: PostComposerDraft) -> String {
-    if !draft.postText.isEmpty {
+    if !draft.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return draft.postText
-    } else if !draft.threadEntries.isEmpty, let firstEntry = draft.threadEntries.first {
-      return firstEntry.text
-    } else if draft.mediaItems.count > 0 {
+    }
+    if let entryText = draft.threadEntries.first(where: {
+      !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    })?.text {
+      return entryText
+    }
+    let imageCount = draft.mediaItems.isEmpty
+      ? draft.threadEntries.reduce(0) { $0 + $1.mediaItems.count }
+      : draft.mediaItems.count
+    if imageCount > 0 {
       return String(
-        localized: "Draft with \(draft.mediaItems.count) images",
+        localized: "Draft with \(imageCount) images",
         comment: "Fallback preview label for a post draft containing images but no text — variable is image count."
       )
-    } else if draft.videoItem != nil {
-      return String(localized: "Draft with video", comment: "Fallback preview label for a post draft containing a video.")
-    } else if draft.selectedGif != nil {
-      return String(localized: "Draft with GIF", comment: "Fallback preview label for a post draft containing a GIF.")
-    } else {
-      return String(localized: "Empty draft", comment: "Fallback preview label for an empty post draft.")
     }
+    if draft.videoItem != nil || draft.threadEntries.contains(where: { $0.videoItem != nil }) {
+      return String(localized: "Draft with video", comment: "Fallback preview label for a post draft containing a video.")
+    }
+    if draft.selectedGif != nil || draft.threadEntries.contains(where: { $0.selectedGif != nil }) {
+      return String(localized: "Draft with GIF", comment: "Fallback preview label for a post draft containing a GIF.")
+    }
+    if draft.pendingAudioURLString != nil {
+      return String(localized: "Draft with audio", comment: "Fallback preview label for a post draft containing an audio recording.")
+    }
+    if draft.quotedPostURI != nil || draft.threadEntries.contains(where: { $0.quotedPostURI != nil }) {
+      return String(localized: "Quoted post", comment: "Fallback preview label for a quote draft with no body text yet.")
+    }
+    if draft.parentPostURI != nil || draft.threadEntries.contains(where: { $0.parentPostURI != nil }) {
+      return String(localized: "Reply draft", comment: "Fallback preview label for a reply draft with no body text yet.")
+    }
+    return String(localized: "Empty draft", comment: "Fallback preview label for an empty post draft.")
   }
 
   /// Create a DraftPost from a PostComposerDraft

@@ -20,13 +20,16 @@ struct LinkCardContextMenu: ViewModifier {
     let url: URL?
     let opensInAppBrowser: Bool
     let open: @MainActor (URL) -> Void
+    #if os(iOS)
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
+    #endif
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let url, url.scheme == "http" || url.scheme == "https" {
             #if os(iOS)
             content
-                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(.contextMenuPreview, embedCornerRadius.shape)
                 .contextMenu {
                     menuItems(for: url)
                 } preview: {

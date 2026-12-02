@@ -32,6 +32,7 @@ struct MacOSMLSConversationView: View {
 struct MacOSMLSOrdinaryConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.catbirdTheme) private var theme
 
   let conversationId: String
 
@@ -79,7 +80,7 @@ struct MacOSMLSOrdinaryConversationView: View {
           }
         )
         .overlay(alignment: .top) {
-          VStack(spacing: 8) {
+          VStack(spacing: Space.sm) {
             if let pendingCreationStatus {
               MLSPendingGroupCreationBanner(
                 status: pendingCreationStatus,
@@ -106,18 +107,19 @@ struct MacOSMLSOrdinaryConversationView: View {
                   }
                 }
               )
-              .padding(.horizontal, 12)
-              .padding(.top, 8)
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
               Label(
-                "Couldn't update this conversation. Catbird will try again.",
+                "Couldn’t update this conversation. Catbird will try again.",
                 systemImage: "exclamationmark.arrow.triangle.2.circlepath"
               )
               .appFont(AppTextRole.footnote)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(.regularMaterial, in: Capsule())
+              .foregroundStyle(theme.text(.primary))
+              .padding(.horizontal, Space.md)
+              .padding(.vertical, Space.sm)
+              .catbirdGlass(.regular, in: Radius.capsule)
               .accessibilityIdentifier("mls-sync-incomplete-status")
             }
           }
@@ -127,32 +129,30 @@ struct MacOSMLSOrdinaryConversationView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .background(theme.surface(.canvas))
     .navigationTitle(groupTitle)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        HStack(spacing: 4) {
-          Image(systemName: "lock.fill")
-            .font(.system(size: 10))
-            .foregroundStyle(.green)
+        HStack(spacing: Space.sm) {
           Text(groupTitle)
             .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
-          Text("E2EE", comment: "Short badge indicating end-to-end encryption")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.green)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+          CatbirdBadge(
+            Text("E2EE", comment: "Short badge indicating end-to-end encryption"),
+            systemImage: "lock.fill",
+            tone: .success
+          )
         }
       }
       ToolbarItem(placement: .primaryAction) {
         Button {
           showingGroupInfo.toggle()
         } label: {
-          Image(systemName: "info.circle")
+          Label("Group Info", systemImage: "info.circle")
         }
         .keyboardShortcut("i", modifiers: .command)
-        .help("Group Info")
+        .help(Text("Group Info (⌘I)", comment: "Tooltip for Group Info inspector button on macOS."))
       }
     }
     .inspector(isPresented: $showingGroupInfo) {
@@ -163,11 +163,13 @@ struct MacOSMLSOrdinaryConversationView: View {
           Button("Save") {
             Task { await saveMetadata() }
           }
+          .buttonStyle(.catbird(.primary, size: .sm))
         }
         if let spaceURI {
           Section("ATProto Space") {
             Text(verbatim: spaceURI)
-              .appFont(AppTextRole.caption).monospaced()
+              .appFont(AppTextRole.caption.monospaced())
+              .foregroundStyle(theme.text(.secondary))
               .textSelection(.enabled)
           }
         }
@@ -176,29 +178,34 @@ struct MacOSMLSOrdinaryConversationView: View {
           ForEach(participants, id: \.self) { peerDID in
             let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
             let handleLabel = profile.map { "@\($0.handle)" }
-            let label = profile?.displayName ?? handleLabel ?? peerDID
-            HStack {
+            let label = profile?.displayName.macOSNonEmpty ?? handleLabel ?? peerDID
+            HStack(spacing: Space.sm) {
               Text(verbatim: label)
+                .appFont(AppTextRole.subheadline)
                 .lineLimit(1)
-              Spacer()
+              Spacer(minLength: Space.xs)
               Button("Report") {
                 reportTarget = MacOSModerationTarget(did: peerDID, handle: profile?.handle, displayName: label)
               }
+              .buttonStyle(.catbird(.quiet, size: .sm))
               Button("Block", role: .destructive) {
                 blockTarget = MacOSModerationTarget(did: peerDID, handle: profile?.handle, displayName: profile?.displayName)
               }
+              .buttonStyle(.catbird(.destructive, size: .sm))
             }
           }
           TextField("Participant DID", text: $moderationDIDInput)
           let trimmedDID = moderationDIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
-          HStack {
+          HStack(spacing: Space.sm) {
             Button("Report DID") {
               reportTarget = MacOSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
             }
+            .buttonStyle(.catbird(.outline, size: .sm))
             .disabled(trimmedDID.isEmpty)
             Button("Block DID", role: .destructive) {
               blockTarget = MacOSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
             }
+            .buttonStyle(.catbird(.destructive, size: .sm))
             .disabled(trimmedDID.isEmpty)
           }
           if dataSource?.messages.contains(where: { !$0.mlsReactions.isEmpty }) == true {
@@ -213,6 +220,10 @@ struct MacOSMLSOrdinaryConversationView: View {
                 _ = try await coordinator.leaveConversation(conversationId: conversationId)
                 await appState.loadMLSConversations()
                 showingGroupInfo = false
+                NotificationCenter.default.post(
+                  name: Notification.Name("MLSConversationLeft"),
+                  object: conversationId
+                )
               } catch {
                 logger.error("Failed to leave MLS conversation on macOS: \(error.localizedDescription)")
               }
@@ -220,13 +231,16 @@ struct MacOSMLSOrdinaryConversationView: View {
           }
         }
       }
-      .inspectorColumnWidth(min: 220, ideal: 280, max: 360)
+      .formStyle(.grouped)
+      .scrollContentBackground(.hidden)
+      .background(theme.surface(.grouped))
+      .inspectorColumnWidth(min: 240, ideal: 300, max: 380)
     }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
         conversationId: conversationId,
         reportedDid: target.did,
-        reportedDisplayName: target.displayName ?? target.handle.map { "@\($0)" } ?? target.did
+        reportedDisplayName: target.displayName.macOSNonEmpty ?? target.handle.map { "@\($0)" } ?? target.did
       )
       .environment(appState)
     }
@@ -282,8 +296,7 @@ struct MacOSMLSOrdinaryConversationView: View {
       appState: appState
     )
     if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
-       !cachedTitle.isEmpty
-    {
+       !cachedTitle.isEmpty {
       groupTitle = cachedTitle
     }
     dataSource = source
@@ -302,8 +315,7 @@ struct MacOSMLSOrdinaryConversationView: View {
     pendingCreationStatus = try? await pendingTask
     if let meta = try? await metadataTask,
        let title = meta.title,
-       !title.isEmpty
-    {
+       !title.isEmpty {
       groupTitle = title
       groupDescription = meta.description ?? ""
     } else if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {

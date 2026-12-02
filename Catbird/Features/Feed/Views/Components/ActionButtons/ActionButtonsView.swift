@@ -362,6 +362,7 @@ struct ActionButtonsView: View {
     } label: {
       repostLabel
     }
+    .platformBorderlessIconMenu(tone: interactionState.isReposted ? .success : .neutral)
     .disabled(!viewModel.capabilities.canRepost && !viewModel.capabilities.canQuote)
     .id("repost-\(postBox.value.uri.uriString())")
   }
@@ -714,6 +715,7 @@ struct PostShareMenu: View {
         .frame(minWidth: isBig ? 48 : 36, minHeight: isBig ? 40 : 32, alignment: .trailing)
         .contentShape(Rectangle())
     }
+    .platformBorderlessIconMenu()
     .tint(Color.secondary)
     .disabled(!isValidOrigin)
     .accessibilityIdentifier("shareButton")

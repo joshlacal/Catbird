@@ -176,6 +176,14 @@ final class ComposerDraftManager {
     Self.savedDraftClaims.removeValue(forKey: key)
   }
 
+  func savedDraftContent(id: UUID) -> PostComposerDraft? {
+    guard let accountDID = currentAccountDID,
+          let persistence = draftPersistence,
+          let model = try? persistence.fetchDraftModel(id: id),
+          model.accountDID == accountDID else { return nil }
+    return try? model.decodeDraft()
+  }
+
   /// Every local write is synchronous on the main actor, including the final
   /// owner check. No await can rotate a claim between validation and commit.
   func saveEditingSnapshot(
@@ -195,14 +203,16 @@ final class ComposerDraftManager {
             try persistence.syncState(for: model).deletedAt == nil else {
         throw ComposerEditingError.draftUnavailable
       }
-      guard try model.decodeDraft() == expectedSavedDraft else {
+      let currentSaved = try model.decodeDraft()
+      guard let expectedSavedDraft, currentSaved.matchesSavedBaseline(expectedSavedDraft) else {
         throw ComposerEditingError.savedDraftChanged
       }
+      let draftToSave = snapshot.draft.adoptingSyncedInteractionDefaults(from: currentSaved)
       // Return early if content did not change, skipping redundant writes, reloads, and pushes (P178)
-      if snapshot.draft == expectedSavedDraft {
+      if draftToSave == currentSaved {
         return savedID
       }
-      try model.apply(snapshot.draft)
+      try model.apply(draftToSave)
       model.touch()
       try context.save()
       id = savedID
@@ -215,11 +225,16 @@ final class ComposerDraftManager {
     return id
   }
 
-  /// Recovery is visible in the existing library. Reusing a durable identical
-  /// row avoids duplicates; changed/unsaved content becomes a local recovery
-  /// copy and cannot overwrite or upload through the source row's identity.
+  /// Preserves an open composition in the saved library. Reusing a durable identical
+  /// row avoids duplicates; unsaved new compositions become regular saved drafts,
+  /// while edits forked off an existing saved row or preserved after a conflict stay
+  /// marked with a specific recovery reason so they never overwrite or duplicate the
+  /// original row's remote identity.
   @discardableResult
-  func preserveEditingRecovery(_ snapshot: ComposerEditingSnapshot) throws -> UUID? {
+  func preserveEditingRecovery(
+    _ snapshot: ComposerEditingSnapshot,
+    recoveryReason: String? = nil
+  ) throws -> UUID? {
     try validateAccount(snapshot.claim.accountDID)
     guard let persistence = draftPersistence, let context = modelContext else {
       throw ComposerEditingError.persistenceUnavailable
@@ -228,21 +243,35 @@ final class ComposerDraftManager {
        let existing = try persistence.fetchDraftModel(id: id),
        existing.accountDID == snapshot.claim.accountDID,
        try persistence.syncState(for: existing).deletedAt == nil,
-       try existing.decodeDraft() == snapshot.draft {
+       try existing.decodeDraft().matchesSavedBaseline(snapshot.draft) {
       return id
     }
-    // An untouched empty composer has no content that needs a library copy.
-    guard snapshot.draft.hasRecoverableContent else { return nil }
+    // An untouched empty composer or reply context without authored content
+    // does not need a library copy.
+    guard snapshot.draft.hasMeaningfulContent else { return nil }
     let model = try DraftPost.create(from: snapshot.draft, accountDID: snapshot.claim.accountDID)
-    var state = DraftSyncState()
-    state.recoveryReason = String(
-      localized: "Recovered from an earlier composer session.",
-      comment: "Banner message shown when an unsaved post draft is recovered after an interruption"
-    )
-    model.syncMetadata = try JSONEncoder().encode(state)
+    let effectiveReason: String?
+    if let recoveryReason {
+      effectiveReason = recoveryReason
+    } else if snapshot.savedDraftID != nil {
+      effectiveReason = String(
+        localized: "Unsaved edits kept separately from the original draft.",
+        comment: "Banner shown when unsaved edits to an existing saved draft were preserved as a separate local copy"
+      )
+    } else {
+      effectiveReason = nil
+    }
+    if let effectiveReason {
+      var state = DraftSyncState()
+      state.recoveryReason = effectiveReason
+      model.syncMetadata = try JSONEncoder().encode(state)
+    }
     context.insert(model)
     try context.save()
     reloadSavedDrafts()
+    if effectiveReason == nil {
+      scheduleRemotePush(draftId: model.id, accountDID: snapshot.claim.accountDID)
+    }
     return model.id
   }
 
@@ -260,7 +289,7 @@ final class ComposerDraftManager {
           try persistence.syncState(for: model).deletedAt == nil else {
       throw ComposerEditingError.draftUnavailable
     }
-    guard try model.decodeDraft() == expectedSavedDraft else {
+    guard let expectedSavedDraft, try model.decodeDraft().matchesSavedBaseline(expectedSavedDraft) else {
       throw ComposerEditingError.savedDraftChanged
     }
     try persistence.markDeleted(id: id, accountDID: claim.accountDID)
@@ -467,11 +496,47 @@ final class ComposerDraftManager {
       return
     }
     do {
-      savedDrafts = try persistence.fetchDrafts(for: accountDID).map(DraftPostViewModel.init)
+      let models = try persistence.fetchDrafts(for: accountDID)
+      normalizeLegacySessionRecovery(in: models, persistence: persistence)
+      savedDrafts = models.map(DraftPostViewModel.init)
       draftsLoaded = true
     } catch {
       draftSyncIssue = error.localizedDescription
       draftsLoaded = true
+    }
+  }
+
+  /// Clears the legacy blanket "Recovered from an earlier composer session." banner
+  /// (and stale local-only sync issue copy) from pre-existing local drafts that have
+  /// never been linked to a remote draft, while marking ambiguous legacy recovery rows
+  /// as `staysLocalOnly` so genuine saved-row conflict copies created by older versions
+  /// are never auto-uploaded without an explicit user action.
+  private func normalizeLegacySessionRecovery(
+    in models: [DraftPost],
+    persistence: DraftPersistence
+  ) {
+    for model in models where model.remoteId == nil && model.syncMetadata != nil {
+      guard var state = try? persistence.syncState(for: model),
+            state.baselineLocal == nil,
+            state.baselineRemote == nil else { continue }
+      var changed = false
+      if let reason = state.recoveryReason,
+         DraftSyncState.isLegacySessionRecoveryReason(reason) {
+        state.recoveryReason = nil
+        state.staysLocalOnly = true
+        changed = true
+      }
+      if state.issue == DraftSyncService.legacyLocalOnlyIssue {
+        state.issue = nil
+        changed = true
+      }
+      guard changed else { continue }
+      if state.isEmpty {
+        model.syncMetadata = nil
+        try? modelContext?.save()
+      } else {
+        try? persistence.saveSyncState(state, for: model)
+      }
     }
   }
 
@@ -613,11 +678,14 @@ struct DraftPostViewModel: Identifiable {
   let createdDate: Date
   let modifiedDate: Date
   let previewText: String
+  let hasBodyText: Bool
   let hasMedia: Bool
   let isReply: Bool
   let isQuote: Bool
   let isThread: Bool
   let isSynced: Bool
+  let canSyncToBluesky: Bool
+  let isLocalOnly: Bool
   let syncIssue: String?
   let recoveryReason: String?
   let remoteId: String?
@@ -636,17 +704,41 @@ struct DraftPostViewModel: Identifiable {
     self.accountDID = draftPost.accountDID
     self.createdDate = draftPost.createdDate
     self.modifiedDate = draftPost.modifiedDate
-    self.previewText = draftPost.previewText
+    let content = try? draftPost.decodeDraft()
+    let storedPreview = draftPost.previewText
+    if let content {
+      let authoredText = !content.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || content.threadEntries.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+      self.hasBodyText = authoredText
+      if storedPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        self.previewText = DraftPost.previewText(for: content)
+      } else {
+        self.previewText = storedPreview
+      }
+    } else {
+      self.hasBodyText = !storedPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      self.previewText = storedPreview
+    }
     self.hasMedia = draftPost.hasMedia
     self.isReply = draftPost.isReply
     self.isQuote = draftPost.isQuote
     self.isThread = draftPost.isThread
     let syncState = draftPost.syncMetadata.flatMap { try? JSONDecoder().decode(DraftSyncState.self, from: $0) }
-    let content = try? draftPost.decodeDraft()
+    let syncable = content.map { $0.circleDestination == nil && DraftSyncTranslator.isSyncable($0) } ?? false
+    let isLegacyHiddenRecovery: Bool = {
+      guard let reason = syncState?.recoveryReason,
+            draftPost.remoteId == nil,
+            syncState?.baselineLocal == nil,
+            syncState?.baselineRemote == nil else { return false }
+      return DraftSyncState.isLegacySessionRecoveryReason(reason)
+    }()
+    let staysLocalOnly = draftPost.remoteId == nil && (syncState?.staysLocalOnly == true || isLegacyHiddenRecovery)
+    self.canSyncToBluesky = syncable
+    self.isLocalOnly = draftPost.remoteId == nil && (!syncable || staysLocalOnly)
     self.isSynced = draftPost.remoteId != nil && syncState?.baselineLocal == content
       && syncState?.issue == nil && syncState?.recoveryReason == nil
-    self.syncIssue = syncState?.issue
-    self.recoveryReason = syncState?.recoveryReason
+    self.syncIssue = syncState?.issue == DraftSyncService.legacyLocalOnlyIssue ? nil : syncState?.issue
+    self.recoveryReason = isLegacyHiddenRecovery ? nil : syncState?.recoveryReason
     self.remoteId = draftPost.remoteId
     self.remoteMediaDeviceName = draftPost.remoteMediaDeviceName
     self.draftData = draftPost.draftData

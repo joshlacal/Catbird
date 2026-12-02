@@ -76,6 +76,7 @@ struct ModernVideoPlayerView: View {
   @State private var loadFailed = false
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
   @Environment(AppState.self) private var appState
   let postID: String
   private var preparePlayer: (@MainActor (VideoModel) async throws -> AVPlayer)?
@@ -291,11 +292,11 @@ struct ModernVideoPlayerView: View {
         playerView
           .matchedTransitionSource(id: model.id, in: videoTransitionNamespace) { source in
             source
-              .clipShape(RoundedRectangle(cornerRadius: 10))
+              .clipShape(embedCornerRadius.shape)
           }
       } else {
         playerView
-          .clipShape(RoundedRectangle(cornerRadius: 10))
+          .catbirdClip(embedCornerRadius)
           .scaleEffect(playerScale)
           .animation(.spring(), value: playerScale)
       }
@@ -319,7 +320,7 @@ struct ModernVideoPlayerView: View {
         .padding(Space.lg)
         .catbirdGlass(.regular, in: Radius.md.shape)
       }
-      .clipShape(RoundedRectangle(cornerRadius: 10))
+      .catbirdClip(embedCornerRadius)
     } else {
       videoPoster
         .overlay {
@@ -334,7 +335,7 @@ struct ModernVideoPlayerView: View {
               .accessibilityHidden(true)
           }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .catbirdClip(embedCornerRadius)
     }
   }
 

@@ -26,10 +26,18 @@ struct PostVideoEmbedContent: View {
   let video: AppBskyEmbedVideo.View
   let postID: String
   @Environment(\.isReadOnlyPostPreview) private var isReadOnly
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   private var aspectRatio: CGFloat {
     guard let ratio = video.aspectRatio, ratio.width > 0, ratio.height > 0 else { return 16.0 / 9.0 }
     return min(max(CGFloat(ratio.width) / CGFloat(ratio.height), 0.75), 2)
+  }
+
+  private var previewBadgeRadius: Radius {
+    ConcentricCornerRadius.inner(
+      outer: embedCornerRadius,
+      inset: ConcentricCornerRadius.mediaOverlayInset
+    )
   }
 
   var body: some View {
@@ -46,9 +54,10 @@ struct PostVideoEmbedContent: View {
         Label("Video preview", systemImage: "video")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.white)
-          .padding(8)
-          .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
-          .padding(8)
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .background(Color.black.opacity(0.7), in: previewBadgeRadius.shape)
+          .padding(ConcentricCornerRadius.mediaOverlayInset)
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(
@@ -79,7 +88,7 @@ struct PostExternalEmbedContent: View {
         if let tileRef = TileReference.detect(external: external) {
           TileCardView(reference: tileRef, onActivate: nil)
         } else {
-          VStack(alignment: .leading, spacing: 8) {
+          VStack(alignment: .leading, spacing: Space.sm) {
             if let thumbnail = external.thumb?.url {
               LazyImage(url: thumbnail) { state in
                 if let image = state.image {
@@ -94,7 +103,7 @@ struct PostExternalEmbedContent: View {
               .clipped()
               .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.xs) {
               if !external.title.isEmpty {
                 Text(external.title).appFont(AppTextRole.headline)
               }
@@ -109,10 +118,9 @@ struct PostExternalEmbedContent: View {
                   .foregroundStyle(.secondary)
               }
             }
-            .padding(12)
+            .padding(Space.md)
           }
-          .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-          .clipShape(RoundedRectangle(cornerRadius: 10))
+          .feedEmbedCardStyle()
         }
       }
     } else {
@@ -141,6 +149,7 @@ struct PostEmbed: View {
     var visibilityContext: PostVisibilityContext = .public
     var authorDID: DID? = nil
     @Environment(\.postID) private var postID
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
 
     init(
         embed: AppBskyFeedDefs.PostViewEmbedUnion,
@@ -155,9 +164,6 @@ struct PostEmbed: View {
         self.visibilityContext = visibilityContext
         self.authorDID = authorDID
     }
-    // MARK: - Constants
-    private static let cornerRadius: CGFloat = 10
-    private static let spacing: CGFloat = 8
 
     // MARK: - Body
     var body: some View {
@@ -207,7 +213,7 @@ struct PostEmbed: View {
             }
             .modifier(ReadOnlyPostMediaModifier())
         }
-        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .catbirdClip(embedCornerRadius)
     }
 
     @ViewBuilder
@@ -221,7 +227,7 @@ struct PostEmbed: View {
             )
             .modifier(ReadOnlyPostMediaModifier())
         }
-        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .catbirdClip(embedCornerRadius)
     }
 
     @ViewBuilder
@@ -237,7 +243,7 @@ struct PostEmbed: View {
 
     @ViewBuilder
     private func recordWithMediaEmbed(_ recordWithMediaView: AppBskyEmbedRecordWithMedia.View) -> some View {
-        VStack(spacing: Self.spacing) {
+        VStack(spacing: Space.sm) {
             switch recordWithMediaView.media {
             case .appBskyEmbedImagesView(let imagesView):
                 imageEmbed(imagesView)
@@ -268,7 +274,7 @@ struct PostEmbed: View {
         ModerationMediaGate(ui: mediaModeration) {
             PostVideoEmbedContent(video: videoView, postID: postID)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .catbirdClip(embedCornerRadius)
     }
 
     @ViewBuilder
@@ -279,15 +285,17 @@ struct PostEmbed: View {
                 viewImage: first,
                 circle: circle,
                 authorDID: authorDID,
+                cornerRadius: ConcentricCornerRadius.flushInnerCorner,
                 shouldBlur: false
             )
         } else {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Space.hairline) {
                 ForEach(Array(images.enumerated()), id: \.element.id) { _, img in
                     CircleMediaView(
                         viewImage: img,
                         circle: circle,
                         authorDID: authorDID,
+                        cornerRadius: ConcentricCornerRadius.flushInnerCorner,
                         shouldBlur: false
                     )
                     .frame(minHeight: 120)

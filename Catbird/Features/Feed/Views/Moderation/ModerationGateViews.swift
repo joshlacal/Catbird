@@ -76,9 +76,9 @@ struct ModerationRevealedPostBar: View {
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityHint("Hides the post again")
     }
-    .padding(.horizontal, 12)
-    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-    .background(Color(platformColor: .platformSystemGray6), in: RoundedRectangle(cornerRadius: 10))
+    .padding(.horizontal, Space.md)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+    .background(Color(platformColor: .platformSystemGray6), in: Radius.md.shape)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("moderation.revealedRow")
   }
@@ -98,6 +98,7 @@ struct ModerationContentGate<Content: View>: View {
   @Environment(\.postID) private var postID
   @Environment(\.moderationRevealSubject) private var revealSubject
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   /// The post `ModerationRevealStore` records this gate's reveal under.
   private var storeSubject: String { revealSubject.isEmpty ? postID : revealSubject }
@@ -156,9 +157,9 @@ struct ModerationContentGate<Content: View>: View {
         .accessibilityIdentifier("moderation.contentGate.toggle")
       }
     }
-    .padding(.horizontal, 12)
-    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-    .background(Color(platformColor: .platformSystemGray6), in: RoundedRectangle(cornerRadius: 10))
+    .padding(.horizontal, Space.md)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+    .background(Color(platformColor: .platformSystemGray6), in: embedCornerRadius.shape)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("moderation.contentGate")
   }
@@ -202,6 +203,7 @@ struct ModerationMediaGate<Content: View>: View {
   @Environment(\.postID) private var postID
   @Environment(\.moderationRevealSubject) private var revealSubject
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
 
   /// The post `ModerationRevealStore` records this gate's reveal under.
   private var storeSubject: String { revealSubject.isEmpty ? postID : revealSubject }
@@ -283,10 +285,10 @@ struct ModerationMediaGate<Content: View>: View {
             .accessibilityIdentifier("moderation.mediaGate.show")
         }
       }
-      .padding(16)
+      .padding(Space.lg)
       .frame(maxWidth: .infinity, minHeight: 160)
       .background(Color(platformColor: .platformSystemGray6))
-      .clipShape(RoundedRectangle(cornerRadius: 12))
+      .catbirdClip(embedCornerRadius)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("moderation.mediaGate")
     case .compact:

@@ -27,6 +27,7 @@ struct ViewImageGridView: View {
   let shouldBlur: Bool
   @State private var isBlurred: Bool
   @Environment(AppState.self) private var appState
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
   @State private var altTextPreviewImage: AppBskyEmbedImages.ViewImage?
   @State private var selectedImage: AppBskyEmbedImages.ViewImage? {
     didSet {
@@ -92,6 +93,7 @@ struct ViewImageGridView: View {
         }
         // Force a max height for multi-image layouts to prevent large layout jumps
         .aspectRatio(Self.layoutAspectRatio(for: viewImages), contentMode: .fit)
+        .catbirdClip(embedCornerRadius)
       }
     }
     // Use fixed sizing to prevent layout jumps
@@ -227,7 +229,7 @@ struct ViewImageGridView: View {
     let safeHeight = max(1, height)
 
     ZStack {
-      RoundedRectangle(cornerRadius: 10)
+      Rectangle()
         .fill(Color.gray.opacity(0.1))
         .frame(width: safeWidth, height: safeHeight)
 
@@ -239,13 +241,10 @@ struct ViewImageGridView: View {
           .resizable()
           .aspectRatio(contentMode: .fill)
           .frame(width: safeWidth, height: safeHeight)
-          .clipShape(RoundedRectangle(cornerRadius: 10))
-          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
-          .contentShape(RoundedRectangle(cornerRadius: 10))
-          .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
-            source
-              .clipShape(RoundedRectangle(cornerRadius: 10))
-          }
+          .clipped()
+          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil))
+          .contentShape(Rectangle())
+          .matchedTransitionSource(id: sourceID, in: imageTransition)
       } else {
         LazyImage(request: request) { state in
           if let image = state.image {
@@ -253,13 +252,10 @@ struct ViewImageGridView: View {
               .resizable()
               .aspectRatio(contentMode: .fill)
               .frame(width: safeWidth, height: safeHeight)
-              .clipShape(RoundedRectangle(cornerRadius: 10))
-              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
-              .contentShape(RoundedRectangle(cornerRadius: 10))
-              .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
-                source
-                  .clipShape(RoundedRectangle(cornerRadius: 10))
-              }
+              .clipped()
+              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil))
+              .contentShape(Rectangle())
+              .matchedTransitionSource(id: sourceID, in: imageTransition)
           } else if state.error != nil {
             Image(systemName: "photo")
               .aspectRatio(contentMode: .fit)
@@ -274,7 +270,7 @@ struct ViewImageGridView: View {
     .overlay(alignment: .bottomTrailing) {
       if !isBlurred {
         altBadge(for: viewImage)
-          .padding(6)
+          .padding(Space.xs)
       }
     }
     .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
@@ -332,7 +328,7 @@ struct ViewImageGridView: View {
       let height = max(1, safeWidth / aspectRatio)
 
       ZStack {
-        RoundedRectangle(cornerRadius: 10)
+        embedCornerRadius.shape
           .fill(Color.gray.opacity(0.1))
           .frame(maxWidth: .infinity)
           .frame(height: height)
@@ -346,12 +342,12 @@ struct ViewImageGridView: View {
             .aspectRatio(contentMode: .fill)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
+            .catbirdClip(embedCornerRadius)
+            .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
             .contentShape(Rectangle())
             .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
               source
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(embedCornerRadius.shape)
             }
         } else {
           LazyImage(request: request) { state in
@@ -361,12 +357,12 @@ struct ViewImageGridView: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: 10))
+                .catbirdClip(embedCornerRadius)
+                .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
                 .contentShape(Rectangle())
                 .matchedTransitionSource(id: sourceID, in: imageTransition) { source in
                   source
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(embedCornerRadius.shape)
                 }
             } else if state.error != nil {
               Image(systemName: "photo")
@@ -383,7 +379,7 @@ struct ViewImageGridView: View {
       .overlay(alignment: .bottomTrailing) {
         if !isBlurred {
           altBadge(for: viewImage)
-            .padding(10)
+            .padding(Space.sm)
         }
       }
       .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
@@ -1265,9 +1261,8 @@ struct BlurOverlayModifier: ViewModifier {
         if isBlurred {
           Text("Sensitive Content")
             .foregroundColor(.white)
-            .padding(6)
-            .background(Color.black.opacity(0.7))
-            .cornerRadius(10)
+            .padding(Space.xs)
+            .background(Color.black.opacity(0.7), in: Radius.sm.shape)
         }
       }
     )
@@ -1276,7 +1271,7 @@ struct BlurOverlayModifier: ViewModifier {
 
 struct StrongBlurOverlayModifier: ViewModifier {
   let isBlurred: Bool
-  let cornerRadius: CGFloat
+  let cornerRadius: Radius?
   
   func body(content: Content) -> some View {
     content.overlay(
@@ -1294,30 +1289,37 @@ struct StrongBlurOverlayModifier: ViewModifier {
       .scaleEffect(1.2)
       .clipped()
     
-    return Rectangle()
+    let overlayBase = Rectangle()
       .fill(Color.clear)
       .background(blurredBackground)
       .overlay { Color.black.opacity(0.3) }
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-      .overlay(
-        VStack {
-          Image(systemName: "eye.slash.fill")
-            .font(.title2)
-            .foregroundColor(.white)
-          Text("Sensitive Content")
-            .font(.caption)
-            .fontWeight(.medium)
-            .foregroundColor(.white)
-          Text("Tap to reveal")
-            .font(.caption2)
-            .foregroundColor(.white.opacity(0.8))
-        }
-        .padding(8)
-        .background(
-          RoundedRectangle(cornerRadius: 8)
-            .fill(Color.black.opacity(0.6))
-        )
+
+    return Group {
+      if let cornerRadius {
+        overlayBase.catbirdClip(cornerRadius)
+      } else {
+        overlayBase.clipped()
+      }
+    }
+    .overlay(
+      VStack {
+        Image(systemName: "eye.slash.fill")
+          .font(.title2)
+          .foregroundColor(.white)
+        Text("Sensitive Content")
+          .font(.caption)
+          .fontWeight(.medium)
+          .foregroundColor(.white)
+        Text("Tap to reveal")
+          .font(.caption2)
+          .foregroundColor(.white.opacity(0.8))
+      }
+      .padding(Space.sm)
+      .background(
+        Radius.sm.shape
+          .fill(Color.black.opacity(0.6))
       )
+    )
   }
 }
 

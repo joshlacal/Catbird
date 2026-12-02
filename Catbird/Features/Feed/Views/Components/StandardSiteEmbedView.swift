@@ -53,6 +53,11 @@ struct StandardSiteEmbedView: View {
   let card: StandardSiteCard
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
+
+  private var innerControlRadius: Radius {
+    ConcentricCornerRadius.inner(outer: embedCornerRadius, inset: Space.md)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -158,13 +163,12 @@ struct StandardSiteEmbedView: View {
             Text("View publication")
           }
         }
-        .appFont(AppTextRole.subheadline)
-        .fontWeight(.semibold)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
         .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
+        .padding(.horizontal, Space.sm)
         .foregroundStyle(buttonForeground)
-        .background(buttonBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(buttonBackground, in: innerControlRadius.shape)
       }
       .buttonStyle(.plain)
       .accessibilityLabel(
@@ -179,12 +183,12 @@ struct StandardSiteEmbedView: View {
         )
       )
     }
-    .padding(12)
+    .padding(Space.md)
   }
 
   private var publicationIcon: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.15))
+      innerControlRadius.shape.fill(Color.gray.opacity(0.15))
       Text(String(card.publicationTitle.prefix(1)).uppercased())
         .appFont(AppTextRole.title2)
         .foregroundStyle(.secondary)
@@ -194,8 +198,8 @@ struct StandardSiteEmbedView: View {
         }
       }
     }
-    .frame(width: 44, height: 44)
-    .clipShape(RoundedRectangle(cornerRadius: 8))
+    .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+    .catbirdClip(innerControlRadius)
     .accessibilityHidden(true)
   }
 

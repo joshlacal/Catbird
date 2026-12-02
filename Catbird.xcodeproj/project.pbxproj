@@ -1412,7 +1412,11 @@
 				CURRENT_PROJECT_VERSION = 225;
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
-				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = MLSCleanSlateDataSourceAndGateTests.swift;
+				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
+					MLSCleanSlateDataSourceAndGateTests.swift,
+					NativeArchiveMockNetwork.swift,
+					MacOSNavigationAndCommandsTests.swift,
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdTests;
@@ -1433,7 +1437,11 @@
 				CURRENT_PROJECT_VERSION = 225;
 				"EXCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = "*";
 				GENERATE_INFOPLIST_FILE = YES;
-				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = MLSCleanSlateDataSourceAndGateTests.swift;
+				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
+					MLSCleanSlateDataSourceAndGateTests.swift,
+					NativeArchiveMockNetwork.swift,
+					MacOSNavigationAndCommandsTests.swift,
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird.CatbirdTests;
