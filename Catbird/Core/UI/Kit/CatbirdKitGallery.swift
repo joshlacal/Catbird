@@ -388,6 +388,7 @@ private struct CatbirdKitGalleryContent: View {
             ForEach(CatbirdButtonSize.allCases, id: \.self) { size in
               Button {} label: { Text(verbatim: String(describing: kind)) }
                 .buttonStyle(.catbird(kind, size: size))
+                .background(kind == .onAccent ? theme.accentChrome : .clear, in: Capsule(style: .continuous))
             }
           }
         }
@@ -419,6 +420,7 @@ private struct CatbirdKitGalleryContent: View {
               size: .md,
               style: style
             ) {}
+            .background(style == .onAccent ? theme.accentChrome : .clear, in: Circle())
           }
           CatbirdIconButton(
             systemImage: "message",
