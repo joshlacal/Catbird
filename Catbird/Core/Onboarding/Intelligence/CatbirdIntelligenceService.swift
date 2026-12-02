@@ -7,17 +7,17 @@ import PetrelCatbird
 
 public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendable {
   case all
-  case softwareAITech = "software_ai_tech"
+  case citiesCraftFood = "cities_craft_food"
+  case filmTVAnime = "film_tv_anime"
   case scienceNature = "science_nature"
-  case newsCivicsHistory = "news_civics_history"
   case artsIllustration = "arts_illustration"
+  case booksWritingComics = "books_writing_comics"
+  case softwareAITech = "software_ai_tech"
   case gamesInteractive = "games_interactive"
   case musicAudio = "music_audio"
-  case filmTVAnime = "film_tv_anime"
-  case booksWritingComics = "books_writing_comics"
-  case queerFandomHangout = "queer_fandom_hangout"
   case sportsMotorsport = "sports_motorsport"
-  case citiesCraftFood = "cities_craft_food"
+  case queerFandomHangout = "queer_fandom_hangout"
+  case newsCivicsHistory = "news_civics_history"
   case worldLanguages = "world_languages"
 
   public var id: String { rawValue }
@@ -28,18 +28,18 @@ public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendabl
 
   public var title: String {
     switch self {
-    case .all: String(localized: "All Scenes", comment: "Onboarding filter chip showing all community scenes.")
-    case .softwareAITech: String(localized: "Tech & Code", comment: "Onboarding macro category title.")
+    case .all: String(localized: "All", comment: "Onboarding filter chip showing all community scenes.")
+    case .citiesCraftFood: String(localized: "Home & Craft", comment: "Onboarding macro category title.")
+    case .filmTVAnime: String(localized: "Film & TV", comment: "Onboarding macro category title.")
     case .scienceNature: String(localized: "Science & Nature", comment: "Onboarding macro category title.")
-    case .newsCivicsHistory: String(localized: "News & History", comment: "Onboarding macro category title.")
     case .artsIllustration: String(localized: "Art & Photo", comment: "Onboarding macro category title.")
+    case .booksWritingComics: String(localized: "Books & Comics", comment: "Onboarding macro category title.")
+    case .softwareAITech: String(localized: "Tech & Code", comment: "Onboarding macro category title.")
     case .gamesInteractive: String(localized: "Games & Play", comment: "Onboarding macro category title.")
     case .musicAudio: String(localized: "Music & Sound", comment: "Onboarding macro category title.")
-    case .filmTVAnime: String(localized: "Film, TV & Anime", comment: "Onboarding macro category title.")
-    case .booksWritingComics: String(localized: "Books & Comics", comment: "Onboarding macro category title.")
-    case .queerFandomHangout: String(localized: "Fandom & Hangout", comment: "Onboarding macro category title.")
     case .sportsMotorsport: String(localized: "Sports", comment: "Onboarding macro category title.")
-    case .citiesCraftFood: String(localized: "Cities, Craft & Food", comment: "Onboarding macro category title.")
+    case .queerFandomHangout: String(localized: "Fandom & Hangout", comment: "Onboarding macro category title.")
+    case .newsCivicsHistory: String(localized: "News & History", comment: "Onboarding macro category title.")
     case .worldLanguages: String(localized: "Global Scenes", comment: "Onboarding macro category title.")
     }
   }
@@ -47,17 +47,17 @@ public enum OnboardingMacroCategory: String, CaseIterable, Identifiable, Sendabl
   public var symbolName: String {
     switch self {
     case .all: "sparkles"
-    case .softwareAITech: "chevron.left.forwardslash.chevron.right"
-    case .scienceNature: "atom"
-    case .newsCivicsHistory: "newspaper.fill"
+    case .citiesCraftFood: "house.fill"
+    case .filmTVAnime: "film.stack.fill"
+    case .scienceNature: "leaf.fill"
     case .artsIllustration: "paintbrush.pointed.fill"
+    case .booksWritingComics: "book.pages.fill"
+    case .softwareAITech: "chevron.left.forwardslash.chevron.right"
     case .gamesInteractive: "gamecontroller.fill"
     case .musicAudio: "music.quarternote.3"
-    case .filmTVAnime: "film.stack.fill"
-    case .booksWritingComics: "book.pages.fill"
-    case .queerFandomHangout: "sparkles.tv.fill"
     case .sportsMotorsport: "figure.run"
-    case .citiesCraftFood: "building.2.crop.circle.fill"
+    case .queerFandomHangout: "sparkles.tv.fill"
+    case .newsCivicsHistory: "newspaper.fill"
     case .worldLanguages: "globe.americas.fill"
     }
   }
@@ -91,36 +91,36 @@ public enum CommunityRole: String, CaseIterable, Identifiable, Hashable, Sendabl
 
   public var displayTitle: String {
     switch self {
-    case .anchorCreator: String(localized: "Community Anchors", comment: "Onboarding community role section title.")
-    case .visualMaker: String(localized: "Original Makers", comment: "Onboarding community role section title.")
-    case .conversationalist: String(localized: "Warm Conversationalists", comment: "Onboarding community role section title.")
-    case .sceneCurator: String(localized: "High-Signal Curators", comment: "Onboarding community role section title.")
-    case .projectOrStudio: String(localized: "Projects & Studios", comment: "Onboarding community role section title.")
+    case .anchorCreator: String(localized: "Widely Followed", comment: "Onboarding community role section title.")
+    case .visualMaker: String(localized: "Regular Poster", comment: "Onboarding community role section title.")
+    case .conversationalist: String(localized: "Active in Replies", comment: "Onboarding community role section title.")
+    case .sceneCurator: String(localized: "Link & Repost Sharer", comment: "Onboarding community role section title.")
+    case .projectOrStudio: String(localized: "Project / Group", comment: "Onboarding community role section title.")
     }
   }
 
   public var badgeTitle: String {
     switch self {
-    case .anchorCreator: String(localized: "Anchor", comment: "Short badge label for community anchor role.")
-    case .visualMaker: String(localized: "Maker", comment: "Short badge label for visual/original maker role.")
-    case .conversationalist: String(localized: "Conversational", comment: "Short badge label for conversationalist role.")
-    case .sceneCurator: String(localized: "Curator", comment: "Short badge label for scene curator role.")
-    case .projectOrStudio: String(localized: "Project / Studio", comment: "Short badge label for project or studio role.")
+    case .anchorCreator: String(localized: "Widely Followed", comment: "Short badge label for widely followed role.")
+    case .visualMaker: String(localized: "Regular Poster", comment: "Short badge label for regular poster role.")
+    case .conversationalist: String(localized: "Active in Replies", comment: "Short badge label for active in replies role.")
+    case .sceneCurator: String(localized: "Link & Repost Sharer", comment: "Short badge label for link and repost sharer role.")
+    case .projectOrStudio: String(localized: "Project / Group", comment: "Short badge label for project or group role.")
     }
   }
 
   public var subtitle: String {
     switch self {
     case .anchorCreator:
-      String(localized: "Trusted pillars widely followed across the community", comment: "Onboarding community role description.")
+      String(localized: "Followed by many accounts in this group", comment: "Onboarding community role description.")
     case .visualMaker:
-      String(localized: "Original craft, demos, photography, art, and dispatches", comment: "Onboarding community role description.")
+      String(localized: "Posts original text, photos, or links", comment: "Onboarding community role description.")
     case .conversationalist:
-      String(localized: "Friendly voices who spark real threads and replies", comment: "Onboarding community role description.")
+      String(localized: "Frequently replies and joins threads", comment: "Onboarding community role description.")
     case .sceneCurator:
-      String(localized: "Finds great work across the network (ideal in Originals Only)", comment: "Onboarding community role description.")
+      String(localized: "Frequently shares links and reposts (can mute reposts)", comment: "Onboarding community role description.")
     case .projectOrStudio:
-      String(localized: "Official tools, collectives, journals, and indie studios", comment: "Onboarding community role description.")
+      String(localized: "Project, publication, or group account", comment: "Onboarding community role description.")
     }
   }
 
@@ -1069,8 +1069,15 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
 
     var out: [HydratedFeedOption] = []
     for uri in uniqueURIs {
-      if let item = await cache.cachedFeed(for: uri.uriString()) {
+      let key = uri.uriString()
+      if let item = await cache.cachedFeed(for: key) {
         out.append(item)
+      } else if let fallback = OnboardingTopicLensCatalog.builtInHydratedFeed(
+        for: key,
+        preferredCommunityTitle: titleByURI[key]
+      ) {
+        await cache.storeFeeds([fallback])
+        out.append(fallback)
       }
     }
     return out
@@ -1188,7 +1195,17 @@ public struct UnavailableCatbirdIntelligenceService: CatbirdIntelligenceServicin
   public func hydrateProfiles(dids: [DID]) async -> [String: HydratedRecommendedProfile] { [:] }
   public func hydrateFeeds(
     recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
-  ) async -> [HydratedFeedOption] { [] }
+  ) async -> [HydratedFeedOption] {
+    var seen = Set<String>()
+    return recommended.compactMap { item in
+      let key = item.uri.uriString()
+      guard seen.insert(key).inserted else { return nil }
+      return OnboardingTopicLensCatalog.builtInHydratedFeed(
+        for: key,
+        preferredCommunityTitle: item.communityTitle
+      )
+    }
+  }
   public func hydrateStarterPacks(
     recommended: [BlueCatbirdOnboardingDefs.RecommendedStarterPack]
   ) async -> [HydratedStarterPackOption] { [] }
