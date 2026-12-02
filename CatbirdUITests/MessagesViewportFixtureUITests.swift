@@ -497,9 +497,10 @@ final class MessagesViewportFixtureUITests: XCTestCase {
       // start on transcript content register no pan on the iOS 27 simulator,
       // and at the right edge the interactive scroll indicator claims the
       // touch once its knob sits under it. A short hold keeps travel exact.
-      let usableFraction = (sample.collectionFrame.height - sample.footerFrame.height) / sample.collectionFrame.height
-      let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(0.08 * usableFraction)))
-      let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(0.92 * usableFraction)))
+      let topFraction = min(0.45, (sample.adjustedInsetTop + 24) / max(1, sample.collectionFrame.height))
+      let bottomFraction = max(topFraction + 0.15, (sample.footerFrame.y - sample.collectionFrame.y - 24) / max(1, sample.collectionFrame.height))
+      let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(topFraction)))
+      let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: CGFloat(bottomFraction)))
       let (start, end) = edge == .top ? (upper, lower) : (lower, upper)
       start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
     }
@@ -569,9 +570,11 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     // Use the actual unobscured transcript height, keeping both coordinates
     // above the measured composer. The right gutter avoids bubble long-press.
     guard let sample = try? readSample(app) else { XCTFail("Missing native sample"); return }
-    let usableFraction = (sample.collectionFrame.height - sample.footerFrame.height) / sample.collectionFrame.height
-    let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: CGFloat(0.20 * usableFraction)))
-    let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: CGFloat(0.80 * usableFraction)))
+    let topEdge = sample.adjustedInsetTop + 24
+    let bottomEdge = max(topEdge + 40, sample.footerFrame.y - sample.collectionFrame.y - 24)
+    let span = bottomEdge - topEdge
+    let upper = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: CGFloat((topEdge + 0.15 * span) / max(1, sample.collectionFrame.height))))
+    let lower = collection.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: CGFloat((topEdge + 0.85 * span) / max(1, sample.collectionFrame.height))))
     let start = edge == .top ? upper : lower
     let end = edge == .top ? lower : upper
     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.8)
@@ -757,9 +760,10 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     XCTAssertTrue(sample.bounces, file: file, line: line)
     XCTAssertTrue(sample.alwaysBounceVertical, file: file, line: line)
     XCTAssertFalse(sample.adjustsInsetAutomatically, file: file, line: line)
-    XCTAssertEqual(sample.insetBottom, sample.footerFrame.height, accuracy: sample.epsilon, file: file, line: line)
-    XCTAssertEqual(sample.adjustedInsetBottom, sample.footerFrame.height, accuracy: sample.epsilon, file: file, line: line)
-    XCTAssertEqual(sample.collectionFrame.maxY, sample.footerFrame.maxY, accuracy: sample.epsilon, file: file, line: line)
+    let bottomSafeArea = max(0, sample.collectionFrame.maxY - sample.footerFrame.maxY)
+    XCTAssertGreaterThanOrEqual(sample.collectionFrame.maxY, sample.footerFrame.maxY - sample.epsilon, file: file, line: line)
+    XCTAssertEqual(sample.insetBottom, sample.footerFrame.height + bottomSafeArea, accuracy: sample.epsilon, file: file, line: line)
+    XCTAssertEqual(sample.adjustedInsetBottom, sample.footerFrame.height + bottomSafeArea, accuracy: sample.epsilon, file: file, line: line)
     XCTAssertEqual(sample.collectionFrame.maxY - sample.adjustedInsetBottom, sample.footerFrame.y,
       accuracy: sample.epsilon, file: file, line: line)
     XCTAssertGreaterThanOrEqual(sample.offsetY, sample.legalTop - sample.epsilon, file: file, line: line)
@@ -868,6 +872,7 @@ final class MessagesViewportFixtureUITests: XCTestCase {
     let editorIsFirstResponder: Bool
     let editorTextCount: Int
     let contentHeight: Double, offsetY: Double, legalTop: Double, legalBottom: Double
+    let insetTop: Double, adjustedInsetTop: Double
     let insetBottom: Double, adjustedInsetBottom: Double
     let bounces: Bool, alwaysBounceVertical: Bool, adjustsInsetAutomatically: Bool
     let isDragging: Bool, isTracking: Bool, isDecelerating: Bool

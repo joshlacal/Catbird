@@ -2008,10 +2008,8 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/UnifiedChat/Views/UnifiedChatView.swift" : {
-      "legacy_material" : 1,
       "raw_color" : 1,
-      "raw_spacing" : 3,
-      "swiftlint.no_legacy_material" : 1
+      "raw_spacing" : 1
     },
     "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift" : {
       "off_grid_spacing" : 1,
@@ -2048,18 +2046,18 @@
   },
   "ruleTotals" : {
     "legacy_design_tokens" : 392,
-    "legacy_material" : 48,
+    "legacy_material" : 47,
     "off_grid_spacing" : 322,
     "raw_animation" : 223,
     "raw_color" : 1065,
     "raw_corner_radius" : 292,
     "raw_font" : 495,
-    "raw_spacing" : 2012,
+    "raw_spacing" : 2010,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 13,
     "swiftlint.no_legacy_design_tokens" : 248,
-    "swiftlint.no_legacy_material" : 45,
+    "swiftlint.no_legacy_material" : 44,
     "swiftlint.no_raw_corner_radius" : 195,
     "swiftlint.no_raw_system_font_size" : 114,
     "swiftlint.no_raw_system_text_style_font" : 10,
@@ -2067,5 +2065,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5725
+  "totalViolations" : 5721
 }

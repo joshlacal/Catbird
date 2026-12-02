@@ -29,6 +29,12 @@ struct MessagesViewportValidationFixture: View {
       .map { String($0.dropFirst(prefix.count)) }
   }
   private static var isPresentationFixture: Bool { presentationScenario != nil }
+  private static var showsMessagesHeader: Bool {
+    ProcessInfo.processInfo.arguments.contains("--messages-header")
+  }
+  private static var usesDarkColorScheme: Bool {
+    ProcessInfo.processInfo.arguments.contains("--messages-dark")
+  }
 
   @State private var presentationNarrow = false
   @State private var presentationLargeText = false
@@ -79,7 +85,16 @@ struct MessagesViewportValidationFixture: View {
           .environment(\.chatPresentationFixtureRecords, source.presentationRecords)
           .modifier(ChatPresentationWidthModifier(enabled: Self.isPresentationFixture, narrow: presentationNarrow))
           .background {
-            (coralBackdrop ? Color.pink : Color.cyan).opacity(0.35)
+            if Self.showsMessagesHeader {
+              CatbirdThemeColors.resolve(
+                themeManager: account.themeManager,
+                colorScheme: Self.usesDarkColorScheme ? .dark : .light
+              ).surface(.canvas)
+                .ignoresSafeArea(.all)
+            } else {
+              (coralBackdrop ? Color.pink : Color.cyan).opacity(0.35)
+                .ignoresSafeArea(.all)
+            }
           }
           .chatTranscriptViewport {
             ChatMessageComposerView(
@@ -108,14 +123,22 @@ struct MessagesViewportValidationFixture: View {
           .environment(account)
           .environment(sceneContext)
           .environment(\.fontManager, account.fontManager)
+          .environment(
+            \.catbirdTheme,
+            CatbirdThemeColors.resolve(
+              themeManager: account.themeManager,
+              colorScheme: Self.usesDarkColorScheme ? .dark : .light
+            )
+          )
           .environment(\.openURL, OpenURLAction { _ in .discarded })
           .chatConversationHeaderOverhang(
-            onTap: ProcessInfo.processInfo.arguments.contains("--messages-header") ? { NSLog("Messages fixture: chat header tapped") } : nil
+            isActive: Self.showsMessagesHeader,
+            onTap: Self.showsMessagesHeader ? { NSLog("Messages fixture: chat header tapped") } : nil
           )
           .navigationTitle(Text(verbatim: source.messages.count == 2 ? "Short local chat" : "Long local chat"))
           .toolbarTitleDisplayMode(.inline)
           .toolbar {
-            if ProcessInfo.processInfo.arguments.contains("--messages-header") {
+            if Self.showsMessagesHeader {
               ToolbarItem(placement: .principal) {
                 ChatConversationHeader(
                   title: "Local peer",
@@ -219,7 +242,15 @@ struct MessagesViewportValidationFixture: View {
         }
       }
     }
-    .preferredColorScheme(.light)
+    .preferredColorScheme(Self.usesDarkColorScheme ? .dark : .light)
+    .environment(
+      \.catbirdTheme,
+      CatbirdThemeColors.resolve(
+        colorScheme: Self.usesDarkColorScheme ? .dark : .light,
+        darkThemeMode: account?.themeManager.darkThemeMode ?? .dim,
+        accent: account?.themeManager.currentAccentColor ?? .catbird
+      )
+    )
     .dynamicTypeSize((Self.isComposerAlignmentFixture && Self.composerScenario == "accessibility3")
       || (Self.isPresentationFixture && presentationLargeText) ? .accessibility3 : .large)
     .task { await prepare() }
@@ -616,6 +647,8 @@ private struct MessagesViewportFixtureSample: Codable {
   let offsetY: Double
   let legalTop: Double
   let legalBottom: Double
+  let insetTop: Double
+  let adjustedInsetTop: Double
   let insetBottom: Double
   let adjustedInsetBottom: Double
   let bounces: Bool
@@ -804,14 +837,18 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
       sampleCount += 1
 
       // The fixture's one day separator occupies item zero. Real bubbles remain
-      // in UIHostingConfiguration; only their native cell backdrop is tinted.
+      // in UIHostingConfiguration; only their native cell backdrop is tinted
+      // outside the Messages-header screenshot mode.
+      let showsHeaderFixture = ProcessInfo.processInfo.arguments.contains("--messages-header")
       var rowsUnderFooter = 0
       for cell in collection.visibleCells {
         guard let index = collection.indexPath(for: cell)?.item, index > 0 else { continue }
         if cell.convert(cell.bounds, to: window).intersects(measurements.footerFrame) { rowsUnderFooter += 1 }
-        let tint = (index.isMultiple(of: 2) ? UIColor.systemPink : UIColor.systemTeal)
-          .withAlphaComponent(0.24)
-        if cell.backgroundColor != tint { cell.backgroundColor = tint }
+        if !showsHeaderFixture {
+          let tint = (index.isMultiple(of: 2) ? UIColor.systemPink : UIColor.systemTeal)
+            .withAlphaComponent(0.24)
+          if cell.backgroundColor != tint { cell.backgroundColor = tint }
+        }
       }
       let visible = collection.indexPathsForVisibleItems.sorted().compactMap { index -> (Int, CGRect)? in
         guard index.item > 0, source.messages.indices.contains(index.item - 1),
@@ -841,6 +878,8 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
         editorTextCount: editor?.text.count ?? 0,
         contentHeight: Double(collection.contentSize.height), offsetY: Double(y),
         legalTop: Double(top), legalBottom: Double(bottom),
+        insetTop: Double(collection.contentInset.top),
+        adjustedInsetTop: Double(collection.adjustedContentInset.top),
         insetBottom: Double(collection.contentInset.bottom),
         adjustedInsetBottom: Double(collection.adjustedContentInset.bottom),
         bounces: collection.bounces, alwaysBounceVertical: collection.alwaysBounceVertical,
@@ -881,7 +920,7 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
       if trace.status == "waitingForTarget" {
         // Both native drags use the same measured vertical travel on identical
         // launches. Hit-testing is read-only and waits for the menu to disappear.
-        let upper = frame.minY + 16
+        let upper = frame.minY + collection.adjustedContentInset.top + 16
         let lower = min(frame.maxY, footer.minY) - 16
         let travel = min(CGFloat(200), max(0, lower - upper) * 0.4)
         let startY = min(max(frame.midY - travel / 2, upper), lower - travel)

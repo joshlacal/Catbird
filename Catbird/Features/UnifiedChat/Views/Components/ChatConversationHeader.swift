@@ -11,11 +11,12 @@
 import SwiftUI
 
 enum ChatConversationHeaderMetrics {
-  /// Diameter of the avatar that hangs below the navigation bar.
+  /// Diameter of the avatar centered in the navigation bar.
   static let avatarSize: CGFloat = AvatarSize.lg
   /// Widest the name capsule grows before the name truncates.
   static let titleMaxWidth: CGFloat = 220
-  /// How far the name capsule hangs below the navigation bar.
+  /// How far the name capsule hangs below the navigation bar, and the extra
+  /// top clearance reserved below the safe area for the transcript.
   static let overhang: CGFloat = Space.xxl
 }
 
@@ -34,12 +35,11 @@ struct ChatConversationHeader<Avatar: View>: View {
         .frame(width: ChatConversationHeaderMetrics.avatarSize, height: ChatConversationHeaderMetrics.avatarSize)
         .clipShape(Circle())
         .catbirdElevation(.raised)
-        .offset(y: Space.md)
+        .offset(y: Space.xs)
 
       titleCapsule
-        .offset(y: Space.xxl)
+        .offset(y: Space.lg)
     }
-    .padding(.bottom, Space.sm)
     .contentShape(Rectangle())
     .onTapGesture { onTap?() }
     .accessibilityElement(children: .ignore)
@@ -52,7 +52,7 @@ struct ChatConversationHeader<Avatar: View>: View {
   private var titleCapsule: some View {
     HStack(spacing: Space.xs) {
       Text(title)
-        .appFont(AppTextRole.caption2.weight(.semibold))
+        .appFont(AppTextRole.caption.weight(.semibold))
         .foregroundStyle(catbirdTheme.text(.primary))
         .lineLimit(1)
       if isEncrypted {
@@ -62,9 +62,9 @@ struct ChatConversationHeader<Avatar: View>: View {
       }
     }
     .padding(.horizontal, Space.sm)
-    .padding(.vertical, Space.hairline)
+    .padding(.vertical, Space.xs)
     .frame(maxWidth: ChatConversationHeaderMetrics.titleMaxWidth)
-    .catbirdGlass(.regular, in: Capsule())
+    .catbirdGlass(.regular, in: Capsule(), interactive: onTap != nil)
     // Keep the capsule at its natural width; the principal slot would
     // otherwise squeeze it to the avatar's width and truncate the name.
     .fixedSize()
@@ -85,32 +85,36 @@ struct ChatConversationHeader<Avatar: View>: View {
 // MARK: - Overhang tap target
 
 extension View {
-  /// Lets taps on the part of a `ChatConversationHeader` that hangs below the
-  /// navigation bar open the conversation's details. UIKit delivers touches to
-  /// a bar's title view only inside the bar's bounds, so the name capsule,
-  /// which sits just under the bar, needs a matching target in the content.
-  /// Apply it to the conversation content, inside the same navigation bar.
-  func chatConversationHeaderOverhang(onTap: (() -> Void)?) -> some View {
-    modifier(ChatConversationHeaderOverhangModifier(onTap: onTap))
+  /// Reserves top transcript clearance for `ChatConversationHeader`'s overhanging
+  /// name capsule and lets taps on the overhang open conversation details.
+  /// UIKit delivers touches to a bar's title view only inside the bar's bounds,
+  /// so the capsule, which sits just under the bar, needs a matching target in
+  /// the content. Apply it to the conversation content, inside the same
+  /// navigation bar.
+  func chatConversationHeaderOverhang(isActive: Bool = true, onTap: (() -> Void)?) -> some View {
+    modifier(ChatConversationHeaderOverhangModifier(isActive: isActive, onTap: onTap))
   }
 }
 
 private struct ChatConversationHeaderOverhangModifier: ViewModifier {
+  let isActive: Bool
   let onTap: (() -> Void)?
 
   func body(content: Content) -> some View {
-    content.overlay(alignment: .top) {
-      if let onTap {
-        Color.clear
-          .frame(
-            width: ChatConversationHeaderMetrics.titleMaxWidth,
-            height: ChatConversationHeaderMetrics.overhang
-          )
-          .contentShape(Rectangle())
-          .onTapGesture(perform: onTap)
-          // VoiceOver reaches the header itself, which carries the action.
-          .accessibilityHidden(true)
+    content
+      .environment(\.chatTranscriptTopInset, isActive ? ChatConversationHeaderMetrics.overhang : 0)
+      .overlay(alignment: .top) {
+        if isActive, let onTap {
+          Color.clear
+            .frame(
+              width: ChatConversationHeaderMetrics.titleMaxWidth,
+              height: ChatConversationHeaderMetrics.overhang
+            )
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            // VoiceOver reaches the header itself, which carries the action.
+            .accessibilityHidden(true)
+        }
       }
-    }
   }
 }

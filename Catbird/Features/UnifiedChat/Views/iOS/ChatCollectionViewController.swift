@@ -105,6 +105,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   var onReportMessage: ((Message) -> Void)?
   private var hasPerformedInitialScroll = false
   private var lastScrollToBottomTrigger: Int = 0
+  /// Extra top clearance reserved below the navigation bar for a hanging chat header.
+  private var transcriptTopOverhangInset: CGFloat = 0
   /// Height reserved by the SwiftUI footer overlay (Bluesky composer).
   private var transcriptBottomInset: CGFloat = 0
   /// Height reserved by the inline UIKit composer (MLS conversations), 0 without one.
@@ -164,6 +166,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var onComposerCancelEdit: (() -> Void)?
 
   private weak var reactionDetailsController: UIViewController?
+  private weak var navigationScrollOwner: UIViewController?
   #if DEBUG
   private let fixtureRecordStore = ChatPresentationFixtureRecordStore()
   private(set) var fixtureNativeContextMenuRequestCount = 0
@@ -217,6 +220,12 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     bindThemeObserver()
     setupObservation()
     setupNewMessagesPill()
+    applyVerticalInsets()
+  }
+
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    applyVerticalInsets()
   }
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
@@ -230,9 +239,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    connectNavigationScrolling()
     embedPrefetchAdmission.update(
       isVisible: true, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
     )
+  }
+
+  override func didMove(toParent parent: UIViewController?) {
+    super.didMove(toParent: parent)
+    if parent != nil, isViewLoaded {
+      connectNavigationScrolling()
+    }
   }
 
   override func viewWillDisappear(_ animated: Bool) {
@@ -244,6 +261,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    disconnectNavigationScrolling()
     // Only tear down observation when truly leaving the screen (popped from nav stack),
     // not when a sheet or full-screen cover is presented over this view controller.
     // Cancelling here caused incoming websocket messages to be silently dropped from the
@@ -256,6 +274,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   func dismantle() {
+    disconnectNavigationScrolling()
     dismissMessageMenus()
     observationTask?.cancel()
     observationTask = nil
@@ -279,6 +298,41 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     guard !items.isEmpty else { return }
     snapshot.reconfigureItems(items)
     diffableDataSource.apply(snapshot, animatingDifferences: false)
+  }
+
+  private func connectNavigationScrolling() {
+    guard let collectionView else { return }
+    setContentScrollView(collectionView, for: [.top, .bottom])
+
+    // SwiftUI embeds this controller beneath the UIHostingController that owns
+    // the navigation item. Register the transcript there so the navigation bar
+    // tracks scroll position and renders the iOS 26 soft edge effect smoothly.
+    var owner: UIViewController = self
+    while let parent = owner.parent, !(parent is UINavigationController) {
+      owner = parent
+    }
+    guard owner.parent is UINavigationController else { return }
+    if navigationScrollOwner !== owner {
+      disconnectNavigationScrolling()
+      navigationScrollOwner = owner
+    }
+    owner.setContentScrollView(collectionView, for: [.top, .bottom])
+  }
+
+  private func disconnectNavigationScrolling() {
+    guard let owner = navigationScrollOwner, let collectionView else { return }
+    let topScrollView = owner.contentScrollView(for: .top)
+    let bottomScrollView = owner.contentScrollView(for: .bottom)
+    if topScrollView === collectionView || bottomScrollView === collectionView {
+      owner.setContentScrollView(nil, for: .all)
+      if let topScrollView, topScrollView !== collectionView {
+        owner.setContentScrollView(topScrollView, for: .top)
+      }
+      if let bottomScrollView, bottomScrollView !== collectionView {
+        owner.setContentScrollView(bottomScrollView, for: .bottom)
+      }
+    }
+    navigationScrollOwner = nil
   }
 
   // MARK: - Setup
@@ -316,12 +370,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
 
     view.addSubview(collectionView)
+    setContentScrollView(collectionView, for: [.top, .bottom])
   }
   private func setupNewMessagesPill() {
     view.addSubview(newMessagesPillButton)
     newMessagesPillButton.addTarget(self, action: #selector(didTapNewMessagesPill), for: .touchUpInside)
 
-    let bottomAnchor = composerView?.topAnchor ?? view.bottomAnchor
+    let bottomAnchor = composerView?.topAnchor ?? view.safeAreaLayoutGuide.bottomAnchor
     let constraint = newMessagesPillButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
     pillBottomConstraint = constraint
 
@@ -761,21 +816,46 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     anchor?.restore(in: collectionView, indexPathFor: { self.diffableDataSource.indexPath(for: $0) })
   }
 
+  func updateTranscriptTopInset(_ height: CGFloat) {
+    loadViewIfNeeded()
+    guard height.isFinite else { return }
+    let newInset = max(0, height)
+    guard abs(transcriptTopOverhangInset - newInset) > 0.5 else { return }
+    transcriptTopOverhangInset = newInset
+    applyVerticalInsets()
+  }
+
   func updateTranscriptBottomInset(_ height: CGFloat) {
     loadViewIfNeeded()
     guard height.isFinite else { return }
     let newInset = max(0, height)
     guard abs(transcriptBottomInset - newInset) > 0.5 else { return }
     transcriptBottomInset = newInset
-    applyBottomInsets()
+    applyVerticalInsets()
   }
 
-  /// The footer overlay and the inline composer both reserve space at the
-  /// bottom; the pill sits above whichever is present.
-  private func applyBottomInsets() {
-    let bottom = transcriptBottomInset + composerInset
-    collectionView.contentInset.bottom = bottom
-    collectionView.verticalScrollIndicatorInsets.bottom = bottom
+  /// Folds the container's top/bottom safe areas together with hanging header
+  /// chrome and the active composer into the collection view's insets, keeping
+  /// contentInsetAdjustmentBehavior == .never so insets are never double-counted.
+  private func applyVerticalInsets() {
+    guard isViewLoaded, collectionView != nil else { return }
+    let top = view.safeAreaInsets.top + transcriptTopOverhangInset
+    let bottom = view.safeAreaInsets.bottom + transcriptBottomInset + composerInset
+    var insets = collectionView.contentInset
+    var changed = false
+    if abs(insets.top - top) > 0.5 {
+      insets.top = top
+      changed = true
+    }
+    if abs(insets.bottom - bottom) > 0.5 {
+      insets.bottom = bottom
+      changed = true
+    }
+    if changed {
+      collectionView.contentInset = insets
+      collectionView.verticalScrollIndicatorInsets.top = top
+      collectionView.verticalScrollIndicatorInsets.bottom = bottom
+    }
     pillBottomConstraint?.constant = composerView == nil ? -12 - transcriptBottomInset : -12
   }
 
@@ -913,7 +993,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     composerBottomConstraint = nil
     pillBottomConstraint?.isActive = false
     let pillConstraint = newMessagesPillButton.bottomAnchor.constraint(
-      equalTo: view.bottomAnchor, constant: -12)
+      equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12)
     pillBottomConstraint = pillConstraint
     pillConstraint.isActive = true
     composer.removeFromSuperview()
@@ -934,7 +1014,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     onComposerVoicePreviewDiscard = nil
     onComposerCancelEdit = nil
     composerInset = 0
-    applyBottomInsets()
+    applyVerticalInsets()
   }
 
   func updateComposerVoiceMode(config: InlineComposerConfig) {
@@ -981,7 +1061,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let newInset = max(height, 60)
     guard abs(newInset - composerInset) > 1 else { return }
     composerInset = newInset
-    applyBottomInsets()
+    applyVerticalInsets()
   }
 
   // MARK: - Actions
