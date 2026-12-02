@@ -933,9 +933,6 @@ final class NativeFeedRowCoordinator {
     if let shadow = appState.postShadowManager.getShadow(forUri: uri), shadow.hasModifications {
       return appState.postShadowManager.mergeShadow(post: source)
     }
-    if !mergedPosts.isEmpty, let merged = mergedPosts[uri], merged.source == source {
-      return merged.displayed
-    }
     return source
   }
 

@@ -596,6 +596,11 @@ struct NativeFeedRowCoordinatorTests {
     let content = try #require(fixture.coordinator.content(for: row, width: 402))
     #expect(content.actionBarState.isLiked)
     #expect(content.actionBarState.likeCount == 5)
+    for await _ in await fixture.coordinator.shadowUpdates(for: row)(uri) { break }
+    await fixture.appState.postShadowManager.removeShadow(forUri: uri)
+    let refreshed = try #require(fixture.coordinator.content(for: row, width: 402))
+    #expect(!refreshed.actionBarState.isLiked)
+    #expect(refreshed.actionBarState.likeCount == 4)
 
     // Older posts (>= 23h) cache RowTime across repeated scroll checks instead of reformatting.
     let now = Date(timeIntervalSince1970: 1_750_000_000)
