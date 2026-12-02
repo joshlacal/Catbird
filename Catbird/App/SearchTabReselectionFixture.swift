@@ -300,7 +300,7 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
       ? try SearchHashtagPayloads.make(timestamp: timestamp, moderated: moderatedHashtag, post: post)
         .mapValues { try JSONSerialization.data(withJSONObject: $0) }
       : [:]
-    let localImages = (topics || feedScreens) ? SearchTrendingPayloads.images().compactMapValues { $0.pngData() } : [:]
+    let localImages = (visual || topics || feedScreens) ? SearchTrendingPayloads.images().compactMapValues { $0.pngData() } : [:]
     var generatorResponses: [String: Data] = [:]
     var generatorObjects: [String: [String: Any]] = [:]
     if feedScreens {
@@ -477,6 +477,13 @@ private enum SearchVisualPayloads {
       record["createdAt"] = postedAt
       item["record"] = record
       item["indexedAt"] = postedAt
+      if index == 1 {
+        let imageURL = "https://127.0.0.1/fixture/trend-media-0.png"
+        item["embed"] = ["$type": "app.bsky.embed.images#view", "images": [[
+          "thumb": imageURL, "fullsize": imageURL, "alt": "Portrait feed preview illustration",
+          "aspectRatio": ["width": 124, "height": 144]
+        ]]]
+      }
       return ["post": item]
     }
     let actors = [("maxwell", "mfzx.test"), ("Maxwell Frost", "maxwellfrost.test"),
