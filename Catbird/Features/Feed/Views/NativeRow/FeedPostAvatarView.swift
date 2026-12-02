@@ -16,7 +16,27 @@ final class FeedPostAvatarView: UIView {
   private var task: ImageTask?
   private var lastLaidOutSize: CGSize = .zero
   private(set) var currentRequestToken = 0
+  private var deferredAccessibilityName: String?
+  private var cachedAccessibilityLabel: String?
   var onTap: (() -> Void)?
+
+  override var accessibilityLabel: String? {
+    get {
+      if let cachedAccessibilityLabel { return cachedAccessibilityLabel }
+      guard let name = deferredAccessibilityName else { return super.accessibilityLabel }
+      let resolved = String(
+        localized: "\(name), view profile",
+        comment: "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
+      )
+      cachedAccessibilityLabel = resolved
+      return resolved
+    }
+    set {
+      deferredAccessibilityName = nil
+      cachedAccessibilityLabel = newValue
+      super.accessibilityLabel = newValue
+    }
+  }
 
   /// The loaded avatar; `nil` while loading, after a failed load, and for authors without one.
   var displayedImage: UIImage? { imageView.image }
@@ -28,6 +48,7 @@ final class FeedPostAvatarView: UIView {
     super.init(frame: frame)
     imageView.contentMode = .scaleAspectFill
     imageView.clipsToBounds = true
+    imageView.layer.cornerCurve = .continuous
     imageView.backgroundColor = Self.loadingBackground
     placeholderGlyph.contentMode = .scaleAspectFit
     placeholderGlyph.tintColor = .systemGray
@@ -60,10 +81,13 @@ final class FeedPostAvatarView: UIView {
     accessibilityName: String,
     precomputedAccessibilityLabel: String? = nil
   ) {
-    accessibilityLabel = precomputedAccessibilityLabel ?? String(
-      localized: "\(accessibilityName), view profile",
-      comment: "VoiceOver label for a post author's avatar button — variable is the author's display name or handle."
-    )
+    if let precomputedAccessibilityLabel {
+      deferredAccessibilityName = nil
+      cachedAccessibilityLabel = precomputedAccessibilityLabel
+    } else {
+      deferredAccessibilityName = accessibilityName
+      cachedAccessibilityLabel = nil
+    }
     task?.cancel()
     task = nil
     currentRequestToken &+= 1
@@ -101,6 +125,8 @@ final class FeedPostAvatarView: UIView {
   func prepareForReuse() {
     resetImage()
     onTap = nil
+    deferredAccessibilityName = nil
+    cachedAccessibilityLabel = nil
   }
 
   /// Cancels the in-flight request, invalidates its token and returns to the loading state.

@@ -333,6 +333,472 @@ struct NativeFeedPostCellTests {
     #expect(probe.isTerminated)
   }
 
+  // MARK: - Phase 2: Reposts, Images, External Links, Quotes & RecordWithMedia
+
+  @Test("Repost banner renders, blocks row tap, and opens reposter profile")
+  func repostBannerInteractionAndReuse() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "reposted post")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let input = FeedRowLayoutInput(
+      postID: "repost-1", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, hasRepostBanner: true)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let repost = NativeFeedRowRepostContent(
+      reposterDID: "did:plc:reposter", reposterName: "Bob", verification: nil,
+      text: "Reposted by Bob", accessibilityLabel: "Reposted by Bob")
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, repost: repost)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+    let banner = try #require(cell.repostBannerViewForTesting)
+    #expect(!banner.isHidden)
+    #expect(banner.frame == layout.repostBannerFrame)
+    let bannerHit = banner.effectiveHitTargetBounds
+    #expect(bannerHit.height >= ControlHeight.minHitTarget)
+    #expect(banner.frame.minY + bannerHit.minY >= 0)
+    let bannerProbeX = banner.frame.midX
+    let bannerTopPt = CGPoint(x: bannerProbeX, y: banner.frame.minY + bannerHit.minY + 1)
+    let bannerBottomPt = CGPoint(x: bannerProbeX, y: banner.frame.minY + bannerHit.maxY - 1)
+    #expect(cell.contentView.hitTest(bannerTopPt, with: nil) === banner)
+    #expect(cell.contentView.hitTest(bannerBottomPt, with: nil) === banner)
+    #expect(cell.contentView.hitTest(center(of: layout.avatarFrame), with: nil)?.isDescendant(of: cell.avatarViewForTesting) == true)
+    #expect(cell.tapOpensPost(at: center(of: banner.frame)) == false)
+    #expect(banner.accessibilityActivate())
+    #expect(recorder.openedProfiles == ["did:plc:reposter"])
+
+    cell.prepareForReuse()
+    #expect(banner.isHidden)
+  }
+
+  @Test("Image grid configures 1–4 slots, routes taps to viewer, and hides on reuse")
+  func imageGridInteractionAndReuse() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "photos")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    guard case .appBskyEmbedImagesView(let view) = FeedRowTestPosts.imagesEmbed(count: 3, alt: "Cat photo") else {
+      Issue.record("Expected images embed")
+      return
+    }
+    let ratio = ViewImageGridView.layoutAspectRatio(for: view.images)
+    let input = FeedRowLayoutInput(
+      postID: "img-1", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .images(aspectRatio: ratio, count: 3))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL,
+      embed: .images(.init(images: view.images, aspectRatio: ratio)))
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+    let grid = try #require(cell.imageGridViewForTesting)
+    #expect(!grid.isHidden)
+    #expect(grid.visibleSlotCountForTesting == 3)
+    #expect(grid.isAltBadgeVisibleForTesting(at: 0))
+    #expect(cell.tapOpensPost(at: center(of: grid.frame)) == false)
+    let slot0 = try #require(grid.slotViewForTesting(at: 0))
+    let altButton0 = try #require(grid.altButtonForTesting(at: 0))
+    let altHit0 = try #require(grid.altButtonHitRectForTesting(at: 0))
+    #expect(altHit0.width >= ControlHeight.minHitTarget)
+    #expect(altHit0.height >= ControlHeight.minHitTarget)
+    #expect(slot0.bounds.contains(altHit0))
+    let altTopLeftInCell = slot0.convert(CGPoint(x: altHit0.minX + 1, y: altHit0.minY + 1), to: cell.contentView)
+    let altBottomRightInCell = slot0.convert(CGPoint(x: altHit0.maxX - 1, y: altHit0.maxY - 1), to: cell.contentView)
+    #expect(cell.contentView.hitTest(altTopLeftInCell, with: nil) === altButton0)
+    #expect(cell.contentView.hitTest(altBottomRightInCell, with: nil) === altButton0)
+    #expect(cell.tapOpensPost(at: altTopLeftInCell) == false)
+    #expect(cell.tapOpensPost(at: altBottomRightInCell) == false)
+
+    let slot1 = try #require(grid.slotViewForTesting(at: 1))
+    #expect(slot1.accessibilityActivate())
+    #expect(recorder.openedImagesCount == 3)
+    #expect(recorder.openedImageIndices == [1])
+
+    cell.prepareForReuse()
+    #expect(grid.isHidden)
+    #expect(grid.visibleSlotCountForTesting == 0)
+  }
+
+  @Test("External link card routes tap to openLink and blocks row tap")
+  func externalLinkCardInteraction() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "check this out")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let url = try #require(URL(string: "https://example.com/news/1"))
+    let authAttr = NSAttributedString(string: "example.com", attributes: [.font: typography.caption])
+    let titleAttr = NSAttributedString(string: "Headline", attributes: [.font: typography.name])
+    let descAttr = NSAttributedString(string: "Summary text", attributes: [.font: typography.subheadline])
+    let extInput = FeedRowEmbedLayoutInput.ExternalInput(
+      hasThumbnail: false, authorityText: authAttr, titleText: titleAttr, descriptionText: descAttr)
+    let input = FeedRowLayoutInput(
+      postID: "ext-1", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .external(extInput))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let extContent = NativeFeedRowEmbedContent.ExternalContent(
+      url: url, authority: "example.com", thumbURL: nil, title: "Headline", description: "Summary text",
+      authorityAttributedText: authAttr, titleAttributedText: titleAttr, descriptionAttributedText: descAttr)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .external(extContent))
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+    let card = try #require(cell.externalEmbedViewForTesting)
+    #expect(!card.isHidden)
+    #expect(cell.tapOpensPost(at: center(of: card.frame)) == false)
+    #expect(card.accessibilityActivate())
+    #expect(recorder.openedLinks == [url])
+  }
+
+  @Test("Quote card opens quoted post URI on tap and blocks row tap")
+  func quoteCardInteraction() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "my take")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let quoteURI = try ATProtocolURI(uriString: "at://did:plc:quoted/app.bsky.feed.post/q1")
+    let bodyAttr = NSAttributedString(string: "Original post", attributes: [.font: typography.body])
+    let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "Quoted", handle: "@quoted.test", timeText: "5m", verificationSymbol: nil,
+      text: bodyAttr, mediaAspectRatio: nil, mediaCount: 0)
+    let input = FeedRowLayoutInput(
+      postID: "q-1", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .quote(quoteInput))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let quoteContent = NativeFeedRowEmbedContent.QuoteContent(
+      uri: quoteURI, authorDID: "did:plc:quoted", displayName: "Quoted", handle: "@quoted.test",
+      timeText: "5m", timeAccessibilityLabel: "5 minutes ago", verification: nil, avatarURL: nil,
+      nameAttributedText: NSAttributedString(string: "Quoted", attributes: typography.quoteNameHeaderAttributes),
+      handleAttributedText: NSAttributedString(string: "@quoted.test", attributes: [.font: typography.quoteMetadata]),
+      timeAttributedText: NSAttributedString(string: "·  5m", attributes: [.font: typography.quoteMetadata]),
+      bodyAttributedText: bodyAttr, images: nil)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .quote(quoteContent))
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+    let card = try #require(cell.quoteCardViewForTesting)
+    #expect(!card.isHidden)
+    #expect(cell.tapOpensPost(at: center(of: card.frame)) == false)
+    #expect(card.accessibilityActivate())
+    #expect(card.accessibilityContainerViewForTesting.accessibilityActivate())
+    #expect(recorder.openedPostURIs == [quoteURI.uriString(), quoteURI.uriString()])
+  }
+
+  @Test("Repost banner sits behind avatarView and keeps its full 44pt hit target inside the cell")
+  func repostBannerZOrderAndHitBounds() throws {
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "reposted text")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let input = FeedRowLayoutInput(
+      postID: "rp-hit", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, hasRepostBanner: true)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let repost = NativeFeedRowRepostContent(
+      reposterDID: "did:plc:reposter", reposterName: "Reposter", verification: nil,
+      text: "Reposted by Reposter", accessibilityLabel: "Reposted by Reposter")
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, repost: repost)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let banner = try #require(cell.repostBannerViewForTesting)
+    let bannerIndex = try #require(cell.contentView.subviews.firstIndex(of: banner))
+    let avatarIndex = try #require(cell.contentView.subviews.firstIndex(of: cell.avatarViewForTesting))
+    #expect(bannerIndex < avatarIndex)
+
+    // Avatar sits above repostBannerView in z-order, so tapping the top of avatarView hits avatarView.
+    let avatarTopInCell = CGPoint(x: cell.avatarViewForTesting.frame.midX, y: cell.avatarViewForTesting.frame.minY + 1)
+    #expect(cell.contentView.hitTest(avatarTopInCell, with: nil)?.isDescendant(of: cell.avatarViewForTesting) == true)
+
+    // The repost banner's expanded 44pt target stays inside contentView's top bound and is reachable.
+    let hitBounds = banner.effectiveHitTargetBounds
+    #expect(hitBounds.height >= ControlHeight.minHitTarget)
+    #expect(banner.frame.minY + hitBounds.minY >= 0)
+    let bannerTextX = banner.frame.midX
+    #expect(cell.contentView.hitTest(CGPoint(x: bannerTextX, y: banner.frame.minY + hitBounds.minY + 1), with: nil) === banner)
+    #expect(cell.contentView.hitTest(CGPoint(x: bannerTextX, y: banner.frame.minY + hitBounds.maxY - 1), with: nil) === banner)
+  }
+
+  @Test("Native 2-post reply cell renders parent and child independently and routes taps to each post")
+  func twoPostReplyCellLayoutAndTapRouting() throws {
+    let recorder = ActionRecorder()
+    let cached = try FeedRowTestPosts.cachedPost(text: "Child reply text", langs: ["en"], asReply: true, postKey: "child")
+    let item = try cached.feedViewPost
+    guard case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent else {
+      Issue.record("Expected parent post")
+      return
+    }
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let base = try NativeFeedRowTestFactory.content(text: "Child reply text")
+    let parentText = NSAttributedString(string: "Parent post body", attributes: [.font: typography.body])
+    let input = FeedRowLayoutInput(
+      postID: "reply-cell", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3,
+      parentPost: .init(
+        displayName: "Parent Author", handle: "@parent.test", timeText: "10m",
+        verificationSymbol: nil, text: parentText, embed: nil))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let parentState = FeedActionBarState(
+      postURI: parentPost.uri.uriString(), replyCount: 2, isReplyDisabled: false,
+      repostCount: 1, isReposted: false, isQuoteDisabled: false, likeCount: 3, isLiked: false,
+      isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: false,
+      fonts: base.actionBarState.fonts)
+    let parentContent = NativeFeedRowContent.ParentPostContent(
+      post: parentPost, text: parentText, displayName: "Parent Author", handle: "@parent.test",
+      timeText: "10m", timeAccessibilityLabel: "10 minutes ago", verification: nil,
+      actionBarState: parentState, actionBarCounts: nil, avatarURL: nil, embed: nil,
+      presentation: nil)
+    let content = NativeFeedRowContent(
+      post: item.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, parentPost: parentContent)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let parentSection = try #require(cell.parentSectionViewForTesting)
+    let threadLine = try #require(cell.threadLineViewForTesting)
+    let parentLayout = try #require(layout.parentPostLayout)
+    #expect(!parentSection.isHidden)
+    #expect(!threadLine.isHidden)
+    #expect(abs(parentSection.frame.minX - parentLayout.postContainerFrame.minX) < 0.001)
+    #expect(abs(parentSection.frame.minY - parentLayout.postContainerFrame.minY) < 0.001)
+    #expect(abs(parentSection.frame.width - parentLayout.postContainerFrame.width) < 0.001)
+    #expect(abs(parentSection.frame.height - parentLayout.postContainerFrame.height) < 0.001)
+    #expect(parentSection.accessibilityIdentifier == "post.\(parentPost.uri.uriString())")
+    #expect(parentSection.textViewForTesting.accessibilityIdentifier == NativeFeedPostCell.textAccessibilityIdentifier)
+
+    // Tap in parent post text opens parent post; tap in main post text opens main post.
+    let parentTarget = cell.tapTargetPost(at: center(of: parentLayout.textFrame))
+    #expect(parentTarget?.uri == parentPost.uri)
+    let childTarget = cell.tapTargetPost(at: center(of: layout.textFrame))
+    #expect(childTarget?.uri == item.post.uri)
+    // Tap on parent avatar does NOT open post.
+    #expect(cell.tapTargetPost(at: center(of: parentLayout.avatarFrame)) == nil)
+
+    cell.prepareForReuse()
+    #expect(parentSection.isHidden)
+    #expect(threadLine.isHidden)
+  }
+
+  @Test("Pronouns pill, reply indicator, direct shadow push, and lazy action bar labels work cleanly")
+  func pronounsReplyIndicatorAndDirectShadowPush() throws {
+    let recorder = ActionRecorder()
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let base = try NativeFeedRowTestFactory.content(text: "hello world", postKey: "directpush")
+    let replyAttr = NSAttributedString(string: "In reply to @grandparent.test")
+    let indicator = NativeFeedRowReplyIndicatorContent(
+      targetDID: "did:plc:grandparent", targetHandle: "grandparent.test", attributedText: replyAttr)
+    let input = FeedRowLayoutInput(
+      postID: "directpush", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, pronouns: "she/her", hasReplyIndicator: true)
+    let layout = FeedRowLayoutEngine.layout(input)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL,
+      pronouns: "she/her", replyIndicator: indicator)
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions, shadowUpdates: nil)
+    layOut(cell, content)
+
+    #expect(cell.headerViewForTesting.pronounsLabelForTesting?.text == "she/her")
+    let indicatorView = try #require(cell.replyIndicatorViewForTesting)
+    #expect(!indicatorView.isHidden)
+    #expect(indicatorView.accessibilityActivate())
+    #expect(recorder.openedProfiles == ["did:plc:grandparent"])
+    if let indFrame = layout.replyIndicatorFrame {
+      let hitBounds = indicatorView.effectiveHitTargetBounds
+      #expect(hitBounds.height >= ControlHeight.minHitTarget)
+      #expect(hitBounds.width >= ControlHeight.minHitTarget)
+      let probeX = indFrame.minX + 12
+      let topTargetPoint = CGPoint(x: probeX, y: indFrame.minY + hitBounds.minY + 1)
+      let bottomTargetPoint = CGPoint(x: probeX, y: indFrame.minY + hitBounds.maxY - 1)
+      #expect(cell.contentView.hitTest(topTargetPoint, with: nil) === indicatorView)
+      #expect(cell.contentView.hitTest(bottomTargetPoint, with: nil) === indicatorView)
+      #expect(cell.tapOpensPost(at: center(of: indFrame)) == false)
+      #expect(cell.tapOpensPost(at: topTargetPoint) == false)
+      #expect(cell.tapOpensPost(at: bottomTargetPoint) == false)
+      // Sibling controls above/below in z-order keep priority on their own frames.
+      #expect(cell.contentView.hitTest(center(of: layout.optionsButtonFrame), with: nil) === cell.optionsButtonForTesting)
+      #expect(cell.tapOpensPost(at: center(of: layout.textFrame)) == true)
+    }
+
+    // Lazy accessibility labels resolve accurately when queried.
+    let likeButton = try #require(cell.actionBarForTesting.subviews.first { $0.accessibilityIdentifier == "likeButton" })
+    #expect(likeButton.accessibilityLabel?.contains("Like") == true)
+
+    // Coordinator-pushed shadow update updates action bar without per-cell async streams.
+    let updated = try liked(base.post, likeCount: 42)
+    cell.applyShadowUpdate(uri: base.post.uri.uriString(), merged: updated)
+    #expect(likeButton.accessibilityLabel?.contains("Unlike") == true)
+    #expect(likeButton.accessibilityLabel?.contains("42") == true)
+
+    cell.prepareForReuse()
+    #expect(indicatorView.isHidden)
+  }
+
+  @Test("Embed and quote cards enforce concentric .continuous corner radii")
+  func concentricContinuousNestedCorners() throws {
+    // Radius.concentricInner math strictly on the Catbird 4/8/12/16/24 scale.
+    #expect(Radius.lg.concentricInner(inset: Space.sm) == .sm)
+    #expect(Radius.md.concentricInner(inset: Space.xs) == .sm)
+    #expect(Radius.sm.concentricInner(inset: Space.xs) == .xs)
+    #expect(Radius.xs.concentricInner(inset: Space.sm) == .xs)
+
+    // Standalone external card: 12pt -> 8pt thumb -> 4pt pill, all .continuous.
+    let standaloneExternal = FeedPostExternalEmbedView()
+    #expect(standaloneExternal.layer.cornerRadius == Radius.md.value)
+    #expect(standaloneExternal.layer.cornerCurve == .continuous)
+    #expect(standaloneExternal.thumbnailContainerForTesting.layer.cornerRadius == Radius.sm.value)
+    #expect(standaloneExternal.thumbnailContainerForTesting.layer.cornerCurve == .continuous)
+    #expect(standaloneExternal.authorityPillForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(standaloneExternal.authorityPillForTesting.layer.cornerCurve == .continuous)
+
+    // Standalone image grid: 12pt .continuous outer container, 0pt inner slots.
+    let standaloneGrid = FeedPostImageGridView()
+    #expect(standaloneGrid.layer.cornerRadius == Radius.md.value)
+    #expect(standaloneGrid.layer.cornerCurve == .continuous)
+    #expect(standaloneGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
+
+    // Quote card (16pt, 8pt padding) wrapping nested external card (8pt -> 4pt thumb -> 4pt pill)
+    // and nested image grid (8pt, 0pt inner slots).
+    let recorder = ActionRecorder()
+    let base = try NativeFeedRowTestFactory.content(text: "quoting link")
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+    let quoteURI = try ATProtocolURI(uriString: "at://did:plc:quoted/app.bsky.feed.post/q-nested")
+    let linkURL = try #require(URL(string: "https://www.gimp.org/news/2026/11/"))
+    let thumbURL = try #require(URL(string: "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:quoted/thumb@jpeg"))
+    let authAttr = NSAttributedString(string: "www.gimp.org", attributes: [.font: typography.caption])
+    let titleAttr = NSAttributedString(string: "GIMP Update", attributes: [.font: typography.name])
+    let descAttr = NSAttributedString(string: "New shape tool", attributes: [.font: typography.subheadline])
+    let bodyAttr = NSAttributedString(string: "Progress update", attributes: [.font: typography.body])
+
+    let extInput = FeedRowEmbedLayoutInput.ExternalInput(
+      hasThumbnail: true, authorityText: authAttr, titleText: titleAttr, descriptionText: descAttr)
+    let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
+      text: bodyAttr, mediaAspectRatio: nil, mediaCount: 0, external: extInput)
+    let input = FeedRowLayoutInput(
+      postID: "q-ext-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .quote(quoteInput))
+    let layout = FeedRowLayoutEngine.layout(input)
+    let extContent = NativeFeedRowEmbedContent.ExternalContent(
+      url: linkURL, authority: "www.gimp.org", thumbURL: thumbURL,
+      title: "GIMP Update", description: "New shape tool",
+      authorityAttributedText: authAttr, titleAttributedText: titleAttr, descriptionAttributedText: descAttr)
+    let quoteContent = NativeFeedRowEmbedContent.QuoteContent(
+      uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
+      timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
+      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
+      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
+      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
+      bodyAttributedText: bodyAttr, images: nil, external: extContent)
+    let content = NativeFeedRowContent(
+      post: base.post, layout: layout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .quote(quoteContent))
+
+    let cell = NativeFeedPostCell(frame: .zero)
+    cell.configure(content, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, content)
+
+    let quoteCard = try #require(cell.quoteCardViewForTesting)
+    #expect(quoteCard.layer.cornerRadius == Radius.lg.value)
+    #expect(quoteCard.layer.cornerCurve == .continuous)
+    let nestedExternal = try #require(quoteCard.externalViewForTesting)
+    #expect(nestedExternal.layer.cornerRadius == Radius.sm.value)
+    #expect(nestedExternal.layer.cornerCurve == .continuous)
+    #expect(nestedExternal.thumbnailContainerForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(nestedExternal.thumbnailContainerForTesting.layer.cornerCurve == .continuous)
+    #expect(nestedExternal.authorityPillForTesting.layer.cornerRadius == Radius.xs.value)
+    #expect(nestedExternal.authorityPillForTesting.layer.cornerCurve == .continuous)
+
+    // Quote card with nested images: 16pt quote -> 8pt .continuous nested grid, 0pt inner slots.
+    guard case .appBskyEmbedImagesView(let imgView) = FeedRowTestPosts.imagesEmbed(count: 2) else {
+      Issue.record("Expected images embed")
+      return
+    }
+    let ratio = ViewImageGridView.layoutAspectRatio(for: imgView.images)
+    let quoteImgInput = FeedRowEmbedLayoutInput.QuoteInput(
+      displayName: "GIMP", handle: "@gimp.org", timeText: "1d", verificationSymbol: nil,
+      text: bodyAttr, mediaAspectRatio: ratio, mediaCount: 2, external: nil)
+    let imgLayout = FeedRowLayoutEngine.layout(FeedRowLayoutInput(
+      postID: "q-img-concentric", width: NativeFeedRowTestFactory.width, typography: typography,
+      displayName: base.displayName, handle: base.handle, timeText: base.timeText,
+      verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+      displayScale: 3, embed: .quote(quoteImgInput)))
+    let quoteImgContent = NativeFeedRowEmbedContent.QuoteContent(
+      uri: quoteURI, authorDID: "did:plc:quoted", displayName: "GIMP", handle: "@gimp.org",
+      timeText: "1d", timeAccessibilityLabel: "1 day ago", verification: nil, avatarURL: nil,
+      nameAttributedText: NSAttributedString(string: "GIMP", attributes: [.font: typography.quoteName]),
+      handleAttributedText: NSAttributedString(string: "@gimp.org", attributes: [.font: typography.quoteMetadata]),
+      timeAttributedText: NSAttributedString(string: "·  1d", attributes: [.font: typography.quoteMetadata]),
+      bodyAttributedText: bodyAttr, images: .init(images: imgView.images, aspectRatio: ratio), external: nil)
+    let imgCellContent = NativeFeedRowContent(
+      post: base.post, layout: imgLayout, text: base.text, displayName: base.displayName, handle: base.handle,
+      timeText: base.timeText, timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
+      actionBarState: base.actionBarState, metadataColor: base.metadataColor,
+      actionBarCounts: base.actionBarCounts, avatarURL: base.avatarURL, embed: .quote(quoteImgContent))
+    cell.configure(imgCellContent, typography: typography, actions: recorder.actions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    layOut(cell, imgCellContent)
+
+    let nestedGrid = try #require(quoteCard.imagesViewForTesting)
+    #expect(nestedGrid.layer.cornerRadius == Radius.sm.value)
+    #expect(nestedGrid.layer.cornerCurve == .continuous)
+    #expect(nestedGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
+  }
+
   // MARK: - Helpers
 
   private func layOut(_ cell: NativeFeedPostCell, _ content: NativeFeedRowContent) {
@@ -368,7 +834,11 @@ struct NativeFeedPostCellTests {
 @MainActor
 private final class ActionRecorder {
   var openedPosts: [String] = []
+  var openedPostURIs: [String] = []
   var openedProfiles: [String] = []
+  var openedLinks: [URL] = []
+  var openedImagesCount = 0
+  var openedImageIndices: [Int] = []
   var menuPosts: [String] = []
   var widthChanges: [WidthChange] = []
 
@@ -380,8 +850,13 @@ private final class ActionRecorder {
   var actions: NativeFeedRowActions {
     NativeFeedRowActions(
       openPost: { [weak self] post in self?.openedPosts.append(post.uri.uriString()) },
+      openPostURI: { [weak self] uri in self?.openedPostURIs.append(uri.uriString()) },
       openProfile: { [weak self] did in self?.openedProfiles.append(did) },
-      openLink: { _ in },
+      openLink: { [weak self] url in self?.openedLinks.append(url) },
+      openImages: { [weak self] images, index in
+        self?.openedImagesCount = images.count
+        self?.openedImageIndices.append(index)
+      },
       actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions },
       optionsMenu: { [weak self] post in
         self?.menuPosts.append(post.uri.uriString())

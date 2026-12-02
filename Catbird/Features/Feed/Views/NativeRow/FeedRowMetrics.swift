@@ -18,6 +18,15 @@ enum FeedRowMetrics {
   static let headerHorizontal: CGFloat = 3  // postHeader .padding(.horizontal, baseUnit)
   static let headerSpacing: CGFloat = 8     // PostHeaderView.spacing
   static let minimumTruncatedHandleWidth: CGFloat = 56
+  /// Pronouns pill inside `PostHeaderView`'s name HStack (`spacing: 4`, `padding(1)` + `.horizontal, 4`, `.bottom, 2`).
+  static let pronounsSpacing: CGFloat = 4
+  static let pronounsHorizontalPadding: CGFloat = 5
+  static let pronounsTopPadding: CGFloat = 1
+  static let pronounsBottomPadding: CGFloat = 3
+  /// "In reply to @handle" indicator below `postHeader` (`PostView.baseUnit = 3`).
+  static let replyIndicatorTop: CGFloat = 3
+  static let replyIndicatorLeading: CGFloat = 3
+  static let replyIndicatorSpacing: CGFloat = 3
   /// Padding around the options ellipsis glyph (`postOptionsGlyph` `.padding(baseUnit * 3)`). The
   /// padded glyph is the options button, so the header is at least the glyph plus twice this.
   static let optionsGlyphPadding: CGFloat = 9
@@ -35,5 +44,47 @@ enum FeedRowMetrics {
   static let dividerHeight: CGFloat = 0.5
   /// EnhancedFeedPost's content width in a regular horizontal size class; the row is centered.
   static let maxRegularWidthContent: CGFloat = 600
+
+  // MARK: - Repost Banner (EnhancedFeedPost.FeedRepostHeader)
+
+  static let repostBannerHeight: CGFloat = 24       // baseUnit * 8
+  static let repostBannerHorizontal: CGFloat = 6    // baseUnit * 2
+  static let repostBannerBottom: CGFloat = 6        // baseUnit * 2
+  static let repostBannerLeadInset: CGFloat = 3     // RepostHeaderView .padding(.leading, 3)
+
+  // MARK: - Embeds (PostModeratedBody / PostEmbed)
+
+  static let embedTrailing: CGFloat = 6             // PostView.baseUnit * 2
+  static let embedBottom: CGFloat = 3               // PostView.baseUnit
+  /// Bottom of embed to top of action bar: embedBottom (3) + postContentColumn VStack spacing (3).
+  static let embedToActionBar: CGFloat = 3 + 3
+
+  // MARK: - External Link Card (ExternalEmbedView.linkCardContent)
+
+  static let externalCardPadding: CGFloat = Space.xs        // 4pt (12 - 4 = 8pt thumb; nested 8 - 4 = 4pt thumb)
+  static let externalCardInnerSpacing: CGFloat = Space.xs   // 4pt
+  static let externalThumbAspectRatio: CGFloat = 1.91
+  static let externalNoThumbIconSize: CGFloat = 20
+  static let externalNoThumbSpacing: CGFloat = Space.sm     // 8pt
+  static let externalDetailsPadding: CGFloat = Space.sm     // 8pt (4 + 8 = 12pt total text inset)
+
+  // MARK: - Quote Post Card (RecordEmbedView.quotedPostView)
+
+  static let quoteCardPadding: CGFloat = Space.sm           // 8pt (Radius.lg 16pt - 8pt = Radius.sm 8pt nested embed)
+  static let quoteCardSpacing: CGFloat = Space.sm           // 8pt
+  static let quoteAvatarSize: CGFloat = 20
+  static let quoteHeaderSpacing: CGFloat = Space.sm         // 8pt
+  static let quoteNestedMediaTopPadding: CGFloat = Space.xs // 4pt
+
+  // MARK: - Record With Media (PostEmbed.recordWithMediaEmbed)
+
+  static let recordWithMediaSpacing: CGFloat = 8
+
+  // MARK: - Reply Context Parent Post (EnhancedFeedPost.FeedStandardThread + AuthorAvatarColumn)
+
+  static let parentPostBottom: CGFloat = 6                         // EnhancedFeedPost.baseUnit * 2
+  static let threadLineWidth: CGFloat = 2                          // AuthorAvatarColumn.parentPostIndicator
+  static let threadLineTopOffset: CGFloat = avatarSize + avatarColumnInset * 3    // 48 + 9 = 57
+  static let threadLineBottomTrim: CGFloat = avatarSize + avatarColumnInset * 2   // 48 + 6 = 54
 }
 #endif

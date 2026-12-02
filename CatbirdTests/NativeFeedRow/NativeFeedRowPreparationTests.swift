@@ -90,7 +90,14 @@ struct NativeFeedRowPreparationTests {
         authorDID: VerificationBadge.selfVerifiedDID),
       try FeedRowTestPosts.cachedPost(
         text: "مرحبا بالعالم، هذا منشور مكتوب من اليمين إلى اليسار", displayName: "سارة", postKey: "rtl"),
-      try FeedRowTestPosts.cachedPost(text: "Hosted, with an image", withImageEmbed: true, postKey: "hosted"),
+      try FeedRowTestPosts.cachedPost(text: "Native with image", withImageEmbed: true, postKey: "nativeimg"),
+      try FeedRowTestPosts.cachedPost(
+        text: "Native link", embed: FeedRowTestPosts.externalEmbed(), postKey: "nativelink"),
+      try FeedRowTestPosts.cachedPost(
+        text: "Native quote", embed: try FeedRowTestPosts.quoteEmbed(withImage: true), postKey: "nativequote"),
+      try FeedRowTestPosts.cachedPost(text: "Native repost", asRepost: true, postKey: "nativerepost"),
+      try FeedRowTestPosts.cachedPost(
+        text: "Hosted, with a video", embed: FeedRowTestPosts.videoEmbed(), postKey: "hosted"),
     ]
   }
 
@@ -502,7 +509,7 @@ struct NativeFeedRowPreparationTests {
     }
   }
 
-  @Test("Only recent timestamps are reused, and only until the next minute")
+  @Test("Sub-minute timestamps do not cache; minute and older timestamps expire at their next boundary")
   func timeCacheExpires() {
     let createdAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
     for age: TimeInterval in [60.5, 3_607, 82_797] {
@@ -514,10 +521,18 @@ struct NativeFeedRowPreparationTests {
       #expect(!time.isStillValid(for: createdAt, at: boundary))
       #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(-1)))
     }
-    for age: TimeInterval in [5, 23 * 3600, 2 * 86_400, 23_756_407] {
-      let now = createdAt.addingTimeInterval(age)
+    do {
+      let now = createdAt.addingTimeInterval(5)
       let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
       #expect(!time.isStillValid(for: createdAt, at: now))
+      #expect(time.accessibilityLabel == Self.spokenFormatter(locale: .current).localizedString(for: createdAt, relativeTo: now))
+    }
+    for age: TimeInterval in [23 * 3600, 2 * 86_400, 23_756_407] {
+      let now = createdAt.addingTimeInterval(age)
+      let time = NativeFeedRowPreparation.RowTime(createdAt: createdAt, now: now)
+      #expect(time.isStillValid(for: createdAt, at: now))
+      #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(-1)))
+      #expect(!time.isStillValid(for: createdAt, at: now.addingTimeInterval(86_401)))
       #expect(time.accessibilityLabel == Self.spokenFormatter(locale: .current).localizedString(for: createdAt, relativeTo: now))
     }
   }
@@ -548,12 +563,12 @@ struct NativeFeedRowPreparationTests {
     defer { fixture.tearDown() }
     let decidedHere = [
       try FeedRowTestPosts.cachedPost(text: "native one", postKey: "countnative1"),
-      try FeedRowTestPosts.cachedPost(text: "embed", withImageEmbed: true, postKey: "countembed"),
-      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, postKey: "countreply"),
+      try FeedRowTestPosts.cachedPost(text: "embed", embed: FeedRowTestPosts.videoEmbed(), postKey: "countembed"),
+      try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyParentNotFound: true, postKey: "countreply"),
     ]
     let prepared = [
       try FeedRowTestPosts.cachedPost(text: "native two", postKey: "countnative2"),
-      try FeedRowTestPosts.cachedPost(text: "repost", asRepost: true, postKey: "countrepost"),
+      try FeedRowTestPosts.cachedPost(text: "pin", asPin: true, postKey: "countpin"),
     ]
     fixture.show(decidedHere + prepared)
     for post in decidedHere { _ = fixture.coordinator.decision(forPostID: post.id) }

@@ -17,8 +17,8 @@ enum AppEntityAnnotationIdentifiers {
   }
 
   static func postURI(for cachedPost: CachedFeedViewPost) -> String? {
-    guard let post = try? cachedPost.feedViewPost else { return nil }
-    return postURI(post.post.uri.uriString())
+    guard let uri = cachedPost.postURIString else { return nil }
+    return postURI(uri)
   }
 }
 

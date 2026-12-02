@@ -178,8 +178,25 @@ struct NotificationsView: View {
 
   @ViewBuilder
   private func navigationStack(using navigationPath: Binding<NavigationPath>) -> some View {
+    #if os(iOS)
+    AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
+      notificationRoot(navigationPath: listPath)
+    } destination: { destination, detailPath in
+      NavigationHandler.viewForDestination(destination, path: detailPath, appState: appState, selectedTab: $selectedTab)
+    }
+    #else
     NavigationStack(path: navigationPath) {
-      notificationContent
+      notificationRoot(navigationPath: navigationPath)
+        .navigationDestination(for: NavigationDestination.self) { destination in
+          NavigationHandler.viewForDestination(destination, path: navigationPath, appState: appState, selectedTab: $selectedTab)
+        }
+    }
+    #endif
+  }
+
+  @ViewBuilder
+  private func notificationRoot(navigationPath: Binding<NavigationPath>) -> some View {
+      notificationContent(navigationPath: navigationPath)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .navigationTitle("Notifications")
       #if os(iOS)
@@ -219,10 +236,6 @@ struct NotificationsView: View {
             .applyAppStateEnvironment(appState)
             .environment(appState)
         }
-        .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: navigationPath, appState: appState, selectedTab: $selectedTab)
-        }
-    }
   }
 
   @ViewBuilder
@@ -255,7 +268,7 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private var notificationContent: some View {
+  private func notificationContent(navigationPath: Binding<NavigationPath>) -> some View {
     if !appState.circlesEnabled {
       if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
         ErrorStateView(
@@ -271,10 +284,10 @@ struct NotificationsView: View {
       } else if viewModel.groupedNotifications.isEmpty {
         emptyView
       } else {
-        notificationsList
+        notificationsList(navigationPath: navigationPath)
       }
     } else {
-      notificationsList
+      notificationsList(navigationPath: navigationPath)
     }
   }
 
@@ -349,8 +362,7 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private var notificationsList: some View {
-    let navigationPath = sceneContext.navigationManager.pathBinding(for: 2)
+  private func notificationsList(navigationPath: Binding<NavigationPath>) -> some View {
     // The view model's list already excludes the groups the policy filters
     // (`NotificationModeration`), so row indexes match its pagination threshold.
     let indexedGroups = viewModel.indexedGroupedNotifications
@@ -1576,11 +1588,22 @@ struct NotificationAuthorAvatar: View {
 
 struct AvatarStack: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
+  #if os(iOS)
+  @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
+  #endif
+
+  private var avatarNavigationPath: Binding<NavigationPath> {
+    #if os(iOS)
+    tabRootNavigationPath ?? sceneContext.navigationManager.pathBinding(for: 2)
+    #else
+    sceneContext.navigationManager.pathBinding(for: 2)
+    #endif
+  }
   let notifications: [AppBskyNotificationListNotifications.Notification]
   @Environment(AppState.self) private var appState: AppState
 
   var body: some View {
-    let navigationPath = sceneContext.navigationManager.pathBinding(for: 2)
+    let navigationPath = avatarNavigationPath
 
     HStack(spacing: 3) {
       ForEach(0..<min(3, notifications.count), id: \.self) { index in

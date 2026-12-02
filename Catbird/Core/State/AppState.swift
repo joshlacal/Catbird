@@ -4694,29 +4694,45 @@ final class AppState {
     /// Build FeedTunerSettings from current user preferences
     /// This ensures consistent filtering across feeds, threads, profiles, and search
     @MainActor
-    func buildFilterSettings() async -> FeedTunerSettings {
+    func buildFilterSettings(for feedType: FetchType? = nil) async -> FeedTunerSettings {
         let confirmed = (try? preferencesManager.confirmedFeedFilterPreferences()).map(FeedPreferenceSnapshot.init)
         let retainedLocal = confirmed == nil
             ? (try? preferencesManager.retainedLocalFeedFilterPreferences()).map(FeedPreferenceSnapshot.init) : nil
         let snapshot = FeedPreferenceSnapshotStore.shared.resolve(accountDID: userDID,
             confirmed: confirmed, retainedLocal: retainedLocal)
-        return makeFilterSettings(snapshot: snapshot)
+        return makeFilterSettings(snapshot: snapshot, feedType: feedType)
     }
 
     /// A side-effect-free snapshot shared by feed and search consumers.
     @MainActor
-    func makeFilterSettings(preferences suppliedPreferences: Preferences?, localFilters: FeedFilterSettings? = nil) -> FeedTunerSettings {
-        makeFilterSettings(snapshot: suppliedPreferences.map(FeedPreferenceSnapshot.init), localFilters: localFilters)
+    func makeFilterSettings(
+        preferences suppliedPreferences: Preferences?,
+        localFilters: FeedFilterSettings? = nil,
+        feedType: FetchType? = .timeline
+    ) -> FeedTunerSettings {
+        makeFilterSettings(
+            snapshot: suppliedPreferences.map(FeedPreferenceSnapshot.init),
+            localFilters: localFilters,
+            feedType: feedType
+        )
     }
 
     @MainActor
-    func makeFilterSettings(snapshot suppliedSnapshot: FeedPreferenceSnapshot?, localFilters: FeedFilterSettings? = nil) -> FeedTunerSettings {
+    func makeFilterSettings(
+        snapshot suppliedSnapshot: FeedPreferenceSnapshot?,
+        localFilters: FeedFilterSettings? = nil,
+        feedType: FetchType? = .timeline
+    ) -> FeedTunerSettings {
         let preferences = suppliedSnapshot?.accountDID == userDID ? suppliedSnapshot : nil
         let feed = preferences?.feedViewPref
         let filters = localFilters ?? feedFilterSettings
+        let appliesUnfollowedReplyFilter = feedType?.appliesUnfollowedReplyFilter ?? false
+        let hideRepliesByUnfollowed = appliesUnfollowedReplyFilter
+            ? (feed?.effectiveHideRepliesByUnfollowed ?? FeedViewPreference.defaultHideRepliesByUnfollowed)
+            : false
         var settings = FeedTunerSettings(
             hideReplies: filters.hideReplies || (feed?.hideReplies ?? false),
-            hideRepliesByUnfollowed: feed?.hideRepliesByUnfollowed ?? false,
+            hideRepliesByUnfollowed: hideRepliesByUnfollowed,
             hideRepliesByLikeCount: feed?.hideRepliesByLikeCount,
             hideReposts: filters.hideReposts || (feed?.hideReposts ?? false),
             hideQuotePosts: filters.hideQuotePosts || (feed?.hideQuotePosts ?? false),
@@ -4727,6 +4743,8 @@ final class AppState {
             hideLinks: filters.hideLinks,
             onlyTextPosts: filters.onlyTextPosts,
             onlyMediaPosts: filters.onlyMediaPosts,
+            hideBlockedEmbeds: filters.hideBlockedEmbeds,
+            hideReplyGatedPosts: filters.hideReplyGatedPosts,
             hiddenPosts: postHidingManager.hiddenPosts,
             currentUserDid: userDID
         )

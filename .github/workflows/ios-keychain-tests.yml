@@ -147,7 +147,7 @@ jobs:
           # per suite at run time (each must run at least one case, and every
           # case must pass) rather than counted from source.
           circle_suites=(
-            CircleAccountErasureTests HostedAccountDeletionCirclesTests
+            CircleAccountErasureTests CircleAppViewConsentTests HostedAccountDeletionCirclesTests
             CircleConfigurationTests CircleCoordinatorCacheTests
             CircleDestinationTests CircleDraftDestinationTests
             CircleFeedCacheIsolationTests CircleFeedModelTests CircleFixWave2Tests
@@ -208,6 +208,7 @@ jobs:
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \
             -only-testing:CatbirdTests/CrossLanguageRealFFITests \
             -only-testing:CatbirdTests/DeviceApprovalStateTests \
+            -only-testing:CatbirdTests/ChatConversationKindPresentationTests \
             "-only-testing:CatbirdTests/$feed_preview_test" \
             -only-testing:CatbirdTests/ComposerImageInputTests \
             -only-testing:CatbirdUITests/InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder \

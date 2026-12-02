@@ -23,6 +23,9 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
   /// (`blue.catbird.circle.encrypted`); scopes are granted per space type.
   case circleEncryptedSpaces = "space:blue.catbird.circle.encrypted?action=create&action=delete&action=read_self&action=update&authority=*&collection=*&manage=create&manage=delete&manage=update"
 
+  /// Scope for publishing Web Tiles (`ing.dasl.masl` records) via progressive upgrade.
+  case webTiles = "repo:ing.dasl.masl?action=create"
+
   /// The raw OAuth scope string requested from the authorization server.
   public var scopeString: String {
     rawValue

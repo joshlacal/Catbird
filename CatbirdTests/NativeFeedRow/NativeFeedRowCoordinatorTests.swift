@@ -471,6 +471,174 @@ struct NativeFeedRowCoordinatorTests {
     #expect(sourceTerminated == true)
   }
 
+  // MARK: - Phase 2 Native Embeds & Reposts
+
+  @Test("Coordinator resolves native content and layout for reposts, image grids, links, quotes, and recordWithMedia")
+  func resolvesPhase2NativeContent() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+    let repost = try FeedRowTestPosts.cachedPost(text: "reposted", asRepost: true, postKey: "p2-repost")
+    let images = try FeedRowTestPosts.cachedPost(
+      text: "photos", embed: FeedRowTestPosts.imagesEmbed(count: 4), postKey: "p2-images")
+    let external = try FeedRowTestPosts.cachedPost(
+      text: "article", embed: FeedRowTestPosts.externalEmbed(), postKey: "p2-link")
+    let quote = try FeedRowTestPosts.cachedPost(
+      text: "quote", embed: try FeedRowTestPosts.quoteEmbed(withImage: true), postKey: "p2-quote")
+    let rwm = try FeedRowTestPosts.cachedPost(
+      text: "both", embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2), postKey: "p2-rwm")
+    let video = try FeedRowTestPosts.cachedPost(
+      text: "video", embed: FeedRowTestPosts.videoEmbed(), postKey: "p2-video")
+    fixture.show([repost, images, external, quote, rwm, video])
+
+    let repostRow = try #require(fixture.coordinator.nativeRow(forPostID: repost.id))
+    let repostContent = try #require(fixture.coordinator.content(for: repostRow, width: 402))
+    #expect(repostContent.repost != nil)
+    #expect(repostContent.layout.repostBannerFrame != nil)
+
+    let imagesRow = try #require(fixture.coordinator.nativeRow(forPostID: images.id))
+    let imagesContent = try #require(fixture.coordinator.content(for: imagesRow, width: 402))
+    if case .images(let img)? = imagesContent.embed { #expect(img.images.count == 4) }
+    else { Issue.record("Expected native images embed") }
+
+    let linkRow = try #require(fixture.coordinator.nativeRow(forPostID: external.id))
+    let linkContent = try #require(fixture.coordinator.content(for: linkRow, width: 402))
+    if case .external(let ext)? = linkContent.embed { #expect(ext.authority == "example.com") }
+    else { Issue.record("Expected native external embed") }
+
+    let quoteRow = try #require(fixture.coordinator.nativeRow(forPostID: quote.id))
+    let quoteContent = try #require(fixture.coordinator.content(for: quoteRow, width: 402))
+    if case .quote(let q)? = quoteContent.embed { #expect(q.images?.images.count == 1) }
+    else { Issue.record("Expected native quote embed") }
+
+    let rwmRow = try #require(fixture.coordinator.nativeRow(forPostID: rwm.id))
+    let rwmContent = try #require(fixture.coordinator.content(for: rwmRow, width: 402))
+    if case .recordWithMedia(let m, _)? = rwmContent.embed { #expect(m.images.count == 2) }
+    else { Issue.record("Expected native recordWithMedia embed") }
+
+    let reply = try FeedRowTestPosts.cachedPost(text: "native reply", langs: ["en"], asReply: true, postKey: "p2-reply")
+    let deepReply = try FeedRowTestPosts.cachedPost(
+      text: "deep reply", langs: ["en"], asReply: true, replyWithGrandparent: true, postKey: "p2-deep")
+    fixture.show([reply, deepReply, video])
+
+    let replyRow = try #require(fixture.coordinator.nativeRow(forPostID: reply.id))
+    let replyContent = try #require(fixture.coordinator.content(for: replyRow, width: 402))
+    #expect(replyContent.parentPost != nil)
+    #expect(replyContent.layout.parentPostLayout != nil)
+    #expect(replyContent.layout.threadLineFrame != nil)
+
+    let deepRow = try #require(fixture.coordinator.nativeRow(forPostID: deepReply.id))
+    let deepContent = try #require(fixture.coordinator.content(for: deepRow, width: 402))
+    #expect(deepContent.parentPost?.replyIndicator?.targetHandle == "grandparent.test")
+    #expect(deepContent.layout.parentPostLayout?.replyIndicatorFrame != nil)
+
+    #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
+  }
+
+  @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")
+  func expandedNativeCoverageAndImagePrefetch() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let pronounsPost = try FeedRowTestPosts.cachedPost(
+      text: "hello pronouns", langs: ["en"], pronouns: "they/them", postKey: "exp-pronouns")
+    let repostedReply = try FeedRowTestPosts.cachedPost(
+      text: "reposted reply", langs: ["en"], asReply: true, asRepost: true, postKey: "exp-rt-reply")
+    let quotedExternal = try FeedRowTestPosts.cachedPost(
+      text: "check this link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true),
+      postKey: "exp-q-ext")
+    let imagesPost = try FeedRowTestPosts.cachedPost(
+      text: "photos", langs: ["en"], embed: FeedRowTestPosts.imagesEmbed(count: 2), postKey: "exp-imgs")
+    fixture.show([pronounsPost, repostedReply, quotedExternal, imagesPost])
+
+    let pRow = try #require(fixture.coordinator.nativeRow(forPostID: pronounsPost.id))
+    let pContent = try #require(fixture.coordinator.content(for: pRow, width: 402))
+    #expect(pContent.pronouns == "they/them")
+    #expect(pContent.layout.pronounsFrame != nil)
+
+    let rtRow = try #require(fixture.coordinator.nativeRow(forPostID: repostedReply.id))
+    let rtContent = try #require(fixture.coordinator.content(for: rtRow, width: 402))
+    #expect(rtContent.repost != nil)
+    #expect(rtContent.parentPost == nil)
+    #expect(rtContent.replyIndicator?.targetHandle == "parent.test")
+    #expect(rtContent.layout.replyIndicatorFrame != nil)
+
+    let qRow = try #require(fixture.coordinator.nativeRow(forPostID: quotedExternal.id))
+    let qContent = try #require(fixture.coordinator.content(for: qRow, width: 402))
+    if case .quote(let q)? = qContent.embed, case .quote(let qLayout)? = qContent.layout.embedLayout {
+      #expect(q.external?.authority == "example.org")
+      #expect(qLayout.externalLayout != nil)
+    } else {
+      Issue.record("Expected native quote with nested external embed")
+    }
+    let qRequests = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: qRow, layout: qContent.layout, scale: 3)
+    #expect(qRequests.contains { $0.url?.absoluteString == "https://cdn.example.test/quoted-link-thumb.jpg" })
+
+    let imgRow = try #require(fixture.coordinator.nativeRow(forPostID: imagesPost.id))
+    let imgContent = try #require(fixture.coordinator.content(for: imgRow, width: 402))
+    let imgRequests = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: imgRow, layout: imgContent.layout, scale: 3)
+    #expect(imgRequests.count >= 2)
+    #expect(imgRequests.allSatisfy { !$0.processors.isEmpty || $0.userInfo[.thumbnailKey] != nil })
+  }
+
+  @Test("Frame-0 content reads synchronous shadow state and RowTime stays cached for older posts")
+  func synchronousShadowAndOlderRowTimeCaching() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let post = try FeedRowTestPosts.cachedPost(likeCount: 4, postKey: "syncshadow", liked: false)
+    fixture.show([post])
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
+    let uri = row.postURIString
+
+    await fixture.appState.postShadowManager.setLiked(postUri: uri, isLiked: true)
+    let content = try #require(fixture.coordinator.content(for: row, width: 402))
+    #expect(content.actionBarState.isLiked)
+    #expect(content.actionBarState.likeCount == 5)
+
+    // Older posts (>= 23h) cache RowTime across repeated scroll checks instead of reformatting.
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let threeDaysAgo = now.addingTimeInterval(-3 * 86_400 - 3600 * 5)
+    let rowTime = NativeFeedRowPreparation.RowTime(createdAt: threeDaysAgo, now: now)
+    #expect(rowTime.isStillValid(for: threeDaysAgo, at: now.addingTimeInterval(30)))
+    #expect(rowTime.isStillValid(for: threeDaysAgo, at: now.addingTimeInterval(600)))
+  }
+
+  @Test("Parent-post models preserve and upgrade allowsThreadSummary across action-bar and menu reuse")
+  func parentPostModelPreservesThreadSummaryCapability() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.tearDown() }
+
+    let reply = try FeedRowTestPosts.cachedPost(
+      text: "child reply", langs: ["en"], asReply: true, postKey: "parentcap")
+    fixture.show([reply])
+    let row = try #require(fixture.coordinator.nativeRow(forPostID: reply.id))
+    let parentPost = try #require(row.parentPost?.post)
+
+    // Action-bar path (`isParentPost: false` default) on a parent post still derives parent role.
+    let fromActionBar = fixture.coordinator.postModels(for: parentPost, postID: reply.id)
+    #expect(fromActionBar.allowsThreadSummary == true)
+    #expect(fromActionBar.contextMenuViewModel.allowsThreadSummary == true)
+
+    // A standalone post model cached with `allowsThreadSummary: false` upgrades when later
+    // accessed with `isParentPost: true` (e.g. same URI appearing as a parent in another row).
+    let standalone = try FeedRowTestPosts.cachedPost(
+      text: "standalone parent", langs: ["en"], postKey: "standalone-cap", replyCount: 3)
+    fixture.show([standalone])
+    let standaloneRow = try #require(fixture.coordinator.nativeRow(forPostID: standalone.id))
+    let initial = fixture.coordinator.postModels(for: standaloneRow.post, postID: standalone.id, isParentPost: false)
+    #expect(initial.allowsThreadSummary == false)
+    #expect(initial.contextMenuViewModel.allowsThreadSummary == false)
+
+    let upgraded = fixture.coordinator.postModels(for: standaloneRow.post, postID: standalone.id, isParentPost: true)
+    #expect(upgraded === initial)
+    #expect(upgraded.allowsThreadSummary == true)
+    #expect(upgraded.contextMenuViewModel.allowsThreadSummary == true)
+    await upgraded.reconciled()
+    #expect(upgraded.contextMenuViewModel.allowsThreadSummary == true)
+  }
+
   /// `operation`'s result, or `nil` if it has not finished within two seconds, so a stream that
   /// never ends fails the test instead of hanging it.
   private static func withTimeout<Result: Sendable>(
