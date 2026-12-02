@@ -271,8 +271,7 @@ private struct SwiftUIThreadView: View {
 
                 Spacer(minLength: 200)
             }
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
+            .catbirdMeasure(.feed)
         }
         .contentMargins(.top, Space.sm, for: .scrollContent)
         .scrollPosition($scrollPosition, anchor: .top)

@@ -96,7 +96,11 @@ struct NativeFeedRowControllerTests {
     host.window.layoutIfNeeded()
     let cell = try #require(host.controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? NativeFeedPostCell)
     cell.layoutIfNeeded()
-    let laneX = (1000 - m.maxRegularWidthContent) / 2
+    let typography = try #require(host.controller.nativeRowsForTesting.typography)
+    let expectedLaneWidth = FeedRowMetrics.regularWidthContent(
+      for: typography.body.pointSize,
+      lineSpacingMultiplier: appState.fontManager.lineSpacingMultiplier)
+    let laneX = (1000 - expectedLaneWidth) / 2
     #expect(cell.avatarViewForTesting.frame.minX == laneX + fullLaneAvatarX)
     #expect(cell.dividerForTesting.frame.width == 1000)
   }

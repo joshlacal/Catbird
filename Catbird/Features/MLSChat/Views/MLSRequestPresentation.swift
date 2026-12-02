@@ -29,7 +29,7 @@ struct MLSRequestPresentation: View {
           Text(verbatim: text)
             .textSelection(.enabled)
             .accessibilityIdentifier("request-first-message")
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .catbirdMeasure(.prose, alignment: .leading)
             .padding(Space.lg)
             .catbirdCard(.panel)
           if let invitation {
@@ -72,8 +72,8 @@ struct MLSRequestPresentation: View {
         }
       }
       .padding(Space.lg)
-      .frame(maxWidth: 720, alignment: .leading)
-      .frame(maxWidth: .infinity)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .catbirdMeasure(.wide)
     }
     .safeAreaInset(edge: .bottom) {
       if consent == .incomingPending {

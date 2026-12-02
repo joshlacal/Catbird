@@ -14,16 +14,7 @@ struct BookmarksView: View {
   // MARK: - Properties
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.horizontalSizeClass) private var hSizeClass
   @Binding var path: NavigationPath
-
-  private var contentMaxWidth: CGFloat {
-    #if os(macOS)
-    return 700
-    #else
-    return hSizeClass == .compact ? .infinity : 600
-    #endif
-  }
   
   // State
   @State private var bookmarks: [AppBskyBookmarkDefs.BookmarkView] = []
@@ -125,8 +116,7 @@ struct BookmarksView: View {
         )
         .padding(.vertical, BookmarksView.baseUnit * 3)
         .padding(.horizontal, BookmarksView.baseUnit * 4)
-        .frame(maxWidth: contentMaxWidth)
-        .frame(maxWidth: .infinity)
+        .catbirdMeasure(.feed)
 
       case .appBskyFeedDefsNotFoundPost:
         unavailablePostRow
@@ -156,8 +146,7 @@ struct BookmarksView: View {
     }
     .padding(.vertical, BookmarksView.baseUnit * 4)
     .padding(.horizontal, BookmarksView.baseUnit * 5)
-    .frame(maxWidth: contentMaxWidth)
-    .frame(maxWidth: .infinity)
+    .catbirdMeasure(.feed)
     .accessibilityElement(children: .combine)
   }
   

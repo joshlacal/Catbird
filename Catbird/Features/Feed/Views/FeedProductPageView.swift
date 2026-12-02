@@ -84,8 +84,7 @@ struct FeedProductPageView: View {
           .padding(.horizontal, 16)
       }
       .padding(.bottom, 32)
-      .frame(maxWidth: 760)
-      .frame(maxWidth: .infinity)
+      .catbirdMeasure(.wide)
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle(feed.displayName)
@@ -293,6 +292,7 @@ extension FeedProductPageView {
           .foregroundStyle(.secondary)
           .textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
+          .catbirdMeasure(.prose, alignment: .leading)
       } else {
         Text("This feed has no description.")
           .appFont(AppTextRole.subheadline)

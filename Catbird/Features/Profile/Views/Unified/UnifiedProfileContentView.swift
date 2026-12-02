@@ -348,12 +348,11 @@ struct UnifiedProfileContentView: View {
         id: boxedPost.value.id,
         path: $navigationPath
       )
-      // The widest the content gets, not `contentMaxWidth`: the list keeps a row as built until
-      // its post changes, and `contentMaxWidth` follows a GeometryReader that mid-rotation briefly
-      // measures a narrower screen. In a cell, which is never wider than that screen, this cap
-      // comes to the same width, and is right whenever the row was built.
-      .frame(maxWidth: UnifiedProfileView.maxResponsiveContentWidth, alignment: .center)
-      .frame(maxWidth: .infinity, alignment: .center)
+      // Uses `.catbirdMeasure(.feed)` directly instead of `contentMaxWidth`: the list keeps a
+      // row as built until its post changes, while `contentMaxWidth` follows a GeometryReader
+      // that mid-rotation briefly measures a narrower screen. `.catbirdMeasure(.feed)` tracks
+      // FontManager and horizontalSizeClass live inside the cell without GeometryReader jitter.
+      .catbirdMeasure(.feed)
 
       Divider()
         .padding(.top, 8)

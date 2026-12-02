@@ -152,9 +152,8 @@ private struct PlatformAgeAccessNotice: View {
 
             safetyLinks
           }
-          .frame(maxWidth: 480)
-          .padding(24)
-          .frame(maxWidth: .infinity)
+          .padding(Space.xxl)
+          .catbirdMeasure(.form)
         }
       }
     }

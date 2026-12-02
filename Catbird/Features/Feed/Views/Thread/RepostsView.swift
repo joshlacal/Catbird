@@ -13,7 +13,6 @@ struct RepostsView: View {
     let postUri: String
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
-    @Environment(\.horizontalSizeClass) private var hSizeClass
     @State private var reposts: [AppBskyActorDefs.ProfileView] = []
     @State private var loading: Bool = true
     @State private var isLoadingPage: Bool = false
@@ -24,10 +23,6 @@ struct RepostsView: View {
     @State private var hasLoaded = false
 
     private let logger = Logger(subsystem: "blue.catbird", category: "RepostsView")
-
-    private var contentMaxWidth: CGFloat {
-        hSizeClass == .compact ? .infinity : 600
-    }
 
     var body: some View {
         VStack {
@@ -80,8 +75,7 @@ struct RepostsView: View {
                 .refreshable {
                     await loadReposts()
                 }
-                .frame(maxWidth: contentMaxWidth)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .catbirdMeasure(.feed)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

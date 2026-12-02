@@ -93,6 +93,25 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     }
     #endif
     
+    /// Initialize from SwiftUI `DynamicTypeSize`
+    init(from dynamicTypeSize: DynamicTypeSize) {
+        switch dynamicTypeSize {
+        case .xSmall: self = .extraSmall
+        case .small: self = .small
+        case .medium: self = .medium
+        case .large: self = .large
+        case .xLarge: self = .extraLarge
+        case .xxLarge: self = .extraExtraLarge
+        case .xxxLarge: self = .extraExtraExtraLarge
+        case .accessibility1: self = .accessibilityMedium
+        case .accessibility2: self = .accessibilityLarge
+        case .accessibility3: self = .accessibilityExtraLarge
+        case .accessibility4: self = .accessibilityExtraExtraLarge
+        case .accessibility5: self = .accessibilityExtraExtraExtraLarge
+        @unknown default: self = .large
+        }
+    }
+
     /// Scale factor for this content size category
     var scaleFactor: CGFloat {
         switch self {
@@ -144,10 +163,18 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 @Observable final class FontManager {
     private let logger = Logger(subsystem: "blue.catbird", category: "FontManager")
 
+    /// General UI chrome scale factor on native macOS (`13 / 17 ≈ 0.765`).
+    static let macOSChromeScale: CGFloat = 0.765
+    /// Reading-body scale factor on native macOS (`15 / 17 ≈ 0.882`, synced with `Type.pkl` v0.2.2).
+    static let macOSReadingBodyScale: CGFloat = 0.882
+    /// Shared default instance backing `EnvironmentValues.fontManager` when no explicit manager is injected.
+    static let environmentDefault = FontManager()
+
     struct TypographySnapshot: Sendable {
         let design: Font.Design
         let designOrdinal: UInt8
         let sizeScale: CGFloat
+        let readingBodySizeScale: CGFloat
         let lineSpacingMultiplier: CGFloat
         let letterSpacingValue: CGFloat
         let dynamicTypeEnabled: Bool
@@ -248,6 +275,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         design: .default,
         designOrdinal: 0,
         sizeScale: 1.0,
+        readingBodySizeScale: 1.0,
         lineSpacingMultiplier: 1.0,
         letterSpacingValue: 0.1,
         dynamicTypeEnabled: true,
@@ -283,10 +311,13 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         }
         #if targetEnvironment(macCatalyst)
         let resolvedScale = baseScale
+        let resolvedReadingBodyScale = baseScale
         #elseif os(macOS)
-        let resolvedScale = baseScale * 0.765
+        let resolvedScale = baseScale * Self.macOSChromeScale
+        let resolvedReadingBodyScale = baseScale * Self.macOSReadingBodyScale
         #else
         let resolvedScale = baseScale
+        let resolvedReadingBodyScale = baseScale
         #endif
 
         let resolvedDesign: Font.Design
@@ -343,6 +374,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             design: resolvedDesign,
             designOrdinal: resolvedDesignOrdinal,
             sizeScale: resolvedScale,
+            readingBodySizeScale: resolvedReadingBodyScale,
             lineSpacingMultiplier: resolvedLineMultiplier,
             letterSpacingValue: resolvedLetterSpacing,
             dynamicTypeEnabled: dynamicTypeEnabled,
@@ -403,9 +435,11 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         design designOverride: Font.Design? = nil,
         width: CGFloat = 100,
         monospacedDigits: Bool = false,
-        relativeTo textStyle: Font.TextStyle?
+        relativeTo textStyle: Font.TextStyle?,
+        useReadingBodyScale: Bool = false
     ) -> Font {
         let snap = activeTypographySnapshot
+        let scale = useReadingBodyScale ? snap.readingBodySizeScale : snap.sizeScale
         let design = designOverride ?? snap.design
         let designOrd = designOverride.map(Self.designOrdinal) ?? snap.designOrdinal
         let effectiveTextStyle = snap.dynamicTypeEnabled ? textStyle : nil
@@ -426,7 +460,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         let key = FontCacheKey(
             baseSizeBits: Double(baseSize).bitPattern,
             widthBits: Double(width).bitPattern,
-            sizeScaleBits: Double(snap.sizeScale).bitPattern,
+            sizeScaleBits: Double(scale).bitPattern,
             weight: weight,
             packedFlags: packed
         )
@@ -435,7 +469,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             return cached
         }
 
-        let scaledSize = baseSize * snap.sizeScale
+        let scaledSize = baseSize * scale
         var font: Font
         if width != 100 {
             font = Font.customSystemFont(
@@ -539,11 +573,75 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     
     /// Scale factor based on font size preference
     ///
-    /// On macOS, applies a platform scale factor (0.765) to convert iOS-based
-    /// Typography.Size constants to appropriate macOS sizes.
-    /// iOS body = 17pt, macOS system body = 13pt → 13/17 ≈ 0.765
+    /// On native macOS (`!macCatalyst`), applies `macOSChromeScale` (`0.765`, ~13pt) to convert
+    /// iOS-based `Typography.Size` constants for general UI chrome. Reading-body text (`AppTextRole.body`)
+    /// uses `readingBodySizeScale` (`0.882`, ~15pt).
     var sizeScale: CGFloat {
         activeTypographySnapshot.sizeScale
+    }
+
+    /// Scale factor for reading-body text (`AppTextRole.body`, `.appBody()`, post and DM copy).
+    ///
+    /// On native macOS (`!macCatalyst`), applies `macOSReadingBodyScale` (`0.882`, ~15pt at default)
+    /// while UI chrome stays on `sizeScale` (`0.765`, ~13pt). Identical to `sizeScale` on iOS/Catalyst.
+    var readingBodySizeScale: CGFloat {
+        activeTypographySnapshot.readingBodySizeScale
+    }
+
+    /// Scale factor for a specific semantic text role.
+    func sizeScale(for role: AppTextRole) -> CGFloat {
+        role.usesReadingBodyScale
+            ? activeTypographySnapshot.readingBodySizeScale
+            : activeTypographySnapshot.sizeScale
+    }
+
+    /// Effective rendered body point size after app font size preference, macOS reading-body scale,
+    /// and iOS Dynamic Type scaling + maximum Dynamic Type cap.
+    ///
+    /// Mirrors `AppUIFont.font(self, size: Typography.Size.body, weight: .regular, textStyle: .body).pointSize`
+    /// on iOS so SwiftUI `Measure` and UIKit `NativeFeedRowCoordinator` resolve identical column widths.
+    func effectiveBodyPointSize(
+        for contentSizeCategory: CrossPlatformContentSizeCategory? = nil
+    ) -> CGFloat {
+        let snap = activeTypographySnapshot
+        let baseBodySize = Typography.Size.body * snap.readingBodySizeScale
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        guard snap.dynamicTypeEnabled else {
+            return baseBodySize
+        }
+        let resolvedCategory: CrossPlatformContentSizeCategory
+        if let contentSizeCategory {
+            resolvedCategory = contentSizeCategory
+        } else {
+            #if DEBUG
+            resolvedCategory = Self.overrideCrossPlatformContentSizeCategory ?? snap.contentSizeCategory
+            #else
+            resolvedCategory = snap.contentSizeCategory
+            #endif
+        }
+        let traitCollection = UITraitCollection(
+            preferredContentSizeCategory: resolvedCategory.uiContentSizeCategory
+        )
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let baseFont = UIFont.systemFont(ofSize: baseBodySize)
+        if let limit = snap.dynamicTypeLimit {
+            let maximum = UIFont.preferredFont(
+                forTextStyle: .body,
+                compatibleWith: UITraitCollection(
+                    preferredContentSizeCategory: limit.uiContentSizeCategory
+                )
+            ).pointSize
+            return metrics.scaledFont(
+                for: baseFont,
+                maximumPointSize: maximum,
+                compatibleWith: traitCollection
+            ).pointSize
+        } else {
+            return metrics.scaledFont(for: baseFont, compatibleWith: traitCollection).pointSize
+        }
+        #else
+        return baseBodySize
+        #endif
     }
     
     /// Font design based on style preference
@@ -861,6 +959,11 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     func scaledSize(_ baseSize: CGFloat) -> CGFloat {
         return baseSize * sizeScale
     }
+
+    /// Get scaled font size for a specific text role (applies `macOSReadingBodyScale` to `.body` on macOS).
+    func scaledSize(_ baseSize: CGFloat, for role: AppTextRole) -> CGFloat {
+        return baseSize * sizeScale(for: role)
+    }
     
     /// Create a scaled system font
     ///
@@ -1022,7 +1125,8 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             design: role.designOverride,
             width: role.widthPercent,
             monospacedDigits: role.usesMonospacedDigits,
-            relativeTo: role.textStyle
+            relativeTo: role.textStyle,
+            useReadingBodyScale: role.usesReadingBodyScale
         )
     }
 }
@@ -1177,6 +1281,12 @@ struct AppTextRole: Hashable, Sendable, CaseIterable {
         }
     }
 
+    /// Whether this role uses the macOS reading-body scale (`0.882`, ~15pt) instead of
+    /// the general UI chrome scale (`0.765`, ~13pt).
+    var usesReadingBodyScale: Bool {
+        kind == .body
+    }
+
     /// Convert SwiftUI Font.TextStyle to AppTextRole
     static func from(_ textStyle: Font.TextStyle) -> AppTextRole {
         switch textStyle {
@@ -1265,7 +1375,8 @@ struct AppFontModifier: ViewModifier {
         guard role.trackingEm != 0 else {
             return snapshot.letterSpacingValue
         }
-        let emTracking = role.trackingEm * (role.baseSize * snapshot.sizeScale)
+        let scale = role.usesReadingBodyScale ? snapshot.readingBodySizeScale : snapshot.sizeScale
+        let emTracking = role.trackingEm * (role.baseSize * scale)
         return snapshot.isNormalLetterSpacing
             ? emTracking
             : emTracking + snapshot.letterSpacingValue
@@ -1349,7 +1460,7 @@ struct DirectFontModifier: ViewModifier {
 // MARK: - Environment Key
 
 private struct FontManagerKey: EnvironmentKey {
-    static let defaultValue = FontManager()
+    static let defaultValue = FontManager.environmentDefault
 }
 
 extension EnvironmentValues {

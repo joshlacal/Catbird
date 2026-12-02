@@ -126,6 +126,182 @@ enum AvatarSize {
   static let xxl: CGFloat = 96
 }
 
+// MARK: - Measure
+
+/// Reading-column measure roles synced with `docs/brand/tokens/Type.pkl` (`v0.2.2`).
+enum MeasureRole: CaseIterable, Hashable, Sendable {
+  case feed
+  case prose
+  case form
+  case wide
+}
+
+/// Font-relative reading-column widths snapped to the 4pt spacing grid (`docs/brand/tokens/Type.pkl` v0.2.2).
+///
+/// Mirrors `Brand.type.measure` locally (matching `ControlHeight` and `AvatarSize`) until the
+/// remote `CatbirdBrand` package pin advances from `0.2.1` to `0.2.2`.
+enum Measure {
+  struct Spec: Equatable, Sendable {
+    let targetEm: CGFloat
+    let rowChromePt: CGFloat
+    let minPt: CGFloat
+    let maxPt: CGFloat
+  }
+
+  /// Line-length compensation in em for non-normal line spacing (`<= 0.85` tight -> `-1.5`,
+  /// `>= 1.2` relaxed -> `+1.5`, normal -> `0`).
+  static let lineSpacingEmDelta: CGFloat = 1.5
+  static let tightLineSpacingThreshold: CGFloat = 0.85
+  static let relaxedLineSpacingThreshold: CGFloat = 1.2
+
+  static let feed = Spec(targetEm: 30.5, rowChromePt: 78, minPt: 520, maxPt: 740)
+  static let prose = Spec(targetEm: 31.0, rowChromePt: 32, minPt: 480, maxPt: 680)
+  static let form = Spec(targetEm: 27.5, rowChromePt: 32, minPt: 440, maxPt: 560)
+  static let wide = Spec(targetEm: 40.5, rowChromePt: 32, minPt: 720, maxPt: 800)
+
+  static func spec(for role: MeasureRole) -> Spec {
+    switch role {
+    case .feed: return feed
+    case .prose: return prose
+    case .form: return form
+    case .wide: return wide
+    }
+  }
+
+  /// Pure deterministic column width in points, clamped to `[minPt, maxPt]` and rounded to the
+  /// 4pt grid: `round4(clamp(bodyPt * (targetEm + lineDelta) + rowChromePt, minPt, maxPt))`.
+  static func width(
+    for role: MeasureRole,
+    bodyPointSize: CGFloat,
+    lineSpacingMultiplier: CGFloat = 1.0
+  ) -> CGFloat {
+    let spec = spec(for: role)
+    let lineDelta: CGFloat
+    if lineSpacingMultiplier <= tightLineSpacingThreshold {
+      lineDelta = -lineSpacingEmDelta
+    } else if lineSpacingMultiplier >= relaxedLineSpacingThreshold {
+      lineDelta = lineSpacingEmDelta
+    } else {
+      lineDelta = 0
+    }
+    let raw = bodyPointSize * (spec.targetEm + lineDelta) + spec.rowChromePt
+    let clamped = min(spec.maxPt, max(spec.minPt, raw))
+    return roundTo4pt(clamped)
+  }
+
+  /// Resolves the measure width from live `FontManager` typography settings and an optional
+  /// content size category.
+  static func width(
+    for role: MeasureRole,
+    fontManager: FontManager,
+    contentSizeCategory: CrossPlatformContentSizeCategory? = nil
+  ) -> CGFloat {
+    let bodyPointSize = fontManager.effectiveBodyPointSize(for: contentSizeCategory)
+    let lineSpacingMultiplier = fontManager.activeTypographySnapshot.lineSpacingMultiplier
+    return width(
+      for: role,
+      bodyPointSize: bodyPointSize,
+      lineSpacingMultiplier: lineSpacingMultiplier
+    )
+  }
+
+  /// Resolves the measure width from live `FontManager` settings and a SwiftUI `DynamicTypeSize`.
+  static func width(
+    for role: MeasureRole,
+    fontManager: FontManager,
+    dynamicTypeSize: DynamicTypeSize
+  ) -> CGFloat {
+    width(
+      for: role,
+      fontManager: fontManager,
+      contentSizeCategory: CrossPlatformContentSizeCategory(from: dynamicTypeSize)
+    )
+  }
+
+  #if os(iOS)
+  /// Resolves the measure width from live `FontManager` settings and a UIKit `UIContentSizeCategory`.
+  static func width(
+    for role: MeasureRole,
+    fontManager: FontManager,
+    contentSize: UIContentSizeCategory
+  ) -> CGFloat {
+    width(
+      for: role,
+      fontManager: fontManager,
+      contentSizeCategory: CrossPlatformContentSizeCategory(from: contentSize)
+    )
+  }
+  #endif
+
+  private static func roundTo4pt(_ value: CGFloat) -> CGFloat {
+    (value / Space.xs).rounded() * Space.xs
+  }
+}
+
+private struct CatbirdMeasureModifier: ViewModifier {
+  @Environment(\.fontManager) private var environmentFontManager
+  @Environment(AppState.self) private var appState: AppState?
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  #if !os(macOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
+
+  let role: MeasureRole
+  let alignment: HorizontalAlignment
+
+  private var resolvedFontManager: FontManager {
+    if environmentFontManager !== FontManager.environmentDefault {
+      return environmentFontManager
+    }
+    return appState?.fontManager ?? environmentFontManager
+  }
+
+  private var isConstrained: Bool {
+    #if os(macOS)
+    return true
+    #else
+    return horizontalSizeClass == .regular
+    #endif
+  }
+
+  private var resolvedContentSizeCategory: CrossPlatformContentSizeCategory {
+    #if DEBUG
+    if let overridden = FontManager.overrideCrossPlatformContentSizeCategory {
+      return overridden
+    }
+    #endif
+    return CrossPlatformContentSizeCategory(from: dynamicTypeSize)
+  }
+
+  private var resolvedMaxWidth: CGFloat {
+    guard isConstrained else { return .infinity }
+    return Measure.width(
+      for: role,
+      fontManager: resolvedFontManager,
+      contentSizeCategory: resolvedContentSizeCategory
+    )
+  }
+
+  func body(content: Content) -> some View {
+    let frameAlignment = Alignment(horizontal: alignment, vertical: .center)
+    content
+      .frame(maxWidth: resolvedMaxWidth, alignment: frameAlignment)
+      .frame(maxWidth: .infinity, alignment: frameAlignment)
+  }
+}
+
+extension View {
+  /// Constrains content to a font-relative Catbird reading measure (`Measure.width(for:...)`) in
+  /// regular horizontal size classes on iOS and always on macOS, while remaining unconstrained in
+  /// compact iOS size classes. Centered inside `.frame(maxWidth: .infinity)` by default.
+  func catbirdMeasure(
+    _ role: MeasureRole = .feed,
+    alignment: HorizontalAlignment = .center
+  ) -> some View {
+    modifier(CatbirdMeasureModifier(role: role, alignment: alignment))
+  }
+}
+
 // MARK: - Motion
 
 /// Semantic motion intents aligned with `docs/brand/05-motion.md`.

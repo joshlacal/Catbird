@@ -77,7 +77,8 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   let text: NSAttributedString
   let contentSignature: FeedPostContentSignature
   /// The widest the row's content may be, centered in `width`
-  /// (`FeedRowMetrics.maxRegularWidthContent` in a regular horizontal size class); `nil` for no limit.
+  /// (`FeedRowMetrics.regularWidthContent(for:lineSpacingMultiplier:)` in a regular horizontal size
+  /// class); `nil` for no limit.
   let maxContentWidth: CGFloat?
   /// Pixels per point of the screen the row is drawn on. The text's height is rounded up to a
   /// whole pixel, as SwiftUI and `UILabel` size text; `1` rounds to whole points.

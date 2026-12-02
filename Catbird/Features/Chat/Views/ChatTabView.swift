@@ -81,10 +81,6 @@ struct ChatTabView: View {
   @Environment(\.composerTransitionNamespace) private var composerNamespace
   @Environment(\.scenePhase) private var scenePhase
 
-  private var contentMaxWidth: CGFloat {
-    horizontalSizeClass == .compact ? .infinity : 600
-  }
-
   @Binding var selectedTab: Int
   @Binding var lastTappedTab: Int?
   @State private var selectedConvoId: String?

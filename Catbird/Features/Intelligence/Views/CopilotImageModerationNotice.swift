@@ -14,6 +14,8 @@ struct CopilotImageModerationNotice: View {
         Text("Show the post before choosing an image for inspection.")
           .appFont(AppTextRole.caption).foregroundStyle(.secondary)
           .padding(.horizontal, Space.lg)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .catbirdMeasure(.prose)
       } else if snapshot.imageUI.blur || snapshot.imageUI.noOverride {
         VStack(alignment: .leading, spacing: Space.sm) {
           Label(ModerationPresentation.title(for: snapshot.imageUI), systemImage: "eye.slash")
@@ -35,6 +37,7 @@ struct CopilotImageModerationNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .catbirdCard(.notice(.warning), radius: .lg)
         .padding(.horizontal, Space.lg)
+        .catbirdMeasure(.prose)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("askcatbird.imageModeration")
       }
@@ -42,6 +45,8 @@ struct CopilotImageModerationNotice: View {
       Text("Image inspection is unavailable until this post’s current moderation can be checked.")
         .appFont(AppTextRole.caption).foregroundStyle(.secondary)
         .padding(.horizontal, Space.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .catbirdMeasure(.prose)
     }
   }
 }

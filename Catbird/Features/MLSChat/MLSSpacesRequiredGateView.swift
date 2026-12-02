@@ -177,13 +177,14 @@ struct MLSSpacesRequiredGateView: View {
         }
         .appFont(AppTextRole.footnote)
         .foregroundStyle(.secondary)
-        .frame(maxWidth: 440, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.xxl)
         .accessibilityIdentifier("mls-spaces-details")
       }
 
       Spacer(minLength: Space.lg)
     }
+    .catbirdMeasure(.form)
     .onChange(of: eligibility) { _, _ in
       permissionFailure = nil
       checkedAgainWithoutChange = false
