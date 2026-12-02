@@ -31,7 +31,7 @@ struct ChatSharedPostCard: Equatable, Sendable {
       uri = record.uri
     case .post(let post):
       uri = post.uri
-    case .link, .gif, .tile, .image, .audio, .groupInvite, .groupInvitation:
+    case .link, .gif, .tile, .image, .audio, .groupInvite, .groupInvitation, .encryptedGroupInviteLink:
       return nil
     }
   }

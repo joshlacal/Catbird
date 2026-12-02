@@ -8,6 +8,7 @@ struct CircleManagementView: View {
   let circle: CircleSummary
 
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -25,6 +26,8 @@ struct CircleManagementView: View {
   @State private var showingUpgradeSheet = false
   @State private var showingHistoryOffAddConfirmation = false
   @State private var ineligibleAddMessages: [String] = []
+  @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
+  @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
 
   var body: some View {
     NavigationStack {
@@ -80,6 +83,33 @@ struct CircleManagementView: View {
       .sheet(isPresented: $showingUpgradeSheet) {
         if let vm = viewModel {
           upgradeSheet(vm: vm)
+        }
+      }
+      .sheet(item: $encryptedGroupPrefill) { prefill in
+        NewConversationView(initialGroupPrefill: prefill)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+      }
+      .alert(
+        "Group Member Limit",
+        isPresented: Binding(
+          get: { pendingOverflowPrefill != nil },
+          set: { if !$0 { pendingOverflowPrefill = nil } }
+        )
+      ) {
+        Button("Cancel", role: .cancel) { pendingOverflowPrefill = nil }
+        Button("Continue with 99 Members") {
+          if let prefill = pendingOverflowPrefill {
+            pendingOverflowPrefill = nil
+            encryptedGroupPrefill = prefill
+          }
+        }
+      } message: {
+        if let overflow = pendingOverflowPrefill?.truncatedCount {
+          Text(
+            "Encrypted groups support up to 99 other members. The first 99 members from \(circle.name) will be selected (\(overflow) omitted).",
+            comment: "Alert when starting an encrypted group from CircleManagementView with more than 99 members"
+          )
         }
       }
       .confirmationDialog(
@@ -248,6 +278,13 @@ struct CircleManagementView: View {
       .disabled(vm.members.count >= 150)
       .accessibilityLabel("Add Members")
       .accessibilityHint("Search for people to add to this Circle")
+
+      Button {
+        startEncryptedGroupFromMembers(vm.members)
+      } label: {
+        Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+      }
+      .accessibilityIdentifier("circleManagement.startEncryptedGroup")
 
       ForEach(ineligibleAddMessages, id: \.self) { message in
         Label(message, systemImage: "lock.slash")
@@ -598,6 +635,27 @@ struct CircleManagementView: View {
   }
 
   // MARK: - Profile Hydration
+
+  private func startEncryptedGroupFromMembers(_ memberDIDs: [DID]) {
+    let nonSelf = memberDIDs.map { $0.didString() }.filter { $0 != appState.userDID }
+    let participants = nonSelf.map { did -> MLSParticipantViewModel in
+      if let profile = memberProfiles[did] {
+        return MLSParticipantViewModel(
+          id: did,
+          handle: profile.handle.description,
+          displayName: profile.displayName,
+          avatarURL: profile.avatar.flatMap { URL(string: $0.uriString()) }
+        )
+      }
+      return MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
+    }
+    let prefill = EncryptedGroupPrefill(initialTitle: circle.name, participants: participants)
+    if prefill.truncatedCount > 0 {
+      pendingOverflowPrefill = prefill
+    } else {
+      encryptedGroupPrefill = prefill
+    }
+  }
 
   /// Resolves the roster's DIDs to profiles via batched `getProfiles` calls
   /// (25 per request, the endpoint's cap). Unresolvable DIDs keep their raw

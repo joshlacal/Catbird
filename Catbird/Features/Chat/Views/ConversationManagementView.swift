@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import OSLog
 import SwiftUI
 import Petrel
@@ -7,6 +8,7 @@ import Petrel
 /// groups, and the leave/lock flows.
 struct ConversationManagementView: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
 
   /// Presentation snapshot; the body reads the live copy from ChatManager so
@@ -22,6 +24,8 @@ struct ConversationManagementView: View {
   @State private var showingAddMembers = false
   @State private var showingReportConversation = false
   @State private var showingBlockAlert = false
+  @State private var showingUpgradeToEncrypted = false
+  @State private var showingStartEncryptedGroup = false
   @State private var editedName = ""
   /// The sheet's own stack, so member and profile taps push here whether the
   /// sheet was opened from a conversation or from the conversation list.
@@ -87,6 +91,7 @@ struct ConversationManagementView: View {
     NavigationStack(path: $sheetPath) {
       List {
         headerSection
+        encryptedUpgradeSection
         if convo.isGroupConversation {
           membersSection
         }
@@ -151,6 +156,41 @@ struct ConversationManagementView: View {
       }
       .sheet(isPresented: $showingAddMembers) {
         AddGroupMembersSheet(convoId: convo.id, existingMemberDIDs: Set(memberIDs))
+      }
+      .sheet(isPresented: $showingUpgradeToEncrypted) {
+        UpgradeBlueskyChatSheet(
+          conversation: convo,
+          currentUserDID: appState.userDID,
+          onOpenEncryptedGroup: { createdID in
+            dismiss()
+            #if os(iOS)
+            let navigation = sceneContext.navigationManager
+            navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
+            navigation.tabSelection?(AppNavigationManager.chatTabIndex)
+            #endif
+            sceneContext.navigationManager.targetMLSConversationId = createdID
+          }
+        )
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
+      }
+      .sheet(isPresented: $showingStartEncryptedGroup) {
+        if let directMember {
+          NewConversationView(
+            initialGroupPrefill: EncryptedGroupPrefill(
+              participants: [
+                MLSParticipantViewModel(
+                  id: directMember.did.didString(),
+                  handle: directMember.handle.description,
+                  displayName: directMember.displayName,
+                  avatarURL: directMember.finalAvatarURL()
+                )
+              ]
+            )
+          )
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
       }
       .sheet(isPresented: $showingReportConversation) {
         ReportConversationView(
@@ -230,6 +270,44 @@ struct ConversationManagementView: View {
   }
 
   // MARK: - Header
+
+  @ViewBuilder
+  private var encryptedUpgradeSection: some View {
+    if convo.isGroupConversation {
+      Section {
+        Button {
+          showingUpgradeToEncrypted = true
+        } label: {
+          Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
+        }
+        .accessibilityIdentifier("chatInfo.upgradeToEncryptedGroup")
+      } header: {
+        Text("End-to-End Encryption")
+      } footer: {
+        Text("Starts a new encrypted group with these members. Your existing Bluesky group stays untouched.")
+      }
+    } else if directMember != nil {
+      Section {
+        Button {
+          showingUpgradeToEncrypted = true
+        } label: {
+          Label("Upgrade to Encrypted Chat", systemImage: "lock.shield.fill")
+        }
+        .accessibilityIdentifier("chatInfo.upgradeToEncryptedChat")
+
+        Button {
+          showingStartEncryptedGroup = true
+        } label: {
+          Label("Start Encrypted Group", systemImage: "person.3.fill")
+        }
+        .accessibilityIdentifier("chatInfo.startEncryptedGroup")
+      } header: {
+        Text("End-to-End Encryption")
+      } footer: {
+        Text("Your existing Bluesky DM stays untouched.")
+      }
+    }
+  }
 
   private var headerSection: some View {
     Section {

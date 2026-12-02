@@ -172,7 +172,7 @@ struct UnifiedInputBar: View {
       return String(localized: "Image", comment: "Title for an image attachment in chat")
     case .audio:
       return String(localized: "Voice Message", comment: "Title for a voice message attachment in chat")
-    case .groupInvite, .groupInvitation:
+    case .groupInvite, .groupInvitation, .encryptedGroupInviteLink:
       return String(localized: "Group Invite", comment: "Title for a group chat invite attachment")
     }
   }
@@ -195,6 +195,8 @@ struct UnifiedInputBar: View {
       return Duration.milliseconds(data.durationMs).formatted(.units(allowed: [.minutes, .seconds], width: .narrow))
     case .groupInvitation:
       return String(localized: "Separate group invitation", comment: "Subtitle for an encrypted group invitation attachment")
+    case .encryptedGroupInviteLink:
+      return String(localized: "Encrypted group invite link", comment: "Subtitle for an encrypted group invite link attachment")
     case .groupInvite(let invite):
       switch invite {
       case .preview(let name, _, _, _):

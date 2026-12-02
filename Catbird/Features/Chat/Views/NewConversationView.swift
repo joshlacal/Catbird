@@ -13,19 +13,45 @@ struct NewConversationView: View {
 
   /// A person picked before the screen opened, for example from a profile.
   let preselectedRecipient: NewConversationRecipient?
+  /// Optional prefill launching directly into Encrypted Group creation (from 1:1 DM, Circle, or List).
+  let initialGroupPrefill: EncryptedGroupPrefill?
 
-  init(preselectedRecipient: NewConversationRecipient? = nil) {
+  init(
+    preselectedRecipient: NewConversationRecipient? = nil,
+    initialGroupPrefill: EncryptedGroupPrefill? = nil
+  ) {
     self.preselectedRecipient = preselectedRecipient
+    self.initialGroupPrefill = initialGroupPrefill
+    if initialGroupPrefill != nil {
+      self._mode = State(initialValue: .catbirdGroup)
+    }
+  }
+
+  private struct InviteRoutingPayload: Identifiable {
+    let id = UUID()
+    let conversationId: String
+    let groupTitle: String
+    let inviteURLString: String
+    let directMembers: [MLSParticipantViewModel]
+    let scopedMembers: [MLSParticipantViewModel]
+    let excludedAllowIncomingNone: [MLSParticipantViewModel]
+    let excludedBlocked: [MLSParticipantViewModel]
   }
 
   // MARK: - State
 
+  @Environment(\.catbirdTheme) private var theme
   @State private var kindModel: NewConversationKindModel?
   @State private var didApplyPreselection = false
   @State private var showingIntroduction = false
   @State private var showingChatSettingsPointer = false
   @State private var showingChatSettings = false
   @State private var groupCapabilities: [String: MLSChatCapabilityStatus] = [:]
+  @State private var smartSplit: MLSGroupSmartSplitResult = .empty
+  @State private var isResolvingSmartSplit = false
+  @State private var smartSplitTask: Task<Void, Never>?
+  @State private var truncatedOverflowCount = 0
+  @State private var inviteRoutingPayload: InviteRoutingPayload?
 
   @State private var introductionText = ""
   @State private var invitationNotes: MLSGroupInvitationNotes?
@@ -159,12 +185,32 @@ struct NewConversationView: View {
       .task {
         guard !didApplyPreselection else { return }
         didApplyPreselection = true
-        if let preselectedRecipient { await pick(preselectedRecipient) }
+        if let prefill = initialGroupPrefill {
+          applyGroupPrefill(prefill)
+        } else if let preselectedRecipient {
+          await pick(preselectedRecipient)
+        }
       }
       .sheet(item: $directDraft) { draft in
         MLSDirectComposeView(draft: draft) { conversationID in
           openEncryptedConversation(conversationID)
         }
+      }
+      .sheet(item: $inviteRoutingPayload) { payload in
+        MLSInviteRoutingSheet(
+          conversationId: payload.conversationId,
+          groupTitle: payload.groupTitle,
+          inviteURLString: payload.inviteURLString,
+          directMembers: payload.directMembers,
+          scopedMembers: payload.scopedMembers,
+          excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
+          excludedBlocked: payload.excludedBlocked,
+          onOpenGroup: {
+            inviteRoutingPayload = nil
+            openEncryptedConversation(payload.conversationId)
+          }
+        )
+        .applyAppStateEnvironment(appState)
       }
       .navigationTitle(
         invitationNotes == nil
@@ -200,11 +246,22 @@ struct NewConversationView: View {
           Text(errorMessage)
         }
       }
-      .onDisappear { creationTask?.cancel() }
+      .onDisappear {
+        creationTask?.cancel()
+        smartSplitTask?.cancel()
+      }
+      .onChange(of: selectionOrder) { _, _ in
+        if mode == .catbirdGroup {
+          scheduleSmartSplitResolution()
+        }
+      }
       .onChange(of: mode) { _, _ in
         creationTask?.cancel()
+        smartSplitTask?.cancel()
         kindModel = nil
         groupCapabilities = [:]
+        smartSplit = .empty
+        truncatedOverflowCount = 0
         step = .selectContacts
         selectedDIDs.removeAll()
         selectionOrder.removeAll()
@@ -214,11 +271,15 @@ struct NewConversationView: View {
       .onChange(of: appState.userDID) { _, _ in
         dismiss()
         invitationNotes = nil
+        inviteRoutingPayload = nil
         introductionText = ""
         directDraft = nil
         kindModel = nil
         groupCapabilities = [:]
+        smartSplit = .empty
+        truncatedOverflowCount = 0
         creationTask?.cancel()
+        smartSplitTask?.cancel()
         step = .selectContacts
         selectedDIDs.removeAll()
         selectionOrder.removeAll()
@@ -310,6 +371,7 @@ struct NewConversationView: View {
         ContactSearchList(
           selectionMode: .multi,
           showMLSStatus: true,
+          allowSmartSplitSelection: true,
           selectedDIDs: $selectedDIDs,
           selectionOrder: $selectionOrder,
           selectedProfiles: $selectedProfiles,
@@ -329,8 +391,11 @@ struct NewConversationView: View {
         participants: orderedSelectedParticipants,
         kind: .mls,
         introduction: $introductionText,
+        smartSplit: smartSplit,
+        isResolvingSmartSplit: isResolvingSmartSplit,
+        truncatedOverflowCount: truncatedOverflowCount,
         onEditSelection: {
-          withAnimation(.spring(response: 0.25)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: false) {
             step = .selectContacts
           }
         }
@@ -343,47 +408,53 @@ struct NewConversationView: View {
 
   // MARK: - Selection Action Bar
 
-  /// Every picked member of an encrypted group must be able to use encrypted chat.
-  private var encryptedGroupEvaluation: EncryptedGroupMembership.Evaluation {
-    EncryptedGroupMembership.evaluate(selected: selectionOrder, capabilities: groupCapabilities)
-  }
-
   private var canContinueSelection: Bool {
-    !selectedDIDs.isEmpty && (mode != .catbirdGroup || encryptedGroupEvaluation.canContinue)
-  }
-
-  private func memberNames(_ dids: [String]) -> String {
-    dids.map { did in selectedProfiles[did].map { "@\($0.handle)" } ?? did }.joined(separator: ", ")
+    if mode == .catbirdGroup {
+      return true
+    }
+    return !selectedDIDs.isEmpty
   }
 
   @ViewBuilder
   private var encryptedGroupMembershipNotice: some View {
-    let evaluation = encryptedGroupEvaluation
-    if mode == .catbirdGroup, !evaluation.notCapable.isEmpty {
-      Label {
-        Text(
-          "Encrypted chat isn’t available yet for \(memberNames(evaluation.notCapable)).",
-          comment: "Notice listing selected contacts who cannot join an encrypted group yet (%@ = formatted list of handles)"
-        )
-      } icon: {
-        Image(systemName: "lock.slash")
+    if mode == .catbirdGroup, !selectedDIDs.isEmpty {
+      if isResolvingSmartSplit {
+        HStack(spacing: Space.xs) {
+          ProgressView()
+            .controlSize(.mini)
+          Text("Checking encrypted chat and invite settings…", comment: "Progress notice while resolving viewer-aware Smart Split")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        HStack(spacing: Space.xs) {
+          if !smartSplit.directNativeInvite.isEmpty {
+            CatbirdBadge(
+              Text("\(smartSplit.directNativeInvite.count) direct", comment: "Smart Split pill for directly invited contacts"),
+              systemImage: "lock.fill",
+              tone: .success
+            )
+          }
+          if !smartSplit.scopedInviteLink.isEmpty {
+            CatbirdBadge(
+              Text("\(smartSplit.scopedInviteLink.count) via invite link", comment: "Smart Split pill for contacts routed to scoped invite link"),
+              systemImage: "link",
+              tone: .accent
+            )
+          }
+          let excludedCount = smartSplit.excludedAllowIncomingNone.count + smartSplit.excludedBlocked.count
+          if excludedCount > 0 {
+            CatbirdBadge(
+              Text("\(excludedCount) excluded", comment: "Smart Split pill for excluded contacts"),
+              systemImage: "hand.raised",
+              tone: .neutral
+            )
+          }
+          Spacer(minLength: 0)
+        }
+        .accessibilityIdentifier("newConversation.smartSplitSummary")
       }
-      .designCaption()
-      .foregroundColor(.secondary)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityIdentifier("newConversation.groupNotCapable")
-    } else if mode == .catbirdGroup, !evaluation.unchecked.isEmpty {
-      Label {
-        Text(
-          "Checking encrypted chat for \(memberNames(evaluation.unchecked))…",
-          comment: "Progress notice while checking encrypted chat support for selected contacts (%@ = formatted list of handles)"
-        )
-      } icon: {
-        Image(systemName: "clock")
-      }
-      .designCaption()
-      .foregroundColor(.secondary)
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
@@ -391,7 +462,7 @@ struct NewConversationView: View {
   private var selectionActionBar: some View {
     let isBlueskyGroup = mode == .blueskyGroup
 
-    VStack(spacing: DesignTokens.Spacing.sm) {
+    VStack(spacing: Space.sm) {
       encryptedGroupMembershipNotice
       HStack {
         if !selectedDIDs.isEmpty {
@@ -403,27 +474,36 @@ struct NewConversationView: View {
           } icon: {
             Image(systemName: "person.3")
           }
-          .designCaption()
-          .foregroundColor(.secondary)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+        } else if mode == .catbirdGroup {
+          Label("Pick people now, or start empty and share an invite link", systemImage: "link.badge.plus")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
         } else {
           Label("Select at least one person", systemImage: "person.badge.plus")
-            .designCaption()
-            .foregroundColor(.secondary)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
         }
         Spacer()
       }
 
       Button {
-        if !isBlueskyGroup && selectedDIDs.count == 1, let did = selectedDIDs.first {
-          creationTask = Task { await handleDirectMLSMessage(participantDid: did) }
+        if !isBlueskyGroup && selectedDIDs.isEmpty {
+          creationTask = Task { await createMLSGroup() }
         } else {
-          withAnimation(.spring(response: 0.25)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: false) {
             step = .configureGroup
+          }
+          if !isBlueskyGroup {
+            scheduleSmartSplitResolution()
           }
         }
       } label: {
         Group {
-          if selectedDIDs.isEmpty {
+          if !isBlueskyGroup && selectedDIDs.isEmpty {
+            Text("Create Empty Group & Get Link", comment: "Primary CTA for 0-member solo encrypted group creation")
+          } else if selectedDIDs.isEmpty {
             Text("Continue")
           } else {
             Text(
@@ -434,13 +514,18 @@ struct NewConversationView: View {
         }
         .frame(maxWidth: .infinity)
       }
-      .buttonStyle(.catbird(.primary, fullWidth: true, isLoading: isCheckingExisting))
-      .disabled(!canContinueSelection || isCheckingExisting)
+      .buttonStyle(.catbird(.primary, fullWidth: true, isLoading: isCheckingExisting || isCreating))
+      .disabled(!canContinueSelection || isCheckingExisting || isCreating)
+      .accessibilityIdentifier(
+        !isBlueskyGroup && selectedDIDs.isEmpty
+          ? "newConversation.createEmptyGroup"
+          : "newConversation.continueSelection"
+      )
     }
-    .padding(.horizontal)
-    .padding(.vertical, DesignTokens.Spacing.base)
-    .background(.ultraThinMaterial)
-    .overlay(alignment: .top) { Divider() }
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
+    .catbirdGlass(.regular, in: Rectangle())
+    .overlay(alignment: .top) { CatbirdHairline() }
   }
 
   // MARK: - Confirmation Button
@@ -450,36 +535,33 @@ struct NewConversationView: View {
     switch (mode, step) {
     case (.blueskyGroup, .selectContacts):
       Button("Next") {
-        withAnimation(.spring(response: 0.25)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: false) {
           step = .configureGroup
         }
       }
       .disabled(selectedDIDs.isEmpty)
-      .fontWeight(.semibold)
+      .appFont(AppTextRole.body.weight(.semibold))
     case (.blueskyGroup, .configureGroup):
       Button("Create") {
         Task { await createBlueskyGroup() }
       }
       .disabled(isCreating || groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      .fontWeight(.semibold)
+      .appFont(AppTextRole.body.weight(.semibold))
     case (.catbirdGroup, .selectContacts) where mlsEnabled:
       Button("Next") {
-        if selectedDIDs.count == 1, let did = selectedDIDs.first {
-          creationTask = Task { await handleDirectMLSMessage(participantDid: did) }
-        } else {
-          withAnimation(.spring(response: 0.25)) {
-            step = .configureGroup
-          }
+        Motion.withAnimation(Motion.enter, reduceMotion: false) {
+          step = .configureGroup
         }
+        scheduleSmartSplitResolution()
       }
       .disabled(!canContinueSelection || isCheckingExisting)
-      .fontWeight(.semibold)
+      .appFont(AppTextRole.body.weight(.semibold))
     case (.catbirdGroup, .configureGroup):
       Button("Create") {
         creationTask = Task { await createMLSGroup() }
       }
       .disabled(isCreating || pendingGroupCreation != nil)
-      .fontWeight(.semibold)
+      .appFont(AppTextRole.body.weight(.semibold))
     default:
       EmptyView()
     }
@@ -777,18 +859,66 @@ struct NewConversationView: View {
     #endif
   }
 
+  // MARK: - Smart Split & Prefill
+
+  @MainActor
+  private func applyGroupPrefill(_ prefill: EncryptedGroupPrefill) {
+    mode = .catbirdGroup
+    groupName = prefill.initialTitle
+    truncatedOverflowCount = prefill.truncatedCount
+    selectedDIDs.removeAll()
+    selectionOrder.removeAll()
+    selectedProfiles.removeAll()
+    for participant in prefill.participants where participant.id != appState.userDID {
+      if selectedDIDs.insert(participant.id).inserted {
+        selectionOrder.append(participant.id)
+        selectedProfiles[participant.id] = participant
+      }
+    }
+    if mlsEnabled {
+      step = prefill.participants.isEmpty ? .selectContacts : .configureGroup
+      scheduleSmartSplitResolution()
+    }
+  }
+
+  @MainActor
+  private func scheduleSmartSplitResolution() {
+    smartSplitTask?.cancel()
+    let didsSnapshot = selectionOrder
+    let viewerDID = appState.userDID
+    guard !didsSnapshot.isEmpty else {
+      smartSplit = .empty
+      isResolvingSmartSplit = false
+      return
+    }
+    isResolvingSmartSplit = true
+    smartSplitTask = Task { @MainActor in
+      let resolved = await MLSGroupInviteEligibilityResolver.resolve(
+        dids: didsSnapshot,
+        viewerDID: viewerDID,
+        client: appState.atProtoClient
+      )
+      guard !Task.isCancelled, selectionOrder == didsSnapshot, appState.userDID == viewerDID else {
+        return
+      }
+      smartSplit = resolved
+      isResolvingSmartSplit = false
+    }
+  }
+
   // MARK: - MLS Group Creation
 
   @MainActor
   private func createMLSGroup() async {
     guard !isCreating, pendingGroupCreation == nil else { return }
     let accountDID = appState.userDID
-    let membersSnapshot = Array(selectedDIDs)
-    let nameSnapshot = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let selectedOrderSnapshot = selectionOrder
+    let profilesSnapshot = selectedProfiles
+    let rawNameSnapshot = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
     let noteSnapshot = introductionText
     errorTitle = String(localized: "Couldn’t Create Group", comment: "Alert title when creating a group chat fails")
-    guard !membersSnapshot.isEmpty,
-          let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else {
+
+    guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else {
       guard !Task.isCancelled else { return }
       errorMessage = appState.spacesEligibility.flatMap { $0.eligible ? nil : $0.userMessage }
         ?? String(
@@ -798,20 +928,41 @@ struct NewConversationView: View {
       showingError = true
       return
     }
-    guard EncryptedGroupMembership.evaluate(selected: membersSnapshot, capabilities: groupCapabilities).canContinue
-    else {
-      errorMessage = String(
-        localized: "Everyone in an encrypted group must be able to use encrypted chat.",
-        comment: "Validation error when one or more selected members cannot join an encrypted group"
-      )
-      showingError = true
-      return
-    }
 
     guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
     isCreating = true
     defer { isCreating = false }
     step = .creating
+
+    creationProgress = String(localized: "Checking invite eligibility…", comment: "Progress message while running Smart Split before group creation")
+    let resolvedSplit = await MLSGroupInviteEligibilityResolver.resolve(
+      dids: selectedOrderSnapshot,
+      viewerDID: accountDID,
+      client: appState.atProtoClient
+    )
+    smartSplit = resolvedSplit
+
+    guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+
+    // If contacts were selected but every single one was excluded (blocked or allowIncoming == none),
+    // explain clearly rather than silently creating an empty group.
+    if !selectedOrderSnapshot.isEmpty && resolvedSplit.totalEligibleCount == 0 {
+      errorMessage = String(
+        localized: "None of the selected people can be invited to an encrypted group right now based on their privacy or block settings.",
+        comment: "Error shown when every selected member was excluded by Smart Split"
+      )
+      showingError = true
+      step = .configureGroup
+      return
+    }
+
+    let eligibleParticipants = (resolvedSplit.directNativeInvite + resolvedSplit.scopedInviteLink)
+      .compactMap { profilesSnapshot[$0] }
+    let effectiveTitle = MLSGroupTitleHelper.effectiveTitle(
+      customTitle: rawNameSnapshot,
+      participants: eligibleParticipants
+    )
+    let inviterHandle = appState.currentUserProfile?.handle.description
 
     let conversationID = UUID().uuidString.lowercased()
     do {
@@ -819,18 +970,82 @@ struct NewConversationView: View {
       let created = try await mlsCoordinator.createGroup(
         conversationId: conversationID,
         sequencerDid: appState.defaultMLSSequencerDID,
-        memberDids: membersSnapshot,
-        title: nameSnapshot.isEmpty ? nil : nameSnapshot,
+        memberDids: resolvedSplit.directNativeInvite,
+        title: effectiveTitle,
         description: nil
       )
       guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
       pendingGroupCreation = nil
 
+      // Solo creation (0 contacts): mint default open link and show inline "Invite People" hero banner.
+      if selectedOrderSnapshot.isEmpty {
+        creationProgress = String(localized: "Creating invite link…", comment: "Progress message while minting open invite link for solo encrypted group")
+        if let link = try? await mlsCoordinator.createInviteLink(
+          CreateInviteLinkInput(
+            conversationId: created.conversationId,
+            mode: .open,
+            allowedDids: nil,
+            maxUses: nil,
+            expiresAt: nil,
+            replaceInviteLinkId: nil,
+            previewTitle: effectiveTitle,
+            previewDescription: nil,
+            inviterHandle: inviterHandle
+          )
+        ) {
+          MLSSoloGroupInviteBannerStore.shared.store(link, for: created.conversationId)
+        }
+        await appState.reloadMLSConversations()
+        guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+        openEncryptedConversation(created.conversationId)
+        return
+      }
+
+      // Mixed / Scoped Invite Link branch: mint allowedDids-scoped link and launch MLSInviteRoutingSheet.
+      if !resolvedSplit.scopedInviteLink.isEmpty {
+        creationProgress = String(localized: "Creating scoped invite link…", comment: "Progress message while minting allowedDids-scoped invite link")
+        let sortedScoped = resolvedSplit.scopedInviteLink.sorted()
+        let scopedLink = try await mlsCoordinator.createInviteLink(
+          CreateInviteLinkInput(
+            conversationId: created.conversationId,
+            mode: .open,
+            allowedDids: sortedScoped,
+            maxUses: UInt32(sortedScoped.count),
+            expiresAt: MLSInviteLinkDefaults.defaultScopedLinkExpiry(),
+            replaceInviteLinkId: nil,
+            previewTitle: effectiveTitle,
+            previewDescription: nil,
+            inviterHandle: inviterHandle
+          )
+        )
+        await appState.reloadMLSConversations()
+        guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+        if let inviteURL = scopedLink.inviteUrl {
+          let resolveProfile: (String) -> MLSParticipantViewModel = { did in
+            profilesSnapshot[did] ?? MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
+          }
+          inviteRoutingPayload = InviteRoutingPayload(
+            conversationId: created.conversationId,
+            groupTitle: effectiveTitle,
+            inviteURLString: inviteURL,
+            directMembers: resolvedSplit.directNativeInvite.map(resolveProfile),
+            scopedMembers: resolvedSplit.scopedInviteLink.map(resolveProfile),
+            excludedAllowIncomingNone: resolvedSplit.excludedAllowIncomingNone.map(resolveProfile),
+            excludedBlocked: resolvedSplit.excludedBlocked.map(resolveProfile)
+          )
+          step = .configureGroup
+          return
+        }
+        openEncryptedConversation(created.conversationId)
+        return
+      }
+
+      // All direct native invite branch: optionally show legacy invitation notes or open directly.
       if !noteSnapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         let notes = MLSGroupInvitationNotes(
           accountDID: accountDID,
           conversationID: created.conversationId,
-          recipients: membersSnapshot.sorted(),
+          recipients: resolvedSplit.directNativeInvite.sorted(),
           text: noteSnapshot
         )
         invitationNotes = notes
@@ -852,7 +1067,7 @@ struct NewConversationView: View {
       }
       errorMessage = ChatFailureMessage.text(for: error, context: .createEncryptedGroup)
       showingError = true
-      step = selectedDIDs.count == 1 ? .selectContacts : .configureGroup
+      step = selectedOrderSnapshot.isEmpty ? .selectContacts : .configureGroup
     }
 
     isCreating = false

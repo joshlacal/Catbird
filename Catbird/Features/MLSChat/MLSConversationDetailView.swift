@@ -79,6 +79,15 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var showingLeaveConfirmation = false
   @State private var deleteForMeMessageID: String?
 
+  // Invite links, join requests & 1:1-to-group spin-out (`Spec §7.1`, `§7.4`)
+  @State private var inviteLinks: [InviteLinkInfo] = []
+  @State private var joinRequests: [JoinRequestInfo] = []
+  @State private var isInviteLinkAdmin = false
+  @State private var hasLocalConversationRow = true
+  @State private var showingJoinRequestsSheet = false
+  @State private var startGroupPrefill: EncryptedGroupPrefill?
+  @State private var showingSoloDMSharePicker = false
+
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSConversationDetail")
 
   /// Shared Chat tab navigation path so tapping a profile or post inside UnifiedChatView
@@ -172,7 +181,40 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         )
         .overlay(alignment: .top) {
-          VStack(spacing: 8) {
+          VStack(spacing: Space.sm) {
+            if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
+               let inviteURL = soloLink.inviteUrl {
+              MLSSoloGroupInviteHeroBanner(
+                groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
+                inviteURLString: inviteURL,
+                mode: soloLink.mode,
+                onSendViaBlueskyDM: {
+                  showingSoloDMSharePicker = true
+                },
+                onDismiss: {
+                  MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
+                }
+              )
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
+            }
+            if MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
+                || (!hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent) {
+              MLSAwaitingWelcomeBanner(
+                groupName: groupTitle
+                  ?? MLSAwaitingWelcomeBannerStore.shared.awaitingTitle(for: conversationId)
+                  ?? String(localized: "this group", comment: "Fallback group name in waiting-for-Welcome banner")
+              )
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
+            }
+            let pendingCount = joinRequests.filter { $0.status == "pending" }.count
+            if isInviteLinkAdmin, pendingCount > 0 {
+              MLSPendingJoinRequestsPill(pendingCount: pendingCount) {
+                showingJoinRequestsSheet = true
+              }
+              .padding(.top, Space.xs)
+            }
             if let pendingCreationStatus {
               MLSPendingGroupCreationBanner(
                 status: pendingCreationStatus,
@@ -180,8 +222,8 @@ struct MLSOrdinaryConversationDetailView: View {
                 onRetry: { Task { await retryPendingCreation() } },
                 onCancel: { Task { await cancelPendingCreation() } }
               )
-              .padding(.horizontal, 12)
-              .padding(.top, 8)
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
             }
             if imageSender?.isUploading == true {
               HStack(spacing: Space.xs) {
@@ -221,6 +263,16 @@ struct MLSOrdinaryConversationDetailView: View {
           } label: {
             Label("Chat Info & Metadata", systemImage: "info.circle")
           }
+          if headerParticipants.count == 1, let peer = headerParticipants.first {
+            Button {
+              startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+            } label: {
+              Label(
+                "Start Group with @\(peer.handle)…",
+                systemImage: "person.3.fill"
+              )
+            }
+          }
           Button {
             showingLabyrinthSettings = true
           } label: {
@@ -249,6 +301,34 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(isPresented: $showingGroupInfo) {
       groupInfoSheet.task { await refreshMetadata() }
+    }
+    .sheet(isPresented: $showingJoinRequestsSheet) {
+      NavigationStack {
+        MLSJoinRequestsQueueView(
+          conversationId: conversationId,
+          requests: $joinRequests,
+          onRefresh: { await refreshInviteLinksAndRequests() }
+        )
+        .catbirdSheetToolbar(cancelTitle: "Done", onCancel: { showingJoinRequestsSheet = false })
+      }
+      .applyAppStateEnvironment(appState)
+      .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+    }
+    .sheet(item: $startGroupPrefill) { prefill in
+      NewConversationView(initialGroupPrefill: prefill)
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
+    }
+    .sheet(isPresented: $showingSoloDMSharePicker) {
+      if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
+         let inviteURL = soloLink.inviteUrl {
+        MLSSoloSendViaBlueskySheet(
+          conversationId: conversationId,
+          groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
+          inviteURLString: inviteURL
+        )
+        .applyAppStateEnvironment(appState)
+      }
     }
     .sheet(isPresented: $showingLabyrinthSettings) {
       NavigationStack {
@@ -467,6 +547,21 @@ struct MLSOrdinaryConversationDetailView: View {
         MLSActiveConversationTracker.shared.setActive(conversationId)
       } else {
         MLSActiveConversationTracker.shared.setInactive(conversationId)
+      }
+    }
+    .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
+      guard let event else { return }
+      switch event {
+      case .inviteLinksUpdated(let cid) where cid == conversationId:
+        Task { await refreshInviteLinksAndRequests() }
+      case .joinRequestsUpdated(let cid, _, _) where cid == conversationId:
+        Task { await refreshInviteLinksAndRequests() }
+      case .conversationsUpdated:
+        Task { await refreshMetadata() }
+      case .messagesUpdated(let cid) where cid == conversationId:
+        Task { await refreshMetadata() }
+      default:
+        break
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: ChatDraftHandoff.didStoreDraft)) { _ in
@@ -733,6 +828,31 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         }
 
+        if headerParticipants.count == 1, let peer = headerParticipants.first {
+          Section {
+            Button {
+              showingGroupInfo = false
+              startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+            } label: {
+              Label(
+                "Start Group with @\(peer.handle)…",
+                systemImage: "person.3.fill"
+              )
+            }
+            .accessibilityIdentifier("chatInfo.startGroupWithPeer")
+          }
+        }
+
+        MLSGroupInviteSettingsSection(
+          conversationId: conversationId,
+          groupTitle: groupTitle ?? "",
+          groupDescription: groupDescription,
+          inviteLinks: $inviteLinks,
+          joinRequests: $joinRequests,
+          isAdmin: isInviteLinkAdmin,
+          onRefresh: { await refreshInviteLinksAndRequests() }
+        )
+
         if let historyBackupEnabled {
           Section {
             Toggle("Back Up New Messages", isOn: Binding(
@@ -990,18 +1110,51 @@ struct MLSOrdinaryConversationDetailView: View {
       groupTitle = metadata.title
       groupDescription = metadata.description ?? ""
     }
-    if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
+    let conversations = (try? await conversationsTask) ?? []
+    if let convo = conversations.first(where: { $0.conversationId == conversationId }) {
+      hasLocalConversationRow = true
+      MLSAwaitingWelcomeBannerStore.shared.clear(conversationId: conversationId)
       if groupTitle == nil {
         groupTitle = convo.title
       }
       spaceURI = convo.spaceUri
+    } else {
+      hasLocalConversationRow = false
     }
     if let members = try? await membersTask {
       memberDIDs = members
+      if nonSelfParticipantDIDs.count > 0 {
+        MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
+      }
       let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
       if !cachedProfiles.isEmpty {
         dataSource?.preloadProfiles(cachedProfiles)
       }
+    }
+    await refreshInviteLinksAndRequests()
+  }
+
+  @MainActor
+  private func refreshInviteLinksAndRequests() async {
+    guard let coordinator = appState.mlsCoordinator, hasLocalConversationRow else {
+      isInviteLinkAdmin = false
+      inviteLinks = []
+      joinRequests = []
+      return
+    }
+    do {
+      let links = try await coordinator.listInviteLinks(conversationId: conversationId, includeRevoked: false)
+      inviteLinks = links
+      isInviteLinkAdmin = true
+      if let requests = try? await coordinator.listJoinRequests(conversationId: conversationId) {
+        joinRequests = requests
+      }
+    } catch {
+      // Non-admin members and 1:1 direct conversations are rejected by `listInviteLinks`;
+      // hide admin invite-link controls cleanly without surfacing a false error.
+      isInviteLinkAdmin = false
+      inviteLinks = []
+      joinRequests = []
     }
   }
 

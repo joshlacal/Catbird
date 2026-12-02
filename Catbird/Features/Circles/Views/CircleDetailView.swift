@@ -11,11 +11,15 @@ import PetrelCatbird
 struct CircleDetailView: View {
   let circle: CircleSummary
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Binding var path: NavigationPath
   @State private var model: CircleFeedModel?
   @State private var errorMessage: String?
   @State private var showingManagementSheet = false
+  @State private var isPreparingEncryptedGroup = false
+  @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
+  @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
   init(circle: CircleSummary, path: Binding<NavigationPath>) {
@@ -49,17 +53,58 @@ struct CircleDetailView: View {
     #endif
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
-        Button {
-          showingManagementSheet = true
+        Menu {
+          if circle.owner.didString() == appState.userDID {
+            Button {
+              Task { await prepareEncryptedGroupFromCircle() }
+            } label: {
+              Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+            }
+            .disabled(isPreparingEncryptedGroup)
+          }
+
+          Button {
+            showingManagementSheet = true
+          } label: {
+            Label("Circle Settings & Members", systemImage: "gearshape")
+          }
         } label: {
           Image(systemName: "ellipsis.circle")
         }
-        .accessibilityLabel("Circle settings and members")
-        .accessibilityHint("Opens Circle settings, muting, and member controls")
+        .accessibilityLabel("Circle actions and settings")
+        .accessibilityHint("Start an encrypted group or open Circle settings and member controls")
       }
     }
     .sheet(isPresented: $showingManagementSheet) {
       CircleManagementView(circle: circle)
+        .environment(sceneContext)
+    }
+    .sheet(item: $encryptedGroupPrefill) { prefill in
+      NewConversationView(initialGroupPrefill: prefill)
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
+    }
+    .alert(
+      "Group Member Limit",
+      isPresented: Binding(
+        get: { pendingOverflowPrefill != nil },
+        set: { if !$0 { pendingOverflowPrefill = nil } }
+      )
+    ) {
+      Button("Cancel", role: .cancel) { pendingOverflowPrefill = nil }
+      Button("Continue with 99 Members") {
+        if let prefill = pendingOverflowPrefill {
+          pendingOverflowPrefill = nil
+          encryptedGroupPrefill = prefill
+        }
+      }
+    } message: {
+      if let overflow = pendingOverflowPrefill?.truncatedCount {
+        Text(
+          "Encrypted groups support up to 99 other members. The first 99 members from \(circle.name) will be selected (\(overflow) omitted).",
+          comment: "Alert when starting an encrypted group from a Circle with more than 99 members"
+        )
+      }
     }
     .task {
       if model == nil {
@@ -270,5 +315,58 @@ struct CircleDetailView: View {
     )
     .padding(.horizontal)
     .padding(.top, 8)
+  }
+
+  @MainActor
+  private func prepareEncryptedGroupFromCircle() async {
+    guard !isPreparingEncryptedGroup else { return }
+    isPreparingEncryptedGroup = true
+    defer { isPreparingEncryptedGroup = false }
+
+    do {
+      let memberPermissions = try await appState.circleService.listMembers(space: circle.uri)
+      let nonSelfDIDs = memberPermissions
+        .map { $0.did.didString() }
+        .filter { $0 != appState.userDID }
+
+      var profileByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
+      if let client = appState.atProtoClient {
+        let lookupDIDs = Array(nonSelfDIDs.prefix(MLSGroupSmartSplit.maxGroupParticipants))
+        for start in stride(from: 0, to: lookupDIDs.count, by: 25) {
+          let chunk = Array(lookupDIDs[start ..< min(start + 25, lookupDIDs.count)])
+          if let actors = try? chunk.map({ try ATIdentifier(string: $0) }),
+             let (code, response) = try? await client.app.bsky.actor.getProfiles(
+               input: AppBskyActorGetProfiles.Parameters(actors: actors)
+             ),
+             (200 ..< 300).contains(code),
+             let profiles = response?.profiles {
+            for profile in profiles {
+              profileByDID[profile.did.didString()] = profile
+            }
+          }
+        }
+      }
+
+      let participants = nonSelfDIDs.map { did -> MLSParticipantViewModel in
+        if let profile = profileByDID[did] {
+          return MLSParticipantViewModel(
+            id: did,
+            handle: profile.handle.description,
+            displayName: profile.displayName,
+            avatarURL: profile.avatar.flatMap { URL(string: $0.uriString()) }
+          )
+        }
+        return MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
+      }
+
+      let prefill = EncryptedGroupPrefill(initialTitle: circle.name, participants: participants)
+      if prefill.truncatedCount > 0 {
+        pendingOverflowPrefill = prefill
+      } else {
+        encryptedGroupPrefill = prefill
+      }
+    } catch {
+      errorMessage = error.localizedDescription
+    }
   }
 }

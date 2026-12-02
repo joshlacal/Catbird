@@ -83,6 +83,14 @@ struct CatbirdOAuthScopesTests {
     #expect(Set(legacyWithSpaces).isSuperset(of: Set(MLSAppGroupStorage.requiredSpacesScopes)))
   }
 
+  @Test("Spaces mailbox scope includes blue.catbird.labyrinth.inviteLinkSecret with exact CatbirdMLSCore parity (3a)")
+  func inviteLinkSecretScopeParity() {
+    #expect(CatbirdOAuthScopes.labyrinthMailboxScope.contains("collection=blue.catbird.labyrinth.inviteLinkSecret"))
+    #expect(CatbirdOAuthScopes.requiredSpacesScopes == MLSAppGroupStorage.requiredSpacesScopes)
+    let combined = CatbirdOAuthScopes.signInScopes(for: .granular, includeSpaces: true)
+    #expect(combined.contains(CatbirdOAuthScopes.labyrinthMailboxScope))
+  }
+
   @Test("Default sign-in profile stays legacy for live safety until client metadata updates")
   func activeProfileDefaultsAndOverrides() throws {
     let suiteName = "test-catbird-oauth-scopes-\(UUID().uuidString)"

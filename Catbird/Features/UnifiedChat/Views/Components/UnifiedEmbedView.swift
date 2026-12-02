@@ -82,6 +82,9 @@ struct UnifiedEmbedView: View {
 
     case .groupInvite(let invite):
       groupInviteEmbed(invite)
+
+    case .encryptedGroupInviteLink(let urlString):
+      MLSGroupInviteLinkCard(urlString: urlString)
     }
   }
 

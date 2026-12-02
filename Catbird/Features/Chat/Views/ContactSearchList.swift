@@ -18,6 +18,9 @@ struct ContactSearchList: View {
   let selectionMode: SelectionMode
   let showMLSStatus: Bool
   var requiresBlueskyMessageability = true
+  /// When true (Encrypted Group Smart Split), every contact remains selectable even if
+  /// not yet enrolled in encrypted chat — they will be routed to a scoped invite link.
+  var allowSmartSplitSelection = false
 
   /// Multi-select: bound set of selected DIDs
   @Binding var selectedDIDs: Set<String>
@@ -285,7 +288,26 @@ struct ContactSearchList: View {
   ) -> some View {
     let rowState = availabilityCoordinator.rowState(for: participant.id)
     let isChecking = rowState == .checking
-    if showMLSStatus && (isChecking || rowState == .resolved(.unknown)) {
+    if showMLSStatus && allowSmartSplitSelection {
+      let isCapable = rowState == .resolved(.capable)
+      let subtitle: String = isChecking
+        ? String(localized: "Checking…", comment: "Short subtitle while checking encrypted chat status in Smart Split picker")
+        : String(localized: "Invite via link", comment: "Subtitle for contacts who will receive a scoped encrypted group invite link")
+      ParticipantRow(
+        participant: participant,
+        isSelected: selectedDIDs.contains(participant.id),
+        isMLSAvailable: isCapable,
+        showsEncryptionBadge: isCapable,
+        unavailableLabel: subtitle
+      ) {
+        toggleParticipant(participant)
+      }
+      .task(id: "\(appState.userDID):\(participant.id)") {
+        if availabilityCoordinator.availability[participant.id] == nil {
+          requestMLSAvailabilityCheck(for: [participant.id], prioritize: true)
+        }
+      }
+    } else if showMLSStatus && (isChecking || rowState == .resolved(.unknown)) {
       checkingOrUnknownParticipantRow(participant, isChecking: isChecking)
     } else {
       let isAvailable = showMLSStatus ? rowState == .resolved(.capable) : blueskyAvailable

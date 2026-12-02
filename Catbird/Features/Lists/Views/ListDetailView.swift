@@ -229,6 +229,7 @@ final class ListDetailViewModel {
 
 struct ListDetailView: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
   @State private var vm: ListDetailViewModel?
@@ -238,6 +239,9 @@ struct ListDetailView: View {
   @State private var isConfirmingListBlock = false
   @State private var isConfirmingListUnblock = false
   @State private var isShowingReportSheet = false
+  @State private var isPreparingEncryptedGroup = false
+  @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
+  @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   @Binding var path: NavigationPath
   
   let listURIString: String
@@ -400,6 +404,34 @@ struct ListDetailView: View {
     .sheet(isPresented: $isShowingReportSheet) {
       reportSheet(viewModel: viewModel)
     }
+    .sheet(item: $encryptedGroupPrefill) { prefill in
+      NewConversationView(initialGroupPrefill: prefill)
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
+    }
+    .alert(
+      "Group Member Limit",
+      isPresented: Binding(
+        get: { pendingOverflowPrefill != nil },
+        set: { if !$0 { pendingOverflowPrefill = nil } }
+      )
+    ) {
+      Button("Cancel", role: .cancel) { pendingOverflowPrefill = nil }
+      Button("Continue with 99 Members") {
+        if let prefill = pendingOverflowPrefill {
+          pendingOverflowPrefill = nil
+          encryptedGroupPrefill = prefill
+        }
+      }
+    } message: {
+      if let overflow = pendingOverflowPrefill?.truncatedCount {
+        let listName = viewModel.listDetails?.name ?? String(localized: "this list", comment: "Fallback list name in group member limit alert")
+        Text(
+          "Encrypted groups support up to 99 other members. The first 99 people from \(listName) will be selected (\(overflow) omitted).",
+          comment: "Alert when starting an encrypted group from a Bluesky List with more than 99 members"
+        )
+      }
+    }
   }
 
   @ViewBuilder
@@ -418,6 +450,16 @@ struct ListDetailView: View {
       }
     }
     
+    if let listDetails = viewModel.listDetails,
+       listDetails.purpose.rawValue != "app.bsky.graph.defs#modlist" {
+      Button {
+        Task { await prepareEncryptedGroupFromList(viewModel: viewModel, listDetails: listDetails) }
+      } label: {
+        Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+      }
+      .disabled(isPreparingEncryptedGroup)
+    }
+
     Button {
       Task { await viewModel.refreshData() }
     } label: {
@@ -664,6 +706,60 @@ struct ListDetailView: View {
       path: $path,
       selectedTab: $feedSelectedTab
     )
+  }
+
+  @MainActor
+  private func prepareEncryptedGroupFromList(
+    viewModel: ListDetailViewModel,
+    listDetails: AppBskyGraphDefs.ListView
+  ) async {
+    guard !isPreparingEncryptedGroup else { return }
+    isPreparingEncryptedGroup = true
+    defer { isPreparingEncryptedGroup = false }
+
+    do {
+      var collected: [AppBskyActorDefs.ProfileView] = []
+      var seenDIDs = Set<String>()
+      var cursor: String? = nil
+      // Fetch up to 100 non-self members so we accurately detect >99 overflow.
+      while collected.count <= MLSGroupSmartSplit.maxGroupParticipants {
+        let page = try await appState.listManager.getListMembersPage(
+          viewModel.listURI.description,
+          cursor: cursor,
+          limit: 50
+        )
+        for member in page.members {
+          let did = member.did.didString()
+          guard did != appState.userDID, seenDIDs.insert(did).inserted else { continue }
+          collected.append(member)
+        }
+        guard let next = page.cursor, !page.items.isEmpty else { break }
+        cursor = next
+      }
+
+      let participants = collected.map { member in
+        MLSParticipantViewModel(
+          id: member.did.didString(),
+          handle: member.handle.description,
+          displayName: member.displayName,
+          avatarURL: member.finalAvatarURL()
+        )
+      }
+      let knownTotal = max(participants.count, max(0, listDetails.listItemCount ?? participants.count))
+      let prefill = EncryptedGroupPrefill(
+        initialTitle: listDetails.name,
+        participants: participants,
+        knownTotalCount: knownTotal
+      )
+      if prefill.truncatedCount > 0 {
+        pendingOverflowPrefill = prefill
+      } else {
+        encryptedGroupPrefill = prefill
+      }
+    } catch {
+      viewModel.errorMessage = error.localizedDescription
+      viewModel.showingError = true
+    }
   }
 }
 

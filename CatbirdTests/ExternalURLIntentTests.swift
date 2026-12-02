@@ -154,4 +154,63 @@ final class ExternalURLIntentTests: XCTestCase {
             XCTAssertEqual(ExternalURLIntent.parse(from: url), .groupChatJoin(code: expectedCode))
         }
     }
+
+    // MARK: - Encrypted Group Invite Links (Spec §5.1, §6.4, WS-G-11)
+
+    func testEncryptedGroupJoinIntentAcceptsAllowlistedHostsAndScheme() {
+        let fragment = "pGFpUBEREREiIkMzhERVVVVVVVVha1ggAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9hc3gZZGlkOndlYjpjaGF0LmNhdGJpcmQuYmx1ZWF2AQ"
+        let validURLs = [
+            "https://catbird.blue/join#\(fragment)",
+            "https://catbird.blue/join/#\(fragment)",
+            "https://catmos.catbird.blue/join#\(fragment)",
+            "blue.catbird://join#\(fragment)",
+        ]
+
+        for urlString in validURLs {
+            let url = URL(string: urlString)!
+            XCTAssertEqual(
+                ExternalURLIntent.parse(from: url),
+                .encryptedGroupJoin(rawFragment: fragment),
+                "Expected valid encryptedGroupJoin intent for \(urlString)"
+            )
+        }
+    }
+
+    func testEncryptedGroupJoinIntentRejectsUntrustedOriginsAndMalformedFragments() {
+        let fragment = "pGFpUBEREREiIkMzhERVVVVVVVVha1ggAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9hc3gZZGlkOndlYjpjaGF0LmNhdGJpcmQuYmx1ZWF2AQ"
+        let rejectedURLs = [
+            "http://catbird.blue/join#\(fragment)",
+            "http://catmos.catbird.blue/join#\(fragment)",
+            "https://evil.catbird.blue/join#\(fragment)",
+            "https://catbird.blue.evil.com/join#\(fragment)",
+            "https://bsky.app/join#\(fragment)",
+            "https://catbird.blue/join/extra#\(fragment)",
+            "https://catbird.blue/join",
+            "https://catbird.blue/join#",
+            "blue.catbird://join",
+            "blue.catbird://join/extra#\(fragment)",
+            "catbird://join#\(fragment)",
+            "https://catbird.blue/join#bad+base64/chars==",
+        ]
+
+        for urlString in rejectedURLs {
+            guard let url = URL(string: urlString) else { continue }
+            XCTAssertNil(
+                ExternalURLIntent.parse(from: url),
+                "Expected nil for rejected encrypted invite URL: \(urlString)"
+            )
+        }
+    }
+
+    @MainActor
+    func testPresenterRetainsEncryptedGroupJoinAcrossSignIn() {
+        let presenter = ExternalURLIntentPresenter()
+        let fragment = "pGFpUBEREREiIkMzhERVVVVVVVVha1ggAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9hc3gZZGlkOndlYjpjaGF0LmNhdGJpcmQuYmx1ZWF2AQ"
+        let url = URL(string: "https://catbird.blue/join#\(fragment)")!
+        let intent = ExternalURLIntent.parse(from: url)!
+
+        presenter.handleIntent(intent, from: url, appState: nil)
+        XCTAssertEqual(presenter.pendingIntent, .encryptedGroupJoin(rawFragment: fragment))
+        XCTAssertNil(presenter.activeIntent)
+    }
 }

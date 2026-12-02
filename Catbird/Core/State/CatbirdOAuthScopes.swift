@@ -72,6 +72,28 @@ public enum CatbirdOAuthScopes: Sendable {
     "repo:blue.catbird.chat.declaration",
   ]
 
+  /// Canonical ATProto Spaces personal mailbox scope (`3a`), including
+  /// `collection=blue.catbird.labyrinth.inviteLinkSecret` for cross-device admin
+  /// invite-link secret sync (`Spec §5.3`). Kept in exact byte-for-byte parity
+  /// with `MLSAppGroupStorage.requiredSpacesScopes` and `nest`.
+  public static let labyrinthMailboxScope =
+    "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.inviteLinkSecret&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete"
+
+  /// Canonical ATProto Spaces conversation archive scope.
+  public static let labyrinthConversationScope =
+    "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek"
+
+  /// Required Spaces & Labyrinth scopes requested progressively when encrypted chat is opted in.
+  public static let requiredSpacesScopes: [String] = [
+    "atproto",
+    "blob:*/*",
+    "repo:blue.catbird.labyrinth.mailboxKeys",
+    "repo:blue.catbird.chat.device?action=create",
+    "repo:blue.catbird.chat.deviceRevocation?action=create",
+    labyrinthMailboxScope,
+    labyrinthConversationScope,
+  ]
+
   /// Resolves the active sign-in profile from runtime overrides or `defaultSignInProfile`.
   public static func activeSignInProfile(
     defaults: UserDefaults = .standard,
@@ -110,7 +132,7 @@ public enum CatbirdOAuthScopes: Sendable {
     }
     var seen = Set(base)
     var combined = base
-    for scope in MLSAppGroupStorage.requiredSpacesScopes where seen.insert(scope).inserted {
+    for scope in requiredSpacesScopes where seen.insert(scope).inserted {
       combined.append(scope)
     }
     return combined

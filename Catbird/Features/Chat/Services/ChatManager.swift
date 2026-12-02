@@ -1612,6 +1612,13 @@ final class ChatManager: StateInvalidationSubscriber {
   func sendMessage(convoId: String, text: String) async -> Bool {
     return await sendMessage(convoId: convoId, text: text, embed: nil, replyTo: nil)
   }
+
+  /// Sends a Bluesky chat message containing an encrypted group invite link, guaranteeing
+  /// an exact `app.bsky.richtext.facet#link` facet preserving `#fragment` (`Spec §7.2`, `§7.3`).
+  @MainActor
+  func sendInviteLinkMessage(convoId: String, text: String) async -> Bool {
+    return await sendMessage(convoId: convoId, text: text, embed: nil, replyTo: nil)
+  }
   
   /// Send a message with optional embed and optional replyTo
   @MainActor
@@ -1726,7 +1733,7 @@ final class ChatManager: StateInvalidationSubscriber {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return [] }
     defer { pollingBarrier.finish(ticket) }
 
-    var facets: [AppBskyRichtextFacet] = []
+    var facets: [AppBskyRichtextFacet] = MLSInviteLinkDefaults.linkFacets(in: text)
 
     // --- Link facets (via NSDataDetector) ---
     if let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
@@ -1737,6 +1744,10 @@ final class ChatManager: StateInvalidationSubscriber {
               let swiftRange = Range(match.range, in: text) else { continue }
         let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
         let byteEnd = byteStart + text[swiftRange].utf8.count
+        let overlapsExistingLink = facets.contains { existing in
+          !(byteEnd <= existing.index.byteStart || byteStart >= existing.index.byteEnd)
+        }
+        guard !overlapsExistingLink else { continue }
         // Ensure the URI has a scheme
         var uriString = url.absoluteString
         if url.scheme == nil {

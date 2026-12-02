@@ -9,10 +9,14 @@ struct GroupConfigView: View {
     case mls
   }
 
+  @Environment(\.catbirdTheme) private var theme
   @Binding var groupName: String
   let participants: [MLSParticipantViewModel]
   var kind: GroupKind = .mls
   var introduction: Binding<String>?
+  var smartSplit: MLSGroupSmartSplitResult? = nil
+  var isResolvingSmartSplit: Bool = false
+  var truncatedOverflowCount: Int = 0
   var onEditSelection: (() -> Void)?
 
   private var defaultGroupName: String {
@@ -20,7 +24,7 @@ struct GroupConfigView: View {
     case .bluesky:
       return String(localized: "Group Chat", comment: "Default preview title for a new Bluesky group chat")
     case .mls:
-      return String(localized: "Secure Group", comment: "Default preview title for a new end-to-end encrypted group chat")
+      return MLSGroupTitleHelper.effectiveTitle(customTitle: nil, participants: participants)
     }
   }
 
@@ -66,15 +70,35 @@ struct GroupConfigView: View {
       }
 
       Section {
-        SelectedParticipantsSummaryList(participants: participants)
-          .padding(.vertical, DesignTokens.Spacing.sm)
+        if kind == .mls, participants.isEmpty {
+          CatbirdNotice(
+            tone: .info,
+            title: Text("Start Empty & Share a Link", comment: "Title in GroupConfigView for 0-member solo encrypted group creation"),
+            message: Text("Catbird will create your encrypted group and generate a shareable invite link and QR code right away.", comment: "Body in GroupConfigView explaining 0-member solo encrypted group creation")
+          )
+        } else if kind == .mls, let smartSplit {
+          smartSplitBreakdown(smartSplit)
+        } else {
+          SelectedParticipantsSummaryList(participants: participants)
+            .padding(.vertical, DesignTokens.Spacing.sm)
+        }
+
+        if truncatedOverflowCount > 0 {
+          CatbirdNotice(
+            tone: .warning,
+            message: Text(
+              "Encrypted groups hold up to 99 other members. \(truncatedOverflowCount) additional \(truncatedOverflowCount == 1 ? "person was" : "people were") omitted.",
+              comment: "Notice when pre-filled member list exceeded 99-member limit"
+            )
+          )
+        }
 
         if let onEditSelection {
           Button {
             onEditSelection()
           } label: {
             Label("Edit Selection", systemImage: "slider.horizontal.3")
-              .fontWeight(.semibold)
+              .appFont(AppTextRole.subheadline.weight(.semibold))
           }
         }
       } header: {
@@ -141,10 +165,115 @@ struct GroupConfigView: View {
         comment: "Subtitle showing number of members in a group conversation"
       )
     case .mls:
+      if participants.isEmpty {
+        return String(
+          localized: "Solo group · Shareable invite link",
+          comment: "Subtitle in group preview card when creating a 0-member encrypted group"
+        )
+      }
       return String(
-        localized: "\(participants.count) members - E2E Encrypted",
+        localized: "\(participants.count) \(participants.count == 1 ? "member" : "members") · E2E Encrypted",
         comment: "Subtitle showing number of members in an end-to-end encrypted group (%lld = member count)"
       )
+    }
+  }
+
+  @ViewBuilder
+  private func smartSplitBreakdown(_ split: MLSGroupSmartSplitResult) -> some View {
+    let byID = Dictionary(uniqueKeysWithValues: participants.map { ($0.id, $0) })
+
+    if isResolvingSmartSplit {
+      HStack(spacing: Space.sm) {
+        ProgressView()
+          .controlSize(.small)
+        Text("Checking encrypted chat and privacy settings…", comment: "Loading status while running Smart Split in GroupConfigView")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+      }
+      .padding(.vertical, Space.xs)
+    } else {
+      VStack(alignment: .leading, spacing: Space.md) {
+        if !split.directNativeInvite.isEmpty {
+          bucketList(
+            title: String(localized: "Direct Encrypted Invite (\(split.directNativeInvite.count))", comment: "Smart Split bucket title for directly invited capable contacts"),
+            badge: ("Direct", .success),
+            dids: split.directNativeInvite,
+            byID: byID,
+            mutedSubtitle: nil
+          )
+        }
+        if !split.scopedInviteLink.isEmpty {
+          bucketList(
+            title: String(localized: "Invite via Scoped Link (\(split.scopedInviteLink.count))", comment: "Smart Split bucket title for contacts routed to a scoped invite link"),
+            badge: ("Scoped Link", .accent),
+            dids: split.scopedInviteLink,
+            byID: byID,
+            mutedSubtitle: nil
+          )
+        }
+        if !split.excludedAllowIncomingNone.isEmpty {
+          bucketList(
+            title: String(localized: "Not Accepting Invites (\(split.excludedAllowIncomingNone.count))", comment: "Smart Split bucket title for contacts with allowIncoming == none"),
+            badge: ("Excluded", .neutral),
+            dids: split.excludedAllowIncomingNone,
+            byID: byID,
+            mutedSubtitle: String(localized: "Not accepting encrypted group invites", comment: "Explanation for excluded allowIncoming == none contact")
+          )
+        }
+        if !split.excludedBlocked.isEmpty {
+          bucketList(
+            title: String(localized: "Blocked (\(split.excludedBlocked.count))", comment: "Smart Split bucket title for blocked contacts"),
+            badge: ("Blocked", .danger),
+            dids: split.excludedBlocked,
+            byID: byID,
+            mutedSubtitle: String(localized: "Blocked", comment: "Label for blocked contact")
+          )
+        }
+      }
+      .padding(.vertical, Space.xs)
+    }
+  }
+
+  private func bucketList(
+    title: String,
+    badge: (String, CatbirdTone),
+    dids: [String],
+    byID: [String: MLSParticipantViewModel],
+    mutedSubtitle: String?
+  ) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Text(title)
+          .appFont(AppTextRole.footnote.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+        Spacer()
+        CatbirdBadge(Text(verbatim: badge.0), tone: badge.1)
+      }
+
+      ForEach(dids, id: \.self) { did in
+        let profile = byID[did]
+        HStack(spacing: Space.sm) {
+          CatbirdAvatar(
+            url: profile?.avatarURL,
+            displayName: profile?.displayName,
+            handle: profile?.handle,
+            size: AvatarSize.xs,
+            did: did
+          )
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(verbatim: profile?.displayName ?? profile.map { "@\($0.handle)" } ?? did)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(mutedSubtitle == nil ? theme.text(.primary) : theme.text(.secondary))
+              .lineLimit(1)
+            if let mutedSubtitle {
+              Text(mutedSubtitle)
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(theme.text(.tertiary))
+            }
+          }
+          Spacer()
+        }
+      }
     }
   }
 
