@@ -369,7 +369,6 @@ struct FeedRowLayoutEngineTests {
       string: "Original post being quoted here.",
       attributes: [.font: t.body, .kern: t.kerning, .paragraphStyle: t.bodyParagraphStyle])
     let quoteInput = FeedRowEmbedLayoutInput.QuoteInput(
-      displayName: "Bob", handle: "@bob.test", timeText: "10m", verificationSymbol: nil,
       text: quoteText, mediaAspectRatio: 4.0 / 3.0, mediaCount: 1)
 
     let rwmInput = FeedRowLayoutInput(

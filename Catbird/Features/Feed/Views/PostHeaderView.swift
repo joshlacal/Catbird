@@ -10,7 +10,7 @@ import SwiftUI
 struct PostHeaderView: View {
     let displayName: String
     let handle: String
-    let timeAgo: Date
+    private let timestamp: Timestamp
     var pronouns: String? = nil
     var verificationKind: VerificationBadgeKind? = nil
     var isAutomated = false
@@ -29,12 +29,37 @@ struct PostHeaderView: View {
     ) {
         self.displayName = displayName
         self.handle = handle
-        self.timeAgo = timeAgo
+        self.timestamp = .date(timeAgo)
         self.pronouns = pronouns
         self.verificationKind = verificationKind
         self.isAutomated = isAutomated
     }
     
+    private enum Timestamp {
+        case date(Date)
+        case formatted(String, String)
+    }
+
+    private var suppliedMetadataColor: Color?
+
+    init(displayName: String, handle: String, timeText: String, accessibleTime: String,
+         verificationKind: VerificationBadgeKind?, metadataColor: Color) {
+        self.displayName = displayName
+        self.handle = handle
+        self.timestamp = .formatted(timeText, accessibleTime)
+        self.verificationKind = verificationKind
+        self.suppliedMetadataColor = metadataColor
+    }
+
+    private var timeLabels: (String, String) {
+        switch timestamp {
+        case .formatted(let short, let accessible): return (short, accessible)
+        case .date(let date):
+            let short = shortTimeAgoString(from: date)
+            return (short, voiceOverEnabled ? formatTimeAgo(from: date, forAccessibility: true) : short)
+        }
+    }
+
     // Constants for layout
     private let spacing: CGFloat = 8
     /// Narrowest width at which a truncated handle still reads as one ("@abc…").
@@ -50,6 +75,7 @@ struct PostHeaderView: View {
 
     /// Matches the theme-aware secondary text used by "in reply to" and the menu glyph.
     private var metadataColor: Color {
+        if let suppliedMetadataColor { return suppliedMetadataColor }
         guard let appState else { return .secondary }
         return Color.adaptiveText(
             appState: appState, themeManager: appState.themeManager,
@@ -63,8 +89,7 @@ struct PostHeaderView: View {
     @ViewBuilder
     private var standardHeader: some View {
         let metaColor = metadataColor
-        let shortTimeAgo = shortTimeAgoString(from: timeAgo)
-        let accessibleTimeAgo = voiceOverEnabled ? formatTimeAgo(from: timeAgo, forAccessibility: true) : shortTimeAgo
+        let (shortTimeAgo, accessibleTimeAgo) = timeLabels
         let hasDisplayName = displayName.contains(where: { !$0.isWhitespace })
 
         HStack(alignment: .top) {
@@ -91,12 +116,7 @@ struct PostHeaderView: View {
                         }
                         
                         if let pronouns, !pronouns.isEmpty {
-                            Text(pronouns)
-                                .appBody()
-                                .foregroundColor(metaColor)
-                                .lineLimit(1)
-                                .opacity(0.9)
-                                .textScale(.secondary)
+                            PostPronounsText(pronouns: pronouns, color: metaColor)
                                 .padding(1)
                                 .padding(.horizontal, 4)
                                 .padding(.bottom, 2)
@@ -155,6 +175,20 @@ struct PostHeaderView: View {
         }
     }
     
+}
+
+struct PostPronounsText: View {
+    let pronouns: String
+    let color: Color
+
+    var body: some View {
+        Text(verbatim: pronouns)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .opacity(0.9)
+            .textScale(.secondary)
+    }
 }
 
 #Preview {
