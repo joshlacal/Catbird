@@ -40,7 +40,6 @@ struct MacOSUnifiedSidebar: View {
 
   // Feed state
   @State private var viewModel: FeedsStartPageViewModel?
-  @State private var feedActions: FeedLibraryActions?
   @State private var pinnedFeeds: [String] = []
   @State private var savedFeeds: [String] = []
   @State private var isLoaded = false
@@ -124,7 +123,6 @@ struct MacOSUnifiedSidebar: View {
     .task(id: appState.userDID) {
       isLoaded = false
       profile = nil
-      feedActions = FeedLibraryActions(appState: appState)
       async let feeds: Void = initializeFeeds()
       async let userProfile: Void = loadUserProfile()
       _ = await (feeds, userProfile)
@@ -363,8 +361,7 @@ struct MacOSUnifiedSidebar: View {
 
   @MainActor
   private func persistPinnedOrder(_ order: [String]) async {
-    let actions = feedActions ?? FeedLibraryActions(appState: appState)
-    feedActions = actions
+    let actions = appState.feedLibraryActions
     do {
       try await actions.reorderPinned(order)
       logger.debug("Persisted macOS pinned feed order (\(order.count) items)")
@@ -376,8 +373,7 @@ struct MacOSUnifiedSidebar: View {
 
   @MainActor
   private func persistSavedOrder(_ order: [String]) async {
-    let actions = feedActions ?? FeedLibraryActions(appState: appState)
-    feedActions = actions
+    let actions = appState.feedLibraryActions
     do {
       try await actions.reorderSaved(order)
       logger.debug("Persisted macOS saved feed order (\(order.count) items)")
@@ -389,8 +385,7 @@ struct MacOSUnifiedSidebar: View {
 
   @MainActor
   private func updateFeedMembership(_ uri: ATProtocolURI, to destination: FeedLibraryDestination) async {
-    let actions = feedActions ?? FeedLibraryActions(appState: appState)
-    feedActions = actions
+    let actions = appState.feedLibraryActions
     do {
       _ = try await actions.add(uri, to: destination)
       await reloadFeeds()
@@ -401,8 +396,7 @@ struct MacOSUnifiedSidebar: View {
 
   @MainActor
   private func removeFeed(_ uri: ATProtocolURI) async {
-    let actions = feedActions ?? FeedLibraryActions(appState: appState)
-    feedActions = actions
+    let actions = appState.feedLibraryActions
     do {
       try await actions.remove(uri)
       if case .feed(let currentType) = selection {
