@@ -33,6 +33,7 @@ struct FloatingGlassSegmentedControlTests {
 
     // Leave segmented control background and images unset so iOS 26/27 keeps its native
     // sliding capsule thumb, contrast adaptation, and Reduce Transparency behavior.
+    #expect(view.segmentedControl.selectedSegmentTintColor == .platformSecondarySystemFill)
     #expect(view.segmentedControl.backgroundColor == nil)
     #expect(view.segmentedControl.backgroundImage(for: .normal, barMetrics: .default) == nil)
     #expect(view.segmentedControl.superview === view.glassView.contentView)
@@ -68,20 +69,14 @@ struct FloatingGlassSegmentedControlTests {
     // Preserve native Liquid Glass contrast by not hardcoding foregroundColor.
     #expect(defaultNormalAttrs[.foregroundColor] == nil)
     #expect(defaultSelectedAttrs[.foregroundColor] == nil)
-    let expectedDefaultNormal = AppUIFont.font(
+    let expectedDefaultFont = AppUIFont.font(
       fontManager,
       size: Typography.Size.subheadline,
-      weight: .semibold,
+      weight: .medium,
       textStyle: .subheadline
     )
-    let expectedDefaultSelected = AppUIFont.font(
-      fontManager,
-      size: Typography.Size.subheadline,
-      weight: .bold,
-      textStyle: .subheadline
-    )
-    #expect(defaultNormalFont == expectedDefaultNormal)
-    #expect(defaultSelectedFont == expectedDefaultSelected)
+    #expect(defaultNormalFont == expectedDefaultFont)
+    #expect(defaultSelectedFont == expectedDefaultFont)
     #expect(abs(defaultNormalFont.pointSize - Typography.Size.subheadline) < 0.01)
     #expect(abs(defaultSelectedFont.pointSize - Typography.Size.subheadline) < 0.01)
 
@@ -97,17 +92,11 @@ struct FloatingGlassSegmentedControlTests {
     let expectedNormal = AppUIFont.font(
       fontManager,
       size: Typography.Size.subheadline,
-      weight: .semibold,
-      textStyle: .subheadline
-    )
-    let expectedSelected = AppUIFont.font(
-      fontManager,
-      size: Typography.Size.subheadline,
-      weight: .bold,
+      weight: .medium,
       textStyle: .subheadline
     )
     #expect(updatedNormalFont == expectedNormal)
-    #expect(updatedSelectedFont == expectedSelected)
+    #expect(updatedSelectedFont == expectedNormal)
     #expect(updatedNormalFont.pointSize > defaultNormalFont.pointSize)
     #expect(updatedNormalFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
   }
@@ -275,7 +264,7 @@ struct FloatingGlassSegmentedControlTests {
     #expect(liveNormalFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
     #expect(liveNormalFont.pointSize > Typography.Size.subheadline)
 
-    // Capture Light and Dark rendered snapshots so the larger, heavier labels can be inspected visually.
+    // Capture Light and Dark rendered snapshots so the selection fill and labels can be inspected visually.
     fontManager.fontStyle = "system"
     fontManager.fontSize = "default"
     try await Task.sleep(for: .milliseconds(80))

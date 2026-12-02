@@ -48,7 +48,7 @@ final class FloatingGlassSegmentedControlView: UIView {
   private var lastExplicitContentSizeCategory: UIContentSizeCategory?
   private var lastExplicitLegibilityWeight: LegibilityWeight?
   private var lastTypographyKey: TypographyKey?
-  private var currentSelectedTitleFont: UIFont?
+  private var titleFont: UIFont?
 
   override init(frame: CGRect) {
     let glassEffect = UIGlassEffect(style: .regular)
@@ -65,6 +65,7 @@ final class FloatingGlassSegmentedControlView: UIView {
     glassView.cornerConfiguration = .capsule()
     addSubview(glassView)
 
+    segmentedControl.selectedSegmentTintColor = .platformSecondarySystemFill
     segmentedControl.translatesAutoresizingMaskIntoConstraints = false
     glassView.contentView.addSubview(segmentedControl)
 
@@ -103,7 +104,7 @@ final class FloatingGlassSegmentedControlView: UIView {
       ? UIView.noIntrinsicMetric
       : ceil(controlSize.width)
     let baseHeight = controlSize.height == UIView.noIntrinsicMetric ? 0 : controlSize.height
-    let titleMinHeight = (currentSelectedTitleFont?.lineHeight ?? 0) + Space.md
+    let titleMinHeight = (titleFont?.lineHeight ?? 0) + Space.md
     let height = max(ControlHeight.minHitTarget, ceil(max(baseHeight, titleMinHeight)))
     return CGSize(width: width, height: height)
   }
@@ -195,48 +196,23 @@ final class FloatingGlassSegmentedControlView: UIView {
       }
     }
 
-    let normalWeight = Self.bolder(.semibold, boldText)
-    let selectedWeight = Self.bolder(.bold, boldText)
-
-    var resolvedNormalFont: UIFont?
-    var resolvedSelectedFont: UIFont?
+    // Both labels use the same face and width as the notification tabs. The fill marks selection.
+    let weight: UIFont.Weight = boldText ? .semibold : .medium
     resolvedTraits.performAsCurrent {
-      resolvedNormalFont = AppUIFont.font(
+      titleFont = AppUIFont.font(
         fontManager,
         size: Typography.Size.subheadline,
-        weight: normalWeight,
-        textStyle: .subheadline
-      )
-      resolvedSelectedFont = AppUIFont.font(
-        fontManager,
-        size: Typography.Size.subheadline,
-        weight: selectedWeight,
+        weight: weight,
         textStyle: .subheadline
       )
     }
-    guard let normalFont = resolvedNormalFont, let selectedFont = resolvedSelectedFont else { return }
+    guard let titleFont else { return }
 
-    // Set only `.font` so UIKit preserves native Liquid Glass foreground contrast adaptation.
-    segmentedControl.setTitleTextAttributes([.font: normalFont], for: .normal)
-    segmentedControl.setTitleTextAttributes([.font: selectedFont], for: .selected)
-    currentSelectedTitleFont = selectedFont
+    segmentedControl.setTitleTextAttributes([.font: titleFont], for: .normal)
+    segmentedControl.setTitleTextAttributes([.font: titleFont], for: .selected)
     invalidateIntrinsicContentSize()
   }
 
-  /// Mirrors `AppFontModifier.adjustFontWeight`: bold text moves every weight one step heavier.
-  private static func bolder(_ weight: UIFont.Weight, _ boldText: Bool) -> UIFont.Weight {
-    guard boldText else { return weight }
-    switch weight {
-    case .ultraLight: return .light
-    case .thin: return .regular
-    case .light: return .medium
-    case .regular, .medium: return .semibold
-    case .semibold: return .bold
-    case .bold: return .heavy
-    case .heavy: return .black
-    default: return .semibold
-    }
-  }
 }
 
 /// SwiftUI wrapper around `FloatingGlassSegmentedControlView` for iOS 26+ floating Liquid Glass
