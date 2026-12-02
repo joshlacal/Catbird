@@ -166,6 +166,8 @@ enum SettingsCatalog {
             (String(localized: "Hide Quote Posts", comment: "Settings search entry."), "quotes", ["Hide Quote Posts", "quotes"]),
             (String(localized: "Post Types", comment: "Settings search entry."), "contentType", ["Post Types", "content type", "text only", "media only"]),
             (String(localized: "Hide Link Posts", comment: "Settings search entry."), "hideLinkPosts", ["Hide Link Posts", "links"]),
+            (String(localized: "Hide Posts with Blocked Quotes", comment: "Settings search entry."), "hideBlockedQuotes", ["Hide Posts with Blocked Quotes", "blocked quotes", "blocked embeds", "blocked"]),
+            (String(localized: "Hide Reply-Gated Posts", comment: "Settings search entry."), "hideReplyGatedPosts", ["Hide Reply-Gated Posts", "reply gated", "reply disabled", "threadgate"]),
             (String(localized: "Hide Repeated Parent Posts", comment: "Settings search entry."), "duplicates", ["Hide Repeated Parent Posts", "duplicate posts"])
         ]
         for (title, id, aliases) in feedFilterRows {

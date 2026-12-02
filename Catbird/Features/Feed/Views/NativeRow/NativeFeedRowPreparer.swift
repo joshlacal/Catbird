@@ -18,6 +18,13 @@ protocol NativeFeedRowPreparerDelegate: AnyObject {
   func preparationEntry(forPostID postID: String, signature: FeedPostContentSignature) -> NativeFeedRowPreparation.Entry?
   /// Stores a prepared post. Its signature is the snapshot's.
   func store(_ prepared: NativeFeedRowPreparation.Prepared)
+  /// Called once after a batch's valid entries have been stored, so the delegate can flush
+  /// batched follow-up work (such as image memory-cache prefetching).
+  func didFinishStoringPreparedBatch()
+}
+
+extension NativeFeedRowPreparerDelegate {
+  func didFinishStoringPreparedBatch() {}
 }
 
 // MARK: - Native Feed Row Preparer
@@ -264,6 +271,7 @@ final class NativeFeedRowPreparer {
       delegate.store(result)
       stamps[result.postID] = Stamp(signature: result.signature, width: batch.width, generation: batch.generation)
     }
+    delegate.didFinishStoringPreparedBatch()
     // A cancelled batch stops before its last posts; those still in the snapshot are asked for again.
     let reached = Set(prepared.map(\.postID))
     askAgain += batch.entries.map(\.postID).filter { !reached.contains($0) }

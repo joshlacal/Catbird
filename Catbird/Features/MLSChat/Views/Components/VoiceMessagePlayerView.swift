@@ -145,13 +145,15 @@ struct VoiceMessagePlayerView: View {
     isLoading = true
     loadError = nil
 
-    // Step 1: Fetch encrypted blob via com.atproto.space.getBlob (I14)
+    // Step 1: Fetch encrypted blob via Space-credentialed read relay (I14, D1)
     voicePlayerLogger.info("[play] fetching space blob \(audioData.blobId)")
     let encryptedData: Data
     do {
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: audioData.blobId,
-        using: appState.client
+        using: appState.client,
+        actorDeviceId: appState.resolvedMLSDeviceID(),
+        environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
       )
       guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {
         voicePlayerLogger.error("[play] blob fetch failed: HTTP \(fetchResult.responseCode)")

@@ -62,7 +62,7 @@ final class PreferencesManager {
     let getPreferences: @MainActor () async throws -> [AppBskyActorDefs.PreferencesForUnionArray]
     let putPreferences: @MainActor ([AppBskyActorDefs.PreferencesForUnionArray]) async throws -> Int
   }
-  private let specificPreferencesTransport: SpecificPreferencesTransport?
+  var specificPreferencesTransport: SpecificPreferencesTransport?
   @MainActor private var preferenceSessionGeneration: UInt64 = 0
   @MainActor private var lastServerRead: (generation: UInt64, accountDID: String, at: Date)?
   /// Completed server reads, so a forced refresh sharing queued reads can tell whether one finished
@@ -822,6 +822,9 @@ final class PreferencesManager {
       preferences.contentLabelPrefs = confirmed.contentLabelPrefs
       preferences.adultContentEnabled = confirmed.adultContentEnabled
       preferences.mutedWords = confirmed.mutedWords; preferences.labelers = confirmed.labelers
+      preferences.hiddenPosts = confirmed.hiddenPosts
+      preferences.threadViewPref = confirmed.threadViewPref
+      preferences.feedViewPref = confirmed.feedViewPref
       preferences.postInteractionSettingsPref = confirmed.postInteractionSettingsPref
       preferences.verificationPrefs = confirmed.verificationPrefs
       preferences.hideVerificationBadges = confirmed.hideVerificationBadges

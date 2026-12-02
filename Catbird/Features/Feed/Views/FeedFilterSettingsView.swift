@@ -4,10 +4,17 @@ import SwiftUI
 private struct FeedPreferenceLoadObserverKey: EnvironmentKey {
   static let defaultValue: FeedPreferenceEditor.DebugLoadObserver? = nil
 }
+private struct FeedPreferenceEditorFactoryKey: EnvironmentKey {
+  static let defaultValue: (@MainActor (AppState) -> FeedPreferenceEditor)? = nil
+}
 extension EnvironmentValues {
   var feedPreferenceLoadObserver: FeedPreferenceEditor.DebugLoadObserver? {
     get { self[FeedPreferenceLoadObserverKey.self] }
     set { self[FeedPreferenceLoadObserverKey.self] = newValue }
+  }
+  var feedPreferenceEditorFactory: (@MainActor (AppState) -> FeedPreferenceEditor)? {
+    get { self[FeedPreferenceEditorFactoryKey.self] }
+    set { self[FeedPreferenceEditorFactoryKey.self] = newValue }
   }
 }
 #endif
@@ -16,6 +23,7 @@ struct FeedFilterSettingsView: View {
   @Environment(AppState.self) private var appState
   #if DEBUG
   @Environment(\.feedPreferenceLoadObserver) private var loadObserver
+  @Environment(\.feedPreferenceEditorFactory) private var editorFactory
   #endif
   var initialFocus: SettingsControlID? = nil
   @State private var editor: FeedPreferenceEditor?
@@ -48,24 +56,24 @@ struct FeedFilterSettingsView: View {
       if let editor, editor.hasLoaded {
         Section {
           Toggle("Hide Replies to People You Don’t Follow", isOn: Binding(
-            get: { editor.confirmed?.hideRepliesByUnfollowed ?? false },
-            set: { value in Task { await editor.submit(.unfollowedReplies(value)) } }
+            get: { editor.displayedHideRepliesByUnfollowed },
+            set: { value in editor.scheduleSubmit(.unfollowedReplies(value)) }
           )).settingsControl(.init(rawValue: "feed.unfollowedReplies"))
           Toggle("Minimum Likes for Replies", isOn: Binding(
-            get: { editor.confirmed?.hideRepliesByLikeCount != nil },
-            set: { value in Task { await editor.submit(.minimumLikes(value ? 2 : nil)) } }
+            get: { editor.displayedReplyLikeThreshold != nil },
+            set: { value in editor.scheduleSubmit(.minimumLikes(value ? 2 : nil)) }
           )).settingsControl(.init(rawValue: "feed.replyLikeThreshold"))
-          if let minimum = editor.confirmed?.hideRepliesByLikeCount {
+          if let minimum = editor.displayedReplyLikeThreshold {
             if !(0...100).contains(minimum) {
               Text("Saved minimum: \(minimum). Choose a value from 0 to 100 below to replace it.").appFont(AppTextRole.caption).foregroundStyle(.secondary)
             }
             Stepper(value: Binding(
               get: { min(100, max(0, minimum)) },
-              set: { value in Task { await editor.submit(.minimumLikes(value)) } }
+              set: { value in editor.scheduleSubmit(.minimumLikes(value)) }
             ), in: 0...100) { Text("Minimum Likes: \(minimum)") }
           }
-        } header: { Text("Reply Details · Syncs with Bluesky") } footer: {
-          Text("Reply details are retained while replies are hidden. They take effect again when replies are shown.")
+        } header: { Text("Reply Details · Catbird") } footer: {
+          Text("In Following and list feeds, hides replies to accounts you don’t follow while keeping self-threads and direct replies to people you follow. Turn it off to show all replies. Syncs across Catbird via your account preferences (Bluesky’s official app ignores these legacy fields) and stays saved while all replies are hidden.")
         }
         .disabled(!isEditable || repliesAreHidden)
       }
@@ -84,9 +92,17 @@ struct FeedFilterSettingsView: View {
             .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
         }
         localToggle("Hide Link Posts", id: "Hide Link Posts", control: "feed.hideLinkPosts")
+        Toggle("Hide Posts with Blocked Quotes", isOn: Binding(
+          get: { appState.feedFilterSettings.hideBlockedEmbeds },
+          set: { appState.feedFilterSettings.setHideBlockedEmbeds($0) }
+        )).settingsControl(.init(rawValue: "feed.hideBlockedQuotes"))
+        Toggle("Hide Reply-Gated Posts", isOn: Binding(
+          get: { appState.feedFilterSettings.hideReplyGatedPosts },
+          set: { appState.feedFilterSettings.setHideReplyGatedPosts($0) }
+        )).settingsControl(.init(rawValue: "feed.hideReplyGatedPosts"))
         localToggle("Hide Repeated Parent Posts", id: "Hide Duplicate Posts", control: "feed.duplicates")
       } header: { Text("Post Types & Links · On This Device") } footer: {
-        Text("Post types and link filters apply to Catbird feeds on this device. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
+        Text("Post types, blocked quotes, reply-gated posts, and link filters apply to Catbird feeds on this device. Your own posts are never hidden. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
       }
       Section {
         NavigationLink {
@@ -137,7 +153,9 @@ struct FeedFilterSettingsView: View {
     .task(id: appState.userDID) {
       #if DEBUG
       let editor: FeedPreferenceEditor
-      if let loadObserver {
+      if let editorFactory {
+        editor = editorFactory(appState)
+      } else if let loadObserver {
         editor = FeedPreferenceEditor(appState: appState, observingLoads: loadObserver)
       } else {
         editor = FeedPreferenceEditor(appState: appState)

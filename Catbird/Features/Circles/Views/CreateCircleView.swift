@@ -340,11 +340,13 @@ struct CreateCircleView: View {
 
     Task {
       defer { isSubmitting = false }
+      var startedRetry = false
       do {
         try await ensureAppViewConsent()
         guard vm.userDID == appStateManager.lifecycle.userDID else {
           throw GatewayPermissionError.stateChanged
         }
+        startedRetry = true
         try await vm.retryActivation()
         if vm.state == .complete {
           dismiss()
@@ -352,7 +354,11 @@ struct CreateCircleView: View {
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // User dismissed the consent sheet; preserve partial state (.activationFailed)
       } catch {
-        vm.state = .activationFailed(message: error.localizedDescription)
+        // Once retryActivation starts, the view model owns the activation failure message
+        // (including consentNotAccepted when AppView refuses right after fresh consent).
+        if !startedRetry {
+          vm.state = .activationFailed(message: error.localizedDescription)
+        }
       }
     }
   }
