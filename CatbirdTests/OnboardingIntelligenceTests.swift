@@ -1693,6 +1693,28 @@ struct OnboardingIntelligenceTests {
     #expect(resumed.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
   }
 
+  @Test("Resumed setup solves using the saved pace and global repost filter")
+  @MainActor
+  func explorerSnapshotKeepsTasteControls() async throws {
+    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
+    await original.loadInitialCatalog()
+    let community = try #require(original.featuredCommunities.first { $0.communityId == 497 })
+    original.toggleCommunity(community)
+    await original.advanceFromExplorerToSetup()
+    await original.updatePace(.value_lively)
+    await original.setSmartRepostTamer(false)
+
+    let encoded = try JSONEncoder().encode(original.exportExplorerSnapshot())
+    let snapshot = try JSONDecoder().decode(OnboardingManager.ExplorerSelectionSnapshot.self, from: encoded)
+    let resumedService = MockIntelligenceService()
+    let resumed = SceneOnboardingViewModel(service: resumedService)
+    await resumed.loadInitialCatalog()
+    await resumed.restoreExplorerSnapshot(snapshot)
+    await resumed.advanceFromExplorerToSetup()
+    #expect(resumedService.lastSolveInput?.controls?.pace == .value_lively)
+    #expect(resumedService.lastSolveInput?.controls?.originalsOnlyForHeavyReposters == false)
+  }
+
   @Test("Explorer snapshot persists and restores chosen groups, lenses, topics, and pins when resuming Step 2")
   @MainActor
   func explorerSnapshotPersistsAndRestoresForResumedSetup() async throws {

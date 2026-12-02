@@ -88,6 +88,16 @@ final class OnboardingManager {
       }
     }
 
+    public struct TasteControls: Codable, Equatable, Sendable {
+      public let pace: String
+      public let originalsOnlyForHeavyReposters: Bool
+
+      public init(pace: String, originalsOnlyForHeavyReposters: Bool) {
+        self.pace = pace
+        self.originalsOnlyForHeavyReposters = originalsOnlyForHeavyReposters
+      }
+    }
+
     public var communities: [PickedCommunity]
     public var topicLensSlugs: [String]
     public var customTopics: [String]
@@ -95,6 +105,7 @@ final class OnboardingManager {
     public var blueskyInterestIDs: [String]?
     public var followChoices: FollowChoices?
     public var feedChoices: FeedChoices?
+    public var tasteControls: TasteControls?
 
     public init(
       communities: [PickedCommunity] = [],
@@ -103,7 +114,8 @@ final class OnboardingManager {
       pinnedDIDs: [String] = [],
       blueskyInterestIDs: [String]? = nil,
       followChoices: FollowChoices? = nil,
-      feedChoices: FeedChoices? = nil
+      feedChoices: FeedChoices? = nil,
+      tasteControls: TasteControls? = nil
     ) {
       self.communities = communities
       self.topicLensSlugs = topicLensSlugs
@@ -112,6 +124,7 @@ final class OnboardingManager {
       self.blueskyInterestIDs = blueskyInterestIDs
       self.followChoices = followChoices
       self.feedChoices = feedChoices
+      self.tasteControls = tasteControls
     }
   }
   

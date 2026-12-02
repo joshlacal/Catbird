@@ -846,12 +846,20 @@ public final class SceneOnboardingViewModel {
         selectedURIs: selectedFeedURIs.sorted(),
         deselectedURIs: explicitlyDeselectedFeedURIs.sorted(),
         introducedDefaultURIs: introducedDefaultFeedURIs.sorted()
+      ),
+      tasteControls: .init(
+        pace: pace.rawValue,
+        originalsOnlyForHeavyReposters: originalsOnlyForHeavyReposters
       )
     )
   }
 
   /// Restores the saved choices before solving a resumed setup lineup.
   func restoreExplorerSnapshot(_ snapshot: OnboardingManager.ExplorerSelectionSnapshot) async {
+    if let controls = snapshot.tasteControls {
+      pace = BlueCatbirdOnboardingDefs.BundleControlsPace(rawValue: controls.pace) ?? .value_balanced
+      originalsOnlyForHeavyReposters = controls.originalsOnlyForHeavyReposters
+    }
     if let interestIDs = snapshot.blueskyInterestIDs {
       selectedBlueskyInterests = Set(interestIDs.compactMap(BlueskyInterests.normalizedID))
     }
