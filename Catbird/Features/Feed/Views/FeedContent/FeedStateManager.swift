@@ -250,6 +250,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // Subscribe to state invalidation events
         appState.stateInvalidationBus.subscribe(self)
+
+        trendingCacheObserverID = appState.trendingTopicMediaStore.lists.addObserver(owner: self) { [weak self] accountDID in
+            self?.handleSharedTrendingCacheUpdate(for: accountDID)
+        }
         
         // Start automatic refresh monitoring
         startAutomaticRefreshMonitoring()
@@ -945,8 +949,16 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingContent = TrendingFeedContent()
     private var trendingRequestID: String?
     private var trendingLoadedAt: Date?
+    private var trendingTrendsVersion: UInt64?
+    private var trendingTrendsFetchedAt: Date?
+    private var trendingVideosVersion: UInt64?
+    private var trendingVideosFetchedAt: Date?
+    private var trendingStoreInvalidationVersion: UInt64?
+    private var trendingStoreHardInvalidationVersion: UInt64?
     private var trendingInvalidated = false
+    private var activeTrendingLoads = 0
     private var trendingRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var trendingCacheObserverID: UUID?
 
     /// How long a loaded trending set stays on screen before a reappear refetches it.
     static let trendingMaxAge: TimeInterval = 15 * 60
@@ -963,20 +975,232 @@ final class FeedStateManager: StateInvalidationSubscriber {
         guard await isTrendingEligibleFeed() else {
             guard !Task.isCancelled else { return }
             appState.cancelTopicPreviewPrefetch(owner: .timeline)
-            if trendingRequestID == requestID { trendingContent = TrendingFeedContent() }
+            if trendingRequestID == requestID {
+                resetTrendingState()
+            }
             return
         }
         guard !Task.isCancelled else { return }
+        let now = Date()
         let force = force || trendingInvalidated
-        guard force || shouldReloadTrending(for: requestID, now: Date()) else {
+        if !force {
+            adoptCachedTrending(for: requestID, displayScale: displayScale, now: now)
+        }
+        guard force || shouldReloadTrending(for: requestID, now: now) else {
             appState.prefetchTopicPreviews(trends: trendingContent.trends, displayScale: displayScale, owner: .timeline)
             return
         }
-        let content = await TrendingFeedContent.load(appState: appState, displayScale: displayScale, force: force)
+
+        let seededTrends = (!force && trendingRequestID == requestID) ? trendingContent.trends : []
+        let seededTrendsVersion = (!force && trendingRequestID == requestID) ? trendingTrendsVersion : nil
+        let seededTrendsFetchedAt = (!force && trendingRequestID == requestID) ? trendingTrendsFetchedAt : nil
+        let seededVideos = (!force && trendingRequestID == requestID) ? trendingContent.videos : []
+        let seededVideosVersion = (!force && trendingRequestID == requestID) ? trendingVideosVersion : nil
+        let seededVideosFetchedAt = (!force && trendingRequestID == requestID) ? trendingVideosFetchedAt : nil
+
+        let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+        activeTrendingLoads += 1
+        defer { activeTrendingLoads -= 1 }
+        let outcome = await TrendingFeedContent.loadOutcome(
+            appState: appState, displayScale: displayScale, force: force
+        )
         guard !Task.isCancelled else { return }
-        trendingContent = content
+
+        let viewerDID = appState.userDID
+        let store = appState.trendingTopicMediaStore
+        guard store.lists.hardInvalidationVersion == startHardInvalidation else {
+            // A mute, block, or labeler change landed while this request was in flight: drop the pre-mute result.
+            trendingContent = TrendingFeedContent()
+            trendingRequestID = requestID
+            trendingLoadedAt = nil
+            trendingTrendsVersion = nil
+            trendingTrendsFetchedAt = nil
+            trendingVideosVersion = nil
+            trendingVideosFetchedAt = nil
+            trendingStoreInvalidationVersion = nil
+            trendingStoreHardInvalidationVersion = store.lists.hardInvalidationVersion
+            return
+        }
+        let cachedTrends = appState.isAccountSwitchSuspended ? nil : store.cachedTrends(for: viewerDID)
+        let cachedVideos = appState.isAccountSwitchSuspended ? nil : store.cachedVideos(for: viewerDID)
+
+        var resolved = outcome.content
+        var trendsVersion: UInt64?
+        var trendsFetchedAt: Date?
+        var trendsSucceeded = !outcome.trendsFailed
+
+        if trendsSucceeded, appState.appSettings.showTrendingTopics,
+           let cachedTrends,
+           cachedTrends.trends == resolved.trends {
+            trendsVersion = cachedTrends.version
+            trendsFetchedAt = cachedTrends.fetchedAt
+        } else if outcome.trendsFailed,
+                  !force,
+                  appState.appSettings.showTrendingTopics,
+                  !seededTrends.isEmpty,
+                  let cachedTrends,
+                  cachedTrends.trends == seededTrends {
+            // Keep disk-seeded trends visible when a cold-launch refresh fails offline, while
+            // leaving `trendingLoadedAt = nil` so the next appear retries once connectivity returns.
+            resolved.trends = seededTrends
+            trendsVersion = seededTrendsVersion ?? cachedTrends.version
+            trendsFetchedAt = seededTrendsFetchedAt ?? cachedTrends.fetchedAt
+            trendsSucceeded = false
+        }
+
+        var videosVersion: UInt64?
+        var videosFetchedAt: Date?
+        var videosSucceeded = !outcome.videosFailed
+
+        if videosSucceeded, appState.appSettings.showTrendingVideos,
+           let cachedVideos,
+           TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy) == resolved.videos {
+            videosVersion = cachedVideos.version
+            videosFetchedAt = cachedVideos.fetchedAt
+        } else if outcome.videosFailed,
+                  !force,
+                  appState.appSettings.showTrendingVideos,
+                  !seededVideos.isEmpty,
+                  let cachedVideos,
+                  TrendingVideoModeration.listed(cachedVideos.videos, policy: appState.moderationPolicy) == seededVideos {
+            resolved.videos = seededVideos
+            videosVersion = seededVideosVersion ?? cachedVideos.version
+            videosFetchedAt = seededVideosFetchedAt ?? cachedVideos.fetchedAt
+            videosSucceeded = false
+        }
+
+        trendingContent = resolved
         trendingRequestID = requestID
-        trendingLoadedAt = Date()
+        trendingTrendsVersion = trendsVersion
+        trendingTrendsFetchedAt = trendsFetchedAt
+        trendingVideosVersion = videosVersion
+        trendingVideosFetchedAt = videosFetchedAt
+        trendingStoreInvalidationVersion = store.lists.invalidationVersion
+        trendingStoreHardInvalidationVersion = store.lists.hardInvalidationVersion
+        trendingLoadedAt = (trendsSucceeded && videosSucceeded) ? Date() : nil
+        trendingInvalidated = false
+    }
+
+    private func handleSharedTrendingCacheUpdate(for accountDID: String) {
+        guard !isCleanedUp,
+              !appState.isAccountSwitchSuspended,
+              accountDID == appState.userDID,
+              !trendingInvalidated,
+              activeTrendingLoads == 0,
+              let requestID = trendingRequestID else {
+            return
+        }
+        adoptCachedTrending(for: requestID, displayScale: nil, now: Date())
+    }
+
+    private func adoptCachedTrending(for requestID: String, displayScale: CGFloat?, now: Date) {
+        guard !appState.isAccountSwitchSuspended else { return }
+        let viewerDID = appState.userDID
+        guard !viewerDID.isEmpty else { return }
+
+        let lists = appState.trendingTopicMediaStore.lists
+        let currentInvalidation = lists.invalidationVersion
+        let currentHardInvalidation = lists.hardInvalidationVersion
+        let isSameRequest = (trendingRequestID == requestID)
+        let wasInvalidated = isSameRequest
+            && (trendingStoreInvalidationVersion.map { $0 != currentInvalidation } ?? false)
+        let wasHardInvalidated = isSameRequest
+            && (trendingStoreHardInvalidationVersion.map { $0 != currentHardInvalidation } ?? false)
+
+        var updated = (isSameRequest && !wasHardInvalidated) ? trendingContent : TrendingFeedContent()
+        var trendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingTrendsVersion : nil
+        var trendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingTrendsFetchedAt : nil
+        var videosVersion = (isSameRequest && !wasHardInvalidated) ? trendingVideosVersion : nil
+        var videosFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingVideosFetchedAt : nil
+        var trendsAreFresh = false
+        var videosAreFresh = false
+        var changed = wasHardInvalidated && !trendingContent.isEmpty
+
+        if appState.appSettings.showTrendingTopics {
+            if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
+                let wouldDowngrade = !cached.isFresh
+                    && (trendsFetchedAt.map { cached.fetchedAt < $0 } ?? false)
+                let isNewer = (trendsVersion != cached.version)
+                    || (trendsFetchedAt.map { cached.fetchedAt > $0 } ?? false)
+                if !wouldDowngrade && isNewer {
+                    updated.trends = cached.trends
+                    trendsVersion = cached.version
+                    trendsFetchedAt = cached.fetchedAt
+                    changed = true
+                }
+                trendsAreFresh = cached.isFresh
+            }
+        } else {
+            if !updated.trends.isEmpty { changed = true }
+            updated.trends = []
+            trendsVersion = nil
+            trendsFetchedAt = nil
+            trendsAreFresh = true
+        }
+
+        if appState.appSettings.showTrendingVideos {
+            if let cached = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
+                let wouldDowngrade = !cached.isFresh
+                    && (videosFetchedAt.map { cached.fetchedAt < $0 } ?? false)
+                let isNewer = (videosVersion != cached.version)
+                    || (videosFetchedAt.map { cached.fetchedAt > $0 } ?? false)
+                if !wouldDowngrade && isNewer {
+                    updated.videos = TrendingVideoModeration.listed(cached.videos, policy: appState.moderationPolicy)
+                    videosVersion = cached.version
+                    videosFetchedAt = cached.fetchedAt
+                    changed = true
+                }
+                videosAreFresh = cached.isFresh
+            }
+        } else {
+            if !updated.videos.isEmpty { changed = true }
+            updated.videos = []
+            videosVersion = nil
+            videosFetchedAt = nil
+            videosAreFresh = true
+        }
+
+        guard changed || !isSameRequest || wasInvalidated else { return }
+
+        if trendingContent != updated {
+            trendingContent = updated
+        }
+        trendingRequestID = requestID
+        trendingTrendsVersion = trendsVersion
+        trendingTrendsFetchedAt = trendsFetchedAt
+        trendingVideosVersion = videosVersion
+        trendingVideosFetchedAt = videosFetchedAt
+
+        let allEnabledFresh = trendsAreFresh && videosAreFresh
+        if allEnabledFresh && !updated.isEmpty {
+            trendingLoadedAt = now
+            trendingStoreInvalidationVersion = currentInvalidation
+            trendingStoreHardInvalidationVersion = currentHardInvalidation
+        } else if !isSameRequest || wasInvalidated {
+            trendingLoadedAt = nil
+            trendingStoreHardInvalidationVersion = currentHardInvalidation
+            if wasHardInvalidated {
+                trendingStoreInvalidationVersion = nil
+            }
+        }
+
+        if let displayScale, !updated.trends.isEmpty {
+            appState.prefetchTopicPreviews(trends: updated.trends, displayScale: displayScale, owner: .timeline)
+        }
+    }
+
+    private func resetTrendingState() {
+        trendingRefreshTask?.cancel()
+        trendingRefreshTask = nil
+        trendingContent = TrendingFeedContent()
+        trendingRequestID = nil
+        trendingLoadedAt = nil
+        trendingTrendsVersion = nil
+        trendingTrendsFetchedAt = nil
+        trendingVideosVersion = nil
+        trendingVideosFetchedAt = nil
+        trendingStoreInvalidationVersion = nil
+        trendingStoreHardInvalidationVersion = nil
         trendingInvalidated = false
     }
 
@@ -989,6 +1213,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     private func shouldReloadTrending(for requestID: String, now: Date) -> Bool {
         guard trendingRequestID == requestID, let trendingLoadedAt, !trendingInvalidated else { return true }
+        if trendingStoreInvalidationVersion != appState.trendingTopicMediaStore.lists.invalidationVersion {
+            return true
+        }
         // An empty set is what a failed load produces; retry it on the next appear.
         if trendingContent.isEmpty { return true }
         return now.timeIntervalSince(trendingLoadedAt) > Self.trendingMaxAge
@@ -1590,6 +1817,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         
         // Unsubscribe from state invalidation events
         appState.stateInvalidationBus.unsubscribe(self)
+        if let trendingCacheObserverID {
+            appState.trendingTopicMediaStore.lists.removeObserver(trendingCacheObserverID)
+            self.trendingCacheObserverID = nil
+        }
         
         feedModel.onPostsChanged = nil
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
@@ -1599,6 +1830,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
     }
     
     isolated deinit {
+        if let trendingCacheObserverID {
+            appState.trendingTopicMediaStore.lists.removeObserver(trendingCacheObserverID)
+        }
         feedModel.onPostsChanged = nil
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         reconnectRetryTask?.cancel()
@@ -1634,6 +1868,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Update the feed type
         self.feedType = newFetchType
+        resetTrendingState()
         
         // Update the feed model's fetch type via its manager
         feedModel.feedManager.updateFetchType(newFetchType)
@@ -1697,6 +1932,7 @@ extension FeedStateManager {
             
         case .accountSwitched:
             cancelReconnectRetry()
+            resetTrendingState()
             // Account switches are critical - always clear and reload
             logger.debug("Account switched, clearing and reloading feed")
             posts.removeAll()

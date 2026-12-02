@@ -281,7 +281,107 @@ struct TrendingTopicListCacheTests {
     #expect(store.cachedTrends(for: accountA)?.trends == [makeTrend("refreshed")])
   }
 
+  @Test("Cached trends and videos expose fetchedAt and strictly increasing version across updates")
+  func cachedMetadataTracksFetchedAtAndMonotonicVersion() async throws {
+    let env = try Environment()
+    defer { env.tearDown() }
+    let store = env.makeStore()
+
+    let t0 = env.clock.now
+    _ = try await store.fetchOrCoalesceTrends(for: accountA) { [makeTrend("first")] }
+    let first = try #require(store.cachedTrends(for: accountA))
+    #expect(first.fetchedAt == t0)
+    #expect(first.isFresh)
+
+    // Even with an unchanged clock, a forced refresh advances the monotonic version.
+    _ = try await store.fetchOrCoalesceTrends(for: accountA, force: true) { [makeTrend("second")] }
+    let second = try #require(store.cachedTrends(for: accountA))
+    #expect(second.trends == [makeTrend("second")])
+    #expect(second.fetchedAt == t0)
+    #expect(second.version > first.version)
+
+    env.clock.advance(45)
+    let t1 = env.clock.now
+    let videoA = try makeVideo("video-a")
+    let videoB = try makeVideo("video-b")
+    _ = try await store.fetchOrCoalesceVideos(for: accountA) { [videoA] }
+    let firstVideos = try #require(store.cachedVideos(for: accountA))
+    #expect(firstVideos.fetchedAt == t1)
+    #expect(firstVideos.isFresh)
+
+    _ = try await store.fetchOrCoalesceVideos(for: accountA, force: true) { [videoB] }
+    let secondVideos = try #require(store.cachedVideos(for: accountA))
+    #expect(secondVideos.videos == [videoB])
+    #expect(secondVideos.version > firstVideos.version)
+  }
+
+  @Test("Observers fire for the updated account only and prune released owners")
+  func observersNotifyPerAccountAndPruneReleasedOwners() async throws {
+    let env = try Environment()
+    defer { env.tearDown() }
+    let store = env.makeStore()
+
+    final class Owner {}
+    let liveOwner = Owner()
+    var temporaryOwner: Owner? = Owner()
+
+    var liveEvents: [String] = []
+    var tempEvents: [String] = []
+    let liveID = store.lists.addObserver(owner: liveOwner) { did in liveEvents.append(did) }
+    _ = store.lists.addObserver(owner: temporaryOwner!) { did in tempEvents.append(did) }
+
+    _ = try await store.fetchOrCoalesceTrends(for: accountA) { [makeTrend("alpha")] }
+    #expect(liveEvents == [accountA])
+    #expect(tempEvents == [accountA])
+
+    temporaryOwner = nil
+    _ = try await store.fetchOrCoalesceTrends(for: accountB) { [makeTrend("beta")] }
+    #expect(liveEvents == [accountA, accountB])
+    #expect(tempEvents == [accountA], "Deallocated owners must be pruned instead of invoked")
+
+    store.lists.removeObserver(liveID)
+    _ = try await store.fetchOrCoalesceTrends(for: accountA, force: true) { [makeTrend("gamma")] }
+    #expect(liveEvents == [accountA, accountB])
+  }
+
+  @Test("Soft invalidation bumps invalidationVersion only; hard invalidation bumps both")
+  func invalidationVersionsDistinguishSuspensionAndGraphChanges() async throws {
+    let env = try Environment()
+    defer { env.tearDown() }
+    let store = env.makeStore()
+    let initialSoft = store.lists.invalidationVersion
+    let initialHard = store.lists.hardInvalidationVersion
+
+    store.invalidateForSuspension()
+    #expect(store.lists.invalidationVersion == initialSoft + 1)
+    #expect(store.lists.hardInvalidationVersion == initialHard)
+
+    store.invalidateForGraphChange()
+    #expect(store.lists.invalidationVersion == initialSoft + 2)
+    #expect(store.lists.hardInvalidationVersion == initialHard + 1)
+  }
+
   // MARK: Helpers
+
+  private func makeVideo(_ id: String) throws -> AppBskyFeedDefs.FeedViewPost {
+    let cid = CID.fromDAGCBOR(Data(id.utf8))
+    let author = AppBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: "did:plc:trendvideoauthor"),
+      handle: try Handle(handleString: "videos.example.invalid"),
+      displayName: "Video Author", pronouns: nil, avatar: nil, associated: nil, viewer: nil,
+      labels: nil, createdAt: nil, verification: nil, status: nil, debug: nil)
+    let post = AppBskyFeedDefs.PostView(
+      uri: try ATProtocolURI(uriString: "at://did:plc:trendvideoauthor/app.bsky.feed.post/\(id)"),
+      cid: CIDString(cid), author: author,
+      record: .knownType(AppBskyFeedPost(text: id, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000)))),
+      embed: .appBskyEmbedVideoView(.init(
+        cid: CIDString(cid), playlist: URI(uriString: "https://video.example.invalid/\(id).m3u8"),
+        thumbnail: nil, alt: id, aspectRatio: .init(width: 9, height: 16))),
+      bookmarkCount: nil, replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: nil,
+      indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_100)), viewer: nil,
+      labels: nil, threadgate: nil, debug: nil)
+    return .init(post: post, reply: nil, reason: nil, feedContext: nil, reqId: nil)
+  }
 
   private func makeTrend(
     _ topic: String, actorCount: Int = 0, description: String? = nil
