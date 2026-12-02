@@ -10,7 +10,6 @@ struct DeviceManagementView: View {
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var viewModel = DeviceManagementViewModel()
     @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
-    @State private var isResettingIdentity = false
     /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
     /// that goes away for any reason cannot take the replacement recovery code with it.
     @State private var isShowingRevocationReport = false
@@ -23,9 +22,9 @@ struct DeviceManagementView: View {
                         tone: .error,
                         title: "Device Identity Needs Reset",
                         message: "This device’s local encryption key no longer matches your account. Reset local chat identity to reconnect and restore your backup.",
-                        actionTitle: LocalizedStringKey(isResettingIdentity ? "Resetting…" : "Reset Local Chat Identity")
+                        actionTitle: LocalizedStringKey(viewModel.isResettingIdentity ? "Resetting…" : "Reset Local Chat Identity")
                     ) {
-                        guard !isResettingIdentity else { return }
+                        guard !viewModel.isResettingIdentity else { return }
                         resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
                     }
                     .accessibilityIdentifier("device-management-identity-mismatch-banner")
@@ -138,7 +137,7 @@ struct DeviceManagementView: View {
             }
         }
         .task {
-            await viewModel.initialize(appState: appState)
+            viewModel.initialize(appState: appState)
             await viewModel.loadDevices()
         }
         .onChange(of: appState.pendingMLSDeviceRevocationReceipt) { _, _ in
@@ -156,14 +155,10 @@ struct DeviceManagementView: View {
             }
         }
         .resetLocalChatIdentityConfirmation($resetIdentityPrompt) { discardingUnsavedRecoveryMaterial in
-            guard !isResettingIdentity else { return }
-            isResettingIdentity = true
-            defer { isResettingIdentity = false }
-            await appState.resetLocalChatIdentity(
+            await viewModel.resetLocalIdentity(
+                appState: appState,
                 discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
             )
-            await viewModel.initialize(appState: appState)
-            await viewModel.loadDevices()
         }
         .alert("Revoke Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
@@ -742,6 +737,7 @@ final class DeviceManagementViewModel {
 
     var devices: [DeviceRowModel] = []
     var isLoading = false
+    private(set) var isResettingIdentity = false
     var error: Error?
     var deleteError: Error?
     /// Which action `deleteError` came from, so its alert is titled for it.
@@ -766,27 +762,70 @@ final class DeviceManagementViewModel {
     var hasCurrentRecoveryCode = false
     var identityMismatchDetected = false
     var currentDeviceId: String?
-    private var latestRecoveryGeneration: UInt64 = 0
+    @ObservationIgnored private var latestRecoveryGeneration: UInt64 = 0
+    @ObservationIgnored private var statusRefreshRevision: UInt64 = 0
+    @ObservationIgnored private var accountDID: String?
     var customRevokerForTesting:
         (@MainActor (_ targetDeviceId: String) async throws -> AppState.PendingMLSDeviceRevocationReceipt?)?
 
     private var appState: AppState?
 
     @MainActor
-    func initialize(appState: AppState) async {
-        if self.appState?.userDID != appState.userDID {
-            latestRecoveryGeneration = 0
-            revocationReceipt = nil
-            hasCurrentRecoveryCode = false
+    func initialize(appState: AppState) {
+        if self.appState !== appState || accountDID != appState.userDID {
+            statusRefreshRevision &+= 1
+            clearRecoveryState()
         }
         self.appState = appState
-        self.currentDeviceId = appState.resolvedMLSDeviceID()
+        accountDID = appState.userDID
+        currentDeviceId = appState.resolvedMLSDeviceID()
+    }
+
+    @MainActor
+    func resetLocalIdentity(appState: AppState, discardingUnsavedRecoveryMaterial: Bool) async {
+        guard !isResettingIdentity else { return }
+        initialize(appState: appState)
+        isResettingIdentity = true
+        // Keep pre-reset status and device-list requests from reporting into the new identity.
+        statusRefreshRevision &+= 1
+        let revision = statusRefreshRevision
+        let didReset = await appState.resetLocalChatIdentity(
+            discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
+        )
+        isResettingIdentity = false
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        if didReset {
+            clearRecoveryState()
+            identityMismatchDetected = false
+            devices = []
+        }
+        initialize(appState: appState)
+        await loadDevices()
+    }
+
+    @MainActor
+    private func clearRecoveryState() {
+        latestRecoveryGeneration = 0
+        recoveryNeedsAttention = false
+        hasCurrentRecoveryCode = false
+        revocationReceipt = nil
+    }
+
+    @MainActor
+    private func isCurrentRefresh(appState: AppState, revision: UInt64) -> Bool {
+        !isResettingIdentity && statusRefreshRevision == revision &&
+            self.appState === appState && accountDID == appState.userDID
     }
 
     @MainActor
     func refreshRecoveryMaterial() async {
-        guard let appState, let coordinator = await appState.getOrOpenMLSCoordinator(),
-              let status = try? await coordinator.labyrinthStatus() else {
+        let revision = statusRefreshRevision
+        guard let appState, isCurrentRefresh(appState: appState, revision: revision) else { return }
+        let coordinator = await appState.getOrOpenMLSCoordinator()
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        let status = try? await coordinator?.labyrinthStatus()
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+        guard let status else {
             recoveryNeedsAttention = true
             hasCurrentRecoveryCode = false
             revocationReceipt = nil
@@ -797,7 +836,7 @@ final class DeviceManagementViewModel {
 
     @MainActor
     private func applyRecoveryStatus(_ status: LabyrinthBackupStatus, appState: AppState) {
-        guard self.appState === appState, status.recoveryGeneration >= latestRecoveryGeneration else { return }
+        guard status.recoveryGeneration >= latestRecoveryGeneration else { return }
         latestRecoveryGeneration = status.recoveryGeneration
         hasCurrentRecoveryCode = appState.pendingMLSRecoveryCodeReceipt?.isCurrent(for: status) == true
         let hasPasskeyRekeyReceipt = appState.pendingMLSPasskeyRekeyReceipt?.isCurrent(for: status) == true
@@ -822,15 +861,20 @@ final class DeviceManagementViewModel {
 
     @MainActor
     func loadDevices() async {
-        guard appState?.client != nil,
-              let appState
-        else {
+        guard let appState, appState.client != nil else {
             logger.error("No authenticated client available")
             return
         }
 
+        let revision = statusRefreshRevision
+        guard isCurrentRefresh(appState: appState, revision: revision) else { return }
         isLoading = true
         error = nil
+        defer {
+            if isCurrentRefresh(appState: appState, revision: revision) {
+                isLoading = false
+            }
+        }
 
         do {
             logger.info("Loading devices...")
@@ -842,9 +886,10 @@ final class DeviceManagementViewModel {
             }
             currentDeviceId = actorDeviceId
             let coordinator = await appState.getOrOpenMLSCoordinator()
-            if let coordinator,
-               let backupStatus = try? await coordinator.labyrinthStatus()
-            {
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+            let backupStatus = try? await coordinator?.labyrinthStatus()
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+            if let backupStatus {
                 applyRecoveryStatus(backupStatus, appState: appState)
             }
 
@@ -859,10 +904,12 @@ final class DeviceManagementViewModel {
                 }
             }
 
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             let loaded: [DeviceRowModel]
             if let coordinator {
                 do {
                     let registered = try await coordinator.listDevices()
+                    guard isCurrentRefresh(appState: appState, revision: revision) else { return }
                     identityMismatchDetected = false
                     appState.mlsDeviceIdentityMismatch = false
                     if !registered.isEmpty {
@@ -880,6 +927,7 @@ final class DeviceManagementViewModel {
                         loaded = []
                     }
                 } catch {
+                    guard isCurrentRefresh(appState: appState, revision: revision) else { return }
                     let serverListsCurrentDevice = fallbackOwnDevices.contains {
                         DeviceRowModel.matchesDeviceID($0.device.deviceId, actorDeviceId)
                     }
@@ -893,7 +941,6 @@ final class DeviceManagementViewModel {
                         identityMismatchDetected = false
                         devices = []
                         self.error = DeviceVerificationError()
-                        isLoading = false
                         return
                     }
                     if AppState.isDeviceIdentityMismatchError(error)
@@ -904,7 +951,6 @@ final class DeviceManagementViewModel {
                         identityMismatchDetected = true
                         devices = []
                         self.error = nil
-                        isLoading = false
                         return
                     }
                     if !fallbackOwnDevices.isEmpty {
@@ -916,15 +962,17 @@ final class DeviceManagementViewModel {
             } else if !fallbackOwnDevices.isEmpty {
                 loaded = fallbackOwnDevices.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) }
             } else {
-                guard let mlsClient = await appState.getMLSAPIClient() else {
+                let mlsClient = await appState.getMLSAPIClient()
+                guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+                guard let mlsClient else {
                     devices = []
-                    isLoading = false
                     return
                 }
                 let output = try await mlsClient.getOwnDevices(actorDeviceId: actorDeviceId)
                 loaded = output?.items.map { DeviceRowModel($0, currentDeviceId: actorDeviceId) } ?? []
             }
 
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             devices = loaded.sorted { lhs, rhs in
                 let lhsCurrent = lhs.isCurrentDevice(currentDeviceId: actorDeviceId)
                 let rhsCurrent = rhs.isCurrentDevice(currentDeviceId: actorDeviceId)
@@ -933,11 +981,10 @@ final class DeviceManagementViewModel {
             }
             logger.info("Loaded \(self.devices.count) devices")
         } catch {
+            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             logger.error("Failed to load devices: \(error.localizedDescription)")
             self.error = error
         }
-
-        isLoading = false
     }
 
     @MainActor
