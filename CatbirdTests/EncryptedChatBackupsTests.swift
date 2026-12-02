@@ -1005,6 +1005,15 @@ struct EncryptedChatBackupsTests {
       directoryPublicationError: nil
     )
 
+    let preResetRevision = vm.statusRefreshRevision
+    let stalePreResetStatus = Self.makeStatus(
+      archiveEstablished: true,
+      hasRecoveryCode: true,
+      hasPasskeyPrf: true,
+      recoveryNeedsAttention: false,
+      recoveryGeneration: 3
+    )
+
     let outcome = await vm.startFreshBackup(
       appState: nil,
       accountDid: accountDid,
@@ -1012,11 +1021,24 @@ struct EncryptedChatBackupsTests {
     )
 
     #expect(outcome != nil)
+    #expect(vm.statusRefreshRevision > preResetRevision)
     #expect(vm.errorMessage == nil)
     #expect(vm.status == freshStatus)
     #expect(vm.status?.epochSeq == 2)
     #expect(!vm.isPendingDeviceApproval)
     #expect(vm.healthState == .needsProtection)
+
+    // An overlapping refresh that started before Start Fresh must not restore the deleted backup's
+    // higher recoveryGeneration (3) over the fresh unprotected backup (0).
+    vm.applyRecoveryStatus(
+      stalePreResetStatus,
+      accountDid: accountDid,
+      appState: nil,
+      expectedRefreshRevision: preResetRevision
+    )
+    #expect(vm.status == freshStatus)
+    #expect(vm.healthState == .needsProtection)
+    #expect(vm.status?.recoveryGeneration == 0)
     #expect(vm.recoveryMethods.isEmpty)
     #expect(vm.recoveryCodeReceipt == nil)
     #expect(vm.passkeyRekeyReceipt == nil)

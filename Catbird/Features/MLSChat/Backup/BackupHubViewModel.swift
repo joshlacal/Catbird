@@ -514,6 +514,7 @@ final class BackupHubViewModel {
 
   @ObservationIgnored private var inFlightMaterialRefreshTask: Task<Void, Never>?
   @ObservationIgnored private var needsTrailingMaterialRefresh: Bool = false
+  @ObservationIgnored private(set) var statusRefreshRevision: UInt64 = 0
 
   init(
     coordinator: MLSClientCoordinator?,
@@ -856,15 +857,21 @@ final class BackupHubViewModel {
   /// Reads ONLY local SQLite status + persisted Keychain receipts (zero network writes).
   func refreshRecoveryMaterial(appState: AppState?) async {
     guard !isPreviewFixture, let coordinator else { return }
+    let refreshRevision = statusRefreshRevision
     lastFlushOutcome = coordinator.lastBackupFlushOutcome
     isDeviceIdentityMismatch = appState?.mlsDeviceIdentityMismatch ?? isDeviceIdentityMismatch
     do {
       let latest = try await coordinator.labyrinthStatus()
-      guard !Task.isCancelled else { return }
-      applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)
+      guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+      applyRecoveryStatus(
+        latest,
+        accountDid: coordinator.accountDid,
+        appState: appState,
+        expectedRefreshRevision: refreshRevision
+      )
       hasLoadedInitialStatus = true
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
       if handlePotentialMismatchError(error, appState: appState) {
         hasLoadedInitialStatus = true
         return
@@ -884,6 +891,7 @@ final class BackupHubViewModel {
       hasLoadedInitialStatus = true
       return
     }
+    let refreshRevision = statusRefreshRevision
     lastFlushOutcome = coordinator.lastBackupFlushOutcome
     if appState?.mlsDeviceIdentityMismatch == true {
       isDeviceIdentityMismatch = true
@@ -904,7 +912,7 @@ final class BackupHubViewModel {
       pendingResult,
       approvalTask
     )
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
 
     approvalState = loadedApproval
 
@@ -915,17 +923,28 @@ final class BackupHubViewModel {
       _ = handlePotentialMismatchError(error, appState: appState)
     }
 
-    await refreshDeviceListDetectingMismatch(appState: appState)
-    guard !Task.isCancelled else { return }
+    await refreshDeviceListDetectingMismatch(
+      appState: appState,
+      expectedRefreshRevision: refreshRevision
+    )
+    guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
 
     switch statusOutcome {
     case .success(let latest):
-      applyRecoveryStatus(latest, accountDid: coordinator.accountDid, appState: appState)
+      applyRecoveryStatus(
+        latest,
+        accountDid: coordinator.accountDid,
+        appState: appState,
+        expectedRefreshRevision: refreshRevision
+      )
       errorMessage = nil
       hasLoadedInitialStatus = true
 
       if !isDeviceIdentityMismatch && latest.archiveEstablished {
-        await refreshEstablishedMetadata(coordinator: coordinator)
+        await refreshEstablishedMetadata(
+          coordinator: coordinator,
+          expectedRefreshRevision: refreshRevision
+        )
       }
     case .failure(let error):
       hasLoadedInitialStatus = true
@@ -936,18 +955,20 @@ final class BackupHubViewModel {
     }
   }
 
-  private func refreshEstablishedMetadata(coordinator: MLSClientCoordinator) async {
+  private func refreshEstablishedMetadata(
+    coordinator: MLSClientCoordinator,
+    expectedRefreshRevision: UInt64
+  ) async {
     if let queue = try? await coordinator.listPendingLabyrinthQueue(limit: 100) {
-      if !Task.isCancelled {
-        pendingQueueCount = queue.count
-      }
+      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
+      pendingQueueCount = queue.count
     }
 
     // Avoid remote reads during unacknowledged recovery attention to keep ack flows strictly local.
     guard !hasUnacknowledgedRecoveryAttention else { return }
 
     if let methods = try? await coordinator.listRecoveryMethods() {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
       recoveryMethods = methods
       serverHasPasskey = LabyrinthPasskeyPolicy.hasUsablePasskey(
         methods.map { ($0.mechanism, $0.revoked) }
@@ -957,18 +978,22 @@ final class BackupHubViewModel {
     if !isPendingDeviceApproval,
        let sessions = try? await coordinator.listPendingOtcSessions()
     {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, expectedRefreshRevision == statusRefreshRevision else { return }
       pendingOtcSessions = sessions
     }
   }
 
   /// Fetches `coordinator.listDevices()` without masking auth 401 or unenrolled-signer mismatches.
-  func refreshDeviceListDetectingMismatch(appState: AppState?) async {
+  func refreshDeviceListDetectingMismatch(
+    appState: AppState?,
+    expectedRefreshRevision: UInt64? = nil
+  ) async {
     guard let coordinator else { return }
     let actorDeviceId = resolvedCurrentDeviceId(appState: appState) ?? ""
     do {
       let devices = try await coordinator.listDevices()
       guard !Task.isCancelled else { return }
+      if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision { return }
       registeredDevices = devices
       // A signed read just succeeded under this device's key, so its identity is intact.
       if isDeviceIdentityMismatch || appState?.mlsDeviceIdentityMismatch == true {
@@ -986,6 +1011,7 @@ final class BackupHubViewModel {
       fetchedDeviceMetadataByID = mapped
     } catch {
       guard !Task.isCancelled else { return }
+      if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision { return }
       if handlePotentialMismatchError(error, appState: appState) {
         return
       }
@@ -996,6 +1022,7 @@ final class BackupHubViewModel {
          let output = try? await mlsClient.getOwnDevices(actorDeviceId: actorDeviceId)
       {
         guard !Task.isCancelled else { return }
+        if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision { return }
         if output.items.contains(where: { DeviceRowModel.matchesDeviceID($0.device.deviceId, actorDeviceId) }) {
           appState.mlsDeviceIdentityMismatch = true
           isDeviceIdentityMismatch = true
@@ -1027,8 +1054,12 @@ final class BackupHubViewModel {
     _ latest: LabyrinthBackupStatus,
     accountDid: String,
     appState: AppState?,
-    allowGenerationReset: Bool = false
+    allowGenerationReset: Bool = false,
+    expectedRefreshRevision: UInt64? = nil
   ) {
+    if let expectedRefreshRevision, expectedRefreshRevision != statusRefreshRevision {
+      return
+    }
     guard allowGenerationReset || latest.recoveryGeneration >= (status?.recoveryGeneration ?? 0) else { return }
     status = latest
     reloadReceiptsFromStorage(accountDid: accountDid, status: latest, appState: appState)
@@ -1732,6 +1763,8 @@ final class BackupHubViewModel {
       return nil
     }
 
+    cancelPendingTasks()
+    statusRefreshRevision &+= 1
     isWorking = true
     workingMessage = String(localized: "Deleting old backup and starting fresh…")
     errorMessage = nil
@@ -1740,6 +1773,9 @@ final class BackupHubViewModel {
 
     do {
       let restarted = try await executeStartFresh()
+      cancelPendingTasks()
+      statusRefreshRevision &+= 1
+      let postResetRevision = statusRefreshRevision
       if let appState {
         appState.clearPendingMLSRecoveryReceipts()
       } else {
@@ -1772,7 +1808,8 @@ final class BackupHubViewModel {
         restarted,
         accountDid: targetAccountDid,
         appState: appState,
-        allowGenerationReset: true
+        allowGenerationReset: true,
+        expectedRefreshRevision: postResetRevision
       )
       if let coordinator {
         lastFlushOutcome = coordinator.lastBackupFlushOutcome
@@ -1798,6 +1835,9 @@ final class BackupHubViewModel {
       statusBanner = message
       return message
     } catch {
+      cancelPendingTasks()
+      statusRefreshRevision &+= 1
+      let postFailureRevision = statusRefreshRevision
       let mappedError = Self.startFreshErrorMessage(for: error, approvalState: approvalState)
       if let coordinator {
         if let refreshed = try? await coordinator.labyrinthStatus() {
@@ -1805,7 +1845,8 @@ final class BackupHubViewModel {
             refreshed,
             accountDid: targetAccountDid,
             appState: appState,
-            allowGenerationReset: true
+            allowGenerationReset: true,
+            expectedRefreshRevision: postFailureRevision
           )
           if !refreshed.archiveEstablished {
             recoveryMethods = []
