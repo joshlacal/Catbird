@@ -2008,6 +2008,9 @@ import os
       _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
       forItemAt indexPath: IndexPath
     ) {
+      if let nativeCell = cell as? NativeFeedPostCell {
+        nativeRows.refreshActionBars(for: nativeCell)
+      }
       trackPostSeenIfNeeded(at: indexPath)
       triggerLoadMoreIfNeeded(at: indexPath)
       triggerHeadGapFillIfNeeded(at: indexPath)

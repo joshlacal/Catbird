@@ -1009,6 +1009,16 @@ final class NativeFeedRowCoordinator {
     }
   }
 
+  /// A cell dequeued early may have missed an engagement update while it was off screen.
+  func refreshActionBars(for cell: NativeFeedPostCell) {
+    if let uri = cell.postURI, let post = cell.postForShadowUpdate(uri: uri) {
+      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
+    }
+    if let uri = cell.parentPostURI, let post = cell.postForShadowUpdate(uri: uri) {
+      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
+    }
+  }
+
   private func applyCoordinatedShadowUpdate(uri: String, shadow: PostShadow?) {
     if uri.isEmpty {
       mergedPosts.removeAll()
