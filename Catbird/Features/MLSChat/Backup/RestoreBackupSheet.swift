@@ -64,6 +64,7 @@ struct RestoreBackupSheet: View {
         ToolbarItem(placement: .cancellationAction) {
           if step == .enterCode || step == .linkFromOtherDevice {
             Button(String(localized: "Back")) {
+              viewModel.errorMessage = nil
               step = .chooseMethod
             }
           } else {

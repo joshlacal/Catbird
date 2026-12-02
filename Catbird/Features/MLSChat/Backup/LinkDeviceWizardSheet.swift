@@ -440,7 +440,20 @@ struct LinkNewDeviceStepView: View {
         .fixedSize(horizontal: false, vertical: true)
 
       if let localError {
-        CatbirdNotice(tone: .danger, message: Text(localError))
+        if activePairing == nil {
+          CatbirdNotice(
+            tone: .danger,
+            title: Text(String(localized: "Couldn’t Start Pairing")),
+            message: Text(localError),
+            actionTitle: Text(String(localized: "Try Again"))
+          ) {
+            guard !isStarting else { return }
+            Task { @MainActor in await startFreshPairing() }
+          }
+          .accessibilityIdentifier("labyrinth-otc-start-error")
+        } else {
+          CatbirdNotice(tone: .danger, message: Text(localError))
+        }
       }
 
       if isExpired {

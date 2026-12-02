@@ -272,6 +272,23 @@ struct ProtectBackupSheet: View {
       .frame(maxWidth: .infinity)
       .padding(.top, Space.lg)
 
+      if let error = viewModel.errorMessage {
+        if !viewModel.hasRecoveryCodeConfigured {
+          CatbirdNotice(
+            tone: .danger,
+            title: Text(String(localized: "Couldn’t Create Recovery Code")),
+            message: Text(error),
+            actionTitle: Text(String(localized: "Try Again"))
+          ) {
+            startRecoveryCodeGeneration()
+          }
+          .accessibilityIdentifier("labyrinth-passkey-done-recovery-code-error")
+        } else {
+          CatbirdNotice(tone: .danger, message: Text(error))
+            .accessibilityIdentifier("labyrinth-passkey-done-error")
+        }
+      }
+
       VStack(spacing: Space.md) {
         if !viewModel.hasRecoveryCodeConfigured {
           Button {
@@ -281,6 +298,7 @@ struct ProtectBackupSheet: View {
           }
           .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
           .disabled(viewModel.isWorking)
+          .accessibilityIdentifier("labyrinth-passkey-done-add-recovery-code")
         }
 
         Button {
@@ -415,6 +433,7 @@ struct ProtectBackupSheet: View {
   // MARK: - Actions
 
   private func startPasskeyEnrollment(allowingAdditional: Bool) {
+    guard !viewModel.isWorking else { return }
     Task { @MainActor in
       guard let outcome = await viewModel.enrollPasskey(
         appState: appState,
@@ -429,6 +448,7 @@ struct ProtectBackupSheet: View {
   }
 
   private func startRecoveryCodeGeneration() {
+    guard !viewModel.isWorking else { return }
     Task { @MainActor in
       if let receipt = await viewModel.generateRecoveryCode(appState: appState) {
         copiedFeedback = false
