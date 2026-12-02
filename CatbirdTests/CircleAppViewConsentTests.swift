@@ -98,6 +98,17 @@ struct CircleAppViewConsentTests {
     #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
   }
 
+  @Test func emptyAccountInvalidationPreservesConfirmedGrants() {
+    let coordinator = makeCoordinator()
+    coordinator.confirmGrant(for: did)
+    coordinator.confirmGrant(for: otherDID)
+
+    NotificationCenter.default.post(name: .circleAccountInvalidated, object: nil)
+
+    #expect(!coordinator.needsAuthorization(for: did))
+    #expect(!coordinator.needsAuthorization(for: otherDID))
+  }
+
   @Test func confirmedGrantPersistsAcrossLaunchesAndClearsOnRefusalOrInvalidation() {
     let suiteName = "blue.catbird.tests.circleAppViewConsent.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
