@@ -228,6 +228,7 @@ struct EmbeddedMediaWebView: View {
     @State private var isLoading = true
     @State private var hasError = false
     @State private var hasLoadedOnce = false
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     
     init(url: URL, embedType: ExternalMediaType, shouldBlur: Bool) {
         self.url = url
@@ -263,7 +264,7 @@ struct EmbeddedMediaWebView: View {
             }
         }
         .frame(height: embedHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .catbirdClip(embedCornerRadius)
     }
     
     private var webViewContent: some View {
@@ -402,10 +403,10 @@ struct EmbeddedMediaWebView: View {
                         }
                     }
                     .foregroundColor(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.sm)
                     .background(Color.white.opacity(0.2))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .catbirdClip(.sm)
                 }
             }
             .onTapGesture {
@@ -433,9 +434,9 @@ struct EmbeddedMediaWebView: View {
                 .font(.caption2)
                 .foregroundColor(.secondary)
         }
-        .padding(12)
-.background(systemBackgroundColor.opacity(0.9))
-        .cornerRadius(8)
+        .padding(Space.md)
+        .background(systemBackgroundColor.opacity(0.9))
+        .catbirdClip(.sm)
         .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity.combined(with: .scale(scale: 0.9)))

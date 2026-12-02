@@ -960,19 +960,55 @@ struct PostListCollectionView: View {
     #if os(iOS)
     PostListCollectionRepresentable(list: self)
     #else
+    MacOSPostListBody(list: self)
+    #endif
+  }
+}
+
+#if os(macOS)
+private struct MacOSPostListBody: View {
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+  @Environment(\.catbirdTheme) private var theme
+  let list: PostListCollectionView
+
+  var body: some View {
     ScrollViewReader { proxy in
       List {
         Color.clear.frame(height: 0).id("post-list-top")
           .listRowInsets(EdgeInsets())
-        if let headerView { headerView.listRowSeparator(.hidden) }
-        if let pinnedHeaderView { pinnedHeaderView.listRowSeparator(.hidden) }
-        if entries.isEmpty, let emptyView { emptyView.listRowSeparator(.hidden) }
-        ForEach(entries) { entry in
-          rowView(entry)
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
+        if let headerView = list.headerView {
+          headerView
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        if let pinnedHeaderView = list.pinnedHeaderView {
+          pinnedHeaderView
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        if list.entries.isEmpty, let emptyView = list.emptyView {
+          emptyView
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        ForEach(list.entries) { entry in
+          list.rowView(entry)
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-              if case .bookmark(let box) = entry, let onRemoveBookmark {
+              if case .bookmark(let box) = entry, let onRemoveBookmark = list.onRemoveBookmark {
+                Button(role: .destructive) {
+                  Task { _ = await onRemoveBookmark(box.value) }
+                } label: {
+                  Label("Remove Bookmark", systemImage: "bookmark.slash")
+                }
+              }
+            }
+            .contextMenu {
+              if case .bookmark(let box) = entry, let onRemoveBookmark = list.onRemoveBookmark {
                 Button(role: .destructive) {
                   Task { _ = await onRemoveBookmark(box.value) }
                 } label: {
@@ -981,39 +1017,48 @@ struct PostListCollectionView: View {
               }
             }
         }
-        if footerState == .failed {
+        if list.footerState == .failed {
           PostListPaginationFooterView(state: .failed) {
-            Task { await onLoadMore?() }
+            Task { await list.onLoadMore?() }
           }
           .listRowSeparator(.hidden)
-        } else if hasMore {
+          .listRowBackground(Color.clear)
+        } else if list.hasMore {
           VStack {
-            if isLoadingMore {
+            if list.isLoadingMore {
               ProgressView()
             } else {
-              Button("Load More") { Task { await onLoadMore?() } }
+              Button("Load More") { Task { await list.onLoadMore?() } }
+                .buttonStyle(.catbird(.outline, size: .sm))
             }
           }
           .frame(maxWidth: .infinity)
           .listRowSeparator(.hidden)
-          .task(id: entries.last?.id) {
-            guard !isLoadingMore else { return }
-            await onLoadMore?()
+          .listRowBackground(Color.clear)
+          .task(id: list.entries.last?.id) {
+            guard !list.isLoadingMore else { return }
+            await list.onLoadMore?()
           }
         }
       }
       .listStyle(.plain)
-      .refreshable { await onRefresh?() }
-      .accessibilityIdentifier(accessibilityIdentifier ?? "post-list")
-      .onChange(of: scrollToTopRequestID) { _, _ in
-        withAnimation { proxy.scrollTo("post-list-top", anchor: .top) }
+      .scrollContentBackground(.hidden)
+      .background(theme.surface(.canvas))
+      .refreshable { await list.onRefresh?() }
+      .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
+        guard MacOSRefreshScope.matches(notification, sceneID: sceneContext?.sceneID) else { return }
+        Task { await list.onRefresh?() }
+      }
+      .accessibilityIdentifier(list.accessibilityIdentifier ?? "post-list")
+      .onChange(of: list.scrollToTopRequestID) { _, _ in
+        proxy.scrollTo("post-list-top", anchor: .top)
       }
       .onScrollGeometryChange(for: CGFloat.self) { geometry in
         geometry.contentOffset.y + geometry.contentInsets.top
       } action: { _, offset in
-        onScrollOffsetChanged?(offset)
+        list.onScrollOffsetChanged?(offset)
       }
     }
-    #endif
   }
 }
+#endif

@@ -73,6 +73,20 @@ struct FeedLibraryActionsTests {
     #expect(result.map(\.value) == ["chosen", "saved", "following", "remote-new"])
   }
 
+  @Test func savedOrderKeepsServerIDsAndUnrelatedSlots() {
+    let order = FeedLibraryPendingStore.SavedOrder(uris: ["chosen", "saved"], revision: UUID())
+    let feeds: [AppBskyActorDefs.SavedFeed] = [
+      .init(id: "saved-id", type: "feed", value: "saved", pinned: false),
+      .init(id: "future-id", type: "future", value: "remote-new", pinned: false),
+      .init(id: "timeline-id", type: "timeline", value: "following", pinned: true),
+      .init(id: "chosen-id", type: "feed", value: "chosen", pinned: false)
+    ]
+    let result = FeedLibraryServerMerge.applySavedOrder(order, to: feeds)
+    #expect(result.map(\.id) == ["chosen-id", "future-id", "timeline-id", "saved-id"])
+    #expect(result.map(\.type) == ["feed", "future", "timeline", "feed"])
+    #expect(result.map(\.pinned) == [false, false, true, false])
+  }
+
   @Test func addPreservesDefaultAndOtherFields() async throws {
     let prefs = Preferences(accountDID: did)
     prefs.pinnedFeeds = ["following", "existing"]

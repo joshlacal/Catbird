@@ -27,6 +27,7 @@ struct LabelerView: View {
     let onLikeTapped: ((Bool) -> Void)?
     @State private var isLiked: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     
     init(labeler: AppBskyLabelerDefs.LabelerView, onLikeTapped: ((Bool) -> Void)? = nil) {
         self.labeler = labeler
@@ -82,9 +83,9 @@ struct LabelerView: View {
                 .padding(.top, 8)
             }
         }
-        .padding(16)
+        .padding(Space.lg)
         .background(
-            RoundedRectangle(cornerRadius: 16)
+            embedCornerRadius.shape
                 .fill(colorScheme == .dark ? Color.systemGray6 : Color.systemBackground)
                 .shadow(color: Color.systemGray4.opacity(0.2), radius: 8, x: 0, y: 2)
         )
@@ -157,6 +158,7 @@ struct LabelerDetailedView: View {
     let onLikeTapped: ((Bool) -> Void)?
     @State private var isLiked: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     
     init(labeler: AppBskyLabelerDefs.LabelerViewDetailed, onLikeTapped: ((Bool) -> Void)? = nil) {
         self.labeler = labeler
@@ -228,9 +230,9 @@ struct LabelerDetailedView: View {
             }
             .padding(.top, 8)
         }
-        .padding(16)
+        .padding(Space.lg)
         .background(
-            RoundedRectangle(cornerRadius: 16)
+            embedCornerRadius.shape
                 .fill(colorScheme == .dark ? Color.systemGray6 : Color.systemBackground)
                 .shadow(color: Color.systemGray4.opacity(0.2), radius: 8, x: 0, y: 2)
         )

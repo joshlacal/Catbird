@@ -138,6 +138,9 @@ private struct UIKitThreadViewWrapper: View {
 /// Uses the V2 thread API (flat array of ThreadItem with depth values)
 private struct SwiftUIThreadView: View {
     @Environment(AppState.self) private var appState: AppState
+    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let postURI: ATProtocolURI
     @Binding var path: NavigationPath
     let visibilityContext: PostVisibilityContext
@@ -172,14 +175,13 @@ private struct SwiftUIThreadView: View {
     var body: some View {
         ZStack {
             if isLoading {
-                VStack(spacing: 16) {
+                VStack(spacing: Space.lg) {
                     ProgressView()
-                        .scaleEffect(1.2)
                     Text("Loading thread…")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .appFont(AppTextRole.subheadline)
+                        .foregroundStyle(theme.text(.secondary))
                 }
-            } else if mainPost != nil || mainItemIsBlocked || mainItemIsNotFound {
+            } else if mainPost != nil || !rows.isEmpty {
                 modernThreadView
                     .opacity(contentOpacity)
                     .onAppear {
@@ -191,7 +193,7 @@ private struct SwiftUIThreadView: View {
                             }
                         }
 
-                        withAnimation(.easeInOut(duration: 0.3)) {
+                        Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
                             contentOpacity = 1
                         }
                     }
@@ -222,8 +224,14 @@ private struct SwiftUIThreadView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surface(.canvas))
         .navigationTitle(Text("Thread", comment: "Navigation bar title for a conversation thread"))
         .modifier(NavigationTitleDisplayModeModifier())
+        .onReceive(NotificationCenter.default.publisher(for: .macOSRefreshActiveContent)) { notification in
+            guard MacOSRefreshScope.matches(notification, sceneID: sceneContext?.sceneID) else { return }
+            Task { await loadInitialThread() }
+        }
         .task {
             guard !hasInitialized else { return }
             hasInitialized = true
@@ -252,16 +260,11 @@ private struct SwiftUIThreadView: View {
                 }
 
                 if mainPost == nil && blockedAnchorItem == nil && mainItemIsNotFound {
-                    HStack {
-                        Image(systemName: "questionmark.circle")
-                            .foregroundColor(.orange)
-                        Text("Post not found")
-                            .foregroundColor(.secondary)
-                        Spacer()
-                    }
-                    .padding()
-                    .background(Color.orange.opacity(0.1))
-                    .cornerRadius(8)
+                    CatbirdNotice(
+                        tone: .warning,
+                        title: Text("Post not found", comment: "Notice title when a thread anchor post was deleted."),
+                        message: Text("This post may have been deleted.", comment: "Notice body when a thread anchor post was deleted.")
+                    )
                     .padding(.horizontal, ThreadReplyGeometry.rowInset)
                     .id(SwiftUIThreadView.mainPostID)
                 }
@@ -271,7 +274,7 @@ private struct SwiftUIThreadView: View {
             .frame(maxWidth: 700)
             .frame(maxWidth: .infinity)
         }
-        .contentMargins(.top, 8, for: .scrollContent)
+        .contentMargins(.top, Space.sm, for: .scrollContent)
         .scrollPosition($scrollPosition, anchor: .top)
         .safeAreaInset(edge: .bottom) {
             if let post = mainPost {

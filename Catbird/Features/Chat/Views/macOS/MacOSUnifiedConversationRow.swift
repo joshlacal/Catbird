@@ -1,16 +1,16 @@
 #if os(macOS)
 import CatbirdMLSCore
-import NukeUI
 import Petrel
 import SwiftUI
 
 // MARK: - macOS Unified Conversation Row
 
 /// Displays a single conversation row in the macOS sidebar, handling both Bluesky DM
-/// and MLS encrypted conversation types with Mac-native density and styling.
+/// and MLS encrypted conversation types with Mac-native density and CatbirdTheme tokens.
 @available(macOS 13.0, *)
 struct MacOSUnifiedConversationRow: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   let item: UnifiedConversation
   let currentUserDID: String
 
@@ -19,8 +19,13 @@ struct MacOSUnifiedConversationRow: View {
     case .bluesky(let convo):
       blueskyRow(convo)
     case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
-      mlsRow(convo, participants: participants, unreadCount: unreadCount,
-             lastMessage: lastMessage, memberChange: memberChange)
+      mlsRow(
+        convo,
+        participants: participants,
+        unreadCount: unreadCount,
+        lastMessage: lastMessage,
+        memberChange: memberChange
+      )
     }
   }
 
@@ -29,31 +34,22 @@ struct MacOSUnifiedConversationRow: View {
   @ViewBuilder
   private func blueskyRow(_ convo: ChatBskyConvoDefs.ConvoView) -> some View {
     let otherMembers = convo.members.filter { $0.did.description != currentUserDID }
+    let primaryMember = otherMembers.first
 
-    HStack(spacing: 10) {
-      // Avatar
-      if let firstMember = otherMembers.first, let avatar = firstMember.avatar, let avatarURL = URL(string: avatar.description) {
-        LazyImage(url: avatarURL) { state in
-          if let image = state.image {
-            image.resizable().scaledToFill()
-          } else {
-            Circle().fill(Color.gray.opacity(0.3))
-          }
-        }
-        .frame(width: 36, height: 36)
-        .clipShape(Circle())
-      } else {
-        Image(systemName: "person.circle.fill")
-          .font(.system(size: 36))
-          .foregroundStyle(.tertiary)
-      }
+    HStack(spacing: Space.md) {
+      CatbirdAvatar(
+        url: primaryMember?.avatar.flatMap { URL(string: $0.description) },
+        displayName: primaryMember?.displayName,
+        handle: primaryMember?.handle.description,
+        size: AvatarSize.md,
+        did: primaryMember?.did.didString()
+      )
 
-      // Content
-      VStack(alignment: .leading, spacing: 2) {
-        HStack {
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        HStack(spacing: Space.xs) {
           Text(displayName(for: otherMembers))
-            .appFont(AppTextRole.body)
-            .fontWeight(convo.unreadCount > 0 ? .semibold : .regular)
+            .appFont(AppTextRole.body.weight(convo.unreadCount > 0 ? .semibold : .regular))
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
             .truncationMode(.tail)
 
@@ -62,39 +58,42 @@ struct MacOSUnifiedConversationRow: View {
               .appFont(AppTextRole.caption)
           }
 
-          Spacer()
+          if convo.muted {
+            Image(systemName: "speaker.slash.fill")
+              .catbirdSymbol(.inline)
+              .foregroundStyle(theme.text(.tertiary))
+              .accessibilityLabel(Text("Muted", comment: "Accessibility label for muted conversation icon."))
+          }
+
+          Spacer(minLength: Space.xs)
 
           if let lastMessage = convo.lastMessage,
              case .chatBskyConvoDefsMessageView(let msg) = lastMessage {
             Text(msg.sentAt.date, style: .relative)
               .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.tertiary))
+              .lineLimit(1)
           }
         }
 
-        HStack {
+        HStack(spacing: Space.sm) {
           if let lastMessage = convo.lastMessage {
             Text(lastMessageText(lastMessage))
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
+              .truncationMode(.tail)
           }
 
-          Spacer()
+          Spacer(minLength: Space.xs)
 
           if convo.unreadCount > 0 {
-            Text(convo.unreadCount, format: .number)
-              .appFont(AppTextRole.caption2)
-              .fontWeight(.semibold)
-              .foregroundStyle(.white)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.accentColor, in: Capsule())
+            unreadPill(count: convo.unreadCount)
           }
         }
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
   }
 
@@ -108,72 +107,88 @@ struct MacOSUnifiedConversationRow: View {
     lastMessage: MLSLastMessagePreview?,
     memberChange: MemberChangeInfo?
   ) -> some View {
-    HStack(spacing: 10) {
-      // Group avatar
+    HStack(spacing: Space.md) {
       groupAvatar(participants: participants)
 
-      // Content
-      VStack(alignment: .leading, spacing: 2) {
-        HStack {
-          HStack(spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        HStack(spacing: Space.xs) {
+          HStack(spacing: Space.xs) {
             Image(systemName: "lock.fill")
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.green)
+              .catbirdSymbol(.inline, weight: .semibold)
+              .foregroundStyle(theme.semantic(.encryptionShield))
+
             Text(groupName(convo, participants: participants))
-              .appFont(AppTextRole.body)
-              .fontWeight(unreadCount > 0 ? .semibold : .regular)
+              .appFont(AppTextRole.body.weight(unreadCount > 0 ? .semibold : .regular))
+              .foregroundStyle(theme.text(.primary))
               .lineLimit(1)
+              .truncationMode(.tail)
+
+            if convo.isMuted {
+              Image(systemName: "speaker.slash.fill")
+                .catbirdSymbol(.inline)
+                .foregroundStyle(theme.text(.tertiary))
+                .accessibilityLabel(Text("Muted", comment: "Accessibility label for muted encrypted conversation icon."))
+            }
 
             if appState.mlsSyncIncompleteConversationIDs.contains(convo.conversationID) {
               Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                .appFont(AppTextRole.caption2)
-                .foregroundStyle(.orange)
-                .help("Couldn't update. Catbird will try again.")
-                .accessibilityLabel("Couldn't update. Catbird will try again.")
+                .catbirdSymbol(.inline)
+                .foregroundStyle(theme.semantic(.warning))
+                .help(Text("Couldn’t update. Catbird will try again.", comment: "Tooltip for incomplete MLS conversation sync."))
+                .accessibilityLabel(Text("Couldn’t update. Catbird will try again."))
                 .accessibilityIdentifier("mls-sync-incomplete-row")
             }
           }
 
-          Spacer()
+          Spacer(minLength: Space.xs)
 
           Text(convo.updatedAt, style: .relative)
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.tertiary))
+            .lineLimit(1)
         }
 
-        HStack {
+        HStack(spacing: Space.sm) {
           if let memberChange {
             Text(memberChange.text)
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.orange)
+              .foregroundStyle(theme.semantic(.warning))
               .lineLimit(1)
+              .truncationMode(.tail)
           } else if let lastMessage {
             Text(lastMessage.text)
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
+              .truncationMode(.tail)
           } else {
             Text("\(participants.count) members", comment: "Fallback subtitle showing number of members in an encrypted conversation (%lld = member count)")
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.secondary))
+              .lineLimit(1)
           }
 
-          Spacer()
+          Spacer(minLength: Space.xs)
 
           if unreadCount > 0 {
-            Text(unreadCount, format: .number)
-              .appFont(AppTextRole.caption2)
-              .fontWeight(.semibold)
-              .foregroundStyle(.white)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.accentColor, in: Capsule())
+            unreadPill(count: unreadCount)
           }
         }
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
+  }
+
+  // MARK: - Unread Pill
+
+  private func unreadPill(count: Int) -> some View {
+    Text(count, format: .number)
+      .appFont(AppTextRole.caption2.weight(.semibold))
+      .foregroundStyle(theme.onAccent)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.hairline)
+      .background(theme.accentChrome, in: Radius.capsule)
   }
 
   // MARK: - Helpers
@@ -183,9 +198,9 @@ struct MacOSUnifiedConversationRow: View {
       return String(localized: "Conversation", comment: "Fallback title for a conversation with no visible members")
     }
     if members.count == 1, let member = members.first {
-      return member.displayName ?? member.handle.description
+      return member.displayName.macOSNonEmpty ?? member.handle.description
     }
-    let names = Array(members.prefix(3).map { $0.displayName ?? $0.handle.description })
+    let names = Array(members.prefix(3).map { $0.displayName.macOSNonEmpty ?? $0.handle.description })
     return names.joined(separator: ", ")
   }
 
@@ -212,12 +227,12 @@ struct MacOSUnifiedConversationRow: View {
   }
 
   private func groupName(_ convo: MLSConversationModel, participants: [MLSParticipantViewModel]) -> String {
-    if let title = convo.title, !title.isEmpty { return title }
+    if let title = convo.title.macOSNonEmpty { return title }
     let otherParticipants = participants.filter { $0.id != currentUserDID }
     if otherParticipants.isEmpty {
       return String(localized: "Group", comment: "Fallback title for an unnamed group conversation")
     }
-    let names = Array(otherParticipants.prefix(3).map { $0.displayName ?? $0.handle })
+    let names = Array(otherParticipants.prefix(3).map { $0.displayName.macOSNonEmpty ?? $0.handle })
     return names.joined(separator: ", ")
   }
 
@@ -228,48 +243,45 @@ struct MacOSUnifiedConversationRow: View {
 
     ZStack {
       if displayParticipants.count >= 2 {
-        avatarImage(for: displayParticipants[1])
-          .frame(width: 24, height: 24)
-          .clipShape(Circle())
-          .offset(x: 8, y: 8)
+        CatbirdAvatar(
+          url: displayParticipants[1].avatarURL,
+          displayName: displayParticipants[1].displayName,
+          handle: displayParticipants[1].handle,
+          size: AvatarSize.xs,
+          did: displayParticipants[1].id
+        )
+        .offset(x: Space.sm, y: Space.sm)
 
-        avatarImage(for: displayParticipants[0])
-          .frame(width: 24, height: 24)
-          .clipShape(Circle())
-          .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-          .offset(x: -4, y: -4)
-      } else if let participant = displayParticipants.first {
-        avatarImage(for: participant)
-          .frame(width: 36, height: 36)
-          .clipShape(Circle())
-      } else {
-        Image(systemName: "person.2.circle.fill")
-          .font(.system(size: 36))
-          .foregroundStyle(.tertiary)
-      }
-    }
-    .frame(width: 36, height: 36)
-  }
-
-  @ViewBuilder
-  private func avatarImage(for participant: MLSParticipantViewModel) -> some View {
-    if let avatarURL = participant.avatarURL {
-      LazyImage(url: avatarURL) { state in
-        if let image = state.image {
-          image.resizable().scaledToFill()
-        } else {
-          Circle().fill(Color.gray.opacity(0.3))
-        }
-      }
-    } else {
-      Circle()
-        .fill(Color.gray.opacity(0.3))
+        CatbirdAvatar(
+          url: displayParticipants[0].avatarURL,
+          displayName: displayParticipants[0].displayName,
+          handle: displayParticipants[0].handle,
+          size: AvatarSize.xs,
+          did: displayParticipants[0].id
+        )
         .overlay {
-          Text(verbatim: String((participant.displayName ?? participant.handle).prefix(1)).localizedUppercase)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(.white)
+          Circle().strokeBorder(theme.surface(.canvas), lineWidth: 2)
         }
+        .offset(x: -Space.xs, y: -Space.xs)
+      } else if let participant = displayParticipants.first {
+        CatbirdAvatar(
+          url: participant.avatarURL,
+          displayName: participant.displayName,
+          handle: participant.handle,
+          size: AvatarSize.md,
+          did: participant.id
+        )
+      } else {
+        Circle()
+          .fill(theme.surface(.elevated))
+          .overlay {
+            Image(systemName: "person.2.fill")
+              .catbirdSymbol(.compact)
+              .foregroundStyle(theme.text(.tertiary))
+          }
+      }
     }
+    .frame(width: AvatarSize.md, height: AvatarSize.md)
   }
 }
 #endif

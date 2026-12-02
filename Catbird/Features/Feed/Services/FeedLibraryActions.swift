@@ -196,6 +196,45 @@ final class FeedLibraryActions {
     _ = try await task.value
   }
 
+  func reorderSaved(_ requested: [String]) async throws {
+    let predecessor = tail
+    let task = Task { @MainActor in
+      if let predecessor { _ = try? await predecessor.value }
+      let preferences = try await self.read()
+      try self.checkAccount(preferences)
+      let original = preferences.savedFeeds
+      let reordered = FeedLibraryPendingStore.applyingSavedOrder(requested, to: original)
+      let previous = self.pendingStore?.savedOrder(accountDID: self.accountDID)
+      guard reordered != original || previous != nil else { return FeedLibraryMembership.saved }
+
+      let order = self.pendingStore?.recordSavedOrder(requested.filter { original.contains($0) }, accountDID: self.accountDID)
+      preferences.savedFeeds = reordered
+      let outcome: FeedLibraryPersistence
+      do {
+        outcome = try await self.persist(preferences)
+      } catch {
+        preferences.savedFeeds = original
+        if let order {
+          self.pendingStore?.completeSavedOrder(order, accountDID: self.accountDID, restoring: previous)
+        }
+        self.snapshot(preferences)
+        throw error
+      }
+
+      self.snapshot(preferences)
+      await self.invalidate()
+      if case .pendingSync(let message) = outcome {
+        throw FeedLibraryActionError.pendingSync(message)
+      }
+      if let order {
+        self.pendingStore?.completeSavedOrder(order, accountDID: self.accountDID)
+      }
+      return FeedLibraryMembership.saved
+    }
+    tail = task
+    _ = try await task.value
+  }
+
   func retryPinnedOrder() async throws {
     let order = pendingPinnedOrder ?? pendingStore?.pinnedOrder(accountDID: accountDID)
     if let order { try await reorderPinned(order.uris) } else { await refresh() }

@@ -346,13 +346,16 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         }
         #elseif os(macOS)
         await MainActor.run {
-            // macOS window appearance handling
+            // Apply appearance at the application level too so newly opened windows
+            // (Settings, Compose, sheets, popovers) inherit the active override immediately.
+            let resolvedAppearance: NSAppearance? = if let override = colorSchemeOverride {
+                NSAppearance(named: override == .dark ? .darkAqua : .aqua)
+            } else {
+                nil
+            }
+            NSApplication.shared.appearance = resolvedAppearance
             for window in NSApplication.shared.windows {
-                if let override = colorSchemeOverride {
-                    window.appearance = override == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
-                } else {
-                    window.appearance = nil  // Use system appearance
-                }
+                window.appearance = resolvedAppearance
             }
             logger.info("Theme applied to \(NSApplication.shared.windows.count) windows")
         }

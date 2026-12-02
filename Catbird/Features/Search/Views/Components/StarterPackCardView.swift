@@ -14,6 +14,7 @@ struct StarterPackCardView: View {
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     
     var body: some View {
         Button {
@@ -108,7 +109,7 @@ struct StarterPackCardView: View {
             }
             .padding(Space.lg)
             .frame(maxWidth: .infinity)
-            .catbirdCard(.embed)
+            .catbirdCard(.embed, radius: embedCornerRadius)
         }
         .buttonStyle(.plain)
     }

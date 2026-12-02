@@ -4,455 +4,675 @@ import OSLog
 import Petrel
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Onboarding step for setting up user profile avatar via photo picker or symbol/color generator
+/// Onboarding step for setting up a user's profile avatar using Catbird's original vector emblems,
+/// rounded-type initials monograms, curated brand gradients, or an uploaded photo.
 public struct OnboardingAvatarStep: View {
-    @Environment(AppState.self) private var appState
-    let onContinue: () -> Void
-    let onSkip: () -> Void
-    
-    // State
-    @State private var avatarMode: AvatarCreationMode = .sticker
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var selectedPhoto: UIImage?
-    @State private var selectedSymbol: String = "bird.fill"
-    @State private var selectedColorHex: String = "#0A84FF"
-    /// Becomes true once the person picks an icon or color, so an existing avatar is never replaced by default.
-    @State private var hasCustomizedSticker: Bool = false
-    
-    @State private var isUploading: Bool = false
-    @State private var uploadErrorMessage: String?
-    @State private var hasSavedAvatar: Bool = false
-    
-    private let logger = Logger(subsystem: "blue.catbird", category: "OnboardingAvatarStep")
-    
-    enum AvatarCreationMode: String, CaseIterable, Identifiable {
-        case sticker = "Design Avatar"
-        case photo = "Upload Photo"
-        
-        var id: String { rawValue }
-        
-        var localizedTitle: LocalizedStringResource {
-            switch self {
-            case .sticker:
-                LocalizedStringResource("Design Avatar", comment: "Onboarding mode option to create an icon-based avatar.")
-            case .photo:
-                LocalizedStringResource("Upload Photo", comment: "Onboarding mode option to upload a profile photo.")
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  let onContinue: () -> Void
+  let onSkip: () -> Void
+
+  // State
+  @State private var avatarMode: AvatarCreationMode = .emblem
+  @State private var selectedPhotoItem: PhotosPickerItem?
+  @State private var selectedPhoto: PlatformImage?
+  @State private var selectedEmblem: OnboardingAvatarEmblem = .catbird
+  @State private var selectedGradient: OnboardingAvatarGradient = .catbird
+  @State private var customInitials: String = ""
+  @State private var hasEditedInitials: Bool = false
+  /// Becomes true once the person customizes an emblem, initials, or gradient, so an existing avatar
+  /// is never overwritten silently by default.
+  @State private var customizedModes: Set<AvatarCreationMode> = []
+
+  private var hasCustomizedAvatar: Bool { customizedModes.contains(avatarMode) }
+
+  @State private var isUploading: Bool = false
+  @State private var uploadErrorMessage: String?
+  @State private var hasSavedAvatar: Bool = false
+
+  private let logger = Logger(subsystem: "blue.catbird", category: "OnboardingAvatarStep")
+  private static let previewDiameter: CGFloat = 140
+  private static let emblemTileHeight: CGFloat = 52
+  private static let fallbackInitials = "CB"
+
+  public enum AvatarCreationMode: String, CaseIterable, Identifiable, Sendable {
+    case emblem
+    case initials
+    case photo
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: LocalizedStringResource {
+      switch self {
+      case .emblem:
+        LocalizedStringResource("Emblem", comment: "Onboarding mode option to create a vector emblem avatar.")
+      case .initials:
+        LocalizedStringResource("Initials", comment: "Onboarding mode option to create a monogram initials avatar.")
+      case .photo:
+        LocalizedStringResource("Photo", comment: "Onboarding mode option to upload a profile photo.")
+      }
+    }
+  }
+
+  public init(onContinue: @escaping () -> Void, onSkip: @escaping () -> Void) {
+    self.onContinue = onContinue
+    self.onSkip = onSkip
+  }
+
+  internal init(
+    initialMode: AvatarCreationMode,
+    initialEmblem: OnboardingAvatarEmblem = .catbird,
+    initialGradient: OnboardingAvatarGradient = .catbird,
+    initialMonogram: String = "",
+    onContinue: @escaping () -> Void,
+    onSkip: @escaping () -> Void
+  ) {
+    self.onContinue = onContinue
+    self.onSkip = onSkip
+    _avatarMode = State(initialValue: initialMode)
+    _selectedEmblem = State(initialValue: initialEmblem)
+    _selectedGradient = State(initialValue: initialGradient)
+    _customInitials = State(initialValue: OnboardingAvatarInitials.sanitize(initialMonogram))
+    _hasEditedInitials = State(initialValue: !initialMonogram.isEmpty)
+  }
+
+  /// Pure policy determining whether continuing should upload a new avatar blob.
+  /// Preserves an account's existing avatar unless the user explicitly customized or chose a photo.
+  public static func shouldUploadAvatar(
+    mode: AvatarCreationMode,
+    hasExistingAvatar: Bool,
+    hasCustomizedAvatar: Bool,
+    hasSelectedPhoto: Bool,
+    sanitizedInitials: String
+  ) -> Bool {
+    switch mode {
+    case .photo:
+      return hasSelectedPhoto
+    case .emblem:
+      return !hasExistingAvatar || hasCustomizedAvatar
+    case .initials:
+      guard !sanitizedInitials.isEmpty else { return false }
+      return !hasExistingAvatar || hasCustomizedAvatar
+    }
+  }
+
+  /// The account's current avatar, if it already has one.
+  private var existingAvatarURL: URL? {
+    appState.currentUserProfile?.finalAvatarURL()
+  }
+
+  private var derivedProfileInitials: String {
+    OnboardingAvatarInitials.derive(
+      displayName: appState.currentUserProfile?.displayName,
+      handle: appState.currentUserProfile?.handle.description
+    )
+  }
+
+  private var sanitizedInitials: String {
+    OnboardingAvatarInitials.sanitize(customInitials)
+  }
+
+  private var currentArtwork: OnboardingAvatarArtwork {
+    switch avatarMode {
+    case .emblem, .photo:
+      return .emblem(selectedEmblem, gradient: selectedGradient)
+    case .initials:
+      return .initials(sanitizedInitials, gradient: selectedGradient)
+    }
+  }
+
+  /// Uploads only a chosen photo, a customized avatar, or the designed avatar for an account without one.
+  private var willUpload: Bool {
+    Self.shouldUploadAvatar(
+      mode: avatarMode,
+      hasExistingAvatar: existingAvatarURL != nil,
+      hasCustomizedAvatar: hasCustomizedAvatar,
+      hasSelectedPhoto: selectedPhoto != nil,
+      sanitizedInitials: sanitizedInitials
+    )
+  }
+
+  private var isPrimaryActionDisabled: Bool {
+    if isUploading { return true }
+    switch avatarMode {
+    case .photo:
+      return selectedPhoto == nil
+    case .initials:
+      if existingAvatarURL != nil && !hasCustomizedAvatar {
+        return false
+      }
+      return sanitizedInitials.isEmpty
+    case .emblem:
+      return false
+    }
+  }
+
+  private var primaryButtonTitle: LocalizedStringResource {
+    if isUploading {
+      return LocalizedStringResource("Saving…", comment: "Progress button label while uploading onboarding avatar.")
+    }
+    return willUpload
+      ? LocalizedStringResource("Save & Continue", comment: "Button to upload selected onboarding avatar and advance.")
+      : LocalizedStringResource("Continue", comment: "Button to advance onboarding without uploading a new avatar.")
+  }
+
+  public var body: some View {
+    ScrollView {
+      VStack(spacing: Space.xxl) {
+        // Header
+        VStack(spacing: Space.sm) {
+          Text("Add a Profile Picture")
+            .appFont(AppTextRole.title2.weight(.bold))
+            .foregroundStyle(catbirdTheme.text(.primary))
+
+          Text("Choose a photo, pick a Catbird emblem, or create a monogram to help friends recognize you.")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Space.lg)
+        }
+        .padding(.top, Space.sm)
+
+        // Avatar Preview
+        VStack(spacing: Space.sm) {
+          avatarPreview
+            .frame(width: Self.previewDiameter, height: Self.previewDiameter)
+            .catbirdElevation(.floating)
+
+          if existingAvatarURL != nil && hasCustomizedAvatar && avatarMode != .photo {
+            Button("Keep Current Photo") {
+              customizedModes.removeAll()
+              avatarMode = .emblem
             }
+            .buttonStyle(.catbird(.quiet, size: .sm))
+            .disabled(isUploading)
+          }
         }
-    }
-    
-    private let availableSymbols = [
-        "bird.fill", "cat.fill", "dog.fill", "sparkles",
-        "star.fill", "heart.fill", "flame.fill", "bolt.fill",
-        "moon.stars.fill", "sun.max.fill", "leaf.fill", "paintbrush.fill",
-        "music.note", "camera.fill", "crown.fill", "globe.americas.fill"
-    ]
-    
-    private let symbolNames: [String: LocalizedStringResource] = [
-        "bird.fill": LocalizedStringResource("Bird", comment: "Avatar icon name."),
-        "cat.fill": LocalizedStringResource("Cat", comment: "Avatar icon name."),
-        "dog.fill": LocalizedStringResource("Dog", comment: "Avatar icon name."),
-        "sparkles": LocalizedStringResource("Sparkles", comment: "Avatar icon name."),
-        "star.fill": LocalizedStringResource("Star", comment: "Avatar icon name."),
-        "heart.fill": LocalizedStringResource("Heart", comment: "Avatar icon name."),
-        "flame.fill": LocalizedStringResource("Flame", comment: "Avatar icon name."),
-        "bolt.fill": LocalizedStringResource("Lightning Bolt", comment: "Avatar icon name."),
-        "moon.stars.fill": LocalizedStringResource("Moon and Stars", comment: "Avatar icon name."),
-        "sun.max.fill": LocalizedStringResource("Sun", comment: "Avatar icon name."),
-        "leaf.fill": LocalizedStringResource("Leaf", comment: "Avatar icon name."),
-        "paintbrush.fill": LocalizedStringResource("Paintbrush", comment: "Avatar icon name."),
-        "music.note": LocalizedStringResource("Music Note", comment: "Avatar icon name."),
-        "camera.fill": LocalizedStringResource("Camera", comment: "Avatar icon name."),
-        "crown.fill": LocalizedStringResource("Crown", comment: "Avatar icon name."),
-        "globe.americas.fill": LocalizedStringResource("Globe", comment: "Avatar icon name.")
-    ]
-    
-    private let availableColors: [(name: LocalizedStringResource, hex: String, color: Color)] = [
-        (LocalizedStringResource("Blue", comment: "Avatar background color name."), "#0A84FF", .blue),
-        (LocalizedStringResource("Purple", comment: "Avatar background color name."), "#AF52DE", .purple),
-        (LocalizedStringResource("Indigo", comment: "Avatar background color name."), "#5856D6", .indigo),
-        (LocalizedStringResource("Pink", comment: "Avatar background color name."), "#FF2D55", .pink),
-        (LocalizedStringResource("Orange", comment: "Avatar background color name."), "#FF9500", .orange),
-        (LocalizedStringResource("Teal", comment: "Avatar background color name."), "#30B0C7", .teal),
-        (LocalizedStringResource("Mint", comment: "Avatar background color name."), "#00C7BE", .mint),
-        (LocalizedStringResource("Green", comment: "Avatar background color name."), "#34C759", .green)
-    ]
-    
-    public init(onContinue: @escaping () -> Void, onSkip: @escaping () -> Void) {
-        self.onContinue = onContinue
-        self.onSkip = onSkip
-    }
-    
-    /// The account's current avatar, if it already has one.
-    private var existingAvatarURL: URL? {
-        appState.currentUserProfile?.finalAvatarURL()
-    }
-    
-    /// Uploads only a chosen photo, a customized avatar, or the designed avatar for an account without one.
-    private var willUpload: Bool {
-        if avatarMode == .photo { return selectedPhoto != nil }
-        return existingAvatarURL == nil || hasCustomizedSticker
-    }
-    
-    private var primaryButtonTitle: LocalizedStringResource {
-        if isUploading {
-            return LocalizedStringResource("Saving…", comment: "Progress button label while uploading onboarding avatar.")
+        .padding(.vertical, Space.sm)
+
+        // Mode Picker
+        Picker(selection: $avatarMode) {
+          ForEach(AvatarCreationMode.allCases) { mode in
+            Text(mode.localizedTitle).tag(mode)
+          }
+        } label: {
+          Text("Avatar Mode", comment: "Segmented control label for choosing emblem, initials, or photo avatar.")
         }
-        return willUpload
-            ? LocalizedStringResource("Save & Continue", comment: "Button to upload selected onboarding avatar and advance.")
-            : LocalizedStringResource("Continue", comment: "Button to advance onboarding without uploading a new avatar.")
-    }
-    
-    public var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Header
-                VStack(spacing: 8) {
-                    Text("Add a Profile Picture")
-                        .appFont(AppTextRole.title2)
-                        .fontWeight(.bold)
-                    
-                    Text("Choose a photo or build an avatar to help friends recognize you.")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                }
-                .padding(.top, 8)
-                
-                // Avatar Preview
-                avatarPreview
-                    .frame(width: 140, height: 140)
-                    .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 6)
-                    .padding(.vertical, 8)
-                
-                // Mode Picker
-                Picker(selection: $avatarMode) {
-                    ForEach(AvatarCreationMode.allCases) { mode in
-                        Text(mode.localizedTitle).tag(mode)
-                    }
-                } label: {
-                    Text("Avatar Mode", comment: "Segmented control label for choosing between designing an avatar or uploading a photo.")
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 24)
-                
-                // Mode-specific Controls
-                if avatarMode == .sticker {
-                    stickerControls
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
-                } else {
-                    photoControls
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                }
-                
-                // Error display
-                if let error = uploadErrorMessage {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(error)
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.red)
-                        }
-                        
-                        Button("Try Again") {
-                            saveAndContinue()
-                        }
-                        .buttonStyle(.catbird(.tonal, size: .sm))
-                    }
-                    .padding(.horizontal)
-                }
-                
-                // Actions
-                VStack(spacing: 12) {
-                    Button(action: saveAndContinue) {
-                        Text(primaryButtonTitle)
-                    }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isUploading))
-                    .disabled(avatarMode == .photo && selectedPhoto == nil)
-                    
-                    Button("Skip for Now") {
-                        onSkip()
-                    }
-                    .buttonStyle(.catbird(.quiet, size: .md))
-                    .disabled(isUploading)
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+        .pickerStyle(.segmented)
+        .disabled(isUploading)
+        .padding(.horizontal, Space.xxl)
+        .onChange(of: avatarMode) { _, newMode in
+          if newMode == .initials {
+            seedInitialsIfNeeded(useFallbackIfEmpty: true)
+          }
+        }
+
+        // Mode-specific Controls
+        Group {
+          switch avatarMode {
+          case .emblem:
+            emblemControls
+              .transition(.opacity)
+          case .initials:
+            initialsControls
+              .transition(.opacity)
+          case .photo:
+            photoControls
+              .transition(.opacity)
+          }
+        }
+        .disabled(isUploading)
+
+        // Error display
+        if let error = uploadErrorMessage {
+          CatbirdNotice(
+            tone: .danger,
+            message: Text(error),
+            actionTitle: Text("Try Again"),
+            action: {
+              saveAndContinue()
             }
+          )
+          .padding(.horizontal, Space.xxl)
         }
-        .animation(.easeInOut(duration: 0.25), value: avatarMode)
+
+        // Actions
+        VStack(spacing: Space.md) {
+          Button(action: saveAndContinue) {
+            Text(primaryButtonTitle)
+          }
+          .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isUploading))
+          .disabled(isPrimaryActionDisabled)
+
+          Button("Skip for Now") {
+            onSkip()
+          }
+          .buttonStyle(.catbird(.quiet, size: .md))
+          .disabled(isUploading)
+        }
+        .padding(.horizontal, Space.xxl)
+        .padding(.top, Space.md)
+        .padding(.bottom, Space.xxl)
+      }
     }
-    
-    // MARK: - Avatar Preview
-    
-    @ViewBuilder
-    private var avatarPreview: some View {
-        if avatarMode == .photo, let selectedPhoto {
-            Image(platformImage: selectedPhoto)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 140, height: 140)
-                .clipShape(Circle())
-                .overlay { Circle().stroke(Color.primary.opacity(0.1), lineWidth: 2) }
-        } else if avatarMode == .sticker, !hasCustomizedSticker, let existingAvatarURL {
-            ProfileAvatarView(url: existingAvatarURL, fallbackText: "", size: 140)
-                .overlay { Circle().stroke(Color.primary.opacity(0.1), lineWidth: 2) }
-                .accessibilityLabel("Your current profile picture")
-        } else {
-            let activeColor = availableColors.first(where: { $0.hex == selectedColorHex })?.color ?? .blue
-            Circle()
-                .fill(activeColor)
-                .overlay(
-                    Image(systemName: selectedSymbol)
-                        .font(.system(size: 60, weight: .semibold))
-                        .foregroundColor(.white)
-                )
-                .overlay { Circle().stroke(Color.white.opacity(0.3), lineWidth: 3) }
-        }
+    .catbirdAnimation(MotionIntent.enter, value: avatarMode)
+    .onAppear {
+      seedInitialsIfNeeded(useFallbackIfEmpty: false)
     }
-    
-    // MARK: - Sticker Controls
-    
-    private var stickerControls: some View {
-        VStack(spacing: 20) {
-            // Symbol Grid
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Select an Icon")
-                    .appFont(AppTextRole.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 24)
-                
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                    ForEach(availableSymbols, id: \.self) { symbol in
-                        Button {
-                            selectedSymbol = symbol
-                            hasCustomizedSticker = true
-                        } label: {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(selectedSymbol == symbol ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(selectedSymbol == symbol ? Color.accentColor : Color.clear, lineWidth: 2)
-                                    )
-                                
-                                Image(systemName: symbol)
-                                    .font(.system(size: 24, weight: .regular))
-                                    .foregroundColor(selectedSymbol == symbol ? .accentColor : .primary)
-                            }
-                            .frame(height: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(symbolNames[symbol] ?? LocalizedStringResource("Icon", comment: "Fallback accessibility label for an avatar icon.")))
-                        .accessibilityAddTraits(selectedSymbol == symbol ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 24)
-            }
-            
-            // Color Palette
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Select Background Color")
-                    .appFont(AppTextRole.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 24)
-                
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                    ForEach(availableColors, id: \.hex) { item in
-                        Button {
-                            selectedColorHex = item.hex
-                            hasCustomizedSticker = true
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(item.color)
-                                    .frame(width: 44, height: 44)
-                                
-                                if selectedColorHex == item.hex {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 16, weight: .bold))
-                                        .foregroundColor(.white)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("\(String(localized: item.name)) color", comment: "Accessibility label for avatar background color swatch — variable is the localized color name."))
-                        .accessibilityAddTraits(selectedColorHex == item.hex ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 24)
-            }
-        }
+    .onChange(of: appState.currentUserProfile?.displayName) { _, _ in
+      seedInitialsIfNeeded(useFallbackIfEmpty: false)
     }
-    
-    // MARK: - Photo Controls
-    
-    private var photoControls: some View {
-        VStack(spacing: 16) {
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                HStack(spacing: 8) {
-                    Image(systemName: "photo.on.rectangle")
-                    if selectedPhoto == nil {
-                        Text("Choose Photo from Library", comment: "Button to select an avatar photo from the user's photo library.")
-                    } else {
-                        Text("Choose Another Photo", comment: "Button to replace the currently selected avatar photo.")
-                    }
-                }
-            }
-            .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-            .padding(.horizontal, 24)
-            .onChange(of: selectedPhotoItem) { _, newItem in
-                Task {
-                    guard let newItem else { return }
-                    if let data = try? await newItem.loadTransferable(type: Data.self) {
-                        let downsampled = await Task.detached(priority: .userInitiated) {
-                            Self.downsampleAvatar(data: data, maxPixelSize: 1000)
-                        }.value
-                        if let downsampled {
-                            await MainActor.run {
-                                selectedPhoto = downsampled
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    .onChange(of: appState.currentUserProfile?.handle) { _, _ in
+      seedInitialsIfNeeded(useFallbackIfEmpty: false)
     }
-    
-    // MARK: - Save Action
-    
-    private func saveAndContinue() {
-        guard willUpload else {
-            onContinue()
-            return
+  }
+
+  // MARK: - Avatar Preview
+
+  @ViewBuilder
+  private var avatarPreview: some View {
+    if avatarMode == .photo, let selectedPhoto {
+      Image(platformImage: selectedPhoto)
+        .resizable()
+        .scaledToFill()
+        .frame(width: Self.previewDiameter, height: Self.previewDiameter)
+        .clipShape(Circle())
+        .overlay {
+          Circle().strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1.5)
         }
-        guard let client = appState.atProtoClient else {
-            logger.warning("No ATProtoClient available; advancing onboarding")
-            onContinue()
-            return
+        .accessibilityLabel(Text("Selected profile photo", comment: "Accessibility label for chosen avatar photo preview."))
+    } else if (!hasCustomizedAvatar || avatarMode == .photo), let existingAvatarURL {
+      ProfileAvatarView(url: existingAvatarURL, fallbackText: "", size: Self.previewDiameter)
+        .overlay {
+          Circle().strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1.5)
         }
-        
-        isUploading = true
-        uploadErrorMessage = nil
-        
-        Task {
-            do {
-                let photo = (avatarMode == .photo) ? selectedPhoto : nil
-                let stickerData = (avatarMode != .photo) ? renderStickerImage() : nil
-                
-                let imageData = try await Task.detached(priority: .userInitiated) { () -> Data in
-                    if let photo {
-                        if let jpeg = photo.jpegData(compressionQuality: 0.85) {
-                            return jpeg
-                        }
-                    } else if let stickerData {
-                        return stickerData
-                    }
-                    throw NSError(
-                        domain: "OnboardingAvatar",
-                        code: 400,
-                        userInfo: [NSLocalizedDescriptionKey: "Failed to render avatar image"]
-                    )
-                }.value
-                
-                let profileVM = ProfileViewModel(client: client, userDID: appState.userDID, currentUserDID: appState.userDID)
-                
-                let blob = try await profileVM.uploadImageBlob(imageData)
-                try await profileVM.updateProfile(avatar: blob)
-                
-                await MainActor.run {
-                    isUploading = false
-                    hasSavedAvatar = true
-                    logger.info("Successfully updated avatar in onboarding")
-                    onContinue()
-                }
-            } catch {
-                await MainActor.run {
-                    isUploading = false
-                    uploadErrorMessage = UserFacingError.message(
-                        for: error,
-                        action: String(localized: "save your profile picture", comment: "Action phrase in error message when saving onboarding avatar fails.")
-                    )
-                    logger.error("Avatar upload failed: \(error)")
-                }
-            }
-        }
+        .accessibilityLabel(Text("Your current profile picture", comment: "Accessibility label for existing avatar preview."))
+    } else {
+      OnboardingAvatarArtworkView(
+        artwork: currentArtwork,
+        diameter: Self.previewDiameter
+      )
+      .overlay {
+        Circle().strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1.5)
+      }
+      .catbirdAnimation(MotionIntent.instant, value: selectedGradient)
+      .catbirdAnimation(MotionIntent.instant, value: selectedEmblem)
+      .accessibilityLabel(previewAccessibilityLabel)
     }
-    
-    @MainActor
-    private func renderStickerImage() -> Data? {
-        let activeColor = availableColors.first(where: { $0.hex == selectedColorHex })?.color ?? .blue
-        
-        let stickerView = Circle()
-            .fill(activeColor)
-            .frame(width: 512, height: 512)
-            .overlay(
-                Image(systemName: selectedSymbol)
-                    .font(.system(size: 240, weight: .semibold)) // fixed raster for uploaded avatar: must not scale
-                    .foregroundColor(.white)
+  }
+
+  private var previewAccessibilityLabel: Text {
+    switch avatarMode {
+    case .emblem, .photo:
+      Text(
+        "\(String(localized: selectedEmblem.localizedName)) emblem on \(String(localized: selectedGradient.localizedName)) gradient",
+        comment: "Accessibility label describing the live vector emblem avatar preview."
+      )
+    case .initials:
+      if sanitizedInitials.isEmpty {
+        Text(
+          "Empty monogram on \(String(localized: selectedGradient.localizedName)) gradient",
+          comment: "Accessibility label describing an empty initials avatar preview."
+        )
+      } else {
+        Text(
+          "Monogram \(sanitizedInitials) on \(String(localized: selectedGradient.localizedName)) gradient",
+          comment: "Accessibility label describing the live initials avatar preview."
+        )
+      }
+    }
+  }
+
+  // MARK: - Emblem Controls
+
+  private var emblemControls: some View {
+    VStack(spacing: Space.xl) {
+      VStack(alignment: .leading, spacing: Space.md) {
+        Text("Select an Emblem")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, Space.xxl)
+
+        LazyVGrid(
+          columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: 4),
+          spacing: Space.md
+        ) {
+          ForEach(OnboardingAvatarEmblem.allCases) { emblem in
+            let isSelected = selectedEmblem == emblem && (existingAvatarURL == nil || hasCustomizedAvatar)
+            Button {
+              selectedEmblem = emblem
+              customizedModes.insert(avatarMode)
+            } label: {
+              ZStack {
+                Radius.md.shape
+                  .fill(isSelected ? catbirdTheme.surface(.elevated) : catbirdTheme.surface(.card))
+                Radius.md.shape
+                  .strokeBorder(
+                    isSelected ? catbirdTheme.accentChrome : catbirdTheme.border(.subtle),
+                    lineWidth: isSelected ? 2 : 1
+                  )
+
+                OnboardingAvatarEmblemShape(emblem: emblem)
+                  .fill(
+                    isSelected ? catbirdTheme.accentText : catbirdTheme.text(.primary),
+                    style: FillStyle(eoFill: true)
+                  )
+                  .frame(width: IconSize.lg, height: IconSize.lg)
+              }
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: Self.emblemTileHeight)
+              .contentShape(Radius.md.shape)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(emblem.localizedName))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+          }
+        }
+        .padding(.horizontal, Space.xxl)
+      }
+
+      gradientPaletteSection
+    }
+  }
+
+  // MARK: - Initials Controls
+
+  private var initialsControls: some View {
+    VStack(spacing: Space.xl) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
+          Text("Monogram Letters")
+            .appFont(AppTextRole.caption.weight(.semibold))
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .accessibilityAddTraits(.isHeader)
+
+          Spacer(minLength: 0)
+
+          if !derivedProfileInitials.isEmpty && sanitizedInitials != derivedProfileInitials {
+            Button("Reset") {
+              customInitials = derivedProfileInitials
+              hasEditedInitials = false
+              customizedModes.insert(avatarMode)
+            }
+            .buttonStyle(.catbird(.quiet, size: .sm))
+          }
+        }
+
+        initialsInputField
+
+        Text("Enter 1–2 letters or numbers. Symbols and emoji are omitted automatically.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+      }
+      .padding(.horizontal, Space.xxl)
+
+      gradientPaletteSection
+    }
+  }
+
+  private var initialsBinding: Binding<String> {
+    Binding(
+      get: { customInitials },
+      set: { newValue in
+        customInitials = OnboardingAvatarInitials.sanitize(newValue)
+        hasEditedInitials = true
+        customizedModes.insert(avatarMode)
+      }
+    )
+  }
+
+  private var initialsInputField: some View {
+    makeInitialsTextField()
+  }
+
+  private func makeInitialsTextField() -> some View {
+    #if os(iOS)
+    CatbirdTextField(
+      text: initialsBinding,
+      prompt: String(localized: "e.g. CB", comment: "Placeholder for 1-2 character avatar monogram input."),
+      label: String(localized: "Avatar initials", comment: "Accessibility label for monogram input field."),
+      validationError: sanitizedInitials.isEmpty
+        ? String(localized: "Enter 1 or 2 letters or numbers.", comment: "Validation message when monogram field is empty.")
+        : nil,
+      autocorrectionDisabled: true,
+      keyboardType: .default,
+      autocapitalization: .characters,
+      submitLabel: .done
+    )
+    #else
+    CatbirdTextField(
+      text: initialsBinding,
+      prompt: String(localized: "e.g. CB", comment: "Placeholder for 1-2 character avatar monogram input."),
+      label: String(localized: "Avatar initials", comment: "Accessibility label for monogram input field."),
+      validationError: sanitizedInitials.isEmpty
+        ? String(localized: "Enter 1 or 2 letters or numbers.", comment: "Validation message when monogram field is empty.")
+        : nil,
+      autocorrectionDisabled: true,
+      submitLabel: .done
+    )
+    #endif
+  }
+
+  // MARK: - Brand Gradient Palette
+
+  private var gradientPaletteSection: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      Text("Select Background")
+        .appFont(AppTextRole.caption.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .accessibilityAddTraits(.isHeader)
+        .padding(.horizontal, Space.xxl)
+
+      LazyVGrid(
+        columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: 4),
+        spacing: Space.md
+      ) {
+        ForEach(OnboardingAvatarGradient.allCases) { gradient in
+          let isSelected = selectedGradient == gradient && (existingAvatarURL == nil || hasCustomizedAvatar)
+          Button {
+            selectedGradient = gradient
+            customizedModes.insert(avatarMode)
+          } label: {
+            ZStack {
+              if isSelected {
+                Circle()
+                  .strokeBorder(catbirdTheme.accentChrome, lineWidth: 2.5)
+                  .frame(width: ControlHeight.lg, height: ControlHeight.lg)
+              }
+
+              Circle()
+                .fill(gradient.linearGradient)
+                .frame(width: ControlHeight.md, height: ControlHeight.md)
+
+              if isSelected {
+                Image(systemName: "checkmark")
+                  .catbirdSymbol(.compact, weight: .bold)
+                  .foregroundStyle(gradient.foregroundColor)
+                  .accessibilityHidden(true)
+              }
+            }
+            .frame(minWidth: ControlHeight.lg, minHeight: ControlHeight.lg)
+            .contentShape(Circle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(
+            Text(
+              "\(String(localized: gradient.localizedName)) background",
+              comment: "Accessibility label for avatar gradient swatch — variable is the localized gradient name."
             )
-        
-        let renderer = ImageRenderer(content: stickerView)
-        renderer.scale = 1.0
-        #if os(iOS)
-        let size = CGSize(width: 512, height: 512)
-        if let uiImage = renderer.uiImage {
-            return uiImage.pngData()
+          )
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
-        
-        // Fallback to UIGraphicsImageRenderer
-        let uiRenderer = UIGraphicsImageRenderer(size: size)
-        let image = uiRenderer.image { ctx in
-            let uiColor = UIColor(activeColor)
-            uiColor.setFill()
-            ctx.cgContext.fillEllipse(in: CGRect(origin: .zero, size: size))
-            
-            let config = UIImage.SymbolConfiguration(pointSize: 220, weight: .semibold)
-            if let symbolImage = UIImage(systemName: selectedSymbol, withConfiguration: config)?
-                .withTintColor(.white, renderingMode: .alwaysOriginal) {
-                let origin = CGPoint(
-                    x: (size.width - symbolImage.size.width) / 2,
-                    y: (size.height - symbolImage.size.height) / 2
-                )
-                symbolImage.draw(at: origin)
+      }
+      .padding(.horizontal, Space.xxl)
+    }
+  }
+
+  // MARK: - Photo Controls
+
+  private var photoControls: some View {
+    VStack(spacing: Space.lg) {
+      PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "photo.on.rectangle")
+            .catbirdSymbol(.row)
+            .accessibilityHidden(true)
+          if selectedPhoto == nil {
+            Text("Choose Photo from Library", comment: "Button to select an avatar photo from the user's photo library.")
+          } else {
+            Text("Choose Another Photo", comment: "Button to replace the currently selected avatar photo.")
+          }
+        }
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+      .padding(.horizontal, Space.xxl)
+      .onChange(of: selectedPhotoItem) { _, newItem in
+        Task {
+          guard let newItem else { return }
+          if let data = try? await newItem.loadTransferable(type: Data.self) {
+            let downsampledCGImage = await Task.detached(priority: .userInitiated) {
+              Self.downsampleAvatarCGImage(
+                data: data,
+                maxPixelSize: CGFloat(OnboardingAvatarRenderer.exportPixelSize)
+              )
+            }.value
+            await MainActor.run {
+              if let downsampledCGImage {
+                selectedPhoto = Self.platformImage(from: downsampledCGImage)
+              } else {
+                selectedPhoto = PlatformImage(data: data)
+              }
             }
+          }
         }
-        return image.pngData()
-        #elseif os(macOS)
-        return renderer.nsImage?.pngImageData()
-        #endif
+      }
     }
-    
-    // MARK: - Image Processing Helper
-    
-    private static func downsampleAvatar(data: Data, maxPixelSize: CGFloat = 1000) -> UIImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceShouldCache: false
-        ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
-            return UIImage(data: data)
-        }
-        let downsampleOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) else {
-            return UIImage(data: data)
-        }
-        #if os(iOS)
-        return UIImage(cgImage: cgImage)
-        #else
-        // A zero size makes NSImage use the thumbnail's pixel dimensions.
-        return UIImage(cgImage: cgImage, size: .zero)
-        #endif
+  }
+
+  // MARK: - Helpers
+
+  private func seedInitialsIfNeeded(useFallbackIfEmpty: Bool) {
+    guard !hasEditedInitials else { return }
+    let derived = derivedProfileInitials
+    if !derived.isEmpty {
+      customInitials = derived
+    } else if useFallbackIfEmpty && customInitials.isEmpty {
+      customInitials = Self.fallbackInitials
     }
+  }
+
+  // MARK: - Save Action
+
+  private func saveAndContinue() {
+    guard willUpload else {
+      onContinue()
+      return
+    }
+    guard let client = appState.atProtoClient else {
+      logger.warning("No ATProtoClient available; advancing onboarding")
+      onContinue()
+      return
+    }
+
+    isUploading = true
+    uploadErrorMessage = nil
+
+    let photoCGImage: CGImage? = {
+      guard avatarMode == .photo, let photo = selectedPhoto else { return nil }
+      #if os(iOS)
+      return photo.cgImage
+      #elseif os(macOS)
+      return photo.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      #endif
+    }()
+    let fallbackPhotoData: Data? = (avatarMode == .photo && photoCGImage == nil)
+      ? selectedPhoto?.jpegData(compressionQuality: 0.85)
+      : nil
+    let artwork = (avatarMode != .photo) ? currentArtwork : nil
+
+    Task {
+      do {
+        let imageData = try await Task.detached(priority: .userInitiated) { () -> Data in
+          if let photoCGImage,
+             let jpeg = OnboardingAvatarRenderer.encode(cgImage: photoCGImage, utType: .jpeg, quality: 0.85)
+          {
+            return jpeg
+          }
+          if let fallbackPhotoData {
+            return fallbackPhotoData
+          }
+          if let artwork,
+             let rendered = OnboardingAvatarRenderer.renderImageData(for: artwork)
+          {
+            return rendered
+          }
+          throw NSError(
+            domain: "OnboardingAvatar",
+            code: 400,
+            userInfo: [NSLocalizedDescriptionKey: "Failed to render avatar image"]
+          )
+        }.value
+
+        let profileVM = ProfileViewModel(
+          client: client,
+          userDID: appState.userDID,
+          currentUserDID: appState.userDID
+        )
+
+        let blob = try await profileVM.uploadImageBlob(imageData)
+        try await profileVM.updateProfile(avatar: blob)
+
+        await MainActor.run {
+          isUploading = false
+          hasSavedAvatar = true
+          logger.info("Successfully updated avatar in onboarding")
+          onContinue()
+        }
+      } catch {
+        await MainActor.run {
+          isUploading = false
+          uploadErrorMessage = UserFacingError.message(
+            for: error,
+            action: String(
+              localized: "save your profile picture",
+              comment: "Action phrase in error message when saving onboarding avatar fails."
+            )
+          )
+          logger.error("Avatar upload failed: \(error)")
+        }
+      }
+    }
+  }
+
+  // MARK: - Image Processing Helper
+
+  private static func downsampleAvatarCGImage(
+    data: Data,
+    maxPixelSize: CGFloat = CGFloat(OnboardingAvatarRenderer.exportPixelSize)
+  ) -> CGImage? {
+    let options: [CFString: Any] = [
+      kCGImageSourceShouldCache: false,
+    ]
+    guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
+      return nil
+    }
+    let downsampleOptions: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary)
+  }
+
+  private static func platformImage(from cgImage: CGImage) -> PlatformImage {
+    #if os(iOS)
+    return PlatformImage(cgImage: cgImage)
+    #else
+    // A zero size makes NSImage use the thumbnail's pixel dimensions.
+    return PlatformImage(cgImage: cgImage, size: .zero)
+    #endif
+  }
 }

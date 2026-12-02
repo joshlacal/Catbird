@@ -40,7 +40,22 @@ struct ExternalEmbedView: View {
     @Environment(\.containerViewportSize) private var containerViewportSize
     @Environment(\.displayScale) private var displayScale
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+    @Environment(\.embedCornerRadius) private var embedCornerRadius
     @State private var hostingWindowSize = CGSize.zero
+
+    private var thumbnailRadius: Radius {
+        ConcentricCornerRadius.inner(
+            outer: embedCornerRadius,
+            inset: ConcentricCornerRadius.externalCardPadding
+        )
+    }
+
+    private var authorityPillRadius: Radius {
+        ConcentricCornerRadius.inner(
+            outer: thumbnailRadius,
+            inset: ConcentricCornerRadius.mediaOverlayInset
+        )
+    }
     @State private var videoModel: VideoModel?
     @State private var gifError: String?
     @State private var isLoadingGif: Bool = false
@@ -314,11 +329,11 @@ struct ExternalEmbedView: View {
                 text: String(localized: "GIF", comment: "Short badge indicating animated GIF media"),
                 isLarge: appState.appSettings.largerAltTextBadges
             )
-                .padding(10)
+                .padding(Space.sm)
                 .allowsHitTesting(false)
                 .accessibilityLabel("Animated GIF")
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .catbirdClip(embedCornerRadius)
     }
 
     /// Placeholder shown while a GIF is being validated, using the thumbnail to prevent a flash to the link card
@@ -346,7 +361,7 @@ struct ExternalEmbedView: View {
         .aspectRatio(gifAspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .frame(maxHeight: mediaMaximumHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .catbirdClip(embedCornerRadius)
     }
     
     @ViewBuilder
@@ -359,14 +374,14 @@ struct ExternalEmbedView: View {
         .aspectRatio(videoModel.aspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .frame(maxHeight: mediaMaximumHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .catbirdClip(embedCornerRadius)
     }
     
     @ViewBuilder
     private func webViewEmbedContent(url: URL, embedType: ExternalMediaType) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Space.xs) {
             EmbeddedMediaWebView(url: url, embedType: embedType, shouldBlur: shouldBlur)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .catbirdClip(embedCornerRadius)
             // Hide embed button
             HStack {
                 Spacer()
@@ -376,15 +391,17 @@ struct ExternalEmbedView: View {
                     }
                     invalidateFeedRowHeight?()
                 }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.xs) {
                         Image(systemName: "minus.rectangle.fill")
                             .imageScale(.small)
                         Text("Hide Embed")
                             .appFont(AppTextRole.caption)
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xs)
+                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("externalEmbed.hide")
@@ -402,12 +419,12 @@ struct ExternalEmbedView: View {
         }()
 
         // The enclosing media gate conceals this card; no shouldBlur checks here.
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             thumbnailImageContent
             linkDetails
         }
-        .padding(6)
-        .feedEmbedCardStyle()
+        .padding(ConcentricCornerRadius.externalCardPadding)
+        .feedEmbedCardStyle(contentInset: ConcentricCornerRadius.externalCardPadding)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -435,7 +452,7 @@ struct ExternalEmbedView: View {
                 contentMode: .aspectFill
             )
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 7, style: .circular)
+                thumbnailRadius.shape
                     .fill(Color.clear)
                     .aspectRatio(1.91 / 1, contentMode: .fit)
                     .overlay(
@@ -461,25 +478,23 @@ struct ExternalEmbedView: View {
                                 .pipeline(ImageLoadingManager.shared.pipeline)
                             }
                         }
-                        .cornerRadius(7)
                     )
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .catbirdClip(thumbnailRadius)
                 
                 Text(external.uri.authority)
                     .appFont(AppTextRole.caption)
                     .lineLimit(1)
                     .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.7))
-                    .cornerRadius(10)
-                    .padding(8)
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xs)
+                    .background(Color.black.opacity(0.7), in: authorityPillRadius.shape)
+                    .padding(ConcentricCornerRadius.mediaOverlayInset)
             }
             .frame(maxWidth: .infinity)
         } else {
             // Keep the existing non-image implementation
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: Space.sm) {
                 Image(systemName: "arrow.up.right.square")
                     .resizable()
                     .scaledToFit()
@@ -490,39 +505,8 @@ struct ExternalEmbedView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(6)
+            .padding(Space.sm)
         }
-    }
-    
-    // New Blur Toggle Button
-    @ViewBuilder
-    private var blurToggleButton: some View {
-        CatbirdIconButton(
-            systemImage: isBlurred ? "eye.slash.fill" : "eye.fill",
-            label: isBlurred ? Text("Show image") : Text("Hide image"),
-            kind: .glass,
-            size: .sm
-        ) {
-            withAnimation {
-                isBlurred.toggle()
-            }
-        }
-        .padding(Space.sm)
-        .zIndex(2) // Ensure button is above the blur
-    }
-    
-    // Sensitive Content Overlay
-    @ViewBuilder
-    private var sensitiveContentOverlay: some View {
-        VStack {
-            Text("Sensitive Content")
-                .foregroundColor(.white)
-                .padding(6)
-                .background(Color.black.opacity(0.7))
-                .cornerRadius(10)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .zIndex(1)
     }
     
 
@@ -883,82 +867,8 @@ struct ExternalEmbedView: View {
     
     
     @ViewBuilder
-    private var blurOverlay: some View {
-        if isBlurred {
-            VStack {
-                Text("Sensitive Content")
-                    .foregroundColor(.white)
-                    .padding(6)
-                    .background(Color.black.opacity(0.7))
-                    .cornerRadius(10)
-                Text("Tap to reveal")
-                    .foregroundColor(.white)
-                    .appFont(AppTextRole.caption)
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private var linkCardView: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            thumbnailImage
-            linkDetails
-        }
-    }
-    
-    @ViewBuilder
-    private var thumbnailImage: some View {
-        if let thumbURL = URL(string: external.thumb?.uriString() ?? "") {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 7, style: .circular)
-                    .fill(Color.clear)
-                    .aspectRatio(1.91 / 1, contentMode: .fit)
-                    .overlay(
-                        LazyImage(url: thumbURL) { state in
-                            if let image = state.image {
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(maxWidth: .infinity)
-                                    .clipped()
-                            } else {
-                                // Don't show spinner for chat embeds - just use empty view
-                                EmptyView()
-                            }
-                        }
-                            .cornerRadius(7)
-                    )
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                
-                Text(external.uri.authority)
-                    .appFont(AppTextRole.caption)
-                    .lineLimit(1)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.7))
-                    .cornerRadius(10)
-                    .padding(8)
-            }
-            .frame(maxWidth: .infinity)
-        } else {
-            HStack(alignment: .center) {
-                Image(systemName: "arrow.up.right.square")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundColor(.gray)
-                    .frame(width: 20, height: 20)
-                Text(external.uri.authority)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(6)
-        }
-    }
-    
-    @ViewBuilder
     private var linkDetails: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             if !external.title.isEmpty {
                 Text(external.title)
                     .appFont(AppTextRole.headline)
@@ -979,17 +889,17 @@ struct ExternalEmbedView: View {
                let url = destinationURL,
                let embedType = ExternalMediaType.detect(from: url),
                shouldShowWebViewEmbed(for: embedType) {
-                HStack(spacing: 4) {
+                HStack(spacing: Space.xs) {
                     Image(systemName: "play.rectangle")
                         .imageScale(.small)
                     Text(embedTypeLabel(embedType))
                         .appFont(AppTextRole.caption)
                 }
                 .foregroundStyle(.secondary)
-                .padding(.top, 2)
+                .padding(.top, Space.hairline)
             }
         }
-        .padding(6)
+        .padding(Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
@@ -1015,18 +925,6 @@ struct ExternalEmbedView: View {
             return "Flickr"
         case .bandcamp:
             return "Bandcamp"
-        }
-    }
-    
-    private func handleTap() {
-        if isBlurred {
-            // Simply remove blur when tapped while blurred
-            withAnimation {
-                isBlurred = false
-            }
-        } else if let url = destinationURL {
-            // Handle URL tap when content is visible
-            _ = sceneContext.urlHandler.handle(url)
         }
     }
 
@@ -1122,29 +1020,19 @@ struct ExternalEmbedView: View {
                 .foregroundStyle(Color.accentColor)
             }
         }
-        .padding(12)
-        .background(Color.gray.opacity(0.1))
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.orange.opacity(0.3), lineWidth: 1)
-        )
+        .padding(Space.md)
+        .catbirdCard(.notice(.warning), radius: embedCornerRadius)
     }
     
     /// View shown when external media is blocked
     @ViewBuilder
     private var blockedExternalMediaView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.sm) {
             blockedMediaHeader
             blockedMediaButtons
         }
-        .padding(12)
-        .background(Color.gray.opacity(0.1))
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.gray.opacity(0.3), lineWidth: 1)
-        )
+        .padding(Space.md)
+        .catbirdCard(.embed, radius: embedCornerRadius)
     }
     
     @ViewBuilder

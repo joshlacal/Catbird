@@ -4,7 +4,18 @@ import SwiftUI
 
 /// Sheet for browsing, restoring, and deleting saved post drafts.
 struct DraftsListView: View {
+  let appState: AppState
+  var onSelectDraft: ((DraftPostViewModel) -> Void)?
+
+  var body: some View {
+    DraftsListContent(appState: appState, onSelectDraft: onSelectDraft)
+      .applyTheme(appState.themeManager)
+  }
+}
+
+private struct DraftsListContent: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
   let appState: AppState
 
   @State private var isLoading = true
@@ -20,6 +31,14 @@ struct DraftsListView: View {
     appState.composerDraftManager.savedDrafts
   }
 
+  private var isSyncEnabled: Bool {
+    appState.composerDraftManager.isDraftSyncEnabled
+  }
+
+  private var syncIssue: String? {
+    appState.composerDraftManager.draftSyncIssue
+  }
+
   var body: some View {
     NavigationStack {
       Group {
@@ -33,9 +52,7 @@ struct DraftsListView: View {
         }
       }
       .navigationTitle("Drafts")
-      #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .modifier(DraftsNavigationChromeModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Close") {
@@ -116,28 +133,62 @@ struct DraftsListView: View {
   }
 
   private var emptyState: some View {
-    VStack(spacing: 16) {
+    VStack(spacing: Space.lg) {
       ContentUnavailableView {
         Label("No Drafts", systemImage: "square.and.pencil")
       } description: {
         Text("When you save a post for later, it will appear here.")
       }
-      syncStatus
-        .padding()
+      emptySyncStatus
+        .padding(.horizontal, Space.screenMargin)
     }
   }
 
   private var draftsList: some View {
     List {
-      Section { syncStatus }
+      if !isSyncEnabled {
+        Section {
+          Button {
+            confirmsSync = true
+          } label: {
+            HStack(spacing: Space.sm) {
+              Image(systemName: "icloud.and.arrow.up")
+                .catbirdSymbol(.compact)
+              Text("Sync with Bluesky")
+                .appFont(AppTextRole.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 0)
+            }
+            .foregroundStyle(theme.accentText)
+            .frame(minHeight: ControlHeight.minHitTarget)
+          }
+        }
+      } else if let issue = syncIssue {
+        Section {
+          CatbirdNotice(
+            tone: .warning,
+            message: Text(issue),
+            actionTitle: Text("Retry"),
+            action: {
+              Task { await loadDrafts() }
+            }
+          )
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+        }
+      }
+
       Section {
         ForEach(drafts) { draft in
           Button {
             selectDraft(draft)
           } label: {
-            DraftRow(draft: draft)
+            DraftRow(draft: draft, isSyncEnabled: isSyncEnabled)
           }
           .buttonStyle(.plain)
+          .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+            dimensions[.leading]
+          }
           .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
               draftToDelete = draft
@@ -146,11 +197,12 @@ struct DraftsListView: View {
             }
           }
           .contextMenu {
-            if draft.circleName == nil, draft.recoveryReason != nil || draft.syncIssue != nil {
+            if draft.canSyncToBluesky,
+               draft.recoveryReason != nil || draft.syncIssue != nil || draft.isLocalOnly {
               Button("Save New Copy to Bluesky", systemImage: "icloud.and.arrow.up") {
                 draftToCopy = draft
               }
-              .disabled(!appState.composerDraftManager.isDraftSyncEnabled)
+              .disabled(!isSyncEnabled)
             }
             Button {
               selectDraft(draft)
@@ -165,8 +217,10 @@ struct DraftsListView: View {
           }
         }
       } footer: {
-        if appState.composerDraftManager.isDraftSyncEnabled {
+        if isSyncEnabled {
           Text("Drafts sync with your Bluesky account. Photos and videos stay in the app and installation where they were added, even on the same phone.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.tertiary))
         }
       }
     }
@@ -174,19 +228,33 @@ struct DraftsListView: View {
   }
 
   @ViewBuilder
-  private var syncStatus: some View {
-    if appState.composerDraftManager.isDraftSyncEnabled {
-      if let issue = appState.composerDraftManager.draftSyncIssue {
-        Label(issue, systemImage: "icloud.slash")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
+  private var emptySyncStatus: some View {
+    if isSyncEnabled {
+      if let issue = syncIssue {
+        CatbirdNotice(
+          tone: .warning,
+          message: Text(issue),
+          actionTitle: Text("Retry"),
+          action: {
+            Task { await loadDrafts() }
+          }
+        )
       } else {
-        Label("Bluesky draft sync is on", systemImage: "icloud")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
+        HStack(spacing: Space.xs) {
+          Image(systemName: "icloud")
+            .catbirdSymbol(.inline)
+          Text("Bluesky draft sync is on")
+            .appFont(AppTextRole.footnote)
+        }
+        .foregroundStyle(theme.text(.secondary))
       }
     } else {
-      Button("Sync with Bluesky", systemImage: "icloud.and.arrow.up") { confirmsSync = true }
+      Button {
+        confirmsSync = true
+      } label: {
+        Label("Sync with Bluesky", systemImage: "icloud.and.arrow.up")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md))
     }
   }
 
@@ -214,7 +282,17 @@ struct DraftsListView: View {
   }
 }
 
-// MARK: - List Style
+// MARK: - Platform Chrome Modifiers
+
+private struct DraftsNavigationChromeModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.navigationBarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
+  }
+}
 
 private struct DraftsListStyleModifier: ViewModifier {
   func body(content: Content) -> some View {
@@ -229,30 +307,35 @@ private struct DraftsListStyleModifier: ViewModifier {
 // MARK: - Draft Row
 
 private struct DraftRow: View {
+  @Environment(\.catbirdTheme) private var theme
   let draft: DraftPostViewModel
+  let isSyncEnabled: Bool
+
+  private var displayPreview: String {
+    draft.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 
   var body: some View {
-    HStack(alignment: .top, spacing: 12) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(draft.previewText)
-          .appFont(AppTextRole.body)
-          .lineLimit(3)
-          .foregroundStyle(.primary)
-          .multilineTextAlignment(.leading)
+    HStack(alignment: .top, spacing: Space.md) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        if !displayPreview.isEmpty {
+          Text(displayPreview)
+            .appFont(AppTextRole.body)
+            .lineLimit(3)
+            .foregroundStyle(draft.hasBodyText ? theme.text(.primary) : theme.text(.secondary))
+            .multilineTextAlignment(.leading)
+        }
 
         if hasBadges {
           badgeRow
         }
 
         if let reason = draft.recoveryReason {
-          Label(reason, systemImage: "externaldrive")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+          rowNotice(reason, systemImage: "exclamationmark.circle", isWarning: true)
         } else if let issue = draft.syncIssue {
-          Text(issue)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+          rowNotice(issue, systemImage: "icloud.slash", isWarning: true)
         }
+
         footerRow
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,8 +348,21 @@ private struct DraftRow: View {
         )
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
+  }
+
+  private func rowNotice(_ text: String, systemImage: String, isWarning: Bool) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+      Image(systemName: systemImage)
+        .catbirdSymbol(.inline)
+        .foregroundStyle(isWarning ? theme.semantic(.warning) : theme.text(.secondary))
+        .accessibilityHidden(true)
+      Text(text)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   private var hasBadges: Bool {
@@ -276,90 +372,75 @@ private struct DraftRow: View {
   }
 
   private var badgeRow: some View {
-    HStack(spacing: 10) {
+    FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
       if let circleName = draft.circleName {
-        DraftBadge(verbatim: circleName, systemImage: "person.2.fill")
+        CatbirdBadge(Text(verbatim: circleName), systemImage: "person.2.fill", tone: .accent)
       }
       if draft.isReply {
-        DraftBadge(
-          text: LocalizedStringResource("Reply", comment: "Badge on a saved draft indicating it is a reply"),
-          systemImage: "arrowshape.turn.up.left"
+        CatbirdBadge(
+          Text(LocalizedStringResource("Reply", comment: "Badge on a saved draft indicating it is a reply")),
+          systemImage: "arrowshape.turn.up.left",
+          tone: .neutral
         )
       }
       if draft.isQuote {
-        DraftBadge(
-          text: LocalizedStringResource("Quote", comment: "Badge on a saved draft indicating it quotes another post"),
-          systemImage: "quote.opening"
+        CatbirdBadge(
+          Text(LocalizedStringResource("Quote", comment: "Badge on a saved draft indicating it quotes another post")),
+          systemImage: "quote.opening",
+          tone: .neutral
         )
       }
       if draft.isThread {
-        DraftBadge(
-          text: LocalizedStringResource("Thread · \(draft.postCount) posts", comment: "Badge on a saved draft indicating a multi-post thread; variable is number of posts"),
-          systemImage: "text.line.first.and.arrowtriangle.forward"
+        CatbirdBadge(
+          Text(LocalizedStringResource("Thread · \(draft.postCount) posts", comment: "Badge on a saved draft indicating a multi-post thread; variable is number of posts")),
+          systemImage: "text.line.first.and.arrowtriangle.forward",
+          tone: .neutral
         )
       }
       if draft.hasMedia && draft.thumbnailURLs.isEmpty && draft.remoteMediaDeviceName == nil {
-        DraftBadge(
-          text: draft.hasVideo
-            ? LocalizedStringResource("Video", comment: "Badge on a saved draft indicating attached video")
-            : LocalizedStringResource("Media", comment: "Badge on a saved draft indicating attached photos"),
-          systemImage: draft.hasVideo ? "video" : "photo"
+        CatbirdBadge(
+          Text(
+            draft.hasVideo
+              ? LocalizedStringResource("Video", comment: "Badge on a saved draft indicating attached video")
+              : LocalizedStringResource("Media", comment: "Badge on a saved draft indicating attached photos")
+          ),
+          systemImage: draft.hasVideo ? "video" : "photo",
+          tone: .neutral
         )
       }
       if let deviceName = draft.remoteMediaDeviceName {
-        DraftBadge(
-          text: LocalizedStringResource("Media on \(deviceName)", comment: "Badge on a synced draft whose media lives on another device; variable is device name"),
-          systemImage: "iphone.and.arrow.forward"
+        CatbirdBadge(
+          Text(LocalizedStringResource("Media on \(deviceName)", comment: "Badge on a synced draft whose media lives on another device; variable is device name")),
+          systemImage: "iphone.and.arrow.forward",
+          tone: .warning
         )
-        .foregroundStyle(.orange)
       }
     }
   }
 
   private var footerRow: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       Text(draft.modifiedDate, format: .relative(presentation: .named))
       if draft.isSynced {
         Image(systemName: "checkmark.icloud")
+          .catbirdSymbol(.inline)
           .accessibilityLabel("Synced")
+      } else if isSyncEnabled, draft.isLocalOnly, draft.circleName == nil,
+                draft.recoveryReason == nil, draft.syncIssue == nil {
+        Text(verbatim: "·")
+          .accessibilityHidden(true)
+        Text("On this device")
       }
     }
     .appFont(AppTextRole.caption)
-    .foregroundStyle(.tertiary)
-  }
-}
-
-private struct DraftBadge: View {
-  let text: Text
-  let systemImage: String
-
-  init(text: LocalizedStringResource, systemImage: String) {
-    self.text = Text(text)
-    self.systemImage = systemImage
-  }
-
-  init(verbatim: String, systemImage: String) {
-    self.text = Text(verbatim: verbatim)
-    self.systemImage = systemImage
-  }
-
-  var body: some View {
-    Label {
-      text
-    } icon: {
-      Image(systemName: systemImage)
-    }
-    .appFont(AppTextRole.caption)
-    .labelStyle(.titleAndIcon)
-    .imageScale(.small)
-    .foregroundStyle(.secondary)
-    .lineLimit(1)
+    .foregroundStyle(theme.text(.tertiary))
   }
 }
 
 // MARK: - Thumbnail
 
 private struct DraftThumbnail: View {
+  @Environment(\.catbirdTheme) private var theme
   let url: URL
   let extraCount: Int
   let showsVideoGlyph: Bool
@@ -377,32 +458,32 @@ private struct DraftThumbnail: View {
             .aspectRatio(contentMode: .fill)
         } else {
           Rectangle()
-            .fill(.quaternary)
+            .fill(theme.surface(.elevated))
             .overlay {
               Image(systemName: showsVideoGlyph ? "video" : "photo")
-                .foregroundStyle(.secondary)
+                .catbirdSymbol(.row)
+                .foregroundStyle(theme.text(.secondary))
             }
         }
       }
       .frame(width: Self.side, height: Self.side)
-      .clipShape(.rect(cornerRadius: 12))
+      .catbirdClip(.md)
 
       if extraCount > 0 {
         Text(verbatim: "+\(extraCount.formatted(.number))")
-          .appFont(AppTextRole.caption2)
-          .bold()
-          .foregroundStyle(.white)
-          .padding(.horizontal, 5)
-          .padding(.vertical, 2)
-          .background(.black.opacity(0.6), in: .capsule)
-          .padding(4)
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.hairline)
+          .catbirdGlass(.regular, in: Capsule())
+          .padding(Space.xs)
       } else if showsVideoGlyph, image != nil {
         Image(systemName: "video.fill")
-          .imageScale(.small)
-          .foregroundStyle(.white)
-          .padding(4)
-          .background(.black.opacity(0.6), in: .circle)
-          .padding(4)
+          .catbirdSymbol(.inline, weight: .semibold)
+          .foregroundStyle(theme.text(.primary))
+          .padding(Space.xs)
+          .catbirdGlass(.regular, in: Circle())
+          .padding(Space.xs)
       }
     }
     .task(id: url) {
