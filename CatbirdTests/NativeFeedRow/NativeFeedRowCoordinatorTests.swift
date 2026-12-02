@@ -172,14 +172,15 @@ struct NativeFeedRowCoordinatorTests {
     let byID = [post.id: post]
     let baseInset = FeedRowMetrics.rowHorizontal + FeedRowMetrics.avatarColumnInset + 3
 
-    let scenarios: [(fontSize: String, lineSpacing: String, expectedLaneWidth: CGFloat)] = [
-      ("small", "normal", 520),
-      ("default", "normal", 596),
-      ("large", "normal", 676),
-      ("default", "tight", 572),
-      ("default", "relaxed", 624),
+    let scenarios: [(key: String, fontSize: String, lineSpacing: String)] = [
+      ("small", "small", "normal"),
+      ("default", "default", "normal"),
+      ("large", "large", "normal"),
+      ("tight", "default", "tight"),
+      ("relaxed", "default", "relaxed"),
     ]
 
+    var resolvedWidths: [String: CGFloat] = [:]
     for scenario in scenarios {
       fixture.appState.fontManager.fontSize = scenario.fontSize
       fixture.appState.fontManager.lineSpacing = scenario.lineSpacing
@@ -187,9 +188,26 @@ struct NativeFeedRowCoordinatorTests {
       fixture.coordinator.beginSnapshot(posts: byID, signatures: byID.mapValues(FeedPostContentSignature.init), traits: regular)
       let row = try #require(fixture.coordinator.nativeRow(forPostID: post.id))
       let layout = try #require(fixture.coordinator.content(for: row, width: 1000)).layout
-      let expectedX = (1000 - scenario.expectedLaneWidth) / 2 + baseInset
+      let expectedLaneWidth = Measure.width(
+        for: .feed,
+        fontManager: fixture.appState.fontManager,
+        contentSize: .large)
+      resolvedWidths[scenario.key] = expectedLaneWidth
+      let expectedX = (1000 - expectedLaneWidth) / 2 + baseInset
       #expect(layout.avatarFrame.minX == expectedX, "fontSize=\(scenario.fontSize) lineSpacing=\(scenario.lineSpacing)")
     }
+
+    let smallWidth = try #require(resolvedWidths["small"])
+    let defaultWidth = try #require(resolvedWidths["default"])
+    let largeWidth = try #require(resolvedWidths["large"])
+    let tightWidth = try #require(resolvedWidths["tight"])
+    let relaxedWidth = try #require(resolvedWidths["relaxed"])
+    #expect(smallWidth == 520)
+    #expect(defaultWidth == 596)
+    #expect(tightWidth == 572)
+    #expect(relaxedWidth == 624)
+    #expect(smallWidth < defaultWidth && defaultWidth < largeWidth)
+    #expect(tightWidth < defaultWidth && defaultWidth < relaxedWidth)
   }
   #endif
 

@@ -132,6 +132,18 @@ struct MeasureTokenTests {
   @Test("FontManager effectiveBodyPointSize and Measure.width respond to size, line spacing, and Dynamic Type")
   func iOSFontManagerMeasureResolution() {
     let fontManager = FontManager()
+    let metrics = UIFontMetrics(forTextStyle: .body)
+    let ax1Cap = UIFont.preferredFont(
+      forTextStyle: .body,
+      compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityMedium)
+    ).pointSize
+    func expectedScaledBodyPt(_ baseSize: CGFloat, category: UIContentSizeCategory) -> CGFloat {
+      metrics.scaledFont(
+        for: UIFont.systemFont(ofSize: baseSize),
+        maximumPointSize: ax1Cap,
+        compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
+      ).pointSize
+    }
 
     // Default 17pt at .large
     #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - 17.0) < 0.01)
@@ -140,14 +152,18 @@ struct MeasureTokenTests {
     #expect(Measure.width(for: .form, fontManager: fontManager, contentSizeCategory: .large) == 500)
     #expect(Measure.width(for: .wide, fontManager: fontManager, contentSizeCategory: .large) == 720)
 
-    // Small & large app font sizes
+    // Small & large app font sizes with Dynamic Type ON (matches UIFontMetrics rounding)
     fontManager.fontSize = "small"
-    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - 14.45) < 0.01)
+    let expectedSmallDT = expectedScaledBodyPt(Typography.Size.body * 0.85, category: .large)
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - expectedSmallDT) < 0.01)
     #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == 520)
 
     fontManager.fontSize = "large"
-    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - 19.55) < 0.01)
-    #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == 676)
+    let expectedLargeDT = expectedScaledBodyPt(Typography.Size.body * 1.15, category: .large)
+    let expectedLargeFeed = Measure.width(for: .feed, bodyPointSize: expectedLargeDT)
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - expectedLargeDT) < 0.01)
+    #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == expectedLargeFeed)
+    #expect(expectedLargeFeed > 596)
 
     // Line spacing compensation through FontManager
     fontManager.fontSize = "default"
@@ -157,20 +173,29 @@ struct MeasureTokenTests {
     #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == 624)
     fontManager.lineSpacing = "normal"
 
-    // Dynamic Type AX1 (28pt) and maxDynamicTypeSize cap
-    #expect(abs(fontManager.effectiveBodyPointSize(for: .accessibilityMedium) - 28.0) < 0.01)
+    // Dynamic Type AX1 and maxDynamicTypeSize cap
+    let expectedAX1DT = expectedScaledBodyPt(Typography.Size.body, category: .accessibilityMedium)
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .accessibilityMedium) - expectedAX1DT) < 0.01)
     #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .accessibilityMedium) == 740)
     #expect(Measure.width(for: .prose, fontManager: fontManager, contentSizeCategory: .accessibilityMedium) == 680)
     #expect(Measure.width(for: .form, fontManager: fontManager, contentSizeCategory: .accessibilityMedium) == 560)
     #expect(Measure.width(for: .wide, fontManager: fontManager, contentSizeCategory: .accessibilityMedium) == 800)
 
-    // Default maxDynamicTypeSize is accessibility1 (AX1 = 28pt), so AX3 clamps to 28pt
-    #expect(abs(fontManager.effectiveBodyPointSize(for: .accessibilityExtraLarge) - 28.0) < 0.01)
+    // Default maxDynamicTypeSize is accessibility1 (AX1 cap), so AX3 clamps to ax1Cap (28pt)
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .accessibilityExtraLarge) - ax1Cap) < 0.01)
 
-    // Disabling Dynamic Type keeps base body size even at accessibility categories
+    // Disabling Dynamic Type keeps exact unrounded base sizes (even at accessibility categories)
     fontManager.dynamicTypeEnabled = false
     #expect(abs(fontManager.effectiveBodyPointSize(for: .accessibilityMedium) - 17.0) < 0.01)
     #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .accessibilityMedium) == 596)
+
+    fontManager.fontSize = "small"
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - 14.45) < 0.01)
+    #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == 520)
+
+    fontManager.fontSize = "large"
+    #expect(abs(fontManager.effectiveBodyPointSize(for: .large) - 19.55) < 0.01)
+    #expect(Measure.width(for: .feed, fontManager: fontManager, contentSizeCategory: .large) == 676)
   }
 
   #if DEBUG
