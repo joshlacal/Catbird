@@ -11,6 +11,7 @@ private let mlsImageViewLogger = Logger(subsystem: "blue.catbird", category: "ML
 /// Handles: placeholder -> download -> decrypt -> cache -> display.
 struct MLSImageView: View {
   let imageEmbed: MLSImageEmbed
+  let conversationID: String?
 
   @Environment(AppState.self) private var appState
   @State private var image: PlatformImage?
@@ -147,7 +148,8 @@ struct MLSImageView: View {
           MLSFullscreenImageView(
             thumbnail: platformImg,
             imageEmbed: imageEmbed,
-            userDID: appState.userDID
+            userDID: appState.userDID,
+            conversationID: conversationID
           )
           .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
         }
@@ -156,7 +158,8 @@ struct MLSImageView: View {
           MLSFullscreenImageView(
             thumbnail: platformImg,
             imageEmbed: imageEmbed,
-            userDID: appState.userDID
+            userDID: appState.userDID,
+            conversationID: conversationID
           )
         }
         #endif
@@ -215,7 +218,8 @@ struct MLSImageView: View {
       MLSFullscreenImageView(
         thumbnail: platformImg,
         imageEmbed: imageEmbed,
-        userDID: appState.userDID
+        userDID: appState.userDID,
+        conversationID: conversationID
       )
       .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
     }
@@ -224,7 +228,8 @@ struct MLSImageView: View {
       MLSFullscreenImageView(
         thumbnail: platformImg,
         imageEmbed: imageEmbed,
-        userDID: appState.userDID
+        userDID: appState.userDID,
+        conversationID: conversationID
       )
     }
     #endif
@@ -384,6 +389,7 @@ struct MLSImageView: View {
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
         coordinator: appState.mlsCoordinator,
+        conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: userDID)
       )
 

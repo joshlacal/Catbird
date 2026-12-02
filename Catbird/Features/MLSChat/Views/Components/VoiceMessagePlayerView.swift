@@ -10,6 +10,7 @@ private let voicePlayerLogger = Logger(subsystem: "blue.catbird", category: "Voi
 struct VoiceMessagePlayerView: View {
   let audioData: AudioEmbedData
   let isOwnMessage: Bool
+  var conversationID: String? = nil
 
   @State private var isPlaying = false
   @State private var progress: Double = 0
@@ -154,6 +155,7 @@ struct VoiceMessagePlayerView: View {
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
         coordinator: appState.mlsCoordinator,
+        conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
       )
       guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {

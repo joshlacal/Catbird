@@ -19,6 +19,7 @@ struct MLSFullscreenImageView: View {
   let thumbnail: PlatformImage
   let imageEmbed: MLSImageEmbed?
   let userDID: String
+  let conversationID: String?
   let altText: String?
 
   @Environment(AppState.self) private var appState
@@ -37,11 +38,13 @@ struct MLSFullscreenImageView: View {
     thumbnail: PlatformImage,
     imageEmbed: MLSImageEmbed? = nil,
     userDID: String = "",
+    conversationID: String? = nil,
     altText: String? = nil
   ) {
     self.thumbnail = thumbnail
     self.imageEmbed = imageEmbed
     self.userDID = userDID
+    self.conversationID = conversationID
     self.altText = altText ?? imageEmbed?.altText
   }
 
@@ -105,6 +108,7 @@ struct MLSFullscreenImageView: View {
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
         coordinator: appState.mlsCoordinator,
+        conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: effectiveDID)
       )
 

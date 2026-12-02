@@ -120,6 +120,7 @@ enum MLSSpaceBlobLocator {
     using client: ATProtoClient,
     actorDeviceId: String?,
     coordinator: MLSClientCoordinator?,
+    conversationID: String?,
     environment: MLSEnvironment = .production
   ) async throws -> (responseCode: Int, data: Data?) {
     let locator = try parse(blobId)
@@ -135,15 +136,20 @@ enum MLSSpaceBlobLocator {
     } else {
       // Match the locally verified Space, including authority and generation, before asking
       // the PDS to mint a token for a locator supplied by a message.
-      guard locator.space.spaceType == MLSSpaceBlobFetcher.conversationSpaceType else {
+      guard let conversationID,
+            locator.space.spaceType == MLSSpaceBlobFetcher.conversationSpaceType,
+            !MLSDeletedForMe(accountDID: coordinator.accountDid).isHidden(conversationID, latestMessageAt: nil)
+      else {
         throw MLSSpaceBlobLocatorError.unauthorizedSpace
       }
-      let hidden = MLSDeletedForMe(accountDID: coordinator.accountDid).currentMarks()
       var cursor: Int64?
       while true {
         try Task.checkCancellation()
         let page = try await coordinator.listConversations(beforeUpdatedMs: cursor, limit: 500)
-        if page.contains(where: { $0.spaceUri == spaceURI && hidden[$0.conversationId] == nil }) {
+        if let conversation = page.first(where: { $0.conversationId == conversationID }) {
+          guard conversation.spaceUri == spaceURI else {
+            throw MLSSpaceBlobLocatorError.unauthorizedSpace
+          }
           break
         }
         guard page.count == 500, let oldest = page.last else {
