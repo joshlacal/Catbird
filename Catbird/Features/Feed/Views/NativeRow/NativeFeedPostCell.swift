@@ -628,10 +628,43 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     guard let layout else { return super.preferredLayoutAttributesFitting(layoutAttributes) }
     // A width the layout was not computed for is reported; the height stays the layout's until
     // the controller reconfigures the item with a layout for the new width.
-    checkLayoutWidth(layoutAttributes.size.width)
+    checkLayoutWidth(contentWidth(forCellWidth: layoutAttributes.size.width))
     let attributes = layoutAttributes
     attributes.size.height = layout.height
     return attributes
+  }
+
+  /// The width `contentView` occupies inside a cell `cellWidth` wide. `UICollectionViewListCell`
+  /// insets `contentView` horizontally by the cell's horizontal `safeAreaInsets`, so in landscape
+  /// on devices with side safe areas `layoutAttributes.size.width` (the outer cell width) is wider
+  /// than `contentView.bounds.width`. During safe-area propagation or initial self-sizing, the
+  /// owning collection view's `safeAreaInsets` can update before the cell receives its own, so
+  /// prefer the collection view's horizontal safe area when the cell spans the collection view's
+  /// width.
+  private func contentWidth(forCellWidth cellWidth: CGFloat) -> CGFloat {
+    guard cellWidth > 0 else { return 0 }
+    let insets: UIEdgeInsets
+    if let collectionView = superview as? UICollectionView,
+       abs(cellWidth - collectionView.bounds.width) < 1 {
+      insets = collectionView.safeAreaInsets
+    } else {
+      insets = safeAreaInsets
+    }
+    return max(0, cellWidth - max(0, insets.left) - max(0, insets.right))
+  }
+
+  /// Whether this full-width cell's horizontal `safeAreaInsets` have not yet caught up with its
+  /// owning collection view's during safe-area propagation. While propagating, `contentView` still
+  /// reflects the previous safe area and must not be reported as a width mismatch.
+  private var isAwaitingHorizontalSafeAreaPropagation: Bool {
+    guard let collectionView = superview as? UICollectionView,
+          abs(bounds.width - collectionView.bounds.width) < 1
+    else { return false }
+    let cellLeft = max(0, safeAreaInsets.left)
+    let cellRight = max(0, safeAreaInsets.right)
+    let collectionLeft = max(0, collectionView.safeAreaInsets.left)
+    let collectionRight = max(0, collectionView.safeAreaInsets.right)
+    return abs(cellLeft - collectionLeft) > 0.5 || abs(cellRight - collectionRight) > 0.5
   }
 
   override func layoutSubviews() {
@@ -674,7 +707,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     let buttonHeight = max(glyph.height, optionsButtonIntrinsicHeight)
     optionsButton.frame = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
     divider.frame = layout.dividerFrame
-    checkLayoutWidth(contentView.bounds.width)
+    if !isAwaitingHorizontalSafeAreaPropagation {
+      checkLayoutWidth(contentView.bounds.width)
+    }
   }
 
   /// Reports, once per width and configuration, that the cell is sized to a width its layout was

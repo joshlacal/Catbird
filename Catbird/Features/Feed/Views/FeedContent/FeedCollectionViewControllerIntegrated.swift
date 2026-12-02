@@ -357,6 +357,8 @@ import os
     /// Measured row height cache
     private let rowHeightCache = FeedRowHeightCache()
     private var lastLayoutWidth: CGFloat = 0
+    private var lastHorizontalSafeAreaInset: CGFloat = 0
+    private var isTransitioningSize = false
     /// FirstFeedContent signpost interval state
     private var firstFeedContentSignpostState: OSSignpostIntervalState?
     /// Track fling velocity and throttle row building during fast flings (feed-perf step 3)
@@ -738,6 +740,19 @@ import os
       navigationScrollOwner = nil
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+      super.viewSafeAreaInsetsDidChange()
+      guard let collectionView, dataSource != nil else { return }
+      let horizontalInset = max(0, view.safeAreaInsets.left) + max(0, view.safeAreaInsets.right)
+      guard abs(horizontalInset - lastHorizontalSafeAreaInset) > 0.5 else { return }
+      lastHorizontalSafeAreaInset = horizontalInset
+      guard !isTransitioningSize, !postsByID.isEmpty else { return }
+      rowHeightCache.removeAll()
+      nativeRows.invalidateLayouts(includingCellWidths: true)
+      relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width, horizontalSafeArea: horizontalInset)
+      forceCellReconfiguration()
+    }
+
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
       if let collectionView = collectionView {
@@ -746,6 +761,10 @@ import os
           rowHeightCache.removeAll()
         }
         lastLayoutWidth = currentWidth
+        if postsByID.isEmpty {
+          lastHorizontalSafeAreaInset =
+            max(0, collectionView.safeAreaInsets.left) + max(0, collectionView.safeAreaInsets.right)
+        }
         if let bgView = collectionView.backgroundView {
           bgView.frame = collectionView.bounds
         }
@@ -1348,7 +1367,6 @@ import os
       let existingItems: Set<Item>? = itemsUnchanged ? nil : Set(currentItems)
       let reconfiguredItems: [Item] = hasAnyContentInvalidation ? items.filter { item in
         if let existingItems, !existingItems.contains(item) { return false }
-        if shouldReconfigureAllOnce { return true }
         switch item {
         case .post(_, _, let id):
           let changed = changedSignatureIDs.contains(id)
@@ -1356,13 +1374,13 @@ import os
             rowHeightCache.invalidate(postID: id)
           }
           let requestedByNativeRow = nativeRows.takeReconfigureRequest(postID: id)
-          return changed || requestedByNativeRow
+          return shouldReconfigureAllOnce || changed || requestedByNativeRow
         case .trendingInterstitial:
-          return appliedTrendingContent != capturedTrendingContent
+          return shouldReconfigureAllOnce || appliedTrendingContent != capturedTrendingContent
         case .footer:
-          return appliedFooterState != capturedFooterState
+          return shouldReconfigureAllOnce || appliedFooterState != capturedFooterState
         case .header, .liveEvent:
-          return false
+          return shouldReconfigureAllOnce
         }
       } : []
       postsByID = capturedPostsByID
@@ -1985,13 +2003,14 @@ import os
 
     /// Configures the visible native cells with layouts for `boundsWidth` right away, during a size
     /// transition, instead of waiting for the reconfigure that follows it.
-    private func relayoutVisibleNativeRows(boundsWidth: CGFloat) {
+    private func relayoutVisibleNativeRows(boundsWidth: CGFloat, horizontalSafeArea: CGFloat? = nil) {
       guard let collectionView, boundsWidth > 0 else { return }
+      let width = nativeRows.layoutWidth(forBoundsWidth: boundsWidth, horizontalSafeArea: horizontalSafeArea)
       for indexPath in collectionView.indexPathsForVisibleItems {
         guard let cell = collectionView.cellForItem(at: indexPath) as? NativeFeedPostCell,
           let id = postIDAt(indexPath), let row = nativeRows.nativeRow(forPostID: id),
           let typography = nativeRows.typography,
-          let content = nativeRows.content(for: row, width: nativeRows.layoutWidth(forBoundsWidth: boundsWidth))
+          let content = nativeRows.content(for: row, width: width)
         else { continue }
         cell.configure(
           content, typography: typography, actions: nativeRows.actions(for: row),
@@ -2090,6 +2109,7 @@ import os
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
       super.viewWillTransition(to: size, with: coordinator)
+      isTransitioningSize = true
       rowHeightCache.removeAll()
       nativeRows.invalidateLayouts(includingCellWidths: true)
       // Native rows get layouts for the new width before the collection view resizes them, so a
@@ -2098,11 +2118,18 @@ import os
         // By now the collection view has its new size and traits (a rotation that changes the size
         // class included); `size` is the scene's, which can be wider than the feed's safe area.
         guard let self, let collectionView = self.collectionView else { return }
+        let horizontalInset = max(0, self.view.safeAreaInsets.left) + max(0, self.view.safeAreaInsets.right)
+        self.lastHorizontalSafeAreaInset = horizontalInset
         _ = self.nativeRows.updateTraits(collectionView.traitCollection)
-        self.relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width)
+        self.relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width, horizontalSafeArea: horizontalInset)
       }) { [weak self] _ in
+        guard let self else { return }
+        self.isTransitioningSize = false
+        self.lastHorizontalSafeAreaInset =
+          max(0, self.view.safeAreaInsets.left) + max(0, self.view.safeAreaInsets.right)
+        self.nativeRows.invalidateLayouts(includingCellWidths: true)
         // Rows carry the window size for embed media; refresh it once the new size is in place.
-        self?.forceCellReconfiguration()
+        self.forceCellReconfiguration()
       }
     }
   }
