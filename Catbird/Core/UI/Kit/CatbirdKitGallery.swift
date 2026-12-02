@@ -419,6 +419,7 @@ private struct CatbirdKitGalleryContent: View {
               size: .md,
               style: style
             ) {}
+            .background(style == .onAccent ? theme.accentChrome : .clear, in: Circle())
           }
           CatbirdIconButton(
             systemImage: "message",

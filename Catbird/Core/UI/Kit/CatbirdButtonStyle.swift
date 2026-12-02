@@ -111,7 +111,7 @@ private enum CatbirdButtonPalette {
     theme: CatbirdThemeColors
   ) -> AnyShapeStyle {
     switch style {
-    case .primary, .glassProminent: return AnyShapeStyle(theme.onAccent)
+    case .primary, .onAccent, .glassProminent: return AnyShapeStyle(theme.onAccent)
     case .tonal, .quiet: return AnyShapeStyle(theme.accentText)
     case .muted, .outline, .glass: return AnyShapeStyle(theme.text(.primary))
     case .destructive: return AnyShapeStyle(destructiveForeground(for: theme))
@@ -286,6 +286,8 @@ enum CatbirdIconButtonStyle: CaseIterable, Sendable, Hashable {
   case outline
   /// Chromeless button (no background fill), `accentText` glyph.
   case quiet
+  /// Chromeless button on an existing accent surface, with a contrasting glyph.
+  case onAccent
   /// Soft danger wash fill, AA-safe destructive glyph.
   case destructive
   /// Liquid Glass via `.catbirdGlass(.regular)` (handles iOS 26, pre-26, Reduce Transparency, True Black).
@@ -560,7 +562,7 @@ private struct CatbirdIconCircleChrome: ViewModifier {
     case .tonal: Circle().fill(theme.accentChrome.opacity(tonal))
     case .muted: Circle().fill(CatbirdButtonPalette.mutedFill(for: theme))
     case .destructive: Circle().fill(theme.semantic(.danger).opacity(tonal))
-    case .outline, .quiet, .glass, .glassProminent: Color.clear
+    case .outline, .quiet, .onAccent, .glass, .glassProminent: Color.clear
     }
   }
 }
@@ -590,6 +592,8 @@ private struct CatbirdIconPressStyle: ButtonStyle {
 }
 
 #Preview("Buttons") {
+  @Previewable @Environment(\.catbirdTheme) var theme
+
   VStack(alignment: .leading, spacing: Space.md) {
     ForEach(CatbirdButtonKind.allCases, id: \.self) { kind in
       HStack {
@@ -621,6 +625,7 @@ private struct CatbirdIconPressStyle: ButtonStyle {
     HStack {
       ForEach(CatbirdIconButtonStyle.allCases, id: \.self) { style in
         CatbirdIconButton(systemImage: "plus", label: Text(verbatim: "Add"), size: .sm, style: style) {}
+          .background(style == .onAccent ? theme.accentChrome : .clear, in: Circle())
       }
     }
   }

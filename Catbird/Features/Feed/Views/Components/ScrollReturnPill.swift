@@ -55,7 +55,6 @@ struct ScrollReturnPill: View {
           returnButton
           dismissButton
         }
-        .buttonStyle(.plain)
         .foregroundStyle(theme.onAccent)
         .catbirdGlass(.clear, interactive: true, tinted: true)
         .catbirdElevation(.floating)
@@ -86,6 +85,7 @@ struct ScrollReturnPill: View {
       .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
     .accessibilityIdentifier("feed.scroll-return")
     .accessibilityHint(Text(
       "Returns to the post you were reading before scrolling to the top",
@@ -98,17 +98,16 @@ struct ScrollReturnPill: View {
   }
 
   private var dismissButton: some View {
-    Button {
+    CatbirdIconButton(
+      systemImage: "xmark",
+      label: Text(
+        "Dismiss return prompt",
+        comment: "Accessibility label for the button that dismisses the return-to-reading-position prompt"),
+      size: .sm,
+      style: .onAccent
+    ) {
       offer.dismiss()
-    } label: {
-      Image(systemName: "xmark")
-        .catbirdSymbol(.inline, weight: .semibold)
-        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-        .contentShape(Rectangle())
     }
-    .accessibilityLabel(Text(
-      "Dismiss return prompt",
-      comment: "Accessibility label for the button that dismisses the return-to-reading-position prompt"))
     .accessibilityIdentifier("feed.scroll-return.dismiss")
   }
 }

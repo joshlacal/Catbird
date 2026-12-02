@@ -146,6 +146,8 @@ final class SearchTabReselectionUITests: XCTestCase {
     showScrollReturnPrompt(in: feed)
     XCTAssertTrue(returnButton.waitForExistence(timeout: 3))
     XCTAssertTrue(dismissButton.isHittable)
+    XCTAssertGreaterThanOrEqual(dismissButton.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(dismissButton.frame.height, 44)
     capture("home-scroll-return-prompt")
     dismissButton.tap()
     XCTAssertTrue(returnButton.waitForNonExistence(timeout: 2))
