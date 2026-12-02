@@ -649,7 +649,7 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerAccessoryBar.swift" : {
-      "off_grid_spacing" : 4,
+      "off_grid_spacing" : 2,
       "raw_animation" : 1,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
@@ -2050,7 +2050,7 @@
   "ruleTotals" : {
     "legacy_design_tokens" : 392,
     "legacy_material" : 48,
-    "off_grid_spacing" : 324,
+    "off_grid_spacing" : 322,
     "raw_animation" : 223,
     "raw_color" : 1065,
     "raw_corner_radius" : 292,
@@ -2068,5 +2068,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5730
+  "totalViolations" : 5728
 }
