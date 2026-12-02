@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 #if os(iOS)
@@ -30,6 +31,12 @@ actor MLSImageCache {
     try? FileManager.default.createDirectory(at: baseCacheDir, withIntermediateDirectories: true)
   }
 
+  /// Internal initializer for isolated unit tests.
+  internal init(baseCacheDir: URL) {
+    self.baseCacheDir = baseCacheDir
+    try? FileManager.default.createDirectory(at: baseCacheDir, withIntermediateDirectories: true)
+  }
+
   private func sanitizedDID(_ userDID: String) -> String {
     userDID
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,6 +44,23 @@ actor MLSImageCache {
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "#", with: "_")
       .replacingOccurrences(of: "?", with: "_")
+  }
+
+  /// Maps any blob identifier — including Space blob locators containing `/` and `|`
+  /// (`at:space/did:web:.../blue.catbird.labyrinth.conversation/...|did:plc:...|bafkrei...`) —
+  /// to a flat, collision-resistant filename safe for the local filesystem.
+  private func diskFileName(for blobId: String) -> String {
+    let digest = SHA256.hash(data: Data(blobId.utf8))
+    return digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func isSafeLegacyFileName(_ blobId: String) -> Bool {
+    !blobId.isEmpty
+      && blobId != "."
+      && blobId != ".."
+      && !blobId.contains("/")
+      && !blobId.contains("\\")
+      && !blobId.contains("\0")
   }
 
   private func userCacheDir(for userDID: String) -> URL {
@@ -118,7 +142,18 @@ actor MLSImageCache {
   /// Retrieve original decrypted bytes from disk cache
   func getOriginalData(blobId: String, userDID: String) -> Data? {
     guard !userDID.isEmpty, !blobId.isEmpty else { return nil }
-    let fileURL = userCacheDir(for: userDID).appendingPathComponent(blobId)
+    let dir = userCacheDir(for: userDID)
+    let hashedURL = dir.appendingPathComponent(diskFileName(for: blobId))
+    let fileURL: URL
+    if FileManager.default.fileExists(atPath: hashedURL.path) {
+      fileURL = hashedURL
+    } else if isSafeLegacyFileName(blobId) {
+      let legacyURL = dir.appendingPathComponent(blobId)
+      guard FileManager.default.fileExists(atPath: legacyURL.path) else { return nil }
+      fileURL = legacyURL
+    } else {
+      return nil
+    }
     guard let data = try? Data(contentsOf: fileURL) else { return nil }
     // Touch file to update access time for LRU
     try? FileManager.default.setAttributes(
@@ -130,8 +165,8 @@ actor MLSImageCache {
   /// Save original decrypted bytes to disk cache
   func put(blobId: String, userDID: String, imageData: Data) {
     guard !userDID.isEmpty, !blobId.isEmpty else { return }
-    let fileURL = userCacheDir(for: userDID).appendingPathComponent(blobId)
-    try? imageData.write(to: fileURL)
+    let fileURL = userCacheDir(for: userDID).appendingPathComponent(diskFileName(for: blobId))
+    try? imageData.write(to: fileURL, options: [.atomic])
     evictIfNeeded()
   }
 
@@ -142,7 +177,10 @@ actor MLSImageCache {
     let dir = userCacheDir(for: userDID)
     let userPrefix = "\(sanitizedDID(userDID))/"
     for blobId in blobIds where !blobId.isEmpty {
-      try? FileManager.default.removeItem(at: dir.appendingPathComponent(blobId))
+      try? FileManager.default.removeItem(at: dir.appendingPathComponent(diskFileName(for: blobId)))
+      if isSafeLegacyFileName(blobId) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(blobId))
+      }
       let prefix = "\(userPrefix)\(blobId)@"
       let keys = thumbnailKeys.filter { $0.hasPrefix(prefix) }
       for key in keys {

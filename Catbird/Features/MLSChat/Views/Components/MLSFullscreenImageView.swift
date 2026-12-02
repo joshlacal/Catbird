@@ -97,11 +97,13 @@ struct MLSFullscreenImageView: View {
       return
     }
 
-    // 2. On disk miss, download and decrypt via com.atproto.space.getBlob (I14)
+    // 2. On disk miss, download and decrypt via Space-credentialed read relay (I14, D1)
     do {
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: imageEmbed.blobId,
-        using: appState.client
+        using: appState.client,
+        actorDeviceId: appState.resolvedMLSDeviceID(),
+        environment: MLSSpaceBlobLocator.mlsEnvironment(for: effectiveDID)
       )
 
       guard (200...299).contains(fetchResult.responseCode), let ciphertext = fetchResult.data else {
