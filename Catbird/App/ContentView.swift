@@ -913,6 +913,7 @@ struct MainContentView: View {
     // Provide the composer transition namespace to descendants so reply buttons
     // and other triggers can participate in the zoom transition to the composer.
     .environment(\.composerTransitionNamespace, composeTransitionNamespace)
+    .environment(\.compactProfileComposeAction, openComposerResumingDraft)
   }
 }
 

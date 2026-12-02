@@ -805,6 +805,7 @@ struct UnifiedProfileView: View {
   @ViewBuilder
   private func profileViewConfiguration(contentMaxWidth: CGFloat) -> some View {
     profilePresentationConfiguration(contentMaxWidth: contentMaxWidth)
+      .modifier(CompactProfileComposeToolbar(profileDID: loadedProfile?.did.didString(), appState: appState))
       .toolbar {
         if let profile = loadedProfile {
           ToolbarItem(placement: .principal) {

@@ -40,16 +40,51 @@ struct ProfileNavigationDestinationModifier: ViewModifier {
           profileViewModel: sectionViewModel
         )
         .id("\(did)_\(tab.rawValue)")
+        .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
       case .followers(let did):
         FollowersView(userDID: did, client: appState.atProtoClient, path: path)
           .id(did)
+          .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
       case .following(let did):
         FollowingView(userDID: did, client: appState.atProtoClient, path: path)
           .id(did)
+          .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
       case .knownFollowers(let did):
         KnownFollowersView(userDID: did, path: path)
           .id(did)
+          .modifier(CompactProfileComposeToolbar(profileDID: did, appState: appState))
       }
     }
+  }
+}
+
+
+extension EnvironmentValues {
+  @Entry var compactProfileComposeAction: (@MainActor () -> Void)?
+}
+
+struct CompactProfileComposeToolbar: ViewModifier {
+  let profileDID: String?
+  let appState: AppState
+
+  @Environment(\.compactProfileComposeAction) private var compose
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
+
+  func body(content: Content) -> some View {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    content.toolbar {
+      if horizontalSizeClass == .compact, profileDID == appState.userDID,
+        !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent), let compose
+      {
+        ToolbarItem(placement: .primaryAction) {
+          CatbirdIconButton(systemImage: "square.and.pencil", label: "New Post", action: compose)
+        }
+      }
+    }
+    #else
+    content
+    #endif
   }
 }
