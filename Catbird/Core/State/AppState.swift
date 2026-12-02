@@ -4629,7 +4629,7 @@ final class AppState {
         pendingMLSRecoveryCodeReceipt = nil
         pendingMLSPasskeyRekeyReceipt = nil
         mlsDeviceIdentityMismatch = false
-        Self.wipeLocalMLSArtifacts(for: accountDid)
+        Self.wipeLocalMLSArtifacts(for: accountDid, preservingCircleKeys: true)
         isErasingLocalMLSStorage = false
 
         guard let freshCoordinator = await getOrOpenMLSCoordinator() else {
