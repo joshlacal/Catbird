@@ -464,22 +464,24 @@ struct UpgradeBlueskyChatSheet: View {
   @MainActor
   private func createEncryptedGroup() async {
     guard !isCreating else { return }
+    isCreating = true
+    defer { isCreating = false }
+    let accountDID = appState.userDID
+    errorMessage = nil
     guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
       errorMessage = appState.spacesEligibility.flatMap { $0.eligible ? nil : $0.userMessage }
         ?? String(localized: "Encrypted chat isn’t ready on this device yet.", comment: "Error when coordinator unavailable in UpgradeBlueskyChatSheet")
       return
     }
 
-    isCreating = true
-    errorMessage = nil
-    defer { isCreating = false }
+    guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
 
     let plan = MLSBlueskyUpgradePlanner.makePlan(
       sourceConvoId: conversationId,
       isSourceGroup: isGroupConversation,
       sourceGroupName: groupTitle,
       members: initialMembers,
-      viewerDID: appState.userDID,
+      viewerDID: accountDID,
       smartSplit: smartSplit
     )
 
@@ -501,8 +503,10 @@ struct UpgradeBlueskyChatSheet: View {
         description: nil
       )
 
+      guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+
       if plan.needsScopedInviteLink, let allowedDids = plan.sortedScopedAllowedDIDs {
-        let link = try await coordinator.createInviteLink(
+        let link = try? await coordinator.createInviteLink(
           CreateInviteLinkInput(
             conversationId: created.conversationId,
             mode: .open,
@@ -516,7 +520,8 @@ struct UpgradeBlueskyChatSheet: View {
           )
         )
         await appState.reloadMLSConversations()
-        if let inviteURL = link.inviteUrl {
+        guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+        if let inviteURL = link?.inviteUrl {
           composerText = MLSInviteLinkDefaults.defaultInviteMessage(
             groupTitle: plan.defaultTitle,
             inviteUrl: inviteURL
@@ -524,9 +529,13 @@ struct UpgradeBlueskyChatSheet: View {
           phase = .confirmPostInvite(createdConversationId: created.conversationId, inviteURL: inviteURL)
           return
         }
+        appState.toastManager.show(ToastItem(message: MLSInviteLinkDefaults.linkUnavailableAfterCreation))
+        openEncryptedGroup(created.conversationId)
+        return
       }
 
       await appState.reloadMLSConversations()
+      guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
       openEncryptedGroup(created.conversationId)
     } catch {
       logger.error("Failed to upgrade Bluesky chat to encrypted group: \(error.localizedDescription, privacy: .public)")
@@ -537,7 +546,7 @@ struct UpgradeBlueskyChatSheet: View {
   @MainActor
   private func postInviteAndOpen(createdConversationId: String) async {
     let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !isPostingToBluesky, !trimmed.isEmpty else { return }
     isPostingToBluesky = true
     errorMessage = nil
     defer { isPostingToBluesky = false }

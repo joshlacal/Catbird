@@ -131,6 +131,7 @@ struct ConversationToolbarMenu: View {
           conversation: convo,
           currentUserDID: appState.userDID
         )
+        .platformAgeProtected(.groupMessaging)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
       }
@@ -140,6 +141,7 @@ struct ConversationToolbarMenu: View {
         NewConversationView(
           initialGroupPrefill: EncryptedGroupPrefill(participants: [peer])
         )
+        .platformAgeProtected(.groupMessaging)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
       }

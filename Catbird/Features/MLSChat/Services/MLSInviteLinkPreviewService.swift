@@ -27,6 +27,7 @@ enum MLSInviteLinkPreviewCodec {
     case decryptionFailed
     case unsupportedSequencer
     case httpFailure(Int)
+    case responseTooLarge
   }
 
   private static let previewKeyInfo = Data("CATBIRD-CHAT-INVITE-LINK-PREVIEW-KEY-V1".utf8)
@@ -34,6 +35,7 @@ enum MLSInviteLinkPreviewCodec {
   private static let previewProtocol = "blue.catbird.chat.invitePreview"
   private static let maxPreviewPlaintextBytes = 2048
   private static let maxPreviewCiphertextBytes = 4096
+  private static let maxPreviewResponseBytes = 64 * 1024
 
   /// Extracts and decodes the canonical DAG-CBOR `#fragment` payload from a URL or bare fragment.
   static func decodeFragment(_ rawUrlOrFragment: String) throws -> FragmentPayload {
@@ -175,12 +177,19 @@ enum MLSInviteLinkPreviewCodec {
     var request = URLRequest(url: endpointURL)
     request.httpMethod = "GET"
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    let (data, response) = try await urlSession.data(for: request)
+    let (bytes, response) = try await urlSession.bytes(for: request)
     guard let http = response as? HTTPURLResponse else {
       throw CodecError.httpFailure(0)
     }
     guard (200 ... 299).contains(http.statusCode) else {
       throw CodecError.httpFailure(http.statusCode)
+    }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < maxPreviewResponseBytes else {
+        throw CodecError.responseTooLarge
+      }
+      data.append(byte)
     }
     let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
     guard let json, let active = json["active"] as? Bool else {
@@ -218,9 +227,7 @@ enum MLSInviteLinkPreviewCodec {
     case "approvalRequired": .approvalRequired
     default: nil
     }
-    let memberCount: UInt32? = (json["memberCount"] as? NSNumber).flatMap {
-      $0.intValue >= 0 ? UInt32($0.intValue) : nil
-    }
+    let memberCount = json["memberCount"] as? UInt32
     return InviteLinkPreviewInfo(
       inviteLinkId: payload.inviteLinkId,
       sequencerDid: payload.sequencerDid,
@@ -242,33 +249,16 @@ enum MLSInviteLinkPreviewCodec {
     sequencerDid: String,
     fallbackProxyEndpoint: URL
   ) throws -> URL {
-    var components: URLComponents
-    if sequencerDid.hasPrefix("did:web:") {
-      let rawHost = String(sequencerDid.dropFirst("did:web:".count))
-        .replacingOccurrences(of: "%3A", with: ":")
-        .replacingOccurrences(of: "%3a", with: ":")
-      guard !rawHost.isEmpty,
-            !rawHost.contains("/"),
-            !rawHost.contains("?"),
-            !rawHost.contains("#"),
-            let hostComponents = URLComponents(string: "https://\(rawHost)/xrpc/blue.catbird.chat.getInviteLinkPreview") else {
-        throw CodecError.unsupportedSequencer
-      }
-      components = hostComponents
-      components.queryItems = [
-        URLQueryItem(name: "inviteLinkId", value: inviteLinkId)
-      ]
-    } else {
-      guard var proxy = URLComponents(url: fallbackProxyEndpoint, resolvingAgainstBaseURL: false) else {
-        throw CodecError.unsupportedSequencer
-      }
-      proxy.path = "/xrpc/blue.catbird.chat.getInviteLinkPreview"
-      proxy.queryItems = [
-        URLQueryItem(name: "inviteLinkId", value: inviteLinkId),
-        URLQueryItem(name: "sequencerDid", value: sequencerDid),
-      ]
-      components = proxy
+    // The home delivery service resolves federated sequencers for public previews.
+    guard var components = URLComponents(url: fallbackProxyEndpoint, resolvingAgainstBaseURL: false),
+          components.scheme == "https", components.host != nil else {
+      throw CodecError.unsupportedSequencer
     }
+    components.path = "/xrpc/blue.catbird.chat.getInviteLinkPreview"
+    components.queryItems = [
+      URLQueryItem(name: "inviteLinkId", value: inviteLinkId),
+      URLQueryItem(name: "sequencerDid", value: sequencerDid),
+    ]
     guard let url = components.url else {
       throw CodecError.unsupportedSequencer
     }
@@ -669,7 +659,7 @@ enum MLSInviteLinkErrorMapper {
           localized: "This invite link isn’t valid or couldn’t be verified.",
           comment: "Error shown when an encrypted group invite link fragment is malformed"
         )
-      case .unsupportedSequencer, .httpFailure:
+      case .unsupportedSequencer, .httpFailure, .responseTooLarge:
         return String(
           localized: "Couldn’t reach the group’s chat server. Try again in a moment.",
           comment: "Error shown when fetching an encrypted group invite preview fails"

@@ -37,6 +37,7 @@ enum CatbirdCatalogSurface: String, CaseIterable, Identifiable, Sendable, Hashab
   case notifications
   case widgets
   case encryptedBackups = "encrypted-backups"
+  case encryptedGroupInvite = "encrypted-group-invite"
 
   var id: String { rawValue }
 
@@ -55,6 +56,7 @@ enum CatbirdCatalogSurface: String, CaseIterable, Identifiable, Sendable, Hashab
     case .notifications: return "Notifications"
     case .widgets: return "Widgets"
     case .encryptedBackups: return "Encrypted Chat Backups"
+    case .encryptedGroupInvite: return "Encrypted Group Invite"
     }
   }
 

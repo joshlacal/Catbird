@@ -261,6 +261,13 @@ enum MLSInviteLinkDefaults {
     iso8601Expiry(adding: scopedLinkLifetimeSeconds, from: now)
   }
 
+  static var linkUnavailableAfterCreation: String {
+    String(
+      localized: "Group created. The invite link is unavailable. You can create a link in group settings.",
+      comment: "Toast shown after successfully creating a group when its initial invite link could not be shared."
+    )
+  }
+
   static func defaultInviteMessage(groupTitle: String, inviteUrl: String) -> String {
     String(
       localized: "Join our encrypted group ‘\(groupTitle)’ on Catbird: \(inviteUrl)",

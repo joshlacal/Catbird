@@ -699,6 +699,7 @@ struct MainContentView: View {
       )) {
         if let rawFragment = showingEncryptedGroupInviteFragment {
           MLSEncryptedGroupInviteSheet(rawFragment: rawFragment)
+            .platformAgeProtected(.groupMessaging)
             .applyAppStateEnvironment(appState)
             .environment(sceneContext)
         }

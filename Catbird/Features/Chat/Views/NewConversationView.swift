@@ -911,6 +911,8 @@ struct NewConversationView: View {
   @MainActor
   private func createMLSGroup() async {
     guard !isCreating, pendingGroupCreation == nil else { return }
+    isCreating = true
+    defer { isCreating = false }
     let accountDID = appState.userDID
     let selectedOrderSnapshot = selectionOrder
     let profilesSnapshot = selectedProfiles
@@ -930,8 +932,6 @@ struct NewConversationView: View {
     }
 
     guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
-    isCreating = true
-    defer { isCreating = false }
     step = .creating
 
     creationProgress = String(localized: "Checking invite eligibility…", comment: "Progress message while running Smart Split before group creation")
@@ -980,7 +980,7 @@ struct NewConversationView: View {
       // Solo creation (0 contacts): mint default open link and show inline "Invite People" hero banner.
       if selectedOrderSnapshot.isEmpty {
         creationProgress = String(localized: "Creating invite link…", comment: "Progress message while minting open invite link for solo encrypted group")
-        if let link = try? await mlsCoordinator.createInviteLink(
+        let link = try? await mlsCoordinator.createInviteLink(
           CreateInviteLinkInput(
             conversationId: created.conversationId,
             mode: .open,
@@ -992,11 +992,14 @@ struct NewConversationView: View {
             previewDescription: nil,
             inviterHandle: inviterHandle
           )
-        ) {
-          MLSSoloGroupInviteBannerStore.shared.store(link, for: created.conversationId)
-        }
+        )
         await appState.reloadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+        if let link, link.inviteUrl != nil {
+          MLSSoloGroupInviteBannerStore.shared.store(link, for: created.conversationId)
+        } else {
+          appState.toastManager.show(ToastItem(message: MLSInviteLinkDefaults.linkUnavailableAfterCreation))
+        }
         openEncryptedConversation(created.conversationId)
         return
       }
@@ -1005,7 +1008,7 @@ struct NewConversationView: View {
       if !resolvedSplit.scopedInviteLink.isEmpty {
         creationProgress = String(localized: "Creating scoped invite link…", comment: "Progress message while minting allowedDids-scoped invite link")
         let sortedScoped = resolvedSplit.scopedInviteLink.sorted()
-        let scopedLink = try await mlsCoordinator.createInviteLink(
+        let scopedLink = try? await mlsCoordinator.createInviteLink(
           CreateInviteLinkInput(
             conversationId: created.conversationId,
             mode: .open,
@@ -1020,7 +1023,7 @@ struct NewConversationView: View {
         )
         await appState.reloadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
-        if let inviteURL = scopedLink.inviteUrl {
+        if let inviteURL = scopedLink?.inviteUrl {
           let resolveProfile: (String) -> MLSParticipantViewModel = { did in
             profilesSnapshot[did] ?? MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
           }
@@ -1036,6 +1039,7 @@ struct NewConversationView: View {
           step = .configureGroup
           return
         }
+        appState.toastManager.show(ToastItem(message: MLSInviteLinkDefaults.linkUnavailableAfterCreation))
         openEncryptedConversation(created.conversationId)
         return
       }
@@ -1069,8 +1073,6 @@ struct NewConversationView: View {
       showingError = true
       step = selectedOrderSnapshot.isEmpty ? .selectContacts : .configureGroup
     }
-
-    isCreating = false
   }
 
   @MainActor

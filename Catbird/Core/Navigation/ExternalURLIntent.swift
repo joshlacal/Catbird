@@ -1,5 +1,4 @@
 import Foundation
-import Petrel
 
 /// Represents actionable external intents received via custom URL scheme or Universal Links
 public enum ExternalURLIntent: Equatable, Hashable, Sendable {
@@ -19,6 +18,15 @@ public enum ExternalURLIntent: Equatable, Hashable, Sendable {
         let trimmed = rawFragment.trimmingCharacters(in: .whitespacesAndNewlines)
         let stripped = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
         return "https://catbird.blue/join#\(stripped)"
+    }
+
+    var logKind: String {
+        switch self {
+        case .compose: "compose"
+        case .verifyEmail: "verifyEmail"
+        case .groupChatJoin: "groupChatJoin"
+        case .encryptedGroupJoin: "encryptedGroupJoin"
+        }
     }
 
     /// Parses an incoming URL into an ExternalURLIntent if it matches supported intent patterns

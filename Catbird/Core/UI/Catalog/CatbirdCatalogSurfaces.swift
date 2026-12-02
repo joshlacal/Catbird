@@ -7,6 +7,7 @@
 //
 
 #if DEBUG
+import CatbirdMLSCore
 import Petrel
 import SwiftUI
 
@@ -56,6 +57,27 @@ struct CatbirdCatalogSurfaceView: View {
         CatalogWidgetsSurface()
       case .encryptedBackups:
         BackupCatalogPreviewSurface(showsControls: !config.hideChrome)
+      case .encryptedGroupInvite:
+        MLSEncryptedGroupInviteSheet(debugFixture: .preview(
+          InviteLinkPreviewInfo(
+            inviteLinkId: "11111111-2222-4333-8444-555555555555",
+            sequencerDid: "did:web:chat.catbird.blue",
+            active: true,
+            inactiveReason: nil,
+            mode: .approvalRequired,
+            conversationId: "22222222-3333-4444-8555-666666666666",
+            title: "Weekend Birdwatchers",
+            description: "Share sightings and plan our next walk.",
+            inviterHandle: "birder.example",
+            memberCount: 6,
+            expiresAt: nil,
+            restrictedByAllowlist: false
+          ),
+          mlsEnabled: true,
+          isPendingApproval: false,
+          existingRequest: nil,
+          alreadyMember: false
+        ))
       }
     }
     .environment(session.appState)

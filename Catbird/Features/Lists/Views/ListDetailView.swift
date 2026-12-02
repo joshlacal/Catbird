@@ -406,6 +406,7 @@ struct ListDetailView: View {
     }
     .sheet(item: $encryptedGroupPrefill) { prefill in
       NewConversationView(initialGroupPrefill: prefill)
+        .platformAgeProtected(.groupMessaging)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
     }

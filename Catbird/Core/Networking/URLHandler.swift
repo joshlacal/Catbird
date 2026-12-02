@@ -148,7 +148,7 @@ final class URLHandler {
         }
 
         if let intent = ExternalURLIntent.parse(from: url) {
-            logger.info("🎯 Identified external URL intent: \(String(describing: intent))")
+            logger.info("🎯 Identified external URL intent: \(intent.logKind, privacy: .public)")
             externalIntentPresenter.handleIntent(intent, from: url, appState: appState)
             return .handled
         }

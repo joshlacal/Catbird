@@ -316,6 +316,7 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(item: $startGroupPrefill) { prefill in
       NewConversationView(initialGroupPrefill: prefill)
+        .platformAgeProtected(.groupMessaging)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
     }

@@ -171,6 +171,7 @@ struct ConversationManagementView: View {
             sceneContext.navigationManager.targetMLSConversationId = createdID
           }
         )
+        .platformAgeProtected(.groupMessaging)
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
       }
@@ -188,6 +189,7 @@ struct ConversationManagementView: View {
               ]
             )
           )
+          .platformAgeProtected(.groupMessaging)
           .applyAppStateEnvironment(appState)
           .environment(sceneContext)
         }

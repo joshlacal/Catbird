@@ -206,6 +206,7 @@ struct MLSGroupInviteLinkCard: View {
         rawUrlOrFragment: urlString,
         preloadedPreview: loadedPreview
       )
+      .platformAgeProtected(.groupMessaging)
       .applyAppStateEnvironment(appState)
       .environment(sceneContext)
     }
