@@ -106,6 +106,35 @@ struct StateInvalidationBusOwnershipTests {
     #expect(threadSubscriber.receivedEvents.count == 1)
   }
 
+  @Test("Cancelling a chat observation off the main actor preserves its replacement", .timeLimit(.minutes(1)))
+  @MainActor
+  func chatObservationRestart() async {
+    let bus = StateInvalidationBus()
+    let (started, signalStarted) = AsyncStream<Void>.makeStream()
+    let previous = Task {
+      await bus.withMLSConversationListChanges { changes in
+        signalStarted.yield()
+        for await _ in changes {}
+      }
+    }
+    defer { previous.cancel() }
+
+    var startup = started.makeAsyncIterator()
+    await startup.next()
+    await bus.withMLSConversationListChanges { changes in
+      #expect(bus.subscriberCount == 2)
+      await Task.detached { previous.cancel() }.value
+      await previous.value
+      #expect(bus.subscriberCount == 1)
+
+      bus.notify(.mlsConversationListChanged)
+      var iterator = changes.makeAsyncIterator()
+      let change: Void? = await iterator.next()
+      #expect(change != nil)
+    }
+    #expect(bus.subscriberCount == 0)
+  }
+
   @Test("ThreadManager deallocates and does not leak on replacement")
   @MainActor
   func threadManagerDeallocation() async {

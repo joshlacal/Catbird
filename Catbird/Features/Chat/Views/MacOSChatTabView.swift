@@ -5,26 +5,6 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
-// MARK: - MLS List Change Observer
-
-/// Bridges StateInvalidationBus MLS events to an AsyncStream
-private final class MacOSMLSListChangeObserver: StateInvalidationSubscriber {
-  let continuation: AsyncStream<Void>.Continuation
-
-  init(continuation: AsyncStream<Void>.Continuation) {
-    self.continuation = continuation
-  }
-
-  func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-    if case .mlsConversationListChanged = event { return true }
-    return false
-  }
-
-  func handleStateInvalidation(_ event: StateInvalidationEvent) async {
-    continuation.yield()
-  }
-}
-
 // MARK: - macOS Chat Content View
 
 /// Full-featured macOS chat view that merges Bluesky DMs and MLS encrypted
@@ -484,29 +464,21 @@ struct MacOSChatContentView: View {
   private func startMLSPolling() {
     mlsPollingTask?.cancel()
     mlsPollingTask = Task {
-      let bus = appState.stateInvalidationBus
-
-      let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
-        let observer = MacOSMLSListChangeObserver(continuation: continuation)
-        bus.subscribe(observer)
-        continuation.onTermination = { _ in
-          bus.unsubscribe(observer)
-        }
-      }
-
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask {
-          for await _ in stream {
-            guard !Task.isCancelled else { break }
-            await self.loadMLSConversations()
+      await appState.stateInvalidationBus.withMLSConversationListChanges { changes in
+        await withTaskGroup(of: Void.self) { group in
+          group.addTask {
+            for await _ in changes {
+              guard !Task.isCancelled else { break }
+              await self.loadMLSConversations()
+            }
           }
-        }
-        group.addTask {
-          while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(120))
-            guard !Task.isCancelled else { break }
-            await self.appState.reloadMLSConversations()
-            await self.loadMLSConversations()
+          group.addTask {
+            while !Task.isCancelled {
+              try? await Task.sleep(for: .seconds(120))
+              guard !Task.isCancelled else { break }
+              await self.appState.reloadMLSConversations()
+              await self.loadMLSConversations()
+            }
           }
         }
       }

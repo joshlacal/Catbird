@@ -6,6 +6,7 @@ import Testing
 /// `NotificationManager.willPresent` reads to suppress foreground chat push banners for the
 /// conversation currently on screen. See `ChatNotificationRoutingTests` for the payload-parsing
 /// half of that suppression (`chatConversationID(fromUserInfo:)`).
+@MainActor
 struct ChatManagerActiveConversationTests {
   @Test("activeConversationId is set after startMessagePolling returns")
   func activeConversationIdSetAfterStart() {

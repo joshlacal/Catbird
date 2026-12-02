@@ -23,6 +23,7 @@ enum StateInvalidationEvent {
 
 /// Central event bus for coordinating state invalidation across the app
 /// This solves the core issue where views don't refresh after mutations
+@MainActor
 final class StateInvalidationBus {
   // MARK: - Properties
   
@@ -31,6 +32,23 @@ final class StateInvalidationBus {
   /// Weak wrapper for subscribers
   private struct WeakSubscriber {
     weak var value: (any StateInvalidationSubscriber)?
+  }
+
+  private final class MLSConversationListSubscriber: StateInvalidationSubscriber {
+    let continuation: AsyncStream<Void>.Continuation
+
+    init(continuation: AsyncStream<Void>.Continuation) {
+      self.continuation = continuation
+    }
+
+    func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
+      if case .mlsConversationListChanged = event { return true }
+      return false
+    }
+
+    func handleStateInvalidation(_ event: StateInvalidationEvent) async {
+      continuation.yield()
+    }
   }
 
   /// Zero-allocation throttle key avoiding String interpolation on hot event bursts.
@@ -89,6 +107,23 @@ final class StateInvalidationBus {
     subscribers.removeAll { $0.value == nil || $0.value === subscriber }
     logger.debug("Subscriber removed: \(type(of: subscriber))")
   }
+
+  func withMLSConversationListChanges(
+    bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1),
+    _ observe: @MainActor (AsyncStream<Void>) async -> Void
+  ) async {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: bufferingPolicy)
+    let subscriber = MLSConversationListSubscriber(continuation: continuation)
+    subscribe(subscriber)
+    // Task cancellation can finish stream iteration from another executor. Keep bus
+    // cleanup on the main actor by tying it to the observing task's scope.
+    defer {
+      unsubscribe(subscriber)
+      continuation.finish()
+    }
+    await observe(stream)
+  }
+
   // MARK: - Event Broadcasting
   
   /// Notify all subscribers of a state invalidation event
@@ -291,10 +326,12 @@ final class StateInvalidationBus {
 /// Protocol for objects that want to receive state invalidation events
 protocol StateInvalidationSubscriber: AnyObject {
   /// Handle a state invalidation event
+  @MainActor
   func handleStateInvalidation(_ event: StateInvalidationEvent) async
   
   /// Check if this subscriber is interested in a specific event
   /// Default implementation returns true for backward compatibility
+  @MainActor
   func isInterestedIn(_ event: StateInvalidationEvent) -> Bool
 }
 
