@@ -127,8 +127,11 @@ actor MLSImageCache {
   }
 
   /// Retrieve downsampled thumbnail from memory cache or decode from knownData / disk cache
-  func getThumbnail(blobId: String, userDID: String, maxPixelSize: CGFloat, knownData: Data? = nil) -> PlatformImage? {
-    guard !userDID.isEmpty, !blobId.isEmpty, maxPixelSize > 0 else { return nil }
+  func getThumbnail(
+    blobId: String, userDID: String, maxPixelSize: CGFloat, knownData: Data? = nil, expectedRevision: UUID? = nil
+  ) -> PlatformImage? {
+    guard !userDID.isEmpty, !blobId.isEmpty, maxPixelSize > 0,
+          expectedRevision == nil || expectedRevision == revision(for: userDID) else { return nil }
     let memKey = memoryKey(blobId: blobId, userDID: userDID, maxPixelSize: maxPixelSize)
     if let cached = thumbnailMemoryCache.object(forKey: memKey as NSString) {
       return cached

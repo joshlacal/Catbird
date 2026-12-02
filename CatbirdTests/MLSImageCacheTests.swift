@@ -141,6 +141,10 @@ struct MLSImageCacheTests {
       blobId: blobID, userDID: userDID, imageData: testData, expectedRevision: beforePurge
     )
     #expect(!staleWriteAccepted)
+    let staleThumbnail = await cache.getThumbnail(
+      blobId: blobID, userDID: userDID, maxPixelSize: 80, knownData: testData, expectedRevision: beforePurge
+    )
+    #expect(staleThumbnail == nil)
 
     // Both thumbnail and original must be nil
     let thumbAfterPurge = await cache.getThumbnail(blobId: blobID, userDID: userDID, maxPixelSize: 80)

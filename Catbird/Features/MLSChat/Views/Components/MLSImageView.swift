@@ -425,7 +425,9 @@ struct MLSImageView: View {
       guard let thumbnail = await MLSImageCache.shared.getThumbnail(
         blobId: imageEmbed.blobId,
         userDID: userDID,
-        maxPixelSize: thumbnailMaxPixelSize
+        maxPixelSize: thumbnailMaxPixelSize,
+        knownData: plaintext,
+        expectedRevision: cacheRevision
       ) else {
         loadState = .error(String(localized: "Invalid image data", comment: "Error when a decrypted image attachment cannot be decoded"))
         return
