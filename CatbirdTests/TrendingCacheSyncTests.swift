@@ -289,6 +289,30 @@ struct TrendingCacheSyncTests {
     #expect(server.trendsRequests == 2, "Search adopts post-invalidation clean trends without refetching")
   }
 
+  @Test("Search resubscribes and reloads after an offscreen graph invalidation")
+  func searchReloadsAfterResubscribing() async throws {
+    let server = TrendingSyncStubProtocol.makeServer()
+    defer { TrendingSyncStubProtocol.release(server) }
+    let original = makeTrend("pre-invalidation")
+    let updated = makeTrend("post-invalidation")
+    server.setTrends([original])
+
+    let fixture = try await makeFixture(did: accountA, server: server, showTopics: true, showVideos: false)
+    defer { fixture.tearDown() }
+    let search = fixture.searchModel
+    let client = fixture.appState.client
+    search.initialize(client: client, displayScale: 3)
+    try await waitUntil { search.trendingTopics == [original] }
+
+    fixture.appState.trendingTopicMediaStore.invalidateForGraphChange()
+    server.setTrends([updated])
+    search.subscribeToEvents(displayScale: 3)
+    defer { search.unsubscribeFromEvents() }
+    search.initialize(client: client, displayScale: 3)
+    try await waitUntil { search.trendingTopics == [updated] }
+    #expect(server.trendsRequests == 2)
+  }
+
   // MARK: Helpers
 
   private struct Fixture {
