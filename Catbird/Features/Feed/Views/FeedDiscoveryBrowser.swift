@@ -152,8 +152,7 @@ extension FeedDiscoveryBrowser {
         if selectedFeed?.id == feed.id { pagingStatus.padding(12) }
       }
       .scrollTargetLayout()
-      .frame(maxWidth: 700)
-      .frame(maxWidth: .infinity)
+      .catbirdMeasure(.wide)
     }
     .scrollPosition(id: anchor(for: feed), anchor: .top)
     .scrollDismissesKeyboard(.interactively)

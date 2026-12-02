@@ -36,8 +36,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
         .padding(.horizontal, Space.xl)
         .padding(.top, Space.lg)
         .padding(.bottom, Space.md)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
+        .catbirdMeasure(.prose)
       }
       .scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -440,8 +439,7 @@ struct AskCatbirdComposer: View {
     .padding(.horizontal, Space.lg)
     .padding(.top, Space.md)
     .padding(.bottom, Space.md)
-    .frame(maxWidth: 760)
-    .frame(maxWidth: .infinity)
+    .catbirdMeasure(.prose)
     .background(.background)
     .accessibilityIdentifier("ask-catbird-composer")
   }

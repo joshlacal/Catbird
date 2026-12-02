@@ -135,17 +135,7 @@ private struct FeedEntryContent: View {
   let isReadOnly: Bool
   @Binding var path: NavigationPath
 
-  @Environment(\.horizontalSizeClass) private var hSizeClass
-
   private static let baseUnit = EnhancedFeedPost.baseUnit
-
-  private var contentMaxWidth: CGFloat {
-    #if os(macOS)
-    return 700
-    #else
-    return hSizeClass == .compact ? .infinity : 600
-    #endif
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -183,8 +173,7 @@ private struct FeedEntryContent: View {
     .fixedSize(horizontal: false, vertical: true)
     .contentShape(Rectangle())
     .allowsHitTesting(true)
-    .frame(maxWidth: contentMaxWidth, alignment: .center)
-    .frame(maxWidth: .infinity, alignment: .center)
+    .catbirdMeasure(.feed)
   }
 
   private var isRepost: Bool {

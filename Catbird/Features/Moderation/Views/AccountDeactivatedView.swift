@@ -34,8 +34,7 @@ struct AccountDeactivatedView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 32)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
+                .catbirdMeasure(.prose)
             }
             .navigationTitle("Account Deactivated")
             #if os(iOS)

@@ -200,8 +200,7 @@ struct FeedCollectionViewWrapper: View {
                 List {
                     if let headerView {
                         headerView
-                            .frame(maxWidth: 700)
-                            .frame(maxWidth: .infinity, alignment: .center)
+                            .catbirdMeasure(.feed)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
@@ -214,8 +213,7 @@ struct FeedCollectionViewWrapper: View {
                             feedTypeIdentifier: stateManager.currentFeedType.identifier
                         )
                         .environment(\.feedInteractionTarget, stateManager.feedInteractionTarget)
-                        .frame(maxWidth: 700)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .catbirdMeasure(.feed)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
@@ -239,8 +237,7 @@ struct FeedCollectionViewWrapper: View {
                                 .foregroundStyle(theme.text(.secondary))
                             Spacer()
                         }
-                        .frame(maxWidth: 700)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .catbirdMeasure(.feed)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)

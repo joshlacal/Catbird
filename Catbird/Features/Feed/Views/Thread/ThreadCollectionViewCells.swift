@@ -64,7 +64,6 @@ final class ThreadRowCell: UICollectionViewCell {
     backgroundColor = .clear
     contentView.backgroundColor = .clear
 
-    let maxContentWidth: CGFloat = traitCollection.horizontalSizeClass == .compact ? .infinity : 600
     let content = ThreadRowView(
       row: row,
       threadItem: threadItem,
@@ -72,7 +71,7 @@ final class ThreadRowCell: UICollectionViewCell {
       path: path,
       appState: appState,
       visibilityContext: visibilityContext,
-      maxContentWidth: maxContentWidth,
+      measureRole: .feed,
       isActionLoading: isActionLoading,
       onAction: onAction
     )
@@ -182,7 +181,7 @@ final class MainPostCell: UICollectionViewCell {
     contentView.backgroundColor = .clear
     
     let content =
-      WidthLimitedContainer(maxWidth: 600) {
+      WidthLimitedContainer(role: .feed) {
         ThreadAnchorPostView(
           post: post,
           showsLineFromParent: showsLineFromParent,
@@ -305,7 +304,7 @@ final class BlockedAnchorCell: UICollectionViewCell {
     configuredIdentity = identity
 
     let content =
-      WidthLimitedContainer(maxWidth: 600) {
+      WidthLimitedContainer(role: .feed) {
         BlockedContentCard(
           relationship: BlockRelationship(threadItemBlocked: blocked),
           authorDid: blocked.author.did.didString(),
@@ -313,17 +312,19 @@ final class BlockedAnchorCell: UICollectionViewCell {
           variant: .anchor,
           path: path
         )
-        .environment(\.invalidateFeedRowHeight, onInvalidateHeight)
-        .trackingModerationPolicy(of: appState)
-        .applyAppStateEnvironment(appState)
-          .environment(sceneContext)
         .padding(.horizontal, ThreadReplyGeometry.rowInset)
         .padding(.vertical, ThreadReplyGeometry.connectedTopSpacing)
       }
       .id(identity)
 
     contentConfiguration = UIHostingConfiguration {
-      content.transaction { txn in txn.animation = nil }.fixedSize(horizontal: false, vertical: true)
+      content
+        .environment(\.invalidateFeedRowHeight, onInvalidateHeight)
+        .trackingModerationPolicy(of: appState)
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
+        .transaction { txn in txn.animation = nil }
+        .fixedSize(horizontal: false, vertical: true)
     }
     .margins(.all, .zero)
   }

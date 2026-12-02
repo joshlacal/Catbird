@@ -11,16 +11,12 @@ struct ConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.horizontalSizeClass) private var hSizeClass
   @Environment(\.dismiss) private var dismiss
   let convoId: String
   /// Whether ChatTabView shows this view for its selection, at the root of its detail stack,
   /// rather than pushed onto a navigation stack.
   var isChatTabSelection = false
 
-  private var contentMaxWidth: CGFloat {
-    hSizeClass == .compact ? .infinity : 600
-  }
   @State private var unifiedDataSource: BlueskyConversationDataSource?
   @State private var isInitialized = false
   @State private var draftAccountDID: String?
@@ -129,8 +125,8 @@ struct ConversationView: View {
             isInitialized = true
           }
     }
-    .frame(maxWidth: contentMaxWidth)
-    // Applied outside the 600pt width cap so the Dim/Black theme fills the
+    .catbirdMeasure(.feed)
+    // Applied outside the Measure.feed width cap so the Dim/Black theme fills the
     // whole detail column on iPad, not just the transcript strip.
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .chatConversationHeaderOverhang(onTap: { showingConversationInfo = true })
