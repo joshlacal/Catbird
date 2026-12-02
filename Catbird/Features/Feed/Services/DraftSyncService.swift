@@ -817,7 +817,7 @@ final class DraftSyncService {
         needsAnotherPass.remove(accountDID)
         let transport = try await transport(for: accountDID)
         var remotes = try await Self.readAll(transport)
-        let knownRemoteIDs = Set(remotes.keys)
+        var knownRemoteIDs = Set(remotes.keys)
         try checkAccount(accountDID)
         let unconfirmedIDs = try resolvePendingCreates(remotes, accountDID: accountDID)
         let ownedIDs = Set(try persistence.allDrafts(for: accountDID).compactMap(\.remoteId))
@@ -836,6 +836,7 @@ final class DraftSyncService {
             if let remoteId = local.remoteId, remotes.removeValue(forKey: remoteId) != nil {
               try await transport.delete(id: remoteId)
               try checkAccount(accountDID)
+              knownRemoteIDs.remove(remoteId)
             }
             continue
           }
@@ -853,7 +854,11 @@ final class DraftSyncService {
             }
           } else if state.recoveryReason == nil && state.staysLocalOnly != true,
             state.createRejectedAtRemoteCount.map({ knownRemoteIDs.count < $0 }) ?? true {
-            try await create(local, state: state, transport: transport, account: accountDID, knownRemoteIDs: knownRemoteIDs)
+            if let createdID = try await create(
+              local, state: state, transport: transport, account: accountDID, knownRemoteIDs: knownRemoteIDs
+            ) {
+              knownRemoteIDs.insert(createdID)
+            }
           }
         }
         lastIssue = nil
@@ -904,7 +909,7 @@ final class DraftSyncService {
     ))
   }
 
-  private func create(_ local: DraftPost, state initial: DraftSyncState, transport: any DraftSyncTransport, account: String, knownRemoteIDs: Set<String>) async throws {
+  private func create(_ local: DraftPost, state initial: DraftSyncState, transport: any DraftSyncTransport, account: String, knownRemoteIDs: Set<String>) async throws -> String? {
     var draft = try local.decodeDraft()
     var state = initial
     // Local-only drafts (Circles, replies, GIFs, audio, outline tags, etc.)
@@ -915,14 +920,14 @@ final class DraftSyncService {
         state.issue = nil
         try persistence.saveSyncState(state, for: local)
       }
-      return
+      return nil
     }
     if draft.hasDraftInteractionSettings != true {
       let preferences = try await transport.interactionDefaults()
       try checkAccount(account)
       guard try local.decodeDraft() == draft, try persistence.syncState(for: local).deletedAt == nil else {
         needsAnotherPass.insert(account)
-        return
+        return nil
       }
       draft.draftThreadgateAllow = DraftSyncTranslator.threadgateAllowRules(from: preferences)
       draft.draftPostgateEmbeddingRules = DraftSyncTranslator.postgateEmbeddingRules(from: preferences)
@@ -949,6 +954,7 @@ final class DraftSyncService {
       local.lastSyncedAt = Date()
       try persistence.saveSyncState(state, for: local)
       if state.deletedAt != nil { needsAnotherPass.insert(account) }
+      return id
     } catch DraftSyncFailure.draftLimitReached {
       try checkAccount(account)
       state = try persistence.syncState(for: local)
@@ -957,6 +963,7 @@ final class DraftSyncService {
       state.createRejectedAtRemoteCount = knownRemoteIDs.count
       state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
       try persistence.saveSyncState(state, for: local)
+      return nil
     } catch {
       // A response lost after server commit is ambiguous. Retain the sent bytes
       // so the next complete pull can recover the identity without duplicating.

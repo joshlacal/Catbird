@@ -172,6 +172,26 @@ struct DraftSyncReconciliationTests {
     #expect(try store.syncState(for: local).issue == nil)
   }
 
+  @Test("A create earlier in the pass counts toward the limit for later drafts")
+  func draftLimitAccountsForEarlierCreate() async throws {
+    let store = try store()
+    let firstID = try store.saveDraft(draft("First"), accountDID: account)
+    let secondID = try store.saveDraft(draft("Second"), accountDID: account)
+    let network = MockDraftTransport()
+    network.maximumDrafts = 1
+    let service = service(store, transport: network, account: { account })
+    await service.syncDrafts(accountDID: account)
+    let locals = try [firstID, secondID].compactMap { try store.fetchDraftModel(id: $0) }
+    let waiting = try #require(locals.first { $0.remoteId == nil })
+    #expect(try store.syncState(for: waiting).createRejectedAtRemoteCount == 1)
+
+    network.records = []
+    await service.syncDrafts(accountDID: account)
+
+    #expect(waiting.remoteId == "created")
+    #expect(try store.syncState(for: waiting).issue == nil)
+  }
+
   @Test("A cursor cycle does not reconcile a partial list")
   func cursorCycleDoesNotDeleteOrPush() async throws {
     let store = try store()
@@ -646,6 +666,7 @@ private final class MockDraftTransport: DraftSyncTransport {
   var loseCreateResponse = false
   var createRejection: Int?
   var draftLimitReached = false
+  var maximumDrafts: Int?
   var preferences: AppBskyActorDefs.PostInteractionSettingsPref?
   var onList: (() -> Void)?
   var onCreate: (() throws -> Void)?
@@ -663,7 +684,9 @@ private final class MockDraftTransport: DraftSyncTransport {
 
   func create(payload: Data) async throws -> String {
     operations.append("create")
-    if draftLimitReached { throw DraftSyncFailure.draftLimitReached }
+    if draftLimitReached || maximumDrafts.map({ records.count >= $0 }) == true {
+      throw DraftSyncFailure.draftLimitReached
+    }
     if let createRejection { throw DraftSyncFailure.http(createRejection) }
     if failCreate { throw URLError(.networkConnectionLost) }
     records.append(.init(id: "created", payload: payload, createdAt: Date(), updatedAt: Date()))
