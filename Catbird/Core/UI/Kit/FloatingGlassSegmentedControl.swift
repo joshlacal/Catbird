@@ -195,23 +195,23 @@ final class FloatingGlassSegmentedControlView: UIView {
       }
     }
 
-    let normalWeight = Self.bolder(.medium, boldText)
-    let selectedWeight = Self.bolder(.semibold, boldText)
+    let normalWeight = Self.bolder(.semibold, boldText)
+    let selectedWeight = Self.bolder(.bold, boldText)
 
     var resolvedNormalFont: UIFont?
     var resolvedSelectedFont: UIFont?
     resolvedTraits.performAsCurrent {
       resolvedNormalFont = AppUIFont.font(
         fontManager,
-        size: Typography.Size.footnote,
+        size: Typography.Size.subheadline,
         weight: normalWeight,
-        textStyle: .footnote
+        textStyle: .subheadline
       )
       resolvedSelectedFont = AppUIFont.font(
         fontManager,
-        size: Typography.Size.footnote,
+        size: Typography.Size.subheadline,
         weight: selectedWeight,
-        textStyle: .footnote
+        textStyle: .subheadline
       )
     }
     guard let normalFont = resolvedNormalFont, let selectedFont = resolvedSelectedFont else { return }

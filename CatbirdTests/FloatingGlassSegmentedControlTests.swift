@@ -68,8 +68,22 @@ struct FloatingGlassSegmentedControlTests {
     // Preserve native Liquid Glass contrast by not hardcoding foregroundColor.
     #expect(defaultNormalAttrs[.foregroundColor] == nil)
     #expect(defaultSelectedAttrs[.foregroundColor] == nil)
-    #expect(abs(defaultNormalFont.pointSize - Typography.Size.footnote) < 0.01)
-    #expect(abs(defaultSelectedFont.pointSize - Typography.Size.footnote) < 0.01)
+    let expectedDefaultNormal = AppUIFont.font(
+      fontManager,
+      size: Typography.Size.subheadline,
+      weight: .semibold,
+      textStyle: .subheadline
+    )
+    let expectedDefaultSelected = AppUIFont.font(
+      fontManager,
+      size: Typography.Size.subheadline,
+      weight: .bold,
+      textStyle: .subheadline
+    )
+    #expect(defaultNormalFont == expectedDefaultNormal)
+    #expect(defaultSelectedFont == expectedDefaultSelected)
+    #expect(abs(defaultNormalFont.pointSize - Typography.Size.subheadline) < 0.01)
+    #expect(abs(defaultSelectedFont.pointSize - Typography.Size.subheadline) < 0.01)
 
     // Switch to monospaced + extraLarge and verify UIKit title attributes update.
     fontManager.fontStyle = "monospaced"
@@ -82,15 +96,15 @@ struct FloatingGlassSegmentedControlTests {
     let updatedSelectedFont = try #require(updatedSelectedAttrs[.font] as? UIFont)
     let expectedNormal = AppUIFont.font(
       fontManager,
-      size: Typography.Size.footnote,
-      weight: .medium,
-      textStyle: .footnote
+      size: Typography.Size.subheadline,
+      weight: .semibold,
+      textStyle: .subheadline
     )
     let expectedSelected = AppUIFont.font(
       fontManager,
-      size: Typography.Size.footnote,
-      weight: .semibold,
-      textStyle: .footnote
+      size: Typography.Size.subheadline,
+      weight: .bold,
+      textStyle: .subheadline
     )
     #expect(updatedNormalFont == expectedNormal)
     #expect(updatedSelectedFont == expectedSelected)
@@ -259,7 +273,44 @@ struct FloatingGlassSegmentedControlTests {
       glassControl.segmentedControl.titleTextAttributes(for: .normal)?[.font] as? UIFont
     )
     #expect(liveNormalFont.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
-    #expect(liveNormalFont.pointSize > Typography.Size.footnote)
+    #expect(liveNormalFont.pointSize > Typography.Size.subheadline)
+
+    // Capture Light and Dark rendered snapshots so the larger, heavier labels can be inspected visually.
+    fontManager.fontStyle = "system"
+    fontManager.fontSize = "default"
+    try await Task.sleep(for: .milliseconds(80))
+    host.view.layoutIfNeeded()
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    for (style, name) in [(UIUserInterfaceStyle.light, "profile-glass-tabs-light.png"), (.dark, "profile-glass-tabs-dark.png")] {
+      let renderWindow = UIWindow(windowScene: scene)
+      renderWindow.frame = CGRect(x: 0, y: 0, width: 390, height: 140)
+      renderWindow.overrideUserInterfaceStyle = style
+      let previewHost = UIHostingController(
+        rootView: ProfileTabSelector(
+          path: Binding(get: { path }, set: { path = $0 }),
+          selectedTab: Binding(get: { selectedTab }, set: { selectedTab = $0 }),
+          isLabeler: false
+        )
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(style == .dark ? CatbirdSRGBColor.dimBackground.swiftUIColor : Color.systemBackground)
+        .environment(\.fontManager, fontManager)
+      )
+      renderWindow.rootViewController = previewHost
+      renderWindow.isHidden = false
+      defer {
+        renderWindow.isHidden = true
+        renderWindow.rootViewController = nil
+      }
+      renderWindow.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(120))
+      let renderer = UIGraphicsImageRenderer(bounds: renderWindow.bounds)
+      let png = renderer.image { _ in
+        _ = renderWindow.drawHierarchy(in: renderWindow.bounds, afterScreenUpdates: true)
+      }.pngData() ?? Data()
+      Attachment.record(png, named: name)
+    }
 
     // Simulate user tapping Replies inside hosted ProfileTabSelector
     glassControl.segmentedControl.selectedSegmentIndex = 1
