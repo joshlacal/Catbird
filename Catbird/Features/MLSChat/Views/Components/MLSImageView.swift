@@ -11,6 +11,7 @@ private let mlsImageViewLogger = Logger(subsystem: "blue.catbird", category: "ML
 /// Handles: placeholder -> download -> decrypt -> cache -> display.
 struct MLSImageView: View {
   let imageEmbed: MLSImageEmbed
+  let conversationID: String?
 
   @Environment(AppState.self) private var appState
   @State private var image: PlatformImage?
@@ -147,7 +148,8 @@ struct MLSImageView: View {
           MLSFullscreenImageView(
             thumbnail: platformImg,
             imageEmbed: imageEmbed,
-            userDID: appState.userDID
+            userDID: appState.userDID,
+            conversationID: conversationID
           )
           .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
         }
@@ -156,7 +158,8 @@ struct MLSImageView: View {
           MLSFullscreenImageView(
             thumbnail: platformImg,
             imageEmbed: imageEmbed,
-            userDID: appState.userDID
+            userDID: appState.userDID,
+            conversationID: conversationID
           )
         }
         #endif
@@ -215,7 +218,8 @@ struct MLSImageView: View {
       MLSFullscreenImageView(
         thumbnail: platformImg,
         imageEmbed: imageEmbed,
-        userDID: appState.userDID
+        userDID: appState.userDID,
+        conversationID: conversationID
       )
       .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
     }
@@ -224,7 +228,8 @@ struct MLSImageView: View {
       MLSFullscreenImageView(
         thumbnail: platformImg,
         imageEmbed: imageEmbed,
-        userDID: appState.userDID
+        userDID: appState.userDID,
+        conversationID: conversationID
       )
     }
     #endif
@@ -378,10 +383,13 @@ struct MLSImageView: View {
     loadState = .loading
 
     do {
+      let cacheRevision = await MLSImageCache.shared.revision(for: userDID)
       let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
         blobId: imageEmbed.blobId,
         using: appState.client,
         actorDeviceId: appState.resolvedMLSDeviceID(),
+        coordinator: appState.mlsCoordinator,
+        conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: userDID)
       )
 
@@ -406,14 +414,27 @@ struct MLSImageView: View {
       )
 
       // Write original decrypted bytes to disk cache
-      await MLSImageCache.shared.put(blobId: imageEmbed.blobId, userDID: userDID, imageData: plaintext)
+      guard !Task.isCancelled else { return }
+      let cacheAcceptedImage = await MLSImageCache.shared.put(
+        blobId: imageEmbed.blobId,
+        userDID: userDID,
+        imageData: plaintext,
+        expectedRevision: cacheRevision
+      )
+      guard !Task.isCancelled else { return }
+      guard cacheAcceptedImage else {
+        // A purge invalidated this load. Retry must fetch with a fresh revision.
+        loadState = .error(String(localized: "Could not load image"))
+        return
+      }
 
       // Decode and retain downsampled thumbnail
       guard let thumbnail = await MLSImageCache.shared.getThumbnail(
         blobId: imageEmbed.blobId,
         userDID: userDID,
         maxPixelSize: thumbnailMaxPixelSize,
-        knownData: plaintext
+        knownData: plaintext,
+        expectedRevision: cacheRevision
       ) else {
         loadState = .error(String(localized: "Invalid image data", comment: "Error when a decrypted image attachment cannot be decoded"))
         return

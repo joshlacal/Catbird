@@ -892,6 +892,7 @@ final class BackupHubViewModel {
       return
     }
     let refreshRevision = statusRefreshRevision
+    errorMessage = nil
     lastFlushOutcome = coordinator.lastBackupFlushOutcome
     if appState?.mlsDeviceIdentityMismatch == true {
       isDeviceIdentityMismatch = true
@@ -937,7 +938,6 @@ final class BackupHubViewModel {
         appState: appState,
         expectedRefreshRevision: refreshRevision
       )
-      errorMessage = nil
       hasLoadedInitialStatus = true
 
       if !isDeviceIdentityMismatch && latest.archiveEstablished {

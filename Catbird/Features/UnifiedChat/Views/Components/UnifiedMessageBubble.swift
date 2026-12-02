@@ -465,7 +465,12 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 
         // Embed preview
         if !message.isTombstone, let embed = message.embed {
-          UnifiedEmbedView(embed: embed, isOwnMessage: message.isFromCurrentUser, navigationPath: $navigationPath)
+          UnifiedEmbedView(
+            embed: embed,
+            isOwnMessage: message.isFromCurrentUser,
+            mlsConversationID: (message as? MLSMessageAdapter)?.conversationID,
+            navigationPath: $navigationPath
+          )
             .frame(maxWidth: maxBubbleWidth)
         }
 

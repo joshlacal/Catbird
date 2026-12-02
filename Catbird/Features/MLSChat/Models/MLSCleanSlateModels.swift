@@ -26,6 +26,7 @@ import UIKit
 enum MLSSpaceBlobLocatorError: LocalizedError, Equatable {
   case invalidLocator(String)
   case missingDeviceId
+  case unauthorizedSpace
   case invalidEndpoint(String)
   case delegationTokenFailed(Int)
   case serviceAuthFailed(lxm: String, statusCode: Int)
@@ -40,6 +41,8 @@ enum MLSSpaceBlobLocatorError: LocalizedError, Equatable {
       return String(localized: "Invalid Space blob locator: \(value)", comment: "Technical error when an encrypted attachment locator cannot be parsed. %@ is the invalid locator.")
     case .missingDeviceId:
       return String(localized: "Encrypted chat device ID is unavailable", comment: "Error when fetching an encrypted attachment without an active device identifier")
+    case .unauthorizedSpace:
+      return String(localized: "This encrypted attachment is outside your available chats.")
     case .invalidEndpoint(let value):
       return String(localized: "Invalid encrypted chat relay endpoint: \(value)", comment: "Technical error when the encrypted chat delivery service endpoint URL is invalid")
     case .delegationTokenFailed(let code):
@@ -116,11 +119,52 @@ enum MLSSpaceBlobLocator {
     blobId: String,
     using client: ATProtoClient,
     actorDeviceId: String?,
+    coordinator: MLSClientCoordinator?,
+    conversationID: String?,
     environment: MLSEnvironment = .production
   ) async throws -> (responseCode: Int, data: Data?) {
-    try await MLSSpaceBlobFetcher.shared.fetchEncryptedBlob(
+    let locator = try parse(blobId)
+    guard let coordinator, coordinator.accountDid == (try await client.getDid()) else {
+      throw MLSSpaceBlobLocatorError.unauthorizedSpace
+    }
+    let spaceURI = locator.space.uriString()
+    if locator.space.spaceType == MLSSpaceBlobFetcher.personalMailboxSpaceType {
+      let status = try await coordinator.labyrinthStatus()
+      guard LegacySpaceURI.normalized(status.mailboxSpaceUri) == spaceURI,
+            locator.repo.didString() == coordinator.accountDid else {
+        throw MLSSpaceBlobLocatorError.unauthorizedSpace
+      }
+    } else {
+      // Match the locally verified Space, including authority and generation, before asking
+      // the PDS to mint a token for a locator supplied by a message.
+      guard let conversationID,
+            locator.space.spaceType == MLSSpaceBlobFetcher.conversationSpaceType,
+            !MLSDeletedForMe(accountDID: coordinator.accountDid).isHidden(conversationID, latestMessageAt: nil)
+      else {
+        throw MLSSpaceBlobLocatorError.unauthorizedSpace
+      }
+      var cursor: Int64?
+      while true {
+        try Task.checkCancellation()
+        let page = try await coordinator.listConversations(beforeUpdatedMs: cursor, limit: 500)
+        if let conversation = page.first(where: { $0.conversationId == conversationID }) {
+          guard let verifiedSpaceURI = conversation.spaceUri,
+                LegacySpaceURI.normalized(verifiedSpaceURI) == spaceURI else {
+            throw MLSSpaceBlobLocatorError.unauthorizedSpace
+          }
+          break
+        }
+        guard page.count == 500, let oldest = page.last else {
+          throw MLSSpaceBlobLocatorError.unauthorizedSpace
+        }
+        cursor = oldest.updatedAtMs
+      }
+    }
+    try Task.checkCancellation()
+    return try await MLSSpaceBlobFetcher.shared.fetchEncryptedBlob(
       blobId: blobId,
       using: client,
+      authorizedAccountDID: coordinator.accountDid,
       actorDeviceId: actorDeviceId,
       environment: environment
     )
@@ -665,6 +709,7 @@ struct MLSRequestConversationGate<Content: View>: View {
     defer { isMutating = false }
     do {
       try await coordinator.declineDirectRequest(requestId: request.requestId)
+      await MLSImageCache.shared.purge(for: coordinator.accountDid)
       dismiss()
     } catch {
       errorMessage = error.localizedDescription
@@ -749,6 +794,7 @@ struct BlockChatSenderSheet: View {
       }
       if let conversationId, leaveConversationToo, let coordinator = appState.mlsCoordinator {
         _ = try await coordinator.leaveConversation(conversationId: conversationId)
+        await MLSImageCache.shared.purge(for: coordinator.accountDid)
         await appState.loadMLSConversations()
       }
       onBlocked()
@@ -999,6 +1045,8 @@ final class MLSImageSender {
         return nil
       }
 
+      let activeDID = activeCoordinator.accountDid
+      let cacheRevision = await MLSImageCache.shared.revision(for: activeDID)
       let uploaded = try await activeCoordinator.uploadConversationAttachment(
         conversationId: convoId,
         plaintext: prepared.data,
@@ -1008,13 +1056,12 @@ final class MLSImageSender {
         "Uploaded Space-encrypted image attachment \(uploaded.locator, privacy: .public) mime=\(uploaded.mimeType, privacy: .public) plaintext=\(prepared.data.count)B ciphertext=\(uploaded.ciphertextSize)B"
       )
 
-      if let activeDID = try? await client.getDid(), !activeDID.isEmpty {
-        await MLSImageCache.shared.put(
-          blobId: uploaded.locator,
-          userDID: activeDID,
-          imageData: prepared.data
-        )
-      }
+      await MLSImageCache.shared.put(
+        blobId: uploaded.locator,
+        userDID: activeDID,
+        imageData: prepared.data,
+        expectedRevision: cacheRevision
+      )
 
       lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
 

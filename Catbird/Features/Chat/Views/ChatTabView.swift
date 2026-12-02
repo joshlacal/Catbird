@@ -1094,6 +1094,7 @@ struct ChatTabView: View {
       return
     }
     MLSDeletedForMe(accountDID: targetDID).hide(convoID)
+    Task { await MLSImageCache.shared.purge(for: targetDID) }
     mlsSummaryCache.invalidate(conversationID: convoID)
 
     var updatedState = coordinator.mlsState
@@ -1120,6 +1121,7 @@ struct ChatTabView: View {
       guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
       do {
         _ = try await mlsCoordinator.leaveConversation(conversationId: convoID)
+        await MLSImageCache.shared.purge(for: mlsCoordinator.accountDid)
         await MainActor.run {
           guard appState.userDID == expectedUserDID else { return }
           var updatedState = coordinator.mlsState

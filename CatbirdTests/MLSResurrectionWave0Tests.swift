@@ -2201,8 +2201,10 @@ struct MLSResurrectionWave0Tests {
     }
   }
 
-  @Test("A6: wipeLocalMLSArtifacts sweeps legacy mls-state-* / MLS-* SQLite sidecars and Keychain items without touching sibling accounts")
-  func wipeLocalMLSArtifactsSweepsLegacySQLiteAndLegacyKeychainPreservingSiblingAccounts() throws {
+  @Test("MLS cleanup sweeps legacy chat storage and respects Circle key preservation", arguments: [false, true])
+  func wipeLocalMLSArtifactsSweepsLegacySQLiteAndLegacyKeychainPreservingSiblingAccounts(
+    preservingCircleKeys: Bool
+  ) throws {
     let fm = FileManager.default
     let tempRoot = fm.temporaryDirectory.appendingPathComponent("catbird-a6-legacy-\(UUID().uuidString)", isDirectory: true)
     let mlsSubdir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: tempRoot)
@@ -2264,7 +2266,8 @@ struct MLSResurrectionWave0Tests {
       storageRoot: tempRoot,
       keystore: keystore,
       sharedDefaults: defaults,
-      legacyKeychainBackend: mockKeychain
+      legacyKeychainBackend: mockKeychain,
+      preservingCircleKeys: preservingCircleKeys
     )
 
     for url in aliceLegacyFiles {
@@ -2280,7 +2283,10 @@ struct MLSResurrectionWave0Tests {
     #expect(!mockKeychain.contains(service: "MLS-did:plc:alice", account: "signing-key"))
     #expect(!mockKeychain.contains(service: "mls-state-did_plc_alice", account: "ratchet"))
     #expect(!mockKeychain.contains(service: "blue.catbird.mls.clean-slate", account: "sigkey:mls-signer:\(aliceHash)"))
-    #expect(!mockKeychain.contains(service: "blue.catbird.circles.keys", account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"))
+    #expect(mockKeychain.contains(
+      service: "blue.catbird.circles.keys",
+      account: "\(aliceDID)|at://\(aliceDID)/blue.catbird.circle/friends"
+    ) == preservingCircleKeys)
 
     #expect(mockKeychain.contains(service: "blue.catbird.mls", account: "mls-db-key-did_plc_alice_bob"))
     #expect(mockKeychain.contains(service: "MLS-did:plc:aliceextra", account: "signing-key"))

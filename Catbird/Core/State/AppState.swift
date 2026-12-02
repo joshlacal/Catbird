@@ -2247,12 +2247,14 @@ final class AppState {
                     )
                     // The database cannot be read by this build, so it has to go. An unsaved
                     // recovery code lives in the Keychain, not the database, and may be the
-                    // only way back into the backup: keep the pending receipts.
+                    // only way back into the backup. Keep those receipts and the Circle keys,
+                    // which belong to a separate store and may be needed to read older posts.
                     Self.wipeLocalMLSArtifacts(
                         for: targetUserDID,
                         storageRoot: storageRoot,
                         keystore: keystore,
-                        preservingRecoveryReceipts: true
+                        preservingRecoveryReceipts: true,
+                        preservingCircleKeys: true
                     )
                     if self.userDID == targetUserDID {
                         self.mlsDeviceIdentityMismatch = false
@@ -2345,6 +2347,7 @@ final class AppState {
     /// Prepare MLS coordinator for account switch or storage reset.
     @MainActor
     func prepareMLSStorageReset() async {
+        let accountDid = mlsCoordinator?.accountDid ?? userDID
         mlsCoordinatorInitTask?.cancel()
         mlsCoordinatorInitTask = nil
         let coordinator = mlsCoordinator
@@ -2354,6 +2357,8 @@ final class AppState {
         // I5: the key manager and opener belong to the coordinator being closed.
         circleEncryptionCache.reset()
         circleOpenerCache.reset()
+        await MLSImageCache.shared.purge(for: accountDid)
+        await MLSSpaceBlobFetcher.shared.invalidateAllCredentials()
         await coordinator?.close()
     }
 
@@ -2637,6 +2642,7 @@ final class AppState {
         accountDid: String,
         didHash: String,
         previousDeviceId: String?,
+        preservingCircleKeys: Bool,
         backend: any KeychainBackend = SystemKeychainBackend()
     ) {
         let mlsService = "blue.catbird.mls.clean-slate"
@@ -2681,7 +2687,9 @@ final class AppState {
         }
 
         let mlsAccounts = listAccounts(service: mlsService, accessGroup: accessGroup, dataProtection: false)
-        let circleAccounts = listAccounts(service: circlesService, accessGroup: nil, dataProtection: true)
+        let circleAccounts = preservingCircleKeys
+            ? []
+            : listAccounts(service: circlesService, accessGroup: nil, dataProtection: true)
         let (sigKeysToDelete, circleKeysToDelete) = filterAccountScopedKeychainAccounts(
             mlsAccounts: mlsAccounts,
             circleAccounts: circleAccounts,
@@ -2767,10 +2775,10 @@ final class AppState {
         }
     }
 
-    /// Unconditionally wipes all local MLS SQLite artifacts (including legacy `mls-state-*` / `MLS-*`
-    /// databases and sidecars), Keychain keys (`I8` + legacy `blue.catbird.mls` / `MLS-*`), E2EE Circle
-    /// cached keys, and per-installation `deviceId` metadata for `accountDid`, even when `mlsCoordinator`
-    /// was never opened in this launch. Clearing `blue.catbird.mls.deviceId.<did>` guarantees a subsequent
+    /// Wipes local MLS SQLite artifacts (including legacy `mls-state-*` / `MLS-*` databases and sidecars),
+    /// MLS Keychain keys, and per-installation `deviceId` metadata for `accountDid`, even when
+    /// `mlsCoordinator` was never opened in this launch. Recovery receipts and Circle keys are also
+    /// erased by default. Clearing `blue.catbird.mls.deviceId.<did>` guarantees a subsequent
     /// sign-in on the same hardware mints a fresh `deviceId` UUIDv4 matching its freshly generated signing keypair.
     nonisolated static func wipeLocalMLSArtifacts(
         for accountDid: String,
@@ -2779,7 +2787,8 @@ final class AppState {
         sharedDefaults: UserDefaults? = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier),
         legacyKeychainBackend: (any KeychainBackend)? = nil,
         receiptPurgeDefaults: UserDefaults = .standard,
-        preservingRecoveryReceipts: Bool = false
+        preservingRecoveryReceipts: Bool = false,
+        preservingCircleKeys: Bool = false
     ) {
         let trimmedDid = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedDid.isEmpty else { return }
@@ -2818,6 +2827,7 @@ final class AppState {
                     accountDid: canonicalDid,
                     didHash: didHash,
                     previousDeviceId: resolvedPrevDevice,
+                    preservingCircleKeys: preservingCircleKeys,
                     backend: residualBackend
                 )
             }
