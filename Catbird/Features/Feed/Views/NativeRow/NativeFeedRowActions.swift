@@ -88,7 +88,6 @@ struct NativeFeedRowRepostContent: Sendable {
   let reposterDID: String
   let reposterName: String
   let verification: VerificationBadgeKind?
-  let text: String
   let accessibilityLabel: String
 }
 
@@ -131,9 +130,6 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
     let avatarURL: URL?
-    let nameAttributedText: NSAttributedString
-    let handleAttributedText: NSAttributedString
-    let timeAttributedText: NSAttributedString
     let bodyAttributedText: NSAttributedString?
     let images: ImagesContent?
     let external: ExternalContent?
@@ -147,9 +143,6 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       timeAccessibilityLabel: String,
       verification: VerificationBadgeKind?,
       avatarURL: URL?,
-      nameAttributedText: NSAttributedString,
-      handleAttributedText: NSAttributedString,
-      timeAttributedText: NSAttributedString,
       bodyAttributedText: NSAttributedString?,
       images: ImagesContent?,
       external: ExternalContent? = nil
@@ -162,9 +155,6 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.timeAccessibilityLabel = timeAccessibilityLabel
       self.verification = verification
       self.avatarURL = avatarURL
-      self.nameAttributedText = nameAttributedText
-      self.handleAttributedText = handleAttributedText
-      self.timeAttributedText = timeAttributedText
       self.bodyAttributedText = bodyAttributedText
       self.images = images
       self.external = external

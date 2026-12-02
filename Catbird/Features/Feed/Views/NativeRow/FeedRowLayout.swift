@@ -20,43 +20,10 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   }
 
   struct QuoteInput: @unchecked Sendable {
-    let displayName: String
-    let handle: String
-    let timeText: String
-    let verificationSymbol: String?
     let text: NSAttributedString?
     let mediaAspectRatio: CGFloat?
     let mediaCount: Int
-    let external: ExternalInput?
-
-    init(
-      displayName: String,
-      handle: String,
-      timeText: String,
-      verificationSymbol: String?,
-      text: NSAttributedString?,
-      mediaAspectRatio: CGFloat?,
-      mediaCount: Int,
-      external: ExternalInput? = nil
-    ) {
-      self.displayName = displayName
-      self.handle = handle
-      self.timeText = timeText
-      self.verificationSymbol = verificationSymbol
-      self.text = text
-      self.mediaAspectRatio = mediaAspectRatio
-      self.mediaCount = mediaCount
-      self.external = external
-    }
-  }
-
-  var quoteTimeText: String? {
-    switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote):
-      return quote.timeText
-    case .images, .external:
-      return nil
-    }
+    var external: ExternalInput? = nil
   }
 }
 
@@ -89,7 +56,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let handle: String
     let timeText: String
     let verificationSymbol: String?
-    let pronouns: String?
+    let pronounSize: CGSize?
     let hasReplyIndicator: Bool
     let text: NSAttributedString
     let embed: FeedRowEmbedLayoutInput?
@@ -99,7 +66,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       handle: String,
       timeText: String,
       verificationSymbol: String?,
-      pronouns: String? = nil,
+      pronounSize: CGSize? = nil,
       hasReplyIndicator: Bool = false,
       text: NSAttributedString,
       embed: FeedRowEmbedLayoutInput?
@@ -108,7 +75,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       self.handle = handle
       self.timeText = timeText
       self.verificationSymbol = verificationSymbol
-      self.pronouns = pronouns
+      self.pronounSize = pronounSize
       self.hasReplyIndicator = hasReplyIndicator
       self.text = text
       self.embed = embed
@@ -116,7 +83,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   }
 
   /// Optional author pronouns pill shown beside the display name in the header.
-  let pronouns: String?
+  let pronounSize: CGSize?
   /// Whether the main post shows an "In reply to @handle" indicator below its header.
   let hasReplyIndicator: Bool
   /// Whether the row shows a "Reposted by …" banner above the post.
@@ -130,7 +97,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     postID: String, width: CGFloat, typography: FeedRowTypography, displayName: String, handle: String,
     timeText: String, verificationSymbol: String?, text: NSAttributedString,
     contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
-    pronouns: String? = nil, hasReplyIndicator: Bool = false,
+    pronounSize: CGSize? = nil, hasReplyIndicator: Bool = false,
     hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
     parentPost: ParentPostInput? = nil
   ) {
@@ -145,7 +112,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.contentSignature = contentSignature
     self.maxContentWidth = maxContentWidth
     self.displayScale = max(displayScale, 1)
-    self.pronouns = pronouns
+    self.pronounSize = pronounSize
     self.hasReplyIndicator = hasReplyIndicator
     self.hasRepostBanner = hasRepostBanner
     self.embed = embed
@@ -191,10 +158,7 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let frame: CGRect
     /// All sub-frames below are in local coordinates of `frame`.
     let avatarFrame: CGRect
-    let nameFrame: CGRect
-    let badgeFrame: CGRect?
-    let handleFrame: CGRect?
-    let timeFrame: CGRect
+    let headerFrame: CGRect
     let textFrame: CGRect?
     /// Nested 1–4 image grid frame in local coordinates of `frame`, if present.
     let imagesLayout: ImagesLayout?
@@ -316,7 +280,7 @@ enum FeedRowLayoutEngine {
         originY: m.rowTop, laneX: laneX, laneWidth: laneWidth,
         displayName: parentInput.displayName, handle: parentInput.handle,
         timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
-        pronouns: parentInput.pronouns, hasReplyIndicator: parentInput.hasReplyIndicator,
+        pronounSize: parentInput.pronounSize, hasReplyIndicator: parentInput.hasReplyIndicator,
         text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
       parentPostLayout = parentSection
       // Mirrors AuthorAvatarColumn.parentPostIndicator: 2pt vertical bar centered under the
@@ -348,7 +312,7 @@ enum FeedRowLayoutEngine {
       originY: postOriginY, laneX: laneX, laneWidth: laneWidth,
       displayName: input.displayName, handle: input.handle,
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
-      pronouns: input.pronouns, hasReplyIndicator: input.hasReplyIndicator,
+      pronounSize: input.pronounSize, hasReplyIndicator: input.hasReplyIndicator,
       text: input.text, embed: input.embed, typography: t, scale: scale)
 
     let height = pixelCeil(rowBottom + m.dividerHeight, scale: scale)
@@ -386,7 +350,7 @@ enum FeedRowLayoutEngine {
     handle: String,
     timeText: String,
     verificationSymbol: String?,
-    pronouns: String?,
+    pronounSize: CGSize?,
     hasReplyIndicator: Bool,
     text: NSAttributedString,
     embed: FeedRowEmbedLayoutInput?,
@@ -414,7 +378,8 @@ enum FeedRowLayoutEngine {
       width: optionsWidth, height: optionsHeight)
     let lineHeight = max(
       t.nameLine?.height(lines: 1) ?? t.name.lineHeight, t.metadataLine?.height(lines: 1) ?? t.metadata.lineHeight)
-    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight), scale: scale)
+    let pillHeight = pronounSize.map { ceil($0.height) + m.pronounsTopPadding + m.pronounsBottomPadding } ?? 0
+    let headerLineHeight = pixelCeil(max(lineHeight, t.separatorLineHeight, pillHeight), scale: scale)
     let headerHeight = max(headerLineHeight, optionsHeight)
     let timeWidth = t.singleLineMetadataZeroKernWidth("·  " + timeText)
     let timeGap = m.headerSpacing
@@ -424,11 +389,10 @@ enum FeedRowLayoutEngine {
 
     // Mirrors PostHeaderView: pronouns pill renders inside the name HStack only when displayName
     // is non-empty.
-    let activePronouns: String? = (!displayName.isEmpty && !(pronouns ?? "").isEmpty) ? pronouns : nil
     let pronounsPillWidth: CGFloat
     let pronounsSpace: CGFloat
-    if let activePronouns {
-      let rawPillW = t.singleLinePronounsWidth(activePronouns) + m.pronounsHorizontalPadding * 2
+    if let pronounSize, !displayName.isEmpty {
+      let rawPillW = ceil(pronounSize.width) + m.pronounsHorizontalPadding * 2
       let maxPillW = max(0, (available - badgeSpace) * 0.45)
       pronounsPillWidth = min(rawPillW, maxPillW)
       pronounsSpace = pronounsPillWidth > 0 ? pronounsPillWidth + m.pronounsSpacing : 0
@@ -447,11 +411,11 @@ enum FeedRowLayoutEngine {
       cursor = badge.maxX
     }
     var pronounsFrame: CGRect?
-    if pronounsPillWidth > 0 {
-      let pillH = min(lineHeight, ceil(t.repostText.lineHeight) + m.pronounsTopPadding + m.pronounsBottomPadding)
+    if let pronounSize, pronounsPillWidth > 0 {
+      let pillH = ceil(pronounSize.height) + m.pronounsTopPadding + m.pronounsBottomPadding
       let pill = CGRect(
         x: cursor + m.pronounsSpacing,
-        y: contentTop + (lineHeight - pillH) / 2,
+        y: contentTop + (max(lineHeight, pillH) - pillH) / 2,
         width: pronounsPillWidth,
         height: pillH)
       pronounsFrame = pill
@@ -472,7 +436,7 @@ enum FeedRowLayoutEngine {
     let replyIndicatorFrame: CGRect?
     let afterHeaderY: CGFloat
     if hasReplyIndicator {
-      let indicatorH = pixelCeil(t.repostText.lineHeight, scale: scale)
+      let indicatorH = pixelCeil(t.replyLineHeight, scale: scale)
       let indicatorY = contentTop + headerHeight + m.replyIndicatorTop
       let indicatorW = max(0, contentWidth - m.replyIndicatorLeading - m.headerHorizontal)
       let frame = CGRect(
@@ -697,10 +661,7 @@ enum FeedRowLayoutEngine {
     let innerWidth = max(0, width - pad * 2)
 
     // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }
-    let qLineHeight = max(
-      typography.quoteNameLine?.height(lines: 1) ?? typography.quoteName.lineHeight,
-      typography.quoteMetadataLine?.height(lines: 1) ?? typography.quoteMetadata.lineHeight)
-    let qHeaderTextHeight = pixelCeil(max(qLineHeight, typography.quoteSeparatorLineHeight), scale: displayScale)
+    let qHeaderTextHeight = pixelCeil(typography.quoteHeaderHeight, scale: displayScale)
     let headerRowHeight = max(m.quoteAvatarSize, qHeaderTextHeight)
 
     let avatarY = pad + (headerRowHeight - m.quoteAvatarSize) / 2
@@ -708,32 +669,8 @@ enum FeedRowLayoutEngine {
 
     let headerTextX = avatarFrame.maxX + m.quoteHeaderSpacing
     let headerTextY = pad + (headerRowHeight - qHeaderTextHeight) / 2
-    let timeWidth = typography.singleLineQuoteMetadataZeroKernWidth("·  " + input.timeText)
-    let timeGap = m.headerSpacing
-    let available = max(0, pad + innerWidth - headerTextX - timeWidth - timeGap)
-    let badgeSide = input.verificationSymbol == nil ? 0 : ceil(typography.quoteMetadata.pointSize * 0.85)
-    let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
-    let nameWidth = min(typography.singleLineQuoteNameWidth(input.displayName), max(0, available - badgeSpace))
-    let nameFrame = CGRect(x: headerTextX, y: headerTextY, width: nameWidth, height: qLineHeight)
-    var cursorX = nameFrame.maxX
-    var badgeFrame: CGRect?
-    if badgeSide > 0 {
-      let badge = CGRect(
-        x: cursorX + 4, y: headerTextY + (qLineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
-      badgeFrame = badge
-      cursorX = badge.maxX
-    }
-    let handleIdeal = typography.singleLineQuoteHandleWidth(input.handle)
-    let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
-    let handleRoom = available - (cursorX - headerTextX) - handleGap
-    var handleFrame: CGRect?
-    if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
-      let handle = CGRect(
-        x: cursorX + handleGap, y: headerTextY, width: min(handleIdeal, handleRoom), height: qLineHeight)
-      handleFrame = handle
-      cursorX = handle.maxX
-    }
-    let timeFrame = CGRect(x: cursorX + timeGap, y: headerTextY, width: timeWidth, height: qLineHeight)
+    let headerFrame = CGRect(
+      x: headerTextX, y: headerTextY, width: max(0, pad + innerWidth - headerTextX), height: qHeaderTextHeight)
 
     var cursorY = pad + headerRowHeight
 
@@ -773,10 +710,7 @@ enum FeedRowLayoutEngine {
     return FeedRowEmbedLayout.QuoteLayout(
       frame: frame,
       avatarFrame: avatarFrame,
-      nameFrame: nameFrame,
-      badgeFrame: badgeFrame,
-      handleFrame: handleFrame,
-      timeFrame: timeFrame,
+      headerFrame: headerFrame,
       textFrame: textFrame,
       imagesLayout: imagesLayout,
       externalLayout: externalLayout)

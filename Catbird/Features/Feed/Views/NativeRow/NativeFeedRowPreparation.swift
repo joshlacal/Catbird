@@ -108,8 +108,8 @@ enum NativeFeedRowPreparation {
       let parentTime = row.parentPost.map { RowTime(createdAt: $0.createdAt) }
       let parentQuoteTime = row.parentPost?.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
       let input = NativeFeedRowCoordinator.layoutInput(
-        for: row, width: batch.width, timeText: time.text, quoteTimeText: quoteTime?.text,
-        parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text,
+        for: row, width: batch.width, timeText: time.text,
+        parentTimeText: parentTime?.text,
         settings: batch.settings)
       prepared.append(Prepared(
         postID: entry.postID, signature: entry.signature, decision: decision,

@@ -1,26 +1,22 @@
 #if os(iOS)
 import Petrel
+import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Quote Card View
 
-/// Pure UIKit quoted post card for native feed rows (`app.bsky.embed.record#view` with
+/// Quoted post card for native feed rows (`app.bsky.embed.record#view` with
 /// `viewRecord`, and the quote half of `recordWithMedia#view`).
 /// Mirrors `RecordEmbedView.quotedPostView` with `.catbirdCard(.embed)` surface & border tokens,
 /// 20pt circular avatar, secondary-scaled author header line, quoted body text, optional nested
 /// 1–4 image grid (`FeedPostImageGridView`), and tap-to-open-quoted-post routing.
 final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private let avatarView = FeedPostAvatarView()
-  private let nameLabel = UILabel()
-  private let badgeView = UIImageView()
-  private let handleLabel = UILabel()
-  private let timeLabel = UILabel()
+  private let header = FeedMetadataHost()
   private let bodyLabel = UILabel()
   private var imagesView: FeedPostImageGridView?
   private var externalView: FeedPostExternalEmbedView?
 
-  private var badgeKind: VerificationBadgeKind?
-  private var badgeSymbolSide: CGFloat = 0
   private var currentURI: ATProtocolURI?
   private var currentColors: NativeFeedRowCardColors = .fallback
   private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
@@ -32,7 +28,6 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var onOpenLink: ((URL) -> Void)?
 
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
-  var nameLabelForTesting: UILabel { nameLabel }
   var bodyLabelForTesting: UILabel { bodyLabel }
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
   var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
@@ -53,19 +48,9 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     avatarView.isAccessibilityElement = false
     addSubview(avatarView)
 
-    for label in [nameLabel, handleLabel, timeLabel] {
-      label.numberOfLines = 1
-      label.isAccessibilityElement = false
-      addSubview(label)
-    }
-    nameLabel.lineBreakMode = .byTruncatingTail
-    handleLabel.lineBreakMode = .byTruncatingTail
-    timeLabel.lineBreakMode = .byClipping
-
-    badgeView.contentMode = .scaleAspectFit
-    badgeView.isAccessibilityElement = false
-    badgeView.isHidden = true
-    addSubview(badgeView)
+    header.isUserInteractionEnabled = false
+    header.accessibilityElementsHidden = true
+    addSubview(header)
 
     bodyLabel.numberOfLines = 0
     bodyLabel.lineBreakMode = .byWordWrapping
@@ -117,35 +102,18 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       accessibilityName: content.displayName.isEmpty ? content.handle : content.displayName
     )
 
-    nameLabel.attributedText = content.nameAttributedText
-    nameLabel.frame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
-
-    if let badgeFrame = layout.badgeFrame, let verification = content.verification {
-      if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
-        badgeKind = verification
-        badgeSymbolSide = badgeFrame.height
-        badgeView.image = NativeRowSymbolCache.image(
-          systemName: verification.symbolName, pointSize: badgeFrame.height)
-      }
-      if badgeView.tintColor !== colors.accentChrome {
-        badgeView.tintColor = colors.accentChrome
-      }
-      badgeView.frame = badgeFrame
-      if badgeView.isHidden { badgeView.isHidden = false }
-    } else if !badgeView.isHidden {
-      badgeView.isHidden = true
+    header.frame = layout.headerFrame
+    header.setContent {
+      typography.secondary.styled(
+        PostHeaderView(
+          displayName: content.displayName, handle: String(content.handle.drop(while: { $0 == "@" })),
+          timeText: content.timeText, accessibleTime: content.timeAccessibilityLabel,
+          verificationKind: content.verification, metadataColor: Color(uiColor: colors.metadata))
+          .textScale(.secondary)
+          .foregroundStyle(Color(uiColor: colors.text))
+      )
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    if let handleFrame = layout.handleFrame {
-      handleLabel.attributedText = content.handleAttributedText
-      handleLabel.frame = typography.quoteMetadataLine?.labelFrame(textFrame: handleFrame) ?? handleFrame
-      if handleLabel.isHidden { handleLabel.isHidden = false }
-    } else if !handleLabel.isHidden {
-      handleLabel.isHidden = true
-    }
-
-    timeLabel.attributedText = content.timeAttributedText
-    timeLabel.frame = typography.quoteMetadataLine?.labelFrame(textFrame: layout.timeFrame) ?? layout.timeFrame
 
     if let textFrame = layout.textFrame, let bodyAttr = content.bodyAttributedText {
       bodyLabel.attributedText = bodyAttr

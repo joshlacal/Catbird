@@ -26,27 +26,10 @@ struct RepostHeaderView: View {
   }
 
   var body: some View {
-    HStack(alignment: .center, spacing: 4) {
-      Image(systemName: "arrow.2.squarepath")
-        .foregroundColor(metadataColor)
-        .appFont(AppTextRole.subheadline)
-
-      repostedByText
-        .appFont(AppTextRole.body)
-        .textScale(.secondary)
-        .foregroundColor(metadataColor)
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .allowsTightening(true)
-        .offset(y: -2)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel(repostedByAccessibilityLabel)
-
-    }
-    .onTapGesture {
-      path.append(NavigationDestination.profile(reposterDID.didString()))
-    }
-    .padding(.leading, 3)
+    RepostHeaderLabel(title: repostedByText, metadataColor: metadataColor, accessibilityTitle: repostedByAccessibilityLabel)
+      .onTapGesture {
+        path.append(NavigationDestination.profile(reposterDID.didString()))
+      }
   }
 
   /// Same theme-aware secondary color as the post header's handle and time.
@@ -61,17 +44,8 @@ struct RepostHeaderView: View {
   /// badge keeps the surrounding typography and truncation.
   private var repostedByText: Text {
     let hideBadges = appState?.preferencesManager.hideVerificationBadges ?? false
-    if let badge = VerificationBadge.inlineText(for: reposterVerification, did: reposterDID, hideBadges: hideBadges) {
-      let nameWithBadge = Text(reposterName) + Text(verbatim: " ") + badge.font(.caption2)
-      return Text(
-        "Reposted by \(nameWithBadge)",
-        comment: "Repost attribution header — variable is the reposter's display name or handle"
-      )
-    }
-    return Text(
-      "Reposted by \(reposterName)",
-      comment: "Repost attribution header — variable is the reposter's display name or handle"
-    )
+    return RepostHeaderLabel.title(name: reposterName, badge: VerificationBadge.inlineText(
+      for: reposterVerification, did: reposterDID, hideBadges: hideBadges))
   }
 
   private var repostedByAccessibilityLabel: String {
@@ -84,6 +58,46 @@ struct RepostHeaderView: View {
     }
     return String(
       localized: "Reposted by \(reposterName)",
+      comment: "Repost attribution header — variable is the reposter's display name or handle"
+    )
+  }
+}
+
+struct RepostHeaderLabel: View {
+  let title: Text
+  let metadataColor: Color
+  let accessibilityTitle: String
+
+  var body: some View {
+    HStack(alignment: .center, spacing: Space.xs) {
+      Image(systemName: "arrow.2.squarepath")
+        .foregroundColor(metadataColor)
+        .appFont(AppTextRole.subheadline)
+
+      title
+        .appFont(AppTextRole.body)
+        .textScale(.secondary)
+        .foregroundColor(metadataColor)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .allowsTightening(true)
+        .offset(y: -Space.hairline)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(accessibilityTitle)
+    }
+    .padding(.leading, 3)
+  }
+
+  static func title(name: String, badge: Text?) -> Text {
+    if let badge {
+      let nameWithBadge = Text(name) + Text(verbatim: " ") + badge.font(.caption2)
+      return Text(
+        "Reposted by \(nameWithBadge)",
+        comment: "Repost attribution header — variable is the reposter's display name or handle"
+      )
+    }
+    return Text(
+      "Reposted by \(name)",
       comment: "Repost attribution header — variable is the reposter's display name or handle"
     )
   }

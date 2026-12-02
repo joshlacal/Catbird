@@ -1,4 +1,5 @@
 #if os(iOS)
+import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Header Line View
@@ -18,7 +19,7 @@ final class FeedPostHeaderLineView: UIView {
   private let timeLabel = UILabel()
   private let badgeView = UIImageView()
   private var pronounsPill: UIView?
-  private var pronounsLabel: UILabel?
+  private var pronounsLabel: FeedMetadataHost?
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
 
@@ -26,7 +27,7 @@ final class FeedPostHeaderLineView: UIView {
   var handleLabelForTesting: UILabel { handleLabel }
   var timeLabelForTesting: UILabel { timeLabel }
   var badgeViewForTesting: UIImageView { badgeView }
-  var pronounsLabelForTesting: UILabel? { pronounsLabel }
+  var pronounsLabelForTesting: UIView? { pronounsLabel }
 
   /// Custom actions VoiceOver offers on the name element, such as the row's "Open post".
   var nameAccessibilityActions: [UIAccessibilityCustomAction] {
@@ -142,13 +143,10 @@ final class FeedPostHeaderLineView: UIView {
     if let pronounsFrame, let pronouns, !pronouns.isEmpty {
       let (pill, label) = ensurePronounsPill()
       pill.frame = local(pronounsFrame, nil)
-      if label.font !== typography.repostText {
-        label.font = typography.repostText
+      label.setContent {
+        typography.secondary.pronounText(pronouns, color: Color(uiColor: metadataColor))
       }
-      label.textColor = metadataColor.withAlphaComponent(0.9)
-      if label.text != pronouns {
-        label.text = pronouns
-      }
+      label.accessibilityLabel = pronouns
       let padH = FeedRowMetrics.pronounsHorizontalPadding
       let padTop = FeedRowMetrics.pronounsTopPadding
       let padBottom = FeedRowMetrics.pronounsBottomPadding
@@ -168,7 +166,7 @@ final class FeedPostHeaderLineView: UIView {
     }
   }
 
-  private func ensurePronounsPill() -> (UIView, UILabel) {
+  private func ensurePronounsPill() -> (UIView, FeedMetadataHost) {
     if let pronounsPill, let pronounsLabel {
       return (pronounsPill, pronounsLabel)
     }
@@ -179,9 +177,7 @@ final class FeedPostHeaderLineView: UIView {
     pill.isUserInteractionEnabled = false
     pill.isHidden = true
 
-    let label = UILabel()
-    label.numberOfLines = 1
-    label.lineBreakMode = .byTruncatingTail
+    let label = FeedMetadataHost()
     label.isAccessibilityElement = true
     pill.addSubview(label)
     addSubview(pill)
