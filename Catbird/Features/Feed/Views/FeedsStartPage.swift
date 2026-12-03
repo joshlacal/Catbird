@@ -1305,7 +1305,9 @@ struct FeedsStartPage: View {
         }
         .frame(maxWidth: contentWidth, alignment: .center)
       }
-      .flexibleHeaderScrollView()
+      // Refreshes from the banner pull rather than `.refreshable`, whose control
+      // holds the drawer down with the banner stretched while it runs.
+      .flexibleHeaderScrollView(onRefresh: { await handleRefresh() })
       .onScrollGeometryChange(for: Bool.self) { geometry in
         // The top bar (status bar + close button) is roughly 56pt below the
         // banner's top inset, so its bottom edge meets the account row here.
@@ -1318,9 +1320,6 @@ struct FeedsStartPage: View {
       .clipped()
       .ignoresSafeArea(edges: [.top, .bottom])
       .modifier(DrawerAwareScrollBackground(showsTopEdgeEffect: hasScrolledPastBanner))
-      .refreshable {
-        await handleRefresh()
-      }
   }
 
   private func handleRefresh() async {
