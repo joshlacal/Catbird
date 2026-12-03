@@ -1,3 +1,4 @@
+import NukeUI
 import Petrel
 import SwiftUI
 
@@ -141,79 +142,149 @@ struct FeedProductMetadataStrip: View {
   }
 }
 
-struct FeedPreviewCarousel: View {
-  let posts: ArraySlice<AppBskyFeedDefs.FeedViewPost>
-  @Binding var path: NavigationPath
+/// Bento "Screenshot" tile for the feed product page's waterfall preview: a live recent post
+/// (with its lead media at its real aspect ratio) sized to its content, so a two-column
+/// masonry can pack tiles of different heights.
+struct FeedPreviewScreenshotCard: View {
+  let post: AppBskyFeedDefs.FeedViewPost
+  let onTap: () -> Void
 
-  @State private var visiblePostID: String?
-  @State private var cardHeights: [String: CGFloat] = [:]
-  @State private var isPaging = false
+  private struct LeadMedia {
+    let url: URL
+    /// width / height
+    let aspectRatio: CGFloat
+  }
 
-  private var visibleHeight: CGFloat? {
-    if isPaging {
-      return posts.compactMap { cardHeights[$0.id] }.max()
+  private var feedPost: AppBskyFeedPost? {
+    if case .knownType(let raw) = post.post.record { return raw as? AppBskyFeedPost }
+    return nil
+  }
+
+  private var postText: String {
+    feedPost?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+
+  private var createdAt: Date {
+    feedPost?.createdAt.date ?? post.post.indexedAt.date
+  }
+
+  private static func ratio(_ aspect: AppBskyEmbedDefs.AspectRatio?, fallback: CGFloat) -> CGFloat {
+    guard let aspect, aspect.width > 0, aspect.height > 0 else { return fallback }
+    // Clamp so panoramas and very tall images still read as tiles.
+    return min(max(CGFloat(aspect.width) / CGFloat(aspect.height), 0.6), 1.9)
+  }
+
+  private static func images(_ view: AppBskyEmbedImages.View) -> LeadMedia? {
+    guard let first = view.images.first, let url = URL(string: first.thumb.uriString()) else { return nil }
+    return LeadMedia(url: url, aspectRatio: ratio(first.aspectRatio, fallback: 1))
+  }
+
+  private var leadMedia: LeadMedia? {
+    guard let embed = post.post.embed else { return nil }
+    switch embed {
+    case .appBskyEmbedImagesView(let imagesView):
+      return Self.images(imagesView)
+    case .appBskyEmbedVideoView(let videoView):
+      guard let thumb = videoView.thumbnail, let url = URL(string: thumb.uriString()) else { return nil }
+      return LeadMedia(url: url, aspectRatio: Self.ratio(videoView.aspectRatio, fallback: 16.0 / 9.0))
+    case .appBskyEmbedExternalView(let externalView):
+      guard let thumb = externalView.external.thumb, let url = URL(string: thumb.uriString()) else { return nil }
+      return LeadMedia(url: url, aspectRatio: 1.91)
+    case .appBskyEmbedRecordWithMediaView(let rwm):
+      if case .appBskyEmbedImagesView(let imagesView) = rwm.media { return Self.images(imagesView) }
+      return nil
+    default:
+      return nil
     }
-    let id = visiblePostID ?? posts.first?.id
-    return id.flatMap { cardHeights[$0] }
+  }
+
+  private var authorDisplayName: String {
+    let name = post.post.author.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return name.isEmpty ? post.post.author.handle.description : name
   }
 
   var body: some View {
-    ScrollView(.horizontal) {
-      HStack(alignment: .top, spacing: Space.md) {
-        ForEach(posts, id: \.id) { post in
-          FeedPreviewPostCard(post: EquatableBox(post.post), path: $path)
-            .containerRelativeFrame(.horizontal) { width, _ in
-              max(0, min(width - Space.x3l - Space.xl, 336))
+    let media = leadMedia
+    Button(action: onTap) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        if let media {
+          mediaView(media)
+        }
+
+        VStack(alignment: .leading, spacing: Space.sm) {
+          if !postText.isEmpty {
+            Text(postText)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(.primary)
+              .lineLimit(media == nil ? 8 : 4)
+              .multilineTextAlignment(.leading)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+
+          HStack(spacing: Space.xs) {
+            ProfileAvatarView(
+              url: post.post.author.finalAvatarURL(),
+              fallbackText: String(authorDisplayName.prefix(1)).uppercased(),
+              size: AvatarSize.xs
+            )
+            VStack(alignment: .leading, spacing: 0) {
+              Text(authorDisplayName)
+                .appFont(AppTextRole.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Text(createdAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-              cardHeights[post.id] = height
-            }
+          }
+
+          HStack(spacing: Space.sm) {
+            stat(post.post.replyCount, systemImage: "bubble.right")
+            stat(post.post.repostCount, systemImage: "arrow.2.squarepath")
+            stat(post.post.likeCount, systemImage: "heart")
+          }
+          .appFont(AppTextRole.caption2)
+          .monospacedDigit()
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+        }
+        .padding(.horizontal, Space.md)
+        .padding(.top, media == nil ? Space.md : 0)
+        .padding(.bottom, Space.md)
+      }
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .catbirdCard(.panel)
+      .contentShape(Radius.lg.shape)
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityHint("Opens the post")
+  }
+
+  private func stat(_ value: Int?, systemImage: String) -> some View {
+    HStack(spacing: Space.hairline) {
+      Image(systemName: systemImage)
+      Text(value ?? 0, format: .number.notation(.compactName))
+    }
+  }
+
+  private func mediaView(_ media: LeadMedia) -> some View {
+    Color.clear
+      .aspectRatio(media.aspectRatio, contentMode: .fit)
+      .overlay {
+        LazyImage(url: media.url) { state in
+          if let image = state.image {
+            image
+              .resizable()
+              .scaledToFill()
+          } else {
+            Rectangle()
+              .fill(.quaternary)
+          }
         }
       }
-      .scrollTargetLayout()
-    }
-    .contentMargins(.horizontal, Space.screenMargin, for: .scrollContent)
-    .scrollIndicators(.hidden)
-    .scrollTargetBehavior(.viewAligned)
-    .scrollPosition(id: $visiblePostID, anchor: .leading)
-    .onScrollPhaseChange { _, phase in
-      isPaging = phase == .interacting || phase == .decelerating || phase == .animating
-    }
-    // Keep the scroll content at its natural height so the next image can be measured before paging to it.
-    .fixedSize(horizontal: false, vertical: true)
-    .frame(height: visibleHeight, alignment: .top)
-    .clipped()
-    .contentShape(Rectangle())
-  }
-}
-
-/// The standard feed post in a read-only card that opens its thread.
-private struct FeedPreviewPostCard: View {
-  @Environment(AppState.self) private var appState
-
-  let post: EquatableBox<AppBskyFeedDefs.PostView>
-  @Binding var path: NavigationPath
-
-  var body: some View {
-    PostView(
-      postBox: post,
-      grandparentAuthor: nil,
-      isParentPost: false,
-      isSelectable: false,
-      path: $path,
-      appState: appState
-    )
-    .environment(\.isReadOnlyPostPreview, true)
-    .environment(\.feedInteractionTarget, nil)
-    .padding(Space.sm)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.embed, radius: .lg)
-    .contentShape(Radius.lg.shape)
-    .onTapGesture(perform: openPost)
-    .accessibilityAction(named: Text("Open Post"), openPost)
-  }
-
-  private func openPost() {
-    path.append(NavigationDestination.post(post.value.uri))
+      .clipped()
   }
 }
