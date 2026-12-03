@@ -18,6 +18,9 @@ final class ChatComposerHost: NSObject {
   private var bottomConstraint: NSLayoutConstraint?
   private var config: InlineComposerConfig?
   private var restoredDraftKey: ChatComposerDraftKey?
+  /// The stored draft this host put in the field, until the person edits it.
+  /// A handoff that arrives while the field still shows it may replace it.
+  private var untouchedRestoredDraft: String?
   private var lastHintMessage: String?
   private let draftStore: ChatComposerDraftStore
 
@@ -84,14 +87,27 @@ final class ChatComposerHost: NSObject {
   }
 
   /// A stored draft fills the composer once per conversation, only while it is
-  /// empty, so a Siri/Shortcuts handoff that arrived first is never replaced.
+  /// empty. A Siri/Shortcuts handoff waiting when the chat opens is the newer
+  /// intent and wins for both chat kinds: it replaces the stored draft, so the
+  /// field and the list preview never disagree.
   private func restoreDraftIfNeeded(config: InlineComposerConfig, composer: ChatComposerView) {
     guard let key = config.draftKey, key != restoredDraftKey else { return }
     restoredDraftKey = key
-    guard !config.isEditMode, composer.trimmedText.isEmpty,
-          let draft = draftStore.text(for: key) else { return }
-    composer.text = draft
-    config.onTextChanged?(draft)
+    guard !config.isEditMode else { return }
+    switch ChatComposerDraftRestore.action(
+      composerText: composer.text,
+      storedDraft: draftStore.text(for: key),
+      hasPendingPrefill: config.prefillText != nil
+    ) {
+    case .restore(let draft):
+      composer.text = draft
+      config.onTextChanged?(draft)
+      untouchedRestoredDraft = draft
+    case .adopt(let text):
+      draftStore.save(text, for: key)
+    case .leave:
+      break
+    }
   }
 
   /// Editing borrows the field; once it ends (saved or cancelled) the unsent
@@ -106,7 +122,9 @@ final class ChatComposerHost: NSObject {
   /// Applies an external draft only when doing so cannot overwrite user text
   /// or an active edit session.
   private func applyPrefill(_ text: String, to composer: ChatComposerView) -> Bool {
-    guard !composer.isEditMode, composer.trimmedText.isEmpty else { return false }
+    let showsUntouchedDraft = untouchedRestoredDraft != nil && composer.text == untouchedRestoredDraft
+    guard !composer.isEditMode, composer.trimmedText.isEmpty || showsUntouchedDraft else { return false }
+    untouchedRestoredDraft = nil
     composer.text = text
     config?.onTextChanged?(text)
     if let key = config?.draftKey { draftStore.save(text, for: key) }
@@ -157,6 +175,7 @@ final class ChatComposerHost: NSObject {
     self.composer = nil
     bottomConstraint = nil
     restoredDraftKey = nil
+    untouchedRestoredDraft = nil
     publishLayout()
   }
 
@@ -206,6 +225,7 @@ extension ChatComposerHost: ChatComposerDelegate {
   }
 
   func composerDidChangeText(_ composer: ChatComposerView, text: String) {
+    untouchedRestoredDraft = nil
     guard owns(composer), let config else { return }
     config.onTextChanged?(text)
     if !composer.isEditMode, let key = config.draftKey {

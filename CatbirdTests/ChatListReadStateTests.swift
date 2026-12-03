@@ -144,6 +144,26 @@ struct ChatReadAckRuleTests {
     let sent5 = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "b")
     #expect(!sent5)
   }
+
+  @Test func failedSendIsSentAgainAtTheNextCheck() {
+    var rule = ChatReadAckRule()
+    _ = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "a")
+    let sent6 = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "b")
+    #expect(sent6)
+    rule.sendFailed()
+    let sent7 = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "b")
+    #expect(sent7)
+  }
+
+  @Test func acceptedRetryIsNotSentAgain() {
+    var rule = ChatReadAckRule()
+    _ = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "a")
+    _ = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "b")
+    rule.sendFailed()
+    rule.retrySucceeded(newestIncomingID: "b")
+    let sent8 = rule.shouldSend(localUnreadCount: 0, newestIncomingID: "b")
+    #expect(!sent8)
+  }
 }
 
 // MARK: - Badge and mute

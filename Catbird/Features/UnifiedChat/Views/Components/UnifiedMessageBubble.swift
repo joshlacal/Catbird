@@ -341,7 +341,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             themeManager: appState.themeManager,
             showFill: !isMediaOnly && !isEmojiOnly
           )
-          .clipShape(ChatBubbleShape(corners: surfaceCorners))
+          .modifier(BubbleClip(corners: surfaceCorners, isClipped: !isEmojiOnly))
           .opacity(menuLift?.isLifted(message.diffableID) == true ? 0 : 1)
           .gesture(bubbleChromeTap, including: bubbleChromeTapEnabled ? .all : .subviews)
       )

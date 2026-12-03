@@ -175,6 +175,28 @@ struct ChatComposerDraftStoreTests {
     #expect(store.text(for: aliceOther) == "b")
   }
 
+  @Test("A stored draft fills an empty field")
+  func restoresIntoEmptyField() {
+    let action = ChatComposerDraftRestore.action(composerText: " ", storedDraft: "A", hasPendingPrefill: false)
+    #expect(action == .restore("A"))
+  }
+
+  @Test("A waiting handoff wins over the stored draft")
+  func handoffWinsOverStoredDraft() {
+    let waiting = ChatComposerDraftRestore.action(composerText: "", storedDraft: "A", hasPendingPrefill: true)
+    #expect(waiting == .leave)
+    let alreadyFilled = ChatComposerDraftRestore.action(composerText: "B", storedDraft: "A", hasPendingPrefill: false)
+    #expect(alreadyFilled == .adopt("B"))
+  }
+
+  @Test("A field that already shows the stored draft is left alone")
+  func matchingFieldIsLeft() {
+    let action = ChatComposerDraftRestore.action(composerText: "A", storedDraft: "A", hasPendingPrefill: false)
+    #expect(action == .leave)
+    let nothing = ChatComposerDraftRestore.action(composerText: "", storedDraft: nil, hasPendingPrefill: false)
+    #expect(nothing == .leave)
+  }
+
   @Test("Removing an account drops only that account's drafts")
   func removeAccount() {
     let store = ChatComposerDraftStore()
@@ -207,6 +229,14 @@ struct ChatComposerHardwareReturnTests {
   ])
   func modifiedReturnDoesNotSend(flag: UIKeyModifierFlags) {
     #expect(!ChatComposerTextView.isPlainReturn(flag))
+  }
+
+  @Test("A paste is an image only when the pasteboard has an image and no text")
+  func pasteChoosesTextOverImage() {
+    #expect(ChatComposerTextView.pastesAsImage(acceptsImages: true, hasImages: true, hasStrings: false))
+    #expect(!ChatComposerTextView.pastesAsImage(acceptsImages: true, hasImages: true, hasStrings: true))
+    #expect(!ChatComposerTextView.pastesAsImage(acceptsImages: false, hasImages: true, hasStrings: false))
+    #expect(!ChatComposerTextView.pastesAsImage(acceptsImages: true, hasImages: false, hasStrings: false))
   }
 }
 #endif

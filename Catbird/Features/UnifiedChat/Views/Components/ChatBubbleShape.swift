@@ -53,6 +53,21 @@ extension Radius {
   }
 }
 
+/// Clips a bubble to its shape. Emoji-only messages draw no bubble, so they are
+/// left unclipped: the pill corners of the shape would shave a flag or keycap glyph.
+struct BubbleClip: ViewModifier {
+  let corners: ChatBubbleCorners
+  let isClipped: Bool
+
+  func body(content: Content) -> some View {
+    if isClipped {
+      content.clipShape(ChatBubbleShape(corners: corners))
+    } else {
+      content
+    }
+  }
+}
+
 /// The grouped message bubble outline.
 struct ChatBubbleShape: Shape {
   var corners: ChatBubbleCorners

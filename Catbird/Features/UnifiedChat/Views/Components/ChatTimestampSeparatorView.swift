@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The centred timestamp between messages, shown when the day changes or after
@@ -6,9 +7,12 @@ struct ChatTimestampSeparatorView: View {
   let date: Date
 
   @Environment(\.catbirdTheme) private var catbirdTheme
+  /// The moment the label was last worked out. Reset when the calendar day
+  /// changes, so a chat left open over midnight turns "Today" into "Yesterday".
+  @State private var now = Date()
 
   var body: some View {
-    Text(verbatim: ChatTimestampFormatter.label(for: date))
+    Text(verbatim: ChatTimestampFormatter.label(for: date, now: now))
       .appFont(AppTextRole.caption.weight(.medium))
       .foregroundStyle(catbirdTheme.text(.secondary))
       .multilineTextAlignment(.center)
@@ -17,5 +21,10 @@ struct ChatTimestampSeparatorView: View {
       .padding(.bottom, Space.xs)
       .padding(.horizontal, Space.screenMargin)
       .accessibilityAddTraits(.isHeader)
+      .onReceive(
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)
+      ) { _ in
+        now = Date()
+      }
   }
 }

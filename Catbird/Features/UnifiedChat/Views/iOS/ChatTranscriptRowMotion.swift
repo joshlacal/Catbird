@@ -86,7 +86,10 @@ struct ChatTranscriptRowMotion<Item: Hashable> {
       let travel = cell.contentView.layer.presentation()?.affineTransform().ty ?? cell.contentView.transform.ty
       positions[item] = cell.frame.minY - offsetY + travel
     }
-    let snapshot = UIAccessibility.isReduceMotionEnabled && collectionView.window != nil
+    // No cross-fade picture while the person is scrolling: a still image of
+    // the old position laid over moving rows reads as a ghost.
+    let isScrolling = collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+    let snapshot = UIAccessibility.isReduceMotionEnabled && collectionView.window != nil && !isScrolling
       ? collectionView.snapshotView(afterScreenUpdates: false)
       : nil
     return Self(positions: positions, crossfadeSnapshot: snapshot)

@@ -63,6 +63,7 @@ final class ChatComposerView: UIView {
   var isEditMode = false {
     didSet {
       guard oldValue != isEditMode else { return }
+      textView.isImagePasteSuspended = isEditMode
       if !isEditMode {
         textView.text = ""
         textDidChange(fromUser: false)

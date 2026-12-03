@@ -59,6 +59,8 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   private(set) var expandedSystemGroupIDs: Set<String> = []
   private var hasReceivedInitialMessages: Bool = false
   @ObservationIgnored private var readAckRule = ChatReadAckRule()
+  @ObservationIgnored private var isReadRetryPending = false
+  private static let readRetryDelay: Duration = .seconds(3)
 
   /// Whether this is a group chat, which shows sender names above messages.
   var isGroupConversation: Bool {
@@ -127,7 +129,18 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     guard readAckRule.shouldSend(localUnreadCount: localUnread, newestIncomingID: newestIncomingID) else {
       return
     }
-    await chatManager.markConversationAsRead(convoId: convoID, evenIfReadLocally: true)
+    if await chatManager.markConversationAsRead(convoId: convoID, evenIfReadLocally: true) { return }
+    // The person was looking at these messages when the call failed, so one
+    // later attempt is still truthful. Without it the tab badge would show a
+    // message they have read until the next read trigger.
+    readAckRule.sendFailed()
+    guard !isReadRetryPending else { return }
+    isReadRetryPending = true
+    try? await Task.sleep(for: Self.readRetryDelay)
+    isReadRetryPending = false
+    if await chatManager.markConversationAsRead(convoId: convoID, evenIfReadLocally: true) {
+      readAckRule.retrySucceeded(newestIncomingID: newestIncomingID)
+    }
   }
 
   func loadMoreMessages() async {
