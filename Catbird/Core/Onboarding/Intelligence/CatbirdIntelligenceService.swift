@@ -1072,7 +1072,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       let key = uri.uriString()
       if let item = await cache.cachedFeed(for: key) {
         out.append(item)
-      } else if let fallback = OnboardingTopicLensCatalog.builtInHydratedFeed(
+      } else if let fallback = OnboardingFirstPartyFeeds.builtInHydratedFeed(
         for: key,
         preferredCommunityTitle: titleByURI[key]
       ) {
@@ -1200,7 +1200,7 @@ public struct UnavailableCatbirdIntelligenceService: CatbirdIntelligenceServicin
     return recommended.compactMap { item in
       let key = item.uri.uriString()
       guard seen.insert(key).inserted else { return nil }
-      return OnboardingTopicLensCatalog.builtInHydratedFeed(
+      return OnboardingFirstPartyFeeds.builtInHydratedFeed(
         for: key,
         preferredCommunityTitle: item.communityTitle
       )

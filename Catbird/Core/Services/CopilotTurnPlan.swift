@@ -23,6 +23,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
     case getQuotes
     case getFeedPosts
     case getTrends
+    case findGroups
     case fetchWebPage
     case proposeAction
   }
@@ -140,6 +141,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     var preferred: [ToolKind] = []
     if let search { preferred.append(search) }
     if search == .searchPosts { preferred.append(.fetchThread) }
+    if search == .findGroups { preferred.append(.searchProfiles) }
+    if search == .searchProfiles { preferred.append(.findGroups) }
     switch skill {
     case .explainThread:
       preferred += [.fetchThread, .getQuotes]
@@ -170,7 +173,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
       case .post, .thread: preferred += [.fetchThread, .getQuotes, .getProfile]
       case .profile: preferred += [.getProfile, .getAuthorPosts]
       case .feed: preferred += [.getFeedPosts, .searchFeeds]
-      default: preferred += [.searchPosts, .searchProfiles, .getTrends]
+      default: preferred += [.searchPosts, .searchProfiles, .findGroups, .getTrends]
       }
     }
 
@@ -239,6 +242,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     let subject = String(command[range.upperBound...])
     // Classify the requested result type, not words later inside the search query.
     let prefix = #"^(?:(?:me|some|a|an|the|more|relevant|recent|latest|popular|new|other)\s+)*"#
+    if matches(subject, prefix + #"(?:groups?|communities|community)\b"#) { return .findGroups }
+    if matches(subject, prefix + #"(?:people|accounts?) to follow\b"#) { return .findGroups }
     if matches(subject, prefix + #"(?:profiles?|people|users?|accounts?)\b"#) { return .searchProfiles }
     if matches(subject, prefix + #"feeds?\b"#) { return .searchFeeds }
     if matches(subject, prefix + #"posts?\b"#) { return .searchPosts }

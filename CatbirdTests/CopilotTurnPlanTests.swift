@@ -78,6 +78,9 @@ struct CopilotTurnPlanTests {
     #expect(CopilotTurnPlan.make(prompt: "Search for profiles about cats", context: post).toolKinds.first == .searchProfiles)
     #expect(CopilotTurnPlan.make(prompt: "Find people who write about feeds", context: post).toolKinds.first == .searchProfiles)
     #expect(CopilotTurnPlan.make(prompt: "Show me some feeds about birdwatching", context: post).toolKinds.first == .searchFeeds)
+    #expect(CopilotTurnPlan.make(prompt: "Find groups about backyard chickens", context: post).toolKinds.prefix(2) == [.findGroups, .searchProfiles])
+    #expect(CopilotTurnPlan.make(prompt: "Find people to follow who love Hallmark movies", context: post).toolKinds.first == .findGroups)
+    #expect(CopilotTurnPlan.make(prompt: "Find people who write about feeds", context: post).toolKinds.prefix(2) == [.searchProfiles, .findGroups])
     #expect(CopilotTurnPlan.make(prompt: "Search for cats", context: post).toolKinds.prefix(2) == [.searchPosts, .fetchThread])
     // A search request does not prefetch the selected thread.
     #expect(CopilotTurnPlan.make(prompt: "Search for this thread", context: post).threadAnchorURI == nil)

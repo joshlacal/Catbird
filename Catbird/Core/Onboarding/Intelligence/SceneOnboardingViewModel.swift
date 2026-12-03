@@ -95,6 +95,10 @@ public final class SceneOnboardingViewModel {
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "SceneOnboardingVM")
   @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
   @ObservationIgnored private var searchGeneration: UInt64 = 0
+  /// Rewrites a weak search into catalog phrases on device; replaceable in tests.
+  @ObservationIgnored var queryExpander: @Sendable (String) async -> [String] = { query in
+    await OnboardingQueryExpander.expand(query)
+  }
   /// Counts lineup solves, so a slower earlier solve cannot overwrite a newer one.
   @ObservationIgnored private var solveGeneration: UInt64 = 0
   private var orderedPinnedDIDs: [String] = []
@@ -128,8 +132,17 @@ public final class SceneOnboardingViewModel {
   public var selectedSceneSlug: String?
   public private(set) var isSearching: Bool = false
 
-  /// First-party Catbird Topic Lenses explicitly picked by the user (`topic-*`).
-  public private(set) var selectedTopicLenses: Set<OnboardingTopicLens> = []
+  /// Catbird topic feeds the user picked, by URI. The feeds themselves come from the catalog.
+  public private(set) var selectedTopicFeedURIs: Set<String> = []
+  /// Topic feeds that matched a free-text topic when it was added, keyed by the lowercased topic.
+  private var customTopicFeedURIs: [String: [String]] = [:]
+  /// Bluesky interest IDs inferred for each custom topic from the groups its search matched.
+  private var customTopicInterestIDs: [String: [String]] = [:]
+  /// Topic feed metadata seen in any catalog response, by URI, so picks keep their names.
+  private var knownTopicFeedsByURI: [String: OnboardingTopicFeed] = [:]
+  /// Feed names from `app.bsky.feed.getFeedGenerators`, by URI.
+  private var topicFeedNames: [String: String] = [:]
+  private var topicFeedNameRequests = Set<String>()
   /// Free-text topics added by the user (e.g. "chicken news", "interior decorators", "Netflix").
   public private(set) var customTopics: [String] = []
   /// Explicit canonical Bluesky interests, including selections restored from preferences.
@@ -231,7 +244,7 @@ public final class SceneOnboardingViewModel {
   }
 
   public var totalPickedItemsCount: Int {
-    orderedSelectedCommunityIds.count + selectedTopicLenses.count + customTopics.count
+    orderedSelectedCommunityIds.count + selectedTopicFeedURIs.count + customTopics.count
   }
 
   public var boostedCount: Int {
@@ -244,7 +257,7 @@ public final class SceneOnboardingViewModel {
 
   public var canAdvanceFromExplorer: Bool {
     !orderedSelectedCommunityIds.isEmpty
-      || !selectedTopicLenses.isEmpty
+      || !selectedTopicFeedURIs.isEmpty
       || !customTopics.isEmpty
       || !selectedBlueskyInterests.isEmpty
       || individuallySelectedAccountCount > 0
@@ -256,8 +269,39 @@ public final class SceneOnboardingViewModel {
       && (activeFollowCount > 0 || activePinnedFeedCount > 0 || hasInterestChanges)
   }
 
-  public var matchedSearchTopicLenses: [OnboardingTopicLens] {
-    OnboardingTopicLensCatalog.matchLenses(forQuery: searchQuery)
+  /// Topic feeds the catalog attached to the groups matching the current search.
+  public var matchedSearchTopicFeeds: [OnboardingTopicFeed] {
+    guard !trimmedSearchQuery.isEmpty else { return [] }
+    return OnboardingTopicFeed.collect(
+      from: Array(displayedCommunities.prefix(6)),
+      names: topicFeedNames,
+      limit: 3
+    )
+  }
+
+  /// Topic feeds offered before any search: those attached to the featured and related groups.
+  public var suggestedTopicFeeds: [OnboardingTopicFeed] {
+    OnboardingTopicFeed.collect(
+      from: warmStartCommunities + featuredCommunities,
+      names: topicFeedNames,
+      limit: 10
+    )
+  }
+
+  /// Picked topic feeds in a stable order, with their names.
+  public var selectedTopicFeeds: [OnboardingTopicFeed] {
+    selectedTopicFeedURIs.sorted().compactMap { topicFeed(for: $0) }
+  }
+
+  func topicFeed(for uri: String) -> OnboardingTopicFeed? {
+    guard let known = knownTopicFeedsByURI[uri] else { return nil }
+    guard let name = topicFeedNames[uri], name != known.title else { return known }
+    return OnboardingTopicFeed(
+      uri: known.uri,
+      title: name,
+      symbolName: known.symbolName,
+      communityTitle: known.communityTitle
+    )
   }
 
   public var trimmedSearchQuery: String {
@@ -270,29 +314,20 @@ public final class SceneOnboardingViewModel {
     return !customTopics.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
   }
 
-  /// Ordered union of explicitly picked Topic Lenses, lenses matched from custom free-text topics,
-  /// and lenses matched from picked scenes.
-  public var activeTopicLenses: [OnboardingTopicLens] {
-    var ordered: [OnboardingTopicLens] = []
-    var seen = Set<OnboardingTopicLens>()
-    func append(_ lens: OnboardingTopicLens) {
-      if seen.insert(lens).inserted {
-        ordered.append(lens)
-      }
+  /// Topic feed URIs to pin: explicit picks, feeds that matched an added topic, then feeds of
+  /// picked groups, each once and in that order.
+  public var activeTopicFeedURIs: [String] {
+    var ordered: [String] = []
+    var seen = Set<String>()
+    func append(_ uri: String) {
+      if seen.insert(uri).inserted { ordered.append(uri) }
     }
-
-    for lens in OnboardingTopicLens.allCases where selectedTopicLenses.contains(lens) {
-      append(lens)
-    }
+    for uri in selectedTopicFeedURIs.sorted() { append(uri) }
     for topic in customTopics {
-      for lens in OnboardingTopicLensCatalog.matchLenses(forQuery: topic) {
-        append(lens)
-      }
+      for uri in customTopicFeedURIs[topic.lowercased()] ?? [] { append(uri) }
     }
-    for community in selectedCommunities {
-      for lens in OnboardingTopicLensCatalog.matchLenses(forCommunity: community) {
-        append(lens)
-      }
+    for feed in OnboardingTopicFeed.collect(from: selectedCommunities, names: topicFeedNames) {
+      append(feed.uri)
     }
     return ordered
   }
@@ -310,28 +345,16 @@ public final class SceneOnboardingViewModel {
     for id in selectedBlueskyInterests.sorted() {
       append(id)
     }
-    for lens in activeTopicLenses {
-      for id in lens.blueskyInterestIDs {
+    for community in selectedCommunities {
+      for id in OnboardingInterestBridge.blueskyInterestIDs(forMacroCategory: community.macroCategory) {
         append(id)
       }
     }
     for topic in customTopics {
-      let matched = OnboardingTopicLensCatalog.matchLenses(forQuery: topic)
-      for id in OnboardingTopicLensCatalog.inferredBlueskyInterestIDs(forTopic: topic, matchedLenses: matched) {
+      for id in customTopicInterestIDs[topic.lowercased()] ?? [] {
         append(id)
       }
-      if BlueskyInterests.normalizedID(topic) == nil {
-        append(topic)
-      }
-    }
-    for community in selectedCommunities {
-      let matched = OnboardingTopicLensCatalog.matchLenses(forCommunity: community)
-      for id in OnboardingTopicLensCatalog.inferredBlueskyInterestIDs(
-        forTopic: "\(community.title) \(community.sceneTitle)",
-        matchedLenses: matched
-      ) {
-        append(id)
-      }
+      append(BlueskyInterests.normalizedID(topic) ?? topic)
     }
     return ordered
   }
@@ -575,13 +598,14 @@ public final class SceneOnboardingViewModel {
 
   // MARK: - Topic, Lens & Interest Actions
 
-  public func toggleTopicLens(_ lens: OnboardingTopicLens) {
-    if selectedTopicLenses.contains(lens) {
-      selectedTopicLenses.remove(lens)
+  public func toggleTopicFeed(_ feed: OnboardingTopicFeed) {
+    rememberTopicFeeds([feed])
+    if selectedTopicFeedURIs.contains(feed.uri) {
+      selectedTopicFeedURIs.remove(feed.uri)
     } else {
-      selectedTopicLenses.insert(lens)
-      explicitlyDeselectedFeedURIs.remove(lens.feedURI)
-      introducedDefaultFeedURIs.remove(lens.feedURI)
+      selectedTopicFeedURIs.insert(feed.uri)
+      explicitlyDeselectedFeedURIs.remove(feed.uri)
+      introducedDefaultFeedURIs.remove(feed.uri)
     }
   }
 
@@ -600,10 +624,32 @@ public final class SceneOnboardingViewModel {
     let isNew = !customTopics.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
     guard isNew else { return }
     customTopics.append(trimmed)
-    for lens in OnboardingTopicLensCatalog.matchLenses(forQuery: trimmed) {
-      explicitlyDeselectedFeedURIs.remove(lens.feedURI)
-      introducedDefaultFeedURIs.remove(lens.feedURI)
+    guard trimmed.caseInsensitiveCompare(trimmedSearchQuery) == .orderedSame else { return }
+    let matched = matchedSearchTopicFeeds
+    rememberTopicFeeds(matched)
+    customTopicFeedURIs[trimmed.lowercased()] = matched.map(\.uri)
+    customTopicInterestIDs[trimmed.lowercased()] = Self.interestIDs(
+      forMatches: Array(displayedCommunities.prefix(Self.topicInterestMatchCount))
+    )
+    for feed in matched {
+      explicitlyDeselectedFeedURIs.remove(feed.uri)
+      introducedDefaultFeedURIs.remove(feed.uri)
     }
+  }
+
+  /// How many of a search's top groups decide the Bluesky interests of a topic added from it.
+  static let topicInterestMatchCount = 2
+
+  /// Bluesky interests for the groups a topic search matched, from their catalog categories.
+  static func interestIDs(forMatches communities: [BlueCatbirdIntelDefs.CommunitySummary]) -> [String] {
+    var out: [String] = []
+    for community in communities {
+      for id in OnboardingInterestBridge.blueskyInterestIDs(forMacroCategory: community.macroCategory)
+      where !out.contains(id) {
+        out.append(id)
+      }
+    }
+    return out
   }
 
   public func addCurrentSearchAsTopic() {
@@ -614,6 +660,37 @@ public final class SceneOnboardingViewModel {
 
   public func removeCustomTopic(_ topic: String) {
     customTopics.removeAll { $0.caseInsensitiveCompare(topic) == .orderedSame }
+    customTopicFeedURIs[topic.lowercased()] = nil
+    customTopicInterestIDs[topic.lowercased()] = nil
+  }
+
+  private func rememberTopicFeeds(_ feeds: [OnboardingTopicFeed]) {
+    for feed in feeds where knownTopicFeedsByURI[feed.uri] == nil {
+      knownTopicFeedsByURI[feed.uri] = feed
+    }
+  }
+
+  /// Remembers the topic feeds attached to `communities` and fetches their real names once.
+  private func noteTopicFeeds(in communities: [BlueCatbirdIntelDefs.CommunitySummary]) {
+    let feeds = OnboardingTopicFeed.collect(from: communities, names: topicFeedNames)
+    rememberTopicFeeds(feeds)
+    let missing = feeds.map(\.uri).filter { topicFeedNames[$0] == nil && topicFeedNameRequests.insert($0).inserted }
+    guard !missing.isEmpty else { return }
+    let recommended = missing.compactMap { uri -> BlueCatbirdOnboardingDefs.RecommendedFeed? in
+      guard let atURI = try? ATProtocolURI(uriString: uri) else { return nil }
+      return BlueCatbirdOnboardingDefs.RecommendedFeed(
+        uri: atURI,
+        communityId: 0,
+        communityTitle: knownTopicFeedsByURI[uri]?.communityTitle ?? ""
+      )
+    }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let hydrated = await self.service.hydrateFeeds(recommended: recommended)
+      for feed in hydrated where !feed.displayName.isEmpty {
+        self.topicFeedNames[feed.uri] = feed.displayName
+      }
+    }
   }
 
   // MARK: - Explorer Actions: Load, Filter, Search, Pick, Boost, Peek
@@ -664,7 +741,9 @@ public final class SceneOnboardingViewModel {
     selectedMacroCategory = .all
     selectedSceneSlug = nil
     isSearching = false
-    selectedTopicLenses = []
+    selectedTopicFeedURIs = []
+    customTopicFeedURIs = [:]
+    customTopicInterestIDs = [:]
     customTopics = []
     selectedBlueskyInterests = []
     seedInitialInterests(initialInterests)
@@ -758,6 +837,7 @@ public final class SceneOnboardingViewModel {
     for item in items {
       rememberCommunity(item)
     }
+    noteTopicFeeds(in: items)
   }
 
   private func rememberCommunity(_ item: BlueCatbirdIntelDefs.CommunitySummary) {
@@ -826,13 +906,13 @@ public final class SceneOnboardingViewModel {
         guard let weight = selectionWeights[cid], weight > 0 else { return nil }
         return .init(communityId: cid, weight: weight)
       }
-    let lensSlugs = OnboardingTopicLens.allCases
-      .filter { selectedTopicLenses.contains($0) }
-      .map(\.slug)
+    let lensSlugs = selectedTopicFeedURIs.sorted().compactMap(OnboardingFirstPartyFeeds.slug(for:))
     return OnboardingManager.ExplorerSelectionSnapshot(
       communities: communities,
       topicLensSlugs: lensSlugs,
       customTopics: customTopics,
+      customTopicFeedURIs: customTopicFeedURIs.isEmpty ? nil : customTopicFeedURIs,
+      customTopicInterestIDs: customTopicInterestIDs.isEmpty ? nil : customTopicInterestIDs,
       pinnedDIDs: Array(orderedPinnedDIDs.prefix(Self.maxPinnedAuthors)),
       blueskyInterestIDs: selectedBlueskyInterests.sorted(),
       followChoices: .init(
@@ -873,14 +953,21 @@ public final class SceneOnboardingViewModel {
     }
     customTopics.removeAll()
     for slug in snapshot.topicLensSlugs {
-      if let lens = OnboardingTopicLens(rawValue: slug) {
-        selectedTopicLenses.insert(lens)
-        explicitlyDeselectedFeedURIs.remove(lens.feedURI)
-        introducedDefaultFeedURIs.remove(lens.feedURI)
-      }
+      let uri = OnboardingFirstPartyFeeds.uri(forSlug: slug)
+      selectedTopicFeedURIs.insert(uri)
+      explicitlyDeselectedFeedURIs.remove(uri)
+      introducedDefaultFeedURIs.remove(uri)
     }
+    customTopicFeedURIs = [:]
     for topic in snapshot.customTopics {
       addCustomTopic(topic)
+      let key = topic.lowercased()
+      if let saved = snapshot.customTopicFeedURIs?[key], !saved.isEmpty {
+        customTopicFeedURIs[key] = saved.filter(OnboardingFirstPartyFeeds.isTopicFeed)
+      }
+      if let saved = snapshot.customTopicInterestIDs?[key], !saved.isEmpty {
+        customTopicInterestIDs[key] = saved.compactMap(BlueskyInterests.normalizedID)
+      }
     }
     if let choices = snapshot.feedChoices {
       selectedFeedURIs = Set(choices.selectedURIs)
@@ -970,10 +1057,54 @@ public final class SceneOnboardingViewModel {
       guard !Task.isCancelled, self.searchGeneration == generation else { return }
       indexCommunities(out.communities)
       displayedCommunities = out.communities
+      if !trimmed.isEmpty && out.communities.count < Self.expansionThreshold {
+        await expandSearch(trimmed, generation: generation)
+      }
     } catch {
       guard !Task.isCancelled, self.searchGeneration == generation else { return }
       logger.error("Community search failed: \(error.localizedDescription)")
     }
+  }
+
+  /// Searches with fewer matches than this also try the on-device rewrites of the query.
+  static let expansionThreshold = 4
+
+  /// Adds groups found by the on-device rewrites of `query` after the direct matches.
+  private func expandSearch(_ query: String, generation: UInt64) async {
+    let phrases = await queryExpander(query)
+    guard !phrases.isEmpty, !Task.isCancelled, searchGeneration == generation else { return }
+    let macroCategory = selectedMacroCategory.queryValue
+    let sceneSlug = selectedSceneSlug
+    let service = self.service
+    let results = await withTaskGroup(of: (Int, [BlueCatbirdIntelDefs.CommunitySummary]).self) { group in
+      for (index, phrase) in phrases.enumerated() {
+        group.addTask {
+          let out = try? await service.listCommunities(
+            query: phrase,
+            macroCategory: macroCategory,
+            sceneSlug: sceneSlug,
+            limit: 12,
+            cursor: nil
+          )
+          return (index, out?.communities ?? [])
+        }
+      }
+      var collected: [(Int, [BlueCatbirdIntelDefs.CommunitySummary])] = []
+      for await item in group { collected.append(item) }
+      return collected.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+    guard !Task.isCancelled, searchGeneration == generation else { return }
+    var merged = displayedCommunities
+    var seen = Set(merged.map(\.communityId))
+    for communities in results {
+      for community in communities where seen.insert(community.communityId).inserted {
+        merged.append(community)
+      }
+    }
+    let added = Array(merged.dropFirst(displayedCommunities.count))
+    guard !added.isEmpty else { return }
+    indexCommunities(added)
+    displayedCommunities = merged
   }
 
   public func openPeek(for summary: BlueCatbirdIntelDefs.CommunitySummary) async {
@@ -1267,7 +1398,7 @@ public final class SceneOnboardingViewModel {
 
   private func buildFirstPartyRecommendedFeeds() -> [BlueCatbirdOnboardingDefs.RecommendedFeed] {
     var feeds: [BlueCatbirdOnboardingDefs.RecommendedFeed] = []
-    if let discoverURI = try? ATProtocolURI(uriString: OnboardingTopicLensCatalog.discoverFeedURI) {
+    if let discoverURI = try? ATProtocolURI(uriString: OnboardingFirstPartyFeeds.discoverFeedURI) {
       feeds.append(
         BlueCatbirdOnboardingDefs.RecommendedFeed(
           uri: discoverURI,
@@ -1276,13 +1407,13 @@ public final class SceneOnboardingViewModel {
         )
       )
     }
-    for lens in activeTopicLenses {
-      if let uri = try? ATProtocolURI(uriString: lens.feedURI) {
+    for uri in activeTopicFeedURIs {
+      if let atURI = try? ATProtocolURI(uriString: uri) {
         feeds.append(
           BlueCatbirdOnboardingDefs.RecommendedFeed(
-            uri: uri,
+            uri: atURI,
             communityId: 0,
-            communityTitle: lens.communityTitle
+            communityTitle: knownTopicFeedsByURI[uri]?.communityTitle ?? ""
           )
         )
       }
@@ -1303,21 +1434,25 @@ public final class SceneOnboardingViewModel {
     for rec in recommended {
       let key = rec.uri.uriString()
       guard seen.insert(key).inserted else { continue }
-      if let builtIn = OnboardingTopicLensCatalog.builtInHydratedFeed(
+      if let hydrated = byURI[key] {
+        ordered.append(hydrated)
+      } else if let builtIn = OnboardingFirstPartyFeeds.builtInHydratedFeed(
         for: key,
         preferredCommunityTitle: rec.communityTitle
       ) {
-        // Prefer real server hydration only when it came from an actual generator record with a
-        // real Catbird/topic display name rather than a generic stub, else use built-in metadata.
-        if let hydrated = byURI[key],
-           hydrated.creatorHandle == OnboardingTopicLensCatalog.creatorHandle
-             || hydrated.displayName == builtIn.displayName {
-          ordered.append(hydrated)
-        } else {
-          ordered.append(builtIn)
-        }
-      } else if let hydrated = byURI[key] {
-        ordered.append(hydrated)
+        ordered.append(builtIn)
+      } else if let feed = topicFeed(for: key) {
+        ordered.append(
+          HydratedFeedOption(
+            uri: feed.uri,
+            displayName: feed.title,
+            creatorHandle: OnboardingFirstPartyFeeds.creatorHandle,
+            description: "",
+            avatarURL: nil,
+            likeCount: 0,
+            communityTitle: feed.communityTitle
+          )
+        )
       }
     }
     return ordered
@@ -1725,7 +1860,7 @@ public final class SceneOnboardingViewModel {
     advanceToCelebration: Bool = true,
     persistInterests: (@MainActor ([String]) async throws -> Void)? = nil
   ) async -> OnboardingCommitReceipt? {
-    guard (solvedBundle != nil || hasPreparedSetup || !hydratedFeeds.isEmpty), !isCommitting else {
+    guard solvedBundle != nil || hasPreparedSetup || !hydratedFeeds.isEmpty, !isCommitting else {
       return nil
     }
     isCommitting = true

@@ -34,7 +34,8 @@ struct OnboardingIntelligenceTests {
     sceneSlug: String = "swift_apple",
     category: String = "software_ai_tech",
     alreadyFollowingCount: Int? = nil,
-    sampleAccountDids: [String]? = nil
+    sampleAccountDids: [String]? = nil,
+    feedGeneratorUris: [String] = []
   ) throws -> BlueCatbirdIntelDefs.CommunitySummary {
     let postURI = try ATProtocolURI(uriString: "at://did:plc:synthauthor\(id)/app.bsky.feed.post/3lsynth\(id)")
     let sampleDIDs = try (sampleAccountDids ?? ["did:plc:synthauthor\(id)"]).map { try DID(didString: $0) }
@@ -54,15 +55,70 @@ struct OnboardingIntelligenceTests {
       neighborCommunityIds: [2421],
       samplePostUris: [postURI],
       sampleAccountDids: sampleDIDs,
-      feedGeneratorUris: [],
+      feedGeneratorUris: try feedGeneratorUris.map { try ATProtocolURI(uriString: $0) },
       starterPackUris: [],
       alreadyFollowingCount: alreadyFollowingCount
     )
   }
 
+  static let chickensFeedURI = OnboardingFirstPartyFeeds.uri(forSlug: "topic-chickens-homestead")
+  static let cozyTVFeedURI = OnboardingFirstPartyFeeds.uri(forSlug: "topic-cozy-tv")
+  static let cookingFeedURI = OnboardingFirstPartyFeeds.uri(forSlug: "topic-home-cooking")
+
+  /// Catalog groups for everyday interests, each carrying the topic feed the catalog attaches.
+  static func everydayCommunities() throws -> [BlueCatbirdIntelDefs.CommunitySummary] {
+    [
+      try makeCommunity(
+        id: 90004,
+        title: "Backyard chickens and poultry keepers",
+        sceneSlug: "home-garden-homestead",
+        category: "cities_craft_food",
+        feedGeneratorUris: [chickensFeedURI, OnboardingFirstPartyFeeds.discoverFeedURI]
+      ),
+      try makeCommunity(
+        id: 90012,
+        title: "Hallmark and holiday movie fans",
+        sceneSlug: "cozy-tv-holiday-movies",
+        category: "film_tv_anime",
+        feedGeneratorUris: [cozyTVFeedURI]
+      ),
+      try makeCommunity(
+        id: 90009,
+        title: "Home cooks and family recipes",
+        sceneSlug: "kitchen-crafts",
+        category: "cities_craft_food",
+        feedGeneratorUris: [cookingFeedURI, "at://did:plc:someoneelse/app.bsky.feed.generator/recipes"]
+      ),
+    ]
+  }
+
+  /// A view model on the mock service that knows the everyday groups and never runs the
+  /// on-device model.
+  @MainActor
+  static func everydayViewModel(
+    _ service: MockIntelligenceService? = nil,
+    mode: SceneOnboardingViewModel.ExperienceMode = .newAccountOnboarding
+  ) throws -> SceneOnboardingViewModel {
+    let mock = service ?? MockIntelligenceService()
+    mock.extraCommunities = try everydayCommunities()
+    let vm = SceneOnboardingViewModel(service: mock, mode: mode)
+    vm.queryExpander = { _ in [] }
+    return vm
+  }
+
+  @MainActor
+  static func search(_ vm: SceneOnboardingViewModel, _ query: String) async {
+    vm.searchQuery = query
+    await vm.performSearchNow()
+  }
+
   @MainActor
   final class MockIntelligenceService: @unchecked Sendable, CatbirdIntelligenceServicing {
     var shouldThrowUnavailable = false
+    /// More groups listCommunities can return, after the two built-in ones.
+    var extraCommunities: [BlueCatbirdIntelDefs.CommunitySummary] = []
+    /// Every listCommunities query, in order.
+    var searchQueries: [String] = []
     /// Answers like a live server that personalizes communities for the viewer.
     var liveMode = false
     /// Accounts hydrateProfiles reports as already followed by the viewer.
@@ -132,6 +188,7 @@ struct OnboardingIntelligenceTests {
       cursor: String?
     ) async throws -> BlueCatbirdIntelListCommunities.Output {
       lastSearchQuery = query
+      if let query { searchQueries.append(query) }
       lastMacroCategory = macroCategory
       let c1 = try OnboardingIntelligenceTests.makeCommunity(
         id: 497,
@@ -145,7 +202,7 @@ struct OnboardingIntelligenceTests {
         category: "games_interactive",
         alreadyFollowingCount: liveMode ? 0 : nil
       )
-      let filtered = [c1, c2].filter { item in
+      let filtered = ([c1, c2] + extraCommunities).filter { item in
         if let macroCategory, item.macroCategory != macroCategory { return false }
         if let query, !query.isEmpty {
           return item.title.localizedCaseInsensitiveContains(query)
@@ -395,7 +452,7 @@ struct OnboardingIntelligenceTests {
       recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
     ) async -> [HydratedFeedOption] {
       recommended.map { item in
-        if let builtIn = OnboardingTopicLensCatalog.builtInHydratedFeed(
+        if let builtIn = OnboardingFirstPartyFeeds.builtInHydratedFeed(
           for: item.uri.uriString(),
           preferredCommunityTitle: item.communityTitle
         ) {
@@ -1175,91 +1232,108 @@ struct OnboardingIntelligenceTests {
     #expect(!settings.isRepostMuted(for: "did:plc:loud1"))
   }
 
-  @Test("Fast 2-step flow & Mom topics match canonical Topic Lenses and pin Feeds-First with 0 follows")
+  @Test("Everyday topics find catalog groups and pin their topic feeds with 0 follows")
   @MainActor
-  func fastTwoStepFlowAndMomTopicsMatchCanonicalTopicLenses() async throws {
-    // Verify canonical 7 Topic Lens AT-URIs match feed-proto & catbird-intel contract
-    let expectedURIs: [OnboardingTopicLens: String] = [
-      .interiorHome: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-interior-home",
-      .houseplantsGarden: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-houseplants-garden",
-      .chickensHomestead: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-chickens-homestead",
-      .streamingTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-streaming-tv",
-      .cozyTV: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-cozy-tv",
-      .craftsMakers: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-crafts-makers",
-      .homeCooking: "at://did:plc:xg4h4n7w5mh3m4uoi27me4hh/app.bsky.feed.generator/topic-home-cooking",
-    ]
-    for (lens, uri) in expectedURIs {
-      #expect(lens.feedURI == uri)
-    }
-
-    // Polysemy safety: "Rooster Teeth" and "chicken sandwich" never match Backyard Chickens
-    #expect(OnboardingTopicLensCatalog.matchLenses(forQuery: "Rooster Teeth").isEmpty)
-    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken sandwich").contains(.chickensHomestead))
-    #expect(!OnboardingTopicLensCatalog.matchLenses(forQuery: "chicken nuggets").contains(.chickensHomestead))
-
-    // Mom topics ("interior decorators", "chicken news", "Netflix") work even with 0 picked scenes!
+  func everydayTopicsPinCatalogTopicFeeds() async throws {
     let mock = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    let vm = try Self.everydayViewModel(mock, mode: .newAccountOnboarding)
     await vm.loadInitialCatalog()
     #expect(!vm.canAdvanceFromExplorer)
 
-    vm.addCustomTopic("interior decorators")
-    vm.addCustomTopic("chicken news")
-    vm.addCustomTopic("Netflix")
-    #expect(vm.canAdvanceFromExplorer)
-    #expect(vm.activeTopicLenses == [.interiorHome, .chickensHomestead, .streamingTV])
-    #expect(vm.interestsToPersist.contains("art"))
-    #expect(vm.interestsToPersist.contains("animals"))
-    #expect(vm.interestsToPersist.contains("tv"))
-    #expect(vm.interestsToPersist.contains("interior decorators"))
-    #expect(vm.interestsToPersist.contains("chicken news"))
+    await Self.search(vm, "chickens")
+    #expect(vm.displayedCommunities.map(\.communityId) == [90004])
+    // Only Catbird topic feeds are offered: Discover is general, not a topic
+    #expect(vm.matchedSearchTopicFeeds.map(\.uri) == [Self.chickensFeedURI])
+    vm.addCurrentSearchAsTopic()
 
-    // Fast 2-step jump straight from Explorer -> Tailored Setup (skipping mandatory duels & preview!)
+    await Self.search(vm, "holiday movie")
+    vm.addCurrentSearchAsTopic()
+
+    #expect(vm.canAdvanceFromExplorer)
+    #expect(vm.activeTopicFeedURIs == [Self.chickensFeedURI, Self.cozyTVFeedURI])
+    #expect(vm.interestsToPersist.contains("chickens"))
+    #expect(vm.interestsToPersist.contains("holiday movie"))
+    #expect(vm.interestsToPersist.contains("food"))
+    #expect(vm.interestsToPersist.contains("movies"))
+
     await vm.advanceFromExplorerToSetup()
     #expect(vm.currentBeat == .lineup)
     #expect(vm.activeFollowCount == 0)
     #expect(vm.hydratedFeeds.map(\.uri) == [
-      OnboardingTopicLensCatalog.discoverFeedURI,
-      OnboardingTopicLens.interiorHome.feedURI,
-      OnboardingTopicLens.chickensHomestead.feedURI,
-      OnboardingTopicLens.streamingTV.feedURI,
+      OnboardingFirstPartyFeeds.discoverFeedURI,
+      Self.chickensFeedURI,
+      Self.cozyTVFeedURI,
     ])
-    #expect(vm.activePinnedFeedCount == 4)
 
     let receipt = await vm.commitStartingLineup(advanceToCelebration: false)
     #expect(receipt?.followedCount == 0)
-    #expect(receipt?.pinnedFeedsCount == 4)
-    #expect(mock.committedPinnedFeeds.count == 4)
+    #expect(receipt?.pinnedFeedsCount == 3)
   }
 
-  @Test("Built-in hydration fallback provides metadata for unpublished Catbird Topic Lenses & Discover")
-  func builtInFeedHydrationFallbackHandlesUnpublishedTopicLenses() async throws {
+  @Test("Topic feeds come only from Catbird generators attached to groups, once each")
+  func topicFeedsCollectOnlyCatbirdTopicGenerators() throws {
+    let communities = try Self.everydayCommunities()
+    let feeds = OnboardingTopicFeed.collect(from: communities + communities, names: [:])
+    #expect(feeds.map(\.uri) == [Self.chickensFeedURI, Self.cozyTVFeedURI, Self.cookingFeedURI])
+    #expect(feeds.first?.title == "Backyard chickens and poultry keepers")
+    #expect(feeds.first?.slug == "topic-chickens-homestead")
+
+    let named = OnboardingTopicFeed.collect(
+      from: communities,
+      names: [Self.cozyTVFeedURI: "Cozy TV"],
+      limit: 2
+    )
+    #expect(named.map(\.title) == ["Backyard chickens and poultry keepers", "Cozy TV"])
+    #expect(OnboardingFirstPartyFeeds.slug(for: "at://did:plc:someoneelse/app.bsky.feed.generator/x") == nil)
+    #expect(!OnboardingFirstPartyFeeds.isTopicFeed(OnboardingFirstPartyFeeds.forYouFeedURI))
+  }
+
+  @Test("Offline hydration covers Discover and For You; topic feeds fall back to their group")
+  @MainActor
+  func offlineHydrationCoversGeneralFeedsAndTopicFeedsFallBackToGroups() async throws {
     let fallbackSvc = UnavailableCatbirdIntelligenceService()
-    var recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed] = [
+    let recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed] = [
       .init(
-        uri: try ATProtocolURI(uriString: OnboardingTopicLensCatalog.discoverFeedURI),
+        uri: try ATProtocolURI(uriString: OnboardingFirstPartyFeeds.discoverFeedURI),
         communityId: 0,
         communityTitle: "Catbird Discovery"
       ),
       .init(
-        uri: try ATProtocolURI(uriString: OnboardingTopicLensCatalog.forYouFeedURI),
+        uri: try ATProtocolURI(uriString: OnboardingFirstPartyFeeds.forYouFeedURI),
         communityId: 0,
         communityTitle: "Catbird Personal"
       ),
     ]
-    for lens in OnboardingTopicLens.allCases {
-      recommended.append(
-        .init(
-          uri: try ATProtocolURI(uriString: lens.feedURI),
-          communityId: 0,
-          communityTitle: lens.communityTitle
-        )
-      )
-    }
-
     let hydrated = await fallbackSvc.hydrateFeeds(recommended: recommended)
-    #expect(hydrated.count == 9)
+    #expect(hydrated.count == 2)
     #expect(hydrated.allSatisfy { $0.creatorHandle == "catbird.blue" && !$0.description.isEmpty })
+    #expect(OnboardingFirstPartyFeeds.builtInHydratedFeed(for: Self.cozyTVFeedURI) == nil)
+  }
+
+  @Test("Group search widens with on-device phrases when the catalog finds little")
+  @MainActor
+  func groupSearchWidensWithOnDevicePhrases() async throws {
+    let mock = MockIntelligenceService()
+    let vm = try Self.everydayViewModel(mock)
+    vm.queryExpander = { _ in ["chickens", "holiday movie"] }
+
+    await Self.search(vm, "my mom's hens and cozy christmas films")
+    #expect(Set(mock.searchQueries.suffix(2)) == ["chickens", "holiday movie"])
+    #expect(vm.displayedCommunities.map(\.communityId) == [90004, 90012])
+
+    // Enough direct results: no expansion
+    mock.searchQueries.removeAll()
+    await Self.search(vm, "a")
+    #expect(mock.searchQueries == ["a"])
+  }
+
+  @Test("On-device phrases are short, distinct, and never the query itself")
+  func queryExpansionNormalizesPhrases() {
+    let phrases = OnboardingQueryExpander.normalized(
+      ["Backyard Chickens.", "backyard chickens", "chickens", "x", "  Hallmark movies ", "quilting", "more"],
+      excluding: "Chickens"
+    )
+    #expect(phrases == ["backyard chickens", "hallmark movies", "quilting"])
   }
 
   @Test("Suggested accounts default to 0 auto-follows, with explicit pins and per-group Select top 3 opt-in")
@@ -1321,77 +1395,75 @@ struct OnboardingIntelligenceTests {
     #expect(!vm.hasSelectedTopAccounts(inScene: 497, limit: 3))
   }
 
-  @Test("Removing custom topics clears derived lenses and interests while preserving explicit picks")
+  @Test("Removing custom topics clears their feeds and interests while preserving explicit picks")
   @MainActor
   func removingCustomTopicClearsInferredSelections() async throws {
-    let mock = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: mock)
+    let vm = try Self.everydayViewModel()
 
-    vm.addCustomTopic("SwiftUI")
-    vm.addCustomTopic("Netflix")
-    #expect(vm.activeTopicLenses == [.streamingTV])
-    #expect(vm.interestsToPersist.contains("dev"))
-    #expect(vm.interestsToPersist.contains("tv"))
+    await Self.search(vm, "chickens")
+    vm.addCurrentSearchAsTopic()
+    let cooking = try #require(OnboardingTopicFeed.collect(from: try Self.everydayCommunities(), names: [:]).last)
+    #expect(vm.activeTopicFeedURIs == [Self.chickensFeedURI])
+    #expect(vm.interestsToPersist == ["food", "art", "chickens"])
 
-    vm.removeCustomTopic("SwiftUI")
-    #expect(!vm.interestsToPersist.contains("dev"))
-    #expect(vm.activeTopicLenses == [.streamingTV])
-
-    vm.removeCustomTopic("Netflix")
-    #expect(vm.activeTopicLenses.isEmpty)
+    vm.removeCustomTopic("Chickens")
+    #expect(vm.activeTopicFeedURIs.isEmpty)
     #expect(vm.interestsToPersist.isEmpty)
     #expect(!vm.canAdvanceFromExplorer)
 
-    // Explicit selections remain independent of custom topic removal
-    vm.toggleTopicLens(.homeCooking)
-    vm.addCustomTopic("Netflix")
-    vm.removeCustomTopic("Netflix")
-    #expect(vm.activeTopicLenses == [.homeCooking])
-    #expect(!vm.interestsToPersist.contains("tv"))
-    #expect(vm.interestsToPersist.contains("food"))
+    // Explicit picks stay when a topic that matched them goes away
+    vm.toggleTopicFeed(cooking)
+    await Self.search(vm, "home cooks")
+    vm.addCurrentSearchAsTopic()
+    vm.removeCustomTopic("home cooks")
+    #expect(vm.activeTopicFeedURIs == [Self.cookingFeedURI])
+    #expect(vm.selectedTopicFeeds.map(\.uri) == [Self.cookingFeedURI])
   }
 
   @Test("Explicitly deselected first-party feeds remain off across pace sheet refreshes and topic re-solves")
   @MainActor
   func explicitlyDeselectedFeedsRemainOffAcrossRefreshes() async throws {
-    let mock = MockIntelligenceService()
-    let vm = SceneOnboardingViewModel(service: mock)
+    let vm = try Self.everydayViewModel()
     await vm.loadInitialCatalog()
+    let discover = OnboardingFirstPartyFeeds.discoverFeedURI
 
     // Topic-only solve
-    vm.addCustomTopic("Netflix")
+    await Self.search(vm, "holiday movie")
+    vm.addCurrentSearchAsTopic()
     await vm.advanceFromExplorerToSetup()
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    #expect(vm.selectedFeedURIs.contains(discover))
+    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
 
-    vm.togglePinnedFeed(OnboardingTopicLensCatalog.discoverFeedURI)
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    vm.togglePinnedFeed(discover)
+    #expect(!vm.selectedFeedURIs.contains(discover))
 
-    vm.toggleTopicLens(.homeCooking)
+    let cooking = try #require(OnboardingTopicFeed.collect(from: try Self.everydayCommunities(), names: [:]).last)
+    vm.toggleTopicFeed(cooking)
     await vm.solveStartingLineup()
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.homeCooking.feedURI))
+    #expect(!vm.selectedFeedURIs.contains(discover))
+    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
+    #expect(vm.selectedFeedURIs.contains(Self.cookingFeedURI))
 
     // Scene bundle solve + Feed Pace & Filters sheet refresh
     let scene = try #require(vm.featuredCommunities.first { $0.communityId == 497 })
     vm.toggleCommunity(scene)
     await vm.solveStartingLineup()
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(!vm.selectedFeedURIs.contains(discover))
 
-    vm.togglePinnedFeed(OnboardingTopicLens.streamingTV.feedURI)
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    vm.togglePinnedFeed(Self.cozyTVFeedURI)
+    #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
 
     await vm.closeOptionalTasteTuneSheetAndRefresh()
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.homeCooking.feedURI))
+    #expect(!vm.selectedFeedURIs.contains(discover))
+    #expect(!vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
+    #expect(vm.selectedFeedURIs.contains(Self.cookingFeedURI))
 
-    // Explicitly picking a previously deselected Topic Lens re-enables its feed on the next solve
-    vm.toggleTopicLens(.streamingTV)
+    // Explicitly picking a previously deselected topic feed re-enables it on the next solve
+    let cozy = try #require(vm.topicFeed(for: Self.cozyTVFeedURI))
+    vm.toggleTopicFeed(cozy)
     await vm.solveStartingLineup()
-    #expect(vm.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
-    #expect(!vm.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    #expect(vm.selectedFeedURIs.contains(Self.cozyTVFeedURI))
+    #expect(!vm.selectedFeedURIs.contains(discover))
   }
 
   @Test("Clearing selected accounts also clears Peek-pinned DIDs so refreshes never re-enable them")
@@ -1514,10 +1586,14 @@ struct OnboardingIntelligenceTests {
       mode: .tuneExistingFeed,
       initialInterests: removeLastSavedInterest ? ["nature"] : []
     )
+    model.queryExpander = { _ in [] }
     if removeLastSavedInterest {
       model.toggleBlueskyInterest("nature")
     } else {
-      model.addCustomTopic("SwiftUI")
+      // A topic added from a search takes Bluesky interests from the groups it matched
+      model.searchQuery = "SwiftUI"
+      await model.performSearchNow()
+      model.addCurrentSearchAsTopic()
     }
     #expect(model.canAdvanceFromExplorer)
     await model.advanceFromExplorerToSetup()
@@ -1679,18 +1755,19 @@ struct OnboardingIntelligenceTests {
 
   @Test("Resumed setup keeps a default feed unchecked")
   @MainActor
-  func explorerSnapshotKeepsFeedChoices() async {
-    let original = SceneOnboardingViewModel(service: MockIntelligenceService())
-    original.addCustomTopic("Netflix")
+  func explorerSnapshotKeepsFeedChoices() async throws {
+    let original = try Self.everydayViewModel()
+    await Self.search(original, "holiday movie")
+    original.addCurrentSearchAsTopic()
     await original.advanceFromExplorerToSetup()
-    original.togglePinnedFeed(OnboardingTopicLensCatalog.discoverFeedURI)
-    #expect(!original.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
+    original.togglePinnedFeed(OnboardingFirstPartyFeeds.discoverFeedURI)
+    #expect(!original.selectedFeedURIs.contains(OnboardingFirstPartyFeeds.discoverFeedURI))
 
-    let resumed = SceneOnboardingViewModel(service: MockIntelligenceService())
+    let resumed = try Self.everydayViewModel()
     await resumed.restoreExplorerSnapshot(original.exportExplorerSnapshot())
     await resumed.advanceFromExplorerToSetup()
-    #expect(!resumed.selectedFeedURIs.contains(OnboardingTopicLensCatalog.discoverFeedURI))
-    #expect(resumed.selectedFeedURIs.contains(OnboardingTopicLens.streamingTV.feedURI))
+    #expect(!resumed.selectedFeedURIs.contains(OnboardingFirstPartyFeeds.discoverFeedURI))
+    #expect(resumed.selectedFeedURIs.contains(Self.cozyTVFeedURI))
   }
 
   @Test("Resumed setup solves using the saved pace and global repost filter")
@@ -1725,16 +1802,17 @@ struct OnboardingIntelligenceTests {
     let onboardingManager = OnboardingManager(userDefaults: defaults)
     let did = "did:plc:resumedviewer"
 
-    let mock1 = MockIntelligenceService()
-    let vm1 = SceneOnboardingViewModel(service: mock1)
+    let vm1 = try Self.everydayViewModel()
     await vm1.loadInitialCatalog()
 
     let swiftScene = try #require(vm1.featuredCommunities.first { $0.communityId == 497 })
     let gameScene = try #require(vm1.featuredCommunities.first { $0.communityId == 2421 })
     vm1.toggleCommunity(swiftScene)
     vm1.toggleHeartBoost(for: gameScene)
-    vm1.toggleTopicLens(.homeCooking)
-    vm1.addCustomTopic("Netflix")
+    let cooking = try #require(OnboardingTopicFeed.collect(from: try Self.everydayCommunities(), names: [:]).last)
+    vm1.toggleTopicFeed(cooking)
+    await Self.search(vm1, "holiday movie")
+    vm1.addCurrentSearchAsTopic()
     vm1.togglePinAuthor(did: "did:plc:synthanchor1")
 
     onboardingManager.saveExplorerSnapshot(vm1.exportExplorerSnapshot(), for: did)
@@ -1742,7 +1820,7 @@ struct OnboardingIntelligenceTests {
 
     // Simulate app restart resuming onboarding at Step 2 with a fresh ViewModel
     let mock2 = MockIntelligenceService()
-    let vm2 = SceneOnboardingViewModel(service: mock2)
+    let vm2 = try Self.everydayViewModel(mock2)
     await vm2.loadInitialCatalog()
     let saved = try #require(onboardingManager.savedExplorerSnapshot(for: did))
     await vm2.restoreExplorerSnapshot(saved)
@@ -1751,8 +1829,8 @@ struct OnboardingIntelligenceTests {
     #expect(vm2.orderedSelectedCommunityIds == [497, 2421])
     #expect(vm2.selectionWeight(for: 497) == 1)
     #expect(vm2.selectionWeight(for: 2421) == 2)
-    #expect(vm2.selectedTopicLenses == [.homeCooking])
-    #expect(vm2.activeTopicLenses == [.homeCooking, .streamingTV])
+    #expect(vm2.selectedTopicFeedURIs == [Self.cookingFeedURI])
+    #expect(vm2.activeTopicFeedURIs == [Self.cookingFeedURI, Self.cozyTVFeedURI])
     #expect(vm2.enabledFollowDIDs == ["did:plc:synthanchor1"])
     #expect(!vm2.lineupFollows.isEmpty)
     #expect(mock2.lastSolveInput?.selections.map(\.communityId) == [497, 2421])
