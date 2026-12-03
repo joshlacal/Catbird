@@ -14,6 +14,7 @@ enum UnifiedEmbed: Hashable, Sendable {
   case audio(AudioEmbedData)
   case groupInvite(GroupInviteEmbedData)
   case groupInvitation(MLSGroupInvitationReference)
+  case encryptedGroupInviteLink(urlString: String)
 }
 
 // MARK: - GroupInviteEmbedData

@@ -55,7 +55,13 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.senderProfile = senderProfile
     self.reactionViews = reactions
     self.customID = nil
-    self.embed = messageView.embed.flatMap { Self.convertEmbed($0) }
+    if let convertedEmbed = messageView.embed.flatMap({ Self.convertEmbed($0) }) {
+      self.embed = convertedEmbed
+    } else if let inviteURL = MLSGroupInviteLinkDetector.extractInviteLinkURL(from: messageView) {
+      self.embed = .encryptedGroupInviteLink(urlString: inviteURL)
+    } else {
+      self.embed = nil
+    }
     self.diffableID = diffableID ?? messageView.id
     self.sendState = sendState
     self.customSentAt = nil
@@ -85,7 +91,13 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     self.senderProfile = senderProfile
     self.reactionViews = []
     self.customID = pendingID
-    self.embed = embed
+    if let embed {
+      self.embed = embed
+    } else if let inviteURL = MLSGroupInviteLinkDetector.extractInviteLinkURL(facets: nil, text: text) {
+      self.embed = .encryptedGroupInviteLink(urlString: inviteURL)
+    } else {
+      self.embed = nil
+    }
     self.diffableID = pendingID
     self.sendState = sendState
     self.customSentAt = sentAt

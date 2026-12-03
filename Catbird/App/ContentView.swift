@@ -244,6 +244,7 @@ struct MainContentView: View {
   @State private var showingOnboarding = false
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
+  @State private var showingEncryptedGroupInviteFragment: String?
   @State private var isRestoringFeed = false // Prevent saving during account switch
   @State private var drawerNavigationPath = NavigationPath()
   // Snapshot the draft at presentation time so autosave mutations don't recreate the sheet content
@@ -692,13 +693,29 @@ struct MainContentView: View {
           .environment(sceneContext)
         }
       }
+      .sheet(isPresented: Binding(
+        get: { showingEncryptedGroupInviteFragment != nil },
+        set: { if !$0 { showingEncryptedGroupInviteFragment = nil; sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent() } }
+      )) {
+        if let rawFragment = showingEncryptedGroupInviteFragment {
+          MLSEncryptedGroupInviteSheet(rawFragment: rawFragment)
+            .platformAgeProtected(.groupMessaging)
+            .applyAppStateEnvironment(appState)
+            .environment(sceneContext)
+        }
+      }
       .modifier(
         NuxAnnouncementSheetModifier(
           showingOnboarding: showingOnboarding,
           showingPostComposer: showingPostComposer
         )
       )
-      .onChange(of: sceneContext.urlHandler.externalIntentPresenter.activeIntent) { _, newIntent in
+      .onChange(of: appState.isAuthenticated, initial: true) { _, isAuth in
+        if isAuth {
+          sceneContext.urlHandler.externalIntentPresenter.flushPendingIntent(with: appState)
+        }
+      }
+      .onChange(of: sceneContext.urlHandler.externalIntentPresenter.activeIntent, initial: true) { _, newIntent in
         guard let intent = newIntent else { return }
         switch intent {
         case .compose(let text):
@@ -710,6 +727,8 @@ struct MainContentView: View {
           showingVerifyEmailCode = code
         case .groupChatJoin(let code):
           showingGroupChatCode = code
+        case .encryptedGroupJoin(let rawFragment):
+          showingEncryptedGroupInviteFragment = rawFragment
         @unknown default:
           break
         }

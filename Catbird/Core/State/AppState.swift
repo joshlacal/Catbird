@@ -2299,9 +2299,17 @@ final class AppState {
                     await coordinator.close()
                     return nil
                 }
-                coordinator.onChangeCallback = { [weak self] _ in
+                coordinator.onChangeCallback = { [weak self] event in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
+                        switch event {
+                        case .inviteLinksUpdated(let conversationId):
+                            await MLSInviteLinkPreviewCache.shared.invalidate(conversationId: conversationId)
+                        case .joinRequestsUpdated(let conversationId, _, _):
+                            await MLSInviteLinkPreviewCache.shared.invalidate(conversationId: conversationId)
+                        default:
+                            break
+                        }
                         await self.loadMLSConversations()
                         self.nseStateReloadTrigger += 1
                     }

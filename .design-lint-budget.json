@@ -347,7 +347,7 @@
       "legacy_design_tokens" : 14,
       "raw_color" : 2,
       "raw_corner_radius" : 1,
-      "raw_font" : 4,
+      "raw_font" : 3,
       "raw_spacing" : 7,
       "swiftlint.no_cornerradius_modifier" : 1,
       "swiftlint.no_legacy_design_tokens" : 5,
@@ -373,16 +373,15 @@
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Chat/Views/NewConversationView.swift" : {
-      "legacy_design_tokens" : 10,
-      "legacy_material" : 2,
-      "raw_animation" : 6,
+      "legacy_design_tokens" : 4,
+      "legacy_material" : 1,
       "raw_color" : 7,
       "raw_corner_radius" : 1,
-      "raw_font" : 5,
+      "raw_font" : 1,
       "raw_spacing" : 4,
       "swiftlint.no_cornerradius_modifier" : 1,
-      "swiftlint.no_legacy_design_tokens" : 5,
-      "swiftlint.no_legacy_material" : 2,
+      "swiftlint.no_legacy_design_tokens" : 3,
+      "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Chat/Views/ReportConversationView.swift" : {
@@ -1204,7 +1203,7 @@
     "Catbird/Features/MLSChat/MLSConversationDetailView.swift" : {
       "legacy_material" : 1,
       "raw_color" : 2,
-      "raw_spacing" : 6,
+      "raw_spacing" : 3,
       "swiftlint.no_legacy_material" : 1
     },
     "Catbird/Features/MLSChat/Models/MLSCleanSlateModels.swift" : {
@@ -1955,19 +1954,19 @@
     }
   },
   "ruleTotals" : {
-    "legacy_design_tokens" : 392,
-    "legacy_material" : 45,
+    "legacy_design_tokens" : 386,
+    "legacy_material" : 44,
     "off_grid_spacing" : 250,
-    "raw_animation" : 217,
+    "raw_animation" : 211,
     "raw_color" : 1019,
     "raw_corner_radius" : 275,
-    "raw_font" : 478,
-    "raw_spacing" : 1835,
+    "raw_font" : 473,
+    "raw_spacing" : 1832,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 12,
-    "swiftlint.no_legacy_design_tokens" : 248,
-    "swiftlint.no_legacy_material" : 42,
+    "swiftlint.no_legacy_design_tokens" : 246,
+    "swiftlint.no_legacy_material" : 41,
     "swiftlint.no_raw_corner_radius" : 177,
     "swiftlint.no_raw_system_font_size" : 114,
     "swiftlint.no_raw_system_text_style_font" : 10,
@@ -1975,5 +1974,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5348
+  "totalViolations" : 5324
 }

@@ -25,25 +25,25 @@ final class ExternalURLIntentPresenter {
         if lastDeliveredURL == urlString,
            let lastDeliveredAt,
            now.timeIntervalSince(lastDeliveredAt) < duplicateDeliveryWindow {
-            logger.info("Ignoring duplicate intent delivery for URL: \(urlString, privacy: .private)")
+            logger.info("Ignoring duplicate external intent delivery: \(intent.logKind, privacy: .public)")
             return
         }
         lastDeliveredURL = urlString
         lastDeliveredAt = now
 
         guard let appState = appState, appState.isAuthenticated else {
-            logger.info("User not authenticated; retaining pending intent: \(String(describing: intent))")
+            logger.info("User not authenticated; retaining pending intent: \(intent.logKind, privacy: .public)")
             pendingIntent = intent
             return
         }
 
-        logger.info("Presenting active intent: \(String(describing: intent))")
+        logger.info("Presenting active intent: \(intent.logKind, privacy: .public)")
         activeIntent = intent
     }
 
     func flushPendingIntent(with appState: AppState) {
         guard let pending = pendingIntent, appState.isAuthenticated else { return }
-        logger.info("Flushing pending intent after authentication: \(String(describing: pending))")
+        logger.info("Flushing pending intent after authentication: \(pending.logKind, privacy: .public)")
         pendingIntent = nil
         activeIntent = pending
     }
