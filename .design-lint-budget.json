@@ -375,7 +375,6 @@
     "Catbird/Features/Chat/Views/NewConversationView.swift" : {
       "legacy_design_tokens" : 4,
       "legacy_material" : 1,
-      "raw_animation" : 2,
       "raw_color" : 7,
       "raw_corner_radius" : 1,
       "raw_font" : 1,
@@ -1958,7 +1957,7 @@
     "legacy_design_tokens" : 386,
     "legacy_material" : 44,
     "off_grid_spacing" : 250,
-    "raw_animation" : 213,
+    "raw_animation" : 211,
     "raw_color" : 1019,
     "raw_corner_radius" : 275,
     "raw_font" : 473,
@@ -1975,5 +1974,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5326
+  "totalViolations" : 5324
 }
