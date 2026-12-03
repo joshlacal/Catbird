@@ -10,6 +10,7 @@ struct ScenePeekMembersSection: View {
   let profilesByDID: [String: HydratedRecommendedProfile]
   let isAccountSelected: (String) -> Bool
   let onTogglePinAuthor: (String) -> Void
+  let onOpenProfile: (String) -> Void
   let onMemberAppear: (String) -> Void
 
   var body: some View {
@@ -70,7 +71,8 @@ struct ScenePeekMembersSection: View {
           member: member,
           profile: profilesByDID[didString],
           isPinned: isAccountSelected(didString),
-          onTogglePin: { onTogglePinAuthor(didString) }
+          onTogglePin: { onTogglePinAuthor(didString) },
+          onOpenProfile: { onOpenProfile(didString) }
         )
         .onAppear { onMemberAppear(didString) }
       }
@@ -84,6 +86,7 @@ struct ScenePeekMemberRow: View {
   let profile: HydratedRecommendedProfile?
   let isPinned: Bool
   let onTogglePin: () -> Void
+  let onOpenProfile: () -> Void
 
   @Environment(\.catbirdTheme) private var theme
 
@@ -94,8 +97,71 @@ struct ScenePeekMemberRow: View {
       comment: "Fallback display name for a group member whose profile is loading."
     )
   }
+  private var bio: String? {
+    guard let bio = profile?.bio, !bio.isEmpty else { return nil }
+    return bio
+  }
 
   var body: some View {
+    HStack(alignment: .top, spacing: Space.md) {
+      Button(action: onOpenProfile) {
+        identity
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint(
+        Text("Opens profile. Touch and hold to preview.", comment: "Accessibility hint on an account row in the group preview sheet.")
+      )
+      .accessibilityIdentifier("intel.peek.member.open")
+      .contextMenu {
+        Button(action: onOpenProfile) {
+          Label {
+            Text("View Profile", comment: "Context menu action on a group member that opens their profile.")
+          } icon: {
+            Image(systemName: "person.crop.circle")
+          }
+        }
+        Button(action: onTogglePin) {
+          if isPinned {
+            Label {
+              Text("Deselect", comment: "Context menu action that deselects an account in the group preview.")
+            } icon: {
+              Image(systemName: "minus.circle")
+            }
+          } else {
+            Label {
+              Text("Select", comment: "Context menu action that selects an account in the group preview.")
+            } icon: {
+              Image(systemName: "plus.circle")
+            }
+          }
+        }
+      } preview: {
+        ScenePeekProfilePreview(member: member, profile: profile, displayName: displayName)
+          .environment(\.catbirdTheme, theme)
+      }
+
+      Spacer(minLength: Space.xs)
+
+      CatbirdChip(
+        title: isPinned
+          ? Text("Selected", comment: "Button state showing account is selected to follow.")
+          : Text("Select", comment: "Button action to select an account to follow."),
+        systemImage: isPinned ? "checkmark.circle.fill" : "plus",
+        isSelected: isPinned,
+        size: .sm,
+        action: onTogglePin
+      )
+      .accessibilityLabel(
+        isPinned
+          ? Text("Deselect \(displayName)", comment: "Accessibility action to deselect an account — variable is display name.")
+          : Text("Select \(displayName)", comment: "Accessibility action to select an account — variable is display name.")
+      )
+    }
+    .padding(Space.md)
+    .catbirdCard(.panel)
+  }
+
+  private var identity: some View {
     HStack(alignment: .top, spacing: Space.md) {
       CatbirdAvatar(
         url: profile?.avatarURL,
@@ -118,36 +184,27 @@ struct ScenePeekMemberRow: View {
               .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
           }
+        }
 
-          Text(member.whyPicked)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(2)
+        if let bio {
+          Text(verbatim: bio)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
         }
+
+        Text(member.whyPicked)
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
 
         CatbirdBadge(Text(role.badgeTitle), tone: .accent)
       }
       .accessibilityElement(children: .combine)
-
-      Spacer(minLength: Space.xs)
-
-      CatbirdChip(
-        title: isPinned
-          ? Text("Selected", comment: "Button state showing account is selected to follow.")
-          : Text("Select", comment: "Button action to select an account to follow."),
-        systemImage: isPinned ? "checkmark.circle.fill" : "plus",
-        isSelected: isPinned,
-        size: .sm,
-        action: onTogglePin
-      )
-      .accessibilityLabel(
-        isPinned
-          ? Text("Deselect \(displayName)", comment: "Accessibility action to deselect an account — variable is display name.")
-          : Text("Select \(displayName)", comment: "Accessibility action to select an account — variable is display name.")
-      )
     }
-    .padding(Space.md)
-    .catbirdCard(.panel)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
   }
 }
