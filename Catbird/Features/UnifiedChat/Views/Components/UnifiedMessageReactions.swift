@@ -8,23 +8,33 @@ struct UnifiedMessageReactions: View {
   var onReactionLongPress: ((String) -> Void)? = nil
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var groupedReactions: [String: [UnifiedReaction]] {
     Dictionary(grouping: reactions, by: { $0.emoji })
   }
 
+  private var sortedEmojis: [String] { groupedReactions.keys.sorted() }
+
   var body: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       if isCurrentUser {
         Spacer()
       }
 
-      ForEach(Array(groupedReactions.keys.sorted()), id: \.self) { emoji in
+      ForEach(sortedEmojis, id: \.self) { emoji in
         let reactionsForEmoji = groupedReactions[emoji] ?? []
         let count = reactionsForEmoji.count
         let userReacted = reactionsForEmoji.contains { $0.isFromCurrentUser }
 
         reactionPill(emoji: emoji, count: count, userReacted: userReacted)
+          // A chip the user just joined pops once; Reduce Motion keeps it still.
+          .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.2, 1.0], trigger: userReacted) { pill, scale in
+            pill.scaleEffect(scale)
+          } animation: { _ in
+            Motion.resolved(.emphasis, reduceMotion: reduceMotion)
+          }
+          .transition(.scale(scale: 0.5).combined(with: .opacity))
           .contentShape(Capsule())
           // Exclusive recognition prevents lifting a long press from also toggling.
           .gesture(
@@ -73,11 +83,13 @@ struct UnifiedMessageReactions: View {
         Spacer()
       }
     }
+    // Chips arriving or leaving scale in and out instead of snapping.
+    .catbirdAnimation(.emphasis, value: sortedEmojis)
   }
 
   @ViewBuilder
   private func reactionPill(emoji: String, count: Int, userReacted: Bool) -> some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Space.xs) {
       Text(verbatim: emoji)
         .appFont(AppTextRole.caption)
 
@@ -88,21 +100,21 @@ struct UnifiedMessageReactions: View {
           .foregroundStyle(userReacted ? Color.accentColor : Color.secondary)
       }
     }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 4)
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.xs)
     .background(
-      RoundedRectangle(cornerRadius: 12)
+      Radius.md.shape
         .fill(userReacted ? Color.accentColor.opacity(0.15) : Color.gray.opacity(0.12))
         .overlay(
-          RoundedRectangle(cornerRadius: 12)
+          Radius.md.shape
             .stroke(
               userReacted ? Color.accentColor.opacity(0.5) : Color.clear,
               lineWidth: 1
             )
         )
     )
-    .animation(.easeInOut(duration: 0.2), value: userReacted)
-    .animation(.easeInOut(duration: 0.2), value: count)
+    .catbirdAnimation(.instant, value: userReacted)
+    .catbirdAnimation(.instant, value: count)
   }
 }
 

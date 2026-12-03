@@ -102,6 +102,13 @@ final class ChatTranscriptCell: UICollectionViewCell {
   override var safeAreaInsets: UIEdgeInsets { .zero }
 
   var lastFittedSize: CGSize?
+
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    // A swipe-to-reply offset never carries over to another message.
+    contentView.layer.sublayerTransform = CATransform3DIdentity
+  }
+
   /// Set by the transcript controller so a late size change can be animated
   /// with the rows around it. Without it the cell simply invalidates.
   var onContentResize: ((ChatTranscriptCell) -> Void)?
