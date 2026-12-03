@@ -289,6 +289,10 @@ class NotificationService: UNNotificationServiceExtension {
       )
     if let convoId { content.threadIdentifier = "chat:\(convoId)" }
     content.categoryIdentifier = "CHAT_MESSAGE"
+    // A push that asks for a sound gets the bird's message call, whichever sound it named.
+    if content.sound != nil {
+      content.sound = PushNotificationSound.message.notificationSound
+    }
 
     var updatedInfo = content.userInfo
     if let resolvedRecipientDID {
@@ -350,6 +354,8 @@ class NotificationService: UNNotificationServiceExtension {
     content.body = MLSPushExtensionProcessor.genericFallbackBody
     content.threadIdentifier = "mls-\(wake.conversationId)"
     content.categoryIdentifier = "MLS_MESSAGE"
+    // The wake carries no sound of its own, so an encrypted message would arrive silently.
+    content.sound = PushNotificationSound.message.notificationSound
   }
 
   /// Strips any `#<deviceId>` credential fragment and normalizes an account DID for same-account checks.
@@ -555,6 +561,7 @@ class NotificationService: UNNotificationServiceExtension {
     base.body = preview.body
     base.threadIdentifier = "mls-\(preview.conversationId)"
     base.categoryIdentifier = "MLS_MESSAGE"
+    base.sound = PushNotificationSound.message.notificationSound
     var info = base.userInfo
     info["type"] = wake.kind.contains("request") ? "mls_message_request" : "mls_message"
     info["protocol_version"] = "2"

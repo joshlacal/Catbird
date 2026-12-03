@@ -13,6 +13,10 @@ syllables they have and which way the pitch moves:
 All of it is deliberately quiet (peaks around -17 dBFS) and short (< 0.3 s).
 Pitches come from one pentatonic scale so any two sounds agree with each other.
 
+Push notifications use the same calls, raised to -6 dBFS (NOTIFICATION_SOUNDS):
+an interface sound is heard with the phone in the hand, a notification from a
+pocket or across a room.
+
 Usage (standard library only, deterministic output):
 
     python3 tools/bird-voice/generate.py            # writes Catbird/Resources/Sounds
@@ -21,6 +25,8 @@ Usage (standard library only, deterministic output):
 Edit the SOUNDS table and re-run; never hand-edit the .wav files.
 Playback and the moment-to-sound mapping live in
 Catbird/Core/Utilities/BirdVoice.swift and Catbird/Core/UI/Kit/CatbirdFeedback.swift.
+The notification sounds are named in Catbird/Core/Settings/PushNotificationSound.swift
+and, for pushes the gateway words itself, in nest `catbird/src/services/push/apns.rs`.
 """
 
 import math
@@ -143,6 +149,34 @@ SOUNDS = {
     "bird-refresh": sequence(mew(A5, D6, FS5, 0.170, 0.19, 0.8)),
 }
 
+NOTIFICATION_PEAK_DB = -6.0
+
+
+def carried(samples):
+    """The same call, raised so it carries from a pocket or across a room."""
+    peak = max(abs(s) for s in samples)
+    scale = 10 ** (NOTIFICATION_PEAK_DB / 20) / peak
+    return [s * scale for s in samples]
+
+
+# Push notifications. What someone did to you sounds like what you do in the app:
+# their like is the like sound coming back.
+NOTIFICATION_SOUNDS = {
+    "bird-notify-like": carried(SOUNDS["bird-like"]),
+    "bird-notify-repost": carried(SOUNDS["bird-repost"]),
+    "bird-notify-follow": carried(SOUNDS["bird-follow"]),
+    # Someone you subscribed to posted: their take-off.
+    "bird-notify-post": carried(SOUNDS["bird-publish"]),
+    # A reply, mention or quote: the sent whoop answered by the received one.
+    "bird-notify-reply": carried(
+        sequence(syllable(FS5, D6, 0.075, 0.032, 0.14), silence(0.045), syllable(D6, A5, 0.110, 0.045, 0.14))
+    ),
+    # A message: the received whoop, called twice so it is never taken for a like.
+    "bird-notify-message": carried(
+        sequence(syllable(D6, A5, 0.085, 0.036, 0.14), silence(0.070), syllable(E6, A5, 0.110, 0.045, 0.14))
+    ),
+}
+
 
 def write(path, samples):
     with wave.open(path, "wb") as out:
@@ -157,7 +191,7 @@ def main():
     default_out = os.path.join(here, "..", "..", "Catbird", "Resources", "Sounds")
     out_dir = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else default_out)
     os.makedirs(out_dir, exist_ok=True)
-    for name, samples in sorted(SOUNDS.items()):
+    for name, samples in sorted({**SOUNDS, **NOTIFICATION_SOUNDS}.items()):
         write(os.path.join(out_dir, name + ".wav"), samples)
         peak = max(abs(s) for s in samples)
         print(f"{name}.wav  {len(samples) / RATE * 1000:4.0f} ms  peak {20 * math.log10(peak):6.1f} dBFS")
