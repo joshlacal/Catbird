@@ -547,7 +547,7 @@ struct ConversationManagementView: View {
       do {
         try await operation()
       } catch {
-        errorMessage = error.localizedDescription
+        errorMessage = ChatFailureMessage.text(for: error, context: .chatAction)
       }
     }
   }
@@ -565,7 +565,7 @@ struct ConversationManagementView: View {
       // here because the global chat alert can't present over this sheet.
       if let error = appState.chatManager.errorState {
         appState.chatManager.errorState = nil
-        errorMessage = error.localizedDescription
+        errorMessage = ChatFailureMessage.text(for: error, context: .chatAction)
       }
     }
   }
@@ -646,7 +646,7 @@ struct ConversationManagementView: View {
       case .failure:
         // Show the failure in-sheet; the global alert can't present over
         // this sheet, so move the message here instead.
-        errorMessage = appState.chatManager.errorState?.localizedDescription
+        errorMessage = appState.chatManager.errorState.map { ChatFailureMessage.text(for: $0, context: .chatAction) }
           ?? String(
             localized: "Couldn’t leave this conversation. Please try again.",
             comment: "Error when leaving a Bluesky conversation fails"
@@ -697,7 +697,7 @@ struct ConversationManagementView: View {
       } else {
         // Show the failure in-sheet; the global alert can't present over
         // this sheet, so move the message here instead.
-        errorMessage = appState.chatManager.errorState?.localizedDescription
+        errorMessage = appState.chatManager.errorState.map { ChatFailureMessage.text(for: $0, context: .chatAction) }
           ?? String(
             localized: "Couldn’t lock and leave this group. Please try again.",
             comment: "Error when locking and leaving an owned Bluesky group fails"

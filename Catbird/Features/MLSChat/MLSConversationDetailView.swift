@@ -51,8 +51,7 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var memberDIDs: [String] = []
   @State private var showingGroupInfo = false
   @State private var showingLabyrinthSettings = false
-  @State private var removeMemberDIDInput = ""
-  @State private var moderationDIDInput = ""
+  @State private var isMuted = false
   @State private var groupInfoError: String?
   @State private var historyBackupEnabled: Bool?
   @State private var isUpdatingHistoryBackup = false
@@ -837,147 +836,105 @@ struct MLSOrdinaryConversationDetailView: View {
   }
 
   private var groupInfoSheet: some View {
-    NavigationStack {
-      Form {
-        Section {
-          Label {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(ChatConversationKind.encrypted.infoTitle)
-              Text(ChatConversationKind.encrypted.infoDetail)
-                .appFont(AppTextRole.footnote)
-                .foregroundStyle(.secondary)
+    MLSConversationInfoSheet(
+      conversationID: conversationId,
+      members: headerParticipants,
+      title: $groupTitle,
+      groupDescription: $groupDescription,
+      spaceURI: spaceURI,
+      isMuted: isMuted,
+      canRemoveMembers: isInviteLinkAdmin,
+      errorMessage: groupInfoError,
+      onToggleMute: toggleMute,
+      onSaveDetails: saveGroupMetadata,
+      onStartGroup: { peer in
+        showingGroupInfo = false
+        startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+      },
+      onReport: { member in
+        showingGroupInfo = false
+        reportTarget = MLSModerationTarget(
+          did: member.id, handle: member.handle, displayName: MLSConversationInfoSheet<EmptyView>.name(of: member))
+      },
+      onBlock: { member in
+        showingGroupInfo = false
+        blockTarget = MLSModerationTarget(
+          did: member.id, handle: member.handle, displayName: MLSConversationInfoSheet<EmptyView>.name(of: member))
+      },
+      onRemove: { member in await removeMemberAsAdmin(member.id) },
+      onLeave: {
+        showingGroupInfo = false
+        Task { await leaveCurrentConversation() }
+      },
+      onDone: { showingGroupInfo = false }
+    ) {
+      MLSGroupInviteSettingsSection(
+        conversationId: conversationId,
+        groupTitle: groupTitle ?? "",
+        groupDescription: groupDescription,
+        inviteLinks: $inviteLinks,
+        joinRequests: $joinRequests,
+        isAdmin: isInviteLinkAdmin,
+        onRefresh: { await refreshInviteLinksAndRequests() }
+      )
+      historyBackupSection
+    }
+    .confirmationDialog("Resume Backups for This Group?", isPresented: $confirmingHistoryBackup, titleVisibility: .visible) {
+      Button("Resume Group Backups") { Task { await updateHistoryBackup(true) } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Members will see this change. Compatible clients can back up new messages again.")
+    }
+    .onAppear {
+      isMuted = MLSConversationMuteStore.isMuted(accountDID: appState.userDID, conversationID: conversationId)
+    }
+  }
+
+  @ViewBuilder
+  private var historyBackupSection: some View {
+    if let historyBackupEnabled {
+      Section {
+        Toggle("Back Up New Messages", isOn: Binding(
+          get: { historyBackupEnabled },
+          set: { enabled in
+            if enabled {
+              confirmingHistoryBackup = true
+            } else {
+              Task { await updateHistoryBackup(false) }
             }
-          } icon: {
-            Image(systemName: "lock.fill").foregroundStyle(.green)
           }
-          .accessibilityIdentifier("chatInfo.kind")
+        ))
+        .disabled(isUpdatingHistoryBackup)
+        .accessibilityIdentifier("chatInfo.historyBackup")
+        LabeledContent("This device") {
+          Text("Supports this setting", comment: "Capability status for this device in group history backup settings")
         }
-        Section("Encrypted Group Metadata") {
-          TextField("Title", text: Binding(
-            get: { groupTitle ?? "" },
-            set: { groupTitle = $0.isEmpty ? nil : $0 }
-          ))
-          TextField("Description", text: $groupDescription, axis: .vertical)
-            .lineLimit(2...5)
-          Button("Save Metadata") {
-            Task { await saveGroupMetadata() }
+        ForEach(headerParticipants) { member in
+          LabeledContent {
+            Text("Support unconfirmed", comment: "Capability status when another participant's client has not confirmed history backup support")
+          } label: {
+            Text(verbatim: MLSConversationInfoSheet<EmptyView>.name(of: member))
           }
         }
-
-        if headerParticipants.count == 1, let peer = headerParticipants.first {
-          Section {
-            Button {
-              showingGroupInfo = false
-              startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
-            } label: {
-              Label(
-                "Start Group with @\(peer.handle)…",
-                systemImage: "person.3.fill"
-              )
-            }
-            .accessibilityIdentifier("chatInfo.startGroupWithPeer")
-          }
-        }
-
-        MLSGroupInviteSettingsSection(
-          conversationId: conversationId,
-          groupTitle: groupTitle ?? "",
-          groupDescription: groupDescription,
-          inviteLinks: $inviteLinks,
-          joinRequests: $joinRequests,
-          isAdmin: isInviteLinkAdmin,
-          onRefresh: { await refreshInviteLinksAndRequests() }
-        )
-
-        if let historyBackupEnabled {
-          Section {
-            Toggle("Back Up New Messages", isOn: Binding(
-              get: { historyBackupEnabled },
-              set: { enabled in
-                if enabled {
-                  confirmingHistoryBackup = true
-                } else {
-                  Task { await updateHistoryBackup(false) }
-                }
-              }
-            ))
-            .disabled(isUpdatingHistoryBackup)
-            .accessibilityIdentifier("chatInfo.historyBackup")
-            LabeledContent("This device") {
-              Text("Supports this setting", comment: "Capability status for this device in group history backup settings")
-            }
-            ForEach(nonSelfParticipantDIDs, id: \.self) { did in
-              let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
-              LabeledContent {
-                Text("Support unconfirmed", comment: "Capability status when another participant's client has not confirmed history backup support")
-              } label: {
-                Text(verbatim: profile.map { "@\($0.handle)" } ?? did)
-              }
-            }
-          } header: {
-            Text("Group History Backup")
-          } footer: {
-            Text("This setting applies to future messages for everyone using a compatible client. Members can still save messages or media. Existing backups and uploaded media remain available.")
-          }
-        }
-
-        if let spaceURI {
-          Section("ATProto Space") {
-            Text(verbatim: spaceURI)
-              .appFont(AppTextRole.caption).monospaced()
-              .textSelection(.enabled)
-          }
-        }
-
-        Section("Safety & Moderation") {
-          TextField("Participant DID (did:plc:… or did:web:…)", text: $moderationDIDInput)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          let trimmedDID = moderationDIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
-          Button("Report Account…") {
-            showingGroupInfo = false
-            reportTarget = MLSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
-          }
-          .disabled(trimmedDID.isEmpty)
-          Button("Block Account…", role: .destructive) {
-            showingGroupInfo = false
-            blockTarget = MLSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
-          }
-          .disabled(trimmedDID.isEmpty)
-        }
-
-        Section("Admin Member Removal") {
-          TextField("Member DID (did:plc:… or did:web:…)", text: $removeMemberDIDInput)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          Button("Remove Member (Admin Only)", role: .destructive) {
-            Task { await removeMemberAsAdmin() }
-          }
-          .disabled(removeMemberDIDInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-
-        if let groupInfoError {
-          Section {
-            Text(groupInfoError)
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(.red)
-          }
-        }
-      }
-      .confirmationDialog("Resume Backups for This Group?", isPresented: $confirmingHistoryBackup, titleVisibility: .visible) {
-        Button("Resume Group Backups") { Task { await updateHistoryBackup(true) } }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Members will see this change. Compatible clients can back up new messages again.")
-      }
-      .navigationTitle("Chat Info")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { showingGroupInfo = false }
-        }
+      } header: {
+        Text("Group History Backup")
+      } footer: {
+        Text("This setting applies to future messages for everyone using a compatible client. Members can still save messages or media. Existing backups and uploaded media remain available.")
       }
     }
+  }
+
+  /// Mutes or unmutes notifications and the tab badge for this chat.
+  private func toggleMute() {
+    let muted = !isMuted
+    isMuted = muted
+    MLSConversationMuteStore.setMuted(
+      until: muted ? .distantFuture : nil,
+      accountDID: appState.userDID,
+      conversationID: conversationId
+    )
+    appState.updateMLSUnreadCount()
+    Task { await appState.loadMLSConversations() }
   }
 
   @MainActor
@@ -1003,7 +960,7 @@ struct MLSOrdinaryConversationDetailView: View {
       await appState.loadMLSConversations()
       dismiss()
     } catch {
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .leaveChat)
       showingGroupInfo = true
     }
   }
@@ -1021,7 +978,7 @@ struct MLSOrdinaryConversationDetailView: View {
       await appState.loadMLSConversations()
     } catch {
       pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .retryEncryptedGroup)
     }
   }
 
@@ -1036,7 +993,7 @@ struct MLSOrdinaryConversationDetailView: View {
       await appState.loadMLSConversations()
       dismiss()
     } catch {
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .cancelEncryptedGroup)
     }
   }
 
@@ -1207,7 +1164,7 @@ struct MLSOrdinaryConversationDetailView: View {
       groupInfoError = nil
       await dataSource?.loadMessages()
     } catch {
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .updateHistoryBackup)
     }
   }
 
@@ -1225,15 +1182,15 @@ struct MLSOrdinaryConversationDetailView: View {
       groupDescription = updated.description ?? ""
       groupInfoError = nil
     } catch {
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .saveChatDetails)
       logger.error("Failed to save group metadata: \(error.localizedDescription)")
     }
   }
 
   @MainActor
-  private func removeMemberAsAdmin() async {
+  private func removeMemberAsAdmin(_ memberDID: String) async {
     guard let coordinator = appState.mlsCoordinator else { return }
-    let targetDID = removeMemberDIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    let targetDID = memberDID.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !targetDID.isEmpty else { return }
     do {
       try await coordinator.removeGroupMember(
@@ -1241,10 +1198,10 @@ struct MLSOrdinaryConversationDetailView: View {
         conversationId: conversationId,
         targetDid: targetDID
       )
-      removeMemberDIDInput = ""
       groupInfoError = nil
+      await refreshMetadata()
     } catch {
-      groupInfoError = error.localizedDescription
+      groupInfoError = ChatFailureMessage.text(for: error, context: .removeMember)
     }
   }
 }

@@ -166,9 +166,7 @@ struct ConversationView: View {
       ensureUnifiedDataSource()
       consumePendingShareIfNeeded()
       consumePendingDraftIfNeeded()
-      Task {
-        await chatManager.markConversationAsRead(convoId: convoId)
-      }
+      // Read state follows the transcript's read gate (ChatReadGate), not appearance.
       chatManager.conversationViewAppeared(convoId, isChatTabSelection: isChatTabSelection)
       appState.chatHeartbeatManager.viewAppeared()
     }
@@ -344,7 +342,7 @@ struct ConversationView: View {
           ContentUnavailableView {
             Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
           } description: {
-            Text(error.localizedDescription)
+            Text(ChatFailureMessage.text(for: error, context: .loadMessages))
           } actions: {
             Button("Try Again") {
               Task { await dataSource.loadMessages() }

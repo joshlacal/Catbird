@@ -35,9 +35,18 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   /// Pre-warms single-use outgoing send credentials when the thread appears or
   /// composer gains focus (WP-4). No-op for transports that do not use per-send tokens.
   func warmSendServiceAuthIfNeeded()
+  /// The transcript's read gate (`ChatReadGate`) reports whether arrivals may be
+  /// marked read as they land: true while the transcript is on screen, settled at
+  /// the bottom and its scene is active.
+  func setTranscriptReadEligible(_ eligible: Bool)
+  /// Marks the conversation read through everything loaded. Called by the
+  /// transcript's read gate on one of its four triggers.
+  func markTranscriptRead() async
 }
 
 extension UnifiedChatDataSource {
+  func setTranscriptReadEligible(_ eligible: Bool) {}
+  func markTranscriptRead() async {}
   var showsTypingIndicator: Bool { false }
   var typingParticipantAvatarURL: URL? { nil }
   var scrollToBottomTrigger: Int { 0 }

@@ -7,6 +7,13 @@ enum ChatFailureContext: Sendable {
   case createEncryptedGroup
   case retryEncryptedGroup
   case cancelEncryptedGroup
+  case saveChatDetails
+  case leaveChat
+  case removeMember
+  case updateHistoryBackup
+  case loadMessages
+  /// Any other action from a chat's info screen.
+  case chatAction
 }
 
 /// The one place a chat failure becomes text for the user. Error descriptions from the
@@ -15,6 +22,10 @@ enum ChatFailureMessage {
   static func text(for error: Error, context: ChatFailureContext) -> String {
     if let mlsError = error as? MlsError {
       return text(for: mlsError) ?? generic(for: context)
+    }
+    // Bluesky chat errors already carry curated, plain-language descriptions.
+    if let chatError = error as? ChatManager.ChatError, let description = chatError.errorDescription {
+      return description
     }
     if error is URLError {
       return String(
@@ -61,6 +72,36 @@ enum ChatFailureMessage {
       return String(
         localized: "Couldn’t cancel setting up the group. Try again.",
         comment: "Generic error when cancelling pending encrypted group creation fails"
+      )
+    case .saveChatDetails:
+      return String(
+        localized: "Couldn’t save the chat’s name and description. Try again.",
+        comment: "Generic error when saving an encrypted chat's title or description fails"
+      )
+    case .leaveChat:
+      return String(
+        localized: "Couldn’t leave the chat. Try again.",
+        comment: "Generic error when leaving an encrypted chat fails"
+      )
+    case .removeMember:
+      return String(
+        localized: "Couldn’t remove this person from the group. Only group admins can remove people.",
+        comment: "Generic error when removing a member from an encrypted group fails"
+      )
+    case .updateHistoryBackup:
+      return String(
+        localized: "Couldn’t change group history backup. Try again.",
+        comment: "Generic error when turning encrypted group history backup on or off fails"
+      )
+    case .loadMessages:
+      return String(
+        localized: "Couldn’t load messages. Try again.",
+        comment: "Generic error when loading a chat's messages fails"
+      )
+    case .chatAction:
+      return String(
+        localized: "Couldn’t finish that. Try again.",
+        comment: "Generic error when an action from a chat's info screen fails"
       )
     }
   }
