@@ -1021,13 +1021,35 @@ final class MLSImageSender {
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
   ) async -> MLSImageEmbed? {
+    await processImage(convoId: convoId, coordinator: overrideCoordinator) {
+      try await Self.loadImageData(from: item)
+    }
+  }
+
+  /// Image bytes pasted into the composer. They take the same path as a picked
+  /// photo: `prepareImageForUpload` strips EXIF/GPS and enforces the size ceiling.
+  @MainActor
+  func processImage(
+    data: Data,
+    convoId: String,
+    coordinator overrideCoordinator: MLSClientCoordinator? = nil
+  ) async -> MLSImageEmbed? {
+    await processImage(convoId: convoId, coordinator: overrideCoordinator) { data }
+  }
+
+  @MainActor
+  private func processImage(
+    convoId: String,
+    coordinator overrideCoordinator: MLSClientCoordinator?,
+    loadData: () async throws -> Data?
+  ) async -> MLSImageEmbed? {
     isUploading = true
     uploadError = nil
     lastPreviewImage = nil
     defer { isUploading = false }
 
     do {
-      guard let imageData = try await Self.loadImageData(from: item), !imageData.isEmpty else {
+      guard let imageData = try await loadData(), !imageData.isEmpty else {
         uploadError = String(localized: "Could not load image", comment: "Error when loading a selected image attachment fails")
         return nil
       }

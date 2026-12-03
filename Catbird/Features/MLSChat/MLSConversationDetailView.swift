@@ -427,22 +427,8 @@ struct MLSOrdinaryConversationDetailView: View {
     .onChange(of: selectedPhotoItem) { _, newItem in
       guard let newItem else { return }
       selectedPhotoItem = nil
-      Task { @MainActor in
-        if imageSender == nil {
-          imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
-        }
-        guard let sender = imageSender else { return }
-        if let embed = await sender.processImage(
-          from: newItem,
-          convoId: conversationId,
-          coordinator: appState.mlsCoordinator
-        ) {
-          dataSource?.attachedEmbed = .image(embed)
-          embedPreviewUIImage = sender.lastPreviewImage
-        } else {
-          imageAttachmentError = sender.uploadError
-            ?? String(localized: "Could not attach image. Please try again.", comment: "Fallback alert message when encrypting or uploading an MLS chat image fails")
-        }
+      attachImage { sender in
+        await sender.processImage(from: newItem, convoId: conversationId, coordinator: appState.mlsCoordinator)
       }
     }
     .sheet(item: $reportTarget) { target in
@@ -580,9 +566,46 @@ struct MLSOrdinaryConversationDetailView: View {
     }
   }
 
+  /// Encrypts and uploads an image (picked or pasted) and stages it in the composer.
+  private func attachImage(_ process: @escaping @MainActor (MLSImageSender) async -> MLSImageEmbed?) {
+    Task { @MainActor in
+      if imageSender == nil {
+        imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
+      }
+      guard let sender = imageSender else { return }
+      if let embed = await process(sender) {
+        dataSource?.attachedEmbed = .image(embed)
+        embedPreviewUIImage = sender.lastPreviewImage
+      } else {
+        imageAttachmentError = sender.uploadError
+          ?? String(localized: "Could not attach image. Please try again.", comment: "Fallback alert message when encrypting or uploading an MLS chat image fails")
+      }
+    }
+  }
+
+  private func composerAttachment(for embed: MLSEmbedData?) -> ChatComposerAttachment? {
+    switch embed {
+    case .image: return ChatComposerAttachment(kind: .photo, thumbnail: embedPreviewUIImage)
+    case .gif: return ChatComposerAttachment(kind: .gif, thumbnail: embedPreviewUIImage)
+    case .post: return ChatComposerAttachment(kind: .post, thumbnail: embedPreviewUIImage)
+    case .audio: return ChatComposerAttachment(kind: .voice)
+    case .link, .groupInvitation, .unknown: return ChatComposerAttachment(kind: .post, thumbnail: embedPreviewUIImage)
+    case nil: return nil
+    }
+  }
+
   private func makeComposerConfig(for dataSource: MLSConversationDataSource) -> InlineComposerConfig? {
-    guard showsComposer else { return nil }
+    guard dataSource.hasResolvedConsent, !dataSource.isPendingRequest else { return nil }
+    guard showsComposer else {
+      // Closed or left: the state bar keeps the bottom of the chat and says why.
+      return InlineComposerConfig(
+        unavailableReason: dataSource.composerPlaceholder,
+        onSend: { _ in },
+        onAttachTapped: {}
+      )
+    }
     return InlineComposerConfig(
+      capabilities: .encrypted,
       placeholderText: dataSource.composerPlaceholder,
       isSendBlocked: dataSource.isSendBlockedByRecovery || voiceSender.isUploading || (imageSender?.isUploading == true),
       onSend: { text in
@@ -596,6 +619,7 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         } else {
           embedPreviewUIImage = nil
+          CatbirdFeedback.play(.messageSent)
           Task { @MainActor in
             await dataSource.sendMessage(text: text)
           }
@@ -633,12 +657,19 @@ struct MLSOrdinaryConversationDetailView: View {
         dataSource.warmSendServiceAuthIfNeeded()
         showingPostPicker = true
       },
-      embedPreviewImage: embedPreviewUIImage,
-      hasEmbed: dataSource.attachedEmbed != nil,
+      onPasteImage: { data in
+        guard showsComposer else { return }
+        dataSource.warmSendServiceAuthIfNeeded()
+        attachImage { sender in
+          await sender.processImage(data: data, convoId: conversationId, coordinator: appState.mlsCoordinator)
+        }
+      },
+      attachment: composerAttachment(for: dataSource.attachedEmbed),
       onEmbedRemoved: {
         dataSource.attachedEmbed = nil
         embedPreviewUIImage = nil
       },
+      draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,
       voicePreviewURL: voiceSender.voicePreviewURL,
       voiceRecordingDuration: voiceSender.recordingDuration,
@@ -681,6 +712,10 @@ struct MLSOrdinaryConversationDetailView: View {
       prefillText: pendingDraftText,
       onPrefillApplied: {
         pendingDraftText = nil
+      },
+      hintMessage: voiceSender.voiceError,
+      onHintShown: {
+        Task { @MainActor in voiceSender.voiceError = nil }
       }
     )
   }

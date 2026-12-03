@@ -45,15 +45,13 @@ struct SocialActionsUIFixture: View {
               .textSelection(.enabled)
               .accessibilityIdentifier("socialFixtureResult")
             if stagedPost != nil {
-              ChatMessageComposerView(
+              ChatComposerFixtureView(
                 text: $message,
                 attachedPost: $stagedPost,
-                conversationId: "fixtureconversation",
-                onSend: { _, _ in
+                onSend: {
                   fixtureSendCount += 1
                   result = "Fixture Send tapped \(fixtureSendCount) time"
-                },
-                clearsDraftOnSend: false
+                }
               )
             }
             Divider()

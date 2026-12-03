@@ -2,13 +2,19 @@
 import SwiftUI
 import UIKit
 
-/// Configuration for the inline UIKit composer hosted inside ChatCollectionViewController.
-/// Pass `nil` to omit the composer (e.g. for ConversationView, UnifiedChatView).
+/// Configuration for the chat composer hosted inside ChatCollectionViewController.
+/// Pass `nil` to omit the composer (pending requests, chats whose owner shows
+/// its own footer); set `unavailableReason` to show the state bar instead.
 struct InlineComposerConfig {
-  var placeholderText: String = String(localized: "Message")
+  /// What this chat kind's composer offers.
+  var capabilities: ChatComposerCapabilities = .encrypted
+  var placeholderText: String = String(localized: "Message", comment: "Default placeholder text in the chat composer")
   /// When true the send button is disabled and taps are ignored, leaving the
   /// draft intact (WS-6.5: sends blocked during conversation recovery).
   var isSendBlocked: Bool = false
+  /// When set, this chat cannot send at all: a compact state bar with this
+  /// plain-language reason takes the composer's place.
+  var unavailableReason: String? = nil
   var onSend: (String) -> Void
   var onAttachTapped: () -> Void
   var onFocus: (() -> Void)? = nil
@@ -16,9 +22,21 @@ struct InlineComposerConfig {
   var onPhotoPicker: (() -> Void)?
   var onGifPicker: (() -> Void)?
   var onPostPicker: (() -> Void)?
-  var embedPreviewImage: UIImage? = nil
-  var hasEmbed: Bool = false
+  /// Image bytes pasted into the text view (only when `capabilities` allows images).
+  var onPasteImage: ((Data) -> Void)? = nil
+  var attachment: ChatComposerAttachment? = nil
   var onEmbedRemoved: (() -> Void)?
+
+  // Reply (chat kinds whose capabilities allow it)
+  var reply: ChatComposerReply? = nil
+  var onCancelReply: (() -> Void)? = nil
+
+  /// Text owned by the caller (the Bluesky draft): mirrored into the composer when
+  /// it differs, and every edit is reported through `onTextChanged`.
+  var boundText: String? = nil
+  var onTextChanged: ((String) -> Void)? = nil
+  /// Keeps unsent text for this conversation in `ChatComposerDraftStore`.
+  var draftKey: ChatComposerDraftKey? = nil
 
   // Voice recording
   var voiceMode: ComposerMode = .compose
@@ -36,9 +54,14 @@ struct InlineComposerConfig {
   var onCancelEdit: (() -> Void)? = nil
 
   // One-shot Siri/Shortcuts draft handoff. The owner clears this only after
-  // the UIKit composer confirms that it applied the text.
+  // the composer confirms that it applied the text.
   var prefillText: String? = nil
   var onPrefillApplied: (() -> Void)? = nil
+
+  /// A message shown once above the composer (for example a recording error);
+  /// `onHintShown` lets the owner clear it.
+  var hintMessage: String? = nil
+  var onHintShown: (() -> Void)? = nil
 }
 
 @available(iOS 16.0, *)

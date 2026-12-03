@@ -60,6 +60,9 @@ struct MessagesViewportValidationFixture: View {
       switch Self.composerScenario {
       case "hi", "accessibility3": fixtureSource.draftText = "hi"
       case "multiline": fixtureSource.draftText = "one\nsecond\nthird"
+      case "max": fixtureSource.draftText = (1...9).map { "Line \($0)" }.joined(separator: "\n")
+      case "reply", "edit": fixtureSource.draftText = "hi"
+      case "image", "encrypted": fixtureSource.draftText = "hi"
       case "counter950": fixtureSource.draftText = String(repeating: "x", count: 950)
       case "attached":
         fixtureSource.draftText = "hi"
@@ -72,6 +75,44 @@ struct MessagesViewportValidationFixture: View {
     _source = State(initialValue: fixtureSource)
   }
 
+  /// The production composer, configured for one alignment scenario. Bluesky
+  /// capabilities by default; `encrypted`, `image`, `edit` and `recording` use
+  /// the encrypted-chat capabilities, and `unavailable` shows the state bar.
+  private var fixtureComposerConfig: InlineComposerConfig {
+    let scenario = Self.isComposerAlignmentFixture ? Self.composerScenario : "empty"
+    let encrypted = ["encrypted", "image", "edit", "recording"].contains(scenario)
+    let attachment: ChatComposerAttachment? = {
+      if scenario == "image" { return ChatComposerAttachment(kind: .photo, thumbnail: UIImage(systemName: "photo.fill")) }
+      return attachedPost.map(BlueskyConversationTranscript.attachment(for:))
+    }()
+    return InlineComposerConfig(
+      capabilities: encrypted ? .encrypted : .bluesky(characterLimit: ChatManager.maxMessageGraphemes),
+      placeholderText: "Local fixture text",
+      isSendBlocked: !Self.isComposerAlignmentFixture,
+      unavailableReason: scenario == "unavailable" ? "Conversation closed" : nil,
+      onSend: { _ in
+        source.sendCallbackCount += 1
+        source.draftText = ""
+        attachedPost = nil
+      },
+      onAttachTapped: {},
+      onPhotoPicker: {},
+      onGifPicker: {},
+      onPostPicker: {},
+      attachment: attachment,
+      onEmbedRemoved: { attachedPost = nil },
+      reply: scenario == "reply" ? ChatComposerReply(senderName: "Local peer", text: "Local row 31 Colored messages continue behind the composer glass.") : nil,
+      onCancelReply: {},
+      boundText: encrypted ? nil : source.draftText,
+      onTextChanged: { source.draftText = $0 },
+      voiceMode: scenario == "recording" ? .recording(locked: true) : .compose,
+      voiceRecordingDuration: 7,
+      isEditMode: scenario == "edit",
+      editMessageText: scenario == "edit" ? "hi" : nil,
+      prefillText: encrypted && scenario != "edit" ? source.draftText : nil
+    )
+  }
+
   var body: some View {
     NavigationStack {
       if let account, let sceneContext {
@@ -80,6 +121,7 @@ struct MessagesViewportValidationFixture: View {
           onEditMessage: Self.isPresentationFixture ? { source.recordAction("edit", id: $0.id) } : nil,
           onUnsendMessage: Self.isPresentationFixture ? { source.recordAction("unsend", id: $0.id) } : nil,
           onReply: Self.isPresentationFixture ? { source.recordAction("reply", id: $0.id) } : nil,
+          composerConfig: fixtureComposerConfig,
           onDeleteMessage: Self.isPresentationFixture ? { source.recordAction("delete", id: $0.id) } : nil,
           onReportMessage: Self.isPresentationFixture ? { source.recordAction("report", id: $0.id) } : nil)
           .environment(\.chatPresentationFixtureRecords, source.presentationRecords)
@@ -95,18 +137,6 @@ struct MessagesViewportValidationFixture: View {
               (coralBackdrop ? Color.pink : Color.cyan).opacity(0.35)
                 .ignoresSafeArea(.all)
             }
-          }
-          .chatTranscriptViewport {
-            ChatMessageComposerView(
-              text: $source.draftText,
-              attachedPost: $attachedPost,
-              conversationId: Self.composerID,
-              onSend: { _, _ in source.sendCallbackCount += 1 },
-              clearsDraftOnSend: false,
-              placeholderText: "Local fixture text",
-              fixtureSendingDisabled: !Self.isComposerAlignmentFixture
-            )
-            .background { MessagesViewportFooterMarker(measurements: measurements) }
           }
           .overlay(alignment: .topLeading) {
             HStack(spacing: 0) {
@@ -794,7 +824,7 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
       guard let collection = views.compactMap({ $0 as? ChatTranscriptCollectionView }).first
       else { return }
       collection.accessibilityIdentifier = "messages.fixture.transcript"
-      // This route has one UITextView: the production composer TextEditor.
+      // This route has one UITextView: the production composer text view.
       // SwiftUI may place its AX identifier on a virtual element rather than
       // on that native view, so native identity does not depend on the AX tag.
       let editor = views.compactMap { $0 as? UITextView }.first { $0.isEditable }
@@ -803,6 +833,8 @@ private struct MessagesViewportNativeProbe: UIViewRepresentable {
       }.flatMap { $0.isEmpty ? nil : MessagesViewportFixtureRect($0) }
       if let footer = views.compactMap({ $0 as? MessagesViewportFooterMarker.MarkerView }).first {
         measurements.footerFrame = footer.convert(footer.bounds, to: window)
+      } else if let composer = views.compactMap({ $0 as? ChatComposerView }).first {
+        measurements.footerFrame = composer.convert(composer.bounds, to: window)
       }
       if resetSequence != measurements.resetSequence {
         resetSequence = measurements.resetSequence
