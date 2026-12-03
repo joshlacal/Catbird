@@ -32,11 +32,23 @@ struct LoginView: View {
     /// AppSettings model and observers on every keystroke when signed out.
     @MainActor static let signedOutFallback = AppSettings()
     // MARK: - Initialization
-    init(isAddingNewAccount: Bool = false, initialAuthMode: AuthMode = .selection, isPresentedModally: Bool = false) {
+    init(
+        isAddingNewAccount: Bool = false, initialAuthMode: AuthMode = .selection, isPresentedModally: Bool = false,
+        arrivesFromLoadingScreen: Bool = false
+    ) {
         self.isAddingNewAccount = isAddingNewAccount
         self.isPresentedModally = isPresentedModally
         self._authMode = State(initialValue: initialAuthMode)
+        self._arrivesFromLoadingScreen = State(initialValue: arrivesFromLoadingScreen)
+        self._launchHandoffProgress = State(initialValue: arrivesFromLoadingScreen ? 0 : 1)
     }
+
+    // MARK: - Hand-off from the loading screen
+    /// Whether this screen replaced the loading screen. Fixed when the screen is created.
+    @State private var arrivesFromLoadingScreen: Bool
+    /// 0 while the screen still looks like the loading screen (bird centred, no sky), 1 once settled.
+    @State private var launchHandoffProgress: CGFloat
+    @State private var signInBirdIsLive = false
     
     // MARK: - State
     @State private var handle = ""
@@ -103,6 +115,9 @@ struct LoginView: View {
                     .allowsHitTesting(false)
                     .ignoresSafeArea()
                 legalFooterScrim
+                if arrivesFromLoadingScreen {
+                    LaunchHandoffBackdrop(progress: launchHandoffProgress)
+                }
 
                 // Main content scroll view
                 ScrollView {
@@ -112,9 +127,13 @@ struct LoginView: View {
                         // Center logo and text
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.4)) {
                             // Live 3D mascot: drag to spin, tap to bounce.
-                            BirdSpinner(size: birdSize(geometry))
+                            BirdSpinner(size: birdSize(geometry), onAwake: {
+                                signInBirdIsLive = true
+                                finishLaunchHandoffIfReady()
+                            })
                                 .accessibilityHidden(true)
                                 .padding(.bottom, adaptiveSpacing(geometry, factor: 0.2))
+                                .launchHandoffBird(progress: launchHandoffProgress, screenMidY: screenMidY(geometry))
                             
                             VStack(spacing: 3) {
                                 Text(verbatim: "Catbird")
@@ -126,6 +145,7 @@ struct LoginView: View {
                                     // Vibrant .secondary turns muddy over the sky.
                                     .foregroundStyle(.primary.opacity(0.7))
                             }
+                            .opacity(launchHandoffProgress)
                         }
                         .frame(maxWidth: .infinity) // Center the VStack
                     }
@@ -214,6 +234,7 @@ struct LoginView: View {
                         }
                     }
                     .padding(.horizontal)
+                    .opacity(launchHandoffProgress)
                     
                     // Error Display
                     if let errorMessage = error {
@@ -311,6 +332,7 @@ struct LoginView: View {
                     
                     Spacer(minLength: adaptiveSize(geometry, base: 40, min: 20))
                     legalFooter
+                        .opacity(launchHandoffProgress)
                     
                 }
                 .frame(minHeight: geometry.size.height)
@@ -392,6 +414,17 @@ struct LoginView: View {
             }
             // Reset the re-authentication flag so it can trigger again if the user returns to this view
             hasStartedReAuthentication = false
+        }
+        // This screen stutters for its first half second while the sky, the glass
+        // and the 3D bird set up. The bird rises once he is live and the scene is
+        // active, so the rise is not eaten by that work.
+        .onAppear { finishLaunchHandoffIfReady() }
+        .onChange(of: scenePhase) { _, _ in finishLaunchHandoffIfReady() }
+        .task {
+            // If the 3D bird never loads, do not hold the sign-in screen back.
+            try? await Task.sleep(for: .seconds(Self.launchHandoffTimeout))
+            signInBirdIsLive = true
+            finishLaunchHandoffIfReady()
         }
         .modifier(DebugInfoTapGesture(showDebugInfo: $showDebugInfo))
         .task {
@@ -669,6 +702,26 @@ struct LoginView: View {
     private func signupProviderSection(geometry: GeometryProxy) -> some View {
         AccountProviderPicker(selection: providerSelection, isDisabled: isLoggingIn)
             .frame(maxWidth: min(geometry.size.width * 0.9, 400))
+    }
+
+    /// The longest the screen waits for the 3D bird before showing itself anyway.
+    private static let launchHandoffTimeout: TimeInterval = 2
+
+    /// Lets the bird rise from the loading screen's centre to his place while the
+    /// sky and the controls fade in, once he is live and the scene is active.
+    /// With Reduce Motion the screen simply appears.
+    private func finishLaunchHandoffIfReady() {
+        guard launchHandoffProgress < 1, scenePhase == .active, signInBirdIsLive || reduceMotion else { return }
+        Motion.withAnimation(Motion.emphasis, reduceMotion: reduceMotion, reducedFallback: nil) {
+            launchHandoffProgress = 1
+        }
+    }
+
+    /// The middle of the whole screen, safe areas included, in global coordinates:
+    /// where the launch screen and the loading screen centre the bird.
+    private func screenMidY(_ geometry: GeometryProxy) -> CGFloat {
+        let insets = geometry.safeAreaInsets
+        return geometry.frame(in: .global).midY + (insets.bottom - insets.top) / 2
     }
 
     /// The bird steps back on the create-account step so the provider list, the

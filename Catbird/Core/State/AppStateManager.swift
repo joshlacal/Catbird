@@ -118,9 +118,14 @@ final class AppStateManager {
   /// The authentication manager (owned by AppStateManager)
   private let authManager = AuthenticationManager()
 
+  /// Whether the sign-in screen is replacing the loading screen, so its bird
+  /// can start where the loading screen drew him instead of jumping.
+  @ObservationIgnored private(set) var signInFollowsLoadingScreen = false
+
   /// Current application lifecycle state
   private(set) var lifecycle: AppLifecycle = .launching {
     didSet {
+      signInFollowsLoadingScreen = oldValue == .launching && lifecycle == .unauthenticated
       if lifecycle.userDID != oldValue.userDID || lifecycle.isAuthenticated != oldValue.isAuthenticated {
         settingsAccountContextRevision &+= 1
       }

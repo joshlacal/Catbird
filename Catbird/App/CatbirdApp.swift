@@ -1518,7 +1518,7 @@ private extension CatbirdApp {
         LoadingView()
 
       case .unauthenticated:
-        LoginView()
+        LoginView(arrivesFromLoadingScreen: appStateManager.signInFollowsLoadingScreen)
           .environment(appStateManager)
           .sheet(item: $scene.unauthenticatedStarterPackItem, onDismiss: {
             if !appStateManager.lifecycle.isAuthenticated {
@@ -1891,18 +1891,10 @@ private extension CatbirdApp {
   /// bird, centered on the system background, now as the live 3D spinner,
   /// with a caption below it.
   struct LoadingView: View {
-    private static let launchIconSize: CGFloat = 250
-
     var body: some View {
-      BirdSpinner(size: Self.launchIconSize)
+      BirdSpinner(size: LaunchScreen.birdSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay {
-          Text("Loading…")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .accessibilityHidden(true)
-            .offset(y: Self.launchIconSize / 2 + 32)
-        }
+        .overlay { LaunchScreenCaption() }
         // The launch screen centres its image on the whole screen, not the
         // safe area; do the same, or the bird drops 14pt on the hand-off.
         .ignoresSafeArea()

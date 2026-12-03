@@ -43,13 +43,13 @@ struct BirdSpinner: View {
 
   var size: CGFloat = 120
   var role: Role = .loading
+  /// Called once the live bird has replaced the static art and may move.
+  var onAwake: (@MainActor () -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var motion = BirdSpinnerMotion()
   @State private var hasRendered = false
 
-  /// How long the static art takes to fade out over the first 3D frame.
-  static let artFade: TimeInterval = 0.25
 
   var body: some View {
     Color.clear
@@ -65,7 +65,6 @@ struct BirdSpinner: View {
             .transition(.opacity)
         }
       }
-      .animation(.easeOut(duration: Self.artFade), value: hasRendered)
       .contentShape(Rectangle())
       .gesture(dragGesture, isEnabled: !reduceMotion)
       .onTapGesture { if !reduceMotion { motion.bounce() } }
@@ -81,8 +80,16 @@ struct BirdSpinner: View {
       content.environment = .default
       let greets = role == .companion
       motion.onFirstFrame = {
-        hasRendered = true
-        if greets { motion.greet() }
+        // The art fades on SwiftUI's clock, which at launch can start well
+        // after the 3D scene's. The bird keeps still until the fade has
+        // really finished, so nothing moves under the art.
+        withAnimation(Motion.exit) {
+          hasRendered = true
+        } completion: {
+          motion.wake()
+          onAwake?()
+          if greets { motion.greet() }
+        }
       }
       await motion.install(in: &content)
     } update: { _ in
@@ -129,6 +136,14 @@ final class BirdSpinnerMotion {
   var reduceMotion = false
   /// Called once, on the first rendered frame after the model is in the scene.
   var onFirstFrame: (@MainActor () -> Void)?
+  /// False while the static art still covers him: he holds the rest pose and
+  /// his clock does not run.
+  private var isAwake = false
+
+  /// Starts the bird moving. Called once the static art has faded out.
+  func wake() {
+    isAwake = true
+  }
 
   /// Which way the bird is looking, coarsely; a change while dragging ticks.
   private enum Facing: Equatable {
@@ -156,9 +171,9 @@ final class BirdSpinnerMotion {
   /// Rest pose: beak turned 30° toward the viewer's right. The pose of the
   /// launch art, of the first frame, and of Reduce Motion.
   private static let restYaw: Float = 30 * .pi / 180
-  /// How long he keeps perfectly still after the first frame, in seconds:
-  /// the art's fade plus a few frames, so nothing moves under the crossfade.
-  private static let stillness = Float(BirdSpinner.artFade) + 0.1
+  /// How long he keeps perfectly still after waking, in seconds: a few
+  /// frames, so the first movement never lands on the art's last frame.
+  private static let stillness: Float = 0.1
   private let bobAmplitude: Float = 0.025
   private let bobPeriod: Float = 2.6
   /// Snappy while a finger leads, softer for idle glances.
@@ -329,7 +344,7 @@ final class BirdSpinnerMotion {
     #endif
     let delta = min(rawDelta, 1 / 30)  // don't jump after a hitch or pause
 
-    if reduceMotion {
+    if reduceMotion || !isAwake {
       bird.transform = Transform(
         scale: .one,
         rotation: simd_quatf(angle: Self.restYaw, axis: [0, 1, 0])
