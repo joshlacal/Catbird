@@ -203,11 +203,14 @@ struct UnifiedProfileContentView: View {
           profileDID: profile.did.didString(),
           path: $navigationPath
         )
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
     }
+    // Separates the info block (bio, counts, "Followed by") from the tab picker,
+    // whose own top inset adds `Space.sm` for `Space.md` in all.
+    .padding(.bottom, Space.xs)
     .frame(maxWidth: .infinity, alignment: .center)
     .environment(headerGeometry)
   }
@@ -502,7 +505,7 @@ private struct UnifiedProfileDetailsView: View {
           profileDID: profile.did.didString(),
           path: $navigationPath
         )
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -513,8 +516,9 @@ private struct UnifiedProfileDetailsView: View {
         onTabChange: onTabChange,
         isLabeler: viewModel.isLabeler
       )
-      .padding(.top, 12)
-      .padding(.horizontal, 16)
+      // Same `Space.md` gap above the tabs as the scrolling header layout.
+      .padding(.top, Space.md)
+      .padding(.horizontal, Space.screenMargin)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
       .frame(maxWidth: .infinity, alignment: .center)
 

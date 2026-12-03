@@ -196,8 +196,9 @@ final class FloatingGlassSegmentedControlView: UIView {
       }
     }
 
-    // Both labels use the same face and width as the notification tabs. The fill marks selection.
-    let weight: UIFont.Weight = boldText ? .semibold : .regular
+    // Both labels share one weight; the fill marks selection. Medium (one step over
+    // regular) keeps the titles legible on the glass; Bold Text steps up once more.
+    let weight: UIFont.Weight = boldText ? .bold : .medium
     resolvedTraits.performAsCurrent {
       titleFont = AppUIFont.font(
         fontManager,
