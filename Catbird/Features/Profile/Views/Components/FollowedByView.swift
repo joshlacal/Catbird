@@ -1,170 +1,184 @@
-import SwiftUI
-import NukeUI
 import Petrel
+import SwiftUI
 
+/// The "Followed by …" row under another user's profile information: up to three
+/// stacked avatars of followers the viewer also follows, beside a summary that
+/// opens the full known-followers list.
 struct FollowedByView: View {
-    let knownFollowers: [AppBskyActorDefs.ProfileView]
-    /// Total number of followers the viewer also follows (may exceed the loaded page).
-    let knownFollowersTotal: Int
-    let totalFollowersCount: Int
-    let profileDID: String
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var currentColorScheme
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.locale) private var locale
-    @Binding var path: NavigationPath
-    
-    private let maxAvatarsToShow = 3
-    private let avatarSize: CGFloat = 24
-    
-    var body: some View {
-        if !knownFollowers.isEmpty {
-            Button {
-                // Navigate to known followers list when tapped
-                path.append(ProfileNavigationDestination.knownFollowers(profileDID))
-            } label: {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                    HStack(spacing: DesignTokens.Spacing.xs) {
-                        // Avatar stack
-                        HStack(spacing: -8) {
-                            ForEach(Array(knownFollowers.prefix(maxAvatarsToShow).enumerated()), id: \.element.did) { index, follower in
-                                let avatarURL = follower.avatar.flatMap { URL(string: $0.uriString()) }
-                                // design-lint:ignore:next bespoke_button_chrome -- reason: Overlapping avatar cutout stroke inside full-row followers button (DECISIONS.md)
-                                LazyImage(request: ImageRequestFactory.avatar(avatarURL, pointSize: avatarSize, scale: displayScale)) { state in
-                                    if let image = state.image {
-                                        image.resizable().aspectRatio(contentMode: .fill)
-                                    } else {
-                                        Circle().fill(Color.secondary.opacity(0.3))
-                                    }
-                                }
-                                .frame(width: avatarSize, height: avatarSize)
-                                .clipShape(Circle())
-                                .background(
-                                    Circle()
-                                        .stroke(Color.dynamicBackground(appState.themeManager, currentScheme: currentColorScheme), lineWidth: 2)
-                                        .scaleEffect((avatarSize + 2) / avatarSize)
-                                )
-                                .zIndex(Double(maxAvatarsToShow - index))
-                            }
-                        }
-                        .padding(.trailing, DesignTokens.Spacing.xs)
-                        .accessibilityHidden(true)
-                        
-                        // Text description
-                        Text(followedByText)
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        
-                        Spacer()
-                    }
-                    .padding(.top, DesignTokens.Spacing.base)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(Text("Shows followers you know", comment: "Accessibility hint for the mutual followers summary row on a profile."))
-        }
-    }
-    
-    private var followedByText: String {
-        let total = max(knownFollowersTotal, knownFollowers.count)
-        let names = knownFollowers.prefix(2).map(name(for:))
+  let knownFollowers: [AppBskyActorDefs.ProfileView]
+  /// Total number of followers the viewer also follows (may exceed the loaded page).
+  let knownFollowersTotal: Int
+  let totalFollowersCount: Int
+  let profileDID: String
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.locale) private var locale
+  @Binding var path: NavigationPath
 
-        switch total {
-        case 1:
-            if let first = names.first {
-                return String(
-                    localized: "Followed by \(first)",
-                    locale: locale,
-                    comment: "Profile mutual followers summary for 1 person — %1$@ is the follower's display name or @handle."
-                )
-            }
-            return String(
-                localized: "Followed by someone you follow",
-                locale: locale,
-                comment: "Profile mutual followers summary when followed by 1 person you follow whose name is unavailable."
-            )
-        case 2 where names.count == 2:
-            return String(
-                localized: "Followed by \(names[0]) and \(names[1])",
-                locale: locale,
-                comment: "Profile mutual followers summary for 2 people — %1$@ is the first follower's name, %2$@ is the second follower's name."
-            )
-        default:
-            if names.count == 2 {
-                let others = total - 2
-                return String(
-                    localized: "Followed by \(names[0]), \(names[1]) and \(others) others you follow",
-                    locale: locale,
-                    comment: "Profile mutual followers summary — %1$@ is the first follower's name, %2$@ is the second follower's name, %3$lld is the count of additional mutual followers."
-                )
-            }
-            let others = max(0, total - names.count)
-            if let first = names.first {
-                return String(
-                    localized: "Followed by \(first) and \(others) others you follow",
-                    locale: locale,
-                    comment: "Profile mutual followers summary — %1$@ is the first follower's name, %2$lld is the count of additional mutual followers."
-                )
-            }
-            return String(
-                localized: "Followed by \(others) people you follow",
-                locale: locale,
-                comment: "Profile mutual followers summary when names are unavailable — %1$lld is the count of mutual followers."
-            )
-        }
-    }
+  private let maxAvatarsToShow = 3
 
-    private func name(for follower: AppBskyActorDefs.ProfileView) -> String {
-        if let displayName = follower.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !displayName.isEmpty {
-            return displayName
+  var body: some View {
+    if !knownFollowers.isEmpty {
+      Button {
+        path.append(ProfileNavigationDestination.knownFollowers(profileDID))
+      } label: {
+        // The avatars and the summary sit as two blocks, centred on each other, so
+        // a two-line summary reads as one column beside the stack.
+        HStack(alignment: .center, spacing: Space.md) {
+          avatarStack
+          summaryColumn
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return "@\(follower.handle.description)"
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.sm)
+        .frame(minHeight: ControlHeight.minHitTarget)
+        // Blocks the row off as one tappable unit in the accent wash.
+        .catbirdCard(.notice(.accent))
+        .contentShape(Radius.md.shape)
+      }
+      .buttonStyle(.plain)
+      .padding(.top, Space.md)
+      .accessibilityHint(Text("Shows followers you know", comment: "Accessibility hint for the mutual followers summary row on a profile."))
     }
+  }
+
+  // MARK: - Avatars
+
+  private var avatarStack: some View {
+    HStack(spacing: -Space.sm) {
+      ForEach(Array(knownFollowers.prefix(maxAvatarsToShow).enumerated()), id: \.element.did) { index, follower in
+        CatbirdAvatar(
+          url: follower.avatar.flatMap { URL(string: $0.uriString()) },
+          displayName: follower.displayName,
+          handle: follower.handle.description,
+          size: AvatarSize.xs,
+          did: follower.did.didString(),
+          labels: follower.labels
+        )
+        // Erases a ring from the avatar it overlaps, so the gap shows the row's
+        // background (the accent wash) in every theme and contrast setting.
+        .background {
+          Circle()
+            .padding(-Space.hairline)
+            .blendMode(.destinationOut)
+        }
+        .zIndex(Double(maxAvatarsToShow - index))
+      }
+    }
+    .compositingGroup()
+    .accessibilityHidden(true)
+  }
+
+  // MARK: - Summary
+
+  private var summaryColumn: some View {
+    let summary = self.summary
+    return VStack(alignment: .leading, spacing: 0) {
+      Text(summary.lead)
+        .lineLimit(2)
+      if let tail = summary.tail {
+        Text(tail)
+      }
+    }
+    .appFont(AppTextRole.caption)
+    .foregroundStyle(theme.text(.secondary))
+    .multilineTextAlignment(.leading)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// The summary split where it should break: the names lead, and the
+  /// "and N others you follow" count always starts its own line.
+  struct Summary: Equatable {
+    let lead: String
+    let tail: String?
+  }
+
+  private var summary: Summary {
+    Self.summary(
+      names: knownFollowers.prefix(2).map(Self.name(for:)),
+      total: max(knownFollowersTotal, knownFollowers.count),
+      locale: locale
+    )
+  }
+
+  static func summary(names: [String], total: Int, locale: Locale) -> Summary {
+    switch total {
+    case 1:
+      if let first = names.first {
+        return Summary(
+          lead: String(
+            localized: "Followed by \(first)",
+            locale: locale,
+            comment: "Profile mutual followers summary for 1 person — %1$@ is the follower's display name or @handle."
+          ),
+          tail: nil
+        )
+      }
+      return Summary(
+        lead: String(
+          localized: "Followed by someone you follow",
+          locale: locale,
+          comment: "Profile mutual followers summary when followed by 1 person you follow whose name is unavailable."
+        ),
+        tail: nil
+      )
+    case 2 where names.count == 2:
+      return Summary(
+        lead: String(
+          localized: "Followed by \(names[0]) and \(names[1])",
+          locale: locale,
+          comment: "Profile mutual followers summary for 2 people — %1$@ is the first follower's name, %2$@ is the second follower's name."
+        ),
+        tail: nil
+      )
+    default:
+      guard let first = names.first else {
+        return Summary(
+          lead: String(
+            localized: "Followed by \(total) people you follow",
+            locale: locale,
+            comment: "Profile mutual followers summary when names are unavailable — %1$lld is the count of mutual followers."
+          ),
+          tail: nil
+        )
+      }
+      let lead =
+        names.count == 2
+        ? String(
+          localized: "Followed by \(names[0]), \(names[1])",
+          locale: locale,
+          comment: "First line of the profile mutual followers summary, followed by a second line with the remaining count — %1$@ is the first follower's name, %2$@ is the second follower's name."
+        )
+        : String(
+          localized: "Followed by \(first)",
+          locale: locale,
+          comment: "Profile mutual followers summary for 1 person — %1$@ is the follower's display name or @handle."
+        )
+      return Summary(lead: lead, tail: othersPhrase(max(1, total - names.count), locale: locale))
+    }
+  }
+
+  /// "and N others you follow" with non-breaking spaces, so it wraps as one
+  /// unit and never splits mid-phrase.
+  private static func othersPhrase(_ others: Int, locale: Locale) -> String {
+    let phrase =
+      others == 1
+      ? String(
+        localized: "and 1 other you follow",
+        locale: locale,
+        comment: "Second line of the profile mutual followers summary when exactly one more mutual follower remains."
+      )
+      : String(
+        localized: "and \(others) others you follow",
+        locale: locale,
+        comment: "Second line of the profile mutual followers summary — %1$lld is the count of additional mutual followers."
+      )
+    return phrase.replacingOccurrences(of: " ", with: "\u{00A0}")
+  }
+
+  private static func name(for follower: AppBskyActorDefs.ProfileView) -> String {
+    if let displayName = follower.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !displayName.isEmpty {
+      return displayName
+    }
+    return "@\(follower.handle.description)"
+  }
 }
-
-// #Preview {
-//    @Previewable @Environment(AppState.self) var appState
-//    let appState = appState
-//    
-//    // Create mock followers for preview
-//    let mockFollowers = [
-//        AppBskyActorDefs.ProfileView(
-//            did: try! DID(didString: "did:plc:example1"),
-//            handle: try! Handle(handleString: "alice.bsky.social"),
-//            displayName: "Alice Smith",
-//            description: nil,
-//            avatar: nil,
-//            associated: nil,
-//            viewer: nil,
-//            labels: [],
-//            createdAt: nil
-//        ),
-//        AppBskyActorDefs.ProfileView(
-//            did: try! DID(didString: "did:plc:example2"),
-//            handle: try! Handle(handleString: "bob.bsky.social"),
-//            displayName: "Bob Johnson",
-//            description: nil,
-//            avatar: nil,
-//            associated: nil,
-//            viewer: nil,
-//            labels: [],
-//            createdAt: nil
-//        )
-//    ]
-//    
-//    VStack {
-//        FollowedByView(
-//            knownFollowers: mockFollowers,
-//            totalFollowersCount: 150,
-//            profileDID: "did:plc:example",
-//            path: .constant(NavigationPath())
-//        )
-//        .padding()
-//        
-//        Spacer()
-//    }
-//    .environment(appState)
-// }
