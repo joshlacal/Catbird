@@ -1,7 +1,7 @@
 import SwiftUI
 import OSLog
 import Petrel
-//import MCEmojiPicker
+// import MCEmojiPicker
 
 #if os(iOS)
 
@@ -221,7 +221,6 @@ struct ConversationView: View {
   
   // MARK: - Chat Content
   
-
   @ViewBuilder
   private var chatContent: some View {
     if let dataSource = unifiedDataSource {
@@ -322,12 +321,10 @@ struct ConversationView: View {
           ProgressView()
             .allowsHitTesting(false)
         case .loaded:
-          ContentUnavailableView(
-            "No Messages Yet",
-            systemImage: "bubble.left",
-            description: Text("Send a message to start the conversation.")
+          CatbirdEmptyState(
+            "Say Hello",
+            message: "This conversation is brand new. The first message is yours."
           )
-          .allowsHitTesting(false)
         case .interrupted:
           ContentUnavailableView {
             Label("Messages Not Loaded", systemImage: "bubble.left")
@@ -355,7 +352,6 @@ struct ConversationView: View {
 
   // MARK: - Input Bar
   
-
   // MARK: - Input Bar
   // Eager reads of draft.value moved out of ConversationView.body to ConversationInputBar (P140)
 

@@ -69,12 +69,10 @@ struct BookmarksView: View {
   
   // MARK: - Empty State
   private var emptyStateView: some View {
-    ContentUnavailableView {
-      Label("No Bookmarks", systemImage: "bookmark")
-    } description: {
-      Text("Tap the bookmark button on any post to save it here for later.")
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    CatbirdEmptyState(
+      "Nothing Saved Yet",
+      message: "Tap the bookmark on any post and it will be kept here for later."
+    )
   }
   
   // MARK: - Bookmarks List

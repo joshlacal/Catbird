@@ -836,8 +836,8 @@ final class NativeFeedRowCoordinator {
       },
       toggleRepost: { [weak self] in
         guard let self else { return }
-        PlatformHaptics.medium()
         let models = self.postModels(for: post, postID: postID)
+        CatbirdFeedback.play(models.postViewModel.isReposted ? .unrepost : .repost)
         let target = self.feedInteractionTarget
         Task { [weak self] in
           await models.reconciled()
@@ -863,8 +863,8 @@ final class NativeFeedRowCoordinator {
       },
       toggleLike: { [weak self] in
         guard let self else { return }
-        PlatformHaptics.medium()
         let models = self.postModels(for: post, postID: postID)
+        CatbirdFeedback.play(models.postViewModel.isLiked ? .unlike : .like)
         let target = self.feedInteractionTarget
         Task { [weak self] in
           await models.reconciled()
@@ -1349,7 +1349,7 @@ final class NativeFeedRowCoordinator {
     let attr = NSMutableAttributedString(
       string: localized,
       attributes: [
-        .foregroundColor: settings.colors.metadata,
+        .foregroundColor: settings.colors.metadata
       ]
     )
     let handleRange = (localized as NSString).range(of: handleToken)
@@ -1410,7 +1410,7 @@ final class NativeFeedRowCoordinator {
       .font: t.caption,
       .foregroundColor: settings.colors.metadata,
       .kern: t.kerning,
-      .paragraphStyle: t.captionParagraphStyle,
+      .paragraphStyle: t.captionParagraphStyle
     ]
     let authorityAttr = NSAttributedString(string: authority, attributes: authorityAttrs)
 
@@ -1420,7 +1420,7 @@ final class NativeFeedRowCoordinator {
         .font: t.name,
         .foregroundColor: settings.colors.text,
         .kern: t.kerning,
-        .paragraphStyle: t.linkTitleParagraphStyle,
+        .paragraphStyle: t.linkTitleParagraphStyle
       ]
       titleAttr = NSAttributedString(string: external.title, attributes: attrs)
     } else {
@@ -1433,7 +1433,7 @@ final class NativeFeedRowCoordinator {
         .font: t.subheadline,
         .foregroundColor: settings.colors.metadata,
         .kern: t.kerning,
-        .paragraphStyle: t.linkDescriptionParagraphStyle,
+        .paragraphStyle: t.linkDescriptionParagraphStyle
       ]
       descAttr = NSAttributedString(string: external.description, attributes: attrs)
     } else {
@@ -1474,7 +1474,7 @@ final class NativeFeedRowCoordinator {
         .font: settings.typography.body,
         .foregroundColor: settings.colors.text,
         .kern: settings.typography.kerning,
-        .paragraphStyle: settings.typography.bodyParagraphStyle,
+        .paragraphStyle: settings.typography.bodyParagraphStyle
       ]
       bodyAttr = NSAttributedString(string: feedPost.text, attributes: attrs)
     } else {
@@ -1757,7 +1757,7 @@ extension NativeFeedRowCoordinator {
       var handleAttrs: [NSAttributedString.Key: Any] = [
         .font: typography.metadata,
         .kern: typography.kerning,
-        .foregroundColor: colors.metadata,
+        .foregroundColor: colors.metadata
       ]
       if let handlePara = typography.handleParagraphStyle {
         handleAttrs[.paragraphStyle] = handlePara
@@ -1767,7 +1767,7 @@ extension NativeFeedRowCoordinator {
       var timeAttrs: [NSAttributedString.Key: Any] = [
         .font: typography.metadata,
         .kern: CGFloat(0),
-        .foregroundColor: colors.metadata,
+        .foregroundColor: colors.metadata
       ]
       if let timePara = typography.timeParagraphStyle {
         timeAttrs[.paragraphStyle] = timePara

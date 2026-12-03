@@ -5,6 +5,7 @@ struct AccessibilitySettingsView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.legibilityWeight) private var legibilityWeight
   @Environment(\.colorSchemeContrast) private var accessibilityContrast
+  @AppStorage(BirdVoice.preferenceKey) private var interfaceSounds = true
   var initialFocus: SettingsControlID? = nil
   private var canEdit: Bool { appState.appSettings.canEditPersistedSettings }
   private var accent: Color {
@@ -87,6 +88,19 @@ struct AccessibilitySettingsView: View {
           .settingsControl(.init(rawValue: "accessibility.haptics"))
       }
       .disabled(!canEdit)
+
+      Section {
+        Toggle("Interface Sounds", isOn: $interfaceSounds)
+          .settingsControl(.init(rawValue: "accessibility.sounds"))
+          .onChange(of: interfaceSounds) { _, isOn in
+            // Turning sounds on answers with one, so you hear what you switched on.
+            if isOn { CatbirdFeedback.play(.birdPoke) }
+          }
+      } header: {
+        Text("Sounds")
+      } footer: {
+        Text("Quiet sounds for likes, reposts, follows, posting and messages. They follow the ring/silent switch and apply to every account on this device.")
+      }
     }
     .navigationTitle("Accessibility")
     .tint(accent)

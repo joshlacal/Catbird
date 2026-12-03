@@ -1,0 +1,135 @@
+//
+//  BirdVoice.swift
+//  Catbird
+//
+//  The mascot's voice: Catbird's interface sounds. Every sound is a short,
+//  quiet peep synthesized by `tools/bird-voice/generate.py`, so the app has
+//  one voice rather than a collection of beeps.
+//
+//  Sounds play as system sounds: they follow the ring/silent switch, mix with
+//  whatever else is playing, and never touch the app's audio session, which
+//  video and voice messages own. Call sites should not use this type directly;
+//  go through `CatbirdFeedback`, which pairs each sound with its haptic.
+//
+
+import AudioToolbox
+import Foundation
+import OSLog
+
+#if os(iOS)
+import AVFAudio
+import UIKit
+#endif
+
+@MainActor
+enum BirdVoice {
+  enum Sound: String, CaseIterable, Sendable {
+    case peep1 = "bird-peep-1"
+    case peep2 = "bird-peep-2"
+    case peep3 = "bird-peep-3"
+    case like = "bird-like"
+    case repost = "bird-repost"
+    case follow = "bird-follow"
+    case publish = "bird-publish"
+    case messageSent = "bird-message-sent"
+    case messageReceived = "bird-message-received"
+
+    /// The takes the bird chooses between when poked.
+    static let peeps: [Sound] = [.peep1, .peep2, .peep3]
+
+    /// Shortest gap before the same sound may play again, in seconds. Incoming
+    /// messages arrive in bursts; one peep covers the burst.
+    var minimumRepeatInterval: TimeInterval {
+      self == .messageReceived ? 1.5 : 0.12
+    }
+
+    var url: URL? {
+      Bundle.main.url(forResource: rawValue, withExtension: "wav")
+    }
+  }
+
+  /// `UserDefaults` key for the Sounds setting. Device-local, on by default.
+  nonisolated static let preferenceKey = "interfaceSoundsEnabled"
+
+  /// Whether interface sounds are on. Absent means on.
+  static var isEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: preferenceKey) }
+  }
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "BirdVoice")
+  private static var soundIDs: [Sound: SystemSoundID] = [:]
+  private static var throttle = BirdVoiceThrottle()
+  private static var lastPeep: Sound?
+
+  /// Plays `sound` if sounds are on and nothing else has a better claim on the speaker.
+  static func play(_ sound: Sound) {
+    guard isEnabled, canPlayNow else { return }
+    guard throttle.admit(sound, at: ProcessInfo.processInfo.systemUptime) else { return }
+    guard let soundID = soundID(for: sound) else { return }
+    AudioServicesPlaySystemSound(soundID)
+  }
+
+  /// The bird says something: one of his peeps, never the same take twice running.
+  static func peep() {
+    let next = Sound.peeps.filter { $0 != lastPeep }.randomElement() ?? .peep1
+    lastPeep = next
+    play(next)
+  }
+
+  /// Loads every sound ahead of the first play so the first peep is not late.
+  static func prepare() {
+    guard isEnabled else { return }
+    for sound in Sound.allCases { _ = soundID(for: sound) }
+  }
+
+  // MARK: - Internals
+
+  /// The loaded system sound for `sound`, or `nil` if its file is missing or unreadable.
+  static func soundID(for sound: Sound) -> SystemSoundID? {
+    if let cached = soundIDs[sound] { return cached }
+    guard let url = sound.url else {
+      logger.error("Missing sound resource \(sound.rawValue, privacy: .public)")
+      return nil
+    }
+    var soundID: SystemSoundID = 0
+    let status = AudioServicesCreateSystemSoundID(url as CFURL, &soundID)
+    guard status == kAudioServicesNoError else {
+      logger.error("Could not load \(sound.rawValue, privacy: .public): \(status)")
+      return nil
+    }
+    soundIDs[sound] = soundID
+    return soundID
+  }
+
+  /// Stay quiet in the background and while the microphone is live, so a peep
+  /// is never recorded into a voice message or heard on a call.
+  private static var canPlayNow: Bool {
+    #if os(iOS)
+    guard UIApplication.shared.applicationState == .active else { return false }
+    let category = AVAudioSession.sharedInstance().category
+    return category != .record && category != .playAndRecord
+    #else
+    return true
+    #endif
+  }
+}
+
+/// Decides whether a sound may play given what played recently. Kept apart from
+/// playback so it can be tested with a fake clock.
+struct BirdVoiceThrottle {
+  /// Shortest gap between any two sounds, in seconds: rapid taps must not machine-gun.
+  static let minimumGap: TimeInterval = 0.06
+
+  private var lastAny: TimeInterval?
+  private var lastPlayed: [BirdVoice.Sound: TimeInterval] = [:]
+
+  /// Returns `true` and records the play when `sound` may play at `time`.
+  mutating func admit(_ sound: BirdVoice.Sound, at time: TimeInterval) -> Bool {
+    if let lastAny, time - lastAny < Self.minimumGap { return false }
+    if let last = lastPlayed[sound], time - last < sound.minimumRepeatInterval { return false }
+    lastAny = time
+    lastPlayed[sound] = time
+    return true
+  }
+}

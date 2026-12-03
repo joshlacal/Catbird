@@ -39,9 +39,18 @@ struct FollowButton: View {
   }
 
   var body: some View {
-    Button(action: action) { title }
+    Button {
+      // Following is a moment; unfollowing keeps the plain button tap.
+      if state == .notFollowing, !isLoading { CatbirdFeedback.play(.follow) }
+      action()
+    } label: {
+      title
+    }
       .buttonStyle(
-        .catbird(kind, size: size.buttonSize, isLoading: isLoading && state != .blocked)
+        // Following has its own feedback; the plain press tick would land on top of it.
+        .catbird(
+          kind, size: size.buttonSize, isLoading: isLoading && state != .blocked,
+          haptic: state != .notFollowing)
       )
       .allowsHitTesting(state != .blocked)
       .accessibilityAddTraits(state == .blocked ? .isStaticText : [])

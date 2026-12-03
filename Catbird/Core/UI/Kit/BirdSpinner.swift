@@ -9,6 +9,10 @@
 //  finger (up, down, left, right); tap, and it looks at you and bounces.
 //  Reduce Motion shows a still front three-quarter pose.
 //
+//  As `.companion` he keeps someone company on an empty screen instead of
+//  standing in for progress: he hops once to say hello and is hidden from
+//  VoiceOver, where the words on screen do the talking.
+//
 //  Debug playground: `simctl launch <udid> blue.catbird -BirdSpinnerPlayground 1`
 //
 
@@ -17,7 +21,16 @@ import RealityKit
 import SwiftUI
 
 struct BirdSpinner: View {
+  /// What the bird is doing on screen.
+  enum Role: Sendable {
+    /// Standing in for progress. Announced to VoiceOver as "Loading".
+    case loading
+    /// Keeping an empty screen company. Decorative: hidden from VoiceOver.
+    case companion
+  }
+
   var size: CGFloat = 120
+  var role: Role = .loading
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var motion = BirdSpinnerMotion()
@@ -27,7 +40,11 @@ struct BirdSpinner: View {
     RealityView { content in
       content.camera = .virtual
       content.environment = .default
-      motion.onFirstFrame = { hasRendered = true }
+      let greets = role == .companion
+      motion.onFirstFrame = {
+        hasRendered = true
+        if greets { motion.bounce(feedback: false) }
+      }
       await motion.install(in: &content)
     } update: { _ in
       motion.reduceMotion = reduceMotion
@@ -50,15 +67,32 @@ struct BirdSpinner: View {
     .gesture(dragGesture, isEnabled: !reduceMotion)
     .onTapGesture { if !reduceMotion { motion.bounce() } }
     .onAppear { motion.reduceMotion = reduceMotion }
-    .accessibilityElement()
-    .accessibilityLabel(Text("Loading", comment: "Accessibility label for the 3D bird loading spinner."))
-    .accessibilityAddTraits(.updatesFrequently)
+    .modifier(BirdSpinnerAccessibility(role: role))
   }
 
   private var dragGesture: some Gesture {
     DragGesture(minimumDistance: 2)
       .onChanged { value in motion.look(at: value.location, viewSize: size) }
       .onEnded { _ in motion.release() }
+  }
+}
+
+// MARK: - Accessibility
+
+private struct BirdSpinnerAccessibility: ViewModifier {
+  let role: BirdSpinner.Role
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    switch role {
+    case .loading:
+      content
+        .accessibilityElement()
+        .accessibilityLabel(Text("Loading", comment: "Accessibility label for the 3D bird loading spinner."))
+        .accessibilityAddTraits(.updatesFrequently)
+    case .companion:
+      content.accessibilityHidden(true)
+    }
   }
 }
 
@@ -144,6 +178,8 @@ final class BirdSpinnerMotion {
   private static let lightExponent: Float = 0.4
 
   func install(in content: inout RealityViewCameraContent) async {
+    // The bird is on the launch screen, so his voice is warm before anything can use it.
+    BirdVoice.prepare()
     guard let bird = try? await BirdSpinnerAssets.makeBird() else { return }
     let environment = try? await BirdSpinnerAssets.studioEnvironment()
     self.bird = bird
@@ -202,13 +238,15 @@ final class BirdSpinnerMotion {
     holdRemaining = 0.7
   }
 
-  /// Looks at the viewer and bounces.
-  func bounce() {
+  /// Looks at the viewer and bounces. A poke gets a peep and a tap back; a
+  /// bounce the bird starts himself (`feedback: false`) is silent.
+  func bounce(feedback: Bool = true) {
+    guard !reduceMotion else { return }
     bounceAge = 0
     targetYaw = 0
     targetPitch = 0
     holdRemaining = 1.4
-    PlatformHaptics.light()
+    if feedback { CatbirdFeedback.play(.birdPoke) }
   }
 
   // MARK: Frame loop

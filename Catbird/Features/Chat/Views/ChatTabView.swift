@@ -403,15 +403,14 @@ struct ChatTabView: View {
           }
         }
       } else {
-        ContentUnavailableView {
-          Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
-        } description: {
-          Text("You haven’t started any chats yet.")
-            .enhancedAppBody()
-        } actions: {
+        CatbirdEmptyState(
+          "It’s Quiet in Here",
+          message: "Start a chat and it will show up here."
+        ) {
           Button("New Message") {
             showingNewMessageSheet = true
           }
+          .buttonStyle(.catbird(.primary, size: .md))
         }
       }
     }
@@ -1197,7 +1196,7 @@ private struct ConditionalSwipeActions: ViewModifier {
 #if os(iOS)
 #Preview("ChatTabView") {
   @Previewable @State var selectedTab = 3
-  @Previewable @State var lastTappedTab: Int? = nil
+  @Previewable @State var lastTappedTab: Int?
   ChatTabView(selectedTab: $selectedTab, lastTappedTab: $lastTappedTab)
     .previewWithAuthenticatedState()
 }
