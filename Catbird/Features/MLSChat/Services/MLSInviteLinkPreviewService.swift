@@ -548,7 +548,7 @@ actor MLSInviteLinkPreviewCache {
     let canonical = parsed.canonicalUrl
 
     let preview: InviteLinkPreviewInfo
-    if let coordinator, !coordinator.isClosedForSession {
+    if let coordinator, await !coordinator.isClosedForSession {
       preview = try await coordinator.previewInviteLink(canonical)
     } else {
       preview = try await MLSInviteLinkPreviewCodec.fetchPublicPreview(
