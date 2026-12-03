@@ -20,7 +20,16 @@ import UIKit
 final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   private let label = UILabel()
   private lazy var linkTap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-  var onOpenLink: ((URL) -> Void)?
+  var onOpenLink: ((URL) -> Void)? {
+    didSet { linkMenu.openLink = onOpenLink }
+  }
+  /// Where a long-pressed link's live preview comes from; `nil` shows no link menu.
+  weak var linkPreviewBrowser: LinkPreviewBrowsing? {
+    get { linkMenu.browser }
+    set { linkMenu.browser = newValue }
+  }
+  /// The long-press menu of the link under the press, with a live preview of the page.
+  private let linkMenu = LinkPreviewContextMenu()
   /// Actions VoiceOver offers before the link actions, such as the row's "Open post". They are
   /// kept when the text changes.
   var rowAccessibilityActions: [UIAccessibilityCustomAction] = []
@@ -69,6 +78,8 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
     addSubview(label)
     linkTap.delegate = self
     addGestureRecognizer(linkTap)
+    linkMenu.target = { [weak self] point in self?.linkMenuTarget(at: point) }
+    addInteraction(linkMenu.interaction)
     isAccessibilityElement = true
     accessibilityTraits = .staticText
   }
@@ -170,6 +181,11 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   }
 
   private func link(at viewPoint: CGPoint, in layout: HitTestLayout) -> URL? {
+    linkRun(at: viewPoint, in: layout)?.url
+  }
+
+  /// The link under `viewPoint` and the full range of its run.
+  private func linkRun(at viewPoint: CGPoint, in layout: HitTestLayout) -> (url: URL, range: NSRange)? {
     // The layout places the lines where TextKit does; the label draws them `glyphOffset` lower,
     // and the band that opens above the first line belongs to it.
     let point = CGPoint(x: viewPoint.x, y: viewPoint.y < 0 ? viewPoint.y : max(0, viewPoint.y - glyphOffset))
@@ -192,7 +208,22 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
       from: layout.content.documentRange.location, to: fragment.rangeInElement.location)
     let character = fragmentStart + index
     guard character >= 0, character < layout.text.length else { return nil }
-    return layout.text.attribute(.feedLink, at: character, effectiveRange: nil) as? URL
+    var range = NSRange(location: NSNotFound, length: 0)
+    guard
+      let url = layout.text.attribute(
+        .feedLink, at: character, longestEffectiveRange: &range,
+        in: NSRange(location: 0, length: layout.text.length)) as? URL
+    else { return nil }
+    return (url, range)
+  }
+
+  /// The link menu's target at `point`: the link there and the lines it covers, which lift
+  /// while the menu is shown. Only web links have a menu.
+  private func linkMenuTarget(at point: CGPoint) -> LinkPreviewContextMenu.Target? {
+    guard linkPreviewBrowser != nil, let layout = hitTestLayout,
+      let run = linkRun(at: point, in: layout), URLSchemePolicy.isWeb(run.url)
+    else { return nil }
+    return LinkPreviewContextMenu.Target(url: run.url, rects: rects(of: run.range))
   }
 
   /// The link under `point`, laid out the way the label draws the text.

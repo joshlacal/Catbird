@@ -26,6 +26,10 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
   var onShowAltText: ((String) -> Void)?
   var onOpenLink: ((URL) -> Void)?
+  /// Where the nested link card's long-press preview comes from.
+  weak var linkPreviewBrowser: LinkPreviewBrowsing? {
+    didSet { externalView?.linkPreviewBrowser = linkPreviewBrowser }
+  }
 
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
   var bodyLabelForTesting: UILabel { bodyLabel }
@@ -173,6 +177,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       card.onOpenLink = { [weak self] url in
         self?.onOpenLink?(url)
       }
+      card.linkPreviewBrowser = linkPreviewBrowser
       a11yElements.append(card)
     } else if let existing = externalView, !existing.isHidden {
       existing.prepareForReuse()

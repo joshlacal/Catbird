@@ -426,20 +426,36 @@ struct ExternalEmbedView: View {
         .padding(ConcentricCornerRadius.externalCardPadding)
         .feedEmbedCardStyle(contentInset: ConcentricCornerRadius.externalCardPadding)
         .contentShape(Rectangle())
+        .linkCardInteractions(
+            url: destinationURL,
+            browser: linkCardBrowser,
+            onTap: { handleCardTap(embedType: detectedEmbedType) },
+            open: { url in openLinkFromMenu(url) }
+        )
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("externalEmbed.linkCard")
-        .onTapGesture {
-            handleCardTap(embedType: detectedEmbedType)
-        }
         .accessibilityAction {
             handleCardTap(embedType: detectedEmbedType)
         }
-        .linkCardContextMenu(
-            url: destinationURL,
-            opensInAppBrowser: appSettings.useInAppBrowser,
-            open: { url in _ = sceneContext.urlHandler.handle(url) }
-        )
+    }
+
+    /// Where the link card's long-press preview comes from, following "Open Links in Catbird".
+    private var linkCardBrowser: LinkCardBrowser {
+        #if os(iOS)
+        LinkCardBrowser(opensInAppBrowser: appSettings.useInAppBrowser, previews: sceneContext.urlHandler)
+        #else
+        LinkCardBrowser(opensInAppBrowser: appSettings.useInAppBrowser)
+        #endif
+    }
+
+    /// Opens the card's link from its menu: in Catbird, on its native screen, or in the
+    /// default browser when the in-app browser is off.
+    private func openLinkFromMenu(_ url: URL) {
+        switch sceneContext.urlHandler.outcome(for: url) {
+        case .openInSystem: PlatformApplication.open(url)
+        case .handled, .discarded: break
+        }
     }
     
     @ViewBuilder

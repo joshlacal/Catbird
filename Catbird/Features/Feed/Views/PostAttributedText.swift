@@ -14,6 +14,7 @@ struct PostAttributedText: View {
   @Environment(\.fontResolutionContext) private var fontResolutionContext
   @Environment(\.fontManager) private var fontManager
   @Environment(\.openURL) private var openURL
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
 
   init(_ attributedString: AttributedString, textColor: Color = .primary) {
     self.attributedString = attributedString
@@ -33,7 +34,8 @@ struct PostAttributedText: View {
           attributedString, font: resolvedFont, color: UIColor(textColor),
           kerning: fontManager.letterSpacingValue, factor: factor, fontContext: fontResolutionContext),
         placement: .resolve(font: resolvedFont, factor: factor),
-        onOpenLink: { url in openURL(url) })
+        onOpenLink: { url in openURL(url) },
+        linkPreviewBrowser: sceneContext?.urlHandler)
     } else {
       Text(attributedString)
     }
@@ -57,6 +59,7 @@ struct TightLinkedPostText: UIViewRepresentable {
   let text: NSAttributedString
   let placement: AppLineHeightPlacement
   var onOpenLink: (URL) -> Void
+  weak var linkPreviewBrowser: LinkPreviewBrowsing?
 
   private struct HeightCacheKey: Hashable {
     let text: NSAttributedString
@@ -184,6 +187,7 @@ struct TightLinkedPostText: UIViewRepresentable {
     }
     view.linePlacement = placement
     view.onOpenLink = onOpenLink
+    view.linkPreviewBrowser = linkPreviewBrowser
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedPostTextView, context: Context) -> CGSize? {

@@ -29,12 +29,21 @@ final class CreateListViewModel {
   var errorMessage: String?
   var showingError = false
   var onCreated: ((AppBskyGraphDefs.ListView) async -> Void)?
-  
+
+  // Values the form opened with, for change tracking
+  private let initialName: String
+  private let initialDescription: String
+
   // Validation
   var isValid: Bool {
     !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-  
+
+  /// True once the person has typed or picked anything that cancelling would throw away.
+  var hasUnsavedChanges: Bool {
+    avatarData != nil || name != initialName || description != initialDescription
+  }
+
   // MARK: - Initialization
   
   init(
@@ -45,31 +54,18 @@ final class CreateListViewModel {
     onCreated: ((AppBskyGraphDefs.ListView) async -> Void)? = nil
   ) {
     self.appState = appState
+    self.initialName = initialName
+    self.initialDescription = initialDescription
     self.name = initialName
     self.description = initialDescription
     self.purpose = initialPurpose
     self.onCreated = onCreated
   }
   
-  func setAvatar(_ image: PlatformImage) {
+  func setAvatar(_ image: PlatformImage, data: Data) {
     avatarImage = image
-    
-    // Convert to JPEG data for upload using cross-platform method
-    #if os(iOS)
-    if let jpegData = image.jpegData(compressionQuality: 0.8) {
-      avatarData = jpegData
-      logger.debug("Avatar image set and converted to JPEG data")
-    } else {
-      logger.error("Failed to convert avatar image to JPEG data")
-    }
-    #elseif os(macOS)
-    if let jpegData = image.jpegImageData(compressionQuality: 0.8) {
-      avatarData = jpegData
-      logger.debug("Avatar image set and converted to JPEG data")
-    } else {
-      logger.error("Failed to convert avatar image to JPEG data")
-    }
-    #endif
+    avatarData = data
+    logger.debug("Avatar image set")
   }
   
   func clearAvatar() {
@@ -137,20 +133,26 @@ struct CreateListView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
   @State private var viewModel: CreateListViewModel?
-  @State private var showingPhotoPicker = false
   @State private var photoPickerItem: PhotosPickerItem?
-  @FocusState private var isNameFieldFocused: Bool
-  
+  @State private var showingImageError = false
+  @State private var showingDiscardAlert = false
+  @FocusState private var focusedField: Field?
+
+  private enum Field: Hashable {
+    case name
+    case description
+  }
+
   // Initial values and callbacks
   private let initialName: String
   private let initialDescription: String
   private let initialPurpose: AppBskyGraphDefs.ListPurpose
   private let onCreated: ((AppBskyGraphDefs.ListView) async -> Void)?
-  
-  // Character limits
-  private let maxNameLength = 64
-  private let maxDescriptionLength = 300
-  
+
+  // Character limits from the app.bsky.graph.list lexicon
+  static let maxNameLength = 64
+  static let maxDescriptionLength = 300
+
   init(
     initialName: String = "",
     initialDescription: String = "",
@@ -162,21 +164,20 @@ struct CreateListView: View {
     self.initialPurpose = initialPurpose
     self.onCreated = onCreated
   }
-  
+
   var body: some View {
     NavigationStack {
       Group {
-        if let viewModel = viewModel {
+        if let viewModel {
           formContent(viewModel: viewModel)
         } else {
           ProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
-      .navigationTitle("Create List")
-//      #if os(iOS)
-//      .toolbarTitleDisplayMode(.inline)
-//      #endif
+      .navigationTitle(navigationTitle)
+      .modifier(CreateListTitleDisplayModifier())
       .toolbar {
         toolbarContent
       }
@@ -189,314 +190,181 @@ struct CreateListView: View {
             initialPurpose: initialPurpose,
             onCreated: onCreated
           )
+          focusedField = .name
         }
-      }
-      .onAppear {
-        isNameFieldFocused = true
       }
       .alert("Couldn’t Create List", isPresented: Binding(
         get: { viewModel?.showingError ?? false },
         set: { if !$0 { viewModel?.showingError = false } }
       )) {
-        errorAlertButton
+        Button("OK") {
+          viewModel?.showingError = false
+        }
       } message: {
-        errorMessage
+        if let errorMessage = viewModel?.errorMessage {
+          Text(errorMessage)
+        }
       }
-      .photosPicker(
-        isPresented: $showingPhotoPicker,
-        selection: $photoPickerItem,
-        matching: .images
-      )
+      .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
+      .alert(
+        Text("Discard This List?", comment: "Alert title when cancelling a new list that has unsaved input."),
+        isPresented: $showingDiscardAlert
+      ) {
+        Button(role: .destructive) {
+          dismiss()
+        } label: {
+          Text("Discard", comment: "Button that throws away a new list's unsaved input.")
+        }
+        Button(role: .cancel) {} label: {
+          Text("Keep Editing", comment: "Button that returns to the new list form.")
+        }
+      } message: {
+        Text("What you’ve entered won’t be saved.", comment: "Message when cancelling a new list that has unsaved input.")
+      }
+      .alert("Couldn’t Use Image", isPresented: $showingImageError) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text("Try a different image.", comment: "Recovery message when a selected list avatar image fails processing.")
+      }
       .onChange(of: photoPickerItem) { _, newItem in
         handlePhotoSelection(newItem)
       }
     }
   }
-  
-  // MARK: - View Components
-  
-  @ViewBuilder
+
+  private var navigationTitle: Text {
+    if viewModel?.purpose == .appbskygraphdefsmodlist {
+      return Text("New Moderation List", comment: "Navigation title when creating a moderation list.")
+    }
+    return Text("New List", comment: "Navigation title when creating a people list.")
+  }
+
+  // MARK: - Form
+
   private func formContent(viewModel: CreateListViewModel) -> some View {
-    Form {
-      basicInformationSection
-      listTypeSection  
-      avatarSection
-    }
-  }
-  
-  @ViewBuilder
-  private var basicInformationSection: some View {
-    Section {
-      nameFieldSection
-      descriptionFieldSection
-    } header: {
-      Text("Basic Information")
-    }
-  }
-  
-  @ViewBuilder
-  private var listTypeSection: some View {
-    if let viewModel = viewModel {
+    @Bindable var viewModel = viewModel
+    return Form {
       Section {
-        Picker("List Type", selection: Binding(
-          get: { viewModel.purpose },
-          set: { viewModel.purpose = $0 }
-        )) {
-          Text("People List").tag(AppBskyGraphDefs.ListPurpose.appbskygraphdefscuratelist)
-          Text("Moderation List").tag(AppBskyGraphDefs.ListPurpose.appbskygraphdefsmodlist)
+        ListAvatarEditor(
+          localImage: viewModel.avatarImage,
+          remoteURL: nil,
+          purpose: viewModel.purpose,
+          selection: $photoPickerItem,
+          onRemove: { viewModel.clearAvatar() }
+        )
+      }
+
+      Section {
+        ListFormTextField(
+          title: Text("Name", comment: "Field label for the name of a user list."),
+          prompt: Text("List name", comment: "Placeholder for the list name field."),
+          text: $viewModel.name,
+          characterLimit: Self.maxNameLength
+        )
+        .focused($focusedField, equals: .name)
+        .submitLabel(.next)
+        .onSubmit { focusedField = .description }
+
+        ListFormTextField(
+          title: Text("Description", comment: "Field label for the description of a user list."),
+          prompt: Text("What’s this list about? (optional)", comment: "Placeholder for the list description field."),
+          text: $viewModel.description,
+          characterLimit: Self.maxDescriptionLength,
+          axis: .vertical
+        )
+        .focused($focusedField, equals: .description)
+      }
+
+      Section {
+        Picker(selection: $viewModel.purpose) {
+          Text("People List", comment: "Picker option for a curated people list.")
+            .tag(AppBskyGraphDefs.ListPurpose.appbskygraphdefscuratelist)
+          Text("Moderation List", comment: "Picker option for a moderation list.")
+            .tag(AppBskyGraphDefs.ListPurpose.appbskygraphdefsmodlist)
+        } label: {
+          Text("List Type", comment: "Label for the list purpose picker.")
         }
         .pickerStyle(.menu)
-        
-        listTypeDescriptionSection(viewModel: viewModel)
-      } header: {
-        Text("List Type")
-      }
-    }
-  }
-  
-  @ViewBuilder
-  private var avatarSection: some View {
-    if let viewModel = viewModel {
-      Section {
-        HStack {
-          avatarPreview(viewModel: viewModel)
-          avatarControls(viewModel: viewModel)
-          Spacer()
-        }
-      } header: {
-        Text("Avatar")
-      }
-    }
-  }
-  
-  @ViewBuilder
-  private func avatarPreview(viewModel: CreateListViewModel) -> some View {
-    Group {
-      if let avatarImage = viewModel.avatarImage {
-        #if os(iOS)
-        Image(uiImage: avatarImage)
-          .resizable()
-          .scaledToFill()
-          .frame(width: 60, height: 60)
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        #elseif os(macOS)
-        Image(nsImage: avatarImage)
-          .resizable()
-          .scaledToFill()
-          .frame(width: 60, height: 60)
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        #endif
-      } else {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(Color.gray.opacity(0.3))
-          .frame(width: 60, height: 60)
-          .overlay {
-            Image(systemName: "photo")
-              .foregroundStyle(.secondary)
-          }
-      }
-    }
-  }
-  
-  @ViewBuilder
-  private func avatarControls(viewModel: CreateListViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text("List Avatar")
-        .appFont(AppTextRole.headline)
-      Text("Choose an image to represent your list")
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
-      
-      HStack {
-        Button("Choose Photo") {
-          showingPhotoPicker = true
-        }
-        .buttonStyle(.catbird(.tonal, size: .sm))
-        
-        if viewModel.avatarImage != nil {
-          Button("Remove") {
-            viewModel.clearAvatar()
-          }
-          .buttonStyle(.catbird(.destructive, size: .sm))
+      } footer: {
+        VStack(alignment: .leading, spacing: Space.sm) {
+          purposeDescription(for: viewModel.purpose)
+          ListVisibilityFooter(purpose: viewModel.purpose)
         }
       }
     }
+    .scrollContentBackground(.hidden)
+    .scrollDismissesKeyboard(.interactively)
   }
-  
+
+  @ViewBuilder
+  private func purposeDescription(for purpose: AppBskyGraphDefs.ListPurpose) -> some View {
+    switch purpose {
+    case .appbskygraphdefsmodlist:
+      Text("Mute or block everyone on the list at once. Others can subscribe to it too.", comment: "Description explaining a moderation list.")
+    default:
+      Text("A group of accounts you can browse as a feed or pin as a tab.", comment: "Description explaining a curated people list.")
+    }
+  }
+
   @ToolbarContentBuilder
   private var toolbarContent: some ToolbarContent {
     ToolbarItem(placement: .cancellationAction) {
       Button("Cancel", systemImage: "xmark") {
-        dismiss()
-      }
-    }
-    
-    ToolbarItem(placement: .primaryAction) {
-      Button("Create") {
-        Task {
-          await viewModel?.createList()
-          if viewModel?.showingError != true {
-            dismiss()
-          }
+        if viewModel?.hasUnsavedChanges == true {
+          showingDiscardAlert = true
+        } else {
+          dismiss()
         }
       }
-      .disabled(viewModel?.isValid != true || viewModel?.isCreating == true)
-      .fontWeight(.semibold)
+      .disabled(viewModel?.isCreating == true)
     }
-  }
-  
-  @ViewBuilder
-  private var loadingOverlay: some View {
-    if viewModel?.isCreating == true {
-      Color.black.opacity(0.3)
-        .ignoresSafeArea()
-        .overlay {
-          VStack(spacing: 16) {
-            ProgressView()
-              .scaleEffect(1.5)
-            Text("Creating list…")
-              .appFont(AppTextRole.headline)
-              .foregroundStyle(.primary)
+
+    ToolbarItem(placement: .confirmationAction) {
+      if viewModel?.isCreating == true {
+        ProgressView()
+      } else {
+        Button("Create") {
+          Task {
+            if await viewModel?.createList() != nil {
+              dismiss()
+            }
           }
-          .padding(24)
-          .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-    }
-  }
-  
-  @ViewBuilder
-  private var errorAlertButton: some View {
-    Button("OK") {
-      viewModel?.showingError = false
-    }
-  }
-  
-  @ViewBuilder
-  private var errorMessage: some View {
-    if let viewModel = viewModel, let errorMessage = viewModel.errorMessage {
-      Text(errorMessage)
-    }
-  }
-  
-  // MARK: - Helper Methods
-  
-  private func setupView() {
-    viewModel = CreateListViewModel(
-      appState: appState,
-      initialName: initialName,
-      initialDescription: initialDescription,
-      initialPurpose: initialPurpose,
-      onCreated: onCreated
-    )
-    isNameFieldFocused = true
-  }
-  
-  private func handlePhotoSelection(_ newItem: PhotosPickerItem?) {
-    Task {
-      if let newItem = newItem,
-         let data = try? await newItem.loadTransferable(type: Data.self),
-         let image = PlatformImage(data: data) {
-        viewModel?.setAvatar(image)
+        .disabled(viewModel?.isValid != true)
       }
-      photoPickerItem = nil
     }
   }
 
-  // MARK: - Form Field Components
-  
-  @ViewBuilder
-  private var nameFieldSection: some View {
-    if let viewModel = viewModel {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          TextField("List name", text: Binding(
-            get: { viewModel.name },
-            set: { viewModel.name = $0 }
-          ))
-            .focused($isNameFieldFocused)
-            .onChange(of: viewModel.name) { _, newValue in
-              let trimmedValue = newValue.count > maxNameLength ? String(newValue.prefix(maxNameLength)) : newValue
-              viewModel.name = trimmedValue
-            }
-          
-          Spacer()
-          
-          Text(
-            "\(viewModel.name.count)/\(maxNameLength)",
-            comment: "Character count indicator for list name — %1$lld is the current character count, %2$lld is the maximum allowed."
-          )
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+  // MARK: - Helper Methods
+
+  private func handlePhotoSelection(_ newItem: PhotosPickerItem?) {
+    guard let newItem else { return }
+    Task {
+      defer { photoPickerItem = nil }
+      do {
+        guard let loaded = try await ListAvatarImageLoader.load(newItem) else {
+          showingImageError = true
+          return
         }
+        viewModel?.setAvatar(loaded.image, data: loaded.data)
+      } catch {
+        showingImageError = true
       }
     }
   }
-  
-  @ViewBuilder
-  private var descriptionFieldSection: some View {
-    if let viewModel = viewModel {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .top) {
-          TextField("Description (optional)", text: Binding(
-            get: { viewModel.description },
-            set: { viewModel.description = $0 }
-          ), axis: .vertical)
-            .lineLimit(3...6)
-            .onChange(of: viewModel.description) { _, newValue in
-              let trimmedValue = newValue.count > maxDescriptionLength ? String(newValue.prefix(maxDescriptionLength)) : newValue
-              viewModel.description = trimmedValue
-            }
-          
-          Spacer()
-          
-          VStack {
-            Text(
-              "\(viewModel.description.count)/\(maxDescriptionLength)",
-              comment: "Character count indicator for list description — %1$lld is the current character count, %2$lld is the maximum allowed."
-            )
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
-            Spacer()
-          }
-        }
-      }
-    }
-  }
-  
-  @ViewBuilder
-  private func listTypeDescriptionSection(viewModel: CreateListViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      switch viewModel.purpose {
-      case .appbskygraphdefscuratelist:
-        listTypeDescription(
-          title: LocalizedStringResource("People List", comment: "Title for curated people list purpose option."),
-          subtitle: LocalizedStringResource("A list of accounts you find interesting or want to follow as a group", comment: "Description explaining a curated people list.")
-        )
-      case .appbskygraphdefsmodlist:
-        listTypeDescription(
-          title: LocalizedStringResource("Moderation List", comment: "Title for moderation list purpose option."),
-          subtitle: LocalizedStringResource("A list used for blocking or muting multiple accounts at once", comment: "Description explaining a moderation list.")
-        )
-      default:
-        EmptyView()
-      }
-    }
-  }
-  
-  @ViewBuilder
-  private func listTypeDescription(title: LocalizedStringResource, subtitle: LocalizedStringResource) -> some View {
-    Text(title)
-      .appFont(AppTextRole.caption)
-      .fontWeight(.medium)
-    Text(subtitle)
-      .appFont(AppTextRole.caption2)
-      .foregroundStyle(.secondary)
+}
+
+private struct CreateListTitleDisplayModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }
 
 #Preview("CreateListView") {
-  NavigationStack {
-    CreateListView()
-  }
-  .previewWithAuthenticatedState()
+  CreateListView()
+    .previewWithAuthenticatedState()
 }

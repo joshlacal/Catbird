@@ -8,7 +8,7 @@ import UIKit
 /// Mirrors `ExternalEmbedView.linkCardContent()` with `.catbirdCard(.embed)` surface & border
 /// tokens, synchronous frame-0 Nuke thumbnail hits, precomputed title/description/authority
 /// frames, and tap-to-open-URL routing.
-final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate {
+final class FeedPostExternalEmbedView: UIView {
   private let thumbnailContainer = UIView()
   private let thumbnailImageView = UIImageView()
   private let thumbAuthorityPill = UIView()
@@ -32,7 +32,16 @@ final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate 
   private var a11yAuthority: String?
   private var cachedAccessibilityLabel: String?
 
-  var onOpenLink: ((URL) -> Void)?
+  var onOpenLink: ((URL) -> Void)? {
+    didSet { linkMenu.openLink = onOpenLink }
+  }
+  /// Where the card's long-press preview comes from; `nil` shows no link menu.
+  weak var linkPreviewBrowser: LinkPreviewBrowsing? {
+    get { linkMenu.browser }
+    set { linkMenu.browser = newValue }
+  }
+  /// The long-press menu: a live preview of the linked page with the link actions.
+  private let linkMenu = LinkPreviewContextMenu()
 
   var thumbnailImageForTesting: UIImage? { thumbnailImageView.image }
   var titleLabelForTesting: UILabel { titleLabel }
@@ -112,7 +121,11 @@ final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate 
     accessibilityTraits = .button
     accessibilityIdentifier = "externalEmbed.linkCard"
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(cardTapped)))
-    addInteraction(UIContextMenuInteraction(delegate: self))
+    linkMenu.target = { [weak self] _ in
+      guard let self, let url = self.currentURL, self.linkPreviewBrowser != nil else { return nil }
+      return LinkPreviewContextMenu.Target(url: url, cornerRadius: self.cardCornerRadius)
+    }
+    addInteraction(linkMenu.interaction)
 
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
       [weak self] (_: FeedPostExternalEmbedView, _: UITraitCollection) in
@@ -230,6 +243,7 @@ final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate 
     currentURL = nil
     currentLayout = nil
     onOpenLink = nil
+    linkPreviewBrowser = nil
     thumbnailImageView.image = nil
     a11yTitle = nil
     a11yDescription = nil
@@ -260,31 +274,6 @@ final class FeedPostExternalEmbedView: UIView, UIContextMenuInteractionDelegate 
       height: pillH
     )
     thumbAuthorityLabel.frame = CGRect(x: padH, y: padV, width: labelW, height: labelH)
-  }
-
-  func contextMenuInteraction(
-    _ interaction: UIContextMenuInteraction,
-    configurationForMenuAtLocation location: CGPoint
-  ) -> UIContextMenuConfiguration? {
-    guard let url = currentURL, onOpenLink != nil,
-      url.scheme == "https" || url.scheme == "http"
-    else { return nil }
-
-    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-      UIMenu(children: [
-        UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "arrow.up.right.square")) { _ in
-          guard let self, self.currentURL == url else { return }
-          self.onOpenLink?(url)
-        },
-        UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "doc.on.doc")) { _ in
-          PlatformApplication.copyToClipboard(url)
-        },
-        UIAction(title: String(localized: "Share…"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
-          guard let self, self.currentURL == url else { return }
-          PlatformApplication.presentSharing(items: [url], from: self)
-        }
-      ])
-    }
   }
 
   @objc private func cardTapped() {
