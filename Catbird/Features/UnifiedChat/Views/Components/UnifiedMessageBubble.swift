@@ -91,6 +91,10 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   var ownsStatusLine: Bool = false
   /// Tapping the bubble shows its exact time underneath; nil turns that off.
   var timeReveal: ChatTimeRevealModel?
+  /// Double-tapping the bubble toggles this emoji's reaction (the heart); nil turns it off.
+  var onDoubleTapReaction: ((String) -> Void)?
+  /// Hides this bubble while its long-press menu shows a lifted copy of it.
+  var menuLift: ChatMessageMenuLift?
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
@@ -264,6 +268,30 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     message.canReact ? onLongPress : nil
   }
 
+  /// The reaction a double-tap toggles, when this message can take one.
+  private var doubleTapReaction: (() -> Void)? {
+    guard let onDoubleTapReaction, let emoji = ChatQuickReaction.doubleTapReaction(for: message) else { return nil }
+    return { onDoubleTapReaction(emoji) }
+  }
+
+  /// Plain bubble chrome: a double-tap toggles the heart, and a single tap
+  /// (which waits for the double-tap to fail) toggles the exact time. Links,
+  /// reply previews, shared posts, media and voice controls are child
+  /// gestures, so they act first and never wait on either.
+  private var bubbleChromeTap: AnyGesture<Void> {
+    let reveal = TapGesture().onEnded { timeReveal?.toggle(message.diffableID) }
+    guard let doubleTapReaction else { return AnyGesture(reveal) }
+    return AnyGesture(
+      TapGesture(count: 2).onEnded { doubleTapReaction() }
+        .exclusively(before: reveal)
+        .map { _ in () }
+    )
+  }
+
+  private var bubbleChromeTapEnabled: Bool {
+    !message.isTombstone && (timeReveal != nil || doubleTapReaction != nil)
+  }
+
   /// Swipe-to-reply and the VoiceOver Reply action, for messages a reply may name.
   private var replyAction: (() -> Void)? {
     guard !message.isTombstone, message.canReply else { return nil }
@@ -310,20 +338,11 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             showFill: !isMediaOnly && !isEmojiOnly
           )
           .clipShape(ChatBubbleShape(corners: surfaceCorners))
-          // Plain bubble chrome toggles the exact time. Links, reply previews,
-          // shared posts, media and voice controls handle their own taps first.
-          .gesture(
-            TapGesture().onEnded { timeReveal?.toggle(message.diffableID) },
-            including: timeReveal == nil || message.isTombstone ? .subviews : .all
-          )
+          .opacity(menuLift?.isLifted(message.diffableID) == true ? 0 : 1)
+          .gesture(bubbleChromeTap, including: bubbleChromeTapEnabled ? .all : .subviews)
       )
-      let gesturedSurface = SwipeToReplyContainer(
-        isFromCurrentUser: message.isFromCurrentUser,
-        enabled: replyAction != nil,
-        onReply: replyAction
-      ) {
-        bubbleSurface
-      }
+      // Swipe-to-reply is a UIKit pan on the transcript (ChatSwipeToReplyController).
+      let gesturedSurface = bubbleSurface
 
       Group {
         if onLongPress != nil, !message.isTombstone {
@@ -348,12 +367,15 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
           gesturedSurface
         }
       }
-      // VoiceOver can't perform the swipe-to-reply or long-press gestures,
-      // so expose them as named actions on the bubble.
+      // VoiceOver can't perform the swipe-to-reply, double-tap or long-press
+      // gestures, so expose them as named actions on the bubble.
       .modifier(BubbleAccessibilityModifier(
         label: bubbleAccessibilityLabel,
         combinesChildren: message.embed == nil,
         onReply: replyAction,
+        heartAction: doubleTapReaction.map { action in
+          (title: heartActionTitle, perform: action)
+        },
         onMoreActions: accessibleMoreActions
       ))
       .accessibilityIdentifier("chat.message.\(message.diffableID)")
@@ -370,11 +392,20 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             { _ in action() }
           }
         )
+        .transition(.scale(scale: 0.5, anchor: message.isFromCurrentUser ? .topTrailing : .topLeading).combined(with: .opacity))
       }
 
       messageFooter
     }
     .catbirdAnimation(Motion.enter, value: isTimeExpanded)
+    // The first chip pops in with the row; later chips animate inside the row.
+    .catbirdAnimation(.emphasis, value: message.reactions.isEmpty)
+  }
+
+  private var heartActionTitle: String {
+    ChatQuickReaction.picksRemove(ChatQuickReaction.doubleTapEmoji, on: message)
+      ? String(localized: "chat.message.heart.remove", defaultValue: "Remove Heart", comment: "Accessibility action that removes the current user's heart reaction from a chat message.")
+      : String(localized: "chat.message.heart.add", defaultValue: "Heart", comment: "Accessibility action that adds a heart reaction to a chat message, like double-tapping it.")
   }
 
   /// The exact time (when revealed), the edited marker and the status line.
@@ -678,57 +709,6 @@ struct BubbleWidthLimiter: Layout {
   }
 }
 
-private struct SwipeToReplyContainer<Content: View>: View {
-  let isFromCurrentUser: Bool
-  let enabled: Bool
-  let onReply: (() -> Void)?
-  @ViewBuilder let content: () -> Content
-
-  @Environment(\.layoutDirection) private var layoutDirection
-  @State private var dragOffset: CGFloat = 0
-  @State private var hasTriggeredHaptic = false
-
-  private var swipesNegativeInScreenSpace: Bool {
-    layoutDirection == .rightToLeft ? !isFromCurrentUser : isFromCurrentUser
-  }
-
-  var body: some View {
-    // Masking the gesture instead of dropping it keeps the bubble's view identity
-    // when `enabled` changes, such as when a pending send is confirmed.
-    content()
-      .offset(x: dragOffset)
-      .gesture(
-        DragGesture(minimumDistance: 15)
-          .onChanged { value in
-            let translation = value.translation.width
-            if abs(value.translation.height) < abs(translation) {
-              let validTranslation = swipesNegativeInScreenSpace ? min(0, translation) : max(0, translation)
-              let damped = validTranslation * 0.4
-              dragOffset = damped
-              let isArmed = swipesNegativeInScreenSpace ? damped <= -30 : damped >= 30
-              if isArmed && !hasTriggeredHaptic {
-                PlatformHaptics.light()
-                hasTriggeredHaptic = true
-              } else if !isArmed && hasTriggeredHaptic {
-                hasTriggeredHaptic = false
-              }
-            }
-          }
-          .onEnded { _ in
-            let isArmed = swipesNegativeInScreenSpace ? dragOffset <= -30 : dragOffset >= 30
-            if isArmed {
-              onReply?()
-            }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-              dragOffset = 0
-              hasTriggeredHaptic = false
-            }
-          },
-        including: enabled && onReply != nil ? .all : .subviews
-      )
-  }
-}
-
 // MARK: - iMessage-Style Reaction Bar
 
 private struct BubbleFramePreferenceKey: PreferenceKey {
@@ -748,6 +728,7 @@ private struct BubbleAccessibilityModifier: ViewModifier {
   let label: String
   let combinesChildren: Bool
   let onReply: (() -> Void)?
+  let heartAction: (title: String, perform: () -> Void)?
   let onMoreActions: (() -> Void)?
 
   func body(content: Content) -> some View {
@@ -757,6 +738,9 @@ private struct BubbleAccessibilityModifier: ViewModifier {
       .accessibilityActions {
         if let onReply {
           Button(String(localized: "chat.message.reply.action", defaultValue: "Reply", comment: "Action to reply to a chat message (a verb, not the noun)."), action: onReply)
+        }
+        if let heartAction {
+          Button(heartAction.title, action: heartAction.perform)
         }
         if let onMoreActions {
           Button("React and More", action: onMoreActions)

@@ -29,6 +29,13 @@ struct MessagesViewportValidationFixture: View {
       .map { String($0.dropFirst(prefix.count)) }
   }
   private static var isPresentationFixture: Bool { presentationScenario != nil }
+  /// `--messages-gestures-fixture` (with `--messages-bubbles-fixture`): reactions,
+  /// double-tap and swipe-to-reply act on the local transcript, a row carries an
+  /// inline link, and the last recorded action shows at the top of the screen.
+  private static var isGesturesFixture: Bool {
+    ProcessInfo.processInfo.arguments.contains("--messages-gestures-fixture")
+  }
+  private static var recordsActions: Bool { isPresentationFixture || isGesturesFixture }
   /// `--messages-motion-fixture`: toolbar buttons append incoming and outgoing
   /// messages and toggle a reaction, and the composer sends into the local
   /// transcript, so transcript motion and the keyboard can be checked live.
@@ -64,6 +71,7 @@ struct MessagesViewportValidationFixture: View {
     }
     if MessagesBubblesFixtureScript.isEnabled {
       fixtureSource.configureBubbles()
+      if Self.isGesturesFixture { fixtureSource.configureGestures() }
     }
     if Self.isComposerAlignmentFixture {
       switch Self.composerScenario {
@@ -127,13 +135,13 @@ struct MessagesViewportValidationFixture: View {
     NavigationStack {
       if let account, let sceneContext {
         ChatCollectionViewBridge(dataSource: source, navigationPath: $path,
-          onRequestEmojiPicker: Self.isPresentationFixture ? { source.recordAction("more", id: $0) } : nil,
-          onEditMessage: Self.isPresentationFixture ? { source.recordAction("edit", id: $0.id) } : nil,
-          onUnsendMessage: Self.isPresentationFixture ? { source.recordAction("unsend", id: $0.id) } : nil,
-          onReply: Self.isPresentationFixture ? { source.recordAction("reply", id: $0.id) } : nil,
+          onRequestEmojiPicker: Self.recordsActions ? { source.recordAction("more", id: $0) } : nil,
+          onEditMessage: Self.recordsActions ? { source.recordAction("edit", id: $0.id) } : nil,
+          onUnsendMessage: Self.recordsActions ? { source.recordAction("unsend", id: $0.id) } : nil,
+          onReply: Self.recordsActions ? { source.recordAction("reply", id: $0.id) } : nil,
           composerConfig: fixtureComposerConfig,
-          onDeleteMessage: Self.isPresentationFixture ? { source.recordAction("delete", id: $0.id) } : nil,
-          onReportMessage: Self.isPresentationFixture ? { source.recordAction("report", id: $0.id) } : nil)
+          onDeleteMessage: Self.recordsActions ? { source.recordAction("delete", id: $0.id) } : nil,
+          onReportMessage: Self.recordsActions ? { source.recordAction("report", id: $0.id) } : nil)
           .environment(\.chatPresentationFixtureRecords, source.presentationRecords)
           .modifier(ChatPresentationWidthModifier(enabled: Self.isPresentationFixture, narrow: presentationNarrow))
           .background {
@@ -158,6 +166,16 @@ struct MessagesViewportValidationFixture: View {
                 ChatPresentationNativeProbe(source: source, navigationDepth: path.count)
                   .frame(width: 2, height: 2)
               }
+            }
+          }
+          .overlay(alignment: .top) {
+            if Self.isGesturesFixture {
+              Text(verbatim: "Last action: " + (source.presentationActions.last ?? "none"))
+                .appFont(AppTextRole.caption)
+                .padding(Space.xs)
+                .background(.background, in: Capsule())
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("messages.fixture.lastAction")
             }
           }
           .environment(account)
@@ -396,6 +414,7 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
   var presentationRecordRevision = 0
   var presentationAppliedRecordRevision = 0
   var presentationAccessibleRequest = 0
+  var recordsGestures = false
   private var shortPresentationRecord: AppBskyEmbedRecord.ViewRecordUnion?
   private var longPresentationRecord: AppBskyEmbedRecord.ViewRecordUnion?
 
@@ -419,7 +438,7 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
   func loadMoreMessages() async {}
   func sendMessage(text: String) async { sendCallbackCount += 1 }
   func toggleReaction(messageID: String, emoji: String) {
-    guard presentationScenario != nil else { return }
+    guard presentationScenario != nil || recordsGestures else { return }
     recordAction("toggle:" + emoji, id: messageID)
     guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
     if messages[index].reactions.contains(where: { $0.emoji == emoji && $0.isFromCurrentUser }) {
@@ -430,7 +449,7 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
     }
   }
   func addReaction(messageID: String, emoji: String) {
-    guard presentationScenario != nil else { return }
+    guard presentationScenario != nil || recordsGestures else { return }
     recordAction("add:" + emoji, id: messageID)
     guard let index = messages.firstIndex(where: { $0.id == messageID }),
       !messages[index].reactions.contains(where: { $0.emoji == emoji && $0.isFromCurrentUser }) else { return }
@@ -458,6 +477,19 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
       message.isTombstone = row.kind == .tombstone
       return message
     }
+  }
+
+  /// Lets reactions and replies act on the bubbles transcript, and adds a row
+  /// with an inline link so a link tap can be checked against the double-tap.
+  func configureGestures() {
+    recordsGestures = true
+    var link = MessagesViewportFixtureMessage(
+      id: "gesture-link", text: "Menu is at https://catbird.blue/menu if you want it",
+      senderID: MessagesBubblesFixtureScript.peerDID, senderDisplayName: "Local peer",
+      isFromCurrentUser: false
+    )
+    link.sentAt = Date()
+    messages.append(link)
   }
 
   // MARK: Motion scenario

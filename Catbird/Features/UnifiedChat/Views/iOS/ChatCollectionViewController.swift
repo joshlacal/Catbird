@@ -99,7 +99,12 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var transcriptPlan = ChatTranscriptPlan.empty
   /// The one message whose exact time is showing under its bubble, if any.
   private let timeReveal = ChatTimeRevealModel()
+  private let menuLift = ChatMessageMenuLift()
+  /// The lifted bubble's snapshot, reused for the dismissal preview because the
+  /// bubble itself is hidden while its menu is open.
+  private var menuPreviewSnapshot: (identity: ChatMessageMenuIdentity, view: UIView)?
   private var backgroundTap: ChatTranscriptBackgroundTap?
+  private let swipeToReply = ChatSwipeToReplyController()
   private var lastSnapshotItems: [Item] = []
   private var lastOldestMessageID: String?
   private var lastMessageCount: Int = 0
@@ -261,6 +266,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     connectNavigationScrolling()
+    swipeToReply.yieldNavigationGestures(of: navigationController)
     embedPrefetchAdmission.update(
       isVisible: true, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
     )
@@ -400,6 +406,36 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
     backgroundTap.attach(to: collectionView)
     self.backgroundTap = backgroundTap
+
+    swipeToReply.resolveTarget = { [weak self] point in self?.swipeReplyTarget(at: point) }
+    swipeToReply.onReply = { [weak self] messageID in
+      guard let self, let message = self.dataSource.message(for: messageID) else { return }
+      self.onReply?(message)
+    }
+    swipeToReply.attach(to: collectionView)
+  }
+
+  /// A row under `point` that may be swiped to reply: a real message that can
+  /// be named in a reply, in a chat that supports replies, with no menu open.
+  private func swipeReplyTarget(at point: CGPoint) -> ChatSwipeToReplyController.Target? {
+    guard onReply != nil, activeMessageMenuIdentity == nil,
+          let indexPath = collectionView.indexPathForItem(at: point),
+          case .message(let messageID)? = diffableDataSource.itemIdentifier(for: indexPath),
+          let message = dataSource.message(for: messageID),
+          message.canReply, !message.isTombstone, !message.isSystemMessage,
+          let anchor = menuAnchor(messageID: messageID) else { return nil }
+    return .init(messageID: messageID, cell: anchor.cell, isOutgoing: message.isFromCurrentUser, bubbleFrame: anchor.rect)
+  }
+
+  /// Reactions from the menu, a chip or a double-tap: one soft tick, then the data source.
+  private func applyReaction(messageID: String, emoji: String, toggle: Bool) {
+    PlatformHaptics.soft()
+    if toggle {
+      dataSource.toggleReaction(messageID: messageID, emoji: emoji)
+    } else {
+      dataSource.addReaction(messageID: messageID, emoji: emoji)
+    }
+    onReactionTapped?(messageID, emoji)
   }
 
   /// A tap outside the bubble whose time is showing closes it. Taps on any
@@ -458,16 +494,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               message: message,
               navigationPath: self.navigationPath,
               onReactionTapped: { emoji in
-                Task { @MainActor in
-                  self.dataSource.toggleReaction(messageID: messageID, emoji: emoji)
-                  self.onReactionTapped?(messageID, emoji)
-                }
+                Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: true) }
               },
               onAddReaction: { emoji in
-                Task { @MainActor in
-                  self.dataSource.addReaction(messageID: messageID, emoji: emoji)
-                  self.onReactionTapped?(messageID, emoji)
-                }
+                Task { @MainActor in self.applyReaction(messageID: messageID, emoji: emoji, toggle: false) }
               },
               onRequestEmojiPicker: { requestedMessageID in
                 self.onRequestEmojiPicker?(requestedMessageID)
@@ -511,7 +541,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               showSenderName: self.dataSource.isGroupConversation,
               groupPosition: self.transcriptPlan.position(for: messageID),
               ownsStatusLine: self.transcriptPlan.ownsStatusLine(messageID),
-              timeReveal: self.timeReveal
+              timeReveal: self.timeReveal,
+              onDoubleTapReaction: { [weak self] emoji in
+                self?.applyReaction(messageID: messageID, emoji: emoji, toggle: true)
+              },
+              menuLift: self.menuLift
             )
             // Quoted posts and avatars in a bubble read the moderation policy from
             // the environment; without it they would use the fail-closed policy.
@@ -1092,6 +1126,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     messageMenuGeneration = UUID()
     pendingMessageMenuAction = nil
     activeMessageMenuIdentity = nil
+    menuLift.liftedMessageID = nil
+    menuPreviewSnapshot = nil
     collectionView?.contextMenuInteraction?.dismissMenu()
     messageActionsController?.dismiss(animated: false)
     messageActionsController = nil
@@ -1220,46 +1256,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   private func nativeMessageMenu(for identity: ChatMessageMenuIdentity) -> UIMenu? {
-    guard let message = message(for: identity) else { return nil }
-    let actions = menuActions(for: message)
-    func nativeAction(_ action: ChatMessageMenuAction) -> UIAction {
-      let image: UIImage?
-      if case .reaction(let emoji) = action {
-        let size = CGSize(width: 30, height: 30)
-        image = UIGraphicsImageRenderer(size: size).image { _ in
-          (emoji as NSString).draw(at: CGPoint(x: 1, y: 0), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
-        }.withRenderingMode(.alwaysOriginal)
-      } else {
-        image = action.symbolName.flatMap { UIImage(systemName: $0) }
-      }
-      return UIAction(
-        title: action.title,
-        image: image,
-        identifier: UIAction.Identifier(action.identifier),
-        attributes: action.isDestructive ? [.destructive] : []
-      ) { [weak self] _ in
-        self?.selectMessageMenuAction(action, identity: identity)
-      }
+    guard let message = message(for: identity), let appState else { return nil }
+    return ChatMessageNativeMenu.make(
+      actions: menuActions(for: message),
+      reactedEmojis: ChatQuickReaction.reactedEmojis(on: message),
+      fontManager: appState.fontManager
+    ) { [weak self] action in
+      self?.selectMessageMenuAction(action, identity: identity)
     }
-    let reactions = actions.filter { if case .reaction = $0 { return true }; return false }
-    // Keep each native compact group within one row. A six-item group can
-    // overflow into full-size image-and-title rows for its remaining actions.
-    let reactionMenus: [UIMenuElement] = stride(from: 0, to: reactions.count, by: 3).map { startIndex in
-      let groupIdentifier = startIndex == 0
-        ? "chat.message.reactions"
-        : "chat.message.reactions.\(startIndex / 3 + 1)"
-      let menu = UIMenu(
-        title: "", identifier: UIMenu.Identifier(groupIdentifier), options: .displayInline,
-        children: reactions[startIndex..<min(startIndex + 3, reactions.count)].map(nativeAction)
-      )
-      menu.preferredElementSize = .small
-      return menu
-    }
-    let otherActions = actions.filter { if case .reaction = $0 { return false }; return true }
-    return UIMenu(
-      title: "", identifier: UIMenu.Identifier("chat.message.actions"),
-      children: reactionMenus + otherActions.map(nativeAction)
-    )
   }
 
   func collectionView(
@@ -1283,16 +1287,27 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           message(for: identifier.identity) != nil,
           case .message(let messageID)? = diffableDataSource.itemIdentifier(for: indexPath),
           messageID == identifier.identity.messageID,
-          let anchor = menuAnchor(messageID: messageID),
-          let snapshot = anchor.cell.contentView.resizableSnapshotView(
-            from: anchor.rect, afterScreenUpdates: false, withCapInsets: .zero
-          ) else { return nil }
+          let anchor = menuAnchor(messageID: messageID) else { return nil }
+    let snapshot: UIView
+    if let cached = menuPreviewSnapshot, cached.identity == identifier.identity {
+      snapshot = cached.view
+    } else {
+      guard let fresh = anchor.cell.contentView.resizableSnapshotView(
+        from: anchor.rect, afterScreenUpdates: false, withCapInsets: .zero
+      ) else { return nil }
+      menuPreviewSnapshot = (identifier.identity, fresh)
+      snapshot = fresh
+    }
     let parameters = UIPreviewParameters()
     parameters.backgroundColor = .clear
-    parameters.visiblePath = ChatBubbleShape.bezierPath(
+    let outline = ChatBubbleShape.bezierPath(
       in: CGRect(origin: .zero, size: anchor.rect.size), corners: anchor.view.corners,
       isRightToLeft: anchor.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     )
+    // The lifted shadow follows the same grouped outline as the clip, so no
+    // rectangular edge shows around a bubble with tight corners.
+    parameters.visiblePath = outline
+    parameters.shadowPath = outline
     let target = UIPreviewTarget(
       container: anchor.cell.contentView,
       center: CGPoint(x: anchor.rect.midX, y: anchor.rect.midY)
@@ -1311,6 +1326,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let identity = identifier.identity
     guard let message = message(for: identity) else { return }
     activeMessageMenuIdentity = identity
+    menuLift.liftedMessageID = identity.messageID
     onMessageLongPress?(message)
   }
 
@@ -1322,7 +1338,12 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     guard let identifier = configuration.identifier as? ChatMessageMenuConfigurationIdentifier else { return }
     let identity = identifier.identity
     let complete = { [weak self] in
-      guard let self, self.activeMessageMenuIdentity == identity else { return }
+      guard let self else { return }
+      if self.menuLift.liftedMessageID == identity.messageID {
+        self.menuLift.liftedMessageID = nil
+        self.menuPreviewSnapshot = nil
+      }
+      guard self.activeMessageMenuIdentity == identity else { return }
       self.activeMessageMenuIdentity = nil
       let pending = self.pendingMessageMenuAction
       self.pendingMessageMenuAction = nil
@@ -1378,8 +1399,12 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           let message = message(for: identity), menuActions(for: message).contains(action) else { return }
     switch action {
     case .reaction(let emoji):
-      dataSource.addReaction(messageID: identity.messageID, emoji: emoji)
-      onReactionTapped?(identity.messageID, emoji)
+      // A reaction the user already chose shows selected in the palette;
+      // picking it again takes it back.
+      applyReaction(
+        messageID: identity.messageID, emoji: emoji,
+        toggle: ChatQuickReaction.picksRemove(emoji, on: message)
+      )
     case .moreReactions:
       onRequestEmojiPicker?(identity.messageID)
     case .reply:
