@@ -18,13 +18,17 @@ struct ScenePeekSheet: View {
   let onMemberAppear: (String) -> Void
   let onClose: () -> Void
 
+  @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  /// Profiles opened from account rows push here, so the sheet (and every selection in it)
+  /// stays put underneath and Back returns to the preview.
+  @State private var path = NavigationPath()
 
   private var isPicked: Bool { selectionWeight >= 1 }
   private var isBoosted: Bool { selectionWeight >= 2 }
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       ScrollView(.vertical) {
         LazyVStack(alignment: .leading, spacing: Space.xl) {
           headerCard
@@ -57,6 +61,14 @@ struct ScenePeekSheet: View {
           Button("Done", action: onClose)
             .accessibilityIdentifier("intel.peek.done")
         }
+      }
+      .navigationDestination(for: NavigationDestination.self) { destination in
+        NavigationHandler.viewForDestination(
+          destination,
+          path: $path,
+          appState: appState,
+          selectedTab: .constant(0)
+        )
       }
     }
     .accessibilityIdentifier("intel.peek.sheet")
@@ -171,6 +183,7 @@ struct ScenePeekSheet: View {
         profilesByDID: profilesByDID,
         isAccountSelected: isAccountSelected,
         onTogglePinAuthor: onTogglePinAuthor,
+        onOpenProfile: { did in path.append(NavigationDestination.profile(did)) },
         onMemberAppear: onMemberAppear
       )
     }
