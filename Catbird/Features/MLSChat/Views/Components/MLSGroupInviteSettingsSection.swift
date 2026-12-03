@@ -84,10 +84,10 @@ enum MLSInviteMaxUsesPreset: String, CaseIterable, Identifiable, Sendable {
 
   func resolvedMaxUses(customInput: String) -> UInt32? {
     switch self {
-    case .unlimited: nil
-    case .five: 5
-    case .ten: 10
-    case .twentyFive: 25
+    case .unlimited: return nil
+    case .five: return 5
+    case .ten: return 10
+    case .twentyFive: return 25
     case .custom:
       guard let parsed = UInt32(customInput.trimmingCharacters(in: .whitespacesAndNewlines)),
             (1 ... 100).contains(parsed) else {
