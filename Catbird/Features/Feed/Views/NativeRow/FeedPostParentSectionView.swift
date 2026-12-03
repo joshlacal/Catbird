@@ -198,6 +198,7 @@ final class FeedPostParentSectionView: UIView {
     textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
     textView.onOpenLink = actions.openLink
+    textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
     let activeEmbedViews = configureEmbed(
       content.embed,
@@ -255,6 +256,7 @@ final class FeedPostParentSectionView: UIView {
     quoteCardView?.prepareForReuse()
     quoteCardView?.isHidden = true
     textView.onOpenLink = nil
+    textView.linkPreviewBrowser = nil
     actionBar.actions = nil
     cachedActionBarActions = nil
     optionsButton.makeItems = nil
@@ -368,6 +370,7 @@ final class FeedPostParentSectionView: UIView {
       card.frame = local(extLayout.frame)
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -383,6 +386,7 @@ final class FeedPostParentSectionView: UIView {
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -408,6 +412,7 @@ final class FeedPostParentSectionView: UIView {
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
 
       active.append(grid)

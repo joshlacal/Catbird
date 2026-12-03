@@ -12,11 +12,13 @@ import OSLog
 public struct StarterPackWizardView: View {
     public enum WizardMode {
         case create
+        /// Creates a pack pre-filled with a list's name, description, and people.
+        case createFromList(AppBskyGraphDefs.ListView)
         case edit(existingPack: AppBskyGraphDefs.StarterPackView)
         
         public var title: String {
             switch self {
-            case .create:
+            case .create, .createFromList:
                 return String(localized: "New Starter Pack", comment: "Navigation title when creating a new starter pack.")
             case .edit:
                 return String(localized: "Edit Starter Pack", comment: "Navigation title when editing an existing starter pack.")
@@ -48,6 +50,8 @@ public struct StarterPackWizardView: View {
     
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     @State private var currentStep: WizardStep = .details
     @State private var draft: StarterPackDraft = StarterPackDraft()
@@ -72,22 +76,22 @@ public struct StarterPackWizardView: View {
             VStack(spacing: 0) {
                 // Step Indicator Bar
                 stepIndicator
-                    .padding(.vertical, 8)
+                    .padding(.vertical, Space.sm)
                 
                 if isPreloadingEdit {
-                    VStack(spacing: 16) {
+                    VStack(spacing: Space.lg) {
                         ProgressView()
                             .controlSize(.large)
-                        Text("Loading starter pack details…")
+                        Text(loadingMessage)
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(theme.text(.secondary))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if preloadFailed {
                     ContentUnavailableView {
-                        Label("Couldn’t Load Starter Pack", systemImage: "exclamationmark.triangle")
+                        Label(preloadFailureTitle, systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text("Couldn’t load this starter pack’s people. Check your connection and try again.")
+                        Text(preloadFailureMessage)
                     } actions: {
                         Button("Try Again") {
                             Task { await preloadEditStateIfNeeded() }
@@ -144,37 +148,38 @@ public struct StarterPackWizardView: View {
     private var navigationTitle: String {
         mode.title
     }
+
+    private var loadingMessage: String {
+        if case .createFromList = mode {
+            return String(localized: "Loading the list’s people…", comment: "Progress message while loading list members to pre-fill a new starter pack.")
+        }
+        return String(localized: "Loading starter pack details…", comment: "Progress message while loading an existing starter pack for editing.")
+    }
+
+    private var preloadFailureTitle: String {
+        if case .createFromList = mode {
+            return String(localized: "Couldn’t Load List", comment: "Title when loading a list's members to pre-fill a starter pack fails.")
+        }
+        return String(localized: "Couldn’t Load Starter Pack", comment: "Title when loading an existing starter pack for editing fails.")
+    }
+
+    private var preloadFailureMessage: String {
+        if case .createFromList = mode {
+            return String(localized: "Couldn’t load this list’s people. Check your connection and try again.", comment: "Message when loading a list's members to pre-fill a starter pack fails.")
+        }
+        return String(localized: "Couldn’t load this starter pack’s people. Check your connection and try again.", comment: "Message when loading an existing starter pack's members fails.")
+    }
     
     // MARK: - Step Indicator
     
+    /// Shows every step's title when they fit on one line, and only the current step's title when
+    /// they don't (large Dynamic Type sizes), so a title never wraps mid-word.
     private var stepIndicator: some View {
-        HStack(spacing: 12) {
-            ForEach(WizardStep.allCases) { step in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(step.rawValue <= currentStep.rawValue ? Color.accentColor : Color.gray.opacity(0.3))
-                        .frame(width: 22, height: 22)
-                        .overlay(
-                            Text(step.rawValue + 1, format: .number)
-                                .appFont(AppTextRole.caption2)
-                                .fontWeight(.bold)
-                                .foregroundColor(step.rawValue <= currentStep.rawValue ? .white : .secondary)
-                        )
-                    
-                    Text(step.title)
-                        .appFont(AppTextRole.caption)
-                        .fontWeight(step == currentStep ? .bold : .regular)
-                        .foregroundColor(step == currentStep ? .primary : .secondary)
-                }
-                
-                if step.rawValue < WizardStep.allCases.count - 1 {
-                    Rectangle()
-                        .fill(step.rawValue < currentStep.rawValue ? Color.accentColor : Color.gray.opacity(0.3))
-                        .frame(height: 2)
-                }
-            }
+        ViewThatFits(in: .horizontal) {
+            stepRow(showsAllTitles: true)
+            stepRow(showsAllTitles: false)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, Space.xxl)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             Text(
@@ -184,13 +189,43 @@ public struct StarterPackWizardView: View {
         )
     }
     
+    private func stepRow(showsAllTitles: Bool) -> some View {
+        HStack(spacing: Space.md) {
+            ForEach(WizardStep.allCases) { step in
+                let isReached = step.rawValue <= currentStep.rawValue
+                HStack(spacing: Space.sm) {
+                    Text(step.rawValue + 1, format: .number)
+                        .appFont(AppTextRole.caption2.weight(.bold))
+                        .foregroundStyle(isReached ? theme.onAccent : theme.text(.secondary))
+                        .frame(width: AvatarSize.xs, height: AvatarSize.xs)
+                        .background(isReached ? theme.accentChrome : theme.surface(.elevated), in: Circle())
+
+                    if showsAllTitles || step == currentStep {
+                        Text(step.title)
+                            .appFont(step == currentStep ? AppTextRole.caption.weight(.semibold) : AppTextRole.caption)
+                            .foregroundStyle(step == currentStep ? theme.text(.primary) : theme.text(.secondary))
+                            .lineLimit(1)
+                    }
+                }
+                .fixedSize()
+
+                if step.rawValue < WizardStep.allCases.count - 1 {
+                    Capsule()
+                        .fill(step.rawValue < currentStep.rawValue ? theme.accentChrome : theme.border(.subtle))
+                        .frame(minWidth: Space.lg, maxWidth: .infinity)
+                        .frame(height: Space.hairline)
+                }
+            }
+        }
+    }
+
     // MARK: - Bottom Action Bar
-    
+
     private var bottomBar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Space.lg) {
             if currentStep.rawValue > 0 {
                 Button {
-                    withAnimation {
+                    Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
                         if let prevStep = WizardStep(rawValue: currentStep.rawValue - 1) {
                             currentStep = prevStep
                         }
@@ -216,7 +251,7 @@ public struct StarterPackWizardView: View {
                 .disabled(!draft.isValid || isSubmitting || isEditStateUnavailable)
             } else {
                 Button {
-                    withAnimation {
+                    Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
                         if let nextStep = WizardStep(rawValue: currentStep.rawValue + 1) {
                             currentStep = nextStep
                         }
@@ -228,17 +263,17 @@ public struct StarterPackWizardView: View {
                 .disabled(!isCurrentStepValid || isEditStateUnavailable)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color.systemBackground)
-        .overlay(
-            Divider(), alignment: .top
-        )
+        .padding(.horizontal, Space.xl)
+        .padding(.vertical, Space.md)
+        .background(theme.surface(.canvas))
+        .overlay(alignment: .top) {
+            CatbirdHairline()
+        }
     }
     
     private var submitButtonTitle: String {
         switch mode {
-        case .create:
+        case .create, .createFromList:
             return String(localized: "Create Starter Pack", comment: "Action button to publish a new starter pack.")
         case .edit:
             return String(localized: "Save Changes", comment: "Action button to save edits to an existing starter pack.")
@@ -265,7 +300,44 @@ public struct StarterPackWizardView: View {
     // MARK: - Preloading for Edit Mode
     
     private func preloadEditStateIfNeeded() async {
-        guard case .edit(let pack) = mode else { return }
+        switch mode {
+        case .create:
+            return
+        case .createFromList(let list):
+            await preloadFromList(list)
+        case .edit(let pack):
+            await preloadFromExistingPack(pack)
+        }
+    }
+
+    /// Seeds a new pack from a list. The list's first 150 people are included, the most a
+    /// starter pack can hold.
+    private func preloadFromList(_ list: AppBskyGraphDefs.ListView) async {
+        guard let client = appState.atProtoClient else { return }
+
+        isPreloadingEdit = true
+        preloadFailed = false
+        defer { isPreloadingEdit = false }
+
+        do {
+            let items = try await StarterPackService.shared.fetchAllMembers(client: client, listUri: list.uri)
+            var seen = Set<String>()
+            let profiles = items
+                .map { Self.basicProfile(from: $0.subject) }
+                .filter { seen.insert($0.did.didString()).inserted }
+            self.draft = StarterPackDraft(
+                name: String(list.name.prefix(StarterPackDraft.maxNameLength)),
+                description: String((list.description ?? "").prefix(StarterPackDraft.maxDescriptionLength)),
+                profiles: Array(profiles.prefix(StarterPackDraft.maxProfilesCount)),
+                feeds: []
+            )
+        } catch {
+            logger.error("Failed to load list members for a new starter pack: \(error.localizedDescription)")
+            preloadFailed = true
+        }
+    }
+
+    private func preloadFromExistingPack(_ pack: AppBskyGraphDefs.StarterPackView) async {
         guard let client = appState.atProtoClient else { return }
         
         isPreloadingEdit = true
@@ -281,30 +353,14 @@ public struct StarterPackWizardView: View {
             initialDesc = starterpack.description ?? ""
         }
         
-        var initialFeeds: [AppBskyFeedDefs.GeneratorView] = pack.feeds ?? []
+        let initialFeeds: [AppBskyFeedDefs.GeneratorView] = pack.feeds ?? []
         var initialProfiles: [AppBskyActorDefs.ProfileViewBasic] = []
         
         // Fetch all list items
         if let listUri = pack.list?.uri {
             do {
                 let items = try await StarterPackService.shared.fetchAllMembers(client: client, listUri: listUri)
-                initialProfiles = items.map { item in
-                    let subject = item.subject
-                    return AppBskyActorDefs.ProfileViewBasic(
-                        did: subject.did,
-                        handle: subject.handle,
-                        displayName: subject.displayName,
-                        pronouns: subject.pronouns,
-                        avatar: subject.avatar,
-                        associated: subject.associated,
-                        viewer: subject.viewer,
-                        labels: subject.labels,
-                        createdAt: subject.createdAt,
-                        verification: subject.verification,
-                        status: subject.status,
-                        debug: subject.debug
-                    )
-                }
+                initialProfiles = items.map { Self.basicProfile(from: $0.subject) }
             } catch {
                 logger.error("Failed to preload starter pack members: \(error.localizedDescription)")
                 preloadFailed = true
@@ -317,6 +373,23 @@ public struct StarterPackWizardView: View {
             description: initialDesc,
             profiles: initialProfiles,
             feeds: initialFeeds
+        )
+    }
+
+    private static func basicProfile(from subject: AppBskyActorDefs.ProfileView) -> AppBskyActorDefs.ProfileViewBasic {
+        AppBskyActorDefs.ProfileViewBasic(
+            did: subject.did,
+            handle: subject.handle,
+            displayName: subject.displayName,
+            pronouns: subject.pronouns,
+            avatar: subject.avatar,
+            associated: subject.associated,
+            viewer: subject.viewer,
+            labels: subject.labels,
+            createdAt: subject.createdAt,
+            verification: subject.verification,
+            status: subject.status,
+            debug: subject.debug
         )
     }
     
@@ -344,7 +417,7 @@ public struct StarterPackWizardView: View {
         
         do {
             switch mode {
-            case .create:
+            case .create, .createFromList:
                 logger.info("Creating starter pack...")
                 let packUri = try await StarterPackService.shared.createStarterPack(
                     client: client,

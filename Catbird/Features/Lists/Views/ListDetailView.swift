@@ -242,6 +242,7 @@ struct ListDetailView: View {
   @State private var isPreparingEncryptedGroup = false
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
+  @State private var starterPackSourceList: AppBskyGraphDefs.ListView?
   @Binding var path: NavigationPath
   
   let listURIString: String
@@ -404,6 +405,15 @@ struct ListDetailView: View {
     .sheet(isPresented: $isShowingReportSheet) {
       reportSheet(viewModel: viewModel)
     }
+    .sheet(item: Binding(
+      get: { starterPackSourceList.map(StarterPackSource.init) },
+      set: { if $0 == nil { starterPackSourceList = nil } }
+    )) { source in
+      StarterPackWizardView(mode: .createFromList(source.list)) { uri in
+        path.append(NavigationDestination.starterPack(uri))
+      }
+      .applyAppStateEnvironment(appState)
+    }
     .sheet(item: $encryptedGroupPrefill) { prefill in
       NewConversationView(initialGroupPrefill: prefill)
         .platformAgeProtected(.groupMessaging)
@@ -449,6 +459,21 @@ struct ListDetailView: View {
       } label: {
         Label("Manage Members", systemImage: "person.2.badge.gearshape")
       }
+
+      if let listDetails = viewModel.listDetails,
+         listDetails.purpose == .appbskygraphdefscuratelist,
+         !usesLocalNavigation {
+        Button {
+          starterPackSourceList = listDetails
+        } label: {
+          Label {
+            Text("Make Starter Pack", comment: "Menu action that creates a starter pack from the people on a list.")
+          } icon: {
+            Image(systemName: "person.3.sequence")
+          }
+        }
+        .disabled((listDetails.listItemCount ?? 0) == 0)
+      }
     }
     
     if let listDetails = viewModel.listDetails,
@@ -467,7 +492,7 @@ struct ListDetailView: View {
       Label("Refresh", systemImage: "arrow.clockwise")
     }
 
-    if viewModel.listDetails != nil {
+    if viewModel.listDetails != nil, !viewModel.isOwnList {
       Divider()
       Button {
         isShowingReportSheet = true
@@ -721,7 +746,7 @@ struct ListDetailView: View {
     do {
       var collected: [AppBskyActorDefs.ProfileView] = []
       var seenDIDs = Set<String>()
-      var cursor: String? = nil
+      var cursor: String?
       // Fetch up to 100 non-self members so we accurately detect >99 overflow.
       while collected.count <= MLSGroupSmartSplit.maxGroupParticipants {
         let page = try await appState.listManager.getListMembersPage(
@@ -773,4 +798,12 @@ struct ListDetailView: View {
     )
   }
   .previewWithAuthenticatedState()
+}
+
+// MARK: - Starter Pack Source
+
+/// Identifies the list a new starter pack is seeded from, for sheet presentation.
+private struct StarterPackSource: Identifiable {
+  let list: AppBskyGraphDefs.ListView
+  var id: String { list.uri.uriString() }
 }

@@ -9,75 +9,57 @@ import SwiftUI
 import Petrel
 
 struct StarterPackDetailsStep: View {
-    @Binding var draft: StarterPackDraft
-    @FocusState private var isNameFocused: Bool
-    
-    var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Name", comment: "Field label for starter pack name.")
-                            .appFont(AppTextRole.headline)
-                        Spacer()
-                        Text(verbatim: "\(draft.trimmedName.count.formatted(.number))/\(StarterPackDraft.maxNameLength.formatted(.number))")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(draft.trimmedName.count > StarterPackDraft.maxNameLength ? .red : .secondary)
-                    }
-                    
-                    TextField("e.g., iOS Developers, Artists, Friends", text: $draft.name)
-                        .focused($isNameFocused)
-                        .autocorrectionDisabled()
-                        .platformTextInputCapitalization(.words)
-                        .onChange(of: draft.name) { _, newValue in
-                            if newValue.count > StarterPackDraft.maxNameLength {
-                                draft.name = String(newValue.prefix(StarterPackDraft.maxNameLength))
-                            }
-                        }
-                    
-                    if draft.trimmedName.isEmpty {
-                        Text("A name is required.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Pack Details")
-            } footer: {
-                Text("Give your starter pack a descriptive name that helps people find what they're looking for.")
-            }
-            
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Description", comment: "Field label for starter pack description.")
-                            .appFont(AppTextRole.headline)
-                        Spacer()
-                        Text(verbatim: "\(draft.description.count.formatted(.number))/\(StarterPackDraft.maxDescriptionLength.formatted(.number))")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(draft.description.count > StarterPackDraft.maxDescriptionLength ? .red : .secondary)
-                    }
-                    
-                    TextEditor(text: $draft.description)
-                        .frame(minHeight: 100)
-                        .onChange(of: draft.description) { _, newValue in
-                            if newValue.count > StarterPackDraft.maxDescriptionLength {
-                                draft.description = String(newValue.prefix(StarterPackDraft.maxDescriptionLength))
-                            }
-                        }
-                }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Description (Optional)")
-            } footer: {
-                Text("Explain who is in this pack and why someone should follow them.")
-            }
+  @Binding var draft: StarterPackDraft
+  @FocusState private var focusedField: Field?
+  /// Becomes true on the first edit to the name, so a fresh form doesn't open on an error.
+  @State private var hasEditedName = false
+
+  private enum Field: Hashable {
+    case name
+    case description
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        ListFormTextField(
+          title: Text("Name", comment: "Field label for starter pack name."),
+          prompt: Text("e.g., iOS Developers, Artists, Friends", comment: "Placeholder for the starter pack name field."),
+          text: $draft.name,
+          characterLimit: StarterPackDraft.maxNameLength,
+          validationMessage: hasEditedName && draft.trimmedName.isEmpty
+            ? Text("A name is required.", comment: "Validation message when a starter pack name is empty.")
+            : nil
+        )
+        .onChange(of: draft.name) {
+          hasEditedName = true
         }
-        .onAppear {
-            if draft.name.isEmpty {
-                isNameFocused = true
-            }
-        }
+        .focused($focusedField, equals: .name)
+        .autocorrectionDisabled()
+        .platformTextInputCapitalization(.words)
+        .submitLabel(.next)
+        .onSubmit { focusedField = .description }
+
+        ListFormTextField(
+          title: Text("Description", comment: "Field label for starter pack description."),
+          prompt: Text("Who’s in this pack, and why follow them? (optional)", comment: "Placeholder for the starter pack description field."),
+          text: $draft.description,
+          characterLimit: StarterPackDraft.maxDescriptionLength,
+          axis: .vertical
+        )
+        .focused($focusedField, equals: .description)
+      } footer: {
+        Text(
+          "Starter packs are public. Anyone can see the pack and the people in it, and new Bluesky users can follow everyone at once.",
+          comment: "Footer explaining that starter packs are publicly visible."
+        )
+      }
     }
+    .scrollDismissesKeyboard(.interactively)
+    .onAppear {
+      if draft.name.isEmpty {
+        focusedField = .name
+      }
+    }
+  }
 }

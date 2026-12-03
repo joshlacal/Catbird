@@ -194,7 +194,7 @@ struct StarterPackProfilesStep: View {
                 .padding(.vertical, 30)
                 .listRowBackground(Color.clear)
             } else {
-                Section(footer: Text("Swipe or tap the trash icon to remove an account.")) {
+                Section(footer: Text("Swipe or tap ✕ to remove an account.", comment: "Hint below the selected people in a starter pack: swipe a row or tap its ✕ button to remove that person.")) {
                     ForEach(draft.profiles, id: \.did) { profile in
                         HStack(spacing: 12) {
                             AsyncProfileImage(

@@ -326,6 +326,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
     textView.onOpenLink = actions.openLink
+    textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
     // Optional native embeds (1–4 images, external link card, quote card, or recordWithMedia).
     let activeEmbedViews = configureEmbed(
@@ -430,6 +431,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.frame = extLayout.frame
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -445,6 +447,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       active.append(card)
 
@@ -470,6 +473,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
 
       active.append(grid)
@@ -586,6 +590,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     quoteCardView?.prepareForReuse()
     quoteCardView?.isHidden = true
     textView.onOpenLink = nil
+    textView.linkPreviewBrowser = nil
     actionBar.actions = nil
     cachedActionBarActions = nil
     optionsButton.makeItems = nil

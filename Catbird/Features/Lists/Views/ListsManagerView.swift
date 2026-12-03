@@ -15,12 +15,17 @@ final class ListsManagerViewModel {
   var userLists: [AppBskyGraphDefs.ListView] = [] {
     didSet { updateProjections() }
   }
+  /// The account's own starter packs. Only loaded when the screen isn't filtered by purpose.
+  var starterPacks: [AppBskyGraphDefs.StarterPackViewBasic] = [] {
+    didSet { updateProjections() }
+  }
   // State
   var isLoading = false
   var isRefreshing = false
   var errorMessage: String?
   var showingError = false
   var showingCreateList = false
+  var showingCreateStarterPack = false
   var showingDeleteConfirmation = false
   var listToDelete: AppBskyGraphDefs.ListView?
   
@@ -41,6 +46,15 @@ final class ListsManagerViewModel {
   
   private(set) var hasLists: Bool = false
   private(set) var sections: [ListSection] = []
+  private(set) var filteredStarterPacks: [AppBskyGraphDefs.StarterPackViewBasic] = []
+
+  var showsStarterPacks: Bool { purposeFilter == nil }
+
+  /// True when there are no lists or starter packs to show, before search filtering.
+  var isEmpty: Bool { !hasLists && starterPacks.isEmpty }
+
+  /// True when a search matched nothing.
+  var hasNoSearchResults: Bool { sections.isEmpty && filteredStarterPacks.isEmpty }
   
   var filteredLists: [AppBskyGraphDefs.ListView] {
     sections.flatMap(\.lists)
@@ -110,6 +124,14 @@ final class ListsManagerViewModel {
       ))
     }
     sections = result
+
+    filteredStarterPacks = starterPacks.filter { pack in
+      guard !searchLower.isEmpty else { return true }
+      guard case .knownType(let value) = pack.record,
+            let record = value as? AppBskyGraphStarterpack else { return false }
+      return record.name.localizedCaseInsensitiveContains(searchLower)
+        || (record.description?.localizedCaseInsensitiveContains(searchLower) ?? false)
+    }
   }
   
   // MARK: - Initialization
@@ -130,9 +152,10 @@ final class ListsManagerViewModel {
     errorMessage = nil
     
     do {
+      async let packs: Void = loadStarterPacks()
       userLists = try await appState.listManager.loadUserLists()
       logger.info("Loaded \(self.userLists.count) user lists")
-      
+      await packs
     } catch {
       logger.error("Failed to load user lists: \(error.localizedDescription)")
       errorMessage = error.localizedDescription
@@ -149,9 +172,10 @@ final class ListsManagerViewModel {
     isRefreshing = true
     
     do {
+      async let packs: Void = loadStarterPacks()
       userLists = try await appState.listManager.loadUserLists(forceRefresh: true)
       logger.info("Refreshed \(self.userLists.count) user lists")
-      
+      await packs
     } catch {
       logger.error("Failed to refresh user lists: \(error.localizedDescription)")
       errorMessage = error.localizedDescription
@@ -161,6 +185,27 @@ final class ListsManagerViewModel {
     isRefreshing = false
   }
   
+  /// Loads the account's starter packs. A failure leaves the section as it was; lists still load.
+  @MainActor
+  func loadStarterPacks() async {
+    guard showsStarterPacks, let client = appState.atProtoClient else { return }
+    do {
+      let params = AppBskyGraphGetActorStarterPacks.Parameters(
+        actor: try ATIdentifier(string: appState.userDID),
+        limit: 100,
+        cursor: nil
+      )
+      let (responseCode, output) = try await client.app.bsky.graph.getActorStarterPacks(input: params)
+      guard responseCode == 200, let packs = output?.starterPacks else {
+        logger.warning("Failed to load starter packs: HTTP \(responseCode)")
+        return
+      }
+      starterPacks = packs
+    } catch {
+      logger.error("Failed to load starter packs: \(error.localizedDescription)")
+    }
+  }
+
   /// Picks up lists created from this screen, which `ListManager` adds to its cache.
   @MainActor
   func syncFromCache() {
@@ -247,12 +292,38 @@ private struct ListsManagerContent: View {
     content
       .toolbar {
         ToolbarItem(placement: .primaryAction) {
-          Button {
-            viewModel.showingCreateList = true
-          } label: {
-            Image(systemName: "plus")
+          if viewModel.showsStarterPacks {
+            Menu {
+              Button {
+                viewModel.showingCreateList = true
+              } label: {
+                Label {
+                  Text("New List", comment: "Menu action to create a new list.")
+                } icon: {
+                  Image(systemName: "list.bullet")
+                }
+              }
+              Button {
+                viewModel.showingCreateStarterPack = true
+              } label: {
+                Label {
+                  Text("New Starter Pack", comment: "Menu action to create a new starter pack.")
+                } icon: {
+                  Image(systemName: "person.3.sequence")
+                }
+              }
+            } label: {
+              Image(systemName: "plus")
+            }
+            .accessibilityLabel(Text("Create", comment: "Accessibility label for the menu that creates a list or starter pack."))
+          } else {
+            Button {
+              viewModel.showingCreateList = true
+            } label: {
+              Image(systemName: "plus")
+            }
+            .accessibilityLabel(Text("New Moderation List", comment: "Accessibility label for the button that creates a moderation list."))
           }
-          .accessibilityLabel("New List")
         }
       }
       .listLocalNavigationDestination($localDestination)
@@ -268,9 +339,9 @@ private struct ListsManagerContent: View {
     if viewModel.isLoading && viewModel.userLists.isEmpty {
       ProgressView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if !viewModel.hasLists {
+    } else if viewModel.isEmpty {
       emptyStateView
-    } else if viewModel.sections.isEmpty {
+    } else if viewModel.hasNoSearchResults {
       ContentUnavailableView.search(text: viewModel.searchText)
     } else {
       listsView
@@ -288,13 +359,21 @@ private struct ListsManagerContent: View {
       if isHostedInSettings {
         Text("Create a moderation list to mute or block a group of accounts at once.")
       } else {
-        Text("Create your first list to organize and curate accounts.")
+        Text("Lists group accounts into a feed you can browse or pin. Starter packs help new people find who to follow. Both are public.")
       }
     } actions: {
       Button("Create List") {
         viewModel.showingCreateList = true
       }
       .buttonStyle(.catbird(.primary, size: .md))
+      if viewModel.showsStarterPacks {
+        Button {
+          viewModel.showingCreateStarterPack = true
+        } label: {
+          Text("New Starter Pack", comment: "Button to create a new starter pack from the empty lists screen.")
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -310,6 +389,22 @@ private struct ListsManagerContent: View {
               onDelete: { viewModel.confirmDelete(list) }
             )
           }
+        }
+      }
+
+      if !viewModel.filteredStarterPacks.isEmpty {
+        Section {
+          ForEach(viewModel.filteredStarterPacks, id: \.uri) { pack in
+            Button {
+              sceneContext.navigationManager.navigate(to: .starterPack(pack.uri))
+            } label: {
+              StarterPackRowView(pack: pack)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+          }
+        } header: {
+          Text("Starter Packs", comment: "Section header for the user's own starter packs on the lists screen.")
         }
       }
     }
@@ -336,6 +431,7 @@ private struct ListsManagerContent: View {
 
 /// Error and delete alerts plus the create-list sheet.
 private struct ListsManagerPresentations: ViewModifier {
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var viewModel: ListsManagerViewModel
   let isHostedInSettings: Bool
 
@@ -368,6 +464,12 @@ private struct ListsManagerPresentations: ViewModifier {
         viewModel.syncFromCache()
       }) {
         CreateListView(initialPurpose: isHostedInSettings ? .appbskygraphdefsmodlist : .appbskygraphdefscuratelist)
+      }
+      .sheet(isPresented: $viewModel.showingCreateStarterPack) {
+        StarterPackWizardView(mode: .create) { uri in
+          sceneContext.navigationManager.navigate(to: .starterPack(uri))
+          Task { await viewModel.loadStarterPacks() }
+        }
       }
   }
 }
