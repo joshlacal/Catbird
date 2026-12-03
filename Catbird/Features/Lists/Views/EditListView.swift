@@ -182,6 +182,10 @@ struct EditListView: View {
       .toolbar {
         toolbarContent
       }
+      // Edit List is pushed onto a navigation stack. Cancel is the only way back, so leaving
+      // with unsaved changes always goes through the discard prompt; hiding the system back
+      // button also turns off the edge-swipe back gesture.
+      .navigationBarBackButtonHidden(true)
       .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
       .task {
         guard viewModel == nil else { return }
