@@ -58,7 +58,6 @@ struct ProfileNavigationDestinationModifier: ViewModifier {
   }
 }
 
-
 extension EnvironmentValues {
   @Entry var compactProfileComposeAction: (@MainActor () -> Void)?
 }
@@ -76,11 +75,15 @@ struct CompactProfileComposeToolbar: ViewModifier {
     #if os(iOS) && !targetEnvironment(macCatalyst)
     content.toolbar {
       if horizontalSizeClass == .compact, profileDID == appState.userDID,
-        !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent), let compose
-      {
+        !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent), let compose {
         ToolbarItem(placement: .primaryAction) {
-          CatbirdIconButton(systemImage: "square.and.pencil", label: "New Post") {
+          // A plain glyph, like the profile's "…" menu: the bar supplies the
+          // Liquid Glass, so a filled accent circle here doubles the chrome.
+          Button {
             compose()
+          } label: {
+            Image(systemName: "square.and.pencil")
+              .accessibilityLabel("New Post")
           }
         }
       }

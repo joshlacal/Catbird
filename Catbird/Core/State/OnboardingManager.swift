@@ -101,6 +101,10 @@ final class OnboardingManager {
     public var communities: [PickedCommunity]
     public var topicLensSlugs: [String]
     public var customTopics: [String]
+    /// The topic feed URIs each custom topic matched when it was added, keyed by lowercased topic.
+    public var customTopicFeedURIs: [String: [String]]?
+    /// The Bluesky interest IDs each custom topic's search implied, keyed by lowercased topic.
+    public var customTopicInterestIDs: [String: [String]]?
     public var pinnedDIDs: [String]
     public var blueskyInterestIDs: [String]?
     public var followChoices: FollowChoices?
@@ -111,6 +115,8 @@ final class OnboardingManager {
       communities: [PickedCommunity] = [],
       topicLensSlugs: [String] = [],
       customTopics: [String] = [],
+      customTopicFeedURIs: [String: [String]]? = nil,
+      customTopicInterestIDs: [String: [String]]? = nil,
       pinnedDIDs: [String] = [],
       blueskyInterestIDs: [String]? = nil,
       followChoices: FollowChoices? = nil,
@@ -120,6 +126,8 @@ final class OnboardingManager {
       self.communities = communities
       self.topicLensSlugs = topicLensSlugs
       self.customTopics = customTopics
+      self.customTopicFeedURIs = customTopicFeedURIs
+      self.customTopicInterestIDs = customTopicInterestIDs
       self.pinnedDIDs = pinnedDIDs
       self.blueskyInterestIDs = blueskyInterestIDs
       self.followChoices = followChoices

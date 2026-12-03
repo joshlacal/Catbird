@@ -28,6 +28,8 @@ final class VideoCoordinator {
     [String: (model: VideoModel, player: AVPlayer, lastPlaybackTime: CMTime)] = [:]
   internal var visibleVideoIDs: Set<String> = []
   private var currentlyPlayingVideoId: String?
+  private var manuallyPlayingVideoID: String?
+  private var visiblePostDates: [String: Date] = [:]
   private var loopingWrappers: [String: LoopingPlayerWrapper] = [:]
   private var statusObservers: [String: Task<Void, Never>] = [:]
   private var playbackObservers: [String: NSKeyValueObservation] = [:]
@@ -243,6 +245,9 @@ final class VideoCoordinator {
   /// Mark a video for potential cleanup instead of immediate destruction
   func markForCleanup(_ modelId: String) {
     visibleVideoIDs.remove(modelId)
+    visiblePostDates.removeValue(forKey: modelId)
+    if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
+    updatePlaybackStates()
     guard activeVideos[modelId] != nil else { return }
     markedForCleanup.insert(modelId)
     preservedStreams[modelId] = Date()
@@ -293,13 +298,14 @@ final class VideoCoordinator {
   }
 
   /// Update visibility of a video model
-  func updateVisibility(_ isVisible: Bool, for modelId: String) {
+  func updateVisibility(_ isVisible: Bool, for modelId: String, postDate: Date? = nil) {
     // Cancel any pending visibility update tasks
     statusObservers[modelId]?.cancel()
 
     if isVisible {
       // For becoming visible, process immediately to avoid playback delays
       visibleVideoIDs.insert(modelId)
+      visiblePostDates[modelId] = postDate
       lastVisibleTimes[modelId] = Date()
       // Remove from cleanup queue if becoming visible again
       markedForCleanup.remove(modelId)
@@ -319,6 +325,8 @@ final class VideoCoordinator {
         guard !Task.isCancelled else { return }
 
         visibleVideoIDs.remove(modelId)
+        visiblePostDates.removeValue(forKey: modelId)
+        if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
         lastVisibleTimes[modelId] = Date()
         enforceLRUCap()
         // Don't immediately pause, let updatePlaybackStates handle it
@@ -355,6 +363,7 @@ final class VideoCoordinator {
     // Update states
     activeVideos[modelId]?.model.isPlaying = true
     currentlyPlayingVideoId = modelId
+    if !model.type.isGif { manuallyPlayingVideoID = modelId }
 
     // Ensure video is marked as visible
     visibleVideoIDs.insert(modelId)
@@ -445,17 +454,25 @@ final class VideoCoordinator {
       let visibleActiveIDs = self.visibleVideoIDs.filter { self.activeVideos[$0] != nil }
 
       let isGif = { (id: String) in self.activeVideos[id]?.model.type.isGif ?? false }
+      let preferredVideoID = self.manuallyPlayingVideoID ?? self.currentlyPlayingVideoId.flatMap { id in
+        self.pipActiveVideoIDs.contains(id) || self.fullscreenActiveVideoIDs.contains(id) ? id : nil
+      }
       let topVideoId = visibleActiveIDs
         .filter { !isGif($0) }
-        .sorted { id1, id2 in
-          let isPlaying1 = self.activeVideos[id1]?.player.timeControlStatus != .paused
-          let isPlaying2 = self.activeVideos[id2]?.player.timeControlStatus != .paused
-          if isPlaying1 != isPlaying2 {
-            return isPlaying1
-          }
-          return id1 < id2
+        .min { lhs, rhs in
+          let lhsPreferred = lhs == preferredVideoID
+          let rhsPreferred = rhs == preferredVideoID
+          if lhsPreferred != rhsPreferred { return lhsPreferred }
+
+          let lhsDate = self.visiblePostDates[lhs] ?? .distantPast
+          let rhsDate = self.visiblePostDates[rhs] ?? .distantPast
+          if lhsDate != rhsDate { return lhsDate > rhsDate }
+
+          let lhsPlaying = lhs == self.currentlyPlayingVideoId
+          let rhsPlaying = rhs == self.currentlyPlayingVideoId
+          if lhsPlaying != rhsPlaying { return lhsPlaying }
+          return lhs < rhs
         }
-        .first
 
       // If previous playing video is no longer top, pause it and restore preview config
       if let oldPlayingId = self.currentlyPlayingVideoId, oldPlayingId != topVideoId {
@@ -527,6 +544,7 @@ final class VideoCoordinator {
     guard let (model, player, _) = activeVideos[modelId] else { return }
     player.pause()
     model.isPlaying = false
+    if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
 
     // Mute only if the model says so. Force-muting on pause discarded the
     // user's unmute intent the next time the video resumed.
@@ -593,6 +611,8 @@ final class VideoCoordinator {
     }
 
     visibleVideoIDs.remove(modelId)
+    visiblePostDates.removeValue(forKey: modelId)
+    if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
     markedForCleanup.remove(modelId)
     preservedStreams.removeValue(forKey: modelId)
     lastVisibleTimes.removeValue(forKey: modelId)
