@@ -8,12 +8,14 @@ struct AccountProviderPicker: View {
   var isDisabled = false
 
   @Namespace private var highlight
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     VStack(spacing: Space.xs) {
       Text("Choose where your account lives", comment: "Heading above the list of account providers on the create-account step.")
         .appFont(AppTextRole.subheadline.weight(.semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.providerCardLabel(.secondary, onOpaqueCard: reduceTransparency || theme.isTrueBlack))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.md)
         .padding(.top, Space.sm)
@@ -62,13 +64,12 @@ private struct AccountProviderRow: View {
   let action: () -> Void
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private var chosenStyle: AnyShapeStyle { AnyShapeStyle(theme.onAccent) }
-
-  /// Unchosen rows sit straight on the glass, so they take the system label
-  /// style, which follows the glass in light and dark. Theme text colours do
-  /// not follow the system appearance on the signed-out screen.
-  private var restingStyle: AnyShapeStyle { AnyShapeStyle(.primary) }
+  private var onOpaqueCard: Bool { reduceTransparency || theme.isTrueBlack }
+  private var restingStyle: AnyShapeStyle { theme.providerCardLabel(.primary, onOpaqueCard: onOpaqueCard) }
+  private var quietStyle: AnyShapeStyle { theme.providerCardLabel(.secondary, onOpaqueCard: onOpaqueCard) }
 
   var body: some View {
     Button(action: action) {
@@ -85,7 +86,7 @@ private struct AccountProviderRow: View {
 
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
           .appFont(AppTextRole.title3)
-          .foregroundStyle(isSelected ? chosenStyle : AnyShapeStyle(.secondary))
+          .foregroundStyle(isSelected ? chosenStyle : quietStyle)
           .contentTransition(.symbolEffect(.replace))
           .accessibilityHidden(true)
       }
@@ -104,5 +105,17 @@ private struct AccountProviderRow: View {
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
+}
+
+private extension CatbirdThemeColors {
+  /// The colour for a label on the provider card. On glass, labels take the
+  /// system label styles, which follow the glass in light and dark; theme text
+  /// colours do not follow the system appearance on the signed-out screen. With
+  /// Reduce Transparency (or True Black) the card is an opaque theme surface
+  /// instead, so its labels take the theme text colours that match it.
+  func providerCardLabel(_ role: CatbirdTextRoleColor, onOpaqueCard: Bool) -> AnyShapeStyle {
+    if onOpaqueCard { return AnyShapeStyle(text(role)) }
+    return role == .primary ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
   }
 }
