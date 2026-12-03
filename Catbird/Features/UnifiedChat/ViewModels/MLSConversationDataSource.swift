@@ -747,7 +747,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           case .groupMetadataUpdated(let updatedConvoId):
             guard updatedConvoId == self.conversationId else { return }
             return
-          case .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded:
+          case .labyrinthStatusChanged, .spacesEligibilityChanged, .backgrounded,
+               .inviteLinksUpdated, .joinRequestsUpdated:
             return
           case .conversationsUpdated, .requestsUpdated, .resumed:
             needsConsentCheck = true
