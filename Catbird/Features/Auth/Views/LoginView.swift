@@ -40,7 +40,10 @@ struct LoginView: View {
     
     // MARK: - State
     @State private var handle = ""
-    @State private var pdsURL = "https://bsky.social"
+    /// The address typed for "Another Provider" on the create-account step.
+    @State private var pdsURL = ""
+    /// Where a new account will be created. Bluesky is preselected.
+    @State private var providerChoice: AccountProviderChoice = .featured(.bluesky)
     @State private var isLoggingIn = false
     @State private var error: String?
     @State private var validationError: String?
@@ -109,7 +112,7 @@ struct LoginView: View {
                         // Center logo and text
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.4)) {
                             // Live 3D mascot: drag to spin, tap to bounce.
-                            BirdSpinner(size: adaptiveSize(geometry, base: 250, min: 120))
+                            BirdSpinner(size: birdSize(geometry))
                                 .accessibilityHidden(true)
                                 .padding(.bottom, adaptiveSpacing(geometry, factor: 0.2))
                             
@@ -195,35 +198,19 @@ struct LoginView: View {
                             #endif
                         }
                         
-                        // PDS URL field (for advanced mode)
+                        // Provider choices (create-account step)
+                        if authMode == .signup || authMode == .advanced {
+                            signupProviderSection(geometry: geometry)
+                        }
+
+                        // Provider address field (when "Another Provider" is chosen)
                         if authMode == .advanced {
                             advancedPDSField(geometry: geometry)
                         }
-                        
+
                         // Action button
                         if authMode != .selection {
                             actionButtonView(geometry: geometry)
-                        }
-                        
-                        // Advanced toggle (only in signup mode)
-                        if authMode == .signup {
-                            Button {
-                                withAnimation(navigationAnimation) {
-                                    showAdvancedOptions.toggle()
-                                    authMode = showAdvancedOptions ? .advanced : .signup
-                                    if showAdvancedOptions {
-                                        focusedField = .pdsurl
-                                    }
-                                }
-                            } label: {
-                                Text(showAdvancedOptions ? "Use Bluesky Instead" : "Use Another Provider")
-                                    .appFont(AppTextRole.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .disabled(isLoggingIn)
-                            .padding(.top, 8)
                         }
                     }
                     .padding(.horizontal)
@@ -516,6 +503,7 @@ struct LoginView: View {
         withAnimation(navigationAnimation) {
             authMode = .selection
             showAdvancedOptions = false
+            providerChoice = .featured(.bluesky)
             showAppViewAdvancedOptions = false
             error = nil
             validationError = nil
@@ -612,10 +600,23 @@ struct LoginView: View {
         .disabled(isLoggingIn)
     }
 
+    /// The provider whose policies the footer links: the named provider chosen on the
+    /// create-account step. Everywhere else the footer links Catbird's own.
+    private var footerProvider: AccountProvider? {
+        authMode == .signup ? providerChoice.provider : nil
+    }
+
     private var legalFooter: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { legalLinks }
-            VStack(spacing: 0) { legalLinks }
+        VStack(spacing: 0) {
+            if let provider = footerProvider {
+                Text("Policies for \(provider.name) accounts", comment: "Caption above the legal links on the create-account step. The placeholder is the chosen account provider's name, like Bluesky.")
+                    .appFont(AppTextRole.caption)
+                    .accessibilityIdentifier("login.policiesCaption")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { legalLinks }
+                VStack(spacing: 0) { legalLinks }
+            }
         }
         .appFont(AppTextRole.footnote)
         .multilineTextAlignment(.center)
@@ -633,7 +634,7 @@ struct LoginView: View {
             stops: [
                 .init(color: .black.opacity(0), location: 0),
                 .init(color: .black.opacity(0.16), location: 0.45),
-                .init(color: .black.opacity(0.42), location: 1),
+                .init(color: .black.opacity(0.42), location: 1)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -647,17 +648,51 @@ struct LoginView: View {
 
     @ViewBuilder
     private var legalLinks: some View {
-        Link("Terms of Service", destination: CommunityStandards.termsOfServiceURL)
+        let policies = PolicyLinks.forSignIn(provider: footerProvider)
+        Link("Terms of Service", destination: policies.termsOfService)
             .frame(minHeight: 44)
             .accessibilityIdentifier("login.terms")
-        if let privacyURL = LegalConfig.privacyPolicyURL {
+        if let privacyURL = policies.privacyPolicy {
             Link("Privacy Policy", destination: privacyURL)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("login.privacy")
         }
-        Link("Community Guidelines", destination: CommunityStandards.communityGuidelinesURL)
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("login.communityGuidelines")
+        if let guidelinesURL = policies.communityGuidelines {
+            Link("Community Guidelines", destination: guidelinesURL)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("login.communityGuidelines")
+        }
+    }
+
+    /// The provider choices on the create-account step. Choosing "Another Provider"
+    /// reveals the address field below them.
+    private func signupProviderSection(geometry: GeometryProxy) -> some View {
+        AccountProviderPicker(selection: providerSelection, isDisabled: isLoggingIn)
+            .frame(maxWidth: min(geometry.size.width * 0.9, 400))
+    }
+
+    /// The bird steps back on the create-account step so the provider list, the
+    /// action button and the policy links all fit on one screen.
+    private func birdSize(_ geometry: GeometryProxy) -> CGFloat {
+        let isChoosingProvider = authMode == .signup || authMode == .advanced
+        return adaptiveSize(geometry, base: isChoosingProvider ? 180 : 250, min: isChoosingProvider ? 96 : 120)
+    }
+
+    private var providerSelection: Binding<AccountProviderChoice> {
+        Binding(
+            get: { providerChoice },
+            set: { choice in
+                guard choice != providerChoice, !isLoggingIn else { return }
+                withAnimation(navigationAnimation) {
+                    providerChoice = choice
+                    showAdvancedOptions = choice == .custom
+                    authMode = choice == .custom ? .advanced : .signup
+                    validationError = nil
+                    error = nil
+                    focusedField = choice == .custom ? .pdsurl : nil
+                }
+            }
+        )
     }
     
     private var deepBlueSkyBackground: some View {
@@ -699,13 +734,8 @@ struct LoginView: View {
     
     // MARK: - View Functions
     
-    
     private func advancedPDSField(geometry: GeometryProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Create an account with another provider")
-                .appFont(AppTextRole.headline)
-                .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
-            
             Group {
 #if os(iOS)
                 ValidatingTextField(
@@ -1049,7 +1079,8 @@ struct LoginView: View {
         case .login:
             return String(localized: "Sign In", comment: "Action button to submit handle and sign in.")
         case .signup:
-            return String(localized: "Create Account on Bluesky", comment: "Action button to create a new account on the default Bluesky server.")
+            let providerName = (providerChoice.provider ?? .bluesky).name
+            return String(localized: "Create Account on \(providerName)", comment: "Action button to create a new account. The placeholder is the chosen account provider's name, like Bluesky.")
         case .advanced:
             return String(localized: "Create Account", comment: "Action button to create a new account on a custom provider.")
         case .selection:
@@ -1101,8 +1132,8 @@ struct LoginView: View {
     
     private func handleSignup() {
         guard !isLoggingIn else { return }
-        // Start signup process with default PDS URL (bsky.social)
-        startSignup(pdsURL: URL(string: "https://bsky.social")!)
+        // Sign-up starts on the chosen provider's own account server.
+        startSignup(pdsURL: (providerChoice.provider ?? .bluesky).serviceURL)
     }
     
     private func handleAdvancedSignup() {
@@ -1167,7 +1198,6 @@ struct LoginView: View {
             logger.info("Using custom AppView DID: \(customAppViewDID)")
             logger.info("Using custom Chat DID: \(customChatDID)")
         }
-
 
         // Clean up handle - remove @ prefix and whitespace
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1291,7 +1321,6 @@ struct LoginView: View {
         loginProgress = .startingAuth
         error = nil
 
-
         // Create and store the authentication task
         authenticationTask = Task { @MainActor in
             do {
@@ -1413,7 +1442,6 @@ struct LoginView: View {
         // Update state
         isLoggingIn = true
         error = nil
-        
         
         // Create and store the authentication task
         authenticationTask = Task { @MainActor in
