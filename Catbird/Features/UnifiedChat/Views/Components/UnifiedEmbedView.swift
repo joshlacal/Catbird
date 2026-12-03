@@ -37,7 +37,7 @@ struct ChatPresentationFixtureRecordsModifier: ViewModifier {
 struct UnifiedEmbedView: View {
   let embed: UnifiedEmbed
   var isOwnMessage: Bool = false
-  var mlsConversationID: String? = nil
+  var mlsConversationID: String?
   @Binding var navigationPath: NavigationPath
 
   @Environment(AppState.self) private var appState
@@ -349,10 +349,11 @@ private struct UnifiedGIFView: View {
         }
         .clipped()
         .opacity(0.8)
+      } else {
+        // With a poster frame there is nothing to wait for visually; the
+        // spinner only stands in when there is no still to show.
+        ProgressView()
       }
-
-      ProgressView()
-        .scaleEffect(1.2)
     }
     .frame(maxWidth: .infinity)
     .clipped()
@@ -450,16 +451,6 @@ private struct UnifiedGIFView: View {
       wrapper.player.safePlay()
 
       logger.debug("Tenor GIF setup done; timeControl=\(String(describing: wrapper.player.timeControlStatus.rawValue), privacy: .public)")
-
-      Task { @MainActor in
-        // Small delayed snapshot helps diagnose "blank layer" cases where the item never becomes ready.
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        let status = wrapper.player.currentItem?.status
-        let error = wrapper.player.currentItem?.error
-        logger.debug(
-          "Tenor GIF snapshot: itemStatus=\(String(describing: status?.rawValue), privacy: .public) timeControl=\(String(describing: wrapper.player.timeControlStatus.rawValue), privacy: .public) error=\(String(describing: error), privacy: .public)"
-        )
-      }
     }
   }
 
@@ -467,6 +458,9 @@ private struct UnifiedGIFView: View {
     teardownDiagnostics()
     loopingPlayer?.player.pause()
     loopingPlayer = nil
+    // Back to the poster frame at the same size, never the shorter retry card,
+    // so a row scrolled away and back keeps its height.
+    if loadError == nil { isLoading = true }
   }
 
   // MARK: - Helpers

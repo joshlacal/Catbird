@@ -517,8 +517,14 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     // order the server will give them, whatever the device clock says.
     let inFlightAdapters = pendingAdapters.filter { $0.sendState == .sending }
     let settledPendingAdapters = pendingAdapters.filter { $0.sendState != .sending }
-    let combined = (userAdapters + settledPendingAdapters + systemAdapters)
-      .sorted { $0.sentAt < $1.sentAt } + inFlightAdapters
+    // A send confirmed this session never moves above a row that was already
+    // shown above it, whatever the server clock says.
+    let combined = ChatSendOrderClamp.apply(
+      (userAdapters + settledPendingAdapters + systemAdapters).sorted { $0.sentAt < $1.sentAt },
+      previousOrder: messages.map(\.diffableID),
+      clampedIDs: Set(confirmedDiffableIDByMessageID.values),
+      id: \.diffableID
+    ) + inFlightAdapters
 
     // 4. Group consecutive same-day system messages (1-3 separate, 4+ collapsed)
     self.messages = BlueskySystemMessageGrouper.group(

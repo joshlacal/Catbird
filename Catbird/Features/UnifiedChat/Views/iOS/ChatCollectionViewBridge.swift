@@ -14,33 +14,33 @@ struct InlineComposerConfig {
   var isSendBlocked: Bool = false
   /// When set, this chat cannot send at all: a compact state bar with this
   /// plain-language reason takes the composer's place.
-  var unavailableReason: String? = nil
+  var unavailableReason: String?
   var onSend: (String) -> Void
   var onAttachTapped: () -> Void
-  var onFocus: (() -> Void)? = nil
+  var onFocus: (() -> Void)?
   var onTypingChanged: ((Bool) -> Void)?
   var onPhotoPicker: (() -> Void)?
   var onGifPicker: (() -> Void)?
   var onPostPicker: (() -> Void)?
   /// Image bytes pasted into the text view (only when `capabilities` allows images).
-  var onPasteImage: ((Data) -> Void)? = nil
-  var attachment: ChatComposerAttachment? = nil
+  var onPasteImage: ((Data) -> Void)?
+  var attachment: ChatComposerAttachment?
   var onEmbedRemoved: (() -> Void)?
 
   // Reply (chat kinds whose capabilities allow it)
-  var reply: ChatComposerReply? = nil
-  var onCancelReply: (() -> Void)? = nil
+  var reply: ChatComposerReply?
+  var onCancelReply: (() -> Void)?
 
   /// Text owned by the caller (the Bluesky draft): mirrored into the composer when
   /// it differs, and every edit is reported through `onTextChanged`.
-  var boundText: String? = nil
-  var onTextChanged: ((String) -> Void)? = nil
+  var boundText: String?
+  var onTextChanged: ((String) -> Void)?
   /// Keeps unsent text for this conversation in `ChatComposerDraftStore`.
-  var draftKey: ChatComposerDraftKey? = nil
+  var draftKey: ChatComposerDraftKey?
 
   // Voice recording
   var voiceMode: ComposerMode = .compose
-  var voicePreviewURL: URL? = nil
+  var voicePreviewURL: URL?
   var voiceRecordingDuration: TimeInterval = 0
   var onVoiceRecordingStarted: (() -> Void)?
   var onVoiceRecordingLocked: (() -> Void)?
@@ -50,18 +50,18 @@ struct InlineComposerConfig {
   var onVoicePreviewDiscard: (() -> Void)?
 
   var isEditMode: Bool = false
-  var editMessageText: String? = nil
-  var onCancelEdit: (() -> Void)? = nil
+  var editMessageText: String?
+  var onCancelEdit: (() -> Void)?
 
   // One-shot Siri/Shortcuts draft handoff. The owner clears this only after
   // the composer confirms that it applied the text.
-  var prefillText: String? = nil
-  var onPrefillApplied: (() -> Void)? = nil
+  var prefillText: String?
+  var onPrefillApplied: (() -> Void)?
 
   /// A message shown once above the composer (for example a recording error);
   /// `onHintShown` lets the owner clear it.
-  var hintMessage: String? = nil
-  var onHintShown: (() -> Void)? = nil
+  var hintMessage: String?
+  var onHintShown: (() -> Void)?
 }
 
 @available(iOS 16.0, *)
@@ -92,11 +92,15 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
       onDeleteMessage: onDeleteMessage,
       onReportMessage: onReportMessage
     )
-    // Extend the transcript behind the navigation bar and bottom home indicator
-    // while keeping SwiftUI keyboard avoidance active. ChatCollectionViewController
-    // folds view.safeAreaInsets + header overhang + composer height into contentInset
-    // so messages flow behind Liquid Glass instead of hard-clipping at the safe area.
+    // Extend the transcript behind the navigation bar and bottom home indicator.
+    // ChatCollectionViewController folds view.safeAreaInsets + header overhang +
+    // the composer's real position into contentInset so messages flow behind
+    // Liquid Glass instead of hard-clipping at the safe area.
     .ignoresSafeArea(.container, edges: [.top, .bottom])
+    // One keyboard system: the controller keeps its full-screen bounds and the
+    // composer rides `keyboardLayoutGuide`, so keyboard show, hide and the
+    // interactive swipe-down move the transcript and composer in the same frames.
+    .ignoresSafeArea(.keyboard)
   }
 }
 

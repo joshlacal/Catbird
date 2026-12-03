@@ -32,10 +32,34 @@ enum CatbirdUIMotion {
     }
   }
 
+  /// The chat transcript's row spring. Appended rows, the neighbours they push
+  /// and the bottom glide share it so they read as one motion; Reduce Motion
+  /// flattens it to a short ease-out with no overshoot.
+  static func transcriptTiming(reduceMotion: Bool) -> Timing {
+    reduceMotion
+      ? Timing(duration: 0.22, dampingRatio: nil)
+      : Timing(duration: 0.38, dampingRatio: 0.84)
+  }
+
   /// Animates `changes` with the intent's timing. `animated: false` applies the
   /// changes immediately and still calls `completion`.
   static func animate(
     _ intent: MotionIntent,
+    animated: Bool = true,
+    changes: @escaping @MainActor () -> Void,
+    completion: (@MainActor () -> Void)? = nil
+  ) {
+    animate(
+      timing: timing(intent, reduceMotion: UIAccessibility.isReduceMotionEnabled),
+      animated: animated,
+      changes: changes,
+      completion: completion
+    )
+  }
+
+  /// Animates `changes` with an explicit timing from this type.
+  static func animate(
+    timing: Timing,
     animated: Bool = true,
     changes: @escaping @MainActor () -> Void,
     completion: (@MainActor () -> Void)? = nil
@@ -45,7 +69,6 @@ enum CatbirdUIMotion {
       completion?()
       return
     }
-    let timing = timing(intent, reduceMotion: UIAccessibility.isReduceMotionEnabled)
     let animator: UIViewPropertyAnimator
     if let damping = timing.dampingRatio {
       animator = UIViewPropertyAnimator(duration: timing.duration, dampingRatio: damping) {

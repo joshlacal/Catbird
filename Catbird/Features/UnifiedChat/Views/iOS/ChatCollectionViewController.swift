@@ -72,6 +72,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   /// Message item IDs whose cells should play the entrance animation on next
   /// display. One-shot; consumed in `willDisplay`.
   private var entranceAnimationIDs: Set<String> = []
+  /// True while a live update is applied and laid out without animation, so
+  /// `willDisplay` hands new rows to the row-motion pass instead of animating.
+  private var isCollectingRowMotion = false
+  private var rowMotionEnteringItems: Set<Item> = []
+  /// Rows' screen positions captured when a hosted row reported a late size
+  /// change; animated after the collection view's next layout pass.
+  private var pendingResizeMotion: ChatTranscriptRowMotion<Item>?
+  private var pendingResizeMotionTime: CFTimeInterval = 0
+  /// Start-of-day for each message timestamp, so date separators are not
+  /// recomputed through Calendar on every update.
+  private var dayStartCache = ChatDayStartCache()
 
   private var navigationPath: Binding<NavigationPath>
   let dataSource: DataSource
@@ -217,6 +228,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    // The composer's frame is resolved now, inside whatever animation moved it
+    // (keyboard, interactive dismissal, composer growth), so the transcript's
+    // inset follows in the same frames. Read here rather than in
+    // viewWillLayoutSubviews, where the frame would still be the previous one.
+    applyVerticalInsets()
     // A resized window re-wraps the composer's text; re-measure its height.
     guard abs(view.bounds.width - lastComposerLayoutWidth) > 0.5 else { return }
     lastComposerLayoutWidth = view.bounds.width
@@ -229,6 +245,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       collectionView.alpha = 0
       setupObservation()
     }
+    // Open optional embed prefetch as the screen starts to appear, so the
+    // newest shared posts can resolve before the first reveal.
+    embedPrefetchAdmission.update(
+      isVisible: true, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
+    )
     Task { await dataSource.loadMessages() }
   }
 
@@ -333,7 +354,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   // MARK: - Setup
 
   private func setupCollectionView() {
-    collectionView = ChatTranscriptCollectionView(frame: view.bounds, collectionViewLayout: createLayout())
+    let transcript = ChatTranscriptCollectionView(frame: view.bounds, collectionViewLayout: createLayout())
+    transcript.onDidLayout = { [weak self] in self?.collectionViewDidLayout() }
+    collectionView = transcript
     collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     collectionView.backgroundColor = .clear
     collectionView.delegate = self
@@ -404,6 +427,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       cell.contentView.layer.removeAllAnimations()
       cell.contentView.alpha = 1
       cell.contentView.transform = .identity
+      cell.onContentResize = { [weak self] cell in self?.hostedRowWillResize(cell) }
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
@@ -630,8 +654,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   @MainActor
   private func processObservationCycle() async {
-    let newItems = currentSnapshotItems()
     warmNewestEmbeds()
+    if !hasPerformedInitialScroll, !dataSource.messages.isEmpty {
+      await awaitNewestEmbedWarmup()
+      guard !Task.isCancelled else { return }
+    }
+    // Items are read after the warm-up wait so nothing that changed during it is missed.
+    let newItems = currentSnapshotItems()
     let itemsChanged = newItems != lastSnapshotItems
     let newSignaturesByID = currentMessageSignaturesByID()
     let stableIDs = Set(lastMessageSignaturesByID.keys).intersection(newSignaturesByID.keys)
@@ -757,8 +786,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           )
         }
         scrollToBottom(animated: false)
-        collectionView.alpha = 1
       }
+      // Content is already at the bottom; fade it in rather than popping.
+      CatbirdUIMotion.animate(.instant) { [weak self] in self?.collectionView.alpha = 1 }
       hasPerformedInitialScroll = true
       hideNewMessagesPill(animated: false)
       lastOldestMessageID = currentOldestMessageID
@@ -774,17 +804,27 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       lastMessageCount = currentMessageCount
     } else {
       // Apply without animating differences — diffable animation fights estimated
-      // self-sizing heights. The bottom pin happens after the layout pass as a
-      // retargetable glide, so new messages push the transcript up smoothly instead
-      // of teleporting it; reconfigure-only churn resolves to the same target and
-      // leaves an in-flight glide untouched (see scrollToBottom).
+      // self-sizing heights. Instead the update lands at its final layout and
+      // offset in one pass, then every visible row springs from where it was on
+      // screen (ChatTranscriptRowMotion): appended messages, the neighbour whose
+      // time row changed, reaction chips and the bottom glide move as one.
+      let motion = captureRowMotion()
+      isCollectingRowMotion = true
       UIView.performWithoutAnimation {
         diffableDataSource.apply(snapshot, animatingDifferences: false)
       }
       if shouldPinBottomAfterUpdate {
-        scrollToBottom(animated: true)
+        UIView.performWithoutAnimation {
+          scrollToBottom(animated: false)
+        }
+        isCollectingRowMotion = false
+        animateRowMotion(motion)
         hideNewMessagesPill(animated: true)
       } else {
+        defer {
+          isCollectingRowMotion = false
+          animateRowMotion(motion)
+        }
         collectionView.layoutIfNeeded()
         restoreVisibleMessageAnchor(visibleAnchor)
         let newlyAppendedCount = currentMessageCount - lastMessageCount
@@ -799,6 +839,40 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       lastMessageCount = currentMessageCount
     }
   }
+  private func captureRowMotion() -> ChatTranscriptRowMotion<Item> {
+    rowMotionEnteringItems.removeAll()
+    return ChatTranscriptRowMotion.capture(in: collectionView) { self.diffableDataSource.itemIdentifier(for: $0) }
+  }
+
+  private func animateRowMotion(_ motion: ChatTranscriptRowMotion<Item>) {
+    let entering = rowMotionEnteringItems
+    rowMotionEnteringItems.removeAll()
+    motion.animate(in: collectionView, entering: entering) { self.diffableDataSource.itemIdentifier(for: $0) }
+  }
+
+  /// A hosted row changed size after it appeared (an embed resolved, a late
+  /// name). Capture where rows are now; the collection view's next layout pass
+  /// resizes it and `collectionViewDidLayout` springs the rows into place.
+  private func hostedRowWillResize(_ cell: ChatTranscriptCell) {
+    if pendingResizeMotion == nil, cell.window != nil, !isCollectingRowMotion,
+       hasPerformedInitialScroll, collectionView.alpha > 0 {
+      pendingResizeMotion = captureRowMotion()
+      pendingResizeMotionTime = CACurrentMediaTime()
+    }
+    cell.invalidateIntrinsicContentSize()
+  }
+
+  private func collectionViewDidLayout() {
+    guard let motion = pendingResizeMotion, !isCollectingRowMotion,
+          // The resize itself lands in a later pass when this one was already
+          // under way; wait for the pass that has nothing left to size.
+          !collectionView.layer.needsLayout() else { return }
+    pendingResizeMotion = nil
+    // A capture that no layout followed promptly describes a stale picture.
+    guard CACurrentMediaTime() - pendingResizeMotionTime < 0.25 else { return }
+    animateRowMotion(motion)
+  }
+
   private func captureVisibleMessageAnchor() -> ChatVisibleItemAnchor<Item>? {
     ChatVisibleItemAnchor.capture(
       in: collectionView,
@@ -835,7 +909,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private func applyVerticalInsets() {
     guard isViewLoaded, collectionView != nil else { return }
     let top = view.safeAreaInsets.top + transcriptTopOverhangInset
-    let bottom = view.safeAreaInsets.bottom + transcriptBottomInset + composerInset
+    let bottom = composerOccupiedHeight() + transcriptBottomInset
     var insets = collectionView.contentInset
     var changed = false
     if abs(insets.top - top) > 0.5 {
@@ -852,6 +926,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       collectionView.verticalScrollIndicatorInsets.bottom = bottom
     }
     pillBottomConstraint?.constant = composerTopAnchor == nil ? -12 - transcriptBottomInset : -12
+  }
+
+  /// Space from the composer's top edge to the bottom of the view: the
+  /// composer, the keyboard under it (via `keyboardLayoutGuide`) and the home
+  /// indicator. Without a mounted, laid-out composer, the bottom safe area plus
+  /// the measured composer height.
+  private func composerOccupiedHeight() -> CGFloat {
+    let fallback = view.safeAreaInsets.bottom + composerInset
+    guard composerTopAnchor != nil, let mounted = composerHost?.mountedView,
+          mounted.superview === view, mounted.frame.height > 0 else { return fallback }
+    return max(0, view.bounds.maxY - mounted.frame.minY)
   }
 
   func updateNavigationBinding(_ binding: Binding<NavigationPath>) {
@@ -899,12 +984,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let host = ChatComposerHost(containerView: view)
     host.onLayoutChange = { [weak self] inset, topAnchor in
       self?.composerLayoutDidChange(inset: inset, topAnchor: topAnchor)
-    }
-    host.onDidSend = { [weak self] in
-      // Follow the sent message to the bottom.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-        self?.scrollToBottom(animated: true)
-      }
     }
     composerHost = host
     return host
@@ -1323,7 +1402,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private func currentSnapshotItems() -> [Item] {
     var items: [Item] = []
     var seenDays = Set<Date>()
-    let calendar = Calendar.current
+    dayStartCache.use(Calendar.current)
 
     // Messages in chronological order (oldest first, newest last)
     var seenMessageIDs = Set<String>()
@@ -1332,7 +1411,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         chatLogger.warning("Duplicate message ID skipped in snapshot: \(message.diffableID)")
         continue
       }
-      let messageDay = calendar.startOfDay(for: message.sentAt)
+      let messageDay = dayStartCache.startOfDay(for: message.sentAt)
       if seenDays.insert(messageDay).inserted {
         items.append(.dateSeparator(messageDay))
       }
@@ -1403,21 +1482,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // offset where it is so we don't disturb the running animation.
     guard abs(targetY - startOffsetY) > 0.5 else { return }
 
-    // Rewind to where the transcript was and glide to the bottom. The spring
-    // matches the cell entrance animation so both read as one motion, and the
-    // additive .beginFromCurrentState animation retargets smoothly when a new
-    // update lands mid-flight instead of snapping.
+    // Rewind to where the transcript was and glide to the bottom on the
+    // transcript's row spring. Property animations are additive, so a new
+    // update landing mid-flight retargets smoothly instead of snapping.
     UIView.performWithoutAnimation {
       collectionView.contentOffset.y = startOffsetY
     }
-    UIView.animate(
-      withDuration: 0.38,
-      delay: 0,
-      usingSpringWithDamping: 0.84,
-      initialSpringVelocity: 0.4,
-      options: [.beginFromCurrentState, .allowUserInteraction]
-    ) {
-      self.collectionView.contentOffset.y = targetY
+    CatbirdUIMotion.animate(timing: CatbirdUIMotion.transcriptTiming(reduceMotion: false)) { [weak self] in
+      self?.collectionView.contentOffset.y = targetY
     }
   }
 
@@ -1490,23 +1562,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       entranceAnimationIDs.remove(id) != nil
     else { return }
 
-    let content = cell.contentView
-    if UIAccessibility.isReduceMotionEnabled {
-      content.alpha = 0
-      UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction]) {
-        content.alpha = 1
-      }
+    // During a live update the row-motion pass animates it with its neighbours.
+    if isCollectingRowMotion {
+      rowMotionEnteringItems.insert(item)
       return
     }
+    // A new message first shown later (scrolled to, or via the pill).
+    let reduceMotion = UIAccessibility.isReduceMotionEnabled
+    let content = cell.contentView
     content.alpha = 0
-    content.transform = CGAffineTransform(translationX: 0, y: 14)
-    UIView.animate(
-      withDuration: 0.38,
-      delay: 0,
-      usingSpringWithDamping: 0.84,
-      initialSpringVelocity: 0.4,
-      options: [.allowUserInteraction]
-    ) {
+    content.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: ChatRowMotionPlan.entranceRise)
+    CatbirdUIMotion.animate(timing: CatbirdUIMotion.transcriptTiming(reduceMotion: reduceMotion)) {
       content.alpha = 1
       content.transform = .identity
     }
@@ -1559,6 +1625,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       for message in dataSource.messages.suffix(8).reversed() {
         if let uri = message.embed?.recordURI { prefetchEmbed(uri: uri) }
       }
+    }
+  }
+
+  /// Before the first reveal, give cached or fast shared-post resolution a
+  /// short window so the newest cards appear at their real size instead of
+  /// resizing on screen. Returns at once when nothing is in flight.
+  private func awaitNewestEmbedWarmup() async {
+    let warmed = Set(dataSource.messages.suffix(8).compactMap { $0.embed?.recordURI })
+    let deadline = ContinuousClock.now + .milliseconds(100)
+    while !warmed.isDisjoint(with: embedPrefetchTasks.keys), ContinuousClock.now < deadline, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(10))
     }
   }
 

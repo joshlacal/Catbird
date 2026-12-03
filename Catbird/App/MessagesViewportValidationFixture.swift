@@ -29,6 +29,12 @@ struct MessagesViewportValidationFixture: View {
       .map { String($0.dropFirst(prefix.count)) }
   }
   private static var isPresentationFixture: Bool { presentationScenario != nil }
+  /// `--messages-motion-fixture`: toolbar buttons append incoming and outgoing
+  /// messages and toggle a reaction, and the composer sends into the local
+  /// transcript, so transcript motion and the keyboard can be checked live.
+  private static var isMotionFixture: Bool {
+    ProcessInfo.processInfo.arguments.contains("--messages-motion-fixture")
+  }
   private static var showsMessagesHeader: Bool {
     ProcessInfo.processInfo.arguments.contains("--messages-header")
   }
@@ -88,10 +94,11 @@ struct MessagesViewportValidationFixture: View {
     return InlineComposerConfig(
       capabilities: encrypted ? .encrypted : .bluesky(characterLimit: ChatManager.maxMessageGraphemes),
       placeholderText: "Local fixture text",
-      isSendBlocked: !Self.isComposerAlignmentFixture,
+      isSendBlocked: !Self.isComposerAlignmentFixture && !Self.isMotionFixture,
       unavailableReason: scenario == "unavailable" ? "Conversation closed" : nil,
-      onSend: { _ in
+      onSend: { text in
         source.sendCallbackCount += 1
+        if Self.isMotionFixture { source.appendMotionMessage(text: text, outgoing: true) }
         source.draftText = ""
         attachedPost = nil
       },
@@ -182,6 +189,28 @@ struct MessagesViewportValidationFixture: View {
                 Button {} label: {
                   Label { Text(verbatim: "More") } icon: { Image(systemName: "ellipsis") }
                 }
+              }
+            } else if Self.isMotionFixture {
+              ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { source.appendMotionMessage(text: nil, outgoing: false) } label: {
+                  Label { Text(verbatim: "Incoming") } icon: { Image(systemName: "arrow.down.left") }
+                }
+                .accessibilityIdentifier("messages.fixture.motion.incoming")
+                Button { source.appendMotionMessage(text: nil, outgoing: true) } label: {
+                  Label { Text(verbatim: "Outgoing") } icon: { Image(systemName: "arrow.up.right") }
+                }
+                .accessibilityIdentifier("messages.fixture.motion.outgoing")
+                Button { source.toggleMotionReaction() } label: {
+                  Label { Text(verbatim: "React") } icon: { Image(systemName: "heart") }
+                }
+                .accessibilityIdentifier("messages.fixture.motion.react")
+                Button {
+                  UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                    to: nil, from: nil, for: nil)
+                } label: {
+                  Label { Text(verbatim: "Keyboard") } icon: { Image(systemName: "keyboard.chevron.compact.down") }
+                }
+                .accessibilityIdentifier("messages.fixture.dismissKeyboard")
               }
             } else if Self.isPresentationFixture {
               ToolbarItemGroup(placement: .topBarTrailing) {
@@ -405,6 +434,41 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
       senderDID: "did:plc:messagesviewportfixture", isFromCurrentUser: true, reactedAt: nil))
   }
   func deleteMessage(messageID: String) async {}
+
+  // MARK: Motion scenario
+
+  private(set) var scrollToBottomTrigger = 0
+  private var motionSequence = 0
+
+  /// Appends a local message, as a send or a receive would. An outgoing one
+  /// raises the scroll trigger exactly like the real data sources do.
+  func appendMotionMessage(text: String?, outgoing: Bool) {
+    motionSequence += 1
+    let body = text ?? (motionSequence.isMultiple(of: 3)
+      ? "Local motion message \(motionSequence)\nwith a second line"
+      : "Local motion message \(motionSequence)")
+    messages.append(MessagesViewportFixtureMessage(
+      id: "motion-\(motionSequence)",
+      text: body,
+      senderID: outgoing ? "did:plc:messagesviewportfixture" : "did:plc:localfixturepeer",
+      senderDisplayName: outgoing ? "Local viewer" : "Local peer",
+      isFromCurrentUser: outgoing
+    ))
+    if outgoing { scrollToBottomTrigger &+= 1 }
+  }
+
+  /// Adds or removes a reaction on the newest message, so its row grows or
+  /// shrinks in place.
+  func toggleMotionReaction() {
+    guard let index = messages.indices.last else { return }
+    let id = messages[index].id
+    if messages[index].reactions.isEmpty {
+      messages[index].reactions = [.init(messageID: id, emoji: "❤️",
+        senderDID: "did:plc:localfixturepeer", isFromCurrentUser: false, reactedAt: nil)]
+    } else {
+      messages[index].reactions = []
+    }
+  }
 
   func growRow(id: String?) {
     guard localRevision == 0, let index = messages.firstIndex(where: { $0.id == id }) else { return }
