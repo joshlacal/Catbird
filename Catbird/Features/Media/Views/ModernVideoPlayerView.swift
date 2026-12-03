@@ -12,6 +12,10 @@ import NukeUI
 import SwiftUI
 import os.log
 
+extension EnvironmentValues {
+  @Entry var videoAutoplayPostDate: Date? = nil
+}
+
 // MARK: - Playback Position Provider
 
 /// Registry for current playback positions of active videos (WS-J -> WS-E handoff)
@@ -75,6 +79,7 @@ struct ModernVideoPlayerView: View {
   @State private var showFullscreen = false
   @State private var loadFailed = false
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.videoAutoplayPostDate) private var autoplayPostDate
   @Environment(\.displayScale) private var displayScale
   @Environment(\.embedCornerRadius) private var embedCornerRadius
   @Environment(AppState.self) private var appState
@@ -609,7 +614,7 @@ struct ModernVideoPlayerView: View {
 
 
   private func handleVisibilityChange(_ visible: Bool) {
-    VideoCoordinator.shared.updateVisibility(visible, for: model.id)
+    VideoCoordinator.shared.updateVisibility(visible, for: model.id, postDate: autoplayPostDate)
     if visible, appState.appSettings.autoplayVideos || model.type.isGif,
        player == nil || player?.currentItem == nil || !VideoCoordinator.shared.isRegistered(model.id) {
       Task { await setupPlayer() }

@@ -421,13 +421,13 @@ struct MediaAndImagePerformanceTests {
       aspectRatio: 1.0
     )
     let videoModel1 = VideoModel(
-      id: "semantics-vid1-\(UUID().uuidString)",
+      id: "semantics-vid-z-newer-\(UUID().uuidString)",
       url: url,
       type: .hlsStream(playlistURL: url, cid: cid, aspectRatio: nil),
       aspectRatio: 16.0 / 9.0
     )
     let videoModel2 = VideoModel(
-      id: "semantics-vid2-\(UUID().uuidString)",
+      id: "semantics-vid-a-older-\(UUID().uuidString)",
       url: url,
       type: .hlsStream(playlistURL: url, cid: cid, aspectRatio: nil),
       aspectRatio: 16.0 / 9.0
@@ -473,6 +473,24 @@ struct MediaAndImagePerformanceTests {
     try await Task.sleep(for: .milliseconds(30))
     #expect(gifModel.isPlaying == true)
     #expect(videoModel1.isPlaying != videoModel2.isPlaying)
+
+    // Let the older video autoplay before the newer row enters the viewport.
+    let olderDate = Date(timeIntervalSince1970: 100)
+    let newerDate = Date(timeIntervalSince1970: 200)
+    coordinator.updateVisibility(false, for: videoModel1.id)
+    coordinator.updateVisibility(true, for: videoModel2.id, postDate: olderDate)
+    try await Task.sleep(for: .milliseconds(90))
+    #expect(videoModel2.isPlaying)
+
+    coordinator.updateVisibility(true, for: videoModel1.id, postDate: newerDate)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(videoModel1.isPlaying)
+    #expect(!videoModel2.isPlaying)
+
+    coordinator.updateVisibility(false, for: videoModel1.id)
+    try await Task.sleep(for: .milliseconds(90))
+    #expect(!videoModel1.isPlaying)
+    #expect(videoModel2.isPlaying)
 
     // Fullscreen unmute & remute on dismiss
     #expect(videoModel1.isMuted == true)

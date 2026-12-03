@@ -1191,6 +1191,7 @@ private struct PostModeratedBody: View {
         authorDID: displayed.value.author.did
       )
       .environment(\.postID, postID)
+      .environment(\.videoAutoplayPostDate, record.value.createdAt.date)
       .padding(.trailing, PostView.baseUnit * 2)
       .padding(.bottom, PostView.baseUnit)
     }
