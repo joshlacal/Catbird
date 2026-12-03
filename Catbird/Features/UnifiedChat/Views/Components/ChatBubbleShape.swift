@@ -68,6 +68,16 @@ struct BubbleClip: ViewModifier {
   }
 }
 
+/// The touch area of a bubble: the bubble itself, widened to
+/// `ControlHeight.minHitTarget` when a short message makes it smaller.
+struct ChatBubbleHitShape: Shape {
+  func path(in rect: CGRect) -> Path {
+    let dx = max(0, (ControlHeight.minHitTarget - rect.width) / 2)
+    let dy = max(0, (ControlHeight.minHitTarget - rect.height) / 2)
+    return Path(rect.insetBy(dx: -dx, dy: -dy))
+  }
+}
+
 /// The grouped message bubble outline.
 struct ChatBubbleShape: Shape {
   var corners: ChatBubbleCorners

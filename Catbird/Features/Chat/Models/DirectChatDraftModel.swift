@@ -223,20 +223,29 @@ final class DirectChatDraftModel {
     // never a second conversation.
     if let existingID = await lookUp(kind) {
       guard handover == nil else { return }
-      handOver(kind: kind, conversationID: existingID, carrying: message)
+      handOver(kind: kind, conversationID: existingID, carrying: Self.joined(message, typedSince: text))
       return
     }
     switch await services.send(kind, message) {
     case .opened(let conversationID):
+      // Anything typed while the first message was on its way goes along as the draft.
+      if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        services.carryDraft(text, conversationID)
+      }
       handover = Handover(kind: kind, conversationID: conversationID)
     case .waiting(let conversationID, let notice):
-      text = message
+      text = Self.joined(message, typedSince: text)
       errorMessage = notice
       waitingConversationID = conversationID
     case .failed(let reason):
-      text = message
+      text = Self.joined(message, typedSince: text)
       errorMessage = reason
     }
+  }
+
+  /// The unsent message back in the field, followed by whatever was typed while it was sending.
+  static func joined(_ message: String, typedSince typed: String) -> String {
+    typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? message : message + "\n" + typed
   }
 
   // MARK: - Handover

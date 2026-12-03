@@ -138,6 +138,9 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     isReadRetryPending = true
     try? await Task.sleep(for: Self.readRetryDelay)
     isReadRetryPending = false
+    // They may have left or scrolled away during the wait, and newer messages
+    // may have arrived. Unseen messages are left for the next read check.
+    guard chatManager.transcriptReadEligibleConvoIDs.contains(convoID) else { return }
     if await chatManager.markConversationAsRead(convoId: convoID, evenIfReadLocally: true) {
       readAckRule.retrySucceeded(newestIncomingID: newestIncomingID)
     }

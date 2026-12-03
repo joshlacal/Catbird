@@ -74,6 +74,8 @@ final class ChatComposerHost: NSObject {
     // An owner-held draft (Bluesky) is mirrored both ways.
     if !config.isEditMode, let boundText = config.boundText, composer.text != boundText {
       composer.text = boundText
+      // Text the owner put there (a handoff) is this chat's draft from now on.
+      if let key = config.draftKey { draftStore.save(boundText, for: key) }
     }
     restoreDraftIfNeeded(config: config, composer: composer)
     if let prefill = config.prefillText, !config.isEditMode, applyPrefill(prefill, to: composer) {

@@ -43,7 +43,11 @@ struct BlueskyConversationTranscript: View {
     let draft = dataSource.draft.value
     return InlineComposerConfig(
       capabilities: .bluesky(characterLimit: ChatManager.maxMessageGraphemes),
-      onSend: { _ in dataSource.submitDraft() },
+      onSend: { _ in
+        dataSource.submitDraft()
+        // Sending empties the draft without a keystroke, so say so here.
+        onDraftEmptied()
+      },
       onAttachTapped: {},
       onPostPicker: onSharePost,
       attachment: draft.attachedEmbed.map(Self.attachment(for:)),

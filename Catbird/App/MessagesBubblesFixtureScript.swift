@@ -68,7 +68,8 @@ enum MessagesBubblesFixtureScript {
       peer("bubble-13", "Running late, sorry", recent(39)),
       peer("bubble-14", "Ten minutes", recent(39)),
       me("bubble-15", "Ordering for you", recent(38), .failed("Network unavailable")),
-      me("bubble-16", "No rush", recent(15))
+      me("bubble-16", "No rush", recent(15)),
+      peer("bubble-17", "K", recent(14))
     ]
   }
 }

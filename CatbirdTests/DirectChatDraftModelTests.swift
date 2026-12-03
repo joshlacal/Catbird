@@ -58,6 +58,8 @@ struct DirectChatDraftModelTests {
     var holdsCapability = false
     var awaitingApproval = false
     var opened: [(ChatConversationKind, String)] = []
+    /// Runs while the send is in flight, to stand in for the person typing on.
+    var duringSend: (() -> Void)?
 
     @MainActor
     var services: DirectChatDraftServices {
@@ -72,6 +74,7 @@ struct DirectChatDraftModelTests {
         findExisting: { self.existing[$0] },
         send: { kind, text in
           self.sent.append((kind, text))
+          self.duringSend?()
           return self.sendResult
         },
         carryDraft: { text, id in self.carried.append((text, id)) },
@@ -202,6 +205,38 @@ struct DirectChatDraftModelTests {
     #expect(spy.sent.map(\.0) == [.encrypted])
     #expect(spy.sent.map(\.1) == ["Hello"])
     #expect(model.handover == .init(kind: .encrypted, conversationID: "new-convo"))
+  }
+
+  @Test("Text typed while the first message is sending becomes the new chat's draft")
+  func textTypedDuringSendIsCarried() async {
+    let spy = Spy()
+    let model = DirectChatDraftModel(services: spy.services)
+    await model.load()
+    spy.duringSend = { model.text = "One more thing" }
+    await model.send("Hello")
+    #expect(spy.carried.map(\.0) == ["One more thing"])
+    #expect(spy.carried.map(\.1) == ["new-convo"])
+    #expect(model.handover == .init(kind: .encrypted, conversationID: "new-convo"))
+  }
+
+  @Test("Text typed while a send fails follows the unsent message in the field")
+  func textTypedDuringFailedSendIsKept() async {
+    let spy = Spy()
+    spy.sendResult = .failed(message: "Nope")
+    let model = DirectChatDraftModel(services: spy.services)
+    await model.load()
+    spy.duringSend = { model.text = "One more thing" }
+    await model.send("Hello")
+    #expect(model.text == "Hello\nOne more thing")
+    #expect(spy.carried.isEmpty)
+  }
+
+  @Test("Carried text follows a draft already waiting in the chat and is not doubled")
+  func carriedDraftMerges() {
+    #expect(DirectChatCarriedDraft.merged(existing: nil, carried: "Hi") == "Hi")
+    #expect(DirectChatCarriedDraft.merged(existing: "  ", carried: "Hi") == "Hi")
+    #expect(DirectChatCarriedDraft.merged(existing: "Unsent", carried: "Hi") == "Unsent\nHi")
+    #expect(DirectChatCarriedDraft.merged(existing: "Unsent\nHi", carried: "Hi") == "Unsent\nHi")
   }
 
   @Test("A failed send keeps the text and the kind")

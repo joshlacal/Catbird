@@ -343,6 +343,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
           )
           .modifier(BubbleClip(corners: surfaceCorners, isClipped: !isEmojiOnly))
           .opacity(menuLift?.isLifted(message.diffableID) == true ? 0 : 1)
+          .contentShape(ChatBubbleHitShape())
           .gesture(bubbleChromeTap, including: bubbleChromeTapEnabled ? .all : .subviews)
       )
       // Swipe-to-reply is a UIKit pan on the transcript (ChatSwipeToReplyController).
