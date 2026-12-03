@@ -275,7 +275,9 @@ final class InlineReplyComposerUITests: XCTestCase {
     return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(element.label.utf8)) as? [String: Any])
   }
 
-  private func waitProbe(_ app: XCUIApplication, timeout: TimeInterval = 8,
+  /// The default allows for hosted CI runners, where one accessibility snapshot
+  /// takes seconds; a passing wait still returns as soon as the predicate holds.
+  private func waitProbe(_ app: XCUIApplication, timeout: TimeInterval = 30,
                          predicate: @escaping ([String: Any]) -> Bool) throws -> [String: Any] {
     let element = app.descendants(matching: .any)["inline-reply.probe"].firstMatch
     XCTAssertTrue(element.waitForExistence(timeout: 5))
