@@ -296,6 +296,7 @@ final class PostManager {
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootUri))
             
             // Show reply success toast with tap to view
+            CatbirdFeedback.play(.postPublished)
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Reply posted", comment: "Toast shown when a reply is published"),
@@ -311,6 +312,7 @@ final class PostManager {
             }
             
             // Show post success toast with tap to view
+            CatbirdFeedback.play(.postPublished)
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Post published", comment: "Toast shown when a new post is published"),
@@ -849,6 +851,7 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.replyCreated(tempPost, parentUri: parentPost.uri.uriString()))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
+            CatbirdFeedback.play(.postPublished)
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Replies posted", comment: "Toast shown when a multi-post reply thread is published"),
@@ -861,6 +864,7 @@ final class PostManager {
               appState.stateInvalidationBus.notify(.postCreated(tempPost))
             }
             appState.stateInvalidationBus.notify(.threadUpdated(rootUri: rootRef.uri.uriString()))
+            CatbirdFeedback.play(.postPublished)
             appState.toastManager.show(
               ToastItem(
                 message: String(localized: "Thread published", comment: "Toast shown when a multi-post thread is published"),

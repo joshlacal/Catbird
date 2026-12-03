@@ -461,13 +461,12 @@ struct ActionButtonsView: View {
   }
 
   private func handleLikeTap() {
-    // Haptic feedback using shared generator
-    PlatformHaptics.medium()
+    let wasLiked = interactionState.isLiked
+    CatbirdFeedback.play(wasLiked ? .unlike : .like)
 
     // Set animation flag to true
     interactionState.animateLike = true
 
-    let wasLiked = interactionState.isLiked
     Task {
       do {
         try await viewModel.toggleLike(feedInteractionTarget: feedInteractionTarget)
@@ -485,9 +484,9 @@ struct ActionButtonsView: View {
 
   private func handleRepostToggle() {
     guard viewModel.capabilities.canRepost else { return }
-    PlatformHaptics.medium()
-
     let wasReposted = interactionState.isReposted
+    CatbirdFeedback.play(wasReposted ? .unrepost : .repost)
+
     Task {
       do {
         try await viewModel.toggleRepost(feedInteractionTarget: feedInteractionTarget)

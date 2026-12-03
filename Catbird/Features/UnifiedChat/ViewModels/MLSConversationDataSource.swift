@@ -831,7 +831,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
             return false
           }
           if hasNewIncoming {
-            PlatformHaptics.light()
+            CatbirdFeedback.play(.messageReceived)
           }
           if maxSeq > lastMarkedReadSeq {
             await markReadLocally(through: maxSeq, using: coordinator)
@@ -871,7 +871,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           }
         }
         if hasNewIncoming {
-          PlatformHaptics.light()
+          CatbirdFeedback.play(.messageReceived)
         }
       }
 
@@ -1362,11 +1362,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     let embed = attachedEmbed
     draftText = ""
     attachedEmbed = nil
+    CatbirdFeedback.play(.messageSent)
     await submitMessage(text: trimmed, embed: embed)
   }
 
   func sendVoiceMessage(_ audioEmbed: MLSAudioEmbed) async {
     guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else { return }
+    CatbirdFeedback.play(.messageSent)
     await submitMessage(text: "", embed: .audio(audioEmbed))
   }
 

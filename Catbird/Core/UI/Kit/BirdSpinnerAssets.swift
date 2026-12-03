@@ -5,7 +5,7 @@
 //  Loads the 3D mascot (`Resources/Models/Catbird.usdz`) once and hands every
 //  BirdSpinner a cheap clone: clones share mesh, texture and material
 //  resources, so N spinners cost one model in memory. Also builds the studio
-//  environment (`BirdSpinnerLighting`) the spinners share.
+//  environments (`BirdSpinnerLighting`) the spinners share.
 //
 
 import Foundation
@@ -16,9 +16,17 @@ enum BirdSpinnerAssets {
   /// Emissive strength of the eye gradient. The exported 1.0 reads as a
   /// glowing LED under real-time lighting; ~0.3 keeps a subtle inner sheen.
   static let eyeGlowIntensity: Float = 0.3
+  /// Emissive strength of the eye glints. The exported 1.0 comes out of
+  /// RealityKit's tone mapping as light grey; 2.5 lands them on white, the
+  /// sparkle they have in the Blender render.
+  static let glintIntensity: Float = 2.5
 
   private static var templateTask: Task<Entity, Error>?
   private static var environmentTask: Task<EnvironmentResource, Error>?
+  private static var beakEnvironmentTask: Task<EnvironmentResource, Error>?
+
+  /// Name of the beak's entity in the model.
+  static let beakName = "Beak"
 
   /// A fresh clone of the bird, normalised to 1 unit tall, centred on the
   /// origin, Y up, beak toward +Z.
@@ -40,12 +48,19 @@ enum BirdSpinnerAssets {
     return try await task.value
   }
 
+  /// The beak's own studio light; see `BirdSpinnerLighting.Look.beak`.
+  static func beakEnvironment() async throws -> EnvironmentResource {
+    let task = beakEnvironmentTask ?? Task { try await BirdSpinnerLighting.makeEnvironment(look: .beak) }
+    beakEnvironmentTask = task
+    return try await task.value
+  }
+
   private static func loadTemplate() async throws -> Entity {
     guard let url = Bundle.main.url(forResource: "Catbird", withExtension: "usdz") else {
       throw CocoaError(.fileNoSuchFile)
     }
     let model = try await Entity(contentsOf: url)
-    softenEyeGlow(in: model)
+    tuneEyes(in: model)
     matchBlenderSpecular(in: model)
 
     let root = Entity()
@@ -63,18 +78,19 @@ enum BirdSpinnerAssets {
     return root
   }
 
-  private static func softenEyeGlow(in entity: Entity) {
+  /// Dims the eyes' inner glow and brightens their glints.
+  private static func tuneEyes(in entity: Entity) {
     let name = entity.name
-    if name.hasPrefix("Eye"), !name.contains("Glint"),
-      var model = entity.components[ModelComponent.self] {
+    if name.hasPrefix("Eye"), var model = entity.components[ModelComponent.self] {
+      let intensity = name.contains("Glint") ? glintIntensity : eyeGlowIntensity
       model.materials = model.materials.map { material in
         guard var pbr = material as? PhysicallyBasedMaterial else { return material }
-        pbr.emissiveIntensity = eyeGlowIntensity
+        pbr.emissiveIntensity = intensity
         return pbr
       }
       entity.components.set(model)
     }
-    for child in entity.children { softenEyeGlow(in: child) }
+    for child in entity.children { tuneEyes(in: child) }
   }
 
   /// RealityKit's default specular (0.5) puts a grazing sheen on the matte
@@ -83,7 +99,7 @@ enum BirdSpinnerAssets {
   private static func matchBlenderSpecular(in entity: Entity) {
     let specular: Float? = switch entity.name {
     case "Head": 0
-    case "Beak": 0.4
+    case beakName: 0.4
     default: nil
     }
     if let specular, var model = entity.components[ModelComponent.self] {

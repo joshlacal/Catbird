@@ -266,6 +266,7 @@ enum SettingsCatalog {
         for (title, id, aliases) in accessibilityRows {
             add(title, .accessibility, "accessibility.\(id)", SettingsScreenID.accessibility.title, currentAccountScope, aliases)
         }
+        add(String(localized: "Interface Sounds", comment: "Settings search entry."), .accessibility, "accessibility.sounds", SettingsScreenID.accessibility.title, thisDeviceScope, ["Interface Sounds", "sound effects", "audio", "mute"])
         let showsAppLanguage = hasAppLanguageControl
         for (title, id) in [
             (String(localized: "App Language", comment: "Settings search entry for Catbird's UI language."), "interface"),

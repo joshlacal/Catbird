@@ -235,6 +235,8 @@ private struct CatbirdKitGalleryContent: View {
           iconsSection
           glassSection
           spinnerSection
+          feedbackSection
+          emptyStateSection
           radii
           spacing
           brandGradient
@@ -646,6 +648,39 @@ private struct CatbirdKitGalleryContent: View {
       }
       .frame(maxWidth: .infinity)
       .background(BrandGradientFill().catbirdClip(.lg))
+    }
+  }
+
+  /// Every `CatbirdFeedback` moment as a button: tap to feel and hear it.
+  private var feedbackSection: some View {
+    section("Feedback moments") {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 140), spacing: Space.sm)],
+        alignment: .leading,
+        spacing: Space.sm
+      ) {
+        ForEach(CatbirdFeedback.Moment.allCases, id: \.self) { moment in
+          Button {
+            CatbirdFeedback.play(moment)
+          } label: {
+            Text(verbatim: moment.rawValue)
+          }
+          .buttonStyle(.catbird(moment.sound == nil ? .outline : .tonal, size: .md))
+        }
+      }
+      .padding(Space.md)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .catbirdCard(.panel)
+    }
+  }
+
+  private var emptyStateSection: some View {
+    section("Empty state") {
+      CatbirdEmptyState(
+        "Nothing Saved Yet",
+        message: "Tap the bookmark on any post and it will be kept here for later."
+      )
+      .catbirdCard(.panel)
     }
   }
 

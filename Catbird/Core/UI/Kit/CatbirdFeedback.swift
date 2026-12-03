@@ -1,0 +1,83 @@
+//
+//  CatbirdFeedback.swift
+//  Catbird
+//
+//  One named beat per earned moment. A moment fires its haptic and its sound
+//  together, so a like feels and sounds the same wherever it happens and no
+//  call site chooses an intensity or a file.
+//
+//  This is for the moments that mean something (the list below). Ordinary
+//  taps, selections and drags keep using `PlatformHaptics` directly and stay
+//  silent. Adding a moment is a design decision: add the case here, give it a
+//  row in `docs/brand/10-delight.md`, and it gets a button in the Kit gallery
+//  for free.
+//
+//  Haptics follow Settings > Accessibility > Disable Haptic Feedback; sounds
+//  follow Settings > Accessibility > Interface Sounds and the ring/silent switch.
+//
+
+import Foundation
+
+@MainActor
+enum CatbirdFeedback {
+  enum Moment: String, CaseIterable, Sendable {
+    /// Liking a post, and taking the like back.
+    case like, unlike
+    /// Reposting, and undoing it.
+    case repost, unrepost
+    /// Following someone.
+    case follow
+    /// Your post went out.
+    case postPublished
+    /// A chat message leaves, or arrives while the conversation is open.
+    case messageSent, messageReceived
+    /// Tapping the mascot.
+    case birdPoke
+  }
+
+  enum Haptic: Sendable {
+    case light, soft, medium, success
+  }
+
+  /// Plays the moment's haptic and sound.
+  static func play(_ moment: Moment) {
+    switch moment.haptic {
+    case .light: PlatformHaptics.light()
+    case .soft: PlatformHaptics.soft()
+    case .medium: PlatformHaptics.medium()
+    case .success: PlatformHaptics.success()
+    }
+    if moment == .birdPoke {
+      BirdVoice.peep()
+    } else if let sound = moment.sound {
+      BirdVoice.play(sound)
+    }
+  }
+}
+
+extension CatbirdFeedback.Moment {
+  /// Doing something lands firmly; undoing it, and anything that merely arrives, is lighter.
+  var haptic: CatbirdFeedback.Haptic {
+    switch self {
+    case .like, .repost: return .medium
+    case .follow, .postPublished: return .success
+    case .messageSent: return .soft
+    case .unlike, .unrepost, .messageReceived, .birdPoke: return .light
+    }
+  }
+
+  /// The sound that goes with the moment. Undoing is silent. `birdPoke`
+  /// returns its first take; playback picks among `BirdVoice.Sound.peeps`.
+  var sound: BirdVoice.Sound? {
+    switch self {
+    case .like: return .like
+    case .repost: return .repost
+    case .follow: return .follow
+    case .postPublished: return .publish
+    case .messageSent: return .messageSent
+    case .messageReceived: return .messageReceived
+    case .birdPoke: return .peep1
+    case .unlike, .unrepost: return nil
+    }
+  }
+}

@@ -9,7 +9,23 @@
 //  finger (up, down, left, right); tap, and it looks at you and bounces.
 //  Reduce Motion shows a still front three-quarter pose.
 //
+//  That three-quarter pose is his rest pose, and the static launch art
+//  (`LaunchIcon`) is a capture of the live model in it. He starts there and
+//  holds still until the art has faded out, so the still image becomes the
+//  live bird without a jump. Change the pose, the lighting or the model and
+//  the art must be captured again: `tools/bird-art/capture.sh`.
+//
+//  The bird is drawn on a stage larger than the view's own frame, so a beak
+//  turned all the way to one side overhangs the frame instead of being cut
+//  off at its edge. Layout and touches still use the frame.
+//
+//  As `.companion` he keeps someone company on an empty screen instead of
+//  standing in for progress: he hops once to say hello and is hidden from
+//  VoiceOver, where the words on screen do the talking.
+//
 //  Debug playground: `simctl launch <udid> blue.catbird -BirdSpinnerPlayground 1`
+//  (add `-BirdSpinnerPinYaw 55 -BirdSpinnerPinPitch 0` to hold one pose,
+//  `-BirdSpinnerPlaygroundArt onion` to lay the launch art over him).
 //
 
 import OSLog
@@ -17,48 +33,90 @@ import RealityKit
 import SwiftUI
 
 struct BirdSpinner: View {
+  /// What the bird is doing on screen.
+  enum Role: Sendable {
+    /// Standing in for progress. Announced to VoiceOver as "Loading".
+    case loading
+    /// Keeping an empty screen company. Decorative: hidden from VoiceOver.
+    case companion
+  }
+
   var size: CGFloat = 120
+  var role: Role = .loading
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var motion = BirdSpinnerMotion()
   @State private var hasRendered = false
 
+  /// How long the static art takes to fade out over the first 3D frame.
+  static let artFade: TimeInterval = 0.25
+
   var body: some View {
+    Color.clear
+      .frame(width: size, height: size)
+      .overlay { stage }
+      .overlay {
+        // Same art as the static launch screen, held until the 3D bird has
+        // drawn its first frame, so a cold launch never shows a blank square.
+        if !hasRendered {
+          Image("LaunchIcon")
+            .resizable()
+            .scaledToFit()
+            .transition(.opacity)
+        }
+      }
+      .animation(.easeOut(duration: Self.artFade), value: hasRendered)
+      .contentShape(Rectangle())
+      .gesture(dragGesture, isEnabled: !reduceMotion)
+      .onTapGesture { if !reduceMotion { motion.bounce() } }
+      .onAppear { motion.reduceMotion = reduceMotion }
+      .modifier(BirdSpinnerAccessibility(role: role))
+  }
+
+  /// The 3D bird. Wider than the view's frame by `stageScale` and centred on
+  /// it, so it overhangs evenly; it takes no touches of its own.
+  private var stage: some View {
     RealityView { content in
       content.camera = .virtual
       content.environment = .default
-      motion.onFirstFrame = { hasRendered = true }
+      let greets = role == .companion
+      motion.onFirstFrame = {
+        hasRendered = true
+        if greets { motion.greet() }
+      }
       await motion.install(in: &content)
     } update: { _ in
       motion.reduceMotion = reduceMotion
     } placeholder: {
       Color.clear
     }
-    .overlay {
-      // Same art as the static launch screen, held until the 3D bird has
-      // drawn its first frame, so a cold launch never shows a blank square.
-      if !hasRendered {
-        Image("LaunchIcon")
-          .resizable()
-          .scaledToFit()
-          .transition(.opacity)
-      }
-    }
-    .animation(.easeOut(duration: 0.25), value: hasRendered)
-    .frame(width: size, height: size)
-    .contentShape(Rectangle())
-    .gesture(dragGesture, isEnabled: !reduceMotion)
-    .onTapGesture { if !reduceMotion { motion.bounce() } }
-    .onAppear { motion.reduceMotion = reduceMotion }
-    .accessibilityElement()
-    .accessibilityLabel(Text("Loading", comment: "Accessibility label for the 3D bird loading spinner."))
-    .accessibilityAddTraits(.updatesFrequently)
+    .frame(width: size * BirdSpinnerMotion.stageScale, height: size * BirdSpinnerMotion.stageScale)
+    .allowsHitTesting(false)
   }
 
   private var dragGesture: some Gesture {
     DragGesture(minimumDistance: 2)
       .onChanged { value in motion.look(at: value.location, viewSize: size) }
       .onEnded { _ in motion.release() }
+  }
+}
+
+// MARK: - Accessibility
+
+private struct BirdSpinnerAccessibility: ViewModifier {
+  let role: BirdSpinner.Role
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    switch role {
+    case .loading:
+      content
+        .accessibilityElement()
+        .accessibilityLabel(Text("Loading", comment: "Accessibility label for the 3D bird loading spinner."))
+        .accessibilityAddTraits(.updatesFrequently)
+    case .companion:
+      content.accessibilityHidden(true)
+    }
   }
 }
 
@@ -95,8 +153,12 @@ final class BirdSpinnerMotion {
   private let idleHold: ClosedRange<Float> = 1.1...2.6
   /// Forward tilt (top toward the viewer) in radians.
   private let forwardTilt: Float = 0.10
-  /// Still pose for Reduce Motion: beak turned 30° toward the viewer's right.
-  private let staticYaw: Float = 30 * .pi / 180
+  /// Rest pose: beak turned 30° toward the viewer's right. The pose of the
+  /// launch art, of the first frame, and of Reduce Motion.
+  private static let restYaw: Float = 30 * .pi / 180
+  /// How long he keeps perfectly still after the first frame, in seconds:
+  /// the art's fade plus a few frames, so nothing moves under the crossfade.
+  private static let stillness = Float(BirdSpinner.artFade) + 0.1
   private let bobAmplitude: Float = 0.025
   private let bobPeriod: Float = 2.6
   /// Snappy while a finger leads, softer for idle glances.
@@ -104,16 +166,18 @@ final class BirdSpinnerMotion {
   private let idleSpring = Spring(stiffness: 34, dampingRatio: 0.75)
 
   // MARK: State
-  private var yaw: Float = 0
+  private var yaw: Float = BirdSpinnerMotion.restYaw
   private var pitch: Float = 0
   private var yawRate: Float = 0
   private var pitchRate: Float = 0
-  private var targetYaw: Float = 0
+  private var targetYaw: Float = BirdSpinnerMotion.restYaw
   private var targetPitch: Float = 0
   /// Seconds until the next idle glance.
   private var holdRemaining: Float = 1.2
   private var clock: Float = 0
   private var bounceAge: Float?
+  /// Seconds until a companion's hello hop, once the art has faded.
+  private var greetingIn: Float?
   private var isDragging = false
   private var facing: Facing = .front
 
@@ -121,6 +185,16 @@ final class BirdSpinnerMotion {
   private var subscription: EventSubscription?
 
   #if DEBUG
+  /// `-BirdSpinnerPinYaw <degrees> -BirdSpinnerPinPitch <degrees>` holds every
+  /// bird at one look, for screenshots of a known pose. The art capture screen
+  /// pins the rest pose.
+  private static let pinnedLook: SIMD2<Float>? = {
+    let defaults = UserDefaults.standard
+    if defaults.string(forKey: BirdSpinnerArtCapture.argument) != nil { return SIMD2(restYaw, 0) }
+    guard defaults.object(forKey: "BirdSpinnerPinYaw") != nil
+      || defaults.object(forKey: "BirdSpinnerPinPitch") != nil else { return nil }
+    return SIMD2(defaults.float(forKey: "BirdSpinnerPinYaw"), defaults.float(forKey: "BirdSpinnerPinPitch")) * (.pi / 180)
+  }()
   private static let logger = Logger(subsystem: "blue.catbird", category: "BirdSpinner")
   private var statFrames = 0
   private var statTime: Float = 0
@@ -139,13 +213,29 @@ final class BirdSpinnerMotion {
 
   /// Camera sits on +Z looking at the origin; the bird is 1 unit tall.
   private static let cameraDistance: Float = 2.8
-  private static let fieldOfView: Float = 30
+  /// Field of view across the view's own frame, in degrees: 1.5 units at the bird.
+  private static let frameFieldOfView: Float = 30
+  /// How much wider the rendered stage is than the view's frame. The beak tip
+  /// is 0.87 units from the pivot; turned 55° it comes toward the camera and
+  /// lands 0.86 units off-centre, and a nod puts it 0.80 below. The frame
+  /// alone shows 0.75 either way; 1.4 shows 1.05, which also covers the
+  /// spring's overshoot and a bounce's squash.
+  static let stageScale: CGFloat = 1.4
+  /// The stage's field of view: wider than the frame's by `stageScale`, so
+  /// the bird is drawn exactly as large as it would be in the frame alone.
+  private static let fieldOfView: Float = {
+    let half = tan(frameFieldOfView * .pi / 360) * Float(stageScale)
+    return 2 * atan(half) * 180 / .pi
+  }()
   /// Exposure of the studio environment, in stops.
   private static let lightExponent: Float = 0.4
 
   func install(in content: inout RealityViewCameraContent) async {
+    // The bird is on the launch screen, so his voice is warm before anything can use it.
+    BirdVoice.prepare()
     guard let bird = try? await BirdSpinnerAssets.makeBird() else { return }
     let environment = try? await BirdSpinnerAssets.studioEnvironment()
+    let beakEnvironment = try? await BirdSpinnerAssets.beakEnvironment()
     self.bird = bird
 
     let rig = Entity()
@@ -159,6 +249,14 @@ final class BirdSpinnerMotion {
         source: .single(environment), intensityExponent: Self.lightExponent))
       rig.addChild(studio)
       bird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
+    }
+    // The beak is lit by its own environment so the sky does not fog it.
+    if let beakEnvironment, let beak = bird.findEntity(named: BirdSpinnerAssets.beakName) {
+      let beakStudio = Entity()
+      beakStudio.components.set(ImageBasedLightComponent(
+        source: .single(beakEnvironment), intensityExponent: Self.lightExponent))
+      rig.addChild(beakStudio)
+      beak.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
     }
 
     let camera = PerspectiveCamera()
@@ -202,13 +300,20 @@ final class BirdSpinnerMotion {
     holdRemaining = 0.7
   }
 
-  /// Looks at the viewer and bounces.
-  func bounce() {
+  /// Says hello with a silent hop, once the launch art has finished fading.
+  func greet() {
+    greetingIn = Self.stillness
+  }
+
+  /// Looks at the viewer and bounces. A poke gets a peep and a tap back; a
+  /// bounce the bird starts himself (`feedback: false`) is silent.
+  func bounce(feedback: Bool = true) {
+    guard !reduceMotion else { return }
     bounceAge = 0
     targetYaw = 0
     targetPitch = 0
     holdRemaining = 1.4
-    PlatformHaptics.light()
+    if feedback { CatbirdFeedback.play(.birdPoke) }
   }
 
   // MARK: Frame loop
@@ -227,13 +332,28 @@ final class BirdSpinnerMotion {
     if reduceMotion {
       bird.transform = Transform(
         scale: .one,
-        rotation: simd_quatf(angle: staticYaw, axis: [0, 1, 0])
+        rotation: simd_quatf(angle: Self.restYaw, axis: [0, 1, 0])
           * simd_quatf(angle: forwardTilt, axis: [1, 0, 0]),
         translation: .zero)
       return
     }
 
     clock += delta
+    #if DEBUG
+    if let pinned = Self.pinnedLook, !isDragging {
+      // Exactly the pinned look: no spring, no bob.
+      bird.transform = Transform(
+        scale: .one,
+        rotation: simd_quatf(angle: pinned.x, axis: [0, 1, 0])
+          * simd_quatf(angle: forwardTilt + pinned.y, axis: [1, 0, 0]),
+        translation: .zero)
+      return
+    }
+    #endif
+    if let wait = greetingIn {
+      greetingIn = wait > delta ? wait - delta : nil
+      if greetingIn == nil { bounce(feedback: false) }
+    }
     if !isDragging {
       holdRemaining -= delta
       if holdRemaining <= 0 { pickIdleGlance() }
@@ -255,7 +375,8 @@ final class BirdSpinnerMotion {
       hop = 0.10 * exp(-6 * age) * max(0, sin(10 * age - 0.6))
     }
 
-    let bob = bobAmplitude * sin(clock * 2 * .pi / bobPeriod)
+    // The bob starts from rest, after the art has faded.
+    let bob = bobAmplitude * sin(max(0, clock - Self.stillness) * 2 * .pi / bobPeriod)
     // Pitch in the head's own frame, then turn: a nod stays a nod at any yaw.
     bird.transform = Transform(
       scale: scale,
@@ -316,12 +437,25 @@ struct BirdSpinnerPlayground: View {
   /// `-BirdSpinnerPlaygroundSingle 1` shows only the main instance, for
   /// measuring the cost of one spinner.
   @State private var showsSizes = !UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundSingle")
+  private let art = UserDefaults.standard.string(forKey: "BirdSpinnerPlaygroundArt")
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 32) {
           BirdSpinner(size: size)
+            .opacity(art == "png" ? 0 : 1)
+            .overlay {
+              // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
+              // art over the live bird, to check the two line up.
+              if art != nil {
+                Image("LaunchIcon")
+                  .resizable()
+                  .scaledToFit()
+                  .opacity(art == "onion" ? 0.5 : 1)
+                  .allowsHitTesting(false)
+              }
+            }
             .accessibilityIdentifier("birdSpinner.main")
           Slider(value: $size, in: 60...320) {
             Text(verbatim: "Size")
@@ -350,5 +484,37 @@ struct BirdSpinnerPlayground: View {
 
 #Preview("Bird spinner") {
   BirdSpinnerPlayground()
+}
+
+/// The bird alone in his rest pose on a flat backdrop, at the launch screen's
+/// size, for capturing the static launch art: `tools/bird-art/capture.sh`
+/// photographs it on white and on black and recovers the transparency.
+///
+/// `simctl launch <udid> blue.catbird -BirdSpinnerArtCapture white|black`
+struct BirdSpinnerArtCapture: View {
+  static let argument = "BirdSpinnerArtCapture"
+  /// The launch screen shows the art at 250pt.
+  static let size: CGFloat = 250
+
+  static var backdrop: Color? {
+    switch UserDefaults.standard.string(forKey: argument) {
+    case "white": .white
+    case "black": .black
+    default: nil
+    }
+  }
+
+  let backdrop: Color
+
+  var body: some View {
+    // Centred on the whole screen, not the safe area: matte.swift crops the
+    // middle of the screenshot.
+    ZStack {
+      backdrop
+      BirdSpinner(size: Self.size)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .ignoresSafeArea()
+  }
 }
 #endif

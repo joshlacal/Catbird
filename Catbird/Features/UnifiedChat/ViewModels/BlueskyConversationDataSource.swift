@@ -129,6 +129,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   ) async -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || embed != nil else { return false }
+    CatbirdFeedback.play(.messageSent)
     // Explicit payloads do not own the editor draft, even when their text matches.
     let pendingID = beginPendingSend(
       text: trimmed,
@@ -157,6 +158,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
 
   func submitDraft() {
     guard let submission = draft.beginSend() else { return }
+    CatbirdFeedback.play(.messageSent)
     draft.finishSend(submission, succeeded: true)
     let pendingID = enqueuePendingDraft(submission.value)
     enqueueSend(id: pendingID)
@@ -435,7 +437,6 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     let systemMessages = chatManager.systemMessagesMap[convoID] ?? [:]
     let relatedProfiles = chatManager.relatedProfilesMap[convoID] ?? [:]
 
-
     // Seed ChatRecordEmbedStore from hydrated record embeds in getMessages (P135)
     if let state = appState ?? AppStateManager.shared.lifecycle.appState {
       ChatRecordEmbedStore.shared.seed(
@@ -536,7 +537,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         !existingIDs.contains($0.id) && !$0.isFromCurrentUser && $0.sentAt > maxExistingTimestamp
       }
       if hasNewIncoming {
-        PlatformHaptics.light()
+        CatbirdFeedback.play(.messageReceived)
       }
     }
     hasReceivedInitialMessages = true
