@@ -35,6 +35,7 @@ struct ConversationView: View {
   @State private var selectedEmoji = ""
   @State private var emojiPickerMessageID: String?
   @State private var showingConversationInfo = false
+  @State private var showingPostPicker = false
 
   private var chatManager: ChatManager {
     appState.chatManager
@@ -91,6 +92,14 @@ struct ConversationView: View {
     owned.apply(to: &draft.value)
   }
 
+  /// Stages a post picked from the composer's plus menu, keeping text and reply.
+  @MainActor
+  private func attachPickedPost(_ post: AppBskyFeedDefs.PostView) {
+    guard isCurrentScene, let draft = unifiedDataSource?.draft else { return }
+    draft.value.attachedEmbed = PendingChatShare.makePreviewEmbed(from: post)
+    draft.value.postRef = ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)
+  }
+
   /// Applies a Siri/Shortcuts draft (Messages-schema intents) targeting this
   /// conversation, only when the composer is empty so typed text is never lost.
   @MainActor
@@ -141,6 +150,11 @@ struct ConversationView: View {
       }
       ToolbarItem(placement: .primaryAction) {
         ConversationToolbarMenu(conversation: chatManager.conversations.first { $0.id == convoId })
+      }
+    }
+    .sheet(isPresented: $showingPostPicker) {
+      MLSPostPickerView { post in
+        attachPickedPost(post)
       }
     }
     .sheet(isPresented: $showingConversationInfo) {
@@ -224,24 +238,18 @@ struct ConversationView: View {
   @ViewBuilder
   private var chatContent: some View {
     if let dataSource = unifiedDataSource {
-      ChatCollectionViewBridge(
+      BlueskyConversationTranscript(
         dataSource: dataSource,
+        convoId: convoId,
+        accountDID: sceneContext.accountDID,
         navigationPath: chatNavigationPath,
-        onMessageLongPress: { message in
-          presentMessageActions(for: message)
-        },
+        showsComposer: !conversationBlockState.isBlocked && !isConversationLocked && !isOtherMemberDeleted,
         onRequestEmojiPicker: { messageID in
           emojiPickerMessageID = messageID
           showingEmojiPicker = true
         },
-        onRetryMessage: { messageID in
-          Task {
-            await dataSource.retryFailedSend(pendingID: messageID)
-          }
-        },
-        onReply: { message in
-          guard !message.isSystemMessage, message.canReply else { return }
-          dataSource.draft.value.replyTarget = message
+        onMessageLongPress: { message in
+          presentMessageActions(for: message)
         },
         onDeleteMessage: { message in
           messageToDelete = message.id
@@ -250,7 +258,9 @@ struct ConversationView: View {
         onReportMessage: { message in
           messageToReport = message.id
           showingReportSheet = true
-        }
+        },
+        onDraftEmptied: { consumePendingDraftIfNeeded() },
+        onSharePost: { showingPostPicker = true }
       )
       .overlay {
         transcriptStateOverlay(dataSource: dataSource)
@@ -291,12 +301,6 @@ struct ConversationView: View {
             lockedConversationBanner
           } else if isOtherMemberDeleted {
             deletedAccountBanner
-          } else {
-            ConversationInputBar(
-              dataSource: dataSource,
-              convoId: convoId,
-              onDraftEmptied: { consumePendingDraftIfNeeded() }
-            )
           }
         }
       }
@@ -325,6 +329,7 @@ struct ConversationView: View {
             "Say Hello",
             message: "This conversation is brand new. The first message is yours."
           )
+          .allowsHitTesting(false)
         case .interrupted:
           ContentUnavailableView {
             Label("Messages Not Loaded", systemImage: "bubble.left")
@@ -347,13 +352,10 @@ struct ConversationView: View {
           }
         }
       }
+      // Content-sized, so the composer (inside the transcript) stays tappable.
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
-
-  // MARK: - Input Bar
-  
-  // MARK: - Input Bar
-  // Eager reads of draft.value moved out of ConversationView.body to ConversationInputBar (P140)
 
     // MARK: - Deleted Account Banner
 
@@ -441,87 +443,6 @@ struct ConversationView: View {
   private var conversationTitle: String {
     currentConversation?.displayTitle(currentUserDID: appState.userDID)
       ?? String(localized: "Chat", comment: "Fallback navigation title for a direct conversation")
-  }
-}
-
-private struct ConversationInputBar: View {
-  let dataSource: BlueskyConversationDataSource
-  let convoId: String
-  let onDraftEmptied: () -> Void
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    VStack(spacing: 0) {
-      if let staged = dataSource.draft.value.replyTarget {
-        HStack(alignment: .center, spacing: 8) {
-          Image(systemName: "arrowshape.turn.up.left.fill")
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(Color.accentColor)
-
-          VStack(alignment: .leading, spacing: 2) {
-            Group {
-              if let senderName = staged.senderDisplayName {
-                Text("Replying to \(senderName)", comment: "Reply banner header in chat composer (%@ = sender display name)")
-              } else {
-                Text("Replying to message", comment: "Reply banner header in chat composer when sender name is unavailable")
-              }
-            }
-            .appFont(AppTextRole.caption2)
-            .fontWeight(.semibold)
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-
-            Text(verbatim: staged.text)
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-              .lineLimit(2)
-          }
-
-          Spacer(minLength: 0)
-
-          CatbirdIconButton(
-            systemImage: "xmark.circle.fill",
-            label: "Cancel reply",
-            size: .sm,
-            style: .quiet
-          ) {
-            self.dataSource.draft.value.replyTarget = nil
-          }
-        }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.xs)
-        .catbirdCard(.embed, radius: .sm)
-        .padding(.horizontal, Space.md)
-        .padding(.bottom, Space.xs)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-      }
-
-      ChatMessageComposerView(
-        text: Binding(
-          get: { dataSource.draftText },
-          set: { dataSource.draftText = $0 }
-        ),
-        attachedPost: Binding(
-          get: { dataSource.draft.value.attachedEmbed },
-          set: {
-            dataSource.draft.value.attachedEmbed = $0
-            if $0 == nil { dataSource.draft.value.postRef = nil }
-          }
-        ),
-        conversationId: convoId,
-        onSend: { _, _ in
-          dataSource.submitDraft()
-        },
-        clearsDraftOnSend: false,
-        dismissKeyboardOnSend: false
-      )
-    }
-    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: dataSource.draft.value.replyTarget?.id)
-    .onChange(of: dataSource.draftText) { _, text in
-      if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        onDraftEmptied()
-      }
-    }
   }
 }
 

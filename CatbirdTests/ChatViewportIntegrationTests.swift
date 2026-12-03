@@ -470,10 +470,19 @@ final class ChatViewportIntegrationTests: XCTestCase {
       controller.view.safeAreaInsets.top + ChatConversationHeaderMetrics.overhang,
       accuracy: 2
     )
+    // The transcript clears the whole composer, from its top edge to the bottom.
+    let composer = try XCTUnwrap(controller.composerView)
+    let composerTop = composer.convert(composer.bounds, to: controller.view).minY
+    XCTAssertGreaterThan(composer.bounds.height, 0)
     XCTAssertGreaterThanOrEqual(
       collection.contentInset.bottom,
-      controller.view.safeAreaInsets.bottom + 60 - 1
+      controller.view.bounds.maxY - composerTop - 1
     )
+    // A tap on the text lands on the text view, not on anything layered above it.
+    let textView = composer.textView
+    let textCenter = textView.convert(CGPoint(x: textView.bounds.midX, y: textView.bounds.midY), to: window)
+    let tapped = try XCTUnwrap(window.hitTest(textCenter, with: nil))
+    XCTAssertTrue(tapped === textView || tapped.isDescendant(of: textView), "Tap reached \(tapped)")
 
     // Removing the inline composer drops composer inset while keeping bottom safe area.
     state.inlineComposerEnabled = false

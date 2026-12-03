@@ -866,29 +866,33 @@ struct MLSChatPerformanceTests {
     // Healthy accepted conversation -> composer focus pre-warms immediately and coalesces rapid keystrokes:
     ds.setActionConsentForTesting(resolved: true, pending: false)
     #if os(iOS)
-    let composer = UIKitMLSComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 52))
-    final class FocusDelegateSpy: UIKitMLSComposerDelegate {
+    let composer = ChatComposerView(fontManager: FontManager())
+    @MainActor final class FocusDelegateSpy: ChatComposerDelegate {
       var focusCount = 0
       let onFocus: () -> Void
       init(onFocus: @escaping () -> Void) { self.onFocus = onFocus }
-      func composerDidFocus(_ composer: UIKitMLSComposerView) {
+      func composerDidFocus(_ composer: ChatComposerView) {
         focusCount += 1
         onFocus()
       }
-      func composerDidChangeHeight(_ composer: UIKitMLSComposerView, height: CGFloat) {}
-      func composerDidTapSend(_ composer: UIKitMLSComposerView, text: String) {}
-      func composerDidTapAttach(_ composer: UIKitMLSComposerView) {}
-      func composerDidChangeTypingState(_ composer: UIKitMLSComposerView, isTyping: Bool) {}
-      func composerDidTapPhoto(_ composer: UIKitMLSComposerView) {}
-      func composerDidTapGif(_ composer: UIKitMLSComposerView) {}
-      func composerDidTapSharePost(_ composer: UIKitMLSComposerView) {}
-      func composerDidTapCancelEdit(_ composer: UIKitMLSComposerView) {}
-      func composerDidStartVoiceRecording(_ composer: UIKitMLSComposerView) {}
-      func composerDidLockVoiceRecording(_ composer: UIKitMLSComposerView) {}
-      func composerDidStopVoiceRecording(_ composer: UIKitMLSComposerView) {}
-      func composerDidCancelVoiceRecording(_ composer: UIKitMLSComposerView) {}
-      func composerDidTapSendVoice(_ composer: UIKitMLSComposerView) {}
-      func composerDidTapDiscardVoice(_ composer: UIKitMLSComposerView) {}
+      func composerDidChangeHeight(_ composer: ChatComposerView, height: CGFloat) {}
+      func composerDidChangeText(_ composer: ChatComposerView, text: String) {}
+      func composerDidTapSend(_ composer: ChatComposerView, text: String) {}
+      func composerDidTapAttach(_ composer: ChatComposerView) {}
+      func composerDidChangeTypingState(_ composer: ChatComposerView, isTyping: Bool) {}
+      func composerDidTapPhoto(_ composer: ChatComposerView) {}
+      func composerDidTapGif(_ composer: ChatComposerView) {}
+      func composerDidTapSharePost(_ composer: ChatComposerView) {}
+      func composerDidPasteImage(_ composer: ChatComposerView, data: Data) {}
+      func composerDidRemoveAttachment(_ composer: ChatComposerView) {}
+      func composerDidTapCancelReply(_ composer: ChatComposerView) {}
+      func composerDidTapCancelEdit(_ composer: ChatComposerView) {}
+      func composerDidStartVoiceRecording(_ composer: ChatComposerView) {}
+      func composerDidLockVoiceRecording(_ composer: ChatComposerView) {}
+      func composerDidStopVoiceRecording(_ composer: ChatComposerView) {}
+      func composerDidCancelVoiceRecording(_ composer: ChatComposerView) {}
+      func composerDidTapSendVoice(_ composer: ChatComposerView) {}
+      func composerDidTapDiscardVoice(_ composer: ChatComposerView) {}
     }
 
     let spy = FocusDelegateSpy {

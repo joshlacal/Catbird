@@ -1,0 +1,246 @@
+#if os(iOS)
+import UIKit
+
+// MARK: - Controls, rows and modes
+
+extension ChatComposerView {
+  func setUpControls() {
+    var attach = UIButton.Configuration.plain()
+    attach.image = UIImage(systemName: "plus")
+    attach.baseForegroundColor = .label
+    attach.background.backgroundColor = .tertiarySystemFill
+    attach.cornerStyle = .capsule
+    attach.contentInsets = .zero
+    attachButton.configuration = attach
+    attachButton.showsMenuAsPrimaryAction = true
+    attachButton.accessibilityLabel = String(
+      localized: "Add attachment", comment: "Accessibility label for the chat composer attachment menu button")
+
+    var send = UIButton.Configuration.filled()
+    send.image = UIImage(systemName: "arrow.up")
+    send.cornerStyle = .capsule
+    send.contentInsets = .zero
+    sendButton.configuration = send
+    sendButton.accessibilityIdentifier = "chat.composer.sendButton"
+    sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
+    let sendInk = ChatComposerGlass.onAccent(tintOf: sendButton)
+    sendButton.configurationUpdateHandler = { button in
+      var config = button.configuration
+      config?.baseBackgroundColor = button.isEnabled ? .tintColor : .tertiarySystemFill
+      config?.baseForegroundColor = button.isEnabled ? sendInk : .tertiaryLabel
+      button.configuration = config
+    }
+
+    var voice = UIButton.Configuration.plain()
+    voice.image = UIImage(systemName: "mic.fill")
+    voice.baseForegroundColor = .label
+    voice.background.backgroundColor = .tertiarySystemFill
+    voice.cornerStyle = .capsule
+    voice.contentInsets = .zero
+    voiceButton.configuration = voice
+    voiceButton.accessibilityLabel = String(
+      localized: "Record voice message", comment: "Accessibility label for the voice recording button")
+    voiceButton.accessibilityHint = String(
+      localized: "Touch and hold to record.", comment: "Accessibility hint for the voice recording button")
+
+    editRow.configure(.init(
+      systemImage: "square.and.pencil",
+      title: String(localized: "Editing Message", comment: "Banner label above the chat composer when editing a sent message"),
+      subtitle: nil, thumbnail: nil,
+      dismissLabel: String(localized: "Cancel edit", comment: "Accessibility label for button canceling message edit mode")))
+    editRow.onDismiss = { [weak self] in
+      guard let self else { return }
+      self.delegate?.composerDidTapCancelEdit(self)
+    }
+    replyRow.onDismiss = { [weak self] in
+      guard let self else { return }
+      self.delegate?.composerDidTapCancelReply(self)
+    }
+    attachmentRow.onDismiss = { [weak self] in
+      guard let self else { return }
+      self.attachment = nil
+      self.delegate?.composerDidRemoveAttachment(self)
+    }
+
+    textView.onHardwareReturn = { [weak self] in
+      guard let self, self.mode == .compose else { return false }
+      self.sendTapped()
+      return true
+    }
+  }
+
+  // MARK: - Capabilities
+
+  func applyCapabilities() {
+    let actions = capabilities.attachments.compactMap { kind -> UIAction? in
+      guard let title = kind.menuTitle else { return nil }
+      return UIAction(title: title, image: UIImage(systemName: kind.systemImage)) { [weak self] _ in
+        guard let self else { return }
+        switch kind {
+        case .photo: self.delegate?.composerDidTapPhoto(self)
+        case .gif: self.delegate?.composerDidTapGif(self)
+        case .post: self.delegate?.composerDidTapSharePost(self)
+        case .voice: break
+        }
+      }
+    }
+    attachButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
+    if capabilities.allowsImages {
+      textView.onPasteImage = { [weak self] data in
+        guard let self else { return }
+        self.delegate?.composerDidPasteImage(self, data: data)
+      }
+    } else {
+      textView.onPasteImage = nil
+    }
+    if !capabilities.allowsReply { reply = nil }
+    updateControls(animated: false)
+    updateTextHeight(animated: false)
+  }
+
+  // MARK: - Send / Mic
+
+  /// Morphs between send and mic, enables controls and shows the counter.
+  func updateControls(animated: Bool) {
+    let showsSend = !capabilities.allowsVoice || isEditMode || hasSendableContent
+    sendButton.isEnabled = canSend
+    let budget = characterBudget
+    sendButton.accessibilityLabel = isEditMode
+      ? String(localized: "Confirm edit", comment: "Accessibility label for button saving an edited message")
+      : String(localized: "Send message", comment: "Accessibility label for the send message button")
+    var send = sendButton.configuration
+    send?.image = UIImage(systemName: isEditMode ? "checkmark" : "arrow.up")
+    sendButton.configuration = send
+
+    let hasMenu = attachButton.menu != nil && !isEditMode
+    attachButton.isEnabled = hasMenu
+    attachButton.isAccessibilityElement = hasMenu
+    sendButton.isAccessibilityElement = showsSend
+    voiceButton.isAccessibilityElement = !showsSend
+    voiceButton.isUserInteractionEnabled = !showsSend
+    sendButton.isUserInteractionEnabled = showsSend
+
+    let counterWasHidden = counterRow.isHidden
+    if let limit = budget.limit {
+      counterLabel.text = "\(budget.length.formatted())/\(limit.formatted())"
+      counterLabel.textColor = budget.isOverLimit
+        ? UIColor(CatbirdSRGBColor.semanticDangerColor) : .secondaryLabel
+      counterLabel.accessibilityLabel = budget.isOverLimit
+        ? String(localized: "Message too long. \(budget.length) of \(limit) characters.",
+          comment: "Accessibility label when message exceeds character limit (%1$lld = current length, %2$lld = maximum length)")
+        : String(localized: "\(budget.length) of \(limit) characters",
+          comment: "Accessibility label for character counter in message composer (%1$lld = current length, %2$lld = maximum length)")
+    }
+    if counterWasHidden == budget.showsCounter {
+      performHeightChange(animated: animated) { [weak self] in
+        self?.counterRow.isHidden = !budget.showsCounter
+      }
+    }
+
+    let morph = { [weak self] in
+      guard let self else { return }
+      self.attachButton.alpha = hasMenu ? 1 : 0
+      self.sendButton.alpha = showsSend ? 1 : 0
+      self.sendButton.transform = showsSend ? .identity : CGAffineTransform(scaleX: 0.5, y: 0.5)
+      self.voiceButton.alpha = showsSend ? 0 : 1
+      self.voiceButton.transform = showsSend ? CGAffineTransform(scaleX: 0.5, y: 0.5) : .identity
+    }
+    CatbirdUIMotion.animate(.emphasis, animated: animated && window != nil, changes: morph)
+  }
+
+  // MARK: - Rows
+
+  func updateRows(animated: Bool) {
+    let showsEdit = isEditMode
+    let showsReply = !isEditMode && reply != nil
+    let showsAttachment = !isEditMode && attachment != nil
+
+    if let reply {
+      let title = reply.senderName.map {
+        String(localized: "Replying to \($0)", comment: "Reply banner header in chat composer (%@ = sender display name)")
+      } ?? String(localized: "Replying to message", comment: "Reply banner header in chat composer when sender name is unavailable")
+      replyRow.configure(.init(
+        systemImage: "arrowshape.turn.up.left.fill", title: title, subtitle: reply.text, thumbnail: nil,
+        dismissLabel: String(localized: "Cancel reply", comment: "Accessibility label for button cancelling a reply in the chat composer")))
+    }
+    if let attachment {
+      attachmentRow.configure(.init(
+        systemImage: attachment.kind.systemImage, title: attachment.kind.title, subtitle: attachment.subtitle,
+        thumbnail: attachment.thumbnail,
+        dismissLabel: String(localized: "Remove attachment", comment: "Accessibility label for button removing a staged attachment")))
+    }
+
+    let rows: [(ChatComposerAccessoryRow, Bool)] = [
+      (editRow, showsEdit), (replyRow, showsReply), (attachmentRow, showsAttachment)
+    ]
+    let inCompose = mode == .compose
+    let containerHidden = !inCompose || !(showsEdit || showsReply || showsAttachment)
+    let changed = rows.contains { $0.0.isHidden == $0.1 } || rowsContainer.isHidden != containerHidden
+    guard changed else { return }
+    for (row, visible) in rows where row.isHidden == visible {
+      row.alpha = visible ? 0 : row.alpha
+    }
+    performHeightChange(animated: animated) { [weak self] in
+      guard let self else { return }
+      for (row, visible) in rows {
+        if row.isHidden == visible { row.isHidden = !visible }
+        row.alpha = visible ? 1 : 0
+      }
+      self.rowsContainer.isHidden = containerHidden
+    }
+  }
+
+  // MARK: - Mode
+
+  func setMode(_ newMode: ComposerMode, animated: Bool = true) {
+    guard newMode != mode else { return }
+    let wasCompose = mode == .compose
+    mode = newMode
+    let isCompose = newMode == .compose
+
+    let tint: UIColor? = {
+      if case .recording = newMode { return UIColor(CatbirdSRGBColor.semanticDangerColor) }
+      return nil
+    }()
+    ChatComposerGlass.applyEffect(to: glassView, tint: tint)
+
+    if isCompose { inputRow.isHidden = false }
+    voicePanel.show(newMode)
+    if !wasCompose || !isCompose {
+      voicePanel.alpha = isCompose ? 1 : 0
+    }
+    if case .recording(let locked) = newMode {
+      UIAccessibility.post(
+        notification: .announcement,
+        argument: locked
+          ? String(localized: "Recording locked", comment: "VoiceOver announcement when voice recording is locked hands-free")
+          : String(localized: "Recording", comment: "VoiceOver announcement when voice recording starts"))
+    }
+    updateControls(animated: animated)
+    updateRows(animated: animated)
+    CatbirdUIMotion.animate(.enter, animated: animated && window != nil) { [weak self] in
+      guard let self else { return }
+      self.inputRowContentAlpha = isCompose ? 1 : 0
+      self.voicePanel.alpha = isCompose ? 0 : 1
+    } completion: { [weak self] in
+      guard let self, self.mode == newMode else { return }
+      if isCompose { self.voicePanel.show(.compose) }
+    }
+  }
+
+  /// Fades the input row's contents (not its height, which the voice panel reuses).
+  var inputRowContentAlpha: CGFloat {
+    get { textView.alpha }
+    set {
+      for view in [attachButton, textView, placeholderLabel, counterLabel] as [UIView] {
+        view.alpha = view === attachButton && !attachButton.isEnabled ? 0 : newValue
+      }
+      if newValue == 0 {
+        sendButton.alpha = 0
+        voiceButton.alpha = 0
+      }
+      textView.isUserInteractionEnabled = newValue > 0
+    }
+  }
+}
+#endif

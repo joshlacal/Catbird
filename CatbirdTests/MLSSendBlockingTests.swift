@@ -39,33 +39,34 @@ struct MLSSendBlockingTests {
 
     // Pending consent starts without an input view; Accept installs it.
     controller.updateComposer(config: nil)
-    #expect(controller.view.subviews.compactMap { $0 as? UIKitMLSComposerView }.isEmpty)
+    #expect(controller.view.subviews.compactMap { $0 as? ChatComposerView }.isEmpty)
     controller.updateComposer(config: config)
-    let first = try #require(controller.view.subviews.compactMap { $0 as? UIKitMLSComposerView }.first)
+    let first = try #require(controller.view.subviews.compactMap { $0 as? ChatComposerView }.first)
     first.text = "Unsent draft"
     controller.updateComposer(config: config)
-    #expect(controller.view.subviews.compactMap { $0 as? UIKitMLSComposerView }.first === first)
+    #expect(controller.view.subviews.compactMap { $0 as? ChatComposerView }.first === first)
     #expect(first.text == "Unsent draft")
 
     // Completion removes all actions, including callbacks already queued by UIKit.
     controller.updateComposer(config: nil)
     #expect(first.superview == nil)
     #expect(first.delegate == nil)
-    controller.composerDidTapSend(first, text: "stale")
-    controller.composerDidTapAttach(first)
-    controller.composerDidStartVoiceRecording(first)
+    let host = try #require(controller.composerHostForTesting)
+    host.composerDidTapSend(first, text: "stale")
+    host.composerDidTapAttach(first)
+    host.composerDidStartVoiceRecording(first)
     #expect(sent.isEmpty && attachments == 0 && recordings == 0)
 
     controller.updateComposer(config: config)
-    let second = try #require(controller.view.subviews.compactMap { $0 as? UIKitMLSComposerView }.first)
+    let second = try #require(controller.view.subviews.compactMap { $0 as? ChatComposerView }.first)
     #expect(second !== first)
-    controller.composerDidTapSend(first, text: "stale after reinstall")
-    controller.composerDidTapAttach(first)
-    controller.composerDidStartVoiceRecording(first)
+    host.composerDidTapSend(first, text: "stale after reinstall")
+    host.composerDidTapAttach(first)
+    host.composerDidStartVoiceRecording(first)
     #expect(sent.isEmpty && attachments == 0 && recordings == 0)
-    controller.composerDidTapSend(second, text: "accepted")
-    controller.composerDidTapAttach(second)
-    controller.composerDidStartVoiceRecording(second)
+    host.composerDidTapSend(second, text: "accepted")
+    host.composerDidTapAttach(second)
+    host.composerDidStartVoiceRecording(second)
     #expect(sent == ["accepted"] && attachments == 1 && recordings == 1)
   }
   #endif

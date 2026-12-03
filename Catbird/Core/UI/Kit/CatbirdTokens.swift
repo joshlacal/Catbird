@@ -102,6 +102,13 @@ extension UIView {
     layer.cornerRadius = bounds.height / 2
     layer.cornerCurve = .continuous
   }
+
+  /// A capsule while the view is short, capped at `maximum` once it grows taller
+  /// (for example a composer that expands from one line to several).
+  func applyCatbirdCapsuleRadius(maximum: Radius) {
+    layer.cornerRadius = min(bounds.height / 2, maximum.value)
+    layer.cornerCurve = .continuous
+  }
 }
 #endif
 
