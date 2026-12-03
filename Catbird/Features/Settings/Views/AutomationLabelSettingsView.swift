@@ -160,7 +160,7 @@ struct AutomationLabelSettingsView: View {
         defer { isLoading = false }
         
         guard mountedAccountDID == appState.userDID,
-              mountedAccountDID.map { SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) } == true,
+              mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true,
               let client = appState.atProtoClient else {
             profileLoadError = "Couldn’t load your automation label. Try again to confirm the current value."
             return
@@ -234,7 +234,7 @@ struct AutomationLabelSettingsView: View {
     @MainActor
     private func updateBotLabel(to newValue: Bool) {
         guard hasConfirmedProfileLoad, mountedAccountDID == appState.userDID,
-              mountedAccountDID.map { SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) } == true,
+              mountedAccountDID.map({ SettingsAccountBoundary.isCurrent($0, revision: mountedAccountRevision) }) == true,
               let client = appState.atProtoClient else { return }
         let originatingAppState = appState
         let accountDID = appState.userDID
@@ -291,19 +291,7 @@ struct AutomationLabelSettingsView: View {
         client: ATProtoClient,
         accountDID: String
     ) async throws {
-        let profile = record.profile
-        let updatedProfile = AppBskyActorProfile(
-            displayName: profile.displayName,
-            description: profile.description,
-            pronouns: profile.pronouns,
-            website: profile.website,
-            avatar: profile.avatar,
-            banner: profile.banner,
-            labels: try Self.updatedLabels(profile.labels, isBot: isBot),
-            joinedViaStarterPack: profile.joinedViaStarterPack,
-            pinnedPost: profile.pinnedPost,
-            createdAt: profile.createdAt
-        )
+        let updatedProfile = try Self.profile(byApplyingBotLabel: isBot, to: record.profile)
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: accountDID),
             collection: try NSID(nsidString: "app.bsky.actor.profile"),
@@ -347,6 +335,29 @@ struct AutomationLabelSettingsView: View {
         return selfLabels.values.contains { $0.val == AutomationBotSelfLabels.botLabel }
     }
     
+    /// Returns a copy of `profile` with only the automation label changed. Every other field,
+    /// including `links` and unknown `extraFields`, is carried over so a label toggle never
+    /// erases profile data this screen does not edit.
+    public static func profile(
+        byApplyingBotLabel isBot: Bool,
+        to profile: AppBskyActorProfile
+    ) throws -> AppBskyActorProfile {
+        AppBskyActorProfile(
+            displayName: profile.displayName,
+            description: profile.description,
+            pronouns: profile.pronouns,
+            website: profile.website,
+            avatar: profile.avatar,
+            banner: profile.banner,
+            labels: try updatedLabels(profile.labels, isBot: isBot),
+            joinedViaStarterPack: profile.joinedViaStarterPack,
+            pinnedPost: profile.pinnedPost,
+            links: profile.links,
+            createdAt: profile.createdAt,
+            extraFields: profile.extraFields
+        )
+    }
+
     public static func updatedLabels(
         _ labels: AppBskyActorProfile.AppBskyActorProfileLabelsUnion?,
         isBot: Bool

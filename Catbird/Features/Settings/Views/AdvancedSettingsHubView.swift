@@ -7,15 +7,21 @@ struct AdvancedSettingsHubView: View {
     init(initialFocus: SettingsControlID? = nil) { self.initialFocus = initialFocus }
     var body: some View {
         SettingsFocusedForm(initialFocus: initialFocus) {
-            Section("Current Account") {
-                SettingsLink(screen: .providers, summary: "Content and chat servers; changes apply when saved", systemImage: "server.rack", family: .advanced)
+            Section {
+                SettingsLink(screen: .providers, summary: "Feed and chat servers for this account", systemImage: "server.rack", family: .advanced)
+                SettingsLink(screen: .cache, summary: "Free up space used by images and web media", systemImage: "externaldrive", family: .advanced)
+                SettingsLink(screen: .troubleshooting, summary: "Chat problem details and encrypted chat reset", systemImage: "stethoscope", family: .advanced)
             }
-            Section("This Device") {
-                #if DEBUG
+            #if DEBUG
+            Section("Developer") {
                 SettingsLink(screen: .systemLogs, summary: "View and export diagnostic logs", systemImage: "doc.text.magnifyingglass", family: .advanced)
-                #endif
-                SettingsLink(screen: .cache, summary: "Cached images and web media only", systemImage: "externaldrive", family: .advanced)
+                if CatbirdFeatures.repositoryTools {
+                    NavigationLink(destination: DataBackupSettingsView()) {
+                        SettingsNavigationRow(title: "Data & Backup", summary: "Backups of your Bluesky data", systemImage: "externaldrive.fill", family: .advanced)
+                    }
+                }
             }
+            #endif
         }
         .navigationTitle("Advanced")
         #if os(iOS)

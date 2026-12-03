@@ -26,6 +26,7 @@ enum OpenSourceLicenseCatalog {
     OpenSourceLicense(name: "secp256k1.swift", author: "GigaBitcoin", version: "0.15.0", url: URL(string: "https://github.com/GigaBitcoin/secp256k1.swift")!, license: "MIT", text: text8),
     OpenSourceLicense(name: "SemanticVersion", author: "Swift Package Index", version: "0.5.3", url: URL(string: "https://github.com/SwiftPackageIndex/SemanticVersion")!, license: "Apache 2.0", text: text9),
     OpenSourceLicense(name: "Sentry", author: "Sentry", version: "8.58.4", url: URL(string: "https://github.com/getsentry/sentry-cocoa")!, license: "MIT", text: text10),
+    OpenSourceLicense(name: "SQLCipher.swift", author: "Zetetic", version: "4.18.0", url: URL(string: "https://github.com/sqlcipher/SQLCipher.swift")!, license: "BSD", text: text18),
     OpenSourceLicense(name: "Swift ASN.1", author: "Apple Inc.", version: "1.7.2", url: URL(string: "https://github.com/apple/swift-asn1")!, license: "Apache 2.0", text: text11),
     OpenSourceLicense(name: "Swift Async DNS Resolver", author: "Apple Inc.", version: "0.7.1", url: URL(string: "https://github.com/apple/swift-async-dns-resolver")!, license: "Apache 2.0", text: text12),
     OpenSourceLicense(name: "Swift Collections", author: "Apple Inc.", version: "1.6.0", url: URL(string: "https://github.com/apple/swift-collections")!, license: "Apache 2.0", text: text13),
@@ -2146,6 +2147,33 @@ ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
 (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
 LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+"""#
+
+  private static let text18 = #"""
+Copyright (c) 2025, ZETETIC LLC
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the ZETETIC LLC nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY ZETETIC LLC ''AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL ZETETIC LLC BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """#

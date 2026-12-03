@@ -20,7 +20,7 @@
         {
           "locale": "en_US",
           "displayName": "Small Support",
-          "description": "Help keep Catbird flying with a small one-time contribution."
+          "description": "A small one-time tip to keep Catbird flying."
         }
       ],
       "productID": "blue.catbird.support.onetime.small",
@@ -35,7 +35,7 @@
         {
           "locale": "en_US",
           "displayName": "Medium Support",
-          "description": "Fuel ongoing development with a medium one-time contribution."
+          "description": "A medium one-time tip for ongoing development."
         }
       ],
       "productID": "blue.catbird.support.onetime.medium",
@@ -50,7 +50,7 @@
         {
           "locale": "en_US",
           "displayName": "Large Support",
-          "description": "Boost Catbird with a generous contribution."
+          "description": "A generous one-time tip to boost Catbird."
         }
       ],
       "productID": "blue.catbird.support.onetime.large",
@@ -65,7 +65,7 @@
         {
           "locale": "en_US",
           "displayName": "Extra Large Support",
-          "description": "Provide a major lift with an extra large contribution."
+          "description": "A major one-time tip that gives Catbird a big lift."
         }
       ],
       "productID": "blue.catbird.support.onetime.extralarge",

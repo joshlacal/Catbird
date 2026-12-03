@@ -18,9 +18,9 @@ public enum ActivityPrivacyOption: String, CaseIterable, Identifiable {
 
   public var subtitle: String {
     switch self {
-    case .followers: String(localized: "Anyone following your account can subscribe to receive notifications when you post.", comment: "Post activity subscription option description.")
-    case .mutuals: String(localized: "Only mutual followers can subscribe to receive notifications when you post.", comment: "Post activity subscription option description.")
-    case .none: String(localized: "No one can subscribe to receive notifications when you post.", comment: "Post activity subscription option description.")
+    case .followers: String(localized: "Anyone who follows you can choose to get alerts when you post.", comment: "Post activity subscription option description.")
+    case .mutuals: String(localized: "Only people who follow you and whom you follow back can choose to get alerts when you post.", comment: "Post activity subscription option description.")
+    case .none: String(localized: "No one can choose to get alerts when you post.", comment: "Post activity subscription option description.")
     }
   }
 }
@@ -62,10 +62,10 @@ struct ActivityPrivacySettingsView: View {
         if editor.state == .unavailable {
           Section { Text("This account is no longer active. Open Settings for the current account.") }
         } else if editor.state == .loading {
-          Section { ProgressView("Loading your subscription rule…") }
+          Section { ProgressView("Loading this setting…") }
         } else if editor.state == .loadFailed {
           Section {
-            Text("Your subscription rule couldn’t be loaded.")
+            Text("This setting couldn’t be loaded.")
             Text(editor.errorMessage ?? "Try again.")
               .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
             Button("Try Again") { Task { await editor.load() } }
@@ -76,7 +76,7 @@ struct ActivityPrivacySettingsView: View {
           Section {
             if let value = editor.displayedValue,
                ActivityPrivacyOption(rawValue: value.allowSubscriptions) == nil {
-              Text("Your current rule isn’t supported by this version of Catbird. It stays unchanged unless you choose a rule below.")
+              Text("Your current choice isn’t supported by this version of Catbird. It stays unchanged unless you pick one below.")
                 .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
             }
             ForEach(ActivityPrivacyOption.allCases) { option in
@@ -99,29 +99,29 @@ struct ActivityPrivacySettingsView: View {
               .accessibilityAddTraits(editor.displayedValue?.allowSubscriptions == option.rawValue ? .isSelected : [])
             }
           } header: {
-            Text("Who Can Subscribe to My Posts")
+            Text("Who Can Get Alerts About Your Posts")
           } footer: {
-            Text("This controls alerts about your posts. Other people may still view and interact with public posts according to your other privacy settings.")
+            Text("This only controls who can turn on alerts for your posts. Your posts stay as visible as before.")
           }
           .settingsControl(.init(rawValue: "privacy.activitySubscriptions"))
           if editor.state == .saving {
-            Section { ProgressView("Saving subscription rule…") }
+            Section { ProgressView("Saving…") }
           } else if editor.state == .saveFailed {
             Section {
-              Text("This change couldn’t be confirmed. Your last saved rule is shown.")
-              Text(editor.errorMessage ?? "Try the change again or reload the saved rule.")
+              Text("This change couldn’t be confirmed. Your last saved choice is shown.")
+              Text(editor.errorMessage ?? "Try the change again or reload the saved choice.")
                 .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
               Button("Try This Change Again") { editor.retrySave() }
                 .settingsControl(.init(rawValue: "privacy.activityRetrySave"))
-              Button("Reload Saved Rule") { Task { await editor.load() } }
+              Button("Reload Saved Choice") { Task { await editor.load() } }
             }
           }
         }
       } else {
-        Section { ProgressView("Loading your subscription rule…") }
+        Section { ProgressView("Loading this setting…") }
       }
     }
-    .navigationTitle("Who Can Subscribe to My Posts")
+    .navigationTitle("Who Can Get Alerts About Your Posts")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
@@ -203,9 +203,9 @@ private enum ActivityPrivacySettingsError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .notAuthenticated: String(localized: "Sign in to load this account’s subscription rule.", comment: "Error when loading post subscription settings while signed out.")
+    case .notAuthenticated: String(localized: "Sign in to load this setting.", comment: "Error when loading post subscription settings while signed out.")
     case .accountChanged: String(localized: "The account changed. Open these settings again.", comment: "Error when the active account changed while editing subscription settings.")
-    case .response(let code): String(localized: "The subscription rule couldn’t be confirmed (status \(code)). Try again.", comment: "Error when saving post subscription rule returns an HTTP error code.")
+    case .response(let code): String(localized: "This setting couldn’t be confirmed (status \(code)). Try again.", comment: "Error when saving post subscription rule returns an HTTP error code.")
     }
   }
 }

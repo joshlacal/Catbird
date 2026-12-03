@@ -11,7 +11,9 @@ struct LabelerSettingsView: View {
   @State private var isLoading = true
   @State private var isSaving = false
   @State private var hasConfirmedPreferences = false
+  @State private var hasLoadedOnce = false
   @State private var errorMessage: String?
+  @State private var pendingRemoval: AppBskyLabelerDefs.LabelerViewDetailed?
   init(initialFocus: SettingsControlID? = nil) { self.initialFocus = initialFocus }
 
   var body: some View {
@@ -19,15 +21,22 @@ struct LabelerSettingsView: View {
       Section {
         if isLoading { ProgressView("Loading moderation services…") }
         ForEach(labelers, id: \.uri) { labeler in
+          let isDefault = Self.isDefault(labeler)
           NavigationLink {
             ModerationServiceSettingsView(labeler: labeler)
           } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
               Text(labeler.creator.displayName ?? labeler.creator.handle.description)
               Text(verbatim: "@\(labeler.creator.handle.description)").appFont(AppTextRole.caption).foregroundStyle(.secondary)
-              if labeler.creator.did.didString() == Self.defaultDID {
+              if isDefault {
                 Text("Always active").appFont(AppTextRole.caption).foregroundStyle(.secondary)
               }
+            }
+          }
+          .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !isDefault {
+              Button("Remove", role: .destructive) { pendingRemoval = labeler }
+                .disabled(!hasConfirmedPreferences || isSaving)
             }
           }
         }
@@ -43,7 +52,7 @@ struct LabelerSettingsView: View {
             .appFont(AppTextRole.caption).foregroundStyle(.secondary)
           ForEach(unavailable, id: \.self) { did in
             HStack {
-              Text("Unavailable Service")
+              Text(Self.unavailableTitle(for: did))
               Spacer()
               Button("Remove", role: .destructive) { removeUnavailable(did) }.disabled(!hasConfirmedPreferences || isSaving)
             }
@@ -52,8 +61,9 @@ struct LabelerSettingsView: View {
       }
       if let errorMessage {
         Section {
-          Text(errorMessage).foregroundStyle(.secondary)
-          Button("Try Again") { Task { await load() } }.disabled(isLoading || isSaving)
+          CatbirdNotice(
+            tone: .warning, message: Text(errorMessage), actionTitle: Text("Try Again"),
+            action: { Task { await load() } })
             .accessibilityIdentifier("moderation.labelers.retry")
         }
       }
@@ -64,9 +74,33 @@ struct LabelerSettingsView: View {
     #endif
     .task(id: appState.userDID) { await load() }
     .refreshable { await load() }
+    // Returning from a service or the add screen: pick up unsubscribes and new subscriptions.
+    .onAppear {
+      guard hasLoadedOnce, !isLoading else { return }
+      Task { await load() }
+    }
+    .confirmationDialog(
+      "Remove Moderation Service?", isPresented: Binding(
+        get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+      titleVisibility: .visible, presenting: pendingRemoval
+    ) { labeler in
+      Button("Remove", role: .destructive) { remove(labeler) }
+      Button("Cancel", role: .cancel) { pendingRemoval = nil }
+    } message: { labeler in
+      Text("You will stop seeing labels from \(labeler.creator.displayName ?? labeler.creator.handle.description). Your saved settings for its labels are kept if you subscribe again.")
+    }
   }
 
-  static let defaultDID = "did:plc:ar7c4by46qjdydhdevvrndac"
+  private static func isDefault(_ labeler: AppBskyLabelerDefs.LabelerViewDetailed) -> Bool {
+    labeler.creator.did.didString() == ModerationPrefs.blueskyModerationDID
+  }
+
+  /// An unreachable service has no handle to show, so identify it by the end of its DID.
+  private static func unavailableTitle(for did: DID) -> String {
+    let suffix = String(did.didString().suffix(8))
+    return String(localized: "Unavailable service …\(suffix)", comment: "Row title for a subscribed moderation service that could not be reached; the argument is the last characters of its identifier.")
+  }
+
   private func load() async {
     let token = UUID(); request = token
     let account = appState.userDID
@@ -77,7 +111,7 @@ struct LabelerSettingsView: View {
     do {
       guard let client else { throw PreferencesManagerError.clientNotInitialized }
       let preferences = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
-      var dids = [try DID(didString: Self.defaultDID)]
+      var dids = [try DID(didString: ModerationPrefs.blueskyModerationDID)]
       for item in preferences.labelers where !dids.contains(item.did) { dids.append(item.did) }
       let bounded = Array(dids.prefix(20))
       let finishAccountIO = try manager.beginSettingsAccountIO()
@@ -92,15 +126,26 @@ struct LabelerSettingsView: View {
       }
       labelers = bounded.compactMap { did in detailed.first { $0.creator.did == did } }
       let returned = Set(labelers.map { $0.creator.did })
-      unavailable = preferences.labelers.map(\.did).filter { !returned.contains($0) && $0.didString() != Self.defaultDID }
+      unavailable = preferences.labelers.map(\.did).filter { !returned.contains($0) && $0.didString() != ModerationPrefs.blueskyModerationDID }
       hasConfirmedPreferences = true
+      hasLoadedOnce = true
     } catch {
       guard request == token, manager.accountDID == account else { return }
       errorMessage = UserFacingError.message(for: error, action: "load moderation services")
     }
   }
 
+  /// Unsubscribes from a reachable service after the confirmation dialog.
+  private func remove(_ labeler: AppBskyLabelerDefs.LabelerViewDetailed) {
+    pendingRemoval = nil
+    removeSubscription(labeler.creator.did) { labelers.removeAll { $0.uri == labeler.uri } }
+  }
+
   private func removeUnavailable(_ did: DID) {
+    removeSubscription(did) { unavailable.removeAll { $0 == did } }
+  }
+
+  private func removeSubscription(_ did: DID, onSuccess: @escaping @MainActor () -> Void) {
     guard hasConfirmedPreferences, !isSaving else { return }
     let account = appState.userDID; let manager = appState.preferencesManager
     let editRequest = request
@@ -110,7 +155,7 @@ struct LabelerSettingsView: View {
       do {
         try await manager.removeLabelers([did.didString()], expectedAccountDID: account)
         guard request == editRequest, appState.userDID == account, manager.accountDID == account else { return }
-        unavailable.removeAll { $0 == did }
+        onSuccess()
       } catch {
         guard request == editRequest, manager.accountDID == account, appState.userDID == account else { return }
         hasConfirmedPreferences = false
@@ -124,6 +169,7 @@ struct LabelerSettingsView: View {
 struct ModerationServiceSettingsView: View {
   let labeler: AppBskyLabelerDefs.LabelerViewDetailed
   @Environment(AppState.self) private var appState
+  @Environment(\.dismiss) private var dismiss
   /// The account this screen last confirmed its preferences for with the server.
   @State private var confirmedAccountDID: String?
   @State private var isLoading = true
@@ -133,7 +179,7 @@ struct ModerationServiceSettingsView: View {
   @State private var request = UUID()
 
   private var serviceDID: DID { labeler.creator.did }
-  private var isDefaultService: Bool { serviceDID.didString() == LabelerSettingsView.defaultDID }
+  private var isDefaultService: Bool { serviceDID.didString() == ModerationPrefs.blueskyModerationDID }
 
   /// The moderation engine's preferences for this account, once confirmed by this screen.
   private var confirmedPrefs: ModerationPrefs? {
@@ -148,8 +194,7 @@ struct ModerationServiceSettingsView: View {
     Form {
       Section {
         if let description = labeler.creator.description { Text(description).foregroundStyle(.secondary) }
-        if isDefaultService { Text("Always active").foregroundStyle(.secondary) }
-        else {
+        if isDefaultService { Text("Always active").foregroundStyle(.secondary) } else {
           Toggle("Subscribed", isOn: Binding(
             get: { prefs.map { LabelerLabelSettings.isSubscribed(serviceDID.didString(), prefs: $0) } ?? false },
             set: { setSubscribed($0) }))
@@ -228,8 +273,13 @@ struct ModerationServiceSettingsView: View {
           enabled != LabelerLabelSettings.isSubscribed(serviceDID.didString(), prefs: prefs) else { return }
     let did = serviceDID
     edit { manager, account in
-      if enabled { try await manager.addLabeler(did, expectedAccountDID: account) }
-      else { try await manager.removeLabeler(did, expectedAccountDID: account) }
+      if enabled {
+        try await manager.addLabeler(did, expectedAccountDID: account)
+      } else {
+        try await manager.removeLabeler(did, expectedAccountDID: account)
+        // The service is gone from the list; return to it instead of showing a dead screen.
+        dismiss()
+      }
     }
   }
 
@@ -274,30 +324,36 @@ struct LabelerLabelRowView: View {
   var body: some View {
     switch row.control {
     case .selectable(let value, let canWarn, let source):
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         LabelPreferenceSelector(
           title: row.name, description: row.description, canWarn: canWarn,
           selection: Binding(get: { pending ?? value }, set: { onSelect($0) }))
           .disabled(isSaving)
           .accessibilityIdentifier(accessibilityID)
-        Text(Self.note(for: source))
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-        if source == .service, let onReset {
-          Button("Use Default Setting") { onReset() }
-            .disabled(isSaving)
-            .accessibilityIdentifier("\(accessibilityID).reset")
+        // Only a choice saved for this service needs calling out; the others follow the defaults.
+        if source == .service {
+          HStack {
+            CatbirdBadge("Custom for this service", systemImage: "slider.horizontal.3", tone: .accent)
+            Spacer()
+            if let onReset {
+              Button("Reset") { onReset() }
+                .buttonStyle(.catbird(.quiet, size: .sm))
+                .disabled(isSaving)
+                .accessibilityIdentifier("\(accessibilityID).reset")
+            }
+          }
         }
       }
     case .configuredGlobally(let value, let hasServiceOverride):
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         LabelPreferenceStatusRow(
           title: row.name, description: row.description, value: value,
           note: hasServiceOverride ? "This service has its own setting for this label."
             : "Set in Moderation settings for every service.",
           systemImage: "slider.horizontal.3")
         if hasServiceOverride, let onReset {
-          Button("Use Moderation Setting") { onReset() }
+          Button("Reset") { onReset() }
+            .buttonStyle(.catbird(.quiet, size: .sm))
             .disabled(isSaving)
             .accessibilityIdentifier("\(accessibilityID).reset")
         }
@@ -310,14 +366,6 @@ struct LabelerLabelRowView: View {
       LabelPreferenceStatusRow(
         title: row.name, description: row.description, value: nil,
         note: "Subscribe to this service to use its labels.", systemImage: "info.circle")
-    }
-  }
-
-  private static func note(for source: LabelerLabelRow.Source) -> LocalizedStringKey {
-    switch source {
-    case .service: "Saved for this service."
-    case .global: "Using your global setting for this label."
-    case .serviceDefault: "Using this service’s default."
     }
   }
 }

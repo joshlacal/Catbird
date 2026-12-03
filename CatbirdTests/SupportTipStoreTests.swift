@@ -5,6 +5,13 @@ import Testing
 
 @MainActor
 struct SupportTipStoreTests {
+  @Test func storeNameNeverShowsRawProductID() {
+    let id = "blue.catbird.support.onetime.extralarge"
+    #expect(StoreKitTipClient.displayName(storeName: id, productID: id) == "Extra Large Support")
+    #expect(StoreKitTipClient.displayName(storeName: "  ", productID: id) == "Extra Large Support")
+    #expect(StoreKitTipClient.displayName(storeName: "Big Thanks", productID: id) == "Big Thanks")
+  }
+
   @Test func unavailableAndFailedCatalogCanBeRetried() async {
     let client = TipClientFixture()
     let store = SupportTipStore(client: client)

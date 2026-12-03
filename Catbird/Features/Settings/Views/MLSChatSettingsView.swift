@@ -13,14 +13,13 @@ private struct EncryptedChatDeclarationRecord {
   var cid: CIDString?
 }
 
-/// Settings view for MLS encrypted chat: who can send requests, backup and recovery, diagnostics, and opting out
+/// Settings view for encrypted chat: who can send requests and turning it off.
+/// Backup and recovery sit beside this screen on the Messages page.
 struct MLSChatSettingsView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   // Loading and error states
-  @State private var isLoading = false
   @State private var privacyEditor: AccountSettingsEditSession<EncryptedChatDeclarationRecord>?
   @State private var errorMessage: String?
   @State private var showingErrorAlert = false
@@ -37,50 +36,7 @@ struct MLSChatSettingsView: View {
 
       privacySection
 
-      // MARK: - Backup & Recovery
-
-      Section("Backup & Recovery") {
-        NavigationLink(
-          destination: LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID()
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-        ) {
-          Label {
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Text("Encrypted Chat Backups")
-              Text("Passkey, recovery code, device linking, and chat history")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(catbirdTheme.text(.secondary))
-            }
-          } icon: {
-            Image(systemName: "key.icloud.fill")
-              .foregroundStyle(catbirdTheme.semantic(.encryptionShield))
-          }
-        }
-        .accessibilityIdentifier("settings.encryptedChatBackups")
-      }
-
-      // MARK: - Diagnostics
-
-      Section("Diagnostics") {
-        NavigationLink(destination: MLSChatDiagnosticsView()) {
-          Label {
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Text("Chat Diagnostics")
-              Text("View delivery errors, recovery events, and export logs")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(catbirdTheme.text(.secondary))
-            }
-          } icon: {
-            Image(systemName: "stethoscope")
-              .foregroundStyle(catbirdTheme.accentChrome)
-          }
-        }
-      }
-
-      // MARK: - Disable MLS Chat
+      // MARK: - Turn Off Encrypted Chat
 
       Section {
         Button(role: .destructive) {
@@ -90,19 +46,19 @@ struct MLSChatSettingsView: View {
             if isOptingOut {
               ProgressView()
                 .controlSize(.small)
-              Text("Disabling…")
+              Text("Turning Off…")
             } else {
-              Text("Disable MLS Encrypted Chat")
+              Text("Turn Off Encrypted Chat")
             }
             Spacer()
           }
         }
         .disabled(isOptingOut)
       } header: {
-        Text("Disable Encrypted Chat")
+        Text("Turn Off Encrypted Chat")
       } footer: {
         Text(
-          "Disabling MLS chat will prevent you from sending or receiving end-to-end encrypted messages. You can re-enable this feature at any time."
+          "Turning off encrypted chat stops you from sending or receiving encrypted messages. You can turn it back on at any time."
         )
         .appFont(AppTextRole.caption)
         .foregroundStyle(.secondary)
@@ -113,52 +69,28 @@ struct MLSChatSettingsView: View {
     .toolbarTitleDisplayMode(.inline)
     #endif
     .task(id: appState.userDID) {
-      async let coordinatorOpen: Void = openCoordinator()
-      async let privacyLoad: Void = loadPrivacyEditor()
-      _ = await (coordinatorOpen, privacyLoad)
+      await loadPrivacyEditor()
     }
     .onDisappear { privacyEditor?.invalidate() }
-    .alert("Chat Settings Error", isPresented: $showingErrorAlert) {
+    .alert("Couldn’t Change Encrypted Chat", isPresented: $showingErrorAlert) {
       Button("OK", role: .cancel) {}
     } message: {
-      Text(errorMessage ?? "An unknown error occurred.")
+      Text(errorMessage ?? String(localized: "Couldn’t change encrypted chat. Please try again.", comment: "Fallback error when an encrypted chat setting change fails"))
     }
     .confirmationDialog(
-      "Disable MLS Encrypted Chat?",
+      "Turn Off Encrypted Chat?",
       isPresented: $showingOptOutConfirmation,
       titleVisibility: .visible
     ) {
-      Button("Disable Encrypted Chat", role: .destructive) {
+      Button("Turn Off Encrypted Chat", role: .destructive) {
         Task { await optOutOfMLS() }
       }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "You will no longer be able to send or receive end-to-end encrypted messages. Existing conversations will become inaccessible until you re-enable this feature."
+        "You won’t send or receive encrypted messages, or get alerts for them, until you turn it back on."
       )
     }
-    .overlay {
-      if isLoading {
-        ProgressView("Loading encrypted chat…")
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .catbirdGlass(.regular)
-      }
-    }
-  }
-
-  // MARK: - Data Loading
-
-  /// Backup & Recovery reads the coordinator, so open it if not already active.
-  /// Skips showing the full-screen loading overlay when the coordinator is already warm.
-  @MainActor
-  private func openCoordinator() async {
-    if let existing = appState.mlsCoordinator, !existing.isHandleClosed {
-      isLoading = false
-      return
-    }
-    isLoading = true
-    defer { isLoading = false }
-    _ = await appState.getOrOpenMLSCoordinator()
   }
 
   // MARK: - Who Can Message You
@@ -173,7 +105,7 @@ struct MLSChatSettingsView: View {
         case .loading:
           ProgressView("Loading encrypted chat rule…")
         case .loadFailed:
-          Text("Your encrypted chat rule couldn’t be loaded.")
+          Text("Couldn’t load who can message you.")
           Text(editor.errorMessage ?? "Try again.").appFont(AppTextRole.footnote).foregroundStyle(.secondary)
           Button("Try Again") { Task { await editor.load() } }
         case .ready, .saving, .saveFailed:
@@ -199,7 +131,7 @@ struct MLSChatSettingsView: View {
     } header: {
       Text("Who Can Message You")
     } footer: {
-      Text("Choose who can send you encrypted chat requests. This is separate from your Bluesky chat rule.")
+      Text("Choose who can send you encrypted chat requests. This is separate from who can send you Bluesky direct messages.")
     }
   }
 
@@ -207,7 +139,7 @@ struct MLSChatSettingsView: View {
     editor: AccountSettingsEditSession<EncryptedChatDeclarationRecord>
   ) -> some View {
     let raw = editor.displayedValue?.declaration?.allowIncoming ?? ""
-    return Picker("Encrypted Requests From", selection: Binding(
+    return Picker("Encrypted Messages From", selection: Binding(
       get: { raw },
       set: { selection in
         guard editor.canEdit, var value = editor.confirmedValue,
@@ -307,7 +239,8 @@ struct MLSChatSettingsView: View {
       dismiss()
     } catch {
       logger.error("Failed to disable MLS chat: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
+      errorMessage = UserFacingError.message(for: error, action: "turn off encrypted chat")
+        ?? String(localized: "Couldn’t turn off encrypted chat. Please try again.", comment: "Error when turning encrypted chat off fails")
       showingErrorAlert = true
     }
   }

@@ -46,19 +46,28 @@ public enum AppIconChoice: String, CaseIterable, Identifiable {
 struct AppIconSettingsView: View {
     @State private var currentIconChoice: AppIconChoice = .default
     @State private var errorMessage: String?
-    @State private var showErrorAlert = false
     @State private var isSettingIcon = false
     
     private let logger = Logger(subsystem: "blue.catbird", category: "AppIconSettings")
     
     var body: some View {
         Form {
+            if let errorMessage {
+                Section {
+                    CatbirdNotice(
+                        tone: .danger,
+                        title: Text("Couldn’t change the app icon"),
+                        message: Text(errorMessage),
+                        actionTitle: Text("Dismiss")
+                    ) { self.errorMessage = nil }
+                }
+            }
             Section {
                 ForEach(AppIconChoice.allCases) { choice in
                     Button {
                         setIcon(choice)
                     } label: {
-                        HStack(spacing: 16) {
+                        HStack(spacing: Space.lg) {
                             iconPreview(for: choice)
                             
                             Text(choice.displayName)
@@ -74,6 +83,7 @@ struct AppIconSettingsView: View {
                                     .accessibilityHidden(true)
                             }
                         }
+                        .frame(minHeight: ControlHeight.minHitTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -94,11 +104,6 @@ struct AppIconSettingsView: View {
         .onAppear {
             updateCurrentIcon()
         }
-        .alert("Couldn’t Change App Icon", isPresented: $showErrorAlert) {
-            Button("OK") { }
-        } message: {
-            Text(errorMessage ?? "Try again.")
-        }
     }
     
     @ViewBuilder
@@ -107,10 +112,10 @@ struct AppIconSettingsView: View {
             .resizable()
             .scaledToFit()
             .frame(width: 48, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .catbirdClip(.sm)
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.gray.opacity(0.2), lineWidth: 1)
+                Radius.sm.shape
+                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
             )
             .accessibilityHidden(true)
     }
@@ -125,12 +130,12 @@ struct AppIconSettingsView: View {
         #if os(iOS)
         guard UIApplication.shared.supportsAlternateIcons else {
             errorMessage = String(localized: "This device doesn’t support changing the app icon.", comment: "Error when alternate app icons are unsupported.")
-            showErrorAlert = true
             return
         }
         
         guard choice != currentIconChoice else { return }
         let previousChoice = currentIconChoice
+        errorMessage = nil
         isSettingIcon = true
         
         Task { @MainActor in
@@ -142,8 +147,7 @@ struct AppIconSettingsView: View {
             } catch {
                 logger.error("Failed to change alternate app icon: \(error.localizedDescription)")
                 currentIconChoice = previousChoice
-                errorMessage = String(localized: "Catbird couldn’t change the app icon. Try again.", comment: "Error when changing the alternate app icon fails.")
-                showErrorAlert = true
+                errorMessage = String(localized: "iOS didn’t switch the icon (\(error.localizedDescription)). Your current icon is unchanged. Try again.", comment: "Error when changing the alternate app icon fails; the variable is the system reason.")
             }
         }
         #endif

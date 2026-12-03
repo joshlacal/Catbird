@@ -140,23 +140,24 @@ struct ModeratedAccountsSettingsView: View {
     List {
       Section {
         ForEach(model.entries) { entry in
-          HStack(spacing: 12) {
-            ProfileAvatarView(url: entry.avatar, fallbackText: String(entry.handle.prefix(1).uppercased()), size: 40)
+          HStack(spacing: Space.md) {
+            CatbirdAvatar(url: entry.avatar, displayName: entry.displayName, handle: entry.handle, size: AvatarSize.md)
             VStack(alignment: .leading) {
-              Text(entry.displayName ?? entry.handle)
-              Text(verbatim: "@\(entry.handle)").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
+              if let displayName = entry.displayName, !displayName.isEmpty {
+                Text(displayName)
+                Text(verbatim: "@\(entry.handle)").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
+              } else {
+                Text(verbatim: "@\(entry.handle)")
+              }
             }
             Spacer()
-            Button(kind.action) { selectedEntry = entry; showConfirmation = true }
+            Button(kind.action) { act(on: entry) }
               .buttonStyle(.catbird(.tonal, size: .sm, isLoading: model.removing.contains(entry.did)))
               .disabled(model.isLoading || !model.removing.isEmpty)
               .accessibilityLabel(kind == .blocked ? Text("Unblock @\(entry.handle)", comment: "Accessibility label to unblock an account by handle.") : Text("Unmute @\(entry.handle)", comment: "Accessibility label to unmute an account by handle."))
           }
         }
         if model.isLoading { ProgressView("Loading accounts…") }
-        if model.hasLoaded && model.entries.isEmpty && !model.isLoading {
-          Text(kind == .blocked ? "No blocked accounts" : "No muted accounts").foregroundStyle(.secondary)
-        }
         if model.cursor != nil && !model.isLoading {
           Button("Load More") { Task { await model.loadNextPage() } }
             .disabled(!model.removing.isEmpty)
@@ -165,11 +166,16 @@ struct ModeratedAccountsSettingsView: View {
       }
       if let error = model.errorMessage {
         Section {
-          Text(error).foregroundStyle(.secondary)
-          Button("Try Again") { Task { await model.retry() } }
-            .disabled(model.isLoading || !model.removing.isEmpty)
+          CatbirdNotice(
+            tone: .warning, message: Text(error), actionTitle: Text("Try Again"),
+            action: { Task { await model.retry() } })
             .accessibilityIdentifier("\(kind.control).retry")
         }
+      }
+    }
+    .overlay {
+      if model.hasLoaded && model.entries.isEmpty && !model.isLoading && model.errorMessage == nil {
+        emptyState
       }
     }
     .navigationTitle(kind.title)
@@ -184,16 +190,36 @@ struct ModeratedAccountsSettingsView: View {
     .confirmationDialog(kind.confirmationTitle, isPresented: $showConfirmation, titleVisibility: .visible) {
       Button(kind.action, role: .destructive) {
         if let entry = selectedEntry { Task { await model.remove(entry) } }
+        selectedEntry = nil
       }
       Button("Cancel", role: .cancel) { selectedEntry = nil }
     } message: {
       if let entry = selectedEntry {
-        if kind == .blocked {
-          Text("Unblock @\(entry.handle)?", comment: "Confirmation message asking whether to unblock an account by handle.")
-        } else {
-          Text("Unmute @\(entry.handle)?", comment: "Confirmation message asking whether to unmute an account by handle.")
-        }
+        Text("Unblock @\(entry.handle)?", comment: "Confirmation message asking whether to unblock an account by handle.")
       }
+    }
+  }
+
+  /// Unmuting is trivially reversible and happens right away; unblocking asks first.
+  private func act(on entry: ModeratedAccountsModel.Entry) {
+    if kind == .blocked {
+      selectedEntry = entry
+      showConfirmation = true
+    } else {
+      Task { await model.remove(entry) }
+    }
+  }
+
+  @ViewBuilder
+  private var emptyState: some View {
+    if kind == .blocked {
+      ContentUnavailableView(
+        "No Blocked Accounts", systemImage: "person.crop.circle.badge.xmark",
+        description: Text("Accounts you block can’t see your posts or interact with you."))
+    } else {
+      ContentUnavailableView(
+        "No Muted Accounts", systemImage: "speaker.slash",
+        description: Text("Accounts you mute are hidden from your feeds and notifications."))
     }
   }
 

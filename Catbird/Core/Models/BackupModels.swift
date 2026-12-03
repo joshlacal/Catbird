@@ -109,16 +109,17 @@ final class BackupConfiguration: @unchecked Sendable {
     /// Maximum number of backups to keep (older ones are deleted)
     var maxBackupsToKeep: Int
 
-    /// Last automatic backup date
+    /// When the most recent backup finished, whether manual or automatic.
+    /// (The name is kept so the stored data needs no migration.)
     var lastAutoBackupDate: Date?
 
-    /// Whether to backup on app launch (if enough time has passed)
+    /// Not used by any code or setting. Automatic backups are checked when Catbird opens.
     var backupOnLaunch: Bool
 
     /// Whether to verify backup integrity after creation
     var verifyIntegrityAfterBackup: Bool
 
-    /// Whether to show notifications for backup status
+    /// Not used by any code or setting.
     var showBackupNotifications: Bool
 
     /// Minimum time between backups in seconds (prevents spam)

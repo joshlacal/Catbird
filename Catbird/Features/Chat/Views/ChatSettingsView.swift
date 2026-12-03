@@ -55,6 +55,7 @@ struct ChatSettingsView: View {
   @State private var isLoadingOptInStatus = true  // Start as true to prevent onChange during init
   @State private var isTogglingOptIn = false
   @State private var hasLoadedInitialState = false  // Track if we've completed initial load
+  @State private var showingTurnOffConfirmation = false
   private let logger = Logger(subsystem: "blue.catbird", category: "ChatSettingsView")
   
   private var requestedFocus: SettingsControlID? {
@@ -86,52 +87,9 @@ struct ChatSettingsView: View {
   private var settingsContent: some View {
     SettingsFocusedForm(initialFocus: requestedFocus, isReady: isFocusReady) {
       SettingsScopeSection()
+      encryptedChatSection
       privacySection
-      Section {
-        HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Encrypted Chat")
-              .appFont(AppTextRole.body)
-            Text("Enable end-to-end encrypted messaging")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
-          }
-          Spacer()
-          if isLoadingOptInStatus || isTogglingOptIn {
-            ProgressView()
-              .scaleEffect(0.8)
-          } else {
-            Toggle("", isOn: Binding(
-              get: { isOptedIn },
-              set: { newValue in
-                // Only process if we've loaded initial state and value actually changed
-                guard hasLoadedInitialState, newValue != isOptedIn else { return }
-                toggleOptInStatus(newValue)
-              }
-            ))
-              .labelsHidden()
-          }
-        }
-        
-        // Show encrypted chat settings link when opted in
-        #if os(iOS)
-        if isOptedIn && !isLoadingOptInStatus {
-          NavigationLink {
-            MLSChatSettingsView()
-          } label: {
-            HStack {
-              Image(systemName: "lock.shield")
-                .foregroundColor(Color.accentColor)
-              Text("Encrypted Chat Settings")
-            }
-          }
-        }
-        #endif
-      } header: {
-        Text("Privacy")
-      } footer: {
-        Text("Encrypted chat is on by default. Turning it off removes this device from encrypted conversations; your Bluesky messages are not affected.")
-      }
+      encryptedChatLinksSection
 
         Section {
           Button {
@@ -153,7 +111,7 @@ struct ChatSettingsView: View {
             exportChatData()
           } label: {
             HStack {
-              Text("Export Chat Data")
+              Text("Export Bluesky Direct Messages")
               Spacer()
               if isExporting {
                 ProgressView()
@@ -172,7 +130,7 @@ struct ChatSettingsView: View {
             }
           #endif
         } footer: {
-          Text("Download a copy of your direct messages.")
+          Text("Download a copy of your Bluesky direct messages. Encrypted chats aren’t included.")
         }
 
         Section {
@@ -180,7 +138,7 @@ struct ChatSettingsView: View {
             showingDeleteAccountAlert = true
           } label: {
             HStack {
-              Text("Delete Chat Account")
+              Text("Delete Bluesky Chat Data")
               Spacer()
               if isDeleting {
                 ProgressView()
@@ -189,12 +147,12 @@ struct ChatSettingsView: View {
           }
           .disabled(isDeleting)
         } header: {
-          Text("Delete Chat Data")
+          Text("Bluesky Direct Messages")
         } footer: {
-          Text("Permanently deletes your chat data, including conversations, messages, and chat settings. This can’t be undone.")
+          Text("Permanently deletes your Bluesky direct message conversations and messages from Bluesky’s servers and this device. Encrypted chats aren’t affected. This can’t be undone.")
         }
       }
-      .navigationTitle("Chat Settings")
+      .navigationTitle("Messages")
       .modifier(ChatSettingsTitleStyle())
       .toolbar {
         if presentation == .modal {
@@ -211,18 +169,30 @@ struct ChatSettingsView: View {
       } message: {
         Text("All of your conversations will be marked as read.")
       }
-      .alert("Delete Chat Account?", isPresented: $showingDeleteAccountAlert) {
+      .alert("Delete Bluesky Chat Data?", isPresented: $showingDeleteAccountAlert) {
         Button("Cancel", role: .cancel) { }
-        Button("Delete Chat Account", role: .destructive) {
+        Button("Delete Bluesky Chat Data", role: .destructive) {
           deleteChatAccount()
         }
       } message: {
-        Text("This permanently deletes all of your conversations, messages, and chat history. This can’t be undone.")
+        Text("This permanently deletes your Bluesky direct message conversations and messages. Encrypted chats aren’t affected. This can’t be undone.")
       }
-      .alert("Chat Account Deleted", isPresented: $showingDeletedConfirmation) {
+      .alert("Bluesky Chat Data Deleted", isPresented: $showingDeletedConfirmation) {
         Button("OK", role: .cancel) { dismiss() }
       } message: {
-        Text("Your chat account has been deleted.")
+        Text("Your Bluesky direct messages have been deleted.")
+      }
+      .confirmationDialog(
+        "Turn Off Encrypted Chat?",
+        isPresented: $showingTurnOffConfirmation,
+        titleVisibility: .visible
+      ) {
+        Button("Turn Off Encrypted Chat", role: .destructive) {
+          toggleOptInStatus(false)
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("You won’t send or receive encrypted messages, or get alerts for them, until you turn it back on. Bluesky direct messages aren’t affected.")
       }
       .sheet(isPresented: $showingExportData) {
         if let exportedFileURL {
@@ -241,7 +211,14 @@ struct ChatSettingsView: View {
       }
       .task(id: appState.userDID) {
         loadOptInStatus()
+        #if os(iOS)
+        // Chat Backup & Recovery reads the coordinator, so open it alongside the privacy load.
+        async let coordinatorOpen: Void = openCoordinatorIfOptedIn()
         await loadPrivacyEditor()
+        await coordinatorOpen
+        #else
+        await loadPrivacyEditor()
+        #endif
       }
       .onAppear {
         // Refresh opt-in status when returning from MLSChatSettingsView (user may have opted out)
@@ -254,6 +231,85 @@ struct ChatSettingsView: View {
       }
       .onDisappear { privacyEditor?.invalidate() }
   }
+
+  private var optInBinding: Binding<Bool> {
+    Binding(
+      get: { isOptedIn },
+      set: { newValue in
+        // Only process once the stored state has loaded and the value actually changed.
+        guard hasLoadedInitialState, newValue != isOptedIn else { return }
+        if newValue {
+          toggleOptInStatus(true)
+        } else {
+          // Turning it off stops encrypted chat on this account, so confirm first.
+          showingTurnOffConfirmation = true
+        }
+      }
+    )
+  }
+
+  private var encryptedChatSection: some View {
+    Section {
+      Toggle(isOn: optInBinding) {
+        HStack {
+          Text("Encrypted Chat")
+          if isLoadingOptInStatus || isTogglingOptIn {
+            ProgressView()
+              .controlSize(.small)
+          }
+        }
+      }
+      .disabled(isLoadingOptInStatus || isTogglingOptIn)
+      .settingsControl(.init(rawValue: "messages.encryptedChat"))
+    } header: {
+      Text("Encrypted Chat")
+    } footer: {
+      Text("Encrypted chat is on by default. When it’s off, this account can’t send or receive encrypted messages or get alerts for them. Bluesky direct messages aren’t affected.")
+    }
+  }
+
+  @ViewBuilder
+  private var encryptedChatLinksSection: some View {
+    #if os(iOS)
+    if isOptedIn && !isLoadingOptInStatus {
+      Section {
+        NavigationLink {
+          MLSChatSettingsView()
+        } label: {
+          Label("Encrypted Chat Options", systemImage: "lock.shield")
+        }
+        NavigationLink {
+          LabyrinthSettingsAndRestoreView(
+            coordinator: appState.mlsCoordinator,
+            currentDeviceId: appState.resolvedMLSDeviceID()
+          )
+          .id(appState.mlsCoordinator?.accountDidHash)
+        } label: {
+          Label("Chat Backup & Recovery", systemImage: "key.icloud")
+        }
+        .settingsControl(.init(rawValue: "messages.chatBackup"))
+        if #available(iOS 18.0, macOS 13.0, *) {
+          NavigationLink {
+            DeviceManagementView()
+          } label: {
+            Label("Devices", systemImage: "laptopcomputer.and.iphone")
+          }
+          .settingsControl(.init(rawValue: "messages.devices"))
+        }
+      } footer: {
+        Text("Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
+      }
+    }
+    #endif
+  }
+
+  #if os(iOS)
+  @MainActor
+  private func openCoordinatorIfOptedIn() async {
+    guard isOptedIn else { return }
+    _ = await appState.getOrOpenMLSCoordinator()
+  }
+  #endif
 
   /// Reads the per-account MLS opt-in flag stored locally.
   private func loadOptInStatus() {
@@ -286,7 +342,7 @@ struct ChatSettingsView: View {
           Button("Try Again") { Task { await editor.load() } }
               .settingsControl(.init(rawValue: "privacy.chatRetryLoad"))
         case .ready, .saving, .saveFailed:
-          privacyPicker("Messages From", groupInvites: false, editor: editor)
+          privacyPicker("Bluesky Messages From", groupInvites: false, editor: editor)
             .settingsControl(.init(rawValue: "privacy.messages"))
           privacyPicker("Group Chat Invitations From", groupInvites: true, editor: editor)
             .settingsControl(.init(rawValue: "privacy.groupInvitations"))
@@ -316,9 +372,9 @@ struct ChatSettingsView: View {
         ProgressView("Loading chat privacy settings…")
       }
     } header: {
-      Text("Bluesky Chat Privacy")
+      Text("Who Can Message You")
     } footer: {
-      Text("Choose who can send you direct messages and invite you to group chats on Bluesky. Changes apply to this account.")
+      Text("Choose who can send you Bluesky direct messages and invite you to group chats. Changes apply to this account.")
     }
     .settingsControl(.init(rawValue: "privacy.chatPrivacy"))
   }
@@ -448,10 +504,13 @@ struct ChatSettingsView: View {
         logger.error("Failed to toggle opt-in status: \(error.localizedDescription)")
         await MainActor.run {
           isTogglingOptIn = false
-          errorMessage = String(
-            localized: "Failed to update MLS chat settings: \(error.localizedDescription)",
-            comment: "Error alert when toggling encrypted chat settings fails (%@ = error details)"
-          )
+          errorMessage = (error as NSError).domain == "ChatSettings"
+            ? error.localizedDescription
+            : optIn
+            ? (UserFacingError.message(for: error, action: "turn on encrypted chat")
+              ?? String(localized: "Couldn’t turn on encrypted chat. Please try again.", comment: "Error when turning encrypted chat on fails"))
+            : (UserFacingError.message(for: error, action: "turn off encrypted chat")
+              ?? String(localized: "Couldn’t turn off encrypted chat. Please try again.", comment: "Error when turning encrypted chat off fails"))
         }
       }
     }
@@ -491,7 +550,7 @@ struct ChatSettingsView: View {
       guard let data else {
         appState.chatManager.errorState = nil
         errorMessage = String(
-          localized: "Couldn’t export your chat data. Try again.",
+          localized: "Couldn’t export your Bluesky direct messages. Try again.",
           comment: "Error message when exporting Bluesky chat data fails"
         )
         return
@@ -506,7 +565,7 @@ struct ChatSettingsView: View {
       } catch {
         logger.error("Failed to write chat export: \(error.localizedDescription)")
         errorMessage = String(
-          localized: "Couldn’t save your chat data. Try again.",
+          localized: "Couldn’t save your exported messages. Try again.",
           comment: "Error message when writing exported chat data file fails"
         )
       }
@@ -523,7 +582,7 @@ struct ChatSettingsView: View {
       } else {
         appState.chatManager.errorState = nil
         errorMessage = String(
-          localized: "Couldn’t delete your chat account. Try again.",
+          localized: "Couldn’t delete your Bluesky chat data. Try again.",
           comment: "Error message when deleting Bluesky chat account fails"
         )
       }

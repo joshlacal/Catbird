@@ -68,7 +68,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification:
       return .screen(.feedsDiscovery)
-    case .moderation, .labelers, .mutedAccounts, .blockedAccounts:
+    case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
@@ -80,7 +80,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
       return .screen(.accessibility)
     case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses:
       return .screen(.helpAbout)
-    case .advanced, .providers, .systemLogs, .cache:
+    case .advanced, .providers, .systemLogs, .cache, .troubleshooting:
       return .screen(.advanced)
     }
   }
@@ -125,13 +125,13 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .notifications, .activitySubscriptions: return .notifications
     case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: return .feeds
-    case .moderation, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
+    case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language
     case .appearance, .appIcon: return .appearance
     case .accessibility, .textReadability: return .accessibility
     case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
-    case .advanced, .providers, .systemLogs, .cache: return .advanced
+    case .advanced, .providers, .systemLogs, .cache, .troubleshooting: return .advanced
     }
   }
 }

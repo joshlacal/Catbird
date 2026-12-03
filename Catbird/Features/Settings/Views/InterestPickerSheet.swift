@@ -9,18 +9,29 @@ import SwiftUI
 
 struct InterestPickerSheet: View {
   let currentInterests: [String]
-  let onSave: ([String]) async -> Void
+  /// Returns nil when the save succeeded, or a message to show inside the sheet.
+  let onSaveResult: ([String]) async -> String?
 
   @Environment(\.dismiss) private var dismiss
   @State private var selectedInterests: Set<String>
   @State private var isSaving = false
+  @State private var saveError: String?
 
   // Bluesky's canonical interest tags; selections store the tag, not the display name
   private let availableInterests = BlueskyInterest.allCases.sorted { $0.displayName < $1.displayName }
 
+  /// Saves and always closes the sheet afterwards.
   init(currentInterests: [String], onSave: @escaping ([String]) async -> Void) {
+    self.init(currentInterests: currentInterests, onSaveResult: { interests in
+      await onSave(interests)
+      return nil
+    })
+  }
+
+  /// Closes the sheet only when `onSaveResult` returns nil; otherwise shows the message.
+  init(currentInterests: [String], onSaveResult: @escaping ([String]) async -> String?) {
     self.currentInterests = currentInterests
-    self.onSave = onSave
+    self.onSaveResult = onSaveResult
     // Older Catbird builds saved display words; keep the ones Bluesky recognizes as canonical tags
     self._selectedInterests = State(initialValue: Set(currentInterests.compactMap { BlueskyInterest.normalize($0)?.rawValue }))
   }
@@ -28,12 +39,15 @@ struct InterestPickerSheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 16) {
+        LazyVStack(alignment: .leading, spacing: Space.lg) {
+          if let saveError {
+            CatbirdNotice(tone: .danger, title: Text("Couldn’t Save Interests"), message: Text(saveError))
+          }
           Text("Choose topics you’re interested in to get better feed recommendations.")
             .appFont(AppTextRole.body)
             .foregroundStyle(.secondary)
 
-          FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+          FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
             ForEach(availableInterests) { interest in
               InterestTag(
                 interest: interest.displayName,
@@ -66,8 +80,14 @@ struct InterestPickerSheet: View {
           Button("Save") {
             Task {
               isSaving = true
-              await onSave(Array(selectedInterests))
-              dismiss()
+              saveError = nil
+              let message = await onSaveResult(Array(selectedInterests))
+              isSaving = false
+              if let message {
+                saveError = message
+              } else {
+                dismiss()
+              }
             }
           }
           .disabled(isSaving)

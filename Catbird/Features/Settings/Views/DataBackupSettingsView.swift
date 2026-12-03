@@ -4,10 +4,10 @@ import SwiftData
 struct DataBackupSettingsView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.modelContext) private var modelContext
+  @Environment(\.catbirdTheme) private var theme
   @State private var backupRecords: [BackupRecord] = []
   @State private var config: BackupConfiguration?
   @State private var isBackingUp = false
-  @State private var backupProgress: Double = 0
   @State private var showingRepositoryBrowser = false
   /// Advanced: reveals the developer-oriented repository browser. Off by default.
   @AppStorage("advancedRepositoryBrowserEnabled") private var advancedRepositoryBrowserEnabled = false
@@ -71,7 +71,7 @@ struct DataBackupSettingsView: View {
             if latest.isIntegrityValid {
               Label("Verified", systemImage: "checkmark.seal.fill")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(theme.semantic(.success))
             }
           }
 
@@ -93,8 +93,13 @@ struct DataBackupSettingsView: View {
     Section("Backup") {
       if isBackingUp {
         VStack(spacing: 8) {
-          ProgressView(value: backupProgress)
-          Text("Backing up…")
+          // Follows the backup manager progress, with a plain spinner until it reports any.
+          if let manager = appState.backupManager, manager.backupProgress > 0 {
+            ProgressView(value: manager.backupProgress)
+          } else {
+            ProgressView()
+          }
+          Text(backupStatusText)
             .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
         }
@@ -107,12 +112,17 @@ struct DataBackupSettingsView: View {
     }
   }
 
+  private var backupStatusText: String {
+    let message = appState.backupManager?.backupStatusMessage ?? ""
+    return message.isEmpty ? String(localized: "Backing up…", comment: "Status while a backup is running.") : message
+  }
+
   // MARK: - Automatic Backups
 
   @ViewBuilder
   private var automaticBackupsSection: some View {
     if let config = config {
-      Section("Automatic Backups") {
+      Section {
         Toggle("Enable Automatic Backups", isOn: Binding(
           get: { config.autoBackupEnabled },
           set: { newValue in
@@ -146,6 +156,10 @@ struct DataBackupSettingsView: View {
             in: 1...20
           )
         }
+      } header: {
+        Text("Automatic Backups")
+      } footer: {
+        Text("Backs up when you open Catbird and a backup is due.")
       }
     }
   }
@@ -169,7 +183,7 @@ struct DataBackupSettingsView: View {
                   .appFont(AppTextRole.subheadline)
               }
 
-              Text(record.createdDate, style: .date)
+              Text(record.createdDate, format: .dateTime.month().day().year().hour().minute())
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(.secondary)
             }
@@ -268,7 +282,6 @@ struct DataBackupSettingsView: View {
     }
 
     isBackingUp = true
-    backupProgress = 0
 
     Task {
       do {
@@ -276,13 +289,11 @@ struct DataBackupSettingsView: View {
         let record = try await backupManager.createManualBackup(userHandle: handle)
         await MainActor.run {
           isBackingUp = false
-          backupProgress = 0
           loadData()
         }
       } catch {
         await MainActor.run {
           isBackingUp = false
-          backupProgress = 0
           errorMessage = String(localized: "Backup failed: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
           showError = true
         }

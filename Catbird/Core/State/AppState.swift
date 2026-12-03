@@ -4257,7 +4257,7 @@ final class AppState {
         hasher.combine(appSettings.maxDynamicTypeSize)
         hasher.combine(appSettings.useInAppBrowser)
         hasher.combine(appSettings.autoplayVideos)
-        hasher.combine(appSettings.externalMediaConsent(for: .tenor) != .hide)
+        hasher.combine(appSettings.externalMediaConsent(for: .klipy) != .hide)
         hasher.combine(appSettings.requireAltText)
         hasher.combine(appSettings.reduceMotion)
         hasher.combine(appSettings.increaseContrast)
@@ -4805,14 +4805,6 @@ final class AppState {
         }
         await reloadMLSConversations()
         return nil
-    }
-
-    @MainActor
-    func updateMLSEpochRetentionPolicy(days: Int) async {
-        let clampedDays = max(1, days)
-        let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-        defaults.set(clampedDays, forKey: "blue.catbird.mls.retentionDays.\(userDID.lowercased())")
-        logger.info("MLS: Updated message retention policy preference to \(clampedDays) day(s)")
     }
 
     /// Fire-and-forget block reconciliation against pending direct requests, guarded once per day per user.

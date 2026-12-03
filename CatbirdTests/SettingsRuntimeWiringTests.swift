@@ -410,61 +410,37 @@ struct SettingsRuntimeWiringTests {
 
   @Test("The deferred handle editor is withheld from the launch Settings form")
   func changeHandleWiring() throws {
-    let helpersSource = try settingsSource(named: "AccountSettingsHelpers.swift")
-    let accountSettingsSource = try settingsSource(named: "AccountSettingsView.swift")
-    
-    // Verify HandleUpdateSheet has serviceDomain and customDomain modes
-    #expect(helpersSource.contains("case serviceDomain"))
-    #expect(helpersSource.contains("case customDomain"))
-    
-    // Verify describeServer is queried for available user domains
-    #expect(helpersSource.contains("describeServer()"))
-    #expect(helpersSource.contains("availableUserDomains"))
-    
-    // Verify custom domain verification instructions (DNS TXT and HTTPS Well-Known)
-    #expect(helpersSource.contains("_atproto."))
-    #expect(helpersSource.contains(".well-known/atproto-did"))
-    
-    // Verify resolution checks against user DID and resolveHandle
-    #expect(helpersSource.contains("resolveHandle"))
-    #expect(helpersSource.contains("ensurePermission(.identityHandle)"))
-    #expect(helpersSource.contains("updateHandle(input:"))
-    
-    // The native editor remains deferred until its permission flow is supported.
-    #expect(!accountSettingsSource.contains("isShowingHandleSheet = true"))
-    #expect(accountSettingsSource.contains("showProviderPage(for: .manageAccount)"))
+    let accountSource = try settingsSource(named: "AccountSecuritySettingsView.swift")
+    // Handle changes go through the hosting provider page until the native permission flow ships.
+    #expect(!accountSource.contains("isShowingHandleSheet"))
+    #expect(!accountSource.contains("HandleUpdateSheet"))
+    #expect(accountSource.contains("showProviderPage"))
+    #expect(accountSource.contains("rawValue: \"account.handle\""))
   }
 
   @Test("Launch account Settings offers web options without native status actions")
   func accountDeactivationWiring() throws {
-    let source = try settingsSource(named: "AccountSettingsView.swift")
-    let visibleForm = try #require(source.components(separatedBy: "// MARK: - Data Export").first)
+    let source = try settingsSource(named: "AccountSecuritySettingsView.swift")
 
-    #expect(!visibleForm.contains("Button(\"Deactivate Account\""))
-    #expect(!visibleForm.contains("Text(\"Reactivate Account\""))
-    #expect(!visibleForm.contains("emailSection.settingsControl"))
-    #expect(!visibleForm.contains(".sheet(isPresented: $isShowingEmailSheet)"))
+    #expect(!source.contains("Button(\"Deactivate Account\""))
+    #expect(!source.contains("Text(\"Reactivate Account\""))
+    #expect(!source.contains("emailSection"))
+    #expect(!source.contains("isShowingEmailSheet"))
     #expect(source.contains("Button(\"Delete Account\""))
     #expect(source.contains("rawValue: \"account.management\""))
     #expect(source.contains("rawValue: \"account.delete\""))
-    #expect(source.contains("Permanently delete your account directly in Catbird"))
+    #expect(source.contains("Delete Account permanently deletes your Bluesky account."))
     #expect(!source.contains("Opens your provider’s website to delete"))
     #expect(!source.contains("deleteAccount("))
-
-    let securitySource = try settingsSource(named: "AccountSecuritySettingsView.swift")
-    #expect(securitySource.contains("Button(\"Delete Account\""))
-    #expect(securitySource.contains("rawValue: \"account.delete\""))
   }
 
-  @Test("Two-Factor Authentication wires to emailAuthFactor and JIT account:email?action=manage")
-  func email2FAWiring() throws {
+  @Test("Profile Visibility no longer carries the unreachable email two-factor editor or retention picker")
+  func email2FARetired() throws {
     let source = try settingsSource(named: "PrivacySecuritySettingsView.swift")
-    
-    #expect(source.contains("emailAuthFactor"))
-    #expect(source.contains("ensurePermission(.accountEmailManage)"))
-    #expect(source.contains("updateEmail(input:"))
-    #expect(source.contains("requestEmailUpdate()"))
-    #expect(source.contains("disable2FACode"))
+
+    #expect(!source.contains("disable2FACode"))
+    #expect(!source.contains("twoFactorSection"))
+    #expect(!source.contains("Message Retention"))
   }
 
   @Test("Your Interests settings wires to PreferencesManager.updateInterests and SmartFeedDiscoveryView picker")
@@ -574,7 +550,7 @@ struct SettingsRuntimeWiringTests {
 
   @Test("CAR repository export wires to com.atproto.sync.getRepo and fileExporter")
   func carExportWiring() throws {
-    let source = try settingsSource(named: "AccountSettingsView.swift")
+    let source = try settingsSource(named: "AccountSecuritySettingsView.swift")
     
     #expect(source.contains("client.com.atproto.sync.getRepo"))
     #expect(source.contains("isShowingFileExporter"))

@@ -145,7 +145,7 @@ private struct StatusBarView: View {
         .foregroundStyle(.secondary)
       
       if !logService.filterSettings.searchText.isEmpty {
-        Text("• Filtered")
+        Text("• Search applied")
           .appCaption()
           .foregroundStyle(Color.accentColor)
       }
@@ -171,18 +171,18 @@ private struct EmptyStateView: View {
   var body: some View {
     VStack(spacing: 16) {
       if isLoading {
-        ProgressView("Loading logs...")
+        ProgressView("Loading logs…")
           .progressViewStyle(CircularProgressViewStyle())
       } else {
         Image(systemName: "doc.text.magnifyingglass")
           .appFont(size: 48)
           .foregroundStyle(.secondary)
         
-        Text("No log entries found")
+        Text("No Log Entries")
           .appHeadline()
           .foregroundStyle(.secondary)
         
-        Text("Try adjusting your filter settings or refresh to load new entries")
+        Text("Nothing matches the current filters. Change the filters or refresh to look again.")
           .appBody()
           .foregroundStyle(.tertiary)
           .multilineTextAlignment(.center)
@@ -290,7 +290,7 @@ private struct ErrorView: View {
         .appFont(size: 48)
         .foregroundStyle(.orange)
       
-      Text("Failed to Load Logs")
+      Text("Couldn’t Load Logs")
         .appHeadline()
       
       Text(error.localizedDescription)

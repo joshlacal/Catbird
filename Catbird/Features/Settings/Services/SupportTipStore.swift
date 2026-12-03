@@ -268,7 +268,28 @@ final class StoreKitTipClient: SupportTipClient {
     let loaded = try await Product.products(for: identifiers).filter { $0.type == .consumable }
     availableProducts = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
     return loaded.map {
-      SupportTipProduct(id: $0.id, displayName: $0.displayName, displayPrice: $0.displayPrice, price: $0.price)
+      SupportTipProduct(
+        id: $0.id, displayName: Self.displayName(storeName: $0.displayName, productID: $0.id),
+        displayPrice: $0.displayPrice, price: $0.price)
+    }
+  }
+
+  /// The store's name for a tip, or a local one when the store sends a blank name or the
+  /// product ID itself (missing App Store Connect metadata), so a raw ID is never shown.
+  nonisolated static func displayName(storeName: String, productID: String) -> String {
+    let trimmed = storeName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty, trimmed != productID { return trimmed }
+    switch productID {
+    case "blue.catbird.support.onetime.small":
+      return String(localized: "Small Support", comment: "Tip jar product name")
+    case "blue.catbird.support.onetime.medium":
+      return String(localized: "Medium Support", comment: "Tip jar product name")
+    case "blue.catbird.support.onetime.large":
+      return String(localized: "Large Support", comment: "Tip jar product name")
+    case "blue.catbird.support.onetime.extralarge":
+      return String(localized: "Extra Large Support", comment: "Tip jar product name")
+    default:
+      return String(localized: "Tip", comment: "Tip jar product name fallback")
     }
   }
 

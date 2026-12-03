@@ -22,18 +22,19 @@ enum SettingsIconFamily {
     }
 }
 
-/// A solid category tile with a white glyph in every theme.
+/// A solid category tile with an on-accent glyph in every theme.
 struct SettingsCategoryIcon: View {
     let systemImage: String
     let family: SettingsIconFamily
-    @ScaledMetric(relativeTo: .body) private var side = DesignTokens.Size.iconXL
+    @Environment(\.catbirdTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var side = IconSize.xl
     var body: some View {
         Image(systemName: systemImage)
             .symbolVariant(.fill)
             .appFont(size: side * 0.56, weight: .semibold)
-            .foregroundStyle(.white)
+            .foregroundStyle(theme.onAccent)
             .frame(width: side, height: side)
-            .background(family.tint, in: RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
+            .background(family.tint, in: Radius.sm.shape)
             .accessibilityHidden(true)
     }
 }
@@ -76,9 +77,9 @@ struct SettingsNavigationRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: DesignTokens.Spacing.base) {
+        HStack(alignment: .center, spacing: Space.md) {
             SettingsCategoryIcon(systemImage: systemImage, family: family)
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 // Concrete colors: inside a Button label, hierarchical styles pick up the button tint.
                 titleText.appFont(AppTextRole.body).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
                 if let summaryText { summaryText.appFont(AppTextRole.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true) }

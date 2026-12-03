@@ -1,7 +1,7 @@
 import SwiftUI
 import Petrel
 
-/// View for configuring verification badge visibility in Moderation Settings
+/// Shows or hides verification badges. Lives under Moderation > People & Words.
 struct VerificationSettingsView: View {
     @Environment(AppState.self) private var appState
     

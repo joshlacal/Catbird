@@ -18,6 +18,7 @@
 		215ADE7F2E847268003F0DA4 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 215ADE7E2E847268003F0DA4 /* Sentry */; };
 		217ECDA92EB4268100BD113B /* Mantis in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 217ECDA82EB4268100BD113B /* Mantis */; };
 		21886699300B5FE800215DE7 /* Petrel in Frameworks */ = {isa = PBXBuildFile; productRef = 21886698300B5FE800215DE7 /* Petrel */; };
+		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
@@ -356,6 +357,7 @@
 				212E946D2D6183D600D3E1DD /* NukeUI in Frameworks */,
 				215ADE7F2E847268003F0DA4 /* Sentry in Frameworks */,
 				21886699300B5FE800215DE7 /* Petrel in Frameworks */,
+				218866B0300B7000000000A1 /* PetrelOzone in Frameworks */,
 				219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */,
 				2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */,
 				218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */,
@@ -517,6 +519,7 @@
 				21094CF32EBD09010084BFBD /* GRDB */,
 				219DA5B82EED838E00F717FA /* EmojiKit */,
 				21886698300B5FE800215DE7 /* Petrel */,
+				218866B0300B7000000000A2 /* PetrelOzone */,
 				2188669B300B600600215DE7 /* PetrelCatbird */,
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
 				218866A1300B61AC00215DE7 /* CatbirdBrand */,
@@ -1859,6 +1862,10 @@
 		21886698300B5FE800215DE7 /* Petrel */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Petrel;
+		};
+		218866B0300B7000000000A2 /* PetrelOzone */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PetrelOzone;
 		};
 		2188669B300B600600215DE7 /* PetrelCatbird */ = {
 			isa = XCSwiftPackageProductDependency;

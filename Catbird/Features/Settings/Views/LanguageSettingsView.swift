@@ -234,7 +234,7 @@ struct LanguageSettingsView: View {
             SettingsPersistenceStatusSection(settings: appState.appSettings)
             if let error = languageManager?.error {
                 Section {
-                    Text(error).foregroundStyle(.secondary)
+                    CatbirdNotice(tone: .warning, message: Text(error))
                     Button("Try Again") {
                         let capturedState = appState
                         guard let manager = languageManager,
@@ -291,7 +291,7 @@ struct LanguageSettingsView: View {
             } header: {
                 Text("Post & Feed Languages", comment: "Section header for Bluesky content and post language preferences on the current account.")
             } footer: {
-                Text("Controls which languages appear in your Bluesky feeds and the default language for new posts on this account — separate from Catbird’s App Language above. Posts with no language tag are always shown, and indicators mark posts outside your reading languages.", comment: "Footer explaining Bluesky post and feed language preferences for the current account.")
+                Text("Controls which languages appear in your Bluesky feeds and the language new posts start with on this account, until you pick another in the composer — separate from Catbird’s App Language above. Posts with no language tag are always shown, and indicators mark posts outside your reading languages.", comment: "Footer explaining Bluesky post and feed language preferences for the current account.")
             }
             .disabled(!canEdit)
         }
@@ -394,6 +394,8 @@ struct InterfaceLanguageSelectionView: View {
                 Spacer()
                 if selectedLanguage == code { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selectedLanguage == code ? .isSelected : [])
     }
@@ -404,6 +406,7 @@ struct InterfaceLanguageSelectionView: View {
 struct EnhancedLanguageSelectionView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: LocalizedStringKey
     @Binding var selectedLanguage: String
     let allowSystemDefault: Bool
@@ -468,6 +471,8 @@ struct EnhancedLanguageSelectionView: View {
                                     .foregroundStyle(.tint)
                             }
                         }
+                        .frame(minHeight: ControlHeight.minHitTarget)
+                        .contentShape(Rectangle())
                     }
                     .disabled(!appState.appSettings.canEditPersistedSettings)
                 }
@@ -500,11 +505,12 @@ struct EnhancedLanguageSelectionView: View {
                     }
                     
                     Button {
-                        withAnimation {
+                        Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
                             showAllLanguages = true
                         }
                     } label: {
                         Label("Show All Languages", systemImage: "globe")
+                            .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
                     }
                 }
             } else {
@@ -558,8 +564,10 @@ struct LanguageRow: View {
                     Image(systemName: "checkmark")
                         .foregroundStyle(.tint)
                         .fontWeight(.semibold)
+                        .accessibilityHidden(true)
                 }
             }
+            .frame(minHeight: ControlHeight.minHitTarget)
         }
         .contentShape(Rectangle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -730,6 +738,7 @@ struct ContentLanguageRow: View {
                     .appFont(AppTextRole.title3)
                     .accessibilityHidden(true)
             }
+            .frame(minHeight: ControlHeight.minHitTarget)
         }
         .contentShape(Rectangle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -79,27 +79,48 @@ struct AdvancedSettingsView: View {
     let customAppView: String
     let customChat: String
   }
-  private var currentDraft: ProviderDraft { ProviderDraft(appView: selectedAppViewOption, chat: selectedChatOption, customAppView: customAppViewDID, customChat: customChatDID) }
+  private var currentDraft: ProviderDraft { ProviderDraft(appView: selectedAppViewOption, chat: selectedChatOption, customAppView: customAppViewDID.trimmingCharacters(in: .whitespacesAndNewlines), customChat: customChatDID.trimmingCharacters(in: .whitespacesAndNewlines)) }
   private var hasUnsavedChanges: Bool { baseline.map { $0 != currentDraft } ?? false }
+
+  /// Accepts `did:web:` or `did:plc:` followed by an identifier, with an optional `#fragment`.
+  static func serverAddressError(_ raw: String) -> String? {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.isEmpty {
+      return String(localized: "Enter a server address.", comment: "Validation error for an empty server address.")
+    }
+    let pattern = "^did:(web|plc):[A-Za-z0-9._:%-]+(#[A-Za-z0-9._-]+)?$"
+    if value.range(of: pattern, options: .regularExpression) == nil {
+      return String(localized: "Use an address that starts with did:web: or did:plc:, like did:web:example.com#bsky_appview.", comment: "Validation error for a malformed server address.")
+    }
+    return nil
+  }
+  private var appViewAddressError: String? {
+    selectedAppViewOption == .custom ? Self.serverAddressError(customAppViewDID) : nil
+  }
+  private var chatAddressError: String? {
+    selectedChatOption == .custom ? Self.serverAddressError(customChatDID) : nil
+  }
+  private var isDraftValid: Bool { appViewAddressError == nil && chatAddressError == nil }
+  private var isAtBlueskyDefaults: Bool { selectedAppViewOption == .blueskyPBC && selectedChatOption == .blueskyPBC }
   init(initialFocus: SettingsControlID? = nil) { self.initialFocus = initialFocus }
   
   var body: some View {
     ResponsiveContentView {
       SettingsFocusedForm(initialFocus: initialFocus == nil || baseline != nil ? initialFocus : .init(rawValue: "advanced.providerRetryLoad"), isReady: !isLoadingProviders) {
         SettingsScopeSection()
-        if isLoadingProviders { Section { ProgressView("Loading service providers…") } }
+        if isLoadingProviders { Section { ProgressView("Loading servers…") } }
         else if baseline == nil {
           Section {
-            Text("Couldn’t load service providers. Your current providers are unchanged.").foregroundStyle(.secondary)
+            Text("Couldn’t load servers. Your current servers are unchanged.").foregroundStyle(.secondary)
             Button("Try Again") { Task { _ = await loadCurrentSettings(); publishDraftGuard() } }
               .settingsControl(.init(rawValue: "advanced.providerRetryLoad"))
           }
         }
         if saveOutcomeUnconfirmed {
           Section("Save Not Confirmed") {
-            Text("Catbird couldn’t confirm which providers were saved. Your choices are still here. Reload to check, or try again.")
+            Text("Catbird couldn’t confirm which servers were saved. Your choices are still here. Reload to check, or try again.")
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Reload Saved Providers") { confirmingReload = true }
+            Button("Reload Saved Servers") { confirmingReload = true }
             Button("Retry These Choices") { Task { await saveChanges() } }
           }
           .disabled(isSaving || isLoadingProviders)
@@ -113,7 +134,7 @@ struct AdvancedSettingsView: View {
         warningSection
       }
     }
-    .navigationTitle("Service Providers")
+    .navigationTitle("Servers")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
@@ -135,30 +156,30 @@ struct AdvancedSettingsView: View {
         }
       }
     }
-    .confirmationDialog("Unsaved Provider Changes", isPresented: $confirmingDeparture, titleVisibility: .visible) {
+    .confirmationDialog("Unsaved Server Changes", isPresented: $confirmingDeparture, titleVisibility: .visible) {
       Button("Save") { Task { if await resolveDraft(save: true) { dismiss() } } }
       Button("Discard Changes", role: .destructive) { Task { if await resolveDraft(save: false) { dismiss() } } }
       Button("Stay", role: .cancel) { }
     }
     .onDisappear { if draftGuard?.accountDID == originDID { draftGuard?.hasChanges = false; draftGuard?.resolve = nil } }
-    .confirmationDialog("Reload Saved Providers?", isPresented: $confirmingReload, titleVisibility: .visible) {
-      Button("Reload Saved Providers") { Task { _ = await loadCurrentSettings(reconcileRuntime: true); publishDraftGuard() } }
+    .confirmationDialog("Reload Saved Servers?", isPresented: $confirmingReload, titleVisibility: .visible) {
+      Button("Reload Saved Servers") { Task { _ = await loadCurrentSettings(reconcileRuntime: true); publishDraftGuard() } }
       Button("Keep Typed Choices", role: .cancel) { }
-    } message: { Text("Replace your choices with the providers saved to this account.") }
-    .alert("Service Providers Saved", isPresented: $showingSaveConfirmation) {
+    } message: { Text("Replace your choices with the servers saved to this account.") }
+    .alert("Servers Saved", isPresented: $showingSaveConfirmation) {
       Button("OK") {
         showingSaveConfirmation = false
       }
     } message: {
-      Text("Service providers updated.")
+      Text("Your server settings were saved.")
     }
-    .alert(error.map { ($0 as NSError).code } == -4 ? "Couldn’t Reload Providers" : "Couldn’t Save Providers", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+    .alert(error.map { ($0 as NSError).code } == -4 ? "Couldn’t Reload Servers" : "Couldn’t Save Servers", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
       Button("OK") {
         error = nil
       }
     } message: {
       if let error {
-        Text((error as NSError).domain == "AdvancedSettings" ? error.localizedDescription : (UserFacingError.message(for: error, action: "save service providers") ?? "Couldn’t save service providers. Try again."))
+        Text((error as NSError).domain == "AdvancedSettings" ? error.localizedDescription : (UserFacingError.message(for: error, action: "save server settings") ?? "Couldn’t save server settings. Try again."))
       }
     }
   }
@@ -191,117 +212,101 @@ struct AdvancedSettingsView: View {
 
   private var headerSection: some View {
     Section {
-      Text("Choose which services provide content and direct messages for this account. Your choice is saved with this account.")
+      Text("Choose which servers provide your feed and your chat messages. Your choice is saved with this account.")
         .foregroundStyle(.secondary)
         .appFont(AppTextRole.caption)
     }
   }
-  
+
   private var appViewSection: some View {
-    Section("AppView Service") {
+    Section("Feed Server") {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Select AppView Provider")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-        
-        appViewPicker
-        
-        if selectedAppViewOption == .custom {
-          customAppViewField
+        Picker("Feed Server", selection: $selectedAppViewOption) {
+          ForEach(AppViewOption.allCases.filter { $0 != .custom }) { option in
+            Text(option.displayName).tag(option)
+          }
         }
-        
+        .pickerStyle(.segmented)
+
         Text(appViewDescription)
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
       }
       .padding(.vertical, 4)
-    }
-  }
-  
-  private var appViewPicker: some View {
-    Picker("AppView", selection: $selectedAppViewOption) {
-      ForEach(AppViewOption.allCases) { option in
-        Text(option.displayName).tag(option)
+
+      DisclosureGroup(isExpanded: customExpandedBinding($selectedAppViewOption, custom: .custom, preset: .blueskyPBC)) {
+        customServerField(
+          text: $customAppViewDID, prompt: "did:web:example.com#bsky_appview",
+          error: customAppViewDID.isEmpty ? nil : appViewAddressError)
+      } label: {
+        Text("Use a different feed server")
+          .appFont(AppTextRole.body)
       }
     }
-    .pickerStyle(.segmented)
   }
-  
-  private var customAppViewField: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Custom AppView DID")
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
-      
-      TextField("did:web:example.com#bsky_appview", text: $customAppViewDID)
-        .accessibilityLabel("Custom AppView DID")
-        .textFieldStyle(.roundedBorder)
-        .autocorrectionDisabled()
-        #if os(iOS)
-        .textInputAutocapitalization(.never)
-        .keyboardType(.URL)
-        #endif
-    }
-    .padding(.top, 8)
-  }
-  
+
   private var chatSection: some View {
-    Section("Chat Service") {
+    Section("Chat Server") {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Select Chat Provider")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-        
-        chatPicker
-        
-        if selectedChatOption == .custom {
-          customChatField
+        Picker("Chat Server", selection: $selectedChatOption) {
+          ForEach(ChatOption.allCases.filter { $0 != .custom }) { option in
+            Text(option.displayName).tag(option)
+          }
         }
-        
-        Text("The chat service handles direct messages.")
+        .pickerStyle(.segmented)
+
+        Text("The chat server handles direct messages.")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
       }
       .padding(.vertical, 4)
-    }
-  }
-  
-  private var chatPicker: some View {
-    Picker("Chat", selection: $selectedChatOption) {
-      ForEach(ChatOption.allCases) { option in
-        Text(option.displayName).tag(option)
+
+      DisclosureGroup(isExpanded: customExpandedBinding($selectedChatOption, custom: .custom, preset: .blueskyPBC)) {
+        customServerField(
+          text: $customChatDID, prompt: "did:web:example.com#bsky_chat",
+          error: customChatDID.isEmpty ? nil : chatAddressError)
+      } label: {
+        Text("Use a different chat server")
+          .appFont(AppTextRole.body)
       }
     }
-    .pickerStyle(.segmented)
   }
-  
-  private var customChatField: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Custom Chat DID")
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
-      
-      TextField("did:web:example.com#bsky_chat", text: $customChatDID)
-        .accessibilityLabel("Custom Chat DID")
-        .textFieldStyle(.roundedBorder)
-        .autocorrectionDisabled()
-        #if os(iOS)
-        .textInputAutocapitalization(.never)
-        .keyboardType(.URL)
-        #endif
-    }
-    .padding(.top, 8)
+
+  /// Opening the disclosure selects the custom server; closing it goes back to Bluesky.
+  private func customExpandedBinding<Option: Equatable>(
+    _ selection: Binding<Option>, custom: Option, preset: Option
+  ) -> Binding<Bool> {
+    Binding(
+      get: { selection.wrappedValue == custom },
+      set: { selection.wrappedValue = $0 ? custom : preset }
+    )
   }
-  
+
+  @ViewBuilder
+  private func customServerField(text: Binding<String>, prompt: String, error: String?) -> some View {
+    #if os(iOS)
+    CatbirdTextField(
+      text: text, prompt: prompt, label: "Server address",
+      validationError: error, autocorrectionDisabled: true,
+      keyboardType: .URL, autocapitalization: .never)
+    #else
+    CatbirdTextField(
+      text: text, prompt: prompt, label: "Server address",
+      validationError: error, autocorrectionDisabled: true)
+    #endif
+  }
+
   private var resetSection: some View {
     Section {
-      Button("Use Default Providers", systemImage: "arrow.counterclockwise") {
+      Button("Reset to Bluesky", systemImage: "arrow.counterclockwise") {
         resetToDefaults()
       }
-      .disabled(isSaving)
+      .disabled(isSaving || isAtBlueskyDefaults)
+    } footer: {
+      Text("Switches both servers back to Bluesky’s. Choose Save Changes to apply it.")
     }
   }
-  
+
   private var saveSection: some View {
     Section {
       Button {
@@ -322,38 +327,28 @@ struct AdvancedSettingsView: View {
         }
         .frame(maxWidth: .infinity)
       }
-      .disabled(!hasUnsavedChanges || isSaving)
+      .disabled(!hasUnsavedChanges || isSaving || !isDraftValid)
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
     }
   }
-  
+
   private var warningSection: some View {
     Section {
-      VStack(alignment: .leading, spacing: 8) {
-        Label {
-          Text("Warning")
-                .appFont(AppTextRole.body).bold()
-        } icon: {
-          Image(systemName: "exclamationmark.triangle.fill")
-            .foregroundStyle(.orange)
-        }
-        
-        Text("AppViews offer different views of the Bluesky network, and some features may not work with every AppView. If content doesn’t load, choose Use Default Providers.")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-      }
-      .padding(.vertical, 4)
+      CatbirdNotice(
+        tone: .warning,
+        title: "Change these only if you know the server",
+        message: "Feed servers can show different views of Bluesky, and some features may not work with every one. If content stops loading, choose Reset to Bluesky.")
     }
   }
-  
+
   private var appViewDescription: String {
     switch selectedAppViewOption {
     case .blueskyPBC:
-      return String(localized: "Official AppView operated by Bluesky PBC.", comment: "AppView provider description.")
+      return String(localized: "The official feed server, run by Bluesky PBC.", comment: "AppView provider description.")
     case .blacksky:
-      return String(localized: "AppView with custom moderation operated by Blacksky Algorithms Inc.", comment: "AppView provider description.")
+      return String(localized: "A feed server with its own moderation, run by Blacksky Algorithms Inc.", comment: "AppView provider description.")
     case .custom:
-      return String(localized: "Use a custom AppView service. The AppView handles timeline, profiles, and search functionality.", comment: "AppView provider description.")
+      return String(localized: "Use a feed server you enter yourself. It provides your timeline, profiles, and search.", comment: "Feed server description.")
     }
   }
   
@@ -412,7 +407,7 @@ struct AdvancedSettingsView: View {
     } catch {
       guard SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
       if reconcileRuntime {
-        self.error = NSError(domain: "AdvancedSettings", code: -4, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t reload saved providers. Your choices are still here. Try again.", comment: "Error when reloading saved service providers fails.")])
+        self.error = NSError(domain: "AdvancedSettings", code: -4, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t reload saved servers. Your choices are still here. Try again.", comment: "Error when reloading saved service providers fails.")])
       }
       return false
     }
@@ -438,7 +433,7 @@ struct AdvancedSettingsView: View {
       error = NSError(
         domain: "AdvancedSettings",
         code: -1,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Sign in again to change service providers.", comment: "Error when saving service providers without an active session.")]
+        userInfo: [NSLocalizedDescriptionKey: String(localized: "Sign in again to change servers.", comment: "Error when saving service providers without an active session.")]
       )
       return false
     }
@@ -459,20 +454,20 @@ struct AdvancedSettingsView: View {
     }
     
     // Validate DIDs
-    guard !finalAppViewDID.isEmpty, finalAppViewDID.hasPrefix("did:") else {
+    guard Self.serverAddressError(finalAppViewDID) == nil else {
       error = NSError(
         domain: "AdvancedSettings",
         code: -2,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid AppView service identifier. It starts with “did:”.", comment: "Validation error for custom AppView DID.")]
+        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid feed server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom AppView DID.")]
       )
       return false
     }
     
-    guard !finalChatDID.isEmpty, finalChatDID.hasPrefix("did:") else {
+    guard Self.serverAddressError(finalChatDID) == nil else {
       error = NSError(
         domain: "AdvancedSettings",
         code: -3,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid chat service identifier. It starts with “did:”.", comment: "Validation error for custom chat DID.")]
+        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid chat server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom chat DID.")]
       )
       return false
     }
@@ -515,7 +510,7 @@ struct AdvancedSettingsView: View {
       saveOutcomeUnconfirmed = saveOutcomeUnconfirmed || didAttemptSDKSave
       publishDraftGuard()
       if didAttemptSDKSave {
-        self.error = NSError(domain: "AdvancedSettings", code: -5, userInfo: [NSLocalizedDescriptionKey: String(localized: "Catbird couldn’t confirm which providers were saved. Your choices are still here. Reload to check, or try again.", comment: "Error when SDK provider persistence outcome could not be confirmed.")])
+        self.error = NSError(domain: "AdvancedSettings", code: -5, userInfo: [NSLocalizedDescriptionKey: String(localized: "Catbird couldn’t confirm which servers were saved. Your choices are still here. Reload to check, or try again.", comment: "Error when SDK provider persistence outcome could not be confirmed.")])
       } else {
         self.error = error
       }

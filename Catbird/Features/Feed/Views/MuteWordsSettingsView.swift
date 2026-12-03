@@ -202,11 +202,7 @@ struct MuteWordsSettingsView: View {
         }
         if let actorTarget = word.actorTarget, actorTarget != "all" {
           Text(actorTarget == "exclude-following" ? "Accounts you follow are excluded"
-            : "Custom account rule")
-            .designCaption()
-            .foregroundStyle(.secondary)
-        } else {
-          Text("Applies to all accounts")
+            : "Set up in another app")
             .designCaption()
             .foregroundStyle(.secondary)
         }
@@ -240,9 +236,9 @@ struct MuteWordsSettingsView: View {
     }
     .spacingSM(.vertical)
     #if os(iOS)
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       Button("Remove", role: .destructive) {
-        removeMuteWord(word.id)
+        confirmRemoval(of: word)
       }
       .disabled(!canEdit || !hasUniqueIdentifier(word.id))
     }
@@ -399,10 +395,11 @@ struct MuteWordsSettingsView: View {
   
   private func deleteMuteWords(at offsets: IndexSet) {
     guard canEdit, !hasSearchText else { return }
-    let ids = offsets.compactMap { offset in
-      muteWords.indices.contains(offset) && hasUniqueIdentifier(muteWords[offset].id) ? muteWords[offset].id : nil
+    // Every delete path confirms first, so the swipe, the menu and Edit mode behave the same.
+    let words = offsets.compactMap { offset in
+      muteWords.indices.contains(offset) && hasUniqueIdentifier(muteWords[offset].id) ? muteWords[offset] : nil
     }
-    removeMuteWords(ids)
+    if let word = words.first { confirmRemoval(of: word) }
   }
 
   @MainActor
@@ -539,7 +536,7 @@ struct MuteWordsSettingsView: View {
     if targets.contains("tag") {
       return String(localized: "Mutes tags only", comment: "Muted word rule target description covering hashtags only")
     }
-    return String(localized: "Custom rule", comment: "Fallback description for a custom muted word target rule")
+    return String(localized: "Set up in another app", comment: "Fallback description for a custom muted word target rule")
   }
 
   private func hasUniqueIdentifier(_ id: String) -> Bool {

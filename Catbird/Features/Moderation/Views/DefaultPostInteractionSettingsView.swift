@@ -10,6 +10,9 @@ struct DefaultPostInteractionSettingsView: View {
   @State private var isLoadingLists = false
   @State private var listError: String?
   @State private var listLoadRevision: UInt64 = 0
+  /// Keeps the picker on "Selected Groups and Lists" while the person unticks every group,
+  /// instead of silently flipping to "No One" (an empty rule list means no one can reply).
+  @State private var keepsCustomMode = false
 
   enum ReplyMode: String, CaseIterable, Identifiable {
     case everybody, nobody, custom
@@ -36,7 +39,8 @@ struct DefaultPostInteractionSettingsView: View {
 
   private var replyMode: ReplyMode {
     guard let rules = editor?.displayedValue?.threadgateAllowRules else { return .everybody }
-    return rules.isEmpty ? .nobody : .custom
+    if rules.isEmpty { return keepsCustomMode ? .custom : .nobody }
+    return .custom
   }
 
   private var requestedFocus: SettingsControlID? {
@@ -112,6 +116,10 @@ struct DefaultPostInteractionSettingsView: View {
               }
               Text("The selected groups, lists, and any other saved rules are combined.")
                 .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
+              if (editor.displayedValue?.threadgateAllowRules ?? []).isEmpty {
+                Text("Nothing is selected, so no one can reply to new posts. Pick at least one group or list, or choose No One above.")
+                  .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
+              }
             }
             Section {
               if isLoadingLists {
@@ -229,6 +237,7 @@ struct DefaultPostInteractionSettingsView: View {
   @MainActor
   private func select(_ mode: ReplyMode, in session: AccountSettingsEditSession<AppBskyActorDefs.PostInteractionSettingsPref>) {
     guard session.canEdit, let value = session.confirmedValue, mode != replyMode else { return }
+    keepsCustomMode = (mode == .custom)
     let rules: [AppBskyActorDefs.PostInteractionSettingsPrefThreadgateAllowRulesUnion]?
     switch mode {
     case .everybody: rules = nil
@@ -266,6 +275,7 @@ struct DefaultPostInteractionSettingsView: View {
   @MainActor
   private func loadEditor() async {
     editor?.invalidate()
+    keepsCustomMode = false
     let state = appState
     let account = state.userDID
     let contextRevision = AppStateManager.shared.settingsAccountContextRevision

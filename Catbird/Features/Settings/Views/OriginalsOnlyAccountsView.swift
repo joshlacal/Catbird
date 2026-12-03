@@ -2,8 +2,8 @@ import OSLog
 import Petrel
 import SwiftUI
 
-/// Inspects and manages accounts currently muted for reposts ("Originals Only")
-/// by Catbird Intelligence onboarding or manual repost taming.
+/// Lists accounts whose reposts are hidden from your feeds ("Hidden Reposts") and lets
+/// you show them again. The list is saved on this device.
 struct OriginalsOnlyAccountsView: View {
   @Environment(AppState.self) private var appState
   @State private var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
@@ -18,25 +18,24 @@ struct OriginalsOnlyAccountsView: View {
   var body: some View {
     Form {
       Section {
-        VStack(alignment: .leading, spacing: 6) {
-          Label("Originals-Only Repost Tamer", systemImage: "arrow.2.squarepath")
-            .appFont(AppTextRole.headline)
-            .fontWeight(.semibold)
-          Text("Accounts listed here still appear in your timeline whenever they post original content, while their reposts stay hidden.")
+        VStack(alignment: .leading, spacing: Space.sm) {
+          Label("Hidden Reposts", systemImage: "arrow.2.squarepath")
+            .appFont(AppTextRole.headline.weight(.semibold))
+          Text("Accounts listed here still show their own posts in your feeds, but their reposts are hidden.")
             .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
       }
 
       Section {
         if sortedDIDs.isEmpty {
           ContentUnavailableView(
-            "No Accounts in Originals Only",
-            systemImage: "sparkles",
-            description: Text("When Catbird Intelligence spots prolific reposters in your Starting Lineup, you can toggle them into Originals-Only mode here.")
+            "No Hidden Reposts",
+            systemImage: "arrow.2.squarepath",
+            description: Text("When you hide reposts from an account, it shows up here.")
           )
-          .padding(.vertical, 16)
+          .padding(.vertical, Space.lg)
         } else {
           if isLoading && profilesByDID.isEmpty {
             HStack {
@@ -45,7 +44,7 @@ struct OriginalsOnlyAccountsView: View {
                 .controlSize(.small)
               Spacer()
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, Space.sm)
           }
 
           ForEach(sortedDIDs, id: \.self) { did in
@@ -54,7 +53,7 @@ struct OriginalsOnlyAccountsView: View {
           .onDelete(perform: removeOffsets)
         }
       } header: {
-        Text("Tamed Accounts (\(sortedDIDs.count))", comment: "Section header showing count of accounts with reposts hidden.")
+        Text("Accounts (\(sortedDIDs.count))", comment: "Section header showing count of accounts with reposts hidden.")
       }
 
       if !sortedDIDs.isEmpty {
@@ -66,11 +65,11 @@ struct OriginalsOnlyAccountsView: View {
           }
           .accessibilityIdentifier("settings.originalsOnly.clearAll")
         } footer: {
-          Text("Removing an account shows their reposts in your feeds again immediately.")
+          Text("Showing reposts again takes effect right away. Saved on this device.")
         }
       }
     }
-    .navigationTitle("Originals-Only Accounts")
+    .navigationTitle("Hidden Reposts")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
@@ -95,22 +94,24 @@ struct OriginalsOnlyAccountsView: View {
     let profile = profilesByDID[did]
     let handle = profile?.handle.description
     let displayName = profile?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let title = (displayName?.isEmpty == false ? displayName : nil) ?? handle.map { "@\($0)" } ?? did
-    let subtitle = handle.map { "@\($0)" } ?? did
+    let title = (displayName?.isEmpty == false ? displayName : nil) ?? handle.map { "@\($0)" }
+      ?? String(localized: "Unknown account", comment: "Placeholder for a hidden-reposts account whose profile has not loaded")
+    let subtitle = handle.map { "@\($0)" }
 
-    return HStack(spacing: 12) {
-      ProfileAvatarView(
+    return HStack(spacing: Space.md) {
+      CatbirdAvatar(
         url: profile?.finalAvatarURL(),
-        fallbackText: String(title.prefix(1)).uppercased(),
-        size: 38
+        displayName: displayName,
+        handle: handle,
+        size: AvatarSize.md,
+        did: did
       )
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text(title)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
           .lineLimit(1)
-        if subtitle != title {
+        if let subtitle, subtitle != title {
           Text(subtitle)
             .appFont(AppTextRole.caption)
             .foregroundStyle(.secondary)
@@ -118,15 +119,16 @@ struct OriginalsOnlyAccountsView: View {
         }
       }
 
-      Spacer(minLength: 8)
+      Spacer(minLength: Space.sm)
 
       Button("Show Reposts") {
         appState.feedFilterSettings.setRepostMuted(false, for: did)
       }
       .buttonStyle(.catbird(.tonal, size: .sm))
+      .frame(minHeight: ControlHeight.minHitTarget)
       .accessibilityLabel("Show reposts from \(title)")
     }
-    .padding(.vertical, 2)
+    .padding(.vertical, Space.hairline)
   }
 
   private func removeOffsets(_ offsets: IndexSet) {

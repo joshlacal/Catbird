@@ -72,7 +72,7 @@ struct FeedFilterSettingsView: View {
               set: { value in editor.scheduleSubmit(.minimumLikes(value)) }
             ), in: 0...100) { Text("Minimum Likes: \(minimum)") }
           }
-        } header: { Text("Reply Details · Catbird") } footer: {
+        } header: { Text("Reply Details") } footer: {
           Text("In Following and list feeds, this keeps self-threads and direct replies to people you follow. Catbird saves these settings with your account, including when all replies are hidden.")
         }
         .disabled(!isEditable || repliesAreHidden)
@@ -101,7 +101,7 @@ struct FeedFilterSettingsView: View {
           set: { appState.feedFilterSettings.setHideReplyGatedPosts($0) }
         )).settingsControl(.init(rawValue: "feed.hideReplyGatedPosts"))
         localToggle("Hide Repeated Parent Posts", id: "Hide Duplicate Posts", control: "feed.duplicates")
-      } header: { Text("Post Types & Links · On This Device") } footer: {
+      } header: { FeedSettingsSourceHeader(title: "Post Types & Links", source: .thisDevice) } footer: {
         Text("Post types, blocked quotes, reply-gated posts, and link filters apply to Catbird feeds on this device. Your own posts are never hidden. Repeated parent filtering hides a standalone post when it already appears in a reply thread. Changes refresh loaded feeds.")
       }
       Section {
@@ -110,7 +110,7 @@ struct FeedFilterSettingsView: View {
         } label: {
           let count = appState.feedFilterSettings.mutedRepostAuthorDIDs.count
           SettingsNavigationRow(
-            title: "Originals-Only Accounts",
+            title: "Hidden Reposts",
             summary: count == 0
               ? String(localized: "No accounts have reposts hidden", comment: "Summary when no accounts are configured for Originals-Only repost hiding")
               : String(
@@ -121,8 +121,8 @@ struct FeedFilterSettingsView: View {
             family: .feeds
           )
         }.settingsControl(.init(rawValue: "intel.originalsOnly"))
-      } header: { Text("Per-Author Repost Tamer") } footer: {
-        Text("Keep original posts from prolific reposters while hiding their reposts. Managed here or during Catbird Intelligence onboarding.")
+      } header: { FeedSettingsSourceHeader(title: "Hidden Reposts", source: .thisDevice) } footer: {
+        Text("Keep an account’s original posts while hiding its reposts. You can also choose accounts when you set up feeds in Find Communities.")
       }
       Section {
         NavigationLink {
@@ -137,7 +137,7 @@ struct FeedFilterSettingsView: View {
         if editor.isSaving { Section { ProgressView("Saving Bluesky preference…") } }
         if let error = editor.error {
           Section {
-            Text(error).foregroundStyle(.red)
+            CatbirdNotice(tone: .danger, message: Text(error))
             if editor.pending != nil {
               Button("Retry Saving") { Task { await editor.retry() } }.disabled(editor.isSaving)
               Button("Discard Attempt", role: .cancel) { editor.discardAttempt() }.disabled(editor.isSaving)

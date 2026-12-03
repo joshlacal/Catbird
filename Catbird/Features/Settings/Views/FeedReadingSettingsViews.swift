@@ -1,10 +1,33 @@
 import SwiftUI
 
+/// Section header that labels where a group of settings is stored, using a badge
+/// instead of a text suffix.
+struct FeedSettingsSourceHeader: View {
+  enum Source { case synced, thisDevice }
+  let title: LocalizedStringKey
+  let source: Source
+
+  var body: some View {
+    HStack(spacing: Space.sm) {
+      Text(title)
+      switch source {
+      case .synced: CatbirdBadge("Synced", tone: .info)
+      case .thisDevice: CatbirdBadge("This Device", tone: .neutral)
+      }
+    }
+  }
+}
+
 struct FeedsDiscoverySettingsView: View {
   var initialFocus: SettingsControlID? = nil
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       SettingsScopeSection()
+      Section {
+        NavigationLink { FeedLibrarySettingsView() } label: {
+          SettingsNavigationRow(title: "Feed Library", summary: "Saved and pinned feeds, order and default feed", systemImage: "rectangle.stack", family: .feeds)
+        }.settingsControl(.init(rawValue: "feed.feedLibrary"))
+      } header: { Text("Your Feeds") }
       Section {
         NavigationLink { FeedFilterSettingsView() } label: {
           SettingsNavigationRow(title: "Feed Filtering", summary: "Replies, reposts, quotes, post types and links", systemImage: "line.3.horizontal.decrease", family: .feeds)
@@ -12,21 +35,17 @@ struct FeedsDiscoverySettingsView: View {
         NavigationLink { ThreadSettingsView() } label: {
           SettingsNavigationRow(title: "Threads", summary: "Reply order, layout and author-hidden replies", systemImage: "text.bubble", family: .feeds)
         }
+      } header: { Text("Reading") }
+      Section {
         NavigationLink { DiscoverySettingsView() } label: {
           SettingsNavigationRow(title: "Discovery", summary: "Trending topics, videos and interests", systemImage: "sparkle.magnifyingglass", family: .feeds)
         }
         NavigationLink { IntelligenceOnboardingHubView() } label: {
-          SettingsNavigationRow(title: "Catbird Intelligence & Onboarding", summary: "Scene explorer, taste duels, originals-only, and onboarding replay", systemImage: "sparkles", family: .feeds)
+          SettingsNavigationRow(title: "Find Communities", summary: "Browse topics and groups, and pick feeds to follow", systemImage: "sparkles", family: .feeds)
         }.settingsControl(.init(rawValue: "intel.sceneExplorer"))
-        NavigationLink { FeedLibrarySettingsView() } label: {
-          SettingsNavigationRow(title: "Feed Library", summary: "Saved and pinned feeds, order and default feed", systemImage: "rectangle.stack", family: .feeds)
-        }.settingsControl(.init(rawValue: "feed.feedLibrary"))
-        NavigationLink { VerificationSettingsView() } label: {
-          SettingsNavigationRow(title: "Verification Badges", summary: "Badge visibility across the app", systemImage: "checkmark.seal", family: .feeds)
-        }.settingsControl(.init(rawValue: "feed.verification"))
-      }
+      } header: { Text("Discover") }
     }
-    .navigationTitle("Feeds & Discovery")
+    .navigationTitle("Feeds")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
@@ -131,7 +150,7 @@ struct ThreadSettingsView: View {
             .settingsControl(.init(rawValue: "feed.threadSort"))
         } else if isLoading { ProgressView("Loading Bluesky preferences…") }
         else { Button("Retry Loading") { Task { await loadSort() } } }
-      } header: { Text("Reply Order · Syncs with Bluesky") }
+      } header: { FeedSettingsSourceHeader(title: "Reply Order", source: .synced) }
       Section {
         Toggle("Threaded Reply Layout", isOn: Binding(
           get: { appState.appSettings.threadedReplies }, set: { appState.appSettings.threadedReplies = $0 }
@@ -139,13 +158,13 @@ struct ThreadSettingsView: View {
         Toggle("Load Author-Hidden Replies Automatically", isOn: Binding(
           get: { appState.appSettings.showHiddenPosts }, set: { appState.appSettings.showHiddenPosts = $0 }
         )).settingsControl(.init(rawValue: "feed.hiddenReplies"))
-      } header: { Text("Display · On This Device") } footer: {
+      } header: { FeedSettingsSourceHeader(title: "Display", source: .thisDevice) } footer: {
         Text("Author-hidden replies are replies the thread’s author chose to hide. When automatic loading is off, Show More Replies remains available. This doesn’t change muted words or moderation rules.")
       }.disabled(!appState.appSettings.canEditPersistedSettings)
       if isSaving { Section { ProgressView("Saving reply order…") } }
       if let error {
         Section {
-          Text(error).foregroundStyle(.red)
+          CatbirdNotice(tone: .danger, message: Text(error))
           if let pendingSort {
             Text("Selected order: \(sortLabel(pendingSort)). It hasn’t been confirmed by Bluesky.").foregroundStyle(.secondary)
             Button("Retry Saving") { saveSort() }.disabled(isSaving)
