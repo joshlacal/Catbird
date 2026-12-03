@@ -182,6 +182,7 @@ struct EditListView: View {
       .toolbar {
         toolbarContent
       }
+      .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
       .task {
         guard viewModel == nil else { return }
         let model = EditListViewModel(listURI: listURI, appState: appState)

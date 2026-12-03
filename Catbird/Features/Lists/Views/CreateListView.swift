@@ -29,12 +29,21 @@ final class CreateListViewModel {
   var errorMessage: String?
   var showingError = false
   var onCreated: ((AppBskyGraphDefs.ListView) async -> Void)?
-  
+
+  // Values the form opened with, for change tracking
+  private let initialName: String
+  private let initialDescription: String
+
   // Validation
   var isValid: Bool {
     !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-  
+
+  /// True once the person has typed or picked anything that cancelling would throw away.
+  var hasUnsavedChanges: Bool {
+    avatarData != nil || name != initialName || description != initialDescription
+  }
+
   // MARK: - Initialization
   
   init(
@@ -45,6 +54,8 @@ final class CreateListViewModel {
     onCreated: ((AppBskyGraphDefs.ListView) async -> Void)? = nil
   ) {
     self.appState = appState
+    self.initialName = initialName
+    self.initialDescription = initialDescription
     self.name = initialName
     self.description = initialDescription
     self.purpose = initialPurpose
@@ -124,6 +135,7 @@ struct CreateListView: View {
   @State private var viewModel: CreateListViewModel?
   @State private var photoPickerItem: PhotosPickerItem?
   @State private var showingImageError = false
+  @State private var showingDiscardAlert = false
   @FocusState private var focusedField: Field?
 
   private enum Field: Hashable {
@@ -192,6 +204,22 @@ struct CreateListView: View {
         if let errorMessage = viewModel?.errorMessage {
           Text(errorMessage)
         }
+      }
+      .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
+      .alert(
+        Text("Discard This List?", comment: "Alert title when cancelling a new list that has unsaved input."),
+        isPresented: $showingDiscardAlert
+      ) {
+        Button(role: .destructive) {
+          dismiss()
+        } label: {
+          Text("Discard", comment: "Button that throws away a new list's unsaved input.")
+        }
+        Button(role: .cancel) {} label: {
+          Text("Keep Editing", comment: "Button that returns to the new list form.")
+        }
+      } message: {
+        Text("What you’ve entered won’t be saved.", comment: "Message when cancelling a new list that has unsaved input.")
       }
       .alert("Couldn’t Use Image", isPresented: $showingImageError) {
         Button("OK", role: .cancel) {}
@@ -282,7 +310,11 @@ struct CreateListView: View {
   private var toolbarContent: some ToolbarContent {
     ToolbarItem(placement: .cancellationAction) {
       Button("Cancel", systemImage: "xmark") {
-        dismiss()
+        if viewModel?.hasUnsavedChanges == true {
+          showingDiscardAlert = true
+        } else {
+          dismiss()
+        }
       }
       .disabled(viewModel?.isCreating == true)
     }

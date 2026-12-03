@@ -11,6 +11,8 @@ import Petrel
 struct StarterPackDetailsStep: View {
   @Binding var draft: StarterPackDraft
   @FocusState private var focusedField: Field?
+  /// Becomes true on the first edit to the name, so a fresh form doesn't open on an error.
+  @State private var hasEditedName = false
 
   private enum Field: Hashable {
     case name
@@ -25,10 +27,13 @@ struct StarterPackDetailsStep: View {
           prompt: Text("e.g., iOS Developers, Artists, Friends", comment: "Placeholder for the starter pack name field."),
           text: $draft.name,
           characterLimit: StarterPackDraft.maxNameLength,
-          validationMessage: draft.trimmedName.isEmpty
+          validationMessage: hasEditedName && draft.trimmedName.isEmpty
             ? Text("A name is required.", comment: "Validation message when a starter pack name is empty.")
             : nil
         )
+        .onChange(of: draft.name) {
+          hasEditedName = true
+        }
         .focused($focusedField, equals: .name)
         .autocorrectionDisabled()
         .platformTextInputCapitalization(.words)

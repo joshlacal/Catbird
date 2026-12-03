@@ -172,28 +172,12 @@ public struct StarterPackWizardView: View {
     
     // MARK: - Step Indicator
     
+    /// Shows every step's title when they fit on one line, and only the current step's title when
+    /// they don't (large Dynamic Type sizes), so a title never wraps mid-word.
     private var stepIndicator: some View {
-        HStack(spacing: Space.md) {
-            ForEach(WizardStep.allCases) { step in
-                let isReached = step.rawValue <= currentStep.rawValue
-                HStack(spacing: Space.sm) {
-                    Text(step.rawValue + 1, format: .number)
-                        .appFont(AppTextRole.caption2.weight(.bold))
-                        .foregroundStyle(isReached ? theme.onAccent : theme.text(.secondary))
-                        .frame(width: AvatarSize.xs, height: AvatarSize.xs)
-                        .background(isReached ? theme.accentChrome : theme.surface(.elevated), in: Circle())
-                    
-                    Text(step.title)
-                        .appFont(step == currentStep ? AppTextRole.caption.weight(.semibold) : AppTextRole.caption)
-                        .foregroundStyle(step == currentStep ? theme.text(.primary) : theme.text(.secondary))
-                }
-                
-                if step.rawValue < WizardStep.allCases.count - 1 {
-                    Capsule()
-                        .fill(step.rawValue < currentStep.rawValue ? theme.accentChrome : theme.border(.subtle))
-                        .frame(height: Space.hairline)
-                }
-            }
+        ViewThatFits(in: .horizontal) {
+            stepRow(showsAllTitles: true)
+            stepRow(showsAllTitles: false)
         }
         .padding(.horizontal, Space.xxl)
         .accessibilityElement(children: .ignore)
@@ -205,8 +189,38 @@ public struct StarterPackWizardView: View {
         )
     }
     
+    private func stepRow(showsAllTitles: Bool) -> some View {
+        HStack(spacing: Space.md) {
+            ForEach(WizardStep.allCases) { step in
+                let isReached = step.rawValue <= currentStep.rawValue
+                HStack(spacing: Space.sm) {
+                    Text(step.rawValue + 1, format: .number)
+                        .appFont(AppTextRole.caption2.weight(.bold))
+                        .foregroundStyle(isReached ? theme.onAccent : theme.text(.secondary))
+                        .frame(width: AvatarSize.xs, height: AvatarSize.xs)
+                        .background(isReached ? theme.accentChrome : theme.surface(.elevated), in: Circle())
+
+                    if showsAllTitles || step == currentStep {
+                        Text(step.title)
+                            .appFont(step == currentStep ? AppTextRole.caption.weight(.semibold) : AppTextRole.caption)
+                            .foregroundStyle(step == currentStep ? theme.text(.primary) : theme.text(.secondary))
+                            .lineLimit(1)
+                    }
+                }
+                .fixedSize()
+
+                if step.rawValue < WizardStep.allCases.count - 1 {
+                    Capsule()
+                        .fill(step.rawValue < currentStep.rawValue ? theme.accentChrome : theme.border(.subtle))
+                        .frame(minWidth: Space.lg, maxWidth: .infinity)
+                        .frame(height: Space.hairline)
+                }
+            }
+        }
+    }
+
     // MARK: - Bottom Action Bar
-    
+
     private var bottomBar: some View {
         HStack(spacing: Space.lg) {
             if currentStep.rawValue > 0 {
