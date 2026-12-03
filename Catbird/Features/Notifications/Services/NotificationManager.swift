@@ -2756,7 +2756,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // Instead, we schedule a new local notification with the decrypted content
     // and suppress the original push notification.
     let content = UNMutableNotificationContent()
-    content.sound = .default
+    content.sound = PushNotificationSound.message.notificationSound
     content.categoryIdentifier = "MLS_MESSAGE"
     content.threadIdentifier = "mls-\(convoId)"
 
