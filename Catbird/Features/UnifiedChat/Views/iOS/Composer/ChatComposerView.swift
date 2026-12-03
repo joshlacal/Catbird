@@ -63,6 +63,7 @@ final class ChatComposerView: UIView {
   var isEditMode = false {
     didSet {
       guard oldValue != isEditMode else { return }
+      textView.isImagePasteSuspended = isEditMode
       if !isEditMode {
         textView.text = ""
         textDidChange(fromUser: false)
@@ -383,6 +384,18 @@ final class ChatComposerView: UIView {
       }
     }
     delegate?.composerDidTapSend(self, text: message)
+  }
+
+  // MARK: - Hit Testing
+
+  /// The compact controls draw at `controlSize` and answer touches across
+  /// `ControlHeight.minHitTarget`. Their ancestors are no larger than the
+  /// controls, so UIKit would drop a touch in the widened margin before it
+  /// reached them. Such a touch is handed to the control here.
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard let hit = super.hitTest(point, with: event) else { return nil }
+    if hit is UIControl || hit.isDescendant(of: textView) { return hit }
+    return ChatComposerHitButton.widenedTarget(at: point, in: self, with: event) ?? hit
   }
 
   // MARK: - Public API

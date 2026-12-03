@@ -49,5 +49,39 @@ struct ChatComposerHitTestingTests {
     let target = try #require(hit(composer.attachButton, in: window))
     #expect(target === composer.attachButton || target.isDescendant(of: composer.attachButton))
   }
+
+  @Test("A tap just outside the plus button still reaches it")
+  func attachButtonMarginReceivesTaps() throws {
+    let (window, composer) = try mountedComposer(capabilities: .encrypted)
+    defer { window.isHidden = true }
+    let button = composer.attachButton
+    let margin = (ControlHeight.minHitTarget - button.bounds.width) / 2
+    #expect(margin > 1, "The plus button draws smaller than the minimum touch target")
+    let outside = button.convert(CGPoint(x: -(margin - 1), y: button.bounds.midY), to: window)
+    #expect(window.hitTest(outside, with: nil) === button)
+    let above = button.convert(CGPoint(x: button.bounds.midX, y: -(margin - 1)), to: window)
+    #expect(window.hitTest(above, with: nil) === button)
+  }
+
+  @Test("A tap just outside the trailing control still reaches it")
+  func trailingControlMarginReceivesTaps() throws {
+    let (window, composer) = try mountedComposer(capabilities: .encrypted)
+    defer { window.isHidden = true }
+    let button = composer.sendButton
+    let margin = (ControlHeight.minHitTarget - button.bounds.width) / 2
+    let outside = button.convert(CGPoint(x: button.bounds.maxX + margin - 1, y: button.bounds.midY), to: window)
+    let target = window.hitTest(outside, with: nil)
+    #expect(target === composer.sendButton || target === composer.voiceButton)
+  }
+
+  @Test("The widened margin never takes a tap meant for the text")
+  func textKeepsItsEdgeTaps() throws {
+    let (window, composer) = try mountedComposer(capabilities: .encrypted)
+    defer { window.isHidden = true }
+    let textView = composer.textView
+    let edge = textView.convert(CGPoint(x: 1, y: textView.bounds.midY), to: window)
+    let target = try #require(window.hitTest(edge, with: nil))
+    #expect(target === textView || target.isDescendant(of: textView))
+  }
 }
 #endif

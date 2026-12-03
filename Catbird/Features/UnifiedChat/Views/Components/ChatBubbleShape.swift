@@ -53,6 +53,31 @@ extension Radius {
   }
 }
 
+/// Clips a bubble to its shape. Emoji-only messages draw no bubble, so they are
+/// left unclipped: the pill corners of the shape would shave a flag or keycap glyph.
+struct BubbleClip: ViewModifier {
+  let corners: ChatBubbleCorners
+  let isClipped: Bool
+
+  func body(content: Content) -> some View {
+    if isClipped {
+      content.clipShape(ChatBubbleShape(corners: corners))
+    } else {
+      content
+    }
+  }
+}
+
+/// The touch area of a bubble: the bubble itself, widened to
+/// `ControlHeight.minHitTarget` when a short message makes it smaller.
+struct ChatBubbleHitShape: Shape {
+  func path(in rect: CGRect) -> Path {
+    let dx = max(0, (ControlHeight.minHitTarget - rect.width) / 2)
+    let dy = max(0, (ControlHeight.minHitTarget - rect.height) / 2)
+    return Path(rect.insetBy(dx: -dx, dy: -dy))
+  }
+}
+
 /// The grouped message bubble outline.
 struct ChatBubbleShape: Shape {
   var corners: ChatBubbleCorners

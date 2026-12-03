@@ -287,6 +287,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   override func viewWillDisappear(_ animated: Bool) {
+    swipeToReply.cancel()
     isTranscriptOnScreen = false
     refreshReadState()
     embedPrefetchAdmission.update(
@@ -424,15 +425,20 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     swipeToReply.attach(to: collectionView)
   }
 
-  /// A row under `point` that may be swiped to reply: a real message that can
-  /// be named in a reply, in a chat that supports replies, with no menu open.
+  /// A bubble under `point` that may be swiped to reply: a real message that
+  /// can be named in a reply, in a chat that supports replies, with no menu
+  /// open. Only the bubble (plus slop) starts a swipe, not the whole row.
   private func swipeReplyTarget(at point: CGPoint) -> ChatSwipeToReplyController.Target? {
     guard onReply != nil, activeMessageMenuIdentity == nil,
           let indexPath = collectionView.indexPathForItem(at: point),
           case .message(let messageID)? = diffableDataSource.itemIdentifier(for: indexPath),
           let message = dataSource.message(for: messageID),
           message.canReply, !message.isTombstone, !message.isSystemMessage,
-          let anchor = menuAnchor(messageID: messageID) else { return nil }
+          let anchor = menuAnchor(messageID: messageID),
+          ChatSwipeReplyRule.startsOnBubble(
+            point: anchor.cell.contentView.convert(point, from: collectionView),
+            bubbleFrame: anchor.rect
+          ) else { return nil }
     return .init(messageID: messageID, cell: anchor.cell, isOutgoing: message.isFromCurrentUser, bubbleFrame: anchor.rect)
   }
 
@@ -772,6 +778,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     if let identity = activeMessageMenuIdentity, message(for: identity) == nil {
       dismissMessageMenus()
     }
+    // Rows may be re-dealt to other cells; put a mid-swipe row back at rest.
+    if itemsChanged { swipeToReply.cancel() }
 
     // Capture current state before update for scroll position maintenance
     let previousItemCount = diffableDataSource.snapshot().numberOfItems
@@ -881,11 +889,23 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         diffableDataSource.apply(snapshot, animatingDifferences: false)
       }
       if shouldPinBottomAfterUpdate {
+        let offsetBeforePin = collectionView.contentOffset.y
         UIView.performWithoutAnimation {
           scrollToBottom(animated: false)
         }
         isCollectingRowMotion = false
-        animateRowMotion(motion)
+        if motion.crossfadeSnapshot == nil,
+           !motion.sharesVisibleRow(in: collectionView, itemAt: { self.diffableDataSource.itemIdentifier(for: $0) }) {
+          // Far from the bottom no row is on screen both before and after, so
+          // row motion has nothing to carry: glide the scroll instead of cutting.
+          rowMotionEnteringItems.removeAll()
+          UIView.performWithoutAnimation {
+            collectionView.contentOffset.y = offsetBeforePin
+          }
+          scrollToBottom(animated: true)
+        } else {
+          animateRowMotion(motion)
+        }
         hideNewMessagesPill(animated: true)
       } else {
         defer {

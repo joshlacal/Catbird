@@ -32,6 +32,13 @@ struct ChatRowMotionPlanTests {
     #expect(offsets["a"] == -20)
   }
 
+  @Test("A jump with no shared row cannot be carried by row motion")
+  func jumpWithoutSharedRow() {
+    #expect(!ChatRowMotionPlan.canCarryJump(old: ["a", "b"], new: ["y", "z"]))
+    #expect(ChatRowMotionPlan.canCarryJump(old: ["a", "b"], new: ["b", "c"]))
+    #expect(ChatRowMotionPlan.canCarryJump(old: [String](), new: ["z"]))
+  }
+
   @Test("Nothing known means nothing moves")
   func noHistoryNoMotion() {
     #expect(ChatRowMotionPlan.offsets(order: ["a"], old: [String: CGFloat](), new: ["a": 0]).isEmpty)

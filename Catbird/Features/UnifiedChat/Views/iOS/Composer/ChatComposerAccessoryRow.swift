@@ -132,5 +132,21 @@ class ChatComposerHitButton: UIButton {
     let dy = max(0, (ControlHeight.minHitTarget - bounds.height) / 2)
     return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
   }
+
+  /// The visible, enabled hit button under `root` whose widened area holds
+  /// `point` (in `root`'s coordinates). Hidden, faded-out and disabled
+  /// subtrees are skipped, as UIKit's own hit testing skips them.
+  static func widenedTarget(at point: CGPoint, in root: UIView, with event: UIEvent?) -> ChatComposerHitButton? {
+    var pending: [UIView] = [root]
+    while let view = pending.popLast() {
+      guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { continue }
+      if let button = view as? ChatComposerHitButton {
+        if button.isEnabled, button.point(inside: root.convert(point, to: button), with: event) { return button }
+        continue
+      }
+      pending.append(contentsOf: view.subviews)
+    }
+    return nil
+  }
 }
 #endif

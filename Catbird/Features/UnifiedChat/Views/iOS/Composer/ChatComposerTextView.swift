@@ -11,6 +11,9 @@ final class ChatComposerTextView: UITextView {
   var onHardwareReturn: (() -> Bool)?
   /// Set when the conversation accepts images; receives the pasted bytes.
   var onPasteImage: (@MainActor (Data) -> Void)?
+  /// True while the field is editing a sent message: an edit carries text only,
+  /// so a pasted image must not be staged behind it.
+  var isImagePasteSuspended = false
 
   // MARK: - Hardware Return
 
@@ -34,10 +37,22 @@ final class ChatComposerTextView: UITextView {
   // MARK: - Image Paste
 
   private var pasteboardImageProvider: NSItemProvider? {
-    guard onPasteImage != nil, UIPasteboard.general.hasImages else { return nil }
-    return UIPasteboard.general.itemProviders.first {
+    let pasteboard = UIPasteboard.general
+    guard Self.pastesAsImage(
+      acceptsImages: onPasteImage != nil && !isImagePasteSuspended,
+      hasImages: pasteboard.hasImages,
+      hasStrings: pasteboard.hasStrings
+    ) else { return nil }
+    return pasteboard.itemProviders.first {
       $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
     }
+  }
+
+  /// A paste becomes an image attachment only when the pasteboard holds an
+  /// image and no text. Text copied from an app that also publishes a picture
+  /// of the selection (slides, documents, some web pages) pastes as text.
+  static func pastesAsImage(acceptsImages: Bool, hasImages: Bool, hasStrings: Bool) -> Bool {
+    acceptsImages && hasImages && !hasStrings
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

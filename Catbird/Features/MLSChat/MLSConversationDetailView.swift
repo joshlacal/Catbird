@@ -619,7 +619,7 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         } else {
           embedPreviewUIImage = nil
-          CatbirdFeedback.play(.messageSent)
+          // sendMessage plays .messageSent once it accepts the send.
           Task { @MainActor in
             await dataSource.sendMessage(text: text)
           }

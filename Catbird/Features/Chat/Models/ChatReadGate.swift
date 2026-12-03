@@ -124,4 +124,15 @@ struct ChatReadAckRule: Equatable, Sendable {
     guard let newestIncomingID else { return false }
     return newestIncomingID != acknowledgedIncomingID
   }
+
+  /// The read call recorded by `shouldSend` did not reach the server: forget
+  /// what it covered, so the next check sends again.
+  mutating func sendFailed() {
+    acknowledgedIncomingID = nil
+  }
+
+  /// A retried read call was accepted: it covers `newestIncomingID`.
+  mutating func retrySucceeded(newestIncomingID: String?) {
+    acknowledgedIncomingID = newestIncomingID
+  }
 }

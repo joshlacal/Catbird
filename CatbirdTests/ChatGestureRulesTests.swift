@@ -8,6 +8,14 @@ struct ChatSwipeReplyRuleTests {
   private let incoming = ChatSwipeReplyRule(isOutgoing: false, isRightToLeft: false)
   private let outgoing = ChatSwipeReplyRule(isOutgoing: true, isRightToLeft: false)
 
+  @Test func startsOnlyOnTheBubbleNotTheEmptyRow() {
+    let bubble = CGRect(x: 60, y: 0, width: 120, height: 40)
+    #expect(ChatSwipeReplyRule.startsOnBubble(point: CGPoint(x: 100, y: 20), bubbleFrame: bubble))
+    #expect(ChatSwipeReplyRule.startsOnBubble(point: CGPoint(x: 185, y: 20), bubbleFrame: bubble))
+    #expect(!ChatSwipeReplyRule.startsOnBubble(point: CGPoint(x: 300, y: 20), bubbleFrame: bubble))
+    #expect(!ChatSwipeReplyRule.startsOnBubble(point: CGPoint(x: 20, y: 20), bubbleFrame: bubble))
+  }
+
   @Test func incomingMovesRightAndOutgoingLeft() {
     #expect(incoming.direction == 1)
     #expect(outgoing.direction == -1)

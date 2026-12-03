@@ -26,6 +26,12 @@ final class MLSRequestClassificationStore {
     known[accountDID.lowercased()]?.contains(conversationID) == true ? .notIncomingRequest : .unknown
   }
 
+  /// A conversation row with no matching request proves it is not an incoming request only
+  /// when the request list itself was read; a failed read proves nothing.
+  nonisolated static func provesNotIncoming(requestsLoaded: Bool, hasMatchingRequest: Bool, hasConvo: Bool) -> Bool {
+    requestsLoaded && !hasMatchingRequest && hasConvo
+  }
+
   func recordNotIncomingRequest(_ conversationID: String, accountDID: String) {
     guard !conversationID.isEmpty, !accountDID.isEmpty else { return }
     known[accountDID.lowercased(), default: []].insert(conversationID)

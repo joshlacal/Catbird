@@ -1867,22 +1867,26 @@ final class ChatManager: StateInvalidationSubscriber {
 
   /// Sends `updateRead` for `convoId`. Without `evenIfReadLocally`, nothing is sent
   /// when the local unread count is already zero.
+  /// Returns false when a read call was needed but did not reach the server
+  /// (no client, a failed request, or the account changed meanwhile), so the
+  /// caller can try again; true when it was accepted or nothing needed sending.
   @MainActor
-  func markConversationAsRead(convoId: String, evenIfReadLocally: Bool = false) async {
-    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
+  @discardableResult
+  func markConversationAsRead(convoId: String, evenIfReadLocally: Bool = false) async -> Bool {
+    guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return false }
     defer { pollingBarrier.finish(ticket) }
 
     guard let client = client else {
       logger.debug("Cannot mark conversation \(convoId) as read: client is nil")
-      return
+      return false
     }
 
     // Only mark as read if there are unread messages locally
-    guard let convoIndex = conversations.firstIndex(where: { $0.id == convoId }),
-      evenIfReadLocally || conversations[convoIndex].unreadCount > 0
-    else {
-      // logger.debug("Conversation \(convoId) already marked as read locally or not found.")
-      return
+    guard let convoIndex = conversations.firstIndex(where: { $0.id == convoId }) else {
+      return false
+    }
+    guard evenIfReadLocally || conversations[convoIndex].unreadCount > 0 else {
+      return true
     }
 
     do {
@@ -1890,12 +1894,12 @@ final class ChatManager: StateInvalidationSubscriber {
       logger.debug("Marking conversation \(convoId) as read")
    
       let (responseCode, response) = try await client.chat.bsky.convo.updateRead(input: input)
-      guard isCurrentPollingOperation(ticket, client: client) else { return }
- 
+      guard isCurrentPollingOperation(ticket, client: client) else { return false }
+
       guard responseCode >= 200 && responseCode < 300 else {
         logger.error("Error marking conversation \(convoId) as read: HTTP \(responseCode)")
         // Don't update local state if API call failed
-        return
+        return false
       }
 
       // Update local conversation read state immediately on success
@@ -1920,11 +1924,11 @@ final class ChatManager: StateInvalidationSubscriber {
           )
         }
       }
-
+      return true
     } catch {
-      guard isCurrentPollingOperation(ticket, client: client) else { return }
+      guard isCurrentPollingOperation(ticket, client: client) else { return false }
       logger.error("Error marking conversation \(convoId) as read: \(error.localizedDescription)")
-      // Optionally set an error state specific to this action
+      return false
     }
   }
 

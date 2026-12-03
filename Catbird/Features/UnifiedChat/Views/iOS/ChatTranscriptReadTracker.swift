@@ -12,6 +12,11 @@ final class ChatTranscriptReadTracker {
   private let markRead: () -> Void
   private weak var scene: UIScene?
   private var sceneObservers: [NSObjectProtocol] = []
+  private var notificationCenter = NotificationCenter.default
+  /// Set from the scene notifications themselves: inside
+  /// `willDeactivateNotification` UIKit still reports `.foregroundActive`, so
+  /// re-reading `activationState` there would never see the scene go inactive.
+  private var isSceneActive = false
 
   init(setEligible: @escaping (Bool) -> Void, markRead: @escaping () -> Void) {
     self.setEligible = setEligible
@@ -20,7 +25,7 @@ final class ChatTranscriptReadTracker {
 
   isolated deinit {
     settleTask?.cancel()
-    for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) }
+    for observer in sceneObservers { notificationCenter.removeObserver(observer) }
   }
 
   var isEligible: Bool { gate.isEligible }
@@ -28,14 +33,29 @@ final class ChatTranscriptReadTracker {
   /// Follows activation of the scene that shows the transcript.
   func attach(to scene: UIScene?) {
     guard scene !== self.scene else { return }
-    for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) }
-    sceneObservers = []
     self.scene = scene
-    guard let scene else { return }
-    let center = NotificationCenter.default
-    for name in [UIScene.didActivateNotification, UIScene.willDeactivateNotification] {
-      sceneObservers.append(center.addObserver(forName: name, object: scene, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.sceneActivationChanged() }
+    observeScene(scene, isActive: scene?.activationState == .foregroundActive)
+  }
+
+  /// Starts following `sceneObject`'s activation notifications from a known
+  /// state. `attach(to:)` passes the window scene; tests pass a stand-in and
+  /// their own notification center.
+  func observeScene(
+    _ sceneObject: AnyObject?, isActive: Bool, center: NotificationCenter = .default
+  ) {
+    for observer in sceneObservers { notificationCenter.removeObserver(observer) }
+    sceneObservers = []
+    notificationCenter = center
+    isSceneActive = sceneObject != nil && isActive
+    guard let sceneObject else { return }
+    let transitions: [(Notification.Name, Bool)] = [
+      (UIScene.didActivateNotification, true),
+      (UIScene.willDeactivateNotification, false),
+      (UIScene.didEnterBackgroundNotification, false)
+    ]
+    for (name, isActive) in transitions {
+      sceneObservers.append(center.addObserver(forName: name, object: sceneObject, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.sceneActivationChanged(isActive: isActive) }
       })
     }
   }
@@ -45,7 +65,7 @@ final class ChatTranscriptReadTracker {
     var conditions = gate.conditions
     conditions.isOnScreen = isOnScreen
     conditions.isAtBottom = isAtBottom
-    conditions.isSceneActive = scene?.activationState == .foregroundActive
+    conditions.isSceneActive = isSceneActive
     perform(gate.update(conditions))
   }
 
@@ -54,9 +74,10 @@ final class ChatTranscriptReadTracker {
     perform(gate.incomingMessageArrived())
   }
 
-  private func sceneActivationChanged() {
+  private func sceneActivationChanged(isActive: Bool) {
+    isSceneActive = isActive
     var conditions = gate.conditions
-    conditions.isSceneActive = scene?.activationState == .foregroundActive
+    conditions.isSceneActive = isActive
     perform(gate.update(conditions))
   }
 

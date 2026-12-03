@@ -1067,7 +1067,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     async let conversationsTask = coordinator.listConversations(limit: 200)
     async let requestsTask = coordinator.listRequests()
     let conversations = (try? await conversationsTask) ?? []
-    let requests = (try? await requestsTask) ?? []
+    let loadedRequests = try? await requestsTask
+    let requests = loadedRequests ?? []
     guard !coordinator.isHandleClosed, request == nil || refreshRequest == request else { return }
     let matchingRequest = requests.first {
       $0.conversationId == conversationId || $0.requestId == conversationId
@@ -1100,7 +1101,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         await MLSImageCache.shared.purge(for: coordinator.accountDid)
       }
     } else if hasConvo {
-      MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
+      if MLSRequestClassificationStore.provesNotIncoming(
+        requestsLoaded: loadedRequests != nil, hasMatchingRequest: false, hasConvo: true
+      ) {
+        MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
+      }
       isPendingRequest = false
       hasResolvedConsent = true
       directRequestCapabilities = nil

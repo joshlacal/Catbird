@@ -26,7 +26,6 @@ extension DirectChatDraftServices {
         case .encrypted:
           let found = await ExistingConversationFinder.encryptedDirect(with: recipientDID, appState: appState)
           guard let found, appState.userDID == accountDID else { return nil }
-          ExistingConversationFinder.revealIfHidden(found.id, accountDID: accountDID)
           return found.id
         case .bluesky:
           if let local = localBlueskyConversation(appState: appState, accountDID: accountDID, peerDID: recipientDID) {
@@ -47,8 +46,19 @@ extension DirectChatDraftServices {
         }
       },
       carryDraft: { text, conversationID in
-        ChatComposerDraftStore.shared.save(
-          text, for: ChatComposerDraftKey(accountDID: accountDID, conversationID: conversationID))
+        let key = ChatComposerDraftKey(accountDID: accountDID, conversationID: conversationID)
+        let store = ChatComposerDraftStore.shared
+        store.save(DirectChatCarriedDraft.merged(existing: store.text(for: key), carried: text), for: key)
+      },
+      isDeviceAwaitingApproval: {
+        guard appState.userDID == accountDID,
+              let coordinator = await appState.getOrOpenMLSCoordinator(),
+              appState.userDID == accountDID else { return false }
+        return await MLSDirectChatStart.isAwaitingApproval(coordinator)
+      },
+      willOpenExisting: { kind, conversationID in
+        guard kind == .encrypted, appState.userDID == accountDID else { return }
+        ExistingConversationFinder.revealIfHidden(conversationID, accountDID: accountDID)
       }
     )
   }
@@ -67,7 +77,8 @@ extension DirectChatDraftServices {
   ) -> String? {
     let wanted: Set<String> = [accountDID.lowercased(), peerDID.lowercased()]
     return appState.chatManager.conversations.first { convo in
-      Set(convo.members.map { $0.did.didString().lowercased() }) == wanted
+      !convo.isGroupConversation
+        && Set(convo.members.map { $0.did.didString().lowercased() }) == wanted
     }?.id
   }
 
@@ -97,6 +108,7 @@ extension DirectChatDraftServices {
       if let notice = outcome.delivery.notice {
         return .waiting(conversationID: outcome.conversationID, notice: notice)
       }
+      CatbirdFeedback.play(.messageSent)
       var draft = MLSDirectComposeDraftStore.open(accountDID: accountDID, recipientDID: recipientDID)
       draft.text = ""
       MLSDirectComposeDraftStore.archive(draft)
@@ -135,9 +147,20 @@ extension DirectChatDraftServices {
       chatManager.errorState = nil
       return .opened(conversationID: convoID)
     }
+    CatbirdFeedback.play(.messageSent)
     var draft = MLSDirectComposeDraftStore.open(accountDID: accountDID, recipientDID: recipientDID)
     draft.text = ""
     MLSDirectComposeDraftStore.save(draft)
     return .opened(conversationID: convoID)
+  }
+}
+
+/// Text carried into a conversation that may already hold an unsent draft.
+enum DirectChatCarriedDraft {
+  /// Nothing is dropped: carried text follows what is already waiting there,
+  /// unless the waiting draft already ends with it (the same text carried twice).
+  static func merged(existing: String?, carried: String) -> String {
+    guard let existing, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return carried }
+    return existing.hasSuffix(carried) ? existing : existing + "\n" + carried
   }
 }
