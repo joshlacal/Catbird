@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Shows only when saved settings can't be loaded or a change failed to save. While settings are
+/// ready or saving, it renders nothing.
 struct SettingsPersistenceStatusSection: View {
   let settings: AppSettings
 
@@ -17,32 +19,34 @@ struct SettingsPersistenceStatusSection: View {
   var body: some View {
     switch settings.persistenceState {
     case .unavailable:
-      Section("Local Settings") {
-        Text("Local settings are unavailable. Retry to load your saved choices. Other settings and support remain available.")
-          .foregroundStyle(.secondary)
+      Section {
+        CatbirdNotice(
+          tone: .warning,
+          title: "Settings couldn’t load",
+          message: "Catbird can’t read your saved settings right now. Try again to load them. The rest of the app still works.")
           .accessibilityIdentifier("SettingsPersistenceStatus")
           .id(Self.firstRowID)
-        Button("Retry Loading") {
+        Button("Try Again") {
           settings.retryPersistence()
         }
         .accessibilityIdentifier("SettingsPersistenceRetry")
       }
     case .saveFailed:
       Section {
-        Text("Your changes weren’t saved. Your previous settings remain active. Retry Saving to apply the pending changes shown below.")
-          .foregroundStyle(.secondary)
+        CatbirdNotice(
+          tone: .danger,
+          title: "Changes weren’t saved",
+          message: "Catbird is still using your previous settings. Try again to save the changes below.")
           .accessibilityIdentifier("SettingsPersistenceStatus")
           .id(Self.firstRowID)
         Text(settings.pendingChangesDescription)
           .accessibilityIdentifier("SettingsPersistencePendingChanges")
-        Button("Retry Saving") {
+        Button("Try Again") {
           settings.retryPersistence()
         }
         .accessibilityIdentifier("SettingsPersistenceRetry")
-      } header: {
-        Text("Local Settings")
       } footer: {
-        Text("Save pending changes before switching accounts or closing the app.")
+        Text("Save these changes before you switch accounts or close Catbird.")
       }
     case .ready, .saving:
       EmptyView()

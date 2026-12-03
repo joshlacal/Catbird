@@ -226,7 +226,7 @@ struct AccountDeletionSheet: View {
         } header: {
           Text("Catbird Data")
         } footer: {
-          Text("Erase all data held by Catbird for this account across Catbird servers and this device, including encrypted chat state, gateway sessions, push notification registrations, draft posts, and local settings.")
+          Text("Erase everything Catbird holds for this account on Catbird’s servers and on this device: encrypted chat data, your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted.")
         }
 
         if let privacyURL = LegalConfig.privacyPolicyURL {
@@ -263,7 +263,7 @@ struct AccountDeletionSheet: View {
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("This erases your Catbird encrypted chat cloud data, revokes your gateway session, unregisters push notifications, removes all drafts and local settings on this device, and signs you out.")
+        Text("This erases your encrypted chat data stored with Catbird, ends your sign-in with Catbird’s servers, stops push notifications, removes all drafts, local settings and Circle keys on this device, and signs you out.")
       }
       .confirmationDialog("Erase Local Device Data Only?", isPresented: $confirmingLocalOnlyErasure, titleVisibility: .visible) {
         Button("Sign Out & Erase Local Device Data Only", role: .destructive) {
@@ -271,7 +271,7 @@ struct AccountDeletionSheet: View {
         }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("Catbird's encrypted chat servers could not be reached. Continuing will immediately sign out and erase all local keys, databases, drafts, and settings on this device, while server-side ciphertext or backups may remain until deleted later.")
+        Text("Catbird's encrypted chat servers could not be reached. Continuing will immediately sign out and erase all keys, chat databases, drafts, settings and Circle keys on this device, while server-side ciphertext or backups may remain until deleted later.")
       }
       .alert(
         "Allow Encrypted Backup Erasure Before Account Deletion?",

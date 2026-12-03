@@ -251,14 +251,28 @@ extension PostComposerViewModel {
         if let savedLanguageCode = UserDefaults.standard.string(forKey: "defaultComposerLanguage") {
             logger.info("PostComposerTextProcessing: Using saved default language: \(savedLanguageCode)")
             selectedLanguages = [LanguageCodeContainer(languageCode: savedLanguageCode)]
+        } else if let settingsLanguage = Self.explicitPrimaryLanguage(appState.appSettings.primaryLanguage) {
+            // No composer pick yet - use the primary language chosen in Settings > Language
+            logger.info("PostComposerTextProcessing: No saved composer pick, using primary language from settings: \(settingsLanguage)")
+            selectedLanguages = [LanguageCodeContainer(languageCode: settingsLanguage)]
         } else {
-            // No saved preference - post in the device language, which is what the composer shows
+            // Neither a composer pick nor a Settings choice - post in the device language
             let deviceLanguage = Locale.current.language.languageCode?.identifier ?? "en"
             logger.info("PostComposerTextProcessing: No saved preference, using device language: \(deviceLanguage)")
             selectedLanguages = [LanguageCodeContainer(languageCode: deviceLanguage)]
         }
     }
     
+    /// The Settings primary language as a language code, or nil when it is empty, "system",
+    /// or the stored default ("en"). The default cannot be told apart from a real choice, so it
+    /// defers to the device language instead of tagging every unset account's posts as English.
+    private static func explicitPrimaryLanguage(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        guard !trimmed.isEmpty, lowered != "system", lowered != "en" else { return nil }
+        return trimmed
+    }
+
     /// Call this when user manually changes language to persist their preference
     func saveDefaultLanguagePreference() {
         guard let firstLanguage = selectedLanguages.first else { return }

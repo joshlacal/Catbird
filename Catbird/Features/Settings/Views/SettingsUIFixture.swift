@@ -94,6 +94,7 @@ struct SettingsUIFixture: View {
     // Retain direct historical screens; new tests use canonical typed targets.
     case "content": ContentMediaSettingsView()
     case "about": AboutSettingsView(supportStore: supportStore)
+    case SettingsScreenID.helpAbout.rawValue: HelpAboutSettingsView(supportStore: supportStore)
     default:
       if let target = SettingsScreenID(rawValue: screen), target != .about {
         SettingsDestinationView(target: SettingsTarget(screen: target))

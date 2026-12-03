@@ -23,6 +23,7 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let about = SettingsRoute(target: .init(screen: .helpAbout))
     public static let notifications = SettingsRoute(target: .init(screen: .notifications))
     public static let moderation = SettingsRoute(target: .init(screen: .moderation))
+    public static let moderationInbox = SettingsRoute(target: .init(screen: .moderationInbox))
     public static let followingFeed = SettingsRoute(target: .init(screen: .feedFiltering))
     public static let savedFeeds = SettingsRoute(target: .init(screen: .feedLibrary))
     public static let interests = SettingsRoute(target: .init(screen: .interests))
@@ -46,7 +47,9 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
         case "external-embeds": self.init(target: .init(screen: .externalMedia))
         case "automation-label": self.init(target: .init(screen: .automationLabel))
         case "account": self = .account
-        case "about": self = .about
+        case "about", "help": self = .about
+        case "moderation/inbox", "moderation-inbox": self = .moderationInbox
+        case "troubleshooting": self.init(target: .init(screen: .troubleshooting))
         default:
             guard let route = SettingsRoute(rawValue: clean) else { return nil }
             self = route

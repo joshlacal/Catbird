@@ -11,35 +11,30 @@ struct ExternalMediaPreferencesView: View {
             SettingsPersistenceStatusSection(settings: appState.appSettings)
 
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        SettingsCategoryIcon(systemImage: "hand.raised.shield", family: .media)
-                        Text("Privacy Notice")
-                            .appFont(AppTextRole.headline)
-                    }
-                    
-                    Text("Playing external media connects directly to third-party servers. These providers may collect your IP address, device information, and browsing activity in accordance with their privacy policies.")
-                        .appFont(AppTextRole.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
+                CatbirdNotice(
+                    tone: .info,
+                    title: Text("Privacy"),
+                    message: Text("When an embedded video or audio player loads, your device connects directly to that company’s servers. They can see your IP address and device details, as described in their own privacy policies.")
+                )
             }
-            
-            Section("Quick Actions") {
-                Button("Allow All Providers") {
-                    bulkConsent = .allow
-                }
 
-                Button("Ask Before Playing for All") {
-                    bulkConsent = .undecided
+            Section {
+                Menu {
+                    ForEach(ExternalMediaConsent.allCases, id: \.self) { consent in
+                        Button(consent.plainTitle, role: consent == .hide ? .destructive : nil) {
+                            bulkConsent = consent
+                        }
+                    }
+                } label: {
+                    Label("Set All To…", systemImage: "slider.horizontal.3")
+                        .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
                 }
-
-                Button("Block All Providers", role: .destructive) {
-                    bulkConsent = .hide
-                }
+                .settingsControl(.init(rawValue: "media.setAll"))
+            } footer: {
+                Text("Changes every provider below at once. You can still adjust each one.")
             }
             .disabled(!appState.appSettings.canEditPersistedSettings)
-            
+
             Section("Providers") {
                 ForEach(ExternalMediaProvider.allCases) { provider in
                     providerRow(for: provider)
@@ -50,12 +45,12 @@ struct ExternalMediaPreferencesView: View {
             .disabled(!appState.appSettings.canEditPersistedSettings)
         }
         .navigationTitle("External Media Permissions")
-        .confirmationDialog("Change All Provider Permissions?", isPresented: Binding(
+        .confirmationDialog("Change All Providers?", isPresented: Binding(
             get: { bulkConsent != nil },
             set: { if !$0 { bulkConsent = nil } }
         ), titleVisibility: .visible) {
             if let bulkConsent {
-                Button(bulkConsent.title, role: bulkConsent == .hide ? .destructive : nil) {
+                Button(bulkConsent.plainTitle, role: bulkConsent == .hide ? .destructive : nil) {
                     _ = appState.appSettings.applyExternalMediaConsent(
                         bulkConsent, providers: ExternalMediaProvider.allCases
                     )
@@ -64,7 +59,7 @@ struct ExternalMediaPreferencesView: View {
             }
             Button("Cancel", role: .cancel) { bulkConsent = nil }
         } message: {
-            Text("This changes all \(ExternalMediaProvider.allCases.count) providers for this account on this device. Individual permissions remain available below.")
+            Text("This sets all \(ExternalMediaProvider.allCases.count) providers to the same choice for this account on this device. You can still change each one afterward.")
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -89,7 +84,7 @@ struct ExternalMediaPreferencesView: View {
                 set: { _ = appState.appSettings.applyExternalMediaConsent($0, providers: [provider]) }
             )) {
                 ForEach(ExternalMediaConsent.allCases, id: \.self) { consent in
-                    Text(consent.title).tag(consent)
+                    Text(consent.plainTitle).tag(consent)
                 }
             }
             .labelsHidden()
@@ -97,6 +92,17 @@ struct ExternalMediaPreferencesView: View {
             .pickerStyle(.menu)
             #endif
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: ControlHeight.minHitTarget)
+    }
+}
+
+private extension ExternalMediaConsent {
+    /// Short, plain wording for the three choices.
+    var plainTitle: String {
+        switch self {
+        case .undecided: return String(localized: "Ask First", comment: "External media embed consent option: ask before playing.")
+        case .allow: return String(localized: "Always Show", comment: "External media embed consent option: always show the player.")
+        case .hide: return String(localized: "Never Show", comment: "External media embed consent option: never show the player.")
+        }
     }
 }

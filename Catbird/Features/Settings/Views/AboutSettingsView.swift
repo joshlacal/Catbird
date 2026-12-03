@@ -1,89 +1,14 @@
 import SwiftUI
 import Foundation
 
-struct AboutSettingsView: View {
+/// The "Support Catbird" tip rows. Owned by Help & About; the caller loads products
+/// (`supportStore.loadProducts()`) so pull-to-refresh and first load live in one place.
+struct SupportCatbirdSection: View {
+    let supportStore: SupportTipStore
     @Environment(\.catbirdTheme) private var theme
-    @State private var supportStore = SupportTipStore.shared
     @ScaledMetric(relativeTo: .body) private var minimumRowHeight: CGFloat = 44
 
-    init(supportStore: SupportTipStore = .shared) {
-        self._supportStore = State(initialValue: supportStore)
-    }
-
     var body: some View {
-        Form {
-            Section {
-                VStack(spacing: 16) {
-                    BirdSpinner(size: 140)
-                        .accessibilityHidden(true)
-
-                    VStack(spacing: 8) {
-                        Text("Catbird")
-                            .appFont(AppTextRole.title2)
-                            .fontWeight(.semibold)
-
-                        Text("A native Bluesky client")
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        Text("Catbird is an independent client and is not affiliated with Bluesky PBC.")
-                            .appFont(AppTextRole.caption)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-            }
-
-            supportSection
-
-            Section("Legal") {
-                // Prefer the app's configured URLs, falling back to Bluesky's policies.
-                externalLinkRow(
-                    "Terms of Service",
-                    destination: LegalConfig.termsOfServiceURL ?? URL(string: "https://bsky.social/about/support/tos")!
-                )
-                externalLinkRow(
-                    "Privacy Policy",
-                    destination: LegalConfig.privacyPolicyURL ?? URL(string: "https://bsky.social/about/support/privacy-policy")!
-                )
-                externalLinkRow(
-                    "Safety & Community Guidelines",
-                    destination: CommunityStandards.communityGuidelinesURL
-                )
-            }
-
-            Section("Status") {
-                if let serviceStatusURL = LegalConfig.serviceStatusURL {
-                    externalLinkRow("Catbird Service Status", destination: serviceStatusURL)
-                }
-                externalLinkRow("Bluesky Network Status", destination: URL(string: "https://status.bsky.app")!)
-            }
-
-            if let contactURL {
-                Section("Contact") {
-                    externalLinkRow("Contact Catbird Support", destination: contactURL)
-                }
-            }
-
-            Section {
-                LabeledContent("Version", value: Bundle.main.appVersionString)
-            }
-        }
-        .navigationTitle("About & Support")
-        .toolbarTitleDisplayMode(.inline)
-        .task {
-            await supportStore.loadProducts()
-        }
-        .refreshable {
-            await supportStore.loadProducts(forceReload: true)
-        }
-    }
-
-    // MARK: - Support Catbird
-
-    private var supportSection: some View {
         Section("Support Catbird") {
             Text("Leave an optional tip to support Catbird’s development. Thanks for your support!")
                 .appFont(AppTextRole.subheadline)
@@ -205,29 +130,20 @@ struct AboutSettingsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("SupportPurchaseMessage")
     }
+}
 
-    // MARK: - Links
+/// Older entry point for the About page. Help & About is now one page, so this shows it.
+struct AboutSettingsView: View {
+    let initialFocus: SettingsControlID?
+    let supportStore: SupportTipStore
 
-    /// A configured support page, or an email link when only an address is configured.
-    private var contactURL: URL? {
-        if let supportURL = LegalConfig.supportURL { return supportURL }
-        guard let email = LegalConfig.supportEmail else { return nil }
-        return URL(string: "mailto:\(email)")
+    @MainActor init(initialFocus: SettingsControlID? = nil, supportStore: SupportTipStore? = nil) {
+        self.initialFocus = initialFocus
+        self.supportStore = supportStore ?? .shared
     }
 
-    private func externalLinkRow(_ title: String, destination: URL) -> some View {
-        Link(destination: destination) {
-            HStack {
-                Text(title)
-                    .appFont(AppTextRole.body)
-                    .foregroundStyle(Color.primary)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(Color.secondary)
-                    .accessibilityHidden(true)
-            }
-        }
+    var body: some View {
+        HelpAboutSettingsView(initialFocus: initialFocus, supportStore: supportStore)
     }
 }
 

@@ -150,7 +150,6 @@ import AppKit
         sync(\.hideNonPreferredLanguages, \.hideNonPreferredLanguages)
         sync(\.showLanguageIndicators, \.showLanguageIndicators)
         sync(\.loggedOutVisibility, \.loggedOutVisibility)
-        sync(\.mlsMessageRetentionDays, \.mlsMessageRetentionDays)
         if target.externalMediaConsents != source.externalMediaConsents {
             target.externalMediaConsents = source.externalMediaConsents
         }
@@ -304,9 +303,6 @@ import AppKit
         bool(String(localized: "Hide Other Languages"), \.hideNonPreferredLanguages)
         bool(String(localized: "Show Language Indicators"), \.showLanguageIndicators)
         bool(String(localized: "Logged-out Visibility"), \.loggedOutVisibility)
-        if pending.mlsMessageRetentionDays != savedSettings.mlsMessageRetentionDays {
-            changes.append(String(localized: "Message Retention: \(pending.mlsMessageRetentionDays) days", comment: "Pending MLS message retention summary — variable is number of days."))
-        }
         changes.append(contentsOf: (pendingEffects[accountDID] ?? [:]).sorted { $0.key < $1.key }.compactMap { $0.value.description })
         return changes.isEmpty ? String(localized: "Your selected settings are waiting to be saved.", comment: "Fallback description when settings have pending changes.") : changes.joined(separator: "\n")
     }
@@ -1288,11 +1284,6 @@ import AppKit
         set { setSetting(\.loggedOutVisibility, \.loggedOutVisibility, newValue, default: defaults.loggedOutVisibility) }
     }
 
-    // MLS Chat
-    var mlsMessageRetentionDays: Int {
-        get { getSetting(\.mlsMessageRetentionDays, \.mlsMessageRetentionDays, default: defaults.mlsMessageRetentionDays) }
-        set { setSetting(\.mlsMessageRetentionDays, \.mlsMessageRetentionDays, newValue, default: defaults.mlsMessageRetentionDays) }
-    }
     // Developer Settings
     
     

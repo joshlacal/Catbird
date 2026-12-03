@@ -7,10 +7,12 @@ struct FeedLibrarySettingsView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @AppStorage(FeedsDrawerPreferences.showCirclesEntryKey)
   private var showCirclesEntry: Bool = FeedsDrawerPreferences.defaultShowCirclesEntry
-  var initialFocus: SettingsControlID? = nil
+  var initialFocus: SettingsControlID?
   @State private var isLoading = true
   @State private var names: [String: String] = [:]
   @State private var creators: [String: String] = [:]
+  @State private var actionError: String?
+  @State private var pendingRemoval: String?
   private var actions: FeedLibraryActions { appState.feedLibraryActions }
 
   var body: some View {
@@ -29,26 +31,28 @@ struct FeedLibrarySettingsView: View {
       Section {
         if isLoading { ProgressView("Loading feed library…") }
         if let error = actions.refreshError {
-          Text(error).foregroundStyle(.red)
-          Button("Retry Loading") { Task { await load() } }
+          CatbirdNotice(tone: .danger, message: Text(error), actionTitle: Text("Retry Loading")) { Task { await load() } }
+        }
+        if let actionError {
+          CatbirdNotice(tone: .danger, title: Text("Couldn’t Update Library"), message: Text(actionError), actionTitle: Text("Dismiss")) { self.actionError = nil }
         }
         if !isLoading && actions.pinnedFeeds.isEmpty && actions.savedFeeds.isEmpty && actions.refreshError == nil {
           Text("No feeds in this account’s library.").foregroundStyle(.secondary)
         }
       }
       Section {
-        ForEach(Array(actions.pinnedFeeds.enumerated()), id: \.offset) { _, uri in libraryRow(uri, pinned: true) }
+        ForEach(actions.pinnedFeeds, id: \.self) { uri in libraryRow(uri, pinned: true) }
           .onMove { offsets, destination in
             var reordered = actions.pinnedFeeds
             reordered.move(fromOffsets: offsets, toOffset: destination)
-            Task { try? await actions.reorderPinned(reordered) }
+            perform { try await actions.reorderPinned(reordered) }
           }
       } header: { Text("Pinned Feeds") } footer: {
         Text("The first pinned feed is your default. Use Edit to reorder, or choose Make Default in a feed’s menu. Timeline stays pinned.")
       }.settingsControl(.init(rawValue: "feed.feedLibrary"))
         .disabled(isOrdering)
       Section {
-        ForEach(Array(actions.savedFeeds.enumerated()), id: \.offset) { _, uri in libraryRow(uri, pinned: false) }
+        ForEach(actions.savedFeeds, id: \.self) { uri in libraryRow(uri, pinned: false) }
       } header: { Text("Saved Feeds") } footer: {
         Text("Saved feeds stay in your library. Pin a feed to add it to the start page without replacing your default.")
       }
@@ -57,6 +61,40 @@ struct FeedLibrarySettingsView: View {
     .navigationTitle("Feed Library")
     .modifier(FeedLibraryEditChrome(isDisabled: isLoading || isOrdering))
     .task(id: appState.userDID) { await load() }
+    .confirmationDialog(
+      "Remove from Library?",
+      isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+      titleVisibility: .visible
+    ) {
+      Button("Remove from Library", role: .destructive) {
+        guard let raw = pendingRemoval, let uri = try? ATProtocolURI(uriString: raw) else { return }
+        pendingRemoval = nil
+        perform { try await actions.remove(uri) }
+      }
+      Button("Cancel", role: .cancel) { pendingRemoval = nil }
+    } message: {
+      if let raw = pendingRemoval {
+        Text("\(title(raw)) will be removed from your saved and pinned feeds. You can add it again later.")
+      }
+    }
+  }
+
+  /// Runs a library change and shows a failure instead of dropping it. A change kept for
+  /// later sync is not a failure: the row shows its pending state.
+  private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+    Task { @MainActor in
+      do {
+        try await work()
+        actionError = nil
+      } catch FeedLibraryActionError.pendingSync(_) {
+        actionError = nil
+      } catch is CancellationError {
+        return
+      } catch {
+        actionError = UserFacingError.message(for: error, action: "update your feed library")
+          ?? String(localized: "Couldn’t update your feed library. Try again.", comment: "Feed library settings error")
+      }
+    }
   }
 
   private var isOrdering: Bool { actions.orderState == .saving }
@@ -82,19 +120,19 @@ struct FeedLibrarySettingsView: View {
         Button("Open Feed") { open(raw) }
         if pinned && actions.pinnedFeeds.first != raw {
           Button("Make Default") {
-            Task { try? await actions.reorderPinned([raw] + actions.pinnedFeeds.filter { $0 != raw }) }
+            perform { try await actions.reorderPinned([raw] + actions.pinnedFeeds.filter { $0 != raw }) }
           }
         }
         if let uri = try? ATProtocolURI(uriString: raw), !SystemFeedTypes.isTimelineFeed(raw) {
           Button(pinned ? "Unpin to Saved" : "Pin to Start Page") {
-            Task { _ = try? await actions.add(uri, to: pinned ? .unpinned : .pinned) }
+            perform { _ = try await actions.add(uri, to: pinned ? .unpinned : .pinned) }
           }
-          Button("Remove from Library", role: .destructive) { Task { try? await actions.remove(uri) } }
+          Button("Remove from Library", role: .destructive) { pendingRemoval = raw }
           if case .pendingSync = actions.state(for: uri) {
-            Button("Retry Sync") { Task { try? await actions.retry(uri) } }
+            Button("Retry Sync") { perform { try await actions.retry(uri) } }
           }
           if case .failed = actions.state(for: uri) {
-            Button("Retry") { Task { try? await actions.retry(uri) } }
+            Button("Retry") { perform { try await actions.retry(uri) } }
           }
         }
       } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
@@ -104,7 +142,7 @@ struct FeedLibrarySettingsView: View {
         switch actions.state(for: uri) {
         case .saving: ProgressView("Saving…").appFont(AppTextRole.caption)
         case .pendingSync: Text("Saved on this device · Sync pending").appFont(AppTextRole.caption).foregroundStyle(.secondary)
-        case .failed(let error): Text(error).appFont(AppTextRole.caption).foregroundStyle(.red)
+        case .failed(let error): CatbirdNotice(tone: .danger, message: Text(error))
         default: EmptyView()
         }
       }
@@ -117,15 +155,14 @@ struct FeedLibrarySettingsView: View {
     case .pendingSync(let message), .failed(let message):
       Section {
         Text(message).foregroundStyle(.secondary)
-        Button("Retry Saving Order") { Task { try? await actions.retryPinnedOrder() } }
+        Button("Retry Saving Order") { perform { try await actions.retryPinnedOrder() } }
       }
     default: EmptyView()
     }
   }
 
   private func open(_ raw: String) {
-    if SystemFeedTypes.isTimelineFeed(raw) { sceneContext.navigationManager.navigate(to: .timeline) }
-    else if let uri = try? ATProtocolURI(uriString: raw) {
+    if SystemFeedTypes.isTimelineFeed(raw) { sceneContext.navigationManager.navigate(to: .timeline) } else if let uri = try? ATProtocolURI(uriString: raw) {
       sceneContext.navigationManager.navigate(to: isList(raw) ? .listFeed(uri) : .feed(uri))
     }
   }
@@ -161,8 +198,7 @@ struct FeedLibrarySettingsView: View {
           names[raw] = list.name
           creators[raw] = "List by @" + list.creator.handle.description
         }
-      } catch is CancellationError { return }
-      catch { continue }
+      } catch is CancellationError { return } catch { continue }
     }
   }
 }

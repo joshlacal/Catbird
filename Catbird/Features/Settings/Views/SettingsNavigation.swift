@@ -14,7 +14,7 @@ struct SettingsDestinationView: View {
         switch target.screen {
         case .home: SettingsView(isEmbedded: true)
         case .accountSecurity: AccountSecuritySettingsView(initialFocus: target.control)
-        case .accountDetails: AccountSettingsView(initialFocus: target.control)
+        case .accountDetails: AccountSecuritySettingsView(initialFocus: target.control)
         case .automationLabel: AutomationLabelSettingsView()
         case .privacyInteractions: PrivacyInteractionsSettingsView(initialFocus: target.control)
         case .visibility: PrivacySecuritySettingsView(initialFocus: target.control)
@@ -33,6 +33,7 @@ struct SettingsDestinationView: View {
         case .feedLibrary: FeedLibrarySettingsView()
         case .verification: VerificationSettingsView()
         case .moderation: ModerationSettingsView(initialFocus: target.control)
+        case .moderationInbox: ModerationInboxView()
         case .labelers: LabelerSettingsView(initialFocus: target.control)
         case .mutedAccounts: ModeratedAccountsSettingsView(kind: .muted)
         case .blockedAccounts: ModeratedAccountsSettingsView(kind: .blocked)
@@ -44,17 +45,18 @@ struct SettingsDestinationView: View {
         case .accessibility: AccessibilitySettingsView(initialFocus: target.control)
         case .textReadability: TextReadabilitySettingsView(initialFocus: target.control)
         case .helpAbout: HelpAboutSettingsView(initialFocus: target.control)
-        case .help: HelpSettingsView(initialFocus: target.control)
-        case .blueskyHelpCenter: HelpSettingsView(initialFocus: .init(rawValue: "support.blueskyHelpCenter"))
-        case .about: AboutSettingsView()
+        case .help: HelpAboutSettingsView(initialFocus: target.control)
+        case .blueskyHelpCenter: HelpAboutSettingsView(initialFocus: .init(rawValue: "support.blueskyHelpCenter"))
+        case .about: HelpAboutSettingsView(initialFocus: target.control)
         case .licenses: OpenSourceLicensesView()
         case .advanced: AdvancedSettingsHubView(initialFocus: target.control)
         case .providers: AdvancedSettingsView(initialFocus: target.control)
+        case .troubleshooting: ChatTroubleshootingSettingsView(initialFocus: target.control)
         case .systemLogs:
             #if DEBUG
             SystemLogView()
             #else
-            AdvancedSettingsHubView()
+            AdvancedSettingsHubView(initialFocus: nil)
             #endif
         case .cache: SettingsCacheView(initialFocus: target.control)
         }

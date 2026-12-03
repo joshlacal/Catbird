@@ -24,7 +24,7 @@ struct AccessibilitySettingsView: View {
         NavigationLink {
           TextReadabilitySettingsView()
         } label: {
-          SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, system text size and reading aids", systemImage: "textformat.size", family: .accessibility)
+          SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, text size and reading aids", systemImage: "textformat.size", family: .accessibility)
         }
       } footer: {
         Text("Catbird follows system accessibility accommodations. These account choices add accommodations in Catbird on this device.")
@@ -50,6 +50,11 @@ struct AccessibilitySettingsView: View {
         Toggle("Prefer Crossfade Transitions", isOn: bool(\.prefersCrossfade))
           .disabled(!appState.appSettings.effectiveReduceMotion)
           .settingsControl(.init(rawValue: "accessibility.crossfade"))
+        if !appState.appSettings.effectiveReduceMotion {
+          Text("Needs Reduce Motion", comment: "Hint under a disabled crossfade toggle: it only applies when Reduce Motion is on.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(.secondary)
+        }
         if appState.appSettings.systemAccessibility.prefersCrossfade {
           Label("Prefer Cross-Fade Transitions is on in system settings.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         }
@@ -69,7 +74,6 @@ struct AccessibilitySettingsView: View {
         if legibilityWeight == .bold || appState.appSettings.systemAccessibility.boldText {
           Label("Bold Text is on in system settings.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         }
-        FontPreviewRow()
       } header: { Text("Contrast & Text Weight") } footer: {
         Text("These choices add contrast and text weight. System contrast and Bold Text remain active when the app choices are off.")
       }

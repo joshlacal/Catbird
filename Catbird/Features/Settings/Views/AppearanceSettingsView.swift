@@ -59,7 +59,7 @@ struct AppearanceSettingsView: View {
           }
           .disabled(!usesDarkTheme)
           .settingsControl(.init(rawValue: "appearance.darkMode"))
-          if !usesDarkTheme { Text("Dark Mode Style is available when a dark theme is active.").foregroundStyle(.secondary) }
+          if !usesDarkTheme { Text("Dark Mode Style only applies when Catbird is using a dark theme. Switch App Theme to Dark, or to System while your device is in dark mode.").foregroundStyle(.secondary) }
         }
       }
       .pickerStyle(.menu)
@@ -87,7 +87,7 @@ struct AppearanceSettingsView: View {
         NavigationLink {
           TextReadabilitySettingsView()
         } label: {
-          SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, system text size and reading aids", systemImage: "textformat.size", family: .accessibility)
+          SettingsNavigationRow(title: "Text & Readability", summary: "Font, spacing, text size and reading aids", systemImage: "textformat.size", family: .accessibility)
         }
         SettingsLink(screen: .accessibility, summary: "Motion, contrast, alt text and haptics", systemImage: "accessibility", family: .accessibility)
       } footer: {
@@ -141,15 +141,15 @@ struct AccentColorPicker: View {
   @Binding var selection: String
   @Environment(\.colorScheme) private var colorScheme
 
-  private let columns = [GridItem(.adaptive(minimum: 60), spacing: 12)]
+  private let columns = [GridItem(.adaptive(minimum: 60), spacing: Space.md)]
 
   var body: some View {
-    LazyVGrid(columns: columns, spacing: 12) {
+    LazyVGrid(columns: columns, spacing: Space.md) {
       ForEach(AccentColorOption.allCases) { option in
         Button {
           selection = option.rawValue
         } label: {
-          VStack(spacing: 6) {
+          VStack(spacing: Space.xs) {
             Circle()
               .fill(option.chromeColor(for: colorScheme))
               .frame(width: 36, height: 36)
@@ -273,14 +273,14 @@ struct ColorSchemePreview: View {
         .foregroundStyle(textColor)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackgroundColor, in: .rect(cornerRadius: 8))
+        .background(cardBackgroundColor, in: Radius.sm.shape)
         Label("128 likes", systemImage: "heart")
           .appFont(AppTextRole.caption)
           .foregroundStyle(textColor)
       }
       .padding()
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(backgroundColor, in: .rect(cornerRadius: 12))
+      .background(backgroundColor, in: Radius.md.shape)
 
       let themeLabel = isDarkMode
         ? (isBlackMode

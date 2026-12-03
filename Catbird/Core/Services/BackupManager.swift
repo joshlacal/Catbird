@@ -259,8 +259,9 @@ final class BackupManager {
       backupProgress = 0.9
       backupStatusMessage = String(localized: "Finalizing backup...", comment: "Progress status while verifying and cleaning up backups.")
 
-      // Update configuration if automatic backup
-      if isAutomatic {
+      // Record when this backup finished. Manual and automatic backups both count, so the
+      // schedule and the minimum-interval check always see the most recent backup.
+      do {
         let config = try await getBackupConfiguration()
         config.lastAutoBackupDate = Date()
         try await backupActor.updateBackupConfiguration(config)

@@ -87,7 +87,7 @@ struct DeviceManagementView: View {
                             .foregroundStyle(catbirdTheme.text(.secondary))
                         Text("No Devices Found")
                             .appFont(AppTextRole.headline)
-                        Text("Set up encrypted chat on this device to view authorized devices.")
+                        Text("Set up encrypted chat on this device to see the devices that can use it.")
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(catbirdTheme.text(.secondary))
                             .multilineTextAlignment(.center)
@@ -119,7 +119,7 @@ struct DeviceManagementView: View {
                 }
             }
         }
-        .navigationTitle("Authorized Devices")
+        .navigationTitle("Devices")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -130,7 +130,7 @@ struct DeviceManagementView: View {
                     Button(role: .destructive) {
                         viewModel.showClearAllConfirmation = true
                     } label: {
-                        Text("Revoke Other Devices")
+                        Text("Remove Other Devices")
                             .foregroundStyle(catbirdTheme.semantic(.danger))
                     }
                 }
@@ -160,25 +160,25 @@ struct DeviceManagementView: View {
                 discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
             )
         }
-        .alert("Revoke Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
+        .alert("Remove Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
-            Button("Revoke", role: .destructive) {
+            Button("Remove", role: .destructive) {
                 Task {
                     await viewModel.deleteDevice(device)
                 }
             }
         } message: { device in
-            Text("Revoke “\(device.deviceName)”? This removes it from encrypted chats and updates your encrypted backup security.")
+            Text("Remove “\(device.deviceName)”? It will no longer be able to read your encrypted chats, and your chat backup will be re-secured.")
         }
-        .alert("Revoke All Other Devices", isPresented: $viewModel.showClearAllConfirmation) {
+        .alert("Remove All Other Devices", isPresented: $viewModel.showClearAllConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button("Revoke Others", role: .destructive) {
+            Button("Remove Others", role: .destructive) {
                 Task {
                     await viewModel.clearAllOtherDevices()
                 }
             }
         } message: {
-            Text("Are you sure you want to revoke all other authorized devices? This device will remain active.")
+            Text("Remove every other device from your encrypted chats? This device stays signed in.")
         }
         .alert(viewModel.failedAction.alertTitle, isPresented: Binding(get: { viewModel.deleteError != nil }, set: { if !$0 { viewModel.deleteError = nil } })) {
             Button("OK") {
@@ -254,30 +254,27 @@ struct DeviceRevocationReceiptSheet: View {
                     Label(
                         receipt.dsRevoked
                             ? (receipt.replacementRecoveryCode == nil
-                                ? "The device was revoked. Review this report before leaving the screen."
-                                : "The device was revoked. Save the replacement recovery code before leaving this screen.")
-                            : "The revocation report is incomplete. Review every result and retry from the device list.",
+                                ? "The device was removed. Review this report before leaving the screen."
+                                : "The device was removed. Save the replacement recovery code before leaving this screen.")
+                            : "The removal didn’t fully finish. Review every result and try again from the device list.",
                         systemImage: receipt.dsRevoked
                             ? "checkmark.shield.fill"
                             : "exclamationmark.shield.fill"
                     )
                     .foregroundStyle(receipt.dsRevoked ? catbirdTheme.semantic(.success) : catbirdTheme.semantic(.warning))
-                    LabeledContent("Revoked Device") {
+                    LabeledContent("Removed Device") {
                         Text(receipt.targetDeviceId)
                             .appFont(AppTextRole.caption.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    LabeledContent("Directory Revoked", value: receipt.dsRevoked ? "Yes" : "No")
-                    LabeledContent("Groups Updated", value: "\(receipt.groupsUpdated)")
+                    LabeledContent("Removed From Chat Server", value: receipt.dsRevoked ? "Yes" : "No")
+                    LabeledContent("Chats Updated", value: "\(receipt.groupsUpdated)")
                     LabeledContent("Backup Security Updated", value: receipt.labyrinthRotated ? "Yes" : "No")
-                    if let epoch = receipt.newEpochSeq {
-                        LabeledContent("Backup Version", value: "\(epoch)")
-                    }
-                    LabeledContent("Device Record Removed", value: receipt.pdsRecordDeleted ? "Yes" : "No")
-                    LabeledContent("Passkey Recovery Updated", value: "\(receipt.rekeyedPasskeyCount)")
+                    LabeledContent("Device Listing Removed", value: receipt.pdsRecordDeleted ? "Yes" : "No")
+                    LabeledContent("Passkeys Re-secured", value: "\(receipt.rekeyedPasskeyCount)")
                 } header: {
-                    Text("Revocation Report")
+                    Text("Removal Report")
                 }
 
                 if let code = receipt.replacementRecoveryCode {
@@ -314,14 +311,14 @@ struct DeviceRevocationReceiptSheet: View {
                 if receipt.dsRevoked {
                     Section {
                         Toggle(
-                            "I removed or secured the revoked device in my Apple or Google account",
+                            "I removed or secured the removed device in my Apple or Google account",
                             isOn: $confirmedLostDeviceRemoved
                         )
                         .accessibilityIdentifier("device-revocation-confirm-account-device-removed")
                     } header: {
-                        Text("Before Registering Another Passkey")
+                        Text("Before Adding Another Passkey")
                     } footer: {
-                        Text("Catbird invalidated the revoked device’s remote backup keys. Before registering a replacement passkey, remove or secure the device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
+                        Text("Catbird cancelled the removed device’s access to your chat backup. Before adding a replacement passkey, remove or secure that device in its Apple or Google account so a synced passkey cannot return to an unsafe device.")
                     }
                 }
 
@@ -378,10 +375,10 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
 
     var badgeTitle: String {
         switch self {
-        case .active: String(localized: "Active", comment: "MLS device status badge.")
-        case .dormant: String(localized: "Dormant", comment: "MLS device status badge.")
-        case .pendingApproval: String(localized: "Pending Approval", comment: "MLS device status badge.")
-        case .revoked: String(localized: "Revoked", comment: "MLS device status badge.")
+        case .active: String(localized: "Active", comment: "Device status badge.")
+        case .dormant: String(localized: "Inactive 2+ days", comment: "Device status badge for a device not seen for two or more days.")
+        case .pendingApproval: String(localized: "Pending Approval", comment: "Device status badge.")
+        case .revoked: String(localized: "Removed", comment: "Device status badge.")
         }
     }
 
@@ -629,12 +626,12 @@ struct DeviceRow: View {
                             .accessibilityIdentifier("device-status-badge-\(device.activityState.rawValue)")
                     }
 
-                    Text(verbatim: "\(device.deviceId.prefix(8))… · \(formatDate(device.lastSeenAt))")
+                    Text(verbatim: formatDate(device.lastSeenAt))
                         .appFont(AppTextRole.caption)
                         .foregroundStyle(catbirdTheme.text(.secondary))
 
                     if isCurrentDevice {
-                        Text("Sign out in Account & Security to remove this device.")
+                        Text("To remove this device, sign out from Account.")
                             .appFont(AppTextRole.caption2)
                             .foregroundStyle(catbirdTheme.text(.secondary))
                     }
@@ -650,22 +647,9 @@ struct DeviceRow: View {
                         .buttonStyle(.catbird(.primary, size: .sm))
                         .accessibilityIdentifier("device-approve-\(device.deviceId)")
                     }
-                    Label {
-                        Text(device.keyPackageCount, format: .number)
-                            .appFont(AppTextRole.caption)
-                    } icon: {
-                        Image(systemName: "key.fill")
-                            .appFont(AppTextRole.caption)
-                    }
-                    .foregroundStyle(catbirdTheme.text(.secondary))
                 }
             }
 
-            if let deviceUUID = device.deviceUUID {
-                Text(verbatim: "UUID: \(deviceUUID.prefix(8))…")
-                    .appFont(AppTextRole.caption2)
-                    .foregroundStyle(catbirdTheme.text(.tertiary))
-            }
         }
         .padding(.vertical, Space.xs)
         .swipeActions(edge: .trailing) {
@@ -681,7 +665,7 @@ struct DeviceRow: View {
                 Button(role: .destructive) {
                     onDelete()
                 } label: {
-                    Label("Revoke", systemImage: "trash")
+                    Label("Remove", systemImage: "trash")
                 }
             }
         }
@@ -697,7 +681,7 @@ struct DeviceRow: View {
                 Button(role: .destructive) {
                     onDelete()
                 } label: {
-                    Label("Revoke Device", systemImage: "trash")
+                    Label("Remove Device", systemImage: "trash")
                 }
             }
 
@@ -746,11 +730,14 @@ final class DeviceManagementViewModel {
     enum DeviceAction {
         case approve
         case revoke
+        /// The device WAS removed; only a follow-up step (saving the report) failed.
+        case removedWithWarning
 
         var alertTitle: String {
             switch self {
             case .approve: "Couldn’t Approve Device"
-            case .revoke: "Couldn’t Revoke Device"
+            case .revoke: "Couldn’t Remove Device"
+            case .removedWithWarning: "Device Removed"
             }
         }
     }
@@ -1009,11 +996,13 @@ final class DeviceManagementViewModel {
     }
 
     static let selfRevokeBlockedMessage =
-        "You cannot revoke the device you are currently using. Sign out in Account & Security to remove this device."
+        "You can’t remove the device you’re using here. To remove this device, sign out from Account."
     static let coordinatorUnavailableMessage =
-        "Encrypted chat coordinator is unavailable. Open Messages and try revoking this device again."
+        "Encrypted chat isn’t ready on this device. Open Messages, then try removing the device again."
     static let incompleteRevocationMessage =
-        "The server returned an incomplete device revocation report. The device remains listed so you can retry."
+        "The removal didn’t fully finish, so the device is still listed. Try again."
+    static let receiptNotSavedMessage =
+        "The device was removed, but Catbird couldn’t save the removal report on this device. Review the report on screen now; it can’t be shown again later."
 
     @MainActor
     func deleteDevice(_ device: DeviceRowModel) async {
@@ -1056,6 +1045,7 @@ final class DeviceManagementViewModel {
                     // The report remains visible in memory; surface the storage failure as well so
                     // the user does not mistake it for a durable save.
                     receiptPersistenceError = error
+                    logger.error("Could not save the device removal report: \(error.localizedDescription, privacy: .public)")
                 }
                 await refreshRecoveryMaterial()
                 guard report.dsRevoked else {
@@ -1073,8 +1063,19 @@ final class DeviceManagementViewModel {
                 )
             }
             devices.removeAll { DeviceRowModel.matchesDeviceID($0.deviceId, device.deviceId) }
-            failedAction = .revoke
-            deleteError = receiptPersistenceError
+            if receiptPersistenceError != nil {
+                // The device is gone; only saving the report to secure storage failed. Say so
+                // instead of reporting a failed removal.
+                failedAction = .removedWithWarning
+                deleteError = NSError(
+                    domain: "DeviceManagement",
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: Self.receiptNotSavedMessage]
+                )
+            } else {
+                failedAction = .revoke
+                deleteError = nil
+            }
         } catch {
             logger.error("Failed to revoke device: \(error.localizedDescription)")
             failedAction = .revoke

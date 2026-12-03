@@ -10,10 +10,6 @@ struct InterestsSettingsView: View {
     @State private var hasLoadedSuccessfully = false
     @State private var loadError: String?
     @State private var isShowingPicker = false
-    @State private var activeSceneEntryPoint: SceneOnboardingViewModel.EntryPoint?
-    @State private var errorMessage: String?
-    @State private var showingError = false
-    @State private var saveTask: Task<Void, Never>?
     @State private var loadTask: Task<Void, Never>?
     private let logger = Logger(subsystem: "blue.catbird", category: "InterestsSettings")
     
@@ -43,17 +39,12 @@ struct InterestsSettingsView: View {
                     .padding(.vertical, 8)
                 } else if let loadError {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(loadError, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                            .appFont(AppTextRole.subheadline)
-                        
-                        Button("Try Again") {
+                        CatbirdNotice(tone: .danger, message: Text(loadError), actionTitle: Text("Try Again")) {
                             loadTask?.cancel()
                             loadTask = Task { @MainActor in
                                 await loadInterests()
                             }
                         }
-                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding(.vertical, 4)
                 } else if interests.isEmpty {
@@ -81,45 +72,6 @@ struct InterestsSettingsView: View {
                 }
                 .disabled(isLoading || !hasLoadedSuccessfully)
             }
-
-            Section("Community Intelligence") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Explore Scenes & Tune Your Feed", systemImage: "sparkles")
-                        .fontWeight(.semibold)
-                        .appFont(AppTextRole.headline)
-
-                    Text("Browse 1,000+ live Bluesky communities, preview real posts, and assemble a role-balanced lineup with Originals-Only repost taming.")
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-
-                Button {
-                    activeSceneEntryPoint = .explorer
-                } label: {
-                    Label("Open Scene Explorer", systemImage: "safari.fill")
-                }
-                .accessibilityIdentifier("settings.interests.openSceneExplorer")
-
-                Button {
-                    activeSceneEntryPoint = .quickCalibrate
-                } label: {
-                    Label("Quick Taste Calibration & Pace", systemImage: "slider.horizontal.below.sun.max")
-                }
-                .accessibilityIdentifier("settings.interests.quickCalibrate")
-
-                NavigationLink {
-                    OriginalsOnlyAccountsView()
-                } label: {
-                    let count = appState.feedFilterSettings.mutedRepostAuthorDIDs.count
-                    LabeledContent {
-                        Text("\(count)")
-                            .foregroundStyle(.secondary)
-                    } label: {
-                        Label("Originals-Only Accounts", systemImage: "arrow.2.squarepath")
-                    }
-                }
-            }
         }
         .navigationTitle("Your Interests")
         #if os(iOS)
@@ -131,43 +83,14 @@ struct InterestsSettingsView: View {
         .sheet(isPresented: $isShowingPicker) {
             InterestPickerSheet(
                 currentInterests: interests,
-                onSave: { updatedInterests in
+                onSaveResult: { updatedInterests in
                     await saveInterests(updatedInterests)
                 }
             )
         }
-        .sheet(item: $activeSceneEntryPoint) { entryPoint in
-            NavigationStack {
-                SceneIntelligenceOnboardingView(
-                    mode: .tuneExistingFeed,
-                    entryPoint: entryPoint,
-                    selectedInterests: interests,
-                    onComplete: {
-                        activeSceneEntryPoint = nil
-                    },
-                    onSkip: {
-                        activeSceneEntryPoint = nil
-                    }
-                )
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") {
-                            activeSceneEntryPoint = nil
-                        }
-                    }
-                }
-            }
-        }
-        .alert("Couldn’t Save Interests", isPresented: $showingError) {
-            Button("OK", role: .cancel) { }
-        } message: {
-            Text(errorMessage ?? "Try again.")
-        }
         .onDisappear {
             loadTask?.cancel()
             loadTask = nil
-            saveTask?.cancel()
-            saveTask = nil
         }
     }
     
@@ -194,22 +117,18 @@ struct InterestsSettingsView: View {
         }
     }
     
+    /// Returns nil on success, or a message for the picker sheet to show.
     @MainActor
-    private func saveInterests(_ updated: [String]) async {
-        saveTask?.cancel()
-        let task = Task { @MainActor in
-            do {
-                try await appState.preferencesManager.updateInterests(updated)
-                self.interests = updated
-            } catch {
-                logger.error("Failed to save user interests: \(error.localizedDescription)")
-                guard let message = UserFacingError.message(for: error, action: "save your interests") else { return }
-                self.errorMessage = message
-                self.showingError = true
-            }
+    private func saveInterests(_ updated: [String]) async -> String? {
+        do {
+            try await appState.preferencesManager.updateInterests(updated)
+            self.interests = updated
+            return nil
+        } catch {
+            logger.error("Failed to save user interests: \(error.localizedDescription)")
+            return UserFacingError.message(for: error, action: "save your interests")
+                ?? String(localized: "Couldn’t save your interests. Try again.", comment: "Interests save error")
         }
-        saveTask = task
-        await task.value
     }
 }
 

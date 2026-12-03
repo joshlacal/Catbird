@@ -41,28 +41,28 @@ struct TextReadabilitySettingsView: View {
 
       #if os(iOS) && !targetEnvironment(macCatalyst)
       Section {
-        Toggle("Use System Text Size", isOn: bool(\.dynamicTypeEnabled))
+        Toggle("Follow Device Text Size", isOn: bool(\.dynamicTypeEnabled))
           .settingsControl(.init(rawValue: "text.dynamicType"))
         if appState.appSettings.dynamicTypeEnabled || initialFocus?.rawValue == "text.maxSize" {
           maximumTextSizePicker
             .disabled(!appState.appSettings.dynamicTypeEnabled)
         }
         if !appState.appSettings.dynamicTypeEnabled {
-          Text("Turn on Use System Text Size to follow the system setting and choose its maximum.")
+          Text("Turn on Follow Device Text Size to use your device’s text size setting and choose the largest size Catbird will show.")
             .foregroundStyle(.secondary)
         }
       } header: {
-        Text("System Text Size")
+        Text("Device Text Size")
       } footer: {
-        Text("Full System Range follows every system text size, including accessibility sizes. A selected maximum keeps your existing limit. App Text Size adjusts the font size alongside this choice.")
+        Text("With no limit, Catbird follows every device text size, including the larger accessibility sizes. App Text Size above adjusts the font size on top of this choice.")
       }
       .disabled(!canEdit)
       #else
       Section {
-        Text("On this platform, Catbird uses App Text Size, Font Style, and spacing. Your stored system text-size choice is kept in this account’s preferences.")
+        Text("On this platform, Catbird uses App Text Size, Font Style, and spacing. Your device text size choice is saved with this account but isn’t used here.")
           .foregroundStyle(.secondary)
           .settingsControl(.init(rawValue: "text.dynamicType"))
-        LabeledContent("Saved Maximum", value: AppTextSizeLimit.title(for: appState.appSettings.maxDynamicTypeSize))
+        LabeledContent("Largest Allowed Size") { sizeLimitTitle(appState.appSettings.maxDynamicTypeSize) }
           .settingsControl(.init(rawValue: "text.maxSize"))
       }
       #endif
@@ -113,19 +113,19 @@ struct TextReadabilitySettingsView: View {
 
   private var maximumTextSizePicker: some View {
     Menu {
-      Picker("Maximum Text Size", selection: string(\.maxDynamicTypeSize)) {
+      Picker("Largest Allowed Size", selection: string(\.maxDynamicTypeSize)) {
         ForEach(AppTextSizeLimit.options, id: \.value) { option in
-          Text(LocalizedStringKey(option.title)).tag(option.value)
+          sizeLimitTitle(option.value).tag(option.value)
         }
         if !AppTextSizeLimit.options.contains(where: { $0.value == appState.appSettings.maxDynamicTypeSize }) {
-          Text("Saved value: \(appState.appSettings.maxDynamicTypeSize)").tag(appState.appSettings.maxDynamicTypeSize)
+          Text("Custom").tag(appState.appSettings.maxDynamicTypeSize)
         }
       }
     } label: {
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Maximum Text Size").foregroundStyle(.primary)
-          Text(LocalizedStringKey(AppTextSizeLimit.title(for: appState.appSettings.maxDynamicTypeSize)))
+      HStack(spacing: Space.md) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text("Largest Allowed Size").foregroundStyle(.primary)
+          sizeLimitTitle(appState.appSettings.maxDynamicTypeSize)
             .foregroundStyle(.secondary)
         }
         .appFont(AppTextRole.body)
@@ -135,9 +135,20 @@ struct TextReadabilitySettingsView: View {
       }
     }
     .menuIndicator(.hidden)
-    .accessibilityLabel("Maximum Text Size")
-    .accessibilityValue(Text(LocalizedStringKey(AppTextSizeLimit.title(for: appState.appSettings.maxDynamicTypeSize))))
+    .accessibilityLabel("Largest Allowed Size")
+    .accessibilityValue(sizeLimitTitle(appState.appSettings.maxDynamicTypeSize))
     .settingsControl(.init(rawValue: "text.maxSize"))
+  }
+
+  /// Plain wording for a stored text-size limit. "system" means no limit; unknown stored values read "Custom".
+  private func sizeLimitTitle(_ value: String) -> Text {
+    if value == AppTextSizeLimit.fullSystemRange {
+      return Text("No Limit (Follow Device)", comment: "Text size limit option: Catbird follows every device text size.")
+    }
+    guard AppTextSizeLimit.options.contains(where: { $0.value == value }) else {
+      return Text("Custom")
+    }
+    return Text(LocalizedStringKey(AppTextSizeLimit.title(for: value)))
   }
 
   private var linkPreview: some View {
@@ -145,12 +156,12 @@ struct TextReadabilitySettingsView: View {
     let style = appState.appSettings.linkStyle
     let usesColor = highlights && (style == "color" || style == "both")
     let usesUnderline = highlights && (style == "underline" || style == "both")
-    return VStack(alignment: .leading, spacing: 8) {
+    return VStack(alignment: .leading, spacing: Space.sm) {
       Text("Link Preview").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
       Text("Check out this \(Text("example link").foregroundStyle(usesColor ? linkAccent : Color.primary).underline(usesUnderline)) in a post.")
         .appFont(AppTextRole.body)
     }
-    .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
     .accessibilityElement(children: .combine)
   }
 }

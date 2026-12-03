@@ -1,10 +1,12 @@
 import SwiftUI
 import Petrel
+import UserNotifications
 
 struct NotificationSettingsView: View {
   @Environment(AppState.self) private var appState
   let initialFocus: SettingsControlID?
   @State private var isChangingPush = false
+  @State private var saveFailure: NotificationSaveFailure?
 
   init(initialFocus: SettingsControlID? = nil) {
     self.initialFocus = initialFocus
@@ -25,13 +27,19 @@ struct NotificationSettingsView: View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       SettingsScopeSection()
       deviceSection
+      if let saveFailure {
+        Section {
+          NotificationSaveFailureNotice(failure: saveFailure) { self.saveFailure = nil }
+        }
+        .listRowBackground(Color.clear)
+      }
       NotificationPreferencesStatusSection(manager: manager, accountDID: appState.userDID)
       Section {
         ForEach(NotificationPreferenceCategory.activity) { category in
           categoryLink(category)
         }
       } header: {
-        Text("Activity Notifications")
+        Text("Activity")
       } footer: {
         Text("Choose what appears in your Notifications tab and which events can send a push alert. Turning off push on this device keeps your in-app activity available.")
       }
@@ -42,17 +50,9 @@ struct NotificationSettingsView: View {
       }
       Section {
         if manager.hasConfirmedNotificationPreferences {
-          Toggle("Direct Message Push Alerts", isOn: Binding(
+          Toggle("Alerts for Direct Messages", isOn: Binding(
             get: { manager.preferences.chat.push },
-            set: { enabled in
-              let origin = manager
-              let did = appState.userDID
-              Task {
-                _ = try? await origin.updatePreferences({ preferences in
-                  preferences.chat = .init(include: preferences.chat.include, push: enabled)
-                }, expectedAccountDID: did)
-              }
-            }
+            set: { enabled in Task { await saveChatPush(enabled) } }
           ))
           .disabled(!manager.canEditNotificationPreferences)
           .settingsControl(.init(rawValue: "notifications.messages"))
@@ -61,12 +61,12 @@ struct NotificationSettingsView: View {
             .settingsControl(.init(rawValue: "notifications.messages"))
         }
         if showsEncryptedChatAlerts {
-          Toggle("Encrypted Message Push Alerts", isOn: Binding(
+          Toggle("Alerts for Encrypted Chat", isOn: Binding(
             get: { manager.mlsChatNotificationsEnabled },
             set: { manager.mlsChatNotificationsEnabled = $0 }
           ))
           .disabled(!manager.isPushRequested)
-          Toggle("Show Encrypted Message Text", isOn: Binding(
+          Toggle("Show Encrypted Message Text in Alerts", isOn: Binding(
             get: { manager.mlsChatNotificationPreviewsEnabled },
             set: { manager.mlsChatNotificationPreviewsEnabled = $0 }
           ))
@@ -79,10 +79,9 @@ struct NotificationSettingsView: View {
           ? "Choose direct message and encrypted chat alerts for this account. Push delivery also needs device permission and a ready connection. Encrypted message text is decrypted on this device; when it is off, alerts say only that a message arrived."
           : "Choose direct message alerts for this account. Push delivery also needs device permission and a ready connection.")
       }
-      Section("Post Notification Subscriptions") {
+      Section("Post Alerts") {
         SettingsLink(screen: .activitySubscriptions, systemImage: "bell.badge", family: .notifications)
           .settingsControl(.init(rawValue: "notifications.subscriptions"))
-        SettingsLink(screen: .activityPrivacy, systemImage: "person.badge.clock", family: .privacy)
       }
     }
     .navigationTitle("Notifications")
@@ -115,17 +114,15 @@ struct NotificationSettingsView: View {
       ))
       .disabled(isChangingPush || manager.status == .waitingForPermission)
       .settingsControl(.init(rawValue: "notifications.push"))
-      LabeledContent("Push Connection", value: manager.pushDeliverySummary)
+      LabeledContent("Status", value: devicePushStatusLine)
         .fixedSize(horizontal: false, vertical: true)
-      LabeledContent("System Permission", value: manager.systemPermissionSummary)
-        .fixedSize(horizontal: false, vertical: true)
-      Button("Open System Notification Settings", action: openSystemSettings)
+      Button("Open Settings", action: openSystemSettings)
         .settingsControl(.init(rawValue: "notifications.systemPermission"))
       if case .registrationFailed(let error) = manager.status {
         Text(UserFacingError.message(for: error, action: "connect push alerts on this device")
           ?? "Couldn’t connect push alerts on this device. Try again.").foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
-        Button("Try Push Connection Again") {
+        Button("Try Again") {
           let origin = manager
           let did = appState.userDID
           Task { await origin.enableNotifications(expectedAccountDID: did) }
@@ -136,7 +133,31 @@ struct NotificationSettingsView: View {
     } header: {
       Text("On This Device")
     } footer: {
-      Text("Push alerts apply to this account on this device. System notification permission applies to Catbird across your accounts.")
+      Text("Push alerts apply to this account on this device. Permission is set in your device’s Settings and applies to Catbird for all your accounts.")
+    }
+  }
+
+  /// One line that combines the push connection and the system permission.
+  private var devicePushStatusLine: String {
+    if manager.isPushRequested, manager.systemAuthorizationStatus == .denied {
+      return manager.systemPermissionSummary
+    }
+    return manager.pushDeliverySummary
+  }
+
+  @MainActor
+  private func saveChatPush(_ enabled: Bool) async {
+    let origin = manager
+    let did = appState.userDID
+    do {
+      _ = try await origin.updatePreferences({ preferences in
+        preferences.chat = .init(include: preferences.chat.include, push: enabled)
+      }, expectedAccountDID: did)
+      saveFailure = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      saveFailure = NotificationSaveFailure(error: error) { Task { await saveChatPush(enabled) } }
     }
   }
 
@@ -230,20 +251,27 @@ private struct NotificationPreferenceEditorView: View {
   let category: NotificationPreferenceCategory
   let manager: NotificationManager
   let accountDID: String
+  @State private var saveFailure: NotificationSaveFailure?
   private var canEdit: Bool { manager.notificationAccountDID == accountDID && manager.canEditNotificationPreferences }
 
   var body: some View {
     Form {
+      if let saveFailure {
+        Section {
+          NotificationSaveFailureNotice(failure: saveFailure) { self.saveFailure = nil }
+        }
+        .listRowBackground(Color.clear)
+      }
       NotificationPreferencesStatusSection(manager: manager, accountDID: accountDID)
       Section {
         Toggle("Show in Notifications Tab", isOn: channelBinding(push: false))
         Toggle("Send Push Alerts", isOn: channelBinding(push: true))
         if manager.pushDeliverySummary != String(localized: "Push ready", comment: "Push delivery status when registered and active") {
-          Text("Push delivery: \(manager.pushDeliverySummary). Your channel choices are retained.")
+          Text("Push status: \(manager.pushDeliverySummary). Your choices are kept.")
             .appFont(AppTextRole.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
-      } header: { Text("Notification Channels") }
+      } header: { Text("Where You Hear About It") }
       .disabled(!canEdit)
       if let path = category.filterablePath {
         Section {
@@ -308,7 +336,19 @@ private struct NotificationPreferenceEditorView: View {
 
   private func save(_ update: @escaping (inout NotificationPreferences) -> Void) {
     guard canEdit else { return }
-    Task { _ = try? await manager.updatePreferences(update, expectedAccountDID: accountDID) }
+    Task { await performSave(update) }
+  }
+
+  @MainActor
+  private func performSave(_ update: @escaping (inout NotificationPreferences) -> Void) async {
+    do {
+      _ = try await manager.updatePreferences(update, expectedAccountDID: accountDID)
+      saveFailure = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      saveFailure = NotificationSaveFailure(error: error) { Task { await performSave(update) } }
+    }
   }
 }
 
@@ -355,5 +395,34 @@ private struct NotificationSettingsTitleStyle: ViewModifier {
     #else
     content
     #endif
+  }
+}
+
+/// A rejected notification change. The manager has already put the last saved value back on screen.
+private struct NotificationSaveFailure {
+  let message: String
+  let retry: () -> Void
+
+  init(error: Error, retry: @escaping () -> Void) {
+    self.message = UserFacingError.message(for: error, action: "save that change")
+      ?? String(localized: "Couldn’t save that change.", comment: "Notification setting save failure.")
+    self.retry = retry
+  }
+}
+
+private struct NotificationSaveFailureNotice: View {
+  let failure: NotificationSaveFailure
+  let dismiss: () -> Void
+
+  var body: some View {
+    CatbirdNotice(
+      tone: .danger,
+      title: Text("Change Not Saved"),
+      message: Text("\(failure.message) Your last saved setting is shown."),
+      actionTitle: Text("Try Again"),
+      action: {
+        dismiss()
+        failure.retry()
+      })
   }
 }

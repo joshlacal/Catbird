@@ -21,9 +21,11 @@ struct ModerationSettingsCatalogTests {
     }
   }
 
-  @Test("The adult content toggle is indexed under its on-screen name")
+  @Test("The adult content status row is indexed under its on-screen name")
   func adultToggle() throws {
-    #expect(try #require(entry("moderation.adultContent")).title == "Enable Adult Content")
+    let match = try #require(entry("moderation.adultContent"))
+    #expect(match.title == "Adult Content")
+    #expect(match.aliases.contains("Enable Adult Content"))
   }
 
   @Test("Catbird's former private control ids are gone", arguments: ["moderation.nsfw", "moderation.suggestive", "moderation.graphic"])

@@ -10,33 +10,34 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
     case home, accountSecurity, accountDetails, automationLabel, privacyInteractions, visibility
     case notifications, activitySubscriptions, activityPrivacy, messages, defaultPostInteractions
     case feedsDiscovery, feedFiltering, threads, discovery, interests, intelligenceOnboarding, originalsOnlyAccounts, feedLibrary, verification
-    case moderation, labelers, mutedAccounts, blockedAccounts
+    case moderation, moderationInbox, labelers, mutedAccounts, blockedAccounts
     case mediaLinks, externalMedia, language, appearance, appIcon, accessibility, textReadability
-    case helpAbout, help, blueskyHelpCenter, about, licenses, advanced, providers, systemLogs, cache
+    case helpAbout, help, blueskyHelpCenter, about, licenses, advanced, providers, troubleshooting, systemLogs, cache
 
     var title: String {
         switch self {
         case .home: String(localized: "Settings", comment: "Navigation title for the root Settings screen.")
-        case .accountSecurity: String(localized: "Account & Security", comment: "Settings category title.")
-        case .accountDetails: String(localized: "Account Details", comment: "Settings screen title.")
+        case .accountSecurity: String(localized: "Account", comment: "Settings category title.")
+        case .accountDetails: String(localized: "Account", comment: "Settings screen title.")
         case .automationLabel: String(localized: "Automation Label", comment: "Settings screen title for bot/automation account label.")
-        case .privacyInteractions: String(localized: "Privacy & Interactions", comment: "Settings category title.")
-        case .visibility: String(localized: "Visibility & Attribution", comment: "Settings screen title.")
+        case .privacyInteractions: String(localized: "Privacy", comment: "Settings category title.")
+        case .visibility: String(localized: "Profile Visibility", comment: "Settings screen title.")
         case .notifications: String(localized: "Notifications", comment: "Settings category title.")
         case .activitySubscriptions: String(localized: "People I Subscribe To", comment: "Settings screen title for post notification subscriptions.")
-        case .activityPrivacy: String(localized: "Who Can Subscribe to My Posts", comment: "Settings screen title.")
-        case .messages: String(localized: "Direct Messages & Group Invitations", comment: "Settings screen title.")
+        case .activityPrivacy: String(localized: "Who Can Get Alerts About Your Posts", comment: "Settings screen title.")
+        case .messages: String(localized: "Messages", comment: "Settings category title.")
         case .defaultPostInteractions: String(localized: "Default Replies & Quotes", comment: "Settings screen title.")
-        case .feedsDiscovery: String(localized: "Feeds & Discovery", comment: "Settings category title.")
+        case .feedsDiscovery: String(localized: "Feeds", comment: "Settings category title.")
         case .feedFiltering: String(localized: "Feed Filtering", comment: "Settings screen title.")
         case .threads: String(localized: "Threads", comment: "Settings screen title.")
         case .discovery: String(localized: "Discovery", comment: "Settings screen title.")
         case .interests: String(localized: "Your Interests", comment: "Settings screen title.")
-        case .intelligenceOnboarding: String(localized: "Catbird Intelligence", comment: "Settings screen title.")
-        case .originalsOnlyAccounts: String(localized: "Originals-Only Accounts", comment: "Settings screen title.")
+        case .intelligenceOnboarding: String(localized: "Find Communities", comment: "Settings screen title.")
+        case .originalsOnlyAccounts: String(localized: "Hidden Reposts", comment: "Settings screen title.")
         case .feedLibrary: String(localized: "Feed Library", comment: "Settings screen title.")
         case .verification: String(localized: "Verification Badges", comment: "Settings screen title.")
         case .moderation: String(localized: "Moderation", comment: "Settings category title.")
+        case .moderationInbox: String(localized: "Moderation Inbox", comment: "Settings screen title for moderation notices, appeals, and account standing.")
         case .labelers: String(localized: "Moderation Services", comment: "Settings screen title.")
         case .mutedAccounts: String(localized: "Muted Accounts", comment: "Settings screen title.")
         case .blockedAccounts: String(localized: "Blocked Accounts", comment: "Settings screen title.")
@@ -50,10 +51,11 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
         case .helpAbout: String(localized: "Help & About", comment: "Settings category title.")
         case .help: String(localized: "Get Help", comment: "Settings screen title.")
         case .blueskyHelpCenter: String(localized: "Bluesky Help Center", comment: "Settings screen title.")
-        case .about: String(localized: "About & Support", comment: "Settings screen title.")
+        case .about: String(localized: "About", comment: "Settings screen title.")
         case .licenses: String(localized: "Open Source Licenses", comment: "Settings screen title.")
         case .advanced: String(localized: "Advanced", comment: "Settings category title.")
-        case .providers: String(localized: "Service Providers", comment: "Settings screen title.")
+        case .providers: String(localized: "Servers", comment: "Settings screen title.")
+        case .troubleshooting: String(localized: "Troubleshooting", comment: "Settings screen title.")
         case .systemLogs: String(localized: "System Logs", comment: "Settings screen title.")
         case .cache: String(localized: "Image & Web Cache", comment: "Settings screen title.")
         }
@@ -82,9 +84,10 @@ struct SettingsSearchEntry: Identifiable {
 enum SettingsCatalog {
     static var homeGroups: [(String, [SettingsScreenID])] {
         [
-            (String(localized: "Your Account", comment: "Settings home section header."), [.accountSecurity, .privacyInteractions, .notifications]),
-            (String(localized: "Your Experience", comment: "Settings home section header."), [.feedsDiscovery, .moderation, .mediaLinks, .language, .appearance, .accessibility]),
-            (String(localized: "Support", comment: "Settings home section header."), [.helpAbout, .advanced])
+            (String(localized: "Your Account", comment: "Settings home section header."), [.accountSecurity, .privacyInteractions, .notifications, .messages]),
+            (String(localized: "Your Feeds & Safety", comment: "Settings home section header."), [.feedsDiscovery, .moderation, .mediaLinks]),
+            (String(localized: "Look & Feel", comment: "Settings home section header."), [.appearance, .accessibility, .language]),
+            (String(localized: "Help", comment: "Settings home section header."), [.helpAbout, .advanced])
         ]
     }
 
@@ -121,31 +124,43 @@ enum SettingsCatalog {
                 }
                 let aliases: [String]
                 switch screen {
+                case .accountSecurity: aliases = ["Account & Security", "Account Details", "login", "sign in"]
+                case .privacyInteractions: aliases = ["Privacy & Interactions", "visibility", "attribution"]
                 case .notifications: aliases = ["push", "badge", "alerts"]
-                case .helpAbout: aliases = ["support", "contact", "about"]
-                case .advanced: aliases = ["servers", "cache"]
+                case .messages: aliases = ["Direct Messages & Group Invitations", "Encrypted Chat", "DM", "chat", "invites"]
+                case .feedsDiscovery: aliases = ["Feeds & Discovery", "timeline", "threads", "discovery"]
+                case .helpAbout: aliases = ["support", "contact", "about", "get help", "About & Support"]
+                case .advanced: aliases = ["servers", "cache", "storage", "troubleshooting"]
                 case .language: aliases = ["app language", "interface language", "UI language", "reading languages"]
                 default: aliases = []
                 }
                 add(screen.title, screen, nil, SettingsScreenID.home.title, scope, aliases)
             }
         }
-        add(String(localized: "Handle", comment: "Settings search entry for Bluesky handle / username."), .accountDetails, "account.handle", "\(SettingsScreenID.accountSecurity.title) › \(SettingsScreenID.accountDetails.title)", currentAccountScope, ["Handle", "username"])
-        add(String(localized: "Manage Hosted Account", comment: "Settings search entry."), .accountDetails, "account.management", "\(SettingsScreenID.accountSecurity.title) › \(SettingsScreenID.accountDetails.title)", String(localized: "Provider website", comment: "Settings search scope label."), ["Manage Hosted Account", "email", "sign-in codes", "2FA", "verification", "change handle"])
+        add(String(localized: "Handle", comment: "Settings search entry for Bluesky handle / username."), .accountSecurity, "account.handle", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Handle", "username"])
+        add(String(localized: "Hosting Provider", comment: "Settings search entry."), .accountSecurity, "account.management", SettingsScreenID.accountSecurity.title, String(localized: "Provider website", comment: "Settings search scope label."), ["Manage Hosted Account", "hosted account", "email", "sign-in codes", "2FA", "verification", "change handle"])
         add(String(localized: "Require App Unlock", comment: "Settings search entry."), .accountSecurity, "account.appLock", SettingsScreenID.accountSecurity.title, thisDeviceScope, ["Require App Unlock", "app lock", "Face ID", "Touch ID", "biometrics"])
-        add(String(localized: "Encrypted Chat Backups", comment: "Settings search entry."), .accountSecurity, "account.labyrinthBackup", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Encrypted Chat Backups", "Labyrinth", "backup", "passkey", "recovery code", "link device", "restore"])
-        add(String(localized: "Authorized Devices", comment: "Settings search entry."), .accountSecurity, "account.mlsDevices", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Authorized Devices", "devices", "MLS devices", "approve device", "revoke device"])
-        add(SettingsScreenID.automationLabel.title, .automationLabel, nil, "\(SettingsScreenID.accountSecurity.title) › \(SettingsScreenID.accountDetails.title)", currentAccountScope, ["Automation Label", "bot"])
-        add(String(localized: "Export Public Account Data", comment: "Settings search entry."), .accountDetails, "account.export", "\(SettingsScreenID.accountSecurity.title) › \(SettingsScreenID.accountDetails.title)", currentAccountScope, ["Export Public Account Data", "CAR", "backup"])
-        add(String(localized: "Delete Account", comment: "Settings search entry."), .accountDetails, "account.delete", "\(SettingsScreenID.accountSecurity.title) › \(SettingsScreenID.accountDetails.title)", currentAccountScope, ["Delete Account", "account deletion options", "remove account", "close account", "erase"])
+        add(String(localized: "Chat Backup & Recovery", comment: "Settings search entry."), .accountSecurity, "account.labyrinthBackup", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Chat Backup & Recovery", "Encrypted Chat Backups", "Labyrinth", "backup", "passkey", "recovery code", "link device", "restore"])
+        add(String(localized: "Devices", comment: "Settings search entry."), .accountSecurity, "account.mlsDevices", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Devices", "Authorized Devices", "devices", "MLS devices", "approve device", "revoke device"])
+        add(SettingsScreenID.automationLabel.title, .automationLabel, nil, SettingsScreenID.accountSecurity.title, currentAccountScope, ["Automation Label", "bot"])
+        add(String(localized: "Download Your Posts and Data", comment: "Settings search entry."), .accountSecurity, "account.export", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Download Your Posts and Data", "Export Public Account Data", "export", "CAR", "backup"])
+        add(String(localized: "Delete Account", comment: "Settings search entry."), .accountSecurity, "account.delete", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Delete Account", "account deletion options", "remove account", "close account", "erase"])
+        add(String(localized: "Sync Drafts with Bluesky", comment: "Settings search entry."), .accountSecurity, "account.draftSync", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Sync Drafts with Bluesky", "drafts", "draft sync", "cloud drafts"])
+        add(String(localized: "Erase Catbird Data", comment: "Settings search entry."), .accountSecurity, "account.erase", SettingsScreenID.accountSecurity.title, thisDeviceScope, ["Erase Catbird Data", "erase", "reset app", "clear data", "wipe"])
         add(String(localized: "Sign Out", comment: "Settings search entry."), .accountSecurity, "account.signOut", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Sign Out", "log out", "logout", "sign off"])
         add(SettingsScreenID.defaultPostInteractions.title, .defaultPostInteractions, nil, SettingsScreenID.privacyInteractions.title, newPostsScope, ["Default Replies & Quotes", "reply permissions", "quote permissions"])
-        add(SettingsScreenID.messages.title, .messages, "privacy.messages", SettingsScreenID.privacyInteractions.title, currentAccountScope, ["Direct Messages & Group Invitations", "DM", "chat", "invites"])
-        add(SettingsScreenID.activityPrivacy.title, .activityPrivacy, "privacy.activitySubscriptions", SettingsScreenID.privacyInteractions.title, currentAccountScope, ["Who Can Subscribe to My Posts", "post notifications", "activity privacy", "subscribers", "who may subscribe"])
+        add(String(localized: "Who Can Message You", comment: "Settings search entry."), .messages, "privacy.messages", SettingsScreenID.messages.title, currentAccountScope, ["Who Can Message You", "Direct Messages & Group Invitations", "Chat Settings", "DM", "chat", "invites", "group invitations"])
+        add(String(localized: "Encrypted Chat", comment: "Settings search entry."), .messages, "messages.encryptedChat", SettingsScreenID.messages.title, currentAccountScope, ["Encrypted Chat", "Turn Off Encrypted Chat", "Disable MLS Encrypted Chat", "MLS", "end-to-end"])
+        add(String(localized: "Chat Backup & Recovery", comment: "Settings search entry."), .messages, "messages.chatBackup", SettingsScreenID.messages.title, currentAccountScope, ["Chat Backup & Recovery", "Encrypted Spaces Backup", "Labyrinth Backup & Device Pairing", "restore", "recovery code"])
+        add(String(localized: "Devices", comment: "Settings search entry."), .messages, "messages.devices", SettingsScreenID.messages.title, currentAccountScope, ["Devices", "Authorized Devices", "link device", "approve device"])
+        add(String(localized: "Chat Diagnostics", comment: "Settings search entry."), .troubleshooting, "troubleshooting.chatDiagnostics", SettingsScreenID.troubleshooting.title, thisDeviceScope, ["Chat Diagnostics", "diagnostics", "chat problems", "Export Chat Data"])
+        add(String(localized: "Reset Encrypted Chat on This Device", comment: "Settings search entry."), .troubleshooting, "troubleshooting.resetEncryptedChat", SettingsScreenID.troubleshooting.title, thisDeviceScope, ["Reset Encrypted Chat on This Device", "reset", "chat problems", "Delete Chat Account"])
+        add(SettingsScreenID.troubleshooting.title, .troubleshooting, nil, SettingsScreenID.advanced.title, thisDeviceScope, ["Troubleshooting", "reset", "diagnostics", "chat problems", "fix"])
+        add(SettingsScreenID.activityPrivacy.title, .activityPrivacy, "privacy.activitySubscriptions", SettingsScreenID.privacyInteractions.title, currentAccountScope, ["Who Can Subscribe to My Posts", "Who Can Subscribe", "post notifications", "activity privacy", "subscribers", "who may subscribe"])
         add(String(localized: "Visible to Signed-Out Visitors", comment: "Settings search entry."), .visibility, "privacy.loggedOutVisibility", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.visibility.title)", currentAccountScope, ["Visible to Signed-Out Visitors", "logged out", "public profile"])
         add(String(localized: "Ask Apps to Exclude My Posts from Recommendations", comment: "Settings search entry."), .visibility, "privacy.algorithmicVisibility", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.visibility.title)", currentAccountScope, ["Ask Apps to Exclude My Posts from Recommendations", "algorithmic recommendations", "hide posts", "discovery"])
-        add(String(localized: "Credit Repost Discovery", comment: "Settings search entry."), .visibility, "privacy.attribution", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.visibility.title)", currentAccountScope, ["Credit Repost Discovery"])
-        add(String(localized: "Enable Adult Content", comment: "Settings search entry."), .moderation, "moderation.adultContent", SettingsScreenID.moderation.title, currentAccountScope, ["Enable Adult Content", "NSFW", "adult content"])
+        add(String(localized: "Credit Repost Discovery", comment: "Settings search entry."), .visibility, "privacy.attribution", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.visibility.title)", currentAccountScope, ["Credit Repost Discovery", "Visibility & Attribution", "attribution"])
+        add(String(localized: "Adult Content", comment: "Settings search entry."), .moderation, "moderation.adultContent", SettingsScreenID.moderation.title, currentAccountScope, ["Adult Content", "Enable Adult Content", "NSFW", "turn off adult content"])
         // Builtin content filters use the names and control ids the Moderation screen shows.
         let contentFilterAliases: [String: [String]] = [
             "porn": ["NSFW", "porn", "explicit", "sexual"], "sexual": ["suggestive", "sexual"],
@@ -157,7 +172,8 @@ enum SettingsCatalog {
         }
         add(String(localized: "Muted Words & Tags", comment: "Settings search entry."), .moderation, "moderation.mutedWords", SettingsScreenID.moderation.title, currentAccountScope, ["Muted Words & Tags", "mute", "hashtags", "muted words"])
         add(SettingsScreenID.labelers.title, .labelers, "moderation.labelers", SettingsScreenID.moderation.title, currentAccountScope, ["Moderation Services", "labelers", "labels"])
-        add(String(localized: "Moderation Lists", comment: "Settings search entry."), .moderation, "moderation.lists", SettingsScreenID.moderation.title, currentAccountScope, ["Moderation Lists", "lists", "block list", "mute list"])
+        add(String(localized: "Block & Mute Lists", comment: "Settings search entry."), .moderation, "moderation.lists", SettingsScreenID.moderation.title, currentAccountScope, ["Block & Mute Lists", "Moderation Lists", "moderation lists", "lists", "block list", "mute list"])
+        add(SettingsScreenID.moderationInbox.title, .moderationInbox, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Moderation Inbox", "appeal", "strikes", "account standing", "reports", "inbox", "suspension", "notices"])
         add(SettingsScreenID.mutedAccounts.title, .mutedAccounts, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Muted Accounts", "mute people"])
         add(SettingsScreenID.blockedAccounts.title, .blockedAccounts, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Blocked Accounts", "block people"])
         let feedFilterRows: [(String, String, [String])] = [
@@ -184,18 +200,20 @@ enum SettingsCatalog {
         add(String(localized: "Show Trending Topics", comment: "Settings search entry."), .discovery, "feed.trendingTopics", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Trending Topics", "trending"])
         add(String(localized: "Show Trending Videos", comment: "Settings search entry."), .discovery, "feed.trendingVideos", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Trending Videos", "trending"])
         add(SettingsScreenID.interests.title, .interests, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Your Interests", "topics"])
-        add(SettingsScreenID.intelligenceOnboarding.title, .intelligenceOnboarding, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Catbird Intelligence", "scene explorer", "onboarding", "rerun", "tune feed", "intelligence", "taste duels", "starting lineup"])
-        add(String(localized: "Explore Scenes & Build Lineup", comment: "Settings search entry."), .intelligenceOnboarding, "intel.sceneExplorer", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Explore Scenes & Build Lineup", "scenes", "communities", "onboarding"])
-        add(String(localized: "Recalibrate Taste & Feed Pace", comment: "Settings search entry."), .intelligenceOnboarding, "intel.tasteCalibration", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Recalibrate Taste & Feed Pace", "taste duels", "pace", "repost tamer"])
-        add(SettingsScreenID.originalsOnlyAccounts.title, .originalsOnlyAccounts, "intel.originalsOnly", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.feedFiltering.title)", currentAccountScope, ["Originals-Only Accounts", "repost tamer", "originals only", "mute reposts"])
-        add(String(localized: "Rerun Welcome Onboarding Now", comment: "Settings search entry."), .intelligenceOnboarding, "intel.rerunWelcome", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Rerun Welcome Onboarding Now", "replay onboarding", "welcome", "setup"])
+        add(SettingsScreenID.intelligenceOnboarding.title, .intelligenceOnboarding, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Catbird Intelligence", "scene explorer", "onboarding", "communities", "tune feed", "intelligence", "taste duels", "starting lineup"])
+        add(String(localized: "Browse Topics and Groups", comment: "Settings search entry."), .intelligenceOnboarding, "intel.sceneExplorer", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Browse Topics and Groups", "Explore Scenes & Build Lineup", "scenes", "communities", "onboarding"])
+        add(String(localized: "Pick Feeds and Accounts", comment: "Settings search entry."), .intelligenceOnboarding, "intel.startingLineup", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Pick Feeds and Accounts", "starting lineup", "suggestions"])
+        add(String(localized: "Browse Feed Directory", comment: "Settings search entry."), .intelligenceOnboarding, "intel.feedStorefront", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Browse Feed Directory", "feed storefront", "find feeds"])
+        add(String(localized: "Tune Your Feed", comment: "Settings search entry."), .intelligenceOnboarding, "intel.tasteCalibration", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.intelligenceOnboarding.title)", currentAccountScope, ["Tune Your Feed", "Recalibrate Taste & Feed Pace", "taste duels", "pace", "repost tamer"])
+        add(SettingsScreenID.originalsOnlyAccounts.title, .originalsOnlyAccounts, nil, "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.feedFiltering.title)", currentAccountScope, ["Hidden Reposts", "Originals-Only Accounts", "repost tamer", "tamed", "originals only", "mute reposts", "muted reposts"])
         add(SettingsScreenID.feedLibrary.title, .feedLibrary, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Feed Library", "saved feeds", "pin", "reorder"])
-        add(SettingsScreenID.verification.title, .verification, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Verification Badges"])
+        add(SettingsScreenID.verification.title, .verification, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Verification Badges"])
         for (title, id, aliases) in [
             (String(localized: "Autoplay Videos", comment: "Settings search entry."), "autoplayVideos", ["Autoplay Videos", "playback"]),
             (String(localized: "Open Links In-App", comment: "Settings search entry."), "openLinks", ["Open Links In-App", "browser", "Safari"]),
             (String(localized: "Enable Embedded Players", comment: "Settings search entry."), "embeddedPlayers", ["Enable Embedded Players", "YouTube", "Spotify"])
         ] { add(title, .mediaLinks, "media.\(id)", SettingsScreenID.mediaLinks.title, currentAccountScope, aliases) }
+        add(String(localized: "Allow or Block All Providers", comment: "Settings search entry."), .externalMedia, "media.setAll", "\(SettingsScreenID.mediaLinks.title) › \(SettingsScreenID.externalMedia.title)", currentAccountScope, ["Allow or Block All Providers", "all providers", "consent"])
         add(SettingsScreenID.externalMedia.title, .externalMedia, "media.providerPermissions", SettingsScreenID.mediaLinks.title, currentAccountScope, ["External Media Permissions", "YouTube", "Spotify", "consent", "providers"])
         for (providerName, id) in [("YouTube", "youtube"), ("YouTube Shorts", "youtubeShorts"), ("Vimeo", "vimeo"), ("Twitch", "twitch"), ("Spotify", "spotify"), ("Apple Music", "appleMusic"), ("SoundCloud", "soundcloud"), ("GIPHY", "giphy"), ("Tenor", "tenor"), ("Klipy", "klipy"), ("Flickr", "flickr"), ("Bandcamp", "bandcamp")] {
             add(String(localized: "\(providerName) Playback Permission", comment: "Settings search entry for external media provider consent — variable is the provider brand name."), .externalMedia, "media.provider.\(id)", "\(SettingsScreenID.mediaLinks.title) › \(SettingsScreenID.externalMedia.title)", currentAccountScope, [providerName, "\(providerName) Playback Permission", "consent", "allow", "block"])
@@ -288,16 +306,18 @@ enum SettingsCatalog {
         }
         add(String(localized: "Who Can Reply", comment: "Settings search entry."), .defaultPostInteractions, "privacy.defaultPostInteractions", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.defaultPostInteractions.title)", newPostsScope, ["Who Can Reply", "default reply permissions"])
         add(String(localized: "Allow Quote Posts", comment: "Settings search entry."), .defaultPostInteractions, "privacy.defaultQuotes", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.defaultPostInteractions.title)", newPostsScope, ["Allow Quote Posts", "default quote permissions"])
-        add(String(localized: "AppView Provider", comment: "Settings search entry."), .providers, "advanced.appView", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["AppView Provider", "server", "Blacksky", "content provider"])
-        add(String(localized: "Chat Provider", comment: "Settings search entry."), .providers, "advanced.chatProvider", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Chat Provider", "server", "messages"])
+        add(String(localized: "Feed Server", comment: "Settings search entry."), .providers, "advanced.appView", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Feed Server", "AppView Provider", "AppView", "Service Providers", "server", "Server address", "Blacksky", "content provider"])
+        add(String(localized: "Chat Server", comment: "Settings search entry."), .providers, "advanced.chatProvider", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Chat Server", "Chat Provider", "Service Providers", "server", "Server address", "messages"])
         add(SettingsScreenID.appIcon.title, .appIcon, nil, SettingsScreenID.appearance.title, thisDeviceScope, ["App Icon"])
         add(SettingsScreenID.textReadability.title, .textReadability, nil, SettingsScreenID.accessibility.title, currentAccountScope, ["Text & Readability", "font", "larger text", "Dynamic Type"])
-        add(SettingsScreenID.help.title, .help, nil, SettingsScreenID.helpAbout.title, appScope, ["Get Help"])
-        add(SettingsScreenID.blueskyHelpCenter.title, .help, "support.blueskyHelpCenter", "\(SettingsScreenID.helpAbout.title) › \(SettingsScreenID.help.title)", appScope, ["Bluesky Help Center", "FAQ", "Bluesky support"])
-        add(SettingsScreenID.about.title, .about, nil, SettingsScreenID.helpAbout.title, appScope, ["About & Support", "version", "legal", "tip", "privacy policy", "terms", "support", "contact"])
-        add(SettingsScreenID.licenses.title, .licenses, nil, SettingsScreenID.helpAbout.title, appScope, ["Open Source Licenses"])
-        add(String(localized: "Replay Tips", comment: "Settings search entry."), .helpAbout, "support.replayTips", SettingsScreenID.helpAbout.title, String(localized: "Current account and this device", comment: "Settings search scope label."), ["Replay Tips", "onboarding"])
-        add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Service Providers", "server", "AppView", "Blacksky", "chat"])
+        add(SettingsScreenID.blueskyHelpCenter.title, .helpAbout, "support.blueskyHelpCenter", SettingsScreenID.helpAbout.title, appScope, ["Bluesky Help Center", "FAQ", "Bluesky support", "get help"])
+        add(String(localized: "Contact Catbird Support", comment: "Settings search entry."), .helpAbout, nil, SettingsScreenID.helpAbout.title, appScope, ["Contact Catbird Support", "Contact Support", "support", "email", "feedback", "bug report"])
+        add(String(localized: "Terms of Service", comment: "Settings search entry."), .helpAbout, nil, "\(SettingsScreenID.helpAbout.title) › \(String(localized: "Legal", comment: "Settings search breadcrumb."))", appScope, ["Terms", "Terms of Service", "legal", "community guidelines"])
+        add(String(localized: "Privacy Policy", comment: "Settings search entry."), .helpAbout, nil, "\(SettingsScreenID.helpAbout.title) › \(String(localized: "Legal", comment: "Settings search breadcrumb."))", appScope, ["Privacy Policy", "legal", "data"])
+        add(String(localized: "Version", comment: "Settings search entry."), .helpAbout, nil, SettingsScreenID.helpAbout.title, appScope, ["Version", "build", "about", "app version"])
+        add(SettingsScreenID.licenses.title, .licenses, nil, SettingsScreenID.helpAbout.title, appScope, ["Open Source Licenses", "licenses", "acknowledgements"])
+        add(String(localized: "Show Welcome and Tips Again", comment: "Settings search entry."), .helpAbout, "support.replayTips", SettingsScreenID.helpAbout.title, String(localized: "Current account and this device", comment: "Settings search scope label."), ["Show Welcome and Tips Again", "Replay Tips", "Rerun Welcome Onboarding", "Reset Tips & Onboarding", "onboarding", "welcome", "setup"])
+        add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Servers", "Service Providers", "server", "Server address", "AppView", "Feed Server", "Chat Server", "Blacksky", "chat"])
         #if DEBUG
         add(SettingsScreenID.systemLogs.title, .systemLogs, nil, SettingsScreenID.advanced.title, thisDeviceScope, ["System Logs", "diagnostics"])
         #endif

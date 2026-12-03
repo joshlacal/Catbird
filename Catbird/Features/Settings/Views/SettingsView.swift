@@ -53,24 +53,9 @@ struct SettingsView: View {
                     ForEach(SettingsCatalog.homeGroups, id: \.0) { group in
                         Section(group.0) {
                             ForEach(group.1, id: \.self) { screen in
-                                SettingsLink(screen: screen, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+                                homeRow(for: screen)
                                     .accessibilityIdentifier("settings.category." + screen.rawValue)
                             }
-                        }
-                    }
-                    Section("Encrypted Chat & Data") {
-                        if CatbirdFeatures.repositoryTools {
-                            NavigationLink(destination: DataBackupSettingsView()) {
-                                SettingsNavigationRow(title: "Data & Backup", systemImage: "externaldrive.fill", family: .advanced)
-                            }
-                        }
-                        if #available(iOS 18.0, macOS 13.0, *) {
-                            NavigationLink(destination: DeviceManagementView()) {
-                                SettingsNavigationRow(title: "Devices", systemImage: "ipad.landscape.and.iphone", family: .account)
-                            }
-                        }
-                        NavigationLink(destination: DiagnosticsSettingsView()) {
-                            SettingsNavigationRow(title: "Diagnostics", systemImage: "stethoscope", family: .advanced)
                         }
                     }
                 } else {
@@ -153,9 +138,9 @@ struct SettingsView: View {
         // Without a display name the handle becomes the title, so it isn't repeated underneath.
         let name = displayName ?? handle.map { "@\($0)" } ?? String(localized: "Current Account", comment: "Fallback header name when account display name and handle are unavailable.")
         return Button { requestDeparture(.accounts) } label: {
-            HStack(spacing: DesignTokens.Spacing.base) {
+            HStack(spacing: Space.md) {
                 ProfileAvatarView(url: profile?.finalAvatarURL() ?? cached?.avatarURL, fallbackText: String((handle ?? "?").prefix(1)).uppercased(), size: 44)
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text(name).appFont(AppTextRole.headline).foregroundStyle(Color.primary)
                     if let handle, displayName != nil { Text(verbatim: "@\(handle)").appFont(AppTextRole.subheadline).foregroundStyle(Color.secondary) }
                     Text("Switch or add an account").appFont(AppTextRole.caption).foregroundStyle(Color.secondary)
@@ -282,32 +267,41 @@ struct SettingsView: View {
         default: return nil
         }
     }
+    @ViewBuilder private func homeRow(for screen: SettingsScreenID) -> some View {
+        if screen == .moderation {
+            NavigationLink(value: SettingsTarget(screen: screen)) {
+                HStack {
+                    SettingsNavigationRow(title: screen.title, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+                    Spacer(minLength: 0)
+                    ModerationInboxUnreadBadge()
+                }
+            }
+        } else {
+            SettingsLink(screen: screen, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+        }
+    }
+
     private func summary(for screen: SettingsScreenID) -> String {
         switch screen {
-        case .accountSecurity: String(localized: "Handle, hosted account, sign out", comment: "Settings home row summary.")
-        case .privacyInteractions: String(localized: "Visibility, replies, messages", comment: "Settings home row summary.")
-        case .notifications: appState.notificationManager.settingsSummary
-        case .feedsDiscovery: String(localized: "Feed preferences, threads, interests", comment: "Settings home row summary.")
-        case .moderation: String(localized: "Warnings, mutes, blocks", comment: "Settings home row summary.")
-        case .mediaLinks: String(localized: "Playback, external media, browser", comment: "Settings home row summary.")
-        case .language:
-            #if os(iOS)
-            String(localized: "App language and post reading languages", comment: "Settings home row summary for Language on iOS.")
-            #else
-            InterfaceLanguagePreferences.availableLanguages().count > 1
-                ? String(localized: "App language and post reading languages", comment: "Settings home row summary for Language.")
-                : String(localized: "Reading languages and language filter", comment: "Settings home row summary for Language.")
-            #endif
-        case .appearance: String(localized: "Theme and app icon", comment: "Settings home row summary.")
-        case .accessibility: String(localized: "Text, motion, image descriptions", comment: "Settings home row summary.")
-        case .helpAbout: String(localized: "Get help, support Catbird, app info", comment: "Settings home row summary.")
-        case .advanced: String(localized: "Service providers and cache", comment: "Settings home row summary.")
+        case .accountSecurity: String(localized: "Handle, devices, app lock, sign out", comment: "Settings home row summary.")
+        case .privacyInteractions: String(localized: "Who can reply, quote, and see your posts", comment: "Settings home row summary.")
+        case .notifications: String(localized: "Push alerts and what you hear about", comment: "Settings home row summary.")
+        case .messages: String(localized: "Encrypted chat, backup, and who can message you", comment: "Settings home row summary.")
+        case .feedsDiscovery: String(localized: "Your feeds, filters, threads, and discovery", comment: "Settings home row summary.")
+        case .moderation: String(localized: "Inbox, muted and blocked, sensitive content", comment: "Settings home row summary.")
+        case .mediaLinks: String(localized: "Autoplay, in-app links, embedded players", comment: "Settings home row summary.")
+        case .language: String(localized: "App language and languages you read", comment: "Settings home row summary.")
+        case .appearance: String(localized: "Theme, accent color, app icon", comment: "Settings home row summary.")
+        case .accessibility: String(localized: "Motion, contrast, haptics, alt text", comment: "Settings home row summary.")
+        case .helpAbout: String(localized: "Contact support, legal, licenses", comment: "Settings home row summary.")
+        case .advanced: String(localized: "Servers, storage, troubleshooting", comment: "Settings home row summary.")
         default: ""
         }
     }
 
     private func symbol(for screen: SettingsScreenID) -> String {
-        switch family(for: screen) {
+        if screen == .messages { return "bubble.left.and.bubble.right" }
+        return switch family(for: screen) {
         case .account: "person.fill"
         case .privacy: "hand.raised.fill"
         case .notifications: "bell.fill"
@@ -327,13 +321,13 @@ struct SettingsView: View {
         case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
         case .notifications, .activitySubscriptions: .notifications
         case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: .feeds
-        case .moderation, .labelers, .mutedAccounts, .blockedAccounts: .moderation
+        case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts: .moderation
         case .mediaLinks, .externalMedia: .media
         case .language: .language
         case .appearance, .appIcon: .appearance
         case .accessibility, .textReadability: .accessibility
         case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
-        case .advanced, .providers, .systemLogs, .cache: .advanced
+        case .advanced, .providers, .troubleshooting, .systemLogs, .cache: .advanced
         }
     }
 }
