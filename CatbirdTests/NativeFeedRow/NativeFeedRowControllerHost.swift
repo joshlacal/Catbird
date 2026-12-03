@@ -13,6 +13,8 @@ import UIKit
 final class NativeFeedRowControllerHost {
   let controller: FeedCollectionViewControllerIntegrated
   let window: UIWindow
+  /// The feed's model; assigning its posts publishes them to the controller as a refresh would.
+  let feedModel: FeedModel
   private let state: FeedStateManager
   private let sceneContext: SceneNavigationContext
   private let previousKeyWindow: UIWindow?
@@ -23,6 +25,7 @@ final class NativeFeedRowControllerHost {
       accountDID: appState.userDID, feedIdentifier: FetchType.timeline.identifier)
     let model = FeedModel(feedManager: FeedManager(client: nil, fetchType: .timeline), appState: appState)
     model.posts = posts
+    feedModel = model
     state = FeedStateManager(appState: appState, feedModel: model, feedType: .timeline, initialScenePhase: .background)
     state.hasReachedEnd = true
     controller = FeedCollectionViewControllerIntegrated(

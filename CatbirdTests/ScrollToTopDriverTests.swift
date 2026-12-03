@@ -176,7 +176,7 @@ final class ScrollToTopDriverTests: XCTestCase {
     let offer = ScrollReturnOffer()
     XCTAssertFalse(offer.isVisible)
 
-    offer.present(returningTo: FeedViewportAnchor(postID: "p42", viewportY: -30, isAtTop: false))
+    offer.present(returningTo: FeedViewportAnchor(postID: "p42", viewportY: -30, isAtTop: false), postOrdinal: 42)
     XCTAssertTrue(offer.isVisible)
 
     let anchor = try XCTUnwrap(offer.take())
@@ -186,18 +186,87 @@ final class ScrollToTopDriverTests: XCTestCase {
     XCTAssertNil(offer.take())
   }
 
+  func testReturnOfferEndsWhenTheFeedChangesAboveItsPost() {
+    let offer = ScrollReturnOffer()
+    let anchor = FeedViewportAnchor(postID: "p30", viewportY: -8, isAtTop: false)
+
+    offer.present(returningTo: anchor, postOrdinal: 30)
+    offer.dismissIfFeedChanged(anchorPostOrdinal: 30)
+    XCTAssertTrue(offer.isVisible, "posts added below the anchor must keep the offer")
+    XCTAssertEqual(offer.anchor?.postID, "p30")
+
+    offer.dismissIfFeedChanged(anchorPostOrdinal: 35)
+    XCTAssertFalse(offer.isVisible, "posts added above the anchor, as a refresh does, must end the offer")
+    XCTAssertNil(offer.take())
+
+    offer.present(returningTo: anchor, postOrdinal: 30)
+    offer.dismissIfFeedChanged(anchorPostOrdinal: 28)
+    XCTAssertFalse(offer.isVisible, "posts removed above the anchor must end the offer")
+
+    offer.present(returningTo: anchor, postOrdinal: 30)
+    offer.dismissIfFeedChanged(anchorPostOrdinal: nil)
+    XCTAssertFalse(offer.isVisible, "an anchor post that left the feed must end the offer")
+
+    // A dismissed offer stays dismissed whatever the feed does next.
+    offer.dismissIfFeedChanged(anchorPostOrdinal: 30)
+    XCTAssertFalse(offer.isVisible)
+  }
+
+  func testReturnOfferFadesWithAPullAndEndsBeforeARefresh() {
+    let offer = ScrollReturnOffer()
+    let distance = ScrollReturnOffer.pullFadeDistance
+    offer.present(returningTo: FeedViewportAnchor(postID: "p30", viewportY: 0, isAtTop: false), postOrdinal: 30)
+    XCTAssertEqual(offer.pullFade, 0)
+
+    // Scrolled content (negative overscroll) never fades the offer.
+    offer.trackPull(overscroll: -200, isTouching: true)
+    XCTAssertEqual(offer.pullFade, 0)
+
+    offer.trackPull(overscroll: distance / 4, isTouching: true)
+    XCTAssertEqual(offer.pullFade, 0.25, accuracy: 0.001)
+    offer.trackPull(overscroll: distance / 2, isTouching: true)
+    XCTAssertEqual(offer.pullFade, 0.5, accuracy: 0.001)
+    // Easing the pull while still touching brings the offer back in proportion.
+    offer.trackPull(overscroll: distance / 4, isTouching: true)
+    XCTAssertEqual(offer.pullFade, 0.25, accuracy: 0.001)
+    XCTAssertTrue(offer.isVisible)
+
+    // Letting go: the spring back only ever restores the offer.
+    offer.trackPull(overscroll: distance / 2, isTouching: false)
+    XCTAssertEqual(offer.pullFade, 0.25, accuracy: 0.001)
+    offer.trackPull(overscroll: 0, isTouching: false)
+    XCTAssertEqual(offer.pullFade, 0)
+    XCTAssertTrue(offer.isVisible)
+
+    // A bounce from a fling past the top, with no finger down, never fades it.
+    offer.trackPull(overscroll: distance * 3, isTouching: false)
+    XCTAssertEqual(offer.pullFade, 0)
+    XCTAssertTrue(offer.isVisible)
+
+    // Pulling the full distance ends the offer before the refresh can start.
+    offer.trackPull(overscroll: distance, isTouching: true)
+    XCTAssertFalse(offer.isVisible)
+    XCTAssertNil(offer.anchor)
+
+    // A new offer starts fully opaque.
+    offer.present(returningTo: FeedViewportAnchor(postID: "p31", viewportY: 0, isAtTop: false), postOrdinal: 31)
+    XCTAssertEqual(offer.pullFade, 0)
+    XCTAssertTrue(offer.isVisible)
+    offer.dismiss()
+  }
+
   func testReturnOfferDismissesAndExpiresWithResettableLifetime() async throws {
     let offer = ScrollReturnOffer()
     let first = FeedViewportAnchor(postID: "p10", viewportY: -12, isAtTop: false)
     let second = FeedViewportAnchor(postID: "p20", viewportY: -24, isAtTop: false)
 
-    offer.present(returningTo: first, lifetime: .milliseconds(80))
+    offer.present(returningTo: first, postOrdinal: 10, lifetime: .milliseconds(80))
     XCTAssertTrue(offer.isVisible)
     let firstPresentationID = offer.presentationID
 
     try await Task.sleep(for: .milliseconds(40))
     // Re-presenting replaces the anchor and resets the expiry timer.
-    offer.present(returningTo: second, lifetime: .milliseconds(160))
+    offer.present(returningTo: second, postOrdinal: 20, lifetime: .milliseconds(160))
     XCTAssertGreaterThan(offer.presentationID, firstPresentationID)
     try await Task.sleep(for: .milliseconds(60))
     XCTAssertTrue(offer.isVisible, "re-presenting must cancel the earlier expiry timer")
@@ -208,7 +277,7 @@ final class ScrollToTopDriverTests: XCTestCase {
     XCTAssertNil(offer.anchor)
     XCTAssertNil(offer.take())
 
-    offer.present(returningTo: first, lifetime: .seconds(10))
+    offer.present(returningTo: first, postOrdinal: 10, lifetime: .seconds(10))
     XCTAssertTrue(offer.isVisible)
     offer.dismiss()
     XCTAssertFalse(offer.isVisible)
@@ -366,11 +435,12 @@ struct FeedScrollReturnControllerTests {
     return AppState(userDID: "did:plc:\(name)", client: client, regulatoryChecker: NoAgePrompt())
   }
 
-  private func makeTallPosts(count: Int) throws -> [CachedFeedViewPost] {
+  private func makeTallPosts(count: Int, keyPrefix: String = "p") throws -> [CachedFeedViewPost] {
     let body = Array(repeating: "Scroll-to-top verification line for multi-line feed row sizing.", count: 4)
       .joined(separator: "\n")
     return try (0..<count).map { index in
-      try FeedRowTestPosts.cachedPost(text: "Post \(index)\n\(body)", postKey: "p\(index)")
+      try FeedRowTestPosts.cachedPost(
+        text: "Post \(keyPrefix)\(index)\n\(body)", postKey: "\(keyPrefix)\(index)")
     }
   }
 
@@ -470,6 +540,40 @@ struct FeedScrollReturnControllerTests {
     collectionView.layoutIfNeeded()
     host.controller.scrollViewDidScroll(collectionView)
     #expect(!host.controller.scrollReturnOfferForTesting.isVisible)
+  }
+
+  @Test("Posts landing above the offered post end the return pill; posts below keep it")
+  func feedChangesAboveTheAnchorDismissTheOffer() async throws {
+    let appState = try await makeAppState("scrollreturnrefresh")
+    defer { appState.cleanup() }
+    let posts = try makeTallPosts(count: 60)
+    let host = try NativeFeedRowControllerHost(appState: appState, posts: posts)
+    defer { host.tearDown() }
+
+    await host.controller.performUpdate()
+    _ = try await host.waitForPostCell(UICollectionViewCell.self)
+
+    let collectionView = try #require(host.controller.collectionView)
+    collectionView.scrollToItem(at: IndexPath(item: 45, section: 0), at: .top, animated: false)
+    collectionView.layoutIfNeeded()
+    host.controller.scrollToTopAnimatedForTesting()
+    try await waitUntilNotScrolling(host.controller)
+    let offered = try #require(host.controller.scrollReturnOfferForTesting.anchor)
+    #expect(host.controller.scrollReturnOfferForTesting.isVisible)
+
+    // Older posts loaded below the reading post leave the way back where it was.
+    let older = try makeTallPosts(count: 5, keyPrefix: "older")
+    host.feedModel.posts = posts + older
+    await host.controller.performUpdate()
+    #expect(host.controller.scrollReturnOfferForTesting.isVisible)
+    #expect(host.controller.scrollReturnOfferForTesting.anchor?.postID == offered.postID)
+
+    // New posts above it, as a pull to refresh brings, end the offer.
+    let newer = try makeTallPosts(count: 5, keyPrefix: "newer")
+    host.feedModel.posts = newer + posts + older
+    await host.controller.performUpdate()
+    #expect(!host.controller.scrollReturnOfferForTesting.isVisible)
+    #expect(host.controller.scrollReturnOfferForTesting.anchor == nil)
   }
 }
 #endif
