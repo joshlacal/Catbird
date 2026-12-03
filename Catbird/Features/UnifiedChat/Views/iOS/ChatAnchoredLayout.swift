@@ -102,6 +102,18 @@ final class ChatTranscriptCell: UICollectionViewCell {
   override var safeAreaInsets: UIEdgeInsets { .zero }
 
   var lastFittedSize: CGSize?
+  /// Set by the transcript controller so a late size change can be animated
+  /// with the rows around it. Without it the cell simply invalidates.
+  var onContentResize: ((ChatTranscriptCell) -> Void)?
+
+  /// Hosted content resolved a new size after the cell was laid out.
+  func contentDidResize() {
+    if let onContentResize {
+      onContentResize(self)
+    } else {
+      invalidateIntrinsicContentSize()
+    }
+  }
   #if DEBUG
   private(set) var lastPreferredSize: CGSize?
   #endif
@@ -128,7 +140,8 @@ final class ChatTranscriptCollectionView: UICollectionView {
   override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
     super.init(frame: frame, collectionViewLayout: layout)
     selfSizingInvalidation = .enabledIncludingConstraints
-    // SwiftUI excludes navigation and keyboard. The measured footer is our sole inset.
+    // The controller folds safe areas, the keyboard (through the composer's
+    // keyboardLayoutGuide position) and footers into contentInset itself.
     contentInsetAdjustmentBehavior = .never
     bounces = true
     alwaysBounceVertical = true
@@ -247,7 +260,11 @@ final class ChatTranscriptCollectionView: UICollectionView {
     settledContentSize = contentSize
     settledViewportSize = bounds.size
     settledInsets = adjustedContentInset
+    onDidLayout?()
   }
+
+  /// Called after each settled layout pass (rows sized, anchor restored).
+  var onDidLayout: (() -> Void)?
 }
 
 /// Shared by the controller and hosting-cell fixtures so snapshot restoration
@@ -313,7 +330,7 @@ struct ChatTranscriptContent<Content: View>: View {
             return
           }
         }
-        cell.invalidateIntrinsicContentSize()
+        cell.contentDidResize()
       }
   }
 }

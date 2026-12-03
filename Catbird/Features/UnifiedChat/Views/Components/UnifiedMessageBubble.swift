@@ -77,18 +77,18 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   @Binding var navigationPath: NavigationPath
   var onReactionTapped: ((String) -> Void)?
   var onAddReaction: ((String) -> Void)?
-  var onRequestEmojiPicker: ((String) -> Void)? = nil
+  var onRequestEmojiPicker: ((String) -> Void)?
   var onLongPress: ((CGRect) -> Void)?
-  var onMoreActions: (() -> Void)? = nil
+  var onMoreActions: (() -> Void)?
   #if os(iOS)
-  var onContextMenuAnchor: ((ChatMessageContextMenuAnchorView) -> Void)? = nil
+  var onContextMenuAnchor: ((ChatMessageContextMenuAnchorView) -> Void)?
   #endif
-  var onReactionLongPress: (() -> Void)? = nil
-  var onReply: (() -> Void)? = nil
-  var onReplyTapped: ((String) -> Void)? = nil
-  var onToggleGroup: (() -> Void)? = nil
+  var onReactionLongPress: (() -> Void)?
+  var onReply: (() -> Void)?
+  var onReplyTapped: ((String) -> Void)?
+  var onToggleGroup: (() -> Void)?
   /// Invoked when the user taps the retry affordance on a failed send (WS-6.5).
-  var onRetry: (() -> Void)? = nil
+  var onRetry: (() -> Void)?
   var showSenderInfo: Bool = true
   /// Sender names label message runs in group chats; 1:1 chats already name
   /// the other person in the title.
@@ -271,12 +271,15 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   private var messageContent: some View {
     VStack(alignment: message.isFromCurrentUser ? .trailing : .leading, spacing: 4) {
       // Sender name for group chats
-      if showSenderInfo, showSenderName, groupPosition.isFirstInGroup, !message.isFromCurrentUser,
-         let name = message.senderDisplayName {
-        Text(name)
+      // Whether the row exists is decided from data known at first render; a
+      // name that resolves later fills the reserved line instead of resizing it.
+      if showSenderInfo, showSenderName, groupPosition.isFirstInGroup, !message.isFromCurrentUser {
+        Text(verbatim: message.senderDisplayName ?? "\u{00A0}")
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
-          .padding(.leading, 4)
+          .lineLimit(1)
+          .padding(.leading, Space.xs)
+          .accessibilityHidden(message.senderDisplayName == nil)
       }
 
       let bubbleSurface = menuAnchoredSurface(
@@ -868,7 +871,7 @@ struct ChatRichTextView: View {
 
 /// A horizontal bar of quick reaction emojis that appears on long press
 struct UnifiedQuickReactionBar: View {
-  static let defaultQuickReactions = ["❤️","👍", "😂", "😲", "😢", "🔥"]
+  static let defaultQuickReactions = ["❤️", "👍", "😂", "😲", "😢", "🔥"]
 
   let quickReactions: [String]
   let onReactionSelected: (String) -> Void
@@ -971,11 +974,11 @@ private extension Color {
     var text: String = "Hello, this is a test message!"
     var senderID: String = "user1"
     var senderDisplayName: String? = "John Doe"
-    var senderAvatarURL: URL? = nil
+    var senderAvatarURL: URL?
     var sentAt: Date = Date()
     var isFromCurrentUser: Bool = false
     var reactions: [UnifiedReaction] = []
-    var embed: UnifiedEmbed? = nil
+    var embed: UnifiedEmbed?
     var sendState: MessageSendState = .sent
   }
 

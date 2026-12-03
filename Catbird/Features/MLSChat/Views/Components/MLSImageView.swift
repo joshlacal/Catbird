@@ -33,13 +33,7 @@ struct MLSImageView: View {
   /// the loaded image uses its actual decoded dimensions, since metadata is
   /// occasionally wrong (e.g. EXIF rotation not applied at upload time).
   private var metadataAspectRatio: CGFloat {
-    let w = CGFloat(max(imageEmbed.width, 1))
-    let h = CGFloat(max(imageEmbed.height, 1))
-    let raw = w / h
-    // Clamp absurd ratios so a wrong-metadata placeholder doesn't reserve a
-    // 400pt-tall cell that the self-sizing collection view fails to shrink
-    // when the actual image arrives at a much smaller height.
-    return min(max(raw, 0.5), 2.5)
+    ChatMediaAspect.placeholder(width: imageEmbed.width, height: imageEmbed.height)
   }
 
   /// Maximum image dimensions within the bubble. Bubble width is 280 and
@@ -57,12 +51,12 @@ struct MLSImageView: View {
     fittedSize(forAspectRatio: metadataAspectRatio)
   }
 
-  /// Display size for a loaded image — uses the image's *actual* aspect ratio
-  /// from its decoded pixel dimensions, ignoring (potentially wrong) metadata.
+  /// Display size for a loaded image: the placeholder's size, so the row does
+  /// not move when the picture arrives, unless the decoded image contradicts
+  /// the metadata's orientation (see `ChatMediaAspect.loaded`).
   private func loadedDisplaySize(for image: PlatformImage) -> CGSize {
-    let w = max(image.size.width, 1)
-    let h = max(image.size.height, 1)
-    return fittedSize(forAspectRatio: w / h)
+    fittedSize(forAspectRatio: ChatMediaAspect.loaded(
+      width: imageEmbed.width, height: imageEmbed.height, decoded: image.size))
   }
 
   /// Fits an aspect ratio inside the (maxImageWidth × maxImageHeight) box,
@@ -136,6 +130,7 @@ struct MLSImageView: View {
       let size = loadedDisplaySize(for: platformImg)
       platformSwiftUIImage(platformImg)
         .resizable()
+        .scaledToFill()
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
@@ -184,6 +179,7 @@ struct MLSImageView: View {
     ZStack {
       platformSwiftUIImage(platformImg)
         .resizable()
+        .scaledToFill()
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
         .blur(radius: isRevealed ? 0 : 30)

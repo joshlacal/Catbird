@@ -11,8 +11,6 @@ final class ChatComposerHost: NSObject {
   /// The bottom chrome's height (for the transcript inset) and its top edge
   /// (for the new-messages pill); `nil` anchor when nothing is mounted.
   var onLayoutChange: ((_ inset: CGFloat, _ topAnchor: NSLayoutYAxisAnchor?) -> Void)?
-  /// Called after a send so the transcript can follow the new message.
-  var onDidSend: (() -> Void)?
 
   private weak var containerView: UIView?
   private(set) var composer: ChatComposerView?
@@ -209,8 +207,9 @@ extension ChatComposerHost: ChatComposerDelegate {
     if !composer.isEditMode, let key = config.draftKey {
       draftStore.clear(key)
     }
+    // The data source raises its scroll-to-bottom trigger when the send is
+    // appended, which is the transcript's one scroll for this send.
     config.onSend(text)
-    onDidSend?()
   }
 
   func composerDidTapAttach(_ composer: ChatComposerView) {
