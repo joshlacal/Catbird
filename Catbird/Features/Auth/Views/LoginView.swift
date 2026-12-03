@@ -614,7 +614,7 @@ struct LoginView: View {
                     .accessibilityIdentifier("login.policiesCaption")
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) { legalLinks }
+                HStack(spacing: Space.lg) { legalLinks }
                 VStack(spacing: 0) { legalLinks }
             }
         }
@@ -650,16 +650,16 @@ struct LoginView: View {
     private var legalLinks: some View {
         let policies = PolicyLinks.forSignIn(provider: footerProvider)
         Link("Terms of Service", destination: policies.termsOfService)
-            .frame(minHeight: 44)
+            .frame(minHeight: ControlHeight.minHitTarget)
             .accessibilityIdentifier("login.terms")
         if let privacyURL = policies.privacyPolicy {
             Link("Privacy Policy", destination: privacyURL)
-                .frame(minHeight: 44)
+                .frame(minHeight: ControlHeight.minHitTarget)
                 .accessibilityIdentifier("login.privacy")
         }
         if let guidelinesURL = policies.communityGuidelines {
             Link("Community Guidelines", destination: guidelinesURL)
-                .frame(minHeight: 44)
+                .frame(minHeight: ControlHeight.minHitTarget)
                 .accessibilityIdentifier("login.communityGuidelines")
         }
     }
@@ -683,7 +683,7 @@ struct LoginView: View {
             get: { providerChoice },
             set: { choice in
                 guard choice != providerChoice, !isLoggingIn else { return }
-                withAnimation(navigationAnimation) {
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
                     providerChoice = choice
                     showAdvancedOptions = choice == .custom
                     authMode = choice == .custom ? .advanced : .signup

@@ -209,11 +209,11 @@
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "legacy_material" : 1,
       "off_grid_spacing" : 2,
-      "raw_animation" : 6,
+      "raw_animation" : 5,
       "raw_color" : 16,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
-      "raw_spacing" : 21,
+      "raw_spacing" : 20,
       "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_corner_radius" : 1
     },
@@ -1859,11 +1859,11 @@
     "legacy_design_tokens" : 376,
     "legacy_material" : 43,
     "off_grid_spacing" : 243,
-    "raw_animation" : 208,
+    "raw_animation" : 207,
     "raw_color" : 978,
     "raw_corner_radius" : 262,
     "raw_font" : 457,
-    "raw_spacing" : 1724,
+    "raw_spacing" : 1723,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 12,
@@ -1876,5 +1876,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 5102
+  "totalViolations" : 5100
 }
