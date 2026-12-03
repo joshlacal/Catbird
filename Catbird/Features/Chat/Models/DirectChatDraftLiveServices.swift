@@ -26,7 +26,6 @@ extension DirectChatDraftServices {
         case .encrypted:
           let found = await ExistingConversationFinder.encryptedDirect(with: recipientDID, appState: appState)
           guard let found, appState.userDID == accountDID else { return nil }
-          ExistingConversationFinder.revealIfHidden(found.id, accountDID: accountDID)
           return found.id
         case .bluesky:
           if let local = localBlueskyConversation(appState: appState, accountDID: accountDID, peerDID: recipientDID) {
@@ -49,6 +48,16 @@ extension DirectChatDraftServices {
       carryDraft: { text, conversationID in
         ChatComposerDraftStore.shared.save(
           text, for: ChatComposerDraftKey(accountDID: accountDID, conversationID: conversationID))
+      },
+      isDeviceAwaitingApproval: {
+        guard appState.userDID == accountDID,
+              let coordinator = await appState.getOrOpenMLSCoordinator(),
+              appState.userDID == accountDID else { return false }
+        return await MLSDirectChatStart.isAwaitingApproval(coordinator)
+      },
+      willOpenExisting: { kind, conversationID in
+        guard kind == .encrypted, appState.userDID == accountDID else { return }
+        ExistingConversationFinder.revealIfHidden(conversationID, accountDID: accountDID)
       }
     )
   }
@@ -67,7 +76,8 @@ extension DirectChatDraftServices {
   ) -> String? {
     let wanted: Set<String> = [accountDID.lowercased(), peerDID.lowercased()]
     return appState.chatManager.conversations.first { convo in
-      Set(convo.members.map { $0.did.didString().lowercased() }) == wanted
+      !convo.isGroupConversation
+        && Set(convo.members.map { $0.did.didString().lowercased() }) == wanted
     }?.id
   }
 

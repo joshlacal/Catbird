@@ -9,6 +9,15 @@ enum ChatRowMotionPlan {
   /// Extra rise for a new message, on top of the transcript's own travel.
   static let entranceRise: CGFloat = 14
 
+  /// Row motion can only carry a jump to the bottom when at least one row was
+  /// on screen both before and after it; otherwise nothing travels and the
+  /// transcript would cut, so the caller glides the scroll instead.
+  static func canCarryJump<Key: Hashable>(old: some Collection<Key>, new: some Sequence<Key>) -> Bool {
+    let before = Set(old)
+    guard !before.isEmpty else { return true }
+    return new.contains { before.contains($0) }
+  }
+
   /// Start offsets (old screen Y minus new screen Y) for the rows in `order`,
   /// top to bottom. A row that was not on screen before (an appended message,
   /// or a row uncovered by a neighbour shrinking) travels with the nearest row
@@ -81,6 +90,14 @@ struct ChatTranscriptRowMotion<Item: Hashable> {
       ? collectionView.snapshotView(afterScreenUpdates: false)
       : nil
     return Self(positions: positions, crossfadeSnapshot: snapshot)
+  }
+
+  /// Whether any row captured here is still on screen.
+  func sharesVisibleRow(in collectionView: UICollectionView, itemAt: (IndexPath) -> Item?) -> Bool {
+    ChatRowMotionPlan.canCarryJump(
+      old: positions.keys,
+      new: collectionView.indexPathsForVisibleItems.compactMap(itemAt)
+    )
   }
 
   /// `entering` rows appeared in this update (new messages): they fade in

@@ -62,7 +62,9 @@ final class ChatComposerHost: NSObject {
     if let url = config.voicePreviewURL, case .preview = config.voiceMode {
       composer.loadPreviewAudio(url: url)
     }
+    let isLeavingEdit = composer.isEditMode && !config.isEditMode
     composer.isEditMode = config.isEditMode
+    if isLeavingEdit { restoreDraftAfterEditing(config: config, composer: composer) }
     if config.isEditMode, let editText = config.editMessageText, composer.text != editText {
       composer.text = editText
     }
@@ -88,6 +90,15 @@ final class ChatComposerHost: NSObject {
     restoredDraftKey = key
     guard !config.isEditMode, composer.trimmedText.isEmpty,
           let draft = draftStore.text(for: key) else { return }
+    composer.text = draft
+    config.onTextChanged?(draft)
+  }
+
+  /// Editing borrows the field; once it ends (saved or cancelled) the unsent
+  /// draft it displaced comes back, so the field matches the list's preview.
+  private func restoreDraftAfterEditing(config: InlineComposerConfig, composer: ChatComposerView) {
+    guard config.boundText == nil, composer.trimmedText.isEmpty,
+          let key = config.draftKey, let draft = draftStore.text(for: key) else { return }
     composer.text = draft
     config.onTextChanged?(draft)
   }

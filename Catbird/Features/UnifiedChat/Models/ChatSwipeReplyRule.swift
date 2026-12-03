@@ -31,6 +31,16 @@ struct ChatSwipeReplyRule: Equatable, Sendable {
     isRightToLeft ? x > containerWidth - leadingEdgeExclusion : x < leadingEdgeExclusion
   }
 
+  /// A reply swipe must start on the bubble (with a small horizontal slop), not
+  /// on the empty width of the row, so the rest of the row stays free for the
+  /// content back swipe and scrolling. Both values are in the same space.
+  static func startsOnBubble(point: CGPoint, bubbleFrame: CGRect) -> Bool {
+    bubbleFrame.insetBy(dx: -bubbleSlop, dy: 0).contains(point)
+  }
+
+  /// Horizontal slop around the bubble for the start of a reply swipe.
+  static let bubbleSlop: CGFloat = 12
+
   /// Whether a pan with this velocity, starting at `startX` in a container of
   /// `containerWidth` (both in window coordinates), may start a reply swipe.
   func shouldBegin(velocity: CGPoint, startX: CGFloat, containerWidth: CGFloat) -> Bool {

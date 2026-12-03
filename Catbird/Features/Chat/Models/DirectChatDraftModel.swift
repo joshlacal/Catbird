@@ -15,6 +15,12 @@ struct DirectChatDraftServices {
   var send: @MainActor (ChatConversationKind, String) async -> DirectChatSendResult
   /// Keeps unsent text for an existing conversation so it is in its composer when it opens.
   var carryDraft: @MainActor (_ text: String, _ conversationID: String) -> Void
+  /// Whether this device still waits for another of the account's devices to approve it;
+  /// the delivery service refuses every new encrypted chat until then.
+  var isDeviceAwaitingApproval: @MainActor () async -> Bool = { false }
+  /// The screen is handing over to a conversation (a chat the person had hidden comes back
+  /// only now, never from the background lookup).
+  var willOpenExisting: @MainActor (ChatConversationKind, String) -> Void = { _, _ in }
 }
 
 /// The outcome of sending the first message of a new one-to-one chat.
@@ -53,6 +59,8 @@ final class DirectChatDraftModel {
 
   private(set) var capability: MLSChatCapability?
   private(set) var readiness: EncryptedChatSelfReadiness
+  /// This device is not yet approved for encrypted chat; encrypted cannot be sent.
+  private(set) var isDeviceAwaitingApproval = false
   private(set) var isSending = false
   private(set) var errorMessage: String?
   /// A conversation that exists but is waiting on a request; offered from the notice.
@@ -71,16 +79,24 @@ final class DirectChatDraftModel {
   private var userChoice: ChatConversationKind?
   private var frozenDefault: ChatConversationKind?
 
-  init(text: String = "", services: DirectChatDraftServices) {
+  /// `textKind` is the kind restored `text` was written under. Restored text keeps that kind
+  /// until the person changes it, so text written for an encrypted chat never moves to a
+  /// Bluesky DM on its own.
+  init(text: String = "", textKind: ChatConversationKind? = nil, services: DirectChatDraftServices) {
     self.text = text
     self.services = services
     self.readiness = services.readiness()
+    if let textKind, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      frozenDefault = textKind
+    }
   }
 
   // MARK: - Kind
 
   var selectedKind: ChatConversationKind {
-    userChoice ?? frozenDefault ?? DirectChatKindRule.defaultKind(readiness: readiness, capability: capability)
+    userChoice ?? frozenDefault ?? (isDeviceAwaitingApproval
+      ? .bluesky
+      : DirectChatKindRule.defaultKind(readiness: readiness, capability: capability))
   }
 
   /// The selection is the person's or no longer waits on the capability check.
@@ -90,18 +106,26 @@ final class DirectChatDraftModel {
   }
 
   var encryptedOption: DirectChatEncryptedOption {
-    DirectChatKindRule.encryptedOption(readiness: readiness, capability: capability)
+    if readiness == .ready, isDeviceAwaitingApproval {
+      return .unavailable(reason: ChatFailureMessage.pendingDeviceText)
+    }
+    return DirectChatKindRule.encryptedOption(readiness: readiness, capability: capability)
+  }
+
+  /// Encrypted cannot carry a message from a device still waiting for approval.
+  private func isBlockedByApproval(_ kind: ChatConversationKind) -> Bool {
+    kind == .encrypted && isDeviceAwaitingApproval
   }
 
   var canSend: Bool {
-    handover == nil && DirectChatKindRule.canSend(
+    handover == nil && !isBlockedByApproval(selectedKind) && DirectChatKindRule.canSend(
       kind: selectedKind, text: text, capability: capability, readiness: readiness, isSending: isSending)
   }
 
   /// The composer shows send as unavailable (whatever the text) while the selected kind
   /// cannot carry the first message or one is being sent.
   var isSendBlocked: Bool {
-    isSending || handover != nil
+    isSending || handover != nil || isBlockedByApproval(selectedKind)
       || !DirectChatKindRule.isKindSendable(selectedKind, capability: capability, readiness: readiness)
   }
 
@@ -133,7 +157,16 @@ final class DirectChatDraftModel {
     async let capability: Void = checkCapability(forceRefresh: false)
     async let bluesky: String? = lookUp(.bluesky)
     async let encrypted: String? = readiness == .ready ? lookUp(.encrypted) : nil
-    _ = await (capability, bluesky, encrypted)
+    async let approval: Void = checkDeviceApproval()
+    _ = await (capability, bluesky, encrypted, approval)
+  }
+
+  /// Says before anything is written that this device cannot start an encrypted chat yet.
+  private func checkDeviceApproval() async {
+    guard readiness == .ready else { return }
+    let awaiting = await services.isDeviceAwaitingApproval()
+    guard !Task.isCancelled else { return }
+    isDeviceAwaitingApproval = awaiting
   }
 
   /// Re-reads this account's readiness (after the introduction or a settings change).
@@ -178,7 +211,7 @@ final class DirectChatDraftModel {
     let kind = selectedKind
     guard DirectChatKindRule.canSend(
       kind: kind, text: message, capability: capability, readiness: readiness, isSending: isSending),
-      handover == nil
+      handover == nil, !isBlockedByApproval(kind)
     else { return }
     isSending = true
     errorMessage = nil
@@ -221,6 +254,7 @@ final class DirectChatDraftModel {
   }
 
   private func handOver(kind: ChatConversationKind, conversationID: String, carrying message: String) {
+    services.willOpenExisting(kind, conversationID)
     if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       services.carryDraft(message, conversationID)
     }

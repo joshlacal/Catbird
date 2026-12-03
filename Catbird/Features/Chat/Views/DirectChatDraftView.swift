@@ -287,6 +287,8 @@ struct DirectChatDraftView: View {
     }
     let model = DirectChatDraftModel(
       text: draft.submitted ? "" : draft.text,
+      // That store holds only text written under Encrypted.
+      textKind: .encrypted,
       services: services ?? .live(appState: appState, recipientDID: recipientDID))
     self.model = model
     async let profile: Void = fixtureRecipient == nil ? loadRecipient() : ()
@@ -324,7 +326,9 @@ struct DirectChatDraftView: View {
   /// note elsewhere.
   @MainActor
   private func saveDraft(_ snapshot: DraftSnapshot) {
-    guard let model, !model.isSending, model.handover == nil else { return }
+    // A transient default (the capability check still running) is not a choice; saving
+    // under it would wipe the stored encrypted text.
+    guard let model, !model.isSending, model.handover == nil, model.isSelectionSettled else { return }
     var draft = MLSDirectComposeDraftStore.open(accountDID: appState.userDID, recipientDID: recipientDID)
     guard !draft.submitted else { return }
     let text = snapshot.kind == .encrypted ? snapshot.text : ""

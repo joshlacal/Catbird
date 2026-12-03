@@ -243,12 +243,16 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       }
   }
 
-  private var bubbleAccessibilityLabel: String {
+  private var bubbleAccessibilityText: ChatBubbleAccessibilityText {
     let sender = message.isFromCurrentUser
       ? String(localized: "You", comment: "Sender label for the current user's own message")
       : (message.senderDisplayName ?? "")
-    let time = ChatTimestampFormatter.label(for: message.sentAt)
-    return [sender, message.text, time].filter { !$0.isEmpty }.joined(separator: ", ")
+    return ChatBubbleAccessibilityText(
+      sender: sender,
+      text: message.text,
+      time: ChatTimestampFormatter.label(for: message.sentAt),
+      hasEmbed: message.embed != nil
+    )
   }
 
   private var avatarPlaceholderSpacer: some View {
@@ -370,8 +374,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       // VoiceOver can't perform the swipe-to-reply, double-tap or long-press
       // gestures, so expose them as named actions on the bubble.
       .modifier(BubbleAccessibilityModifier(
-        label: bubbleAccessibilityLabel,
-        combinesChildren: message.embed == nil,
+        text: bubbleAccessibilityText,
         onReply: replyAction,
         heartAction: doubleTapReaction.map { action in
           (title: heartActionTitle, perform: action)
@@ -725,16 +728,26 @@ private struct BubbleFramePreferenceKey: PreferenceKey {
 /// named actions for the gesture-only Reply and long-press menu. Bubbles with
 /// embeds keep their children so shared posts and links stay reachable.
 private struct BubbleAccessibilityModifier: ViewModifier {
-  let label: String
-  let combinesChildren: Bool
+  let text: ChatBubbleAccessibilityText
   let onReply: (() -> Void)?
   let heartAction: (title: String, perform: () -> Void)?
   let onMoreActions: (() -> Void)?
 
   func body(content: Content) -> some View {
     content
-      .accessibilityElement(children: combinesChildren ? .combine : .contain)
-      .modifier(LabelIfCombined(label: label, isCombined: combinesChildren))
+      .overlay(alignment: .bottomTrailing) {
+        if let time = text.separateTimeLabel {
+          // Inside the container: a trailing time element for bubbles that keep
+          // their children, so VoiceOver reads the time after text and embed.
+          Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel(time)
+            .accessibilityAddTraits(.isStaticText)
+        }
+      }
+      .accessibilityElement(children: text.combinesChildren ? .combine : .contain)
+      .modifier(LabelIfCombined(label: text.combinedLabel, isCombined: text.combinesChildren))
       .accessibilityActions {
         if let onReply {
           Button(String(localized: "chat.message.reply.action", defaultValue: "Reply", comment: "Action to reply to a chat message (a verb, not the noun)."), action: onReply)
