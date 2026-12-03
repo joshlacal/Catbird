@@ -58,6 +58,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   private(set) var error: Error?
   private(set) var expandedSystemGroupIDs: Set<String> = []
   private var hasReceivedInitialMessages: Bool = false
+  @ObservationIgnored private var readAckRule = ChatReadAckRule()
 
   /// Whether this is a group chat, which shows sender names above messages.
   var isGroupConversation: Bool {
@@ -109,6 +110,24 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     // The transcript owns load-error presentation; polling and Retry share this state.
     await chatManager.loadMessages(convoId: convoID, refresh: true)
     updateMessagesFromManager()
+  }
+
+  // MARK: - Read State
+
+  func setTranscriptReadEligible(_ eligible: Bool) {
+    chatManager.setTranscriptReadEligible(eligible, convoId: convoID)
+  }
+
+  /// Sends `updateRead` when something is unread locally, or when a message from
+  /// someone else arrived since the last call (arrivals while eligible never
+  /// raise the local count).
+  func markTranscriptRead() async {
+    let localUnread = chatManager.conversations.first { $0.id == convoID }?.unreadCount ?? 0
+    let newestIncomingID = messages.last { !$0.isFromCurrentUser && !$0.id.hasPrefix(Self.pendingIDPrefix) }?.id
+    guard readAckRule.shouldSend(localUnreadCount: localUnread, newestIncomingID: newestIncomingID) else {
+      return
+    }
+    await chatManager.markConversationAsRead(convoId: convoID, evenIfReadLocally: true)
   }
 
   func loadMoreMessages() async {

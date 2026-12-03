@@ -9,7 +9,8 @@ import SwiftUI
 ///
 /// States: `capable`, `incapable` and `unknown` show the macOS kind chooser after a person is
 /// picked; `inbox` shows a Bluesky DM and an encrypted chat with the same person as two
-/// separate rows. The iOS new chat screen (person, kind switch, composer) is shown by
+/// separate rows; `inbox-states` shows both row kinds unread, muted and with drafts, plus the
+/// badge total those rows give. The iOS new chat screen (person, kind switch, composer) is shown by
 /// `compose-capable`, `compose-checking` (the capability answer never arrives),
 /// `compose-incapable`, `compose-unknown`, `compose-off` (encrypted chat turned off for this
 /// account) and `compose-existing` (a Bluesky DM already exists; selecting it hands over).
@@ -41,6 +42,9 @@ struct ConversationKindUIFixture: View {
         NavigationStack {
           if state == "inbox" {
             inbox
+              .navigationTitle("Messages")
+          } else if state == "inbox-states" {
+            ConversationListStatesFixture(accountDID: Self.accountDID)
               .navigationTitle("Messages")
           } else if state.hasPrefix("compose") {
             composeScreen

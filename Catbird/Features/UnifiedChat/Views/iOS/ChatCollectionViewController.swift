@@ -64,7 +64,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   // MARK: - Properties
 
-  private var collectionView: UICollectionView!
+  private(set) var collectionView: UICollectionView!
   private var diffableDataSource: UICollectionViewDiffableDataSource<Section, Item>!
 
   /// Message item IDs already shown at least once — used to detect genuinely
@@ -109,8 +109,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var lastOldestMessageID: String?
   private var lastMessageCount: Int = 0
   private var isAtBottom = true
+  /// Marks the conversation read only while it is on screen, at the bottom and
+  /// active (ChatReadGate); see ChatCollectionViewController+ReadState.
+  lazy var readTracker = makeReadTracker()
+  var isTranscriptOnScreen = false
+  var lastNewestMessageID: String?
   /// Tight threshold for treating the transcript as bottom-locked.
-  private let bottomLockThreshold: CGFloat = 24
+  let bottomLockThreshold: CGFloat = 24
   private var isLoadingOlderMessages = false
   
   // Callbacks for message actions
@@ -123,7 +128,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   var onReply: ((Message) -> Void)?
   var onDeleteMessage: ((Message) -> Void)?
   var onReportMessage: ((Message) -> Void)?
-  private var hasPerformedInitialScroll = false
+  private(set) var hasPerformedInitialScroll = false
   private var lastScrollToBottomTrigger: Int = 0
   /// Extra top clearance reserved below the navigation bar for a hanging chat header.
   private var transcriptTopOverhangInset: CGFloat = 0
@@ -265,6 +270,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    isTranscriptOnScreen = true
+    refreshReadState()
     connectNavigationScrolling()
     swipeToReply.yieldNavigationGestures(of: navigationController)
     embedPrefetchAdmission.update(
@@ -280,6 +287,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
   override func viewWillDisappear(_ animated: Bool) {
+    isTranscriptOnScreen = false
+    refreshReadState()
     embedPrefetchAdmission.update(
       isVisible: false, cancel: cancelEmbedPrefetch, warm: warmNewestEmbeds
     )
@@ -754,6 +763,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     reconfiguringMessageIDs: Set<String>
   ) async {
     guard diffableDataSource != nil else { return }
+    defer { readStateAfterSnapshot() }
     let messageIDs = Set(items.compactMap { item -> String? in
       if case .message(let id) = item { return id }
       return nil
@@ -1571,6 +1581,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     if isAtBottom {
       hideNewMessagesPill(animated: true)
     }
+    refreshReadState()
 
     // Trigger pagination when approaching the top (older messages)
     let threshold: CGFloat = 200

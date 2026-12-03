@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Identifies one conversation's draft inside one signed-in account.
 struct ChatComposerDraftKey: Hashable, Sendable {
@@ -11,7 +12,9 @@ struct ChatComposerDraftKey: Hashable, Sendable {
 /// Encrypted chats' plaintext must never reach disk, so this store follows
 /// `MLSDirectComposeDraftStore`: nothing is persisted, and the drafts of an
 /// account are dropped when it signs out, is removed or is retired.
+/// Observable so the conversation list can show a row's draft as its preview.
 @MainActor
+@Observable
 final class ChatComposerDraftStore {
   static let shared = ChatComposerDraftStore()
 

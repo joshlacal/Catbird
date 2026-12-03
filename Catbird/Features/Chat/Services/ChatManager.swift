@@ -295,6 +295,9 @@ final class ChatManager: StateInvalidationSubscriber {
   private weak var appState: AppState?
 
   @ObservationIgnored private var activeClientDid: String?
+  /// Conversations whose open transcript's read gate (`ChatReadGate`) currently
+  /// allows arrivals to be marked read: on screen, at the bottom, scene active.
+  @ObservationIgnored private(set) var transcriptReadEligibleConvoIDs: Set<String> = []
   @ObservationIgnored private let pollingBarrier = AccountPollingBarrier()
   @ObservationIgnored private var resumeConversationPolling = false
   @ObservationIgnored private var resumeMessagePolling: Set<String> = []
@@ -985,10 +988,13 @@ final class ChatManager: StateInvalidationSubscriber {
         "Loaded \(messageCount) messages for conversation \(convoId). New cursor: \(messagesData.cursor ?? "nil")"
       )
 
-      // Mark conversation as read only after successfully loading messages
+      // Mark conversation as read only after successfully loading messages, and on iOS
+      // only while its transcript's read gate allows it; the gate marks it otherwise.
       guard isCurrentPollingOperation(ticket, client: client) else { return }
-      await markConversationAsRead(convoId: convoId)
-      guard isCurrentPollingOperation(ticket, client: client) else { return }
+      if mayMarkReadAfterLoad(convoId) {
+        await markConversationAsRead(convoId: convoId)
+        guard isCurrentPollingOperation(ticket, client: client) else { return }
+      }
 
     } catch {
       guard isCurrentPollingOperation(ticket, client: client) else {
@@ -1287,8 +1293,11 @@ final class ChatManager: StateInvalidationSubscriber {
   @MainActor
   private func replaceConversation(_ convo: ChatBskyConvoDefs.ConvoView) {
     guard let index = conversations.firstIndex(where: { $0.id == convo.id }) else { return }
+    let mutedChanged = conversations[index].muted != convo.muted
     conversations[index] = convo
     updateConversationsByStatus()
+    // The tab badge leaves out muted conversations.
+    if mutedChanged { onUnreadCountChanged?() }
   }
 
   // MARK: - Mute Status Server Sync
@@ -1825,8 +1834,41 @@ final class ChatManager: StateInvalidationSubscriber {
     return facets
   }
 
+  // MARK: - Transcript Read Gate
+
+  /// iOS transcripts decide when a conversation is read (`ChatReadGate`); loads and
+  /// polls there no longer mark read. The macOS views keep marking read on load.
+  static var transcriptDrivesReadState: Bool {
+    #if os(iOS)
+    true
+    #else
+    false
+    #endif
+  }
+
+  func setTranscriptReadEligible(_ eligible: Bool, convoId: String) {
+    if eligible {
+      transcriptReadEligibleConvoIDs.insert(convoId)
+    } else {
+      transcriptReadEligibleConvoIDs.remove(convoId)
+    }
+  }
+
+  private func mayMarkReadAfterLoad(_ convoId: String) -> Bool {
+    !Self.transcriptDrivesReadState || transcriptReadEligibleConvoIDs.contains(convoId)
+  }
+
+  /// Whether a message arriving through the log for `convoId` is being read as it
+  /// lands, so the local unread count stays put.
+  private func isReadingAsItArrives(_ convoId: String) -> Bool {
+    guard activeConversationId == convoId else { return false }
+    return mayMarkReadAfterLoad(convoId)
+  }
+
+  /// Sends `updateRead` for `convoId`. Without `evenIfReadLocally`, nothing is sent
+  /// when the local unread count is already zero.
   @MainActor
-  func markConversationAsRead(convoId: String) async {
+  func markConversationAsRead(convoId: String, evenIfReadLocally: Bool = false) async {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
     defer { pollingBarrier.finish(ticket) }
 
@@ -1837,7 +1879,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
     // Only mark as read if there are unread messages locally
     guard let convoIndex = conversations.firstIndex(where: { $0.id == convoId }),
-      conversations[convoIndex].unreadCount > 0
+      evenIfReadLocally || conversations[convoIndex].unreadCount > 0
     else {
       // logger.debug("Conversation \(convoId) already marked as read locally or not found.")
       return
@@ -2138,7 +2180,7 @@ final class ChatManager: StateInvalidationSubscriber {
               logRev: log.rev, convoRev: existing.rev, alreadySeen: alreadySeen)
             else { break }
             let isCurrentViewer = mv.sender.did.didString() == pollingAccountDID
-            let isViewing = activeConversationId == log.convoId
+            let isViewing = isReadingAsItArrives(log.convoId)
             let newUnread = (isCurrentViewer || isViewing) ? existing.unreadCount : existing.unreadCount + 1
             let updated = ChatBskyConvoDefs.ConvoView(
               id: existing.id,
@@ -3043,8 +3085,9 @@ final class ChatManager: StateInvalidationSubscriber {
   }
   
   /// Gets the total count of unread messages across all conversations
+  /// Unread messages across conversations that are not muted, for the tab badge.
   var totalUnreadCount: Int {
-    conversations.reduce(0) { $0 + $1.unreadCount }
+    ChatUnreadBadge.total(conversations.map { (unread: $0.unreadCount, isMuted: $0.muted) })
   }
   
   // MARK: - Polling Methods

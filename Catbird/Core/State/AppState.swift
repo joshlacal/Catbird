@@ -4366,10 +4366,15 @@ final class AppState {
         }
     }
 
-    /// Update MLS unread count from current canonical conversation projection
+    /// Update MLS unread count from current canonical conversation projection, leaving out
+    /// muted conversations
     @MainActor
     func updateMLSUnreadCount() {
-        let unreadCountTotal = mlsConversations.reduce(0) { $0 + max(0, $1.unreadCount) }
+        let account = userDID
+        let unreadCountTotal = ChatUnreadBadge.total(mlsConversations.map {
+            (unread: $0.unreadCount,
+             isMuted: MLSConversationMuteStore.isMuted(accountDID: account, conversationID: $0.id))
+        })
         if mlsUnreadCount != unreadCountTotal {
             mlsUnreadCount = unreadCountTotal
             logger.debug("MLS unread count updated: \(unreadCountTotal)")

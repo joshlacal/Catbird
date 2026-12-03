@@ -329,6 +329,8 @@ struct ChatTabView: View {
     // items in section" crash when an update lands mid-transition).
     .id(appState.userDID)
     .listStyle(.plain)
+    // A conversation that moves (new message, send) slides to its new place.
+    .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
     .scrollContentBackground(.hidden)
     .modifier(DeviceApprovalTracking(model: deviceApproval))
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -1115,14 +1117,12 @@ struct ChatTabView: View {
   }
 
   private func toggleMLSMute(_ conversation: MLSConversationModel) {
-    let convoID = conversation.conversationID
-    let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-    let muteKey = "mls.mutedUntil.\(appState.userDID.lowercased()).\(convoID)"
-    if conversation.isMuted {
-      defaults.removeObject(forKey: muteKey)
-    } else {
-      defaults.set(Date.distantFuture.timeIntervalSince1970, forKey: muteKey)
-    }
+    MLSConversationMuteStore.setMuted(
+      until: conversation.isMuted ? nil : .distantFuture,
+      accountDID: appState.userDID,
+      conversationID: conversation.conversationID
+    )
+    appState.updateMLSUnreadCount()
     Task {
       await loadMLSConversations()
     }

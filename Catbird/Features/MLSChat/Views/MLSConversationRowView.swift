@@ -11,7 +11,7 @@ struct MLSConversationRowView: View {
   var lastMessage: MLSLastMessagePreview? = nil
 
   @Environment(AppState.self) private var appState
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
 
   private var hasUnread: Bool { unreadCount > 0 }
 
@@ -28,124 +28,71 @@ struct MLSConversationRowView: View {
     return ""
   }
 
+  private var previewText: String {
+    if let lastMessage {
+      if lastMessageSenderName.isEmpty { return lastMessage.text }
+      return String(
+        localized: "\(lastMessageSenderName): \(lastMessage.text)",
+        comment: "Conversation row preview with sender prefix. %1$@ is the sender's name, %2$@ is the message preview."
+      )
+    }
+    if let change = recentMemberChange { return change.text }
+    if conversation.joinMethod == .externalCommit {
+      return String(localized: "This device joined", comment: "Encrypted conversation row preview after this device joined by itself")
+    }
+    return String(localized: "No messages yet", comment: "Placeholder when a conversation has no messages")
+  }
+
+  private var draftText: String? {
+    ChatComposerDraftStore.shared.text(
+      for: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversation.conversationID)
+    )
+  }
+
   var body: some View {
-    HStack(spacing: DesignTokens.Spacing.base) {
-      // Composite avatar for group chat
+    ChatConversationRowLayout(
+      title: conversationTitle,
+      isEncrypted: true,
+      isMuted: conversation.isMuted,
+      unreadCount: unreadCount,
+      date: conversation.lastMessageAt,
+      draftText: draftText,
+      previewAccessibilityText: previewText
+    ) {
       MLSGroupAvatarView(
         participants: participants,
-        size: DesignTokens.Size.avatarLG,
+        size: AvatarSize.lg,
         groupAvatarData: conversation.avatarImageData,
         currentUserDID: appState.userDID
       )
-
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-        HStack(spacing: DesignTokens.Spacing.xs) {
-          Text(conversationTitle)
-            .designCallout()
-            .fontWeight(hasUnread ? .semibold : .regular)
-            .foregroundColor(.primary)
-            .lineLimit(1)
-
-          // E2EE indicator
-          Image(systemName: "lock.shield.fill")
-            .font(.system(size: 12))
-            .foregroundStyle(.green)
-            .accessibilityLabel("End-to-end encrypted")
-
-          if appState.mlsSyncIncompleteConversationIDs.contains(conversation.conversationID) {
-            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-              .font(.system(size: 12))
-              .foregroundStyle(.orange)
-              .accessibilityLabel("Couldn't update. Catbird will try again.")
-              .accessibilityIdentifier("mls-sync-incomplete-row")
-          }
-
-          Spacer()
-
-          // Unread count badge
-          if unreadCount > 0 {
-            ZStack {
-              Circle()
-                .fill(Color.accentColor)
-                .frame(width: 22, height: 22)
-              if unreadCount > 99 {
-                Text("99+", comment: "Badge label when unread message count exceeds 99")
-                  .font(.system(size: 11, weight: .bold))
-                  .foregroundColor(.white)
-              } else {
-                Text(unreadCount, format: .number)
-                  .font(.system(size: 11, weight: .bold))
-                  .foregroundColor(.white)
-              }
-            }
-            .accessibilityLabel(
-              Text(
-                "\(unreadCount) unread messages",
-                comment: "Accessibility label for unread message count badge. %lld is the number of unread messages."
-              )
-            )
-          } else if conversation.unacknowledgedMemberChanges > 0 {
-            ZStack {
-              Circle()
-                .fill(Color.accentColor)
-                .frame(width: 20, height: 20)
-              Text(conversation.unacknowledgedMemberChanges, format: .number)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(.white)
-            }
-            .accessibilityLabel(
-              Text(
-                "\(conversation.unacknowledgedMemberChanges) member changes",
-                comment: "Accessibility label for unacknowledged group membership changes badge. %lld is the number of changes."
-              )
-            )
-          }
-
-          if let timestamp = conversation.lastMessageAt {
-            Text(formatTimestamp(timestamp))
-              .designCaption()
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-              .foregroundColor(hasUnread ? .accentColor : .secondary)
-              .fontWeight(hasUnread ? .medium : .regular)
-          }
-        }
-
-        Group {
-          if let lastMessage {
-            if lastMessageSenderName.isEmpty {
-              Text(lastMessage.text)
-                .foregroundColor(.secondary)
-            } else {
-              Text(
-                "\(lastMessageSenderName): \(lastMessage.text)",
-                comment: "Conversation row preview with sender prefix. %1$@ is the sender's name, %2$@ is the message preview."
-              )
-                .foregroundColor(.secondary)
-            }
-          } else if let change = recentMemberChange {
-            Label(change.text, systemImage: change.icon)
-              .foregroundColor(change.color)
-          } else {
-            Group {
-              if conversation.joinMethod == .externalCommit {
-                Text("This device joined")
-              } else {
-                Text("No messages yet")
-              }
-            }
-            .foregroundColor(.secondary)
-          }
-        }
-        .designFootnote()
-        .lineLimit(2)
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    } titleAccessory: {
+      if appState.mlsSyncIncompleteConversationIDs.contains(conversation.conversationID) {
+        Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.semantic(.warning))
+          .accessibilityLabel(Text("Couldn’t update. Catbird will try again.", comment: "VoiceOver for the sync warning on an encrypted conversation row"))
+          .accessibilityIdentifier("mls-sync-incomplete-row")
+      }
+      if !hasUnread, conversation.unacknowledgedMemberChanges > 0 {
+        CatbirdBadge(
+          Text(conversation.unacknowledgedMemberChanges, format: .number),
+          systemImage: "person.2",
+          tone: .accent
+        )
+        .accessibilityLabel(
+          Text(
+            "\(conversation.unacknowledgedMemberChanges) member changes",
+            comment: "Accessibility label for unacknowledged group membership changes badge. %lld is the number of changes."
+          )
+        )
+      }
+    } preview: {
+      if lastMessage == nil, let change = recentMemberChange {
+        Label(change.text, systemImage: change.icon)
+      } else {
+        Text(previewText)
       }
     }
-    .spacingSM(.vertical)
-    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-    .alignmentGuide(.listRowSeparatorTrailing) { dimensions in dimensions.width }
     .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 
@@ -162,47 +109,6 @@ struct MLSConversationRowView: View {
     }
 
     return String(localized: "Secure Chat", comment: "Fallback title for an unnamed encrypted chat")
-  }
-
-  private func formatTimestamp(_ date: Date) -> String {
-    MLSRowTimestampFormatter.format(date)
-  }
-}
-
-@MainActor
-private enum MLSRowTimestampFormatter {
-  private static var cachedDayBucket: Int = -1
-  private static var cacheByMinute: [Int: String] = [:]
-
-  static func format(_ date: Date, now: Date = Date()) -> String {
-    let calendar = Calendar.autoupdatingCurrent
-    let todayStart = Int(calendar.startOfDay(for: now).timeIntervalSince1970)
-    if todayStart != cachedDayBucket {
-      cachedDayBucket = todayStart
-      cacheByMinute.removeAll(keepingCapacity: true)
-    }
-
-    let minuteKey = Int(date.timeIntervalSince1970 / 60)
-    if let cached = cacheByMinute[minuteKey] {
-      return cached
-    }
-
-    let formatted: String
-    if calendar.isDateInToday(date) {
-      formatted = date.formatted(date: .omitted, time: .shortened)
-    } else if calendar.isDateInYesterday(date) {
-      formatted = String(localized: "Yesterday", comment: "Relative date label for messages sent yesterday")
-    } else if let dayDiff = calendar.dateComponents([.day], from: date, to: now).day, dayDiff >= 0, dayDiff < 7 {
-      formatted = date.formatted(.dateTime.weekday(.wide))
-    } else {
-      formatted = date.formatted(date: .numeric, time: .omitted)
-    }
-
-    if cacheByMinute.count >= 512 {
-      cacheByMinute.removeAll(keepingCapacity: true)
-    }
-    cacheByMinute[minuteKey] = formatted
-    return formatted
   }
 }
 

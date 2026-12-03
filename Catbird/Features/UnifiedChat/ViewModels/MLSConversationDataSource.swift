@@ -165,6 +165,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var lastMarkedReadSeq: Int64 = 0
   @ObservationIgnored private var remoteReadProgress = MLSRemoteReadProgress()
   @ObservationIgnored private var hasFetchedInitialReadState = false
+  /// Who decides when this conversation is read. See `MLSReadStatePolicy`.
+  @ObservationIgnored var readStatePolicy = MLSReadStatePolicy.platformDefault
+  /// Set by the transcript's read gate while it may mark arrivals read.
+  @ObservationIgnored private var transcriptReadEligible = false
+  /// Newest sequence loaded, for the read gate's next trigger.
+  @ObservationIgnored private var pendingReadSeq: Int64 = 0
 
   @ObservationIgnored private var observationID = UUID()
   @ObservationIgnored private var isObservingCoordinator = false
@@ -681,11 +687,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
        coordinator.changeRevision == revBeforeSync,
        coordinator.darwinWakeupCount == darwinBeforeSync
     {
-      await performRemoteReadAckIfNeeded(
-        maxSeq: maxLoadedSeq,
-        using: coordinator,
-        observationID: currentObservation
-      )
+      if mayMarkReadNow(maxSeq: maxLoadedSeq) {
+        await performRemoteReadAckIfNeeded(
+          maxSeq: maxLoadedSeq,
+          using: coordinator,
+          observationID: currentObservation
+        )
+      }
       return
     }
 
@@ -805,6 +813,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       guard self.observationID == observationID, refreshRequest == request else { return }
 
       let maxSeq = window.rows.lazy.map(\.seq).max() ?? 0
+      pendingReadSeq = max(pendingReadSeq, maxSeq)
 
       // Fast no-op check: when a self-send or duplicate wake already updated in-memory rows
       // identically, skip rebuilding adapters and avoid redundant @Observable churn.
@@ -813,11 +822,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
          window.hasMore == hasMoreMessages,
          rowsMatchLoadedSnapshot(window.rows)
       {
-        if maxSeq > lastMarkedReadSeq {
+        if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
           await markReadLocally(through: maxSeq, using: coordinator)
         }
         await enrichMissingProfilesIfNeeded(observationID: observationID)
-        if allowRemoteReadAck {
+        if allowRemoteReadAck, mayMarkReadNow(maxSeq: maxSeq) {
           await performRemoteReadAckIfNeeded(maxSeq: maxSeq, using: coordinator, observationID: observationID)
         }
         return
@@ -852,11 +861,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           if hasNewIncoming {
             CatbirdFeedback.play(.messageReceived)
           }
-          if maxSeq > lastMarkedReadSeq {
+          if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
             await markReadLocally(through: maxSeq, using: coordinator)
           }
           await enrichMissingProfilesIfNeeded(observationID: observationID)
-          if allowRemoteReadAck {
+          if allowRemoteReadAck, mayMarkReadNow(maxSeq: maxSeq) {
             await performRemoteReadAckIfNeeded(maxSeq: maxSeq, using: coordinator, observationID: observationID)
           }
           return
@@ -904,7 +913,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
       // Clear the unread count before anything slow below, so leaving the conversation
       // quickly still leaves it read.
-      if maxSeq > lastMarkedReadSeq {
+      if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
         await markReadLocally(through: maxSeq, using: coordinator)
       }
 
@@ -912,7 +921,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       // which can take seconds on a slow delivery service.
       await enrichMissingProfilesIfNeeded(observationID: observationID)
 
-      if allowRemoteReadAck {
+      if allowRemoteReadAck, mayMarkReadNow(maxSeq: maxSeq) {
         await performRemoteReadAckIfNeeded(maxSeq: maxSeq, using: coordinator, observationID: observationID)
       }
     } catch {
@@ -939,6 +948,36 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     }
     return true
+  }
+
+  // MARK: - Read State
+
+  /// Whether a load or refresh may mark rows through `maxSeq` read and acknowledge
+  /// them. With an empty window (`maxSeq == 0`) the remote step only fetches the
+  /// stored read state, which marks nothing, so it always runs.
+  private func mayMarkReadNow(maxSeq: Int64) -> Bool {
+    switch readStatePolicy {
+    case .automatic: return true
+    case .transcriptDriven: return transcriptReadEligible || maxSeq == 0
+    }
+  }
+
+  func setTranscriptReadEligible(_ eligible: Bool) {
+    transcriptReadEligible = eligible
+  }
+
+  /// The same local mark and remote acknowledgement a refresh performs, run when
+  /// the transcript's read gate fires instead of whenever rows load.
+  func markTranscriptRead() async {
+    guard readStatePolicy == .transcriptDriven, let coordinator = activeCoordinator else { return }
+    let seq = max(pendingReadSeq, maxLoadedSeq)
+    guard seq > 0 else { return }
+    let currentObservation = observationID
+    if seq > lastMarkedReadSeq {
+      await markReadLocally(through: seq, using: coordinator)
+    }
+    guard observationID == currentObservation else { return }
+    await performRemoteReadAckIfNeeded(maxSeq: seq, using: coordinator, observationID: currentObservation)
   }
 
   private func performRemoteReadAckIfNeeded(
