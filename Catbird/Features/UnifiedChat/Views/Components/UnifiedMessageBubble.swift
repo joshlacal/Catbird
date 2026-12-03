@@ -15,59 +15,52 @@ enum UnifiedMessageGroupPosition: Sendable {
   var showsAvatar: Bool { isLastInGroup }
 }
 
+/// Run grouping for callers that ask about one message at a time. The iOS
+/// transcript builds a `ChatTranscriptPlan` instead, which applies the same rule.
 enum UnifiedMessageGrouping {
-  private static let defaultMaxGap: TimeInterval = 5 * 60
-
   static func groupPosition<Message: UnifiedChatMessage>(
     for messageID: String,
-    in messages: [Message],
-    maxGap: TimeInterval = defaultMaxGap
+    in messages: [Message]
   ) -> UnifiedMessageGroupPosition {
     // Items are keyed by diffableID (stable across the pending→confirmed send
     // handover); fall back to the real id for callers that pass it directly.
     guard let index = messages.firstIndex(where: { $0.diffableID == messageID || $0.id == messageID })
     else { return .single }
-    return groupPosition(for: index, in: messages, maxGap: maxGap)
+    return groupPosition(for: index, in: messages)
   }
 
   static func groupPosition<Message: UnifiedChatMessage>(
     for index: Int,
     in messages: [Message],
-    maxGap: TimeInterval = defaultMaxGap
+    calendar: Calendar = .current
   ) -> UnifiedMessageGroupPosition {
     guard messages.indices.contains(index) else { return .single }
-
     let current = messages[index]
+    let joinsPrevious = index > messages.startIndex
+      && canGroup(messages[index - 1], current, calendar: calendar)
+    let joinsNext = index + 1 < messages.endIndex
+      && canGroup(current, messages[index + 1], calendar: calendar)
+    return UnifiedMessageGroupPosition(joinsPrevious: joinsPrevious, joinsNext: joinsNext)
+  }
 
-    let prevIsGrouped: Bool = {
-      guard index > messages.startIndex else { return false }
-      return canGroup(messages[index - 1], current, maxGap: maxGap)
-    }()
-
-    let nextIsGrouped: Bool = {
-      let nextIndex = index + 1
-      guard messages.indices.contains(nextIndex) else { return false }
-      return canGroup(current, messages[nextIndex], maxGap: maxGap)
-    }()
-
-    switch (prevIsGrouped, nextIsGrouped) {
-    case (false, false): return .single
-    case (false, true): return .first
-    case (true, true): return .middle
-    case (true, false): return .last
-    }
+  /// System events, collapsed system groups, history boundaries and tombstones
+  /// stand alone and end the runs on either side of them.
+  static func joinsRuns<Message: UnifiedChatMessage>(_ message: Message) -> Bool {
+    !message.isSystemMessage && !message.isSystemGroup && !message.isTombstone
+      && !message.id.hasPrefix("hb-")
   }
 
   private static func canGroup<Message: UnifiedChatMessage>(
     _ earlier: Message,
     _ later: Message,
-    maxGap: TimeInterval
+    calendar: Calendar
   ) -> Bool {
+    guard joinsRuns(earlier), joinsRuns(later) else { return false }
     guard earlier.senderID == later.senderID else { return false }
     guard earlier.isFromCurrentUser == later.isFromCurrentUser else { return false }
-
-    let gap = abs(later.sentAt.timeIntervalSince(earlier.sentAt))
-    return gap <= maxGap
+    return !ChatTimestampSeparatorRule.needsSeparator(
+      previous: earlier.sentAt, current: later.sentAt, calendar: calendar
+    )
   }
 }
 
@@ -94,14 +87,17 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   /// the other person in the title.
   var showSenderName: Bool = true
   var groupPosition: UnifiedMessageGroupPosition = .single
+  /// True for the newest outgoing message, which shows "Sending…", "Sent" and so on.
+  var ownsStatusLine: Bool = false
+  /// Tapping the bubble shows its exact time underneath; nil turns that off.
+  var timeReveal: ChatTimeRevealModel?
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
 
   @State private var bubbleGlobalFrame: CGRect = .zero
   @State private var showingMLSErrorDetails = false
-  private let cornerRadius: CGFloat = 18
-  private let maxBubbleWidth: CGFloat = 280
+  private let maxBubbleWidth: CGFloat = ChatBubbleWidth.maximum
 
   private var mlsMessageTextIdentifier: String? {
     guard message is MLSMessageAdapter else { return nil }
@@ -124,16 +120,37 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     }
   }
 
-  /// A media-only shared post shows its own Radius.md card chrome (`.catbirdCard(.embed)`),
-  /// so the surface clips to that radius instead of trimming the card's hairline.
-  private var surfaceCornerRadius: CGFloat {
-    guard isMediaOnly, let embed = message.embed else { return cornerRadius }
-    switch embed {
-    case .blueskyRecord, .post:
-      return Radius.md.value
-    default:
-      return cornerRadius
+  /// A few emoji and nothing else draw large without a bubble. A reply, an
+  /// embed or an edited marker keeps the bubble.
+  private var isEmojiOnly: Bool {
+    guard !message.isTombstone, !message.isEdited else { return false }
+    guard message.replyContext == nil, message.embed == nil else { return false }
+    if (message as? MLSMessageAdapter)?.debugInfo != nil { return false }
+    return ChatEmojiOnlyText.isEmojiOnly(message.text)
+  }
+
+  /// Text, image and GIF bubbles take the grouped run shape. A media-only shared
+  /// post shows its own Radius.md card chrome (`.catbirdCard(.embed)`), so the
+  /// surface keeps that uniform radius and the card's hairline stays even.
+  private var surfaceCorners: ChatBubbleCorners {
+    if isMediaOnly, let embed = message.embed {
+      switch embed {
+      case .blueskyRecord, .post:
+        return .uniform(.md)
+      default:
+        break
+      }
     }
+    return .grouped(position: groupPosition, isOutgoing: message.isFromCurrentUser)
+  }
+
+  private var isTimeExpanded: Bool {
+    timeReveal?.isExpanded(message.diffableID) ?? false
+  }
+
+  private var status: ChatMessageStatus? {
+    guard message.isFromCurrentUser, !message.isTombstone else { return nil }
+    return ChatMessageStatus.resolve(message.sendState, ownsStatusLine: ownsStatusLine)
   }
 
   var body: some View {
@@ -155,26 +172,27 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         .padding(.vertical, 4)
       }
     } else {
-      HStack(alignment: .bottom, spacing: 8) {
-        if message.isFromCurrentUser {
-          Spacer(minLength: 50)
-          messageContent
-        } else {
-          if showSenderInfo {
-            if groupPosition.showsAvatar {
-              avatarView
-            } else {
-              avatarPlaceholderSpacer
-            }
+      // Tight inside a run, a clear gap between runs.
+      ChatMessageRowLayout(
+        isOutgoing: message.isFromCurrentUser,
+        avatarColumnWidth: showsAvatarColumn ? AvatarSize.sm : 0
+      ) {
+        if showsAvatarColumn {
+          if groupPosition.showsAvatar {
+            avatarView
+          } else {
+            avatarPlaceholderSpacer
           }
-          messageContent
-          Spacer(minLength: 50)
         }
+        messageContent
       }
-      .padding(.horizontal, 12)
-      .padding(.top, groupPosition.isFirstInGroup ? 4 : 1)
-      .padding(.bottom, groupPosition.isLastInGroup ? 4 : 1)
+      .padding(.top, groupPosition.isFirstInGroup ? Space.sm : 0)
+      .padding(.bottom, groupPosition.isLastInGroup ? Space.xs : Space.hairline)
     }
+  }
+
+  private var showsAvatarColumn: Bool {
+    showSenderInfo && !message.isFromCurrentUser
   }
 
   // MARK: - Avatar
@@ -195,7 +213,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             placeholderAvatar
           }
         }
-        .frame(width: 32, height: 32)
+        .frame(width: AvatarSize.sm, height: AvatarSize.sm)
         .clipShape(Circle())
       } else {
         placeholderAvatar
@@ -225,13 +243,13 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     let sender = message.isFromCurrentUser
       ? String(localized: "You", comment: "Sender label for the current user's own message")
       : (message.senderDisplayName ?? "")
-    let time = message.sentAt.formatted(date: .omitted, time: .shortened)
+    let time = ChatTimestampFormatter.label(for: message.sentAt)
     return [sender, message.text, time].filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
   private var avatarPlaceholderSpacer: some View {
     Color.clear
-      .frame(width: 32, height: 32)
+      .frame(width: AvatarSize.sm, height: AvatarSize.sm)
   }
 
   private var accessibleMoreActions: (() -> Void)? {
@@ -257,7 +275,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     #if os(iOS)
     content.background {
       if let onContextMenuAnchor {
-        ChatMessageContextMenuAnchor(cornerRadius: surfaceCornerRadius, onUpdate: onContextMenuAnchor)
+        ChatMessageContextMenuAnchor(corners: surfaceCorners, onUpdate: onContextMenuAnchor)
       }
     }
     #else
@@ -269,7 +287,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 
   @ViewBuilder
   private var messageContent: some View {
-    VStack(alignment: message.isFromCurrentUser ? .trailing : .leading, spacing: 4) {
+    VStack(alignment: message.isFromCurrentUser ? .trailing : .leading, spacing: Space.xs) {
       // Sender name for group chats
       // Whether the row exists is decided from data known at first render; a
       // name that resolves later fills the reserved line instead of resizing it.
@@ -286,12 +304,18 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         bubbleContent
           .bubbleBackground(
             isCurrentUser: message.isFromCurrentUser,
-            cornerRadius: cornerRadius,
+            corners: surfaceCorners,
             colorScheme: colorScheme,
             themeManager: appState.themeManager,
-            showFill: !isMediaOnly
+            showFill: !isMediaOnly && !isEmojiOnly
           )
-          .clipShape(RoundedRectangle(cornerRadius: surfaceCornerRadius, style: .continuous))
+          .clipShape(ChatBubbleShape(corners: surfaceCorners))
+          // Plain bubble chrome toggles the exact time. Links, reply previews,
+          // shared posts, media and voice controls handle their own taps first.
+          .gesture(
+            TapGesture().onEnded { timeReveal?.toggle(message.diffableID) },
+            including: timeReveal == nil || message.isTombstone ? .subviews : .all
+          )
       )
       let gesturedSurface = SwipeToReplyContainer(
         isFromCurrentUser: message.isFromCurrentUser,
@@ -348,75 +372,31 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         )
       }
 
-      // Timestamp and status
-      if groupPosition.isLastInGroup {
-        HStack(spacing: 4) {
-          Text(message.sentAt, style: .time)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(.secondary)
+      messageFooter
+    }
+    .catbirdAnimation(Motion.enter, value: isTimeExpanded)
+  }
 
-          if message.isEdited {
-            Text("(edited)")
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-          }
-
-          if message.isFromCurrentUser {
-            // Fixed-width slot: the indicator changing (clock → blank → read
-            // checks) must never shift the timestamp row's layout.
-            sendStateIndicator
-              .frame(width: 16, alignment: .leading)
-              .animation(.easeInOut(duration: 0.18), value: message.sendState)
-          }
+  /// The exact time (when revealed), the edited marker and the status line.
+  @ViewBuilder
+  private var messageFooter: some View {
+    if isTimeExpanded || message.isEdited {
+      HStack(spacing: Space.xs) {
+        if isTimeExpanded {
+          Text(verbatim: ChatTimestampFormatter.label(for: message.sentAt))
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+        if message.isEdited {
+          Text("Edited", comment: "Marker under a chat message that was edited after sending.")
         }
       }
-
-      // Status & retry affordance for in-flight / failed states
-      if message.isFromCurrentUser {
-        switch message.sendState {
-        case .retrying(let attempt, let nextAttemptAt, let reason):
-          HStack(spacing: 4) {
-            Image(systemName: "arrow.clockwise")
-              .appFont(AppTextRole.caption2)
-            let remaining = max(1, Int(ceil(nextAttemptAt.timeIntervalSinceNow)))
-            Text(
-              "\(reason) (retrying in \(remaining)s, attempt \(attempt))",
-              comment: "Status below an outgoing message being retried. %1$@ is the reason, %2$lld is seconds remaining, %3$lld is attempt number."
-            )
-              .appFont(AppTextRole.caption)
-          }
-          .foregroundStyle(.secondary)
-          .accessibilityLabel("Retrying message send: \(reason)")
-
-        case .waitingForPeer(let reason):
-          HStack(spacing: 4) {
-            Image(systemName: "person.crop.circle.badge.clock")
-              .appFont(AppTextRole.caption2)
-            Text(reason)
-              .appFont(AppTextRole.caption)
-          }
-          .foregroundStyle(.orange)
-          .accessibilityLabel("Waiting for peer device action: \(reason)")
-
-        case .failed(let reason):
-          Button {
-            onRetry?()
-          } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "exclamationmark.circle.fill")
-              Text("Not delivered: \(reason). Tap to retry.")
-            }
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.red)
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Message failed to send: \(reason)")
-          .accessibilityHint("Tap to retry sending this message")
-
-        default:
-          EmptyView()
-        }
-      }
+      .appFont(AppTextRole.caption2)
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, Space.xs)
+    }
+    if let status {
+      ChatMessageStatusLine(status: status, onRetry: onRetry)
+        .padding(.horizontal, Space.xs)
     }
   }
 
@@ -433,8 +413,8 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       return false
     }()
 
-    let horizontalPadding: CGFloat = isMediaOnly ? 0 : (isAudioOnly ? 4 : 14)
-    let verticalPadding: CGFloat = isMediaOnly ? 0 : (isAudioOnly ? 4 : 10)
+    let horizontalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? 4 : 14)
+    let verticalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? 4 : 10)
 
     let bubble = BubbleWidthLimiter(maxWidth: maxBubbleWidth) {
       VStack(alignment: .leading, spacing: 8) {
@@ -478,7 +458,12 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         }
 
         // Message text
-        if !message.isTombstone, !message.text.isEmpty {
+        if isEmojiOnly {
+          Text(verbatim: message.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            .appFont(AppTextRole.largeTitle)
+            .fixedSize()
+            .accessibilityIdentifier("chat.message.emojiOnly")
+        } else if !message.isTombstone, !message.text.isEmpty {
           let messageTextView = ChatRichTextView(
             attributedText: message.attributedText,
             isCurrentUser: message.isFromCurrentUser
@@ -629,43 +614,6 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
     }
   }
 
-  // MARK: - Send State Indicator
-
-  @ViewBuilder
-  private var sendStateIndicator: some View {
-    switch message.sendState {
-    case .sending:
-      Image(systemName: "clock")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.secondary)
-        .symbolEffect(.pulse)
-    case .retrying:
-      Image(systemName: "arrow.clockwise")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.orange)
-        .symbolEffect(.rotate)
-    case .waitingForPeer:
-      Image(systemName: "person.crop.circle.badge.clock")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.orange)
-    case .sent, .delivered:
-      EmptyView()
-    case .read:
-      Image(systemName: "checkmark")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(Color.accentColor)
-        .overlay {
-          Image(systemName: "checkmark")
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(Color.accentColor)
-            .offset(x: 4)
-        }
-    case .failed:
-      Image(systemName: "exclamationmark.circle.fill")
-        .appFont(AppTextRole.caption2)
-        .foregroundStyle(.red)
-    }
-  }
 }
 
 // MARK: - Layout Helpers
@@ -933,14 +881,14 @@ private extension View {
   @ViewBuilder
   func bubbleBackground(
     isCurrentUser: Bool,
-    cornerRadius: CGFloat,
+    corners: ChatBubbleCorners,
     colorScheme: ColorScheme,
     themeManager: ThemeManager,
     showFill: Bool = true
   ) -> some View {
     if showFill {
       self.background(
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ChatBubbleShape(corners: corners)
           .fill(
             isCurrentUser
               ? Color.accentColor

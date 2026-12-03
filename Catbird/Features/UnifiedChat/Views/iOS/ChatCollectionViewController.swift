@@ -30,7 +30,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   private enum Item: Hashable {
     case message(id: String)
-    case dateSeparator(Date)
+    case timeSeparator(messageID: String, date: Date)
     case typingIndicator(TypingAvatarItem)
     case historyBoundary(id: String, text: String)
 
@@ -39,9 +39,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       case .message(let id):
         hasher.combine(0)
         hasher.combine(id)
-      case .dateSeparator(let date):
+      case .timeSeparator(let messageID, _):
         hasher.combine(1)
-        hasher.combine(date)
+        hasher.combine(messageID)
       case .typingIndicator:
         hasher.combine(2)
       case .historyBoundary(let id, _):
@@ -53,7 +53,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     static func == (lhs: Item, rhs: Item) -> Bool {
       switch (lhs, rhs) {
       case (.message(let a), .message(let b)): return a == b
-      case (.dateSeparator(let a), .dateSeparator(let b)): return a == b
+      case (.timeSeparator(let a, let dateA), .timeSeparator(let b, let dateB)):
+        return a == b && dateA == dateB
       case (.typingIndicator, .typingIndicator): return true
       case (.historyBoundary(let a, _), .historyBoundary(let b, _)): return a == b
       default: return false
@@ -94,7 +95,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private let embedPrefetchAdmission = ChatEmbedPrefetchAdmission()
   private var embedPrefetchTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
   private var lastMessageSignaturesByID: [String: String] = [:]
-  private var cachedGroupPositionsByID: [String: UnifiedMessageGroupPosition] = [:]
+  /// Separators, run positions and status-line owner for the current messages.
+  private var transcriptPlan = ChatTranscriptPlan.empty
+  /// The one message whose exact time is showing under its bubble, if any.
+  private let timeReveal = ChatTimeRevealModel()
+  private var backgroundTap: ChatTranscriptBackgroundTap?
   private var lastSnapshotItems: [Item] = []
   private var lastOldestMessageID: String?
   private var lastMessageCount: Int = 0
@@ -389,6 +394,23 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
     view.addSubview(collectionView)
     setContentScrollView(collectionView, for: [.top, .bottom])
+
+    let backgroundTap = ChatTranscriptBackgroundTap { [weak self] point, view in
+      self?.transcriptTapped(at: point, in: view)
+    }
+    backgroundTap.attach(to: collectionView)
+    self.backgroundTap = backgroundTap
+  }
+
+  /// A tap outside the bubble whose time is showing closes it. Taps on any
+  /// bubble are left to that bubble, which toggles its own time.
+  private func transcriptTapped(at point: CGPoint, in view: UIView) {
+    guard timeReveal.expandedMessageID != nil else { return }
+    let hitsBubble = messageMenuAnchors.values.contains { reference in
+      guard let anchor = reference.view, anchor.window != nil else { return false }
+      return anchor.convert(anchor.bounds, to: view).contains(point)
+    }
+    if !hitsBubble { timeReveal.collapse() }
   }
   private func setupNewMessagesPill() {
     view.addSubview(newMessagesPillButton)
@@ -483,9 +505,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               onRetry: { [weak self] in
                 self?.onRetryMessage?(messageID)
               },
-              showSenderName: (self.dataSource as? BlueskyConversationDataSource)?.isGroupConversation ?? true,
-              groupPosition: self.cachedGroupPositionsByID[messageID]
-                ?? UnifiedMessageGrouping.groupPosition(for: messageID, in: self.dataSource.messages)
+              // Names and avatars label runs only in group chats; a 1:1 chat
+              // already names the other person in its title.
+              showSenderInfo: self.dataSource.isGroupConversation,
+              showSenderName: self.dataSource.isGroupConversation,
+              groupPosition: self.transcriptPlan.position(for: messageID),
+              ownsStatusLine: self.transcriptPlan.ownsStatusLine(messageID),
+              timeReveal: self.timeReveal
             )
             // Quoted posts and avatars in a bubble read the moderation policy from
             // the environment; without it they would use the fail-closed policy.
@@ -498,7 +524,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       .margins(.all, 0)
     }
 
-    let dateSeparatorRegistration = UICollectionView.CellRegistration<ChatTranscriptCell, Date> {
+    let timeSeparatorRegistration = UICollectionView.CellRegistration<ChatTranscriptCell, Date> {
       [weak self] cell, _, date in
       cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
       cell.selectedBackgroundView = nil
@@ -506,11 +532,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
-          let label = Text(date, format: .dateTime.month().day().year())
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, Space.sm)
+          let label = ChatTimestampSeparatorView(date: date)
           if let appState {
             label.applyAppStateEnvironment(appState)
           } else {
@@ -568,9 +590,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           for: indexPath,
           item: id
         )
-      case .dateSeparator(let date):
+      case .timeSeparator(_, let date):
         return collectionView.dequeueConfiguredReusableCell(
-          using: dateSeparatorRegistration,
+          using: timeSeparatorRegistration,
           for: indexPath,
           item: date
         )
@@ -643,6 +665,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           _ = dataSource.showsTypingIndicator
           _ = dataSource.typingParticipantAvatarURL
           _ = dataSource.scrollToBottomTrigger
+          _ = dataSource.isGroupConversation
         } onChange: {
           wakeup.fire()
         }
@@ -759,7 +782,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         switch item {
         case .message(let id), .historyBoundary(let id, _):
           return reconfiguringMessageIDs.contains(id)
-        case .dateSeparator, .typingIndicator:
+        case .timeSeparator, .typingIndicator:
           return false
         }
       }
@@ -1015,29 +1038,28 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     UnifiedChatRenderSignature.messageSignature(for: message)
   }
   
+  /// Call after `currentSnapshotItems()`, which rebuilds the transcript plan.
   private func currentMessageSignaturesByID() -> [String: String] {
     var signatures: [String: String] = [:]
-    var positions: [String: UnifiedMessageGroupPosition] = [:]
     let messages = dataSource.messages
+    let isGroup = dataSource.isGroupConversation
     signatures.reserveCapacity(messages.count)
-    positions.reserveCapacity(messages.count * 2)
-    for (index, message) in messages.enumerated() {
-      // Group position decides the time-underneath row and avatar visibility,
-      // and it changes for NEIGHBORS when a message is appended (the previous
-      // last-in-group loses its timestamp row). Bake it into the signature so
-      // those cells reconfigure the moment their grouping changes, not at some
-      // later unrelated update.
-      let position = UnifiedMessageGrouping.groupPosition(for: index, in: messages)
-      positions[message.diffableID] = position
-      if message.id != message.diffableID {
-        positions[message.id] = position
-      }
-      signatures[message.diffableID] = signature(for: message) + "|\(position)"
+    for message in messages {
+      // A row's look depends on its neighbours too: appending a message moves
+      // the previous one's corners and the status line. Those inputs are part
+      // of the signature so affected rows reconfigure in the same update.
+      let id = message.diffableID
+      signatures[id] = UnifiedChatRenderSignature.rowSignature(
+        messageSignature: signature(for: message),
+        position: transcriptPlan.position(for: id),
+        ownsStatusLine: transcriptPlan.ownsStatusLine(id),
+        isGroupConversation: isGroup,
+        isTimeExpanded: timeReveal.isExpanded(id)
+      )
     }
-    cachedGroupPositionsByID = positions
     return signatures
   }
-  
+
   private func messageMenuIdentity(messageID: String) -> ChatMessageMenuIdentity {
     ChatMessageMenuIdentity(
       messageID: messageID,
@@ -1267,8 +1289,9 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           ) else { return nil }
     let parameters = UIPreviewParameters()
     parameters.backgroundColor = .clear
-    parameters.visiblePath = UIBezierPath(
-      roundedRect: CGRect(origin: .zero, size: anchor.rect.size), cornerRadius: anchor.view.cornerRadius
+    parameters.visiblePath = ChatBubbleShape.bezierPath(
+      in: CGRect(origin: .zero, size: anchor.rect.size), corners: anchor.view.corners,
+      isRightToLeft: anchor.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     )
     let target = UIPreviewTarget(
       container: anchor.cell.contentView,
@@ -1399,34 +1422,22 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     present(host, animated: true)
   }
 
+  /// Rebuilds the transcript plan and returns the rows it lays out.
   private func currentSnapshotItems() -> [Item] {
-    var items: [Item] = []
-    var seenDays = Set<Date>()
     dayStartCache.use(Calendar.current)
-
-    // Messages in chronological order (oldest first, newest last)
-    var seenMessageIDs = Set<String>()
-    for message in dataSource.messages {
-      guard seenMessageIDs.insert(message.diffableID).inserted else {
-        chatLogger.warning("Duplicate message ID skipped in snapshot: \(message.diffableID)")
-        continue
-      }
-      let messageDay = dayStartCache.startOfDay(for: message.sentAt)
-      if seenDays.insert(messageDay).inserted {
-        items.append(.dateSeparator(messageDay))
-      }
-      // Render history boundary markers as inline system pills
-      if message.id.hasPrefix("hb-") {
-        items.append(.historyBoundary(id: message.id, text: message.text))
-      } else {
-        items.append(.message(id: message.diffableID))
+    transcriptPlan = ChatTranscriptPlan.build(messages: dataSource.messages) { [self] date in
+      dayStartCache.startOfDay(for: date)
+    }
+    var items: [Item] = transcriptPlan.entries.map { entry in
+      switch entry {
+      case .timeSeparator(let messageID, let date): return .timeSeparator(messageID: messageID, date: date)
+      case .historyBoundary(let id, let text): return .historyBoundary(id: id, text: text)
+      case .message(let id): return .message(id: id)
       }
     }
-
     if dataSource.showsTypingIndicator {
       items.append(.typingIndicator(TypingAvatarItem(avatarURL: dataSource.typingParticipantAvatarURL)))
     }
-
     return items
   }
 

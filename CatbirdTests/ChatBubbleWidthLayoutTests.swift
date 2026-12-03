@@ -251,5 +251,55 @@ final class ChatBubbleWidthLayoutTests: XCTestCase {
     }
     func close() { window.isHidden = true; window.rootViewController = nil }
   }
+
+  // MARK: - Transcript width rule
+
+  /// The message row offers its bubble 75% of the transcript width, capped at
+  /// 420 points, and places it on the sender's side.
+  func testRowCapsBubbleAtThreeQuartersOfTranscriptWidth() async throws {
+    for (rowWidth, expected) in [(CGFloat(402), CGFloat(301.5)), (900, 420)] {
+      for isOutgoing in [true, false] {
+        let probe = Probe()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: rowWidth, height: 400)
+        let host = UIHostingController(rootView: RowScreen(isOutgoing: isOutgoing, probe: probe))
+        host.safeAreaRegions = []
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<6 {
+          window.layoutIfNeeded()
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        let bubble = try XCTUnwrap(probe.frames["bubble"])
+        XCTAssertEqual(bubble.width, expected, accuracy: 0.5, "row width \(rowWidth)")
+        if isOutgoing {
+          XCTAssertEqual(bubble.maxX, rowWidth - Space.md, accuracy: 0.5)
+        } else {
+          XCTAssertEqual(bubble.minX, Space.md, accuracy: 0.5)
+        }
+      }
+    }
+  }
+
+  private struct RowScreen: View {
+    let isOutgoing: Bool
+    let probe: Probe
+    var body: some View {
+      VStack(spacing: 0) {
+        ChatMessageRowLayout(isOutgoing: isOutgoing, avatarColumnWidth: 0) {
+          BubbleWidthLimiter(maxWidth: ChatBubbleWidth.maximum) {
+            // Wider than any cap, so the limiter must clamp it.
+            Color.clear.frame(minWidth: 0, idealWidth: 2_000, minHeight: 20, idealHeight: 20)
+          }
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            probe.record(frame: $0, name: "bubble")
+          }
+        }
+        Spacer(minLength: 0)
+      }
+    }
+  }
 }
 #endif

@@ -62,6 +62,9 @@ struct MessagesViewportValidationFixture: View {
       _presentationLargeText = State(initialValue:
         ProcessInfo.processInfo.arguments.contains("--chat-message-presentation-large-text"))
     }
+    if MessagesBubblesFixtureScript.isEnabled {
+      fixtureSource.configureBubbles()
+    }
     if Self.isComposerAlignmentFixture {
       switch Self.composerScenario {
       case "hi", "accessibility3": fixtureSource.draftText = "hi"
@@ -363,8 +366,8 @@ private struct MessagesViewportFixtureMessage: UnifiedChatMessage {
   let senderID: String
   let senderDisplayName: String?
   var senderAvatarURL: URL? { nil }
-  // One timestamp intentionally yields one date separator in the real snapshot.
-  let sentAt = Date(timeIntervalSince1970: 1_780_000_000)
+  // One timestamp intentionally yields one separator in the real snapshot.
+  var sentAt = Date(timeIntervalSince1970: 1_780_000_000)
   let isFromCurrentUser: Bool
   var reactions: [UnifiedReaction] = []
   var embed: UnifiedEmbed?
@@ -373,7 +376,7 @@ private struct MessagesViewportFixtureMessage: UnifiedChatMessage {
   var isTombstone = false
   var isSystemMessage = false
   var replyContext: UnifiedMessageReplyContext?
-  var sendState: MessageSendState { .sent }
+  var sendState: MessageSendState = .sent
 }
 
 @MainActor @Observable
@@ -384,6 +387,7 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
   var isLoading: Bool { false }
   var error: Error? { nil }
   var hasMoreMessages: Bool { false }
+  var isGroupConversation = false
   var localRevision = 0
   var sendCallbackCount = 0
   var presentationScenario: String?
@@ -434,6 +438,27 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
       senderDID: "did:plc:messagesviewportfixture", isFromCurrentUser: true, reactedAt: nil))
   }
   func deleteMessage(messageID: String) async {}
+
+  // MARK: Bubbles scenario
+
+  /// Replaces the transcript with `MessagesBubblesFixtureScript`'s rows.
+  func configureBubbles() {
+    isGroupConversation = MessagesBubblesFixtureScript.isGroup
+    messages = MessagesBubblesFixtureScript.rows().map { row in
+      var message = MessagesViewportFixtureMessage(
+        id: row.id,
+        text: row.text,
+        senderID: row.senderID,
+        senderDisplayName: row.senderName.isEmpty ? nil : row.senderName,
+        isFromCurrentUser: row.isOutgoing
+      )
+      message.sentAt = row.sentAt
+      message.sendState = row.sendState
+      message.isSystemMessage = row.kind == .system
+      message.isTombstone = row.kind == .tombstone
+      return message
+    }
+  }
 
   // MARK: Motion scenario
 

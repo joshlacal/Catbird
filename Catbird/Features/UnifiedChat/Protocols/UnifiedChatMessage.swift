@@ -261,19 +261,9 @@ extension UnifiedMessageGrouping {
   /// keyed by both `diffableID` and `id` so cell configuration avoids O(N) scans per cell.
   static func groupPositions<Message: UnifiedChatMessage>(
     for messages: [Message],
-    maxGap: TimeInterval = 5 * 60
+    calendar: Calendar = .current
   ) -> [String: UnifiedMessageGroupPosition] {
     guard !messages.isEmpty else { return [:] }
-    var positions: [String: UnifiedMessageGroupPosition] = [:]
-    positions.reserveCapacity(messages.count * 2)
-    for index in messages.indices {
-      let pos = groupPosition(for: index, in: messages, maxGap: maxGap)
-      let msg = messages[index]
-      positions[msg.diffableID] = pos
-      if msg.id != msg.diffableID {
-        positions[msg.id] = pos
-      }
-    }
-    return positions
+    return ChatTranscriptPlan.build(messages: messages) { calendar.startOfDay(for: $0) }.positions
   }
 }
