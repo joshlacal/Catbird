@@ -24,7 +24,7 @@ struct ModerationSettingsCatalogTests {
   @Test("The adult content status row is indexed under its on-screen name")
   func adultToggle() throws {
     let match = try #require(entry("moderation.adultContent"))
-    #expect(match.title == "Adult Content")
+    #expect(match.title == "Allow Adult Content")
     #expect(match.aliases.contains("Enable Adult Content"))
   }
 

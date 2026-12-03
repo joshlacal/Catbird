@@ -78,6 +78,9 @@ enum ModerationInboxError: Error, Equatable, Sendable {
   case notAvailable
   /// The thing asked for does not exist or is not the signed-in account's.
   case notFound
+  /// The moderation service or the account's server turned the request down (401 or 403),
+  /// for example because the sign-in lacks permission for it.
+  case refused(code: String)
   /// The server named a specific error, for example `AlreadyAppealed`.
   case server(code: String, message: String?)
   /// No usable connection or an unexpected failure.
@@ -101,10 +104,19 @@ enum ModerationInboxError: Error, Equatable, Sendable {
       if xrpc.statusCode == 404 || xrpc.statusCode == 405 || xrpc.statusCode == 501 {
         return .notAvailable
       }
+      if xrpc.statusCode == 401 || xrpc.statusCode == 403 || refusalCodes.contains(xrpc.error) {
+        return .refused(code: xrpc.error)
+      }
       return .server(code: xrpc.error, message: xrpc.message)
     }
     return .unreachable(String(describing: error))
   }
+
+  /// Error names that mean the request was not allowed, whatever status carried them.
+  private static let refusalCodes: Set<String> = [
+    "AuthRequired", "MissingJwt", "InvalidToken", "ExpiredToken", "BadJwt", "Forbidden",
+    "ScopeMissing", "InsufficientScope",
+  ]
 
   var serverCode: String? {
     if case .server(let code, _) = self { return code }
@@ -118,7 +130,15 @@ enum ModerationInboxError: Error, Equatable, Sendable {
       return ModerationInboxCopy.notAvailableSummary()
     case .notFound:
       return String(localized: "We could not find that. It may have been removed.", comment: "Moderation inbox error")
-    case .server, .unreachable, .noClient:
+    case .refused:
+      return String(
+        localized: "Bluesky’s moderation service didn’t accept the request from this account. Sign out and back in, then try again.",
+        comment: "Moderation inbox error when the service refuses the signed-in account")
+    case .server:
+      return String(
+        localized: "Bluesky’s moderation service had a problem. Try again in a little while.",
+        comment: "Moderation inbox error when the service fails")
+    case .unreachable, .noClient:
       return String(
         localized: "The Moderation Inbox could not be loaded. Check your connection and try again.",
         comment: "Moderation inbox error")
@@ -174,6 +194,21 @@ struct ModerationUnreadCounts: Sendable, Equatable {
     self.subjects = subjects
     self.accountStatus = accountStatus
   }
+  /// Whether any of the named server sections may have unread items. When the server sends
+  /// only a total, every section counts as possibly unread.
+  func hasUnread(in sections: [String]) -> Bool {
+    let perSection = reports + subjects + accountStatus
+    if perSection == 0 { return total > 0 }
+    return sections.contains { section in
+      switch section {
+      case "reports": return reports > 0
+      case "subjects": return subjects > 0
+      case "accountStatus": return accountStatus > 0
+      default: return true
+      }
+    }
+  }
+
   init(_ counts: ToolsOzoneInboxGetUnreadCount.UnreadCounts) {
     total = max(0, counts.total)
     reports = max(0, counts.reports ?? 0)

@@ -76,6 +76,14 @@ struct ModerationInboxModelTests {
     #expect(model.availability == .available)
   }
 
+  @Test func seenIsSentOnlyForSectionsWithUnreadItems() {
+    let counts = ModerationUnreadCounts(total: 2, reports: 2)
+    #expect(counts.hasUnread(in: ModerationInboxModel.Section.yourReports.seenSections))
+    #expect(!counts.hasUnread(in: ModerationInboxModel.Section.actionsOnYou.seenSections))
+    #expect(!ModerationUnreadCounts().hasUnread(in: ModerationInboxModel.Section.activity.seenSections))
+    #expect(ModerationUnreadCounts(total: 1).hasUnread(in: ModerationInboxModel.Section.actionsOnYou.seenSections))
+  }
+
   @Test func sectionsMapToServerSections() {
     #expect(ModerationInboxModel.Section.activity.seenSections == ["reports", "subjects", "accountStatus"])
     #expect(ModerationInboxModel.Section.actionsOnYou.seenSections == ["subjects", "accountStatus"])
@@ -139,6 +147,30 @@ struct ModerationInboxModelTests {
     await #expect(throws: (any Error).self) {
       _ = try await model.savePreferences(reports: false, account: true, labels: false)
     }
+  }
+}
+
+struct ModerationInboxErrorClassificationTests {
+  @Test(arguments: [
+    ("AuthRequired", 401), ("MissingJwt", 401), ("Forbidden", 403), ("InvalidToken", 400), ("ScopeMissing", 400)
+  ])
+  func refusalsAreNotConnectionProblems(code: String, status: Int) {
+    let failure = ModerationInboxError.classify(ATProtoXRPCError(error: code, message: nil, statusCode: status))
+    #expect(failure == .refused(code: code))
+    #expect(failure.loadFailureMessage != ModerationInboxError.unreachable("x").loadFailureMessage)
+  }
+
+  @Test func serverFailureIsNotAConnectionProblem() {
+    let failure = ModerationInboxError.classify(
+      ATProtoXRPCError(error: "UpstreamFailure", message: nil, statusCode: 502))
+    #expect(failure == .server(code: "UpstreamFailure", message: nil))
+    #expect(failure.loadFailureMessage != ModerationInboxError.unreachable("x").loadFailureMessage)
+  }
+
+  @Test func missingMethodStillMeansNotAvailable() {
+    #expect(
+      ModerationInboxError.classify(ATProtoXRPCError(error: "MethodNotImplemented", message: nil, statusCode: 501))
+        == .notAvailable)
   }
 }
 

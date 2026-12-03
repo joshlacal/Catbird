@@ -1,3 +1,4 @@
+import OSLog
 import Foundation
 import Petrel
 import PetrelOzone
@@ -28,8 +29,8 @@ protocol ModerationInboxClient: Sendable {
   ) async throws -> ToolsOzoneInboxDefs.SubjectView
 }
 
-/// Talks to Bluesky moderation through the signed-in account's own PDS, which forwards the call
-/// to the moderation service named in the `atproto-proxy` header.
+/// Talks to Bluesky moderation. Requests go to the account's server (the Catbird gateway or the
+/// account's own PDS), which forwards them to the moderation service named in `atproto-proxy`.
 struct LiveModerationInboxClient: ModerationInboxClient {
   /// Bluesky's moderation service.
   static let officialModerationDID = "did:plc:ar7c4by46qjdydhdevvrndac"
@@ -50,9 +51,31 @@ struct LiveModerationInboxClient: ModerationInboxClient {
   }
 
   /// Runs `operation` with the moderation proxy header applied to every request inside it.
-  private func proxied<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
-    try await NetworkService.withCallOptions(options, operation: operation)
+  private func proxied<T: Sendable>(
+    _ operation: @Sendable () async throws -> T, function: String = #function
+  ) async throws -> T {
+    do {
+      return try await NetworkService.withCallOptions(options, operation: operation)
+    } catch {
+      Self.logFailure(error, function: function)
+      throw error
+    }
   }
+
+  /// Records why a call failed: the call name, the server's error name and the status. Never
+  /// the request, the response body or any token.
+  private static func logFailure(_ error: Error, function: String) {
+    if let xrpc = error as? ATProtoXRPCError {
+      logger.error(
+        "Inbox call \(function, privacy: .public) failed: \(xrpc.error, privacy: .public) (\(xrpc.statusCode, privacy: .public))"
+      )
+    } else if !(error is CancellationError) {
+      logger.error(
+        "Inbox call \(function, privacy: .public) failed: \(String(describing: type(of: error)), privacy: .public)")
+    }
+  }
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "ModerationInbox")
 
   private static func unwrap<T>(_ response: (responseCode: Int, data: T?)) throws -> T {
     guard (200..<300).contains(response.responseCode), let data = response.data else {

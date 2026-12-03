@@ -163,8 +163,15 @@ struct ModerationSettingsView: View {
   private func adultContentRow(_ prefs: ModerationPrefs) -> some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .center) {
-        Text("Adult Content")
-          .appFont(AppTextRole.headline)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text("Allow Adult Content")
+            .appFont(AppTextRole.headline)
+          if prefs.adultContentEnabled {
+            Text("Adult posts can appear, following the choices below.")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
         Spacer()
         CatbirdBadge(prefs.adultContentEnabled ? "On" : "Off", tone: prefs.adultContentEnabled ? .warning : .neutral)
         if prefs.adultContentEnabled {

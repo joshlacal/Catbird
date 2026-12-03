@@ -235,7 +235,7 @@ final class ModerationInboxModel {
 
   /// Tells the service the person has looked at a tab, then refreshes the counts.
   func markSeen(_ section: Section) async {
-    guard availability == .available else { return }
+    guard availability == .available, unreadCounts.hasUnread(in: section.seenSections) else { return }
     do {
       try await service.markSeen(sections: section.seenSections)
       if let counts = try? await service.unreadCounts() { unreadCounts = counts }
