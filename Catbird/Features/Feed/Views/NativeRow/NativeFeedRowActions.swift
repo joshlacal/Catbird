@@ -32,6 +32,9 @@ struct NativeFeedRowActions {
   /// layout or self-sizing, so the handler must schedule the reconfigure rather than lay out
   /// synchronously.
   let layoutWidthChanged: (AppBskyFeedDefs.PostView, CGFloat) -> Void
+  /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
+  /// no link menu.
+  let linkPreviewBrowser: LinkPreviewBrowsing?
 
   init(
     openPost: @escaping (AppBskyFeedDefs.PostView) -> Void,
@@ -42,7 +45,8 @@ struct NativeFeedRowActions {
     showAltText: @escaping (String) -> Void = { _ in },
     actionBar: @escaping (AppBskyFeedDefs.PostView) -> FeedActionBarActions,
     optionsMenu: @escaping (AppBskyFeedDefs.PostView) -> [UIMenuElement],
-    layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void
+    layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void,
+    linkPreviewBrowser: LinkPreviewBrowsing? = nil
   ) {
     self.openPost = openPost
     self.openPostURI = openPostURI
@@ -53,6 +57,7 @@ struct NativeFeedRowActions {
     self.actionBar = actionBar
     self.optionsMenu = optionsMenu
     self.layoutWidthChanged = layoutWidthChanged
+    self.linkPreviewBrowser = linkPreviewBrowser
   }
 }
 

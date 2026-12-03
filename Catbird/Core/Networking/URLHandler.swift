@@ -710,7 +710,7 @@ final class URLHandler {
         let requestID = UUID()
         browserPresentationID = requestID
         presentBrowser(
-            url, in: window, requestID: requestID,
+            Self.makeBrowser(for: url), in: window, requestID: requestID,
             configurationID: configurationID, remainingTransitions: 2
         )
         // An attached scene owns this request even while its presenter is busy.
@@ -723,8 +723,20 @@ final class URLHandler {
     }
 
     #if os(iOS)
+    /// The in-app browser for `url`, configured the same way wherever Catbird shows a page:
+    /// a link opened directly, or the live preview of a long-pressed link.
+    static func makeBrowser(for url: URL) -> SFSafariViewController {
+        let configuration = SFSafariViewController.Configuration()
+        configuration.entersReaderIfAvailable = false
+        let safariVC = SFSafariViewController(url: url, configuration: configuration)
+        safariVC.preferredControlTintColor = UIColor(named: "AccentColor")
+        safariVC.dismissButtonStyle = .close
+        safariVC.modalPresentationStyle = .fullScreen
+        return safariVC
+    }
+
     private func presentBrowser(
-        _ url: URL, in window: UIWindow, requestID: UUID,
+        _ safariVC: SFSafariViewController, in window: UIWindow, requestID: UUID,
         configurationID: UUID, remainingTransitions: Int
     ) {
         guard !isInvalidated, self.configurationID == configurationID,
@@ -732,12 +744,6 @@ final class URLHandler {
               presentationAnchor.attachedWindow === window else { return }
         switch SceneBrowserPresentationAnchor.resolvePresenter(in: window) {
         case .ready(let controller):
-            let configuration = SFSafariViewController.Configuration()
-            configuration.entersReaderIfAvailable = false
-            let safariVC = SFSafariViewController(url: url, configuration: configuration)
-            safariVC.preferredControlTintColor = UIColor(named: "AccentColor")
-            safariVC.dismissButtonStyle = .close
-            safariVC.modalPresentationStyle = .fullScreen
             controller.present(safariVC, animated: true)
         case .transitioning(let coordinator):
             guard remainingTransitions > 0, let coordinator else {
@@ -748,7 +754,7 @@ final class URLHandler {
                 Task { @MainActor [weak self, weak window] in
                     guard let self, let window else { return }
                     self.presentBrowser(
-                        url, in: window, requestID: requestID,
+                        safariVC, in: window, requestID: requestID,
                         configurationID: configurationID,
                         remainingTransitions: remainingTransitions - 1
                     )
@@ -761,6 +767,40 @@ final class URLHandler {
     #endif
 
 }
+
+#if os(iOS)
+// MARK: - Link Previews
+
+extension URLHandler: LinkPreviewBrowsing {
+    var opensLinksInApp: Bool { useInAppBrowser }
+
+    /// A live page for a long-pressed web link. It is the system browser view, so the preview
+    /// shares Safari's privacy and content-blocking behavior.
+    func makeLinkPreview(for url: URL) -> UIViewController? {
+        guard !isInvalidated, URLSchemePolicy.isWeb(url) else { return nil }
+        return Self.makeBrowser(for: url)
+    }
+
+    /// Presents the preview the viewer tapped, so the page they were looking at opens without
+    /// reloading. Declines (returning `false`) when the link belongs elsewhere: Bluesky links
+    /// open their native screen, and with "Open Links in Catbird" off links open in the
+    /// default browser.
+    func commitLinkPreview(_ preview: UIViewController, for url: URL) -> Bool {
+        guard !isInvalidated, useInAppBrowser,
+              URLSchemePolicy.isWeb(url), !URLSchemePolicy.isBluesky(url),
+              let safariVC = preview as? SFSafariViewController,
+              safariVC.presentingViewController == nil,
+              let window = presentationAnchor.attachedWindow else { return false }
+        let requestID = UUID()
+        browserPresentationID = requestID
+        presentBrowser(
+            safariVC, in: window, requestID: requestID,
+            configurationID: configurationID, remainingTransitions: 2
+        )
+        return true
+    }
+}
+#endif
 
 /// The immutable notification token may be released on any thread; the
 /// notification center supports removing its observer from that thread.

@@ -805,7 +805,8 @@ final class NativeFeedRowCoordinator {
       optionsMenu: { [weak self] post in
         self?.optionsMenu(for: post, postID: postID, isParentPost: post.uri.uriString() != mainPostURI) ?? []
       },
-      layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) })
+      layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
+      linkPreviewBrowser: sceneContext.urlHandler)
   }
 
   private func openPost(_ post: AppBskyFeedDefs.PostView) {

@@ -1,0 +1,138 @@
+#if os(iOS)
+import SafariServices
+import Testing
+import UIKit
+@testable import Catbird
+
+@Suite("Link preview context menu", .serialized)
+@MainActor
+struct LinkPreviewContextMenuTests {
+  private let webURL = URL(string: "https://example.org/read/42")!
+
+  private final class StubBrowser: LinkPreviewBrowsing {
+    var opensLinksInApp = true
+    var committed: [(UIViewController, URL)] = []
+    var acceptsCommit = true
+
+    func makeLinkPreview(for url: URL) -> UIViewController? { UIViewController() }
+
+    func commitLinkPreview(_ preview: UIViewController, for url: URL) -> Bool {
+      committed.append((preview, url))
+      return acceptsCommit
+    }
+  }
+
+  private func makeWindow() -> UIWindow {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = UIViewController()
+    window.isHidden = false
+    window.rootViewController?.view.layoutIfNeeded()
+    return window
+  }
+
+  // MARK: - Menu Configuration
+
+  @Test func webLinkGetsAMenuIdentifiedByItsURL() throws {
+    let browser = StubBrowser()
+    let menu = LinkPreviewContextMenu()
+    menu.browser = browser
+    menu.openLink = { _ in }
+    let url = webURL
+    menu.target = { _ in LinkPreviewContextMenu.Target(url: url) }
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+    view.addInteraction(menu.interaction)
+
+    let configuration = try #require(
+      menu.contextMenuInteraction(menu.interaction, configurationForMenuAtLocation: .zero))
+    #expect((configuration.identifier as? NSURL) as URL? == url)
+  }
+
+  @Test(arguments: ["mention://did%3Aplc%3Aabc", "tag://catbird", "mailto:someone@example.org"])
+  func nonWebLinksGetNoMenu(_ string: String) throws {
+    let menu = LinkPreviewContextMenu()
+    menu.browser = StubBrowser()
+    menu.openLink = { _ in }
+    let url = try #require(URL(string: string))
+    menu.target = { _ in LinkPreviewContextMenu.Target(url: url) }
+    #expect(menu.contextMenuInteraction(menu.interaction, configurationForMenuAtLocation: .zero) == nil)
+  }
+
+  @Test func pointsOffALinkGetNoMenu() {
+    let menu = LinkPreviewContextMenu()
+    menu.browser = StubBrowser()
+    menu.openLink = { _ in }
+    menu.target = { _ in nil }
+    #expect(menu.contextMenuInteraction(menu.interaction, configurationForMenuAtLocation: .zero) == nil)
+  }
+
+  // MARK: - Native Views
+
+  @Test func feedTextOffersTheMenuOnlyOnItsLinkRun() throws {
+    let window = makeWindow()
+    defer { window.isHidden = true }
+    let font = FeedRowTypography.resolved(fontManager: FontManager(), boldText: false, contentSize: .large).body
+    let text = NSMutableAttributedString(string: "read this ", attributes: [.font: font])
+    text.append(NSAttributedString(string: "example.org/read/42", attributes: [.font: font, .feedLink: webURL]))
+    let textView = FeedPostTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 40))
+    textView.attributedText = text
+    textView.onOpenLink = { _ in }
+    window.rootViewController?.view.addSubview(textView)
+    let browser = StubBrowser()
+    textView.linkPreviewBrowser = browser
+    let interaction = try #require(textView.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+    let delegate = try #require(interaction.delegate)
+
+    let linkPoint = CGPoint(x: 200, y: 10)
+    #expect(textView.link(at: linkPoint) == webURL)
+    let configuration = try #require(
+      delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: linkPoint))
+    #expect((configuration.identifier as? NSURL) as URL? == webURL)
+    #expect(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: 4, y: 10)) == nil)
+
+    textView.linkPreviewBrowser = nil
+    #expect(delegate.contextMenuInteraction(interaction, configurationForMenuAtLocation: linkPoint) == nil)
+  }
+
+  // MARK: - URLHandler
+
+  @Test func previewIsTheSystemBrowserForWebLinksOnly() throws {
+    let handler = URLHandler()
+    #expect(handler.makeLinkPreview(for: webURL) is SFSafariViewController)
+    #expect(handler.makeLinkPreview(for: try #require(URL(string: "mention://did%3Aplc%3Aabc"))) == nil)
+  }
+
+  @Test func committingPresentsThePreviewItself() async throws {
+    let handler = URLHandler()
+    let window = makeWindow()
+    defer { window.isHidden = true }
+    handler.registerPresentationWindow(window)
+    let preview = try #require(handler.makeLinkPreview(for: webURL))
+
+    #expect(handler.commitLinkPreview(preview, for: webURL))
+    for _ in 0..<50 where window.rootViewController?.presentedViewController == nil {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(window.rootViewController?.presentedViewController === preview)
+    await withCheckedContinuation { continuation in
+      preview.dismiss(animated: false) { continuation.resume() }
+    }
+  }
+
+  @Test func commitDeclinesBlueskyLinksAndTheSystemBrowserSetting() throws {
+    let handler = URLHandler()
+    let window = makeWindow()
+    defer { window.isHidden = true }
+    handler.registerPresentationWindow(window)
+
+    let bsky = try #require(URL(string: "https://bsky.app/profile/example.org"))
+    let bskyPreview = try #require(handler.makeLinkPreview(for: bsky))
+    #expect(handler.commitLinkPreview(bskyPreview, for: bsky) == false)
+
+    handler.useInAppBrowser = false
+    #expect(handler.opensLinksInApp == false)
+    let preview = try #require(handler.makeLinkPreview(for: webURL))
+    #expect(handler.commitLinkPreview(preview, for: webURL) == false)
+    #expect(window.rootViewController?.presentedViewController == nil)
+  }
+}
+#endif
