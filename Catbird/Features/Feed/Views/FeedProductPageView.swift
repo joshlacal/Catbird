@@ -5,7 +5,7 @@ import SwiftUI
 /// App Store-style Product Page for an ATProto feed generator:
 /// Header (crisp icon, title, tappable creator, instant +Add & Open actions),
 /// horizontally scrollable Metadata Strip (Likes, Velocity, Creator, Category),
-/// Live posts in a horizontal carousel or vertical list,
+/// Live posts in a two-column bento waterfall or vertical list,
 /// and full description.
 struct FeedProductPageView: View {
   @Environment(AppState.self) private var appState
@@ -17,7 +17,7 @@ struct FeedProductPageView: View {
   let onOpen: (AppBskyFeedDefs.GeneratorView) -> Void
 
   @State private var retryGeneration = 0
-  @State private var previewStyle: PreviewDisplayStyle = .carousel
+  @State private var previewStyle: PreviewDisplayStyle = .grid
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeURI: ATProtocolURI?
@@ -28,7 +28,7 @@ struct FeedProductPageView: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedProductPageView")
 
   private enum PreviewDisplayStyle: String, CaseIterable, Identifiable {
-    case carousel
+    case grid
     case list
     var id: String { rawValue }
   }
@@ -179,8 +179,8 @@ struct FeedProductPageView: View {
         Spacer()
 
         Picker("Preview Layout", selection: $previewStyle) {
-          Image(systemName: "rectangle.grid.1x2").tag(PreviewDisplayStyle.carousel)
-            .accessibilityLabel("Cards")
+          Image(systemName: "square.grid.2x2").tag(PreviewDisplayStyle.grid)
+            .accessibilityLabel("Grid")
           Image(systemName: "list.bullet").tag(PreviewDisplayStyle.list)
             .accessibilityLabel("List")
         }
@@ -237,8 +237,8 @@ extension FeedProductPageView {
           .padding(.horizontal, 16)
       case .loaded:
         switch previewStyle {
-        case .carousel:
-          FeedPreviewCarousel(posts: preview.posts.prefix(5), path: $path)
+        case .grid:
+          screenshotWaterfall(posts: Array(preview.posts.prefix(10)))
         case .list:
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(preview.posts, id: \.id) { post in
@@ -260,6 +260,19 @@ extension FeedProductPageView {
       ProgressView("Loading live posts…").padding(.vertical, 36)
       Spacer()
     }
+  }
+
+  /// Two-column masonry (same packing as the GIF picker) so every tile is fully visible and
+  /// tiles of different heights interlock instead of being clipped by a horizontal pager.
+  private func screenshotWaterfall(posts: [AppBskyFeedDefs.FeedViewPost]) -> some View {
+    MasonryLayout(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2, spacing: Space.md) {
+      ForEach(posts, id: \.id) { post in
+        FeedPreviewScreenshotCard(post: post) {
+          path.append(NavigationDestination.post(post.post.uri))
+        }
+      }
+    }
+    .padding(.horizontal, Space.lg)
   }
 
   private var aboutSection: some View {
