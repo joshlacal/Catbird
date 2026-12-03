@@ -783,11 +783,12 @@ extension URLHandler: LinkPreviewBrowsing {
 
     /// Presents the preview the viewer tapped, so the page they were looking at opens without
     /// reloading. Declines (returning `false`) when the link belongs elsewhere: Bluesky links
-    /// open their native screen, and with "Open Links in Catbird" off links open in the
-    /// default browser.
+    /// and links with a native intent (such as an encrypted group invite) open their native
+    /// screen, and with "Open Links in Catbird" off links open in the default browser.
     func commitLinkPreview(_ preview: UIViewController, for url: URL) -> Bool {
         guard !isInvalidated, useInAppBrowser,
               URLSchemePolicy.isWeb(url), !URLSchemePolicy.isBluesky(url),
+              ExternalURLIntent.parse(from: url) == nil,
               let safariVC = preview as? SFSafariViewController,
               safariVC.presentingViewController == nil,
               let window = presentationAnchor.attachedWindow else { return false }

@@ -134,5 +134,18 @@ struct LinkPreviewContextMenuTests {
     #expect(handler.commitLinkPreview(preview, for: webURL) == false)
     #expect(window.rootViewController?.presentedViewController == nil)
   }
+
+  @Test func commitDeclinesLinksWithANativeIntent() throws {
+    let handler = URLHandler()
+    let window = makeWindow()
+    defer { window.isHidden = true }
+    handler.registerPresentationWindow(window)
+
+    let invite = try #require(URL(string: "https://catbird.blue/join#AbC123-_xyz"))
+    #expect(ExternalURLIntent.parse(from: invite) != nil)
+    let preview = try #require(handler.makeLinkPreview(for: invite))
+    #expect(handler.commitLinkPreview(preview, for: invite) == false)
+    #expect(window.rootViewController?.presentedViewController == nil)
+  }
 }
 #endif
