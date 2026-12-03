@@ -39,7 +39,7 @@ struct SceneExplorerBeatView: View {
         }
 
         searchAndTopicIntentSection
-        topicLensesStrip
+        topicFeedsStrip
         macroCategoryStrip
         sceneSubfilterStrip
 
@@ -139,7 +139,7 @@ struct SceneExplorerBeatView: View {
 
   private var instantTopicMatchCard: some View {
     let query = viewModel.trimmedSearchQuery
-    let matchedLenses = viewModel.matchedSearchTopicLenses
+    let matchedFeeds = viewModel.matchedSearchTopicFeeds
     let isTopicAdded = viewModel.customTopics.contains {
       $0.caseInsensitiveCompare(query) == .orderedSame
     }
@@ -152,7 +152,7 @@ struct SceneExplorerBeatView: View {
           .accessibilityHidden(true)
 
         Text(
-          matchedLenses.isEmpty
+          matchedFeeds.isEmpty
             ? String(localized: "Save “\(query)” as an interest", comment: "Prompt to save a free-text topic as an interest.")
             : String(localized: "Topic feed matching “\(query)”", comment: "Heading when a typed query matches a Topic Lens feed.")
         )
@@ -168,18 +168,18 @@ struct SceneExplorerBeatView: View {
 
       ScrollView(.horizontal) {
         HStack(spacing: Space.sm) {
-          ForEach(matchedLenses) { lens in
-            let isLensSelected = viewModel.selectedTopicLenses.contains(lens)
+          ForEach(matchedFeeds) { feed in
+            let isFeedSelected = viewModel.selectedTopicFeedURIs.contains(feed.uri)
             CatbirdChip(
-              title: Text(lens.displayName),
-              systemImage: isLensSelected ? "checkmark.circle.fill" : "pin.fill",
-              isSelected: isLensSelected,
+              title: Text(verbatim: feed.title),
+              systemImage: isFeedSelected ? "checkmark.circle.fill" : "pin.fill",
+              isSelected: isFeedSelected,
               size: .md,
               action: {
-                viewModel.toggleTopicLens(lens)
+                viewModel.toggleTopicFeed(feed)
               }
             )
-            .accessibilityIdentifier("intel.search.lens.\(lens.slug)")
+            .accessibilityIdentifier("intel.search.topicFeed.\(feed.slug)")
           }
 
           CatbirdChip(
@@ -208,29 +208,32 @@ struct SceneExplorerBeatView: View {
 
   // MARK: - Topic Lenses Strip
 
-  private var topicLensesStrip: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      CatbirdSectionHeader(
-        "Topic Feeds",
-        subtitle: "Pin topic feeds to your home bar — no follows required"
-      )
+  @ViewBuilder
+  private var topicFeedsStrip: some View {
+    let feeds = viewModel.suggestedTopicFeeds
+    if !feeds.isEmpty {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        CatbirdSectionHeader(
+          "Topic Feeds",
+          subtitle: "Pin topic feeds to your home bar — no follows required"
+        )
 
-      ScrollView(.horizontal) {
-        HStack(spacing: Space.sm) {
-          ForEach(OnboardingTopicLens.allCases) { lens in
-            let isSelected = viewModel.selectedTopicLenses.contains(lens)
-            CatbirdChip(
-              title: Text(lens.shortChipTitle),
-              systemImage: lens.symbolName,
-              isSelected: isSelected,
-              size: .md,
-              action: { viewModel.toggleTopicLens(lens) }
-            )
-            .accessibilityIdentifier("intel.topicLens.\(lens.slug)")
+        ScrollView(.horizontal) {
+          HStack(spacing: Space.sm) {
+            ForEach(feeds) { feed in
+              CatbirdChip(
+                title: Text(verbatim: feed.title),
+                systemImage: feed.symbolName,
+                isSelected: viewModel.selectedTopicFeedURIs.contains(feed.uri),
+                size: .md,
+                action: { viewModel.toggleTopicFeed(feed) }
+              )
+              .accessibilityIdentifier("intel.topicFeed.\(feed.slug)")
+            }
           }
         }
+        .scrollIndicators(.hidden)
       }
-      .scrollIndicators(.hidden)
     }
   }
 
@@ -383,7 +386,7 @@ struct SceneExplorerBeatView: View {
   // MARK: - Bottom Liquid Glass Dock
 
   private var selectionBottomDock: some View {
-    let hasPickedChips = !viewModel.selectedTopicLenses.isEmpty
+    let hasPickedChips = !viewModel.selectedTopicFeedURIs.isEmpty
       || !viewModel.customTopics.isEmpty
       || !viewModel.selectedBlueskyInterests.isEmpty
       || !viewModel.selectedCommunities.isEmpty
@@ -392,13 +395,13 @@ struct SceneExplorerBeatView: View {
       if hasPickedChips {
         ScrollView(.horizontal) {
           HStack(spacing: Space.sm) {
-            ForEach(OnboardingTopicLens.allCases.filter { viewModel.selectedTopicLenses.contains($0) }) { lens in
+            ForEach(viewModel.selectedTopicFeeds) { feed in
               CatbirdChip(
-                title: Text(lens.shortChipTitle),
+                title: Text(verbatim: feed.title),
                 systemImage: "pin.fill",
                 isSelected: true,
                 size: .sm,
-                action: { viewModel.toggleTopicLens(lens) }
+                action: { viewModel.toggleTopicFeed(feed) }
               )
             }
 
@@ -479,7 +482,7 @@ struct SceneExplorerBeatView: View {
 
   private var dockHeadline: String {
     let scenes = viewModel.selectedCount
-    let feeds = viewModel.activeTopicLenses.count
+    let feeds = viewModel.activeTopicFeedURIs.count
     let custom = viewModel.customTopics.count
     if scenes == 0 && feeds == 0 && custom == 0 && viewModel.selectedBlueskyInterests.isEmpty {
       let accounts = viewModel.individuallySelectedAccountCount

@@ -749,6 +749,7 @@ actor BlueskyIntelligenceAgent {
             case .getQuotes: QuotesFetchTool(context: toolContext)
             case .getFeedPosts: FeedPostsTool(context: toolContext)
             case .getTrends: TrendingTopicsTool(context: toolContext)
+            case .findGroups: CatbirdGroupsTool(context: toolContext)
             case .fetchWebPage: WebPageFetchTool(context: toolContext)
             case .proposeAction:
                 ProposeActionTool(context: context, accountDID: accountDID,

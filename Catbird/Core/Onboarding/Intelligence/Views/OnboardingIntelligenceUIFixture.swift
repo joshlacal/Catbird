@@ -755,7 +755,7 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
     recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
   ) async -> [HydratedFeedOption] {
     recommended.compactMap { item in
-      OnboardingTopicLensCatalog.builtInHydratedFeed(
+      OnboardingFirstPartyFeeds.builtInHydratedFeed(
         for: item.uri.uriString(),
         preferredCommunityTitle: item.communityTitle
       )
