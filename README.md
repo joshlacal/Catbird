@@ -1,91 +1,34 @@
 # Catbird
 
-A modern iOS client for [Bluesky](https://bsky.app), built with SwiftUI and the AT Protocol.
+Native [Bluesky](https://bsky.app) and AT Protocol client for iPhone, iPad, and Mac, built with Swift 6, SwiftUI, UIKit feed virtualization, and [Petrel](https://github.com/joshlacal/Petrel).
 
-![iOS 18+](https://img.shields.io/badge/iOS-18%2B-blue)
-![Swift 6](https://img.shields.io/badge/Swift-6.0-orange)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-5.0-blue)
+## Catbird 1.0 Highlights
 
-## Features
-
-- 🚀 **Fast & Native**: Built entirely in SwiftUI for optimal iOS performance
-- 📱 **Modern Design**: Clean interface following iOS design guidelines
-- 🔄 **Real-time Updates**: Live timeline updates and notifications
-- 🖼️ **Rich Media**: Full support for images, videos, and embeds
-- 💬 **Direct Messaging**: Full chat functionality with emoji reactions
-- 🎨 **Themes**: Light, dark, and dim theme options
-- ♿ **Accessibility**: Full Dynamic Type and VoiceOver support
-- 🔐 **Secure**: Biometric authentication and secure credential storage
+- **3-Step Feeds-First Onboarding (`#161`):** Fast topic and feed discovery powered by the community intelligence catalog with opt-in account follows, Peek previews, and Kit primitives.
+- **Responsive Typography & Liquid Glass (`#163`, `#168`):** `CatbirdBrand v0.2.2` responsive `Measure` reading widths, macOS reading-body scale, Apple secondary text scale in native feed rows, Light/Dim/True Black themes, and Liquid Glass on iOS 26 and macOS Tahoe 26.
+- **Post-Quantum Encrypted Chat (`CatbirdMLSCore v1.5.29`):** End-to-end encrypted 1:1 and group messaging on OpenMLS `0.10.0-rc.1` (`0x0010` `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`) alongside standard Bluesky DMs, with `< 15 MiB` Notification Service Extension decryption of `SealedWake` v2 pushes.
+- **Encrypted Group Invite Links (`#169`, `#171`):** Zero-trust shareable `/join` group invite links supporting open, admin-approved, and allowlisted modes with URL-fragment secret isolation, expiration/use limits, and in-app join-request review.
+- **Labyrinth E2EE Backups & Device Recovery:** Zero-knowledge message history archived in AT Protocol Spaces with 40-character recovery codes, Passkey PRF, and 6-digit `CPace + ML-KEM-768` device pairing.
+- **Private Circles & Sandboxed Web Tiles:** Encrypted audience Circles (up to 150 members) on AT Protocol Spaces and isolated custom-scheme Web Tiles in feeds, quotes, and chat.
+- **Multi-Account Isolation (`#164`, `#170`):** Per-account SQLCipher databases, scoped Keychain credentials, and per-account push unregistration on sign-out.
 
 ## Requirements
 
-- iOS 18.0+
-- Xcode 16.0+
-- Swift 6.0+
+- iOS 18.0+ / iPadOS 18.0+ (Liquid Glass and Apple Intelligence features enabled on iOS 26+)
+- macOS 26.0+ (macOS 13.0+ SDK compatibility)
+- Xcode 26+ / Swift 6.0
 
-## Installation
+## Building
 
-1. Clone the repository:
-```bash
-git clone https://github.com/joshlacal/Catbird.git
-cd Catbird
-```
+1. Clone the repository (or open within the sibling workspace for local `CatbirdMLSCore` / `Petrel` development):
+   ```bash
+   git clone https://github.com/joshlacal/Catbird.git
+   cd Catbird
+   open Catbird.xcodeproj
+   ```
+2. Pinned Swift package revisions and `CatbirdMLSCore v1.5.29` binary provenance are verified in CI via `scripts/verify_ios_ci_dependencies.py`.
 
-2. Open the project in Xcode:
-```bash
-open Catbird.xcodeproj
-```
+## Documentation
 
-3. Build and run the project (⌘R)
-
-## Architecture
-
-Catbird uses modern Swift patterns and SwiftUI best practices:
-
-- **State Management**: `@Observable` macro for reactive state
-- **Concurrency**: Swift 6 structured concurrency with actors
-- **Networking**: [Petrel](https://github.com/joshlacal/Petrel) AT Protocol library
-- **Navigation**: Type-safe navigation with SwiftUI's navigation APIs
-- **Secondary post lists**: A shared UIKit collection controller recycles iOS rows, forwards the scene environment, and restores normalized scroll offsets per profile tab. macOS uses a native `List` with the same refresh, pagination, and bookmark-removal callbacks.
-
-## Project Structure
-
-```
-Catbird/
-├── App/                    # App entry point and configuration
-├── Core/                   # Core infrastructure
-│   ├── Extensions/         # Swift and SwiftUI extensions
-│   ├── Models/            # Data models
-│   ├── Navigation/        # Navigation system
-│   ├── State/             # State management
-│   └── UI/                # Reusable UI components
-├── Features/              # Feature modules
-│   ├── Auth/              # Authentication
-│   ├── Chat/              # Direct messaging
-│   ├── Feed/              # Timeline and feeds
-│   ├── Profile/           # User profiles
-│   └── Settings/          # App settings
-└── Resources/             # Assets and resources
-```
-
-## Contributing
-
-Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
-
-## Dependencies
-
-- [Petrel](https://github.com/joshlacal/Petrel) - Swift library for the AT Protocol
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- Built with [Petrel](https://github.com/joshlacal/Petrel), a Swift implementation of the AT Protocol
-- Thanks to the Bluesky team for creating an open social protocol
-
-## Contact
-
-- Bluesky: [@josh.uno](https://bsky.app/profile/josh.uno)
-- GitHub: [@joshlacal](https://github.com/joshlacal)
+- Agent & contributor build guidelines: [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security policy: [SECURITY.md](SECURITY.md)
