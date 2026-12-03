@@ -28,15 +28,14 @@ struct FollowedByView: View {
           summaryColumn
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.sm)
+        // No container: the avatars start on the same edge as the bio and counts
+        // above, and the whole row stays one tap target.
+        .padding(.vertical, Space.xs)
         .frame(minHeight: ControlHeight.minHitTarget)
-        // Blocks the row off as one tappable unit in the accent wash.
-        .catbirdCard(.notice(.accent))
-        .contentShape(Radius.md.shape)
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .padding(.top, Space.md)
+      .padding(.top, Space.sm)
       .accessibilityHint(Text("Shows followers you know", comment: "Accessibility hint for the mutual followers summary row on a profile."))
     }
   }
@@ -54,8 +53,8 @@ struct FollowedByView: View {
           did: follower.did.didString(),
           labels: follower.labels
         )
-        // Erases a ring from the avatar it overlaps, so the gap shows the row's
-        // background (the accent wash) in every theme and contrast setting.
+        // Erases a ring from the avatar it overlaps, so the gap shows the page
+        // background in every theme and contrast setting.
         .background {
           Circle()
             .padding(-Space.hairline)
