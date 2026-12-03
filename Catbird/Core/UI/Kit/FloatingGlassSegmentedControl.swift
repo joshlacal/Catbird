@@ -15,8 +15,8 @@ import UIKit
 /// Design notes:
 /// - Uses `UICornerConfiguration.capsule()` without `clipsToBounds` so `UIVisualEffectView`
 ///   keeps its native Liquid Glass edge refraction and outer floating drop shadow.
-/// - Leaves `UISegmentedControl`'s default images, background, blur, and foreground color
-///   untouched so iOS 26/27 preserves the native interactive sliding capsule thumb, contrast
+/// - Leaves `UISegmentedControl`'s default images, background, blur, selected tint, and foreground
+///   color untouched so iOS 26/27 preserves the native interactive sliding capsule thumb, contrast
 ///   adaptation, Reduce Transparency, and Light/Dark diffusion. (Setting an empty `.normal`
 ///   background image puts `UISegmentedControl` into legacy image mode and removes the sliding
 ///   selection pill.)
@@ -65,7 +65,10 @@ final class FloatingGlassSegmentedControlView: UIView {
     glassView.cornerConfiguration = .capsule()
     addSubview(glassView)
 
-    segmentedControl.selectedSegmentTintColor = .platformSecondarySystemFill
+    // Any non-nil `selectedSegmentTintColor` swaps the native Liquid Glass lens thumb (the
+    // frosted, milky platter the system tab bar shows behind its selected item) for a flat,
+    // unblurred fill. Keep it nil so the selected segment matches the app tab bar.
+    segmentedControl.selectedSegmentTintColor = nil
     segmentedControl.translatesAutoresizingMaskIntoConstraints = false
     glassView.contentView.addSubview(segmentedControl)
 
@@ -196,7 +199,7 @@ final class FloatingGlassSegmentedControlView: UIView {
       }
     }
 
-    // Both labels share one weight; the fill marks selection. Medium (one step over
+    // Both labels share one weight; the glass thumb marks selection. Medium (one step over
     // regular) keeps the titles legible on the glass; Bold Text steps up once more.
     let weight: UIFont.Weight = boldText ? .bold : .medium
     resolvedTraits.performAsCurrent {

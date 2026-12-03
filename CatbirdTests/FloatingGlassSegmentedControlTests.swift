@@ -31,9 +31,11 @@ struct FloatingGlassSegmentedControlTests {
     #expect(view.backgroundColor == .clear)
     #expect(!view.isOpaque)
 
-    // Leave segmented control background and images unset so iOS 26/27 keeps its native
-    // sliding capsule thumb, contrast adaptation, and Reduce Transparency behavior.
-    #expect(view.segmentedControl.selectedSegmentTintColor == .platformSecondarySystemFill)
+    // Leave segmented control background, images, and selected tint unset so iOS 26/27 keeps
+    // its native sliding Liquid Glass thumb (the same frosted platter as the app tab bar's
+    // selected item), contrast adaptation, and Reduce Transparency behavior. A non-nil
+    // selected tint replaces that thumb with a flat fill.
+    #expect(view.segmentedControl.selectedSegmentTintColor == nil)
     #expect(view.segmentedControl.backgroundColor == nil)
     #expect(view.segmentedControl.backgroundImage(for: .normal, barMetrics: .default) == nil)
     #expect(view.segmentedControl.superview === view.glassView.contentView)
