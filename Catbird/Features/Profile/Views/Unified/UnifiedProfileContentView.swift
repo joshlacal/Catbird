@@ -50,7 +50,7 @@ struct UnifiedProfileContentView: View {
         isLoadingMore: currentIsLoadingMore,
         footerState: currentFooterState,
         onLoadMore: currentLoadMoreAction,
-        onRefresh: { await refreshAllContent() },
+        onRefresh: { await headerGeometry.refresh(refreshAllContent) },
         onScrollOffsetChanged: { normalizedOffset in
           let clamped = min(normalizedOffset, 0)
           if abs(headerGeometry.offset - clamped) > 0.01 {
@@ -72,6 +72,7 @@ struct UnifiedProfileContentView: View {
         postRowView(boxedPost: boxedPost)
       }
       .extendingUnderTopBar()
+      .refreshingFromHeaderPull()
       .environment(\.moderationListFilterExemptDID, profile.did.didString())
       .ignoresSafeArea(edges: .top)
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)

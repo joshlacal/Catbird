@@ -173,6 +173,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       applyContentInsetBehavior()
     }
   }
+  /// Refreshes when a person pulls the first row (a stretchy banner) down past
+  /// `FlexibleHeaderGeometry.refreshPullDistance` and lets go, instead of through a
+  /// `UIRefreshControl`, whose inset holds the list down and the banner stretched
+  /// while it runs. The banner draws its own refresh indicator.
+  var refreshesFromHeaderPull = false {
+    didSet {
+      guard refreshesFromHeaderPull != oldValue, isViewLoaded else { return }
+      applyRefreshStyle()
+    }
+  }
 
   isolated deinit {
     themeObserver?.stopObserving()
@@ -337,6 +347,24 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    applyRefreshStyle()
+  }
+
+  private func applyRefreshStyle() {
+    guard let collectionView else { return }
+    if refreshesFromHeaderPull {
+      collectionView.refreshControl = nil
+      collectionView.accessibilityCustomActions = [
+        UIAccessibilityCustomAction(
+          name: String(localized: "Refresh", comment: "Accessibility action that reloads the current screen.")
+        ) { [weak self] _ in
+          self?.handleRefresh()
+          return true
+        },
+      ]
+      return
+    }
+    collectionView.accessibilityCustomActions = nil
     #if !targetEnvironment(macCatalyst)
     let refresh = UIRefreshControl()
     refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -350,6 +378,18 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     ]) { [weak self] (_: UICollectionView, _: UITraitCollection) in
       self?.handleLiveAppearanceChange()
     }
+  }
+
+  func scrollViewWillEndDragging(
+    _ scrollView: UIScrollView,
+    withVelocity velocity: CGPoint,
+    targetContentOffset: UnsafeMutablePointer<CGPoint>
+  ) {
+    guard refreshesFromHeaderPull,
+          -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+            >= FlexibleHeaderGeometry.refreshPullDistance
+    else { return }
+    handleRefresh()
   }
 
   @objc private func handleRefresh() {
@@ -852,6 +892,7 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       controller.onScrollOffsetChanged = list.onScrollOffsetChanged
       controller.isScrollsToTop = list.scrollsToTop
       controller.extendsUnderTopBar = list.extendsUnderTopBar
+      controller.refreshesFromHeaderPull = list.refreshesFromHeaderPull
       controller.setEntries(list.entries, hasMore: list.hasMore, isLoadingMore: list.isLoadingMore, footerState: list.footerState)
       controller.view.accessibilityIdentifier = list.accessibilityIdentifier
     }
@@ -897,6 +938,18 @@ struct PostListCollectionView: View {
   func extendingUnderTopBar() -> Self {
     var copy = self
     copy.extendsUnderTopBar = true
+    return copy
+  }
+
+  var refreshesFromHeaderPull = false
+
+  /// Refreshes from a pull on the first row's stretchy banner instead of a
+  /// `UIRefreshControl`. Pair with a header that uses `.flexibleHeaderContent()`,
+  /// which draws the refresh indicator, and report `onRefresh`'s progress to its
+  /// `FlexibleHeaderGeometry` with `refresh(_:)`.
+  func refreshingFromHeaderPull() -> Self {
+    var copy = self
+    copy.refreshesFromHeaderPull = true
     return copy
   }
 
