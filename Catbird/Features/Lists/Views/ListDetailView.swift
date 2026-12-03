@@ -492,7 +492,7 @@ struct ListDetailView: View {
       Label("Refresh", systemImage: "arrow.clockwise")
     }
 
-    if viewModel.listDetails != nil {
+    if viewModel.listDetails != nil, !viewModel.isOwnList {
       Divider()
       Button {
         isShowingReportSheet = true
@@ -746,7 +746,7 @@ struct ListDetailView: View {
     do {
       var collected: [AppBskyActorDefs.ProfileView] = []
       var seenDIDs = Set<String>()
-      var cursor: String? = nil
+      var cursor: String?
       // Fetch up to 100 non-self members so we accurately detect >99 overflow.
       while collected.count <= MLSGroupSmartSplit.maxGroupParticipants {
         let page = try await appState.listManager.getListMembersPage(
