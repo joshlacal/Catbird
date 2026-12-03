@@ -3,7 +3,7 @@
 //  Catbird
 //
 //  The mascot's voice: Catbird's interface sounds. Every sound is a short,
-//  quiet peep synthesized by `tools/bird-voice/generate.py`, so the app has
+//  quiet peep or mew synthesized by `tools/bird-voice/generate.py`, so the app has
 //  one voice rather than a collection of beeps.
 //
 //  Sounds play as system sounds: they follow the ring/silent switch, mix with
@@ -33,6 +33,7 @@ enum BirdVoice {
     case publish = "bird-publish"
     case messageSent = "bird-message-sent"
     case messageReceived = "bird-message-received"
+    case refresh = "bird-refresh"
 
     /// The takes the bird chooses between when poked.
     static let peeps: [Sound] = [.peep1, .peep2, .peep3]

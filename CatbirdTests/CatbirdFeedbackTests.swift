@@ -29,6 +29,12 @@ struct CatbirdFeedbackTests {
     #expect(CatbirdFeedback.Moment.unrepost.sound == nil)
   }
 
+  @Test("a refresh that brings new posts mews, and lands lightly")
+  func feedRefreshed() {
+    #expect(CatbirdFeedback.Moment.feedRefreshed.sound == .refresh)
+    #expect(CatbirdFeedback.Moment.feedRefreshed.haptic == .light)
+  }
+
   @Test("undoing is never heavier than doing")
   func hapticWeight() {
     #expect(CatbirdFeedback.Moment.like.haptic == .medium)
@@ -47,6 +53,42 @@ struct CatbirdFeedbackTests {
   func peepsVary() {
     #expect(BirdVoice.Sound.peeps.count >= 2)
     #expect(Set(BirdVoice.Sound.peeps).count == BirdVoice.Sound.peeps.count)
+  }
+}
+
+@Suite("Feed refresh outcome")
+struct FeedRefreshOutcomeTests {
+
+  @Test("a post that was not there before counts as new")
+  func newPostAtTheTop() {
+    #expect(FeedRefreshOutcome.broughtNewPosts(before: ["a", "b", "c"], after: ["n", "a", "b", "c"]))
+  }
+
+  @Test("the same posts again are not new")
+  func unchanged() {
+    #expect(!FeedRefreshOutcome.broughtNewPosts(before: ["a", "b", "c"], after: ["a", "b", "c"]))
+  }
+
+  @Test("the same posts in a new order are not new")
+  func reordered() {
+    #expect(!FeedRefreshOutcome.broughtNewPosts(before: ["a", "b", "c"], after: ["c", "a", "b"]))
+  }
+
+  @Test("an empty feed that fills counts as new")
+  func emptyFeedFills() {
+    #expect(FeedRefreshOutcome.broughtNewPosts(before: [], after: ["a"]))
+  }
+
+  @Test("a refresh that comes back empty is not new")
+  func comesBackEmpty() {
+    #expect(!FeedRefreshOutcome.broughtNewPosts(before: ["a"], after: []))
+    #expect(!FeedRefreshOutcome.broughtNewPosts(before: [], after: []))
+  }
+
+  @Test("only the top of the refreshed feed is considered")
+  func onlyTheTopCounts() {
+    let known = (0..<FeedRefreshOutcome.leadingWindow).map { "known-\($0)" }
+    #expect(!FeedRefreshOutcome.broughtNewPosts(before: known, after: known + ["older-page"]))
   }
 }
 
