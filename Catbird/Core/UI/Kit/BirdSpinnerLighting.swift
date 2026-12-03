@@ -17,6 +17,13 @@
 //  lights are point-sized, so all three are baked into one linear HDR
 //  environment and the bird is lit by image-based light alone.
 //
+//  One environment cannot serve both the matte head and the glossy beak. The
+//  head needs the bright sky; mirrored in the beak, that same sky fogs it to
+//  the grey of the face behind it, worst head-on where every side of the beak
+//  is at a grazing angle. So the beak has an environment of its own (`.beak`):
+//  the glossy world Blender showed it, with only a little sky. It stays dark
+//  against the face and its top catches the softbox as one broad, soft sheen.
+//
 
 import CoreGraphics
 import Foundation
@@ -24,6 +31,28 @@ import RealityKit
 import simd
 
 enum BirdSpinnerLighting {
+  /// How much of each part of the Blender world a surface is shown.
+  struct Look: Sendable {
+    /// The blue gradient sky.
+    var sky: Float
+    /// The softbox, rim and glossy floor.
+    var glossy: Float
+    /// The soft sun.
+    var sun: Float
+    /// Scales the softbox alone, on top of `glossy`.
+    var softbox: Float = 1
+    let name: String
+
+    /// The matte head, the eyes and everything else. The glossy-only terms
+    /// also light the diffuse head here; half strength keeps their highlights
+    /// without flattening the body shading.
+    static let body = Look(sky: 1, glossy: 0.5, sun: 1, name: "BirdSpinnerStudio")
+    /// The beak: the glossy world at full strength and a fraction of the sky,
+    /// so its reflections stay dark and its top keeps a soft sheen. The sun
+    /// is turned down so the sheen never tightens into a hot spot.
+    static let beak = Look(sky: 0.16, glossy: 1, sun: 0.45, softbox: 1.5, name: "BirdSpinnerBeakStudio")
+  }
+
   /// Equirectangular resolution. The environment is smooth, so this only
   /// needs to resolve the sun disc and the softbox edge.
   static let width = 256
@@ -48,10 +77,6 @@ enum BirdSpinnerLighting {
   private static let rimRamp: (from: Float, to: Float, strength: Float) = (0.55, 0.95, 0.12)
   /// Glossy floor everywhere (Blender `Math.001`).
   private static let glossyFloor: Float = 0.06
-  /// The glossy-only terms also light the diffuse head here; this keeps their
-  /// contribution to highlights without flattening the body shading.
-  private static let glossyShare: Float = 0.5
-
   /// The sun points along (-0.451, -0.551, -0.702); light arrives from the
   /// opposite direction: upper right, in front.
   private static let sunDirection = simd_normalize(SIMD3<Float>(0.451, 0.551, 0.702))
@@ -64,16 +89,17 @@ enum BirdSpinnerLighting {
   // MARK: Environment
 
   /// Linear radiance toward `direction` (Y up, camera on +Z).
-  static func radiance(toward direction: SIMD3<Float>) -> SIMD3<Float> {
+  static func radiance(toward direction: SIMD3<Float>, look: Look = .body) -> SIMD3<Float> {
     let up = min(max((direction.y + 0.8) / 1.6, 0), 1)
     let strength = skyBottomStrength + (skyTopStrength - skyBottomStrength) * up
     let sky = (skyBottom + (skyTop - skyBottom) * up) * strength
 
-    let softbox = ramp(simd_dot(direction, softboxDirection), softboxRamp)
+    let softbox = ramp(simd_dot(direction, softboxDirection), softboxRamp) * look.softbox
     let rim = ramp(simd_dot(direction, rimDirection), rimRamp)
-    let glossy = glossyColor * (glossyFloor + softbox + rim) * glossyShare
+    let glossy = glossyColor * (glossyFloor + softbox + rim)
 
-    return sky + glossy + sunColor * sunRadiance(toward: direction)
+    return sky * look.sky + glossy * look.glossy
+      + sunColor * sunRadiance(toward: direction) * look.sun
   }
 
   /// The sun as a disc whose edge fades over its outer third. The radiance is
@@ -118,11 +144,11 @@ enum BirdSpinnerLighting {
   }
 
   /// The environment as a linear 32-bit float RGBA image.
-  static func makeImage() throws -> CGImage {
+  static func makeImage(look: Look = .body) throws -> CGImage {
     var pixels = [Float](repeating: 1, count: width * height * 4)
     for row in 0..<height {
       for column in 0..<width {
-        let value = radiance(toward: direction(column: column, row: row))
+        let value = radiance(toward: direction(column: column, row: row), look: look)
         let index = (row * width + column) * 4
         pixels[index] = value.x
         pixels[index + 1] = value.y
@@ -143,7 +169,7 @@ enum BirdSpinnerLighting {
   }
 
   @MainActor
-  static func makeEnvironment() async throws -> EnvironmentResource {
-    try await EnvironmentResource(equirectangular: makeImage(), withName: "BirdSpinnerStudio")
+  static func makeEnvironment(look: Look = .body) async throws -> EnvironmentResource {
+    try await EnvironmentResource(equirectangular: makeImage(look: look), withName: look.name)
   }
 }

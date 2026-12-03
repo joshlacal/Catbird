@@ -1219,6 +1219,8 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             FixtureGalleryView()
           } else if UserDefaults.standard.bool(forKey: "BirdSpinnerPlayground") {
             BirdSpinnerPlayground()
+          } else if let backdrop = BirdSpinnerArtCapture.backdrop {
+            BirdSpinnerArtCapture(backdrop: backdrop)
           } else if ConversationKindUIFixture.isRequested {
             ConversationKindUIFixture()
           } else if isEncryptedRequestUIFixture {
@@ -1901,6 +1903,9 @@ private extension CatbirdApp {
             .accessibilityHidden(true)
             .offset(y: Self.launchIconSize / 2 + 32)
         }
+        // The launch screen centres its image on the whole screen, not the
+        // safe area; do the same, or the bird drops 14pt on the hand-off.
+        .ignoresSafeArea()
         .background(Color.systemBackground)
     }
   }
