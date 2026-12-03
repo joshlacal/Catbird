@@ -251,8 +251,9 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         }
       } else {
-        ProgressView("Opening encrypted chat…")
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The stored transcript appears as soon as the data source exists; a progress mark
+        // shows only if that takes noticeably long.
+        ChatDelayedProgress()
       }
     }
     .toolbar {

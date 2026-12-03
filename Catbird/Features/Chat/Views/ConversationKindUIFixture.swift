@@ -7,9 +7,13 @@ import SwiftUI
 /// `--conversation-kind-ui-fixture=<state>`. It renders the real views against canned data and
 /// makes no network or MLS calls.
 ///
-/// States: `capable`, `incapable` and `unknown` show the new conversation screen after a
-/// person is picked; `inbox` shows a Bluesky DM and an encrypted chat with the same person as
-/// two separate rows.
+/// States: `capable`, `incapable` and `unknown` show the macOS kind chooser after a person is
+/// picked; `inbox` shows a Bluesky DM and an encrypted chat with the same person as two
+/// separate rows. The iOS new chat screen (person, kind switch, composer) is shown by
+/// `compose-capable`, `compose-checking` (the capability answer never arrives),
+/// `compose-incapable`, `compose-unknown`, `compose-off` (encrypted chat turned off for this
+/// account) and `compose-existing` (a Bluesky DM already exists; selecting it hands over).
+/// The last handover shows in `conversationKind.fixture.handover`.
 struct ConversationKindUIFixture: View {
   static let launchPrefix = "--conversation-kind-ui-fixture="
   static let accountDID = "did:plc:kindfixtureself0000000000"
@@ -27,31 +31,38 @@ struct ConversationKindUIFixture: View {
   }
 
   @State private var appState: AppState?
+  @State private var sceneContext: SceneNavigationContext?
   @State private var model: NewConversationKindModel?
+  @State private var handover: String?
 
   var body: some View {
     Group {
-      if let appState {
+      if let appState, let sceneContext {
         NavigationStack {
           if state == "inbox" {
             inbox
               .navigationTitle("Messages")
+          } else if state.hasPrefix("compose") {
+            composeScreen
           } else if let model {
             ConversationKindChooserView(model: model, onChoose: { _ in }, onChangePerson: {})
               .navigationTitle("Start a Conversation")
               .toolbarTitleDisplayMode(.inline)
           }
         }
-        .environment(appState)
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
       } else {
         ProgressView()
       }
     }
     .task {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      appState = AppState(userDID: Self.accountDID, client: client)
+      let state = AppState(userDID: Self.accountDID, client: client)
+      sceneContext = SceneNavigationContext(appState: state, sceneID: UUID())
+      appState = state
       let capability: MLSChatCapability
-      switch state {
+      switch self.state {
       case "incapable": capability = .incapable(.missingKEMKey)
       case "unknown": capability = .unknown(.network)
       default: capability = .capable
@@ -64,6 +75,53 @@ struct ConversationKindUIFixture: View {
       self.model = model
       await model.load()
     }
+  }
+
+  @ViewBuilder
+  private var composeScreen: some View {
+    #if os(iOS)
+    DirectChatDraftView(
+      recipientDID: Self.peer.did,
+      onOpenConversation: { kind, id in handover = "\(kind.rawValue):\(id)" },
+      services: Self.composeServices(state),
+      fixtureRecipient: Self.peer
+    )
+    .overlay(alignment: .bottom) {
+      if let handover {
+        Text(verbatim: "Opened \(handover)")
+          .appFont(AppTextRole.caption)
+          .padding(Space.sm)
+          .catbirdGlass(in: Capsule())
+          .padding(.bottom, Space.x6l + Space.x6l)
+          .accessibilityIdentifier("conversationKind.fixture.handover")
+      }
+    }
+    #endif
+  }
+
+  /// Canned services: nothing touches the network or MLS. Sending opens a made-up chat.
+  @MainActor
+  private static func composeServices(_ state: String) -> DirectChatDraftServices {
+    DirectChatDraftServices(
+      checkCapability: { _ in
+        switch state {
+        case "compose-checking":
+          try? await Task.sleep(for: .seconds(3600))
+          return .unknown(.network)
+        case "compose-incapable": return .incapable(.missingKEMKey)
+        case "compose-unknown": return .unknown(.network)
+        default: return .capable
+        }
+      },
+      readiness: { state == "compose-off" ? .turnedOff : .ready },
+      findExisting: { kind in
+        state == "compose-existing" && kind == .bluesky ? "3kfixtureconvo" : nil
+      },
+      send: { kind, _ in
+        .opened(conversationID: kind == .encrypted ? "fixture-encrypted-new" : "fixture-bluesky-new")
+      },
+      carryDraft: { _, _ in }
+    )
   }
 
   @ViewBuilder

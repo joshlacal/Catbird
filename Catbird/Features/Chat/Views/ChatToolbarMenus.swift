@@ -316,10 +316,16 @@ struct MessageRequestsButton: View {
       return
     }
     do {
-      let count = try await coordinator.listRequests(consentFilter: "incomingPending").count
+      let incoming = try await coordinator.listRequests(consentFilter: "incomingPending")
       guard !Task.isCancelled, countGeneration == generation, appState.userDID == userDID,
             appState.mlsCoordinator === coordinator, !coordinator.isClosedForSession else { return }
-      pendingCatbirdCount = count
+      pendingCatbirdCount = incoming.count
+      // Every listed chat that is not among the incoming requests opens without waiting on
+      // the request gate.
+      let requestIDs = Set(incoming.flatMap { [$0.conversationId, $0.requestId] })
+      for conversation in appState.mlsConversations where !requestIDs.contains(conversation.id) {
+        MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversation.id, accountDID: userDID)
+      }
     } catch {
       // Keep the last known badge; the Inbox shows actionable load failures.
     }
