@@ -312,7 +312,11 @@ struct MacOSMLSOrdinaryConversationView: View {
     async let pendingTask = coordinator.pendingGroupCreationStatus(conversationId: conversationId)
     async let metadataTask = coordinator.getGroupMetadata(conversationId: conversationId)
     async let conversationsTask = coordinator.listConversations(limit: 200)
+    async let membersTask = coordinator.listMembers(conversationId: conversationId)
 
+    if let members = try? await membersTask {
+      dataSource?.updateMembers(members)
+    }
     pendingCreationStatus = try? await pendingTask
     if let meta = try? await metadataTask,
        let title = meta.title,

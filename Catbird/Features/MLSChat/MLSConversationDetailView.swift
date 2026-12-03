@@ -1109,6 +1109,7 @@ struct MLSOrdinaryConversationDetailView: View {
       )
       groupTitle = "Project Labyrinth (E2EE)"
       memberDIDs = [appState.userDID, peerDID]
+      fixtureSource.updateMembers(memberDIDs)
       dataSource = fixtureSource
       consumePendingChatDraft()
       return
@@ -1158,6 +1159,7 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     if let members = try? await membersTask {
       memberDIDs = members
+      dataSource?.updateMembers(members)
       if nonSelfParticipantDIDs.count > 0 {
         MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
       }

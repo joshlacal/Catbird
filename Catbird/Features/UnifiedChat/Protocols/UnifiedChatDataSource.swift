@@ -16,6 +16,9 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   var showsTypingIndicator: Bool { get }
   var typingParticipantAvatarURL: URL? { get }
   var scrollToBottomTrigger: Int { get }
+  /// True for chats with more than one other person. Only group chats label
+  /// message runs with the sender's name and avatar.
+  var isGroupConversation: Bool { get }
 
   func message(for id: String) -> Message?
   func loadMessages() async

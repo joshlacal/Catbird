@@ -56,6 +56,26 @@ enum UnifiedChatRenderSignature {
     ].joined(separator: "|")
   }
 
+  /// Everything outside the message itself that changes how its row looks: its
+  /// place in a run (which neighbours and run-breakers decide), whether it owns
+  /// the status line, whether names and avatars show, and whether its exact
+  /// time is revealed. A row whose signature changes is reconfigured.
+  static func rowSignature(
+    messageSignature: String,
+    position: UnifiedMessageGroupPosition,
+    ownsStatusLine: Bool,
+    isGroupConversation: Bool,
+    isTimeExpanded: Bool
+  ) -> String {
+    [
+      messageSignature,
+      String(describing: position),
+      ownsStatusLine ? "status" : "",
+      isGroupConversation ? "group" : "direct",
+      isTimeExpanded ? "time" : "",
+    ].joined(separator: "|")
+  }
+
   static func reactionsSignature(for reactions: [UnifiedReaction]) -> String {
     guard !reactions.isEmpty else { return "" }
     let grouped = Dictionary(grouping: reactions, by: { $0.emoji })

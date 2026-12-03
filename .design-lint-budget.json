@@ -1770,10 +1770,10 @@
     "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageBubble.swift" : {
       "legacy_material" : 1,
       "off_grid_spacing" : 3,
-      "raw_animation" : 3,
-      "raw_color" : 25,
-      "raw_corner_radius" : 4,
-      "raw_spacing" : 18,
+      "raw_animation" : 2,
+      "raw_color" : 20,
+      "raw_corner_radius" : 2,
+      "raw_spacing" : 11,
       "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_corner_radius" : 2
     },
@@ -1809,7 +1809,7 @@
       "raw_animation" : 2,
       "raw_color" : 4,
       "raw_corner_radius" : 1,
-      "raw_spacing" : 16,
+      "raw_spacing" : 15,
       "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_corner_radius" : 1
     },
@@ -1821,11 +1821,11 @@
     "legacy_design_tokens" : 323,
     "legacy_material" : 41,
     "off_grid_spacing" : 239,
-    "raw_animation" : 195,
-    "raw_color" : 967,
-    "raw_corner_radius" : 252,
+    "raw_animation" : 194,
+    "raw_color" : 962,
+    "raw_corner_radius" : 250,
     "raw_font" : 440,
-    "raw_spacing" : 1706,
+    "raw_spacing" : 1698,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 58,
     "swiftlint.no_hardcoded_blue" : 12,
@@ -1838,5 +1838,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4928
+  "totalViolations" : 4912
 }

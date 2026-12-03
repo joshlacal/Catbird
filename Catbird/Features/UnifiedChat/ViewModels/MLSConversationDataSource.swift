@@ -142,6 +142,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private(set) var showsTypingIndicator = false
   private(set) var typingParticipantAvatarURL: URL?
   private(set) var scrollToBottomTrigger = 0
+  /// True when the chat has more than one other member. Seeded from the cached
+  /// conversation list, then set from the member list by `updateMembers(_:)`.
+  private(set) var isGroupConversation = false
 
   var draftText = ""
   var attachedEmbed: MLSEmbedData?
@@ -211,6 +214,22 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     self.appState = appState
     self.injectedCoordinator = mlsCoordinator
     self.actionPerformer = actionPerformer
+    self.isGroupConversation = appState?.mlsConversations
+      .first { $0.id == conversationId }?.isGroupChat ?? false
+  }
+
+  /// Records the conversation's members (any DID form, this account included),
+  /// which decides whether message runs show sender names and avatars.
+  func updateMembers(_ memberDIDs: [String]) {
+    var others = Set<String>()
+    for did in memberDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(did)
+      let candidate = root.isEmpty ? did : root
+      guard !candidate.isEmpty, candidate != currentUserRootDID else { continue }
+      others.insert(candidate)
+    }
+    let isGroup = others.count > 1
+    if isGroupConversation != isGroup { isGroupConversation = isGroup }
   }
 
   private var activeCoordinator: MLSClientCoordinator? {

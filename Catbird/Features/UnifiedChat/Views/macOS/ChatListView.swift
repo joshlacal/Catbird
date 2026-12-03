@@ -21,15 +21,15 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   /// Mirrors the iOS Item enum so we can intersperse date separators and boundaries
   /// between messages in a single flat list.
   private enum Item: Identifiable, Equatable {
-    case message(id: String, groupPosition: UnifiedMessageGroupPosition)
-    case dateSeparator(Date)
+    case message(id: String, groupPosition: UnifiedMessageGroupPosition, ownsStatusLine: Bool)
+    case timeSeparator(messageID: String, date: Date)
     case typingIndicator(avatarURL: URL?)
     case historyBoundary(id: String, text: String)
 
     var id: String {
       switch self {
-      case .message(let id, _): return "msg-\(id)"
-      case .dateSeparator(let date): return "date-\(date.timeIntervalSince1970)"
+      case .message(let id, _, _): return "msg-\(id)"
+      case .timeSeparator(let messageID, let date): return "time-\(messageID)-\(date.timeIntervalSince1970)"
       case .typingIndicator: return "typing"
       case .historyBoundary(let id, _): return "hb-\(id)"
       }
@@ -37,8 +37,8 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
 
     static func == (lhs: Item, rhs: Item) -> Bool {
       switch (lhs, rhs) {
-      case let (.message(aID, aPos), .message(bID, bPos)):
-        return aID == bID && aPos == bPos
+      case let (.message(aID, aPos, aStatus), .message(bID, bPos, bStatus)):
+        return aID == bID && aPos == bPos && aStatus == bStatus
       default:
         return lhs.id == rhs.id
       }
@@ -46,6 +46,9 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   }
 
   // MARK: - State
+
+  /// The one message whose exact time is showing under its bubble.
+  @State private var timeReveal = ChatTimeRevealModel()
 
   private enum UnsendStatus {
     case unsent
@@ -194,26 +197,16 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   /// Build the flat list of display items from the data source, inserting date separators
   /// and handling history boundary markers, exactly like the iOS snapshot builder.
   private var items: [Item] {
-    let messages = dataSource.messages
-    var result: [Item] = []
-    result.reserveCapacity(messages.count + 4)
-    var seenDays = Set<Date>()
-    var seenMessageIDs = Set<String>(minimumCapacity: messages.count)
     let calendar = Calendar.current
-
-    for (index, message) in messages.enumerated() {
-      guard seenMessageIDs.insert(message.id).inserted else { continue }
-
-      let messageDay = calendar.startOfDay(for: message.sentAt)
-      if seenDays.insert(messageDay).inserted {
-        result.append(.dateSeparator(messageDay))
-      }
-
-      if message.id.hasPrefix("hb-") {
-        result.append(.historyBoundary(id: message.id, text: message.text))
-      } else {
-        let groupPos = UnifiedMessageGrouping.groupPosition(for: index, in: messages)
-        result.append(.message(id: message.id, groupPosition: groupPos))
+    let plan = ChatTranscriptPlan.build(messages: dataSource.messages) { calendar.startOfDay(for: $0) }
+    var result: [Item] = plan.entries.map { entry in
+      switch entry {
+      case .timeSeparator(let messageID, let date):
+        return .timeSeparator(messageID: messageID, date: date)
+      case .historyBoundary(let id, let text):
+        return .historyBoundary(id: id, text: text)
+      case .message(let id):
+        return .message(id: id, groupPosition: plan.position(for: id), ownsStatusLine: plan.ownsStatusLine(id))
       }
     }
 
@@ -229,7 +222,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @ViewBuilder
   private func itemView(for item: Item) -> some View {
     switch item {
-    case let .message(id, groupPosition):
+    case let .message(id, groupPosition, ownsStatusLine):
       if let message = dataSource.message(for: id) {
         UnifiedMessageBubble(
           message: message,
@@ -253,7 +246,11 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
             let pendingID = message.diffableID
             Task { await dataSource.retryFailedSend(pendingID: pendingID) }
           },
-          groupPosition: groupPosition
+          showSenderInfo: dataSource.isGroupConversation,
+          showSenderName: dataSource.isGroupConversation,
+          groupPosition: groupPosition,
+          ownsStatusLine: ownsStatusLine,
+          timeReveal: timeReveal
         )
         .contextMenu {
           Button("Copy") {
@@ -300,12 +297,8 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
         .padding(.horizontal, 12)
       }
 
-    case .dateSeparator(let date):
-      Text(date, format: .dateTime.month().day().year())
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+    case .timeSeparator(_, let date):
+      ChatTimestampSeparatorView(date: date)
 
     case .typingIndicator(let avatarURL):
       MacTypingIndicatorView(avatarURL: avatarURL)

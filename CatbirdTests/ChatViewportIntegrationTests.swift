@@ -322,6 +322,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
     var isLoading: Bool { false }
     var error: Error? { nil }
     var hasMoreMessages: Bool { false }
+    var isGroupConversation: Bool { false }
 
     init(count: Int = 24) {
       messages = (0..<count).map { index in

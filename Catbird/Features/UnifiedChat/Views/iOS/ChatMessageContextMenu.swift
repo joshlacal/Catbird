@@ -129,7 +129,7 @@ final class ChatMessageMenuConfigurationIdentifier: NSObject, NSCopying {
 /// This transparent, noninteractive background supplies native bubble coordinates.
 /// It neither replaces the rendered embed nor intercepts its controls or gestures.
 struct ChatMessageContextMenuAnchor: UIViewRepresentable {
-  let cornerRadius: CGFloat
+  let corners: ChatBubbleCorners
   let onUpdate: (ChatMessageContextMenuAnchorView) -> Void
 
   func makeUIView(context: Context) -> ChatMessageContextMenuAnchorView {
@@ -141,7 +141,7 @@ struct ChatMessageContextMenuAnchor: UIViewRepresentable {
   }
 
   func updateUIView(_ view: ChatMessageContextMenuAnchorView, context: Context) {
-    view.cornerRadius = cornerRadius
+    view.corners = corners
     view.onUpdate = onUpdate
     onUpdate(view)
   }
@@ -152,7 +152,16 @@ struct ChatMessageContextMenuAnchor: UIViewRepresentable {
 }
 
 final class ChatMessageContextMenuAnchorView: UIView {
-  var cornerRadius: CGFloat = 18
+  /// The bubble's grouped outline, so a menu preview can match it exactly.
+  var corners: ChatBubbleCorners = .uniform(ChatBubbleCorners.outer)
+
+  /// The bubble outline in this view's coordinates.
+  var bubblePath: UIBezierPath {
+    ChatBubbleShape.bezierPath(
+      in: bounds, corners: corners,
+      isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
+    )
+  }
   var onUpdate: ((ChatMessageContextMenuAnchorView) -> Void)?
 
   override func didMoveToWindow() {
