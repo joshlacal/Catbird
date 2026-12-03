@@ -510,7 +510,6 @@ private struct ConversationInputBar: View {
         ),
         conversationId: convoId,
         onSend: { _, _ in
-          PlatformHaptics.light()
           dataSource.submitDraft()
         },
         clearsDraftOnSend: false,

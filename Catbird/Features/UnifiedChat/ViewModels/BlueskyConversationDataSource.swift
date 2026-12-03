@@ -158,6 +158,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
 
   func submitDraft() {
     guard let submission = draft.beginSend() else { return }
+    CatbirdFeedback.play(.messageSent)
     draft.finishSend(submission, succeeded: true)
     let pendingID = enqueuePendingDraft(submission.value)
     enqueueSend(id: pendingID)
