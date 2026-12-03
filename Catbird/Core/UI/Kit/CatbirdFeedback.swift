@@ -31,6 +31,8 @@ enum CatbirdFeedback {
     case postPublished
     /// A chat message leaves, or arrives while the conversation is open.
     case messageSent, messageReceived
+    /// A pull to refresh brought new posts into the timeline.
+    case feedRefreshed
     /// Tapping the mascot.
     case birdPoke
   }
@@ -62,7 +64,7 @@ extension CatbirdFeedback.Moment {
     case .like, .repost: return .medium
     case .follow, .postPublished: return .success
     case .messageSent: return .soft
-    case .unlike, .unrepost, .messageReceived, .birdPoke: return .light
+    case .unlike, .unrepost, .messageReceived, .feedRefreshed, .birdPoke: return .light
     }
   }
 
@@ -76,6 +78,7 @@ extension CatbirdFeedback.Moment {
     case .postPublished: return .publish
     case .messageSent: return .messageSent
     case .messageReceived: return .messageReceived
+    case .feedRefreshed: return .refresh
     case .birdPoke: return .peep1
     case .unlike, .unrepost: return nil
     }

@@ -1230,6 +1230,7 @@ import os
       let generation = feedGeneration
       let manager = stateManager
       let accountID = manager.appState.userDID
+      let postIDsBeforeRefresh = manager.posts.map(\.id)
       Task { @MainActor in
         // Only the owning refresh may end the indicator, after its final snapshot.
         // Loading-state publications also call performUpdate while the fetch awaits.
@@ -1259,6 +1260,11 @@ import os
           )
         }
         await performUpdate()
+        guard !Task.isCancelled, generation == feedGeneration, manager === stateManager else { return }
+        // The new posts are on screen and the list is about to settle back: the bird says so.
+        if FeedRefreshOutcome.broughtNewPosts(before: postIDsBeforeRefresh, after: manager.posts.map(\.id)) {
+          CatbirdFeedback.play(.feedRefreshed)
+        }
       }
     }
 

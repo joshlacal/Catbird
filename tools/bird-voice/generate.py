@@ -60,6 +60,35 @@ def syllable(start_hz, end_hz, seconds, decay, gain):
     return samples
 
 
+def mew(start_hz, top_hz, end_hz, seconds, gain, nasal):
+    """The mew the catbird is named for: a quick rise, then a long nasal slide down."""
+    count = int(seconds * RATE)
+    rise = 0.22
+    samples = []
+    phase = 0.0
+    for i in range(count):
+        progress = i / max(count - 1, 1)
+        if progress < rise:
+            hz = start_hz * (top_hz / start_hz) ** (1 - (1 - progress / rise) ** 2)
+        else:
+            hz = top_hz * (end_hz / top_hz) ** (((progress - rise) / (1 - rise)) ** 1.6)
+        phase += 2 * math.pi * hz / RATE
+        # More upper harmonics than a peep: that is what makes it nasal and cat-like.
+        tone = (
+            math.sin(phase)
+            + nasal * 0.42 * math.sin(2 * phase)
+            + nasal * 0.22 * math.sin(3 * phase)
+            + nasal * 0.08 * math.sin(4 * phase)
+        )
+        # Swell in, hold, fade out, with a faint flutter so it is a voice and not a slide whistle.
+        envelope = math.sin(math.pi * progress / 0.36) ** 2 if progress < 0.18 else 1.0
+        if progress > 0.55:
+            envelope *= 0.5 + 0.5 * math.cos(math.pi * (progress - 0.55) / 0.45)
+        envelope *= 1 - 0.06 * math.sin(2 * math.pi * 38 * i / RATE)
+        samples.append(gain * envelope * tone / (1 + nasal * 0.5))
+    return samples
+
+
 def silence(seconds):
     return [0.0] * int(seconds * RATE)
 
@@ -110,6 +139,8 @@ SOUNDS = {
     # Message sent: one upward whoop. Message received: its mirror, quieter.
     "bird-message-sent": sequence(syllable(FS5, D6, 0.075, 0.032, 0.14)),
     "bird-message-received": sequence(syllable(D6, A5, 0.085, 0.036, 0.11)),
+    # Pull-to-refresh brought in new posts: a short mew.
+    "bird-refresh": sequence(mew(A5, D6, FS5, 0.170, 0.19, 0.8)),
 }
 
 
