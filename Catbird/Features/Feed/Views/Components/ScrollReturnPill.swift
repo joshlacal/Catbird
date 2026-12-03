@@ -23,21 +23,36 @@ final class ScrollReturnSwipeState {
 @Observable
 final class ScrollReturnOffer {
   /// How long the offer stays up after a jump to the top starts.
-  static let lifetime: Duration = .seconds(10)
+  static let lifetime: Duration = .seconds(6)
   /// A scroll-to-top from closer than this many viewport heights is easy to undo by hand.
   static let minDistanceInViewports: CGFloat = 1.5
   /// Scrolling this many viewport heights back down means the person has moved on.
   static let dismissDistanceInViewports: CGFloat = 1
+  /// Pulling down past the top of the feed by this many points fades the offer out completely.
+  /// It is well short of the pull that starts a refresh, so the offer is gone before new posts
+  /// can land above the post it would return to.
+  static let pullFadeDistance: CGFloat = 48
 
   let swipeState = ScrollReturnSwipeState()
   private(set) var isVisible = false
   private(set) var presentationID = 0
+  /// 0 when the feed is not pulled past its top, rising to 1 at `pullFadeDistance`.
+  private(set) var pullFade: CGFloat = 0
   @ObservationIgnored private(set) var anchor: FeedViewportAnchor?
+  /// The anchor post's position among the feed's posts when the offer was made.
+  @ObservationIgnored private(set) var anchorPostOrdinal: Int?
   @ObservationIgnored private var expiry: Task<Void, Never>?
 
-  func present(returningTo anchor: FeedViewportAnchor, lifetime: Duration = ScrollReturnOffer.lifetime) {
+  /// Offers a way back to `anchor`, the post at `postOrdinal` among the feed's posts.
+  func present(
+    returningTo anchor: FeedViewportAnchor,
+    postOrdinal: Int,
+    lifetime: Duration = ScrollReturnOffer.lifetime
+  ) {
     swipeState.reset()
     self.anchor = anchor
+    anchorPostOrdinal = postOrdinal
+    pullFade = 0
     presentationID += 1
     isVisible = true
     expiry?.cancel()
@@ -47,10 +62,36 @@ final class ScrollReturnOffer {
     }
   }
 
+  /// Ends the offer once the feed changed under its post: the post is gone, or posts were
+  /// added or removed above it, as a refresh does. Returning then would land somewhere the
+  /// person never was.
+  func dismissIfFeedChanged(anchorPostOrdinal currentOrdinal: Int?) {
+    guard anchor != nil, currentOrdinal == nil || currentOrdinal != anchorPostOrdinal else { return }
+    dismiss()
+  }
+
+  /// Follows a pull past the top of the feed. While the finger is down the offer fades in
+  /// proportion to the pull and ends at `pullFadeDistance`; once it lifts, the feed springing
+  /// back only brings the offer back, so a bounce from a fling never fades it.
+  func trackPull(overscroll: CGFloat, isTouching: Bool) {
+    guard isVisible else { return }
+    let progress = min(1, max(0, overscroll) / Self.pullFadeDistance)
+    if isTouching {
+      if progress >= 1 {
+        dismiss()
+      } else {
+        pullFade = progress
+      }
+    } else if progress < pullFade {
+      pullFade = progress
+    }
+  }
+
   func dismiss() {
     expiry?.cancel()
     expiry = nil
     anchor = nil
+    anchorPostOrdinal = nil
     isVisible = false
   }
 
@@ -131,6 +172,7 @@ struct ScrollReturnPill: View {
         ScrollReturnPillContent(swipeState: offer.swipeState, onReturn: onReturn) {
           offer.dismiss()
         }
+        .opacity(1 - offer.pullFade)
         .id(offer.presentationID)
         .transition(.scale(scale: 0.9).combined(with: .opacity))
       }

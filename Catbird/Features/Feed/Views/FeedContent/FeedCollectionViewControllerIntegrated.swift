@@ -1227,6 +1227,8 @@ import os
     @objc private func handleRefresh() {
       guard !isRefreshing else { return }
       isRefreshing = true
+      // New posts land above the offered post, so the way back would no longer be where it was.
+      scrollReturnPill.offer.dismiss()
       let generation = feedGeneration
       let manager = stateManager
       let accountID = manager.appState.userDID
@@ -1449,9 +1451,8 @@ import os
         }
       }
       restoreScrollPositionIfReady()
-      if let offered = scrollReturnPill.offer.anchor,
-        dataSource.indexPath(for: .post(account: accountID, feed: feedID, id: offered.postID)) == nil {
-        scrollReturnPill.offer.dismiss()
+      if let offered = scrollReturnPill.offer.anchor {
+        scrollReturnPill.offer.dismissIfFeedChanged(anchorPostOrdinal: postOrdinal(of: offered.postID))
       }
       if let readingAnchor,
         let indexPath = dataSource.indexPath(for: .post(
@@ -1552,9 +1553,22 @@ import os
         ScrollToTopDriver.distanceFromTop(in: collectionView)
           > collectionView.bounds.height * ScrollReturnOffer.minDistanceInViewports,
         let anchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt),
-        !anchor.isAtTop else { return }
+        !anchor.isAtTop,
+        let ordinal = postOrdinal(of: anchor.postID) else { return }
       scrollReturnPill.bringToFront()
-      scrollReturnPill.offer.present(returningTo: anchor)
+      scrollReturnPill.offer.present(returningTo: anchor, postOrdinal: ordinal)
+    }
+
+    /// The post's position among the feed's posts, or nil when it is not in the feed.
+    private func postOrdinal(of postID: String) -> Int? {
+      guard let dataSource else { return nil }
+      var ordinal = 0
+      for item in dataSource.snapshot().itemIdentifiers {
+        guard case .post(_, _, let id) = item else { continue }
+        if id == postID { return ordinal }
+        ordinal += 1
+      }
+      return nil
     }
 
     private func returnToOfferedReadingPosition() {
@@ -1597,6 +1611,13 @@ import os
           > scrollView.bounds.height * ScrollReturnOffer.dismissDistanceInViewports else { return }
       scrollReturnPill.offer.dismiss()
     }
+
+    /// A pull past the top of the feed fades the offer, since a refresh would move the posts under it.
+    private func trackScrollReturnPull(in scrollView: UIScrollView) {
+      guard scrollReturnPill.offer.isVisible, !isScrollingToTop else { return }
+      let overscroll = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+      scrollReturnPill.offer.trackPull(overscroll: overscroll, isTouching: scrollView.isTracking)
+    }
     
     /// Scrolls to top and refreshes to get the latest posts
     /// This is the behavior when the user taps the home tab while already on the home tab
@@ -1615,6 +1636,7 @@ import os
         guard !isScrollingToTop else { return }
         // Already at top - refresh to get new posts
         controllerLogger.debug("🔝 Already at top - refreshing feed")
+        scrollReturnPill.offer.dismiss()
         Task { @MainActor in
           await stateManager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
         }
@@ -2114,6 +2136,7 @@ import os
       }
       onScrollOffsetChanged?(scrollView.contentOffset.y)
       dismissScrollReturnOfferIfScrolledAway(in: scrollView)
+      trackScrollReturnPull(in: scrollView)
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
