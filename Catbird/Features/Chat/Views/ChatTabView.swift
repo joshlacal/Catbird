@@ -476,7 +476,7 @@ struct ChatTabView: View {
         if let recipientDID = MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) {
           // No chat with this person yet: the chat screen for them, whose first message
           // creates the conversation and then selects it.
-          MLSDirectDraftConversationView(recipientDID: recipientDID) { conversationID in
+          DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
             // The send can finish after they have moved on; only replace this screen, and
             // wait until anything pushed over it has been popped.
             guard selectedConvoId == convoId else { return }

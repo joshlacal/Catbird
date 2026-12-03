@@ -340,9 +340,6 @@
       "swiftlint.no_legacy_design_tokens" : 5,
       "swiftlint.no_raw_system_font_size" : 3
     },
-    "Catbird/Features/Chat/Views/MLSDirectDraftConversationView.swift" : {
-      "raw_color" : 3
-    },
     "Catbird/Features/Chat/Views/MLSIntroSheet.swift" : {
       "off_grid_spacing" : 2,
       "raw_font" : 1,
@@ -1819,7 +1816,7 @@
     "legacy_material" : 41,
     "off_grid_spacing" : 239,
     "raw_animation" : 191,
-    "raw_color" : 962,
+    "raw_color" : 959,
     "raw_corner_radius" : 248,
     "raw_font" : 439,
     "raw_spacing" : 1694,
@@ -1835,5 +1832,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4900
+  "totalViolations" : 4897
 }

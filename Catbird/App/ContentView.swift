@@ -660,8 +660,7 @@ struct MainContentView: View {
       .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
         guard let recipient else { return }
         sceneContext.navigationManager.pendingNewConversationRecipient = nil
-        newConversationRecipient = recipient
-        showingNewMessageSheet = true
+        openNewConversation(with: recipient)
       }
       .sheet(isPresented: welcomePresentation) {
         WelcomeOnboardingView(
@@ -1429,5 +1428,25 @@ private struct NuxAnnouncementSheetModifier: ViewModifier {
       selectedTab: .constant(0),
       lastTappedTab: .constant(nil)
     )
+  }
+}
+
+@available(iOS 18.0, *)
+extension MainContentView {
+  /// A "Message" entry point with no existing conversation. On iOS it opens the chat screen
+  /// for the person in the Messages tab, where the kind is a visible switch; elsewhere the new
+  /// conversation sheet with the person picked.
+  @MainActor
+  func openNewConversation(with recipient: NewConversationRecipient) {
+    #if os(iOS)
+    let navigation = sceneContext.navigationManager
+    MLSDirectDraftRoute.rememberRecipient(recipient, accountDID: appState.userDID)
+    navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
+    navigation.tabSelection?(AppNavigationManager.chatTabIndex)
+    navigation.targetMLSConversationId = MLSDirectDraftRoute.selectionID(recipientDID: recipient.did)
+    #else
+    newConversationRecipient = recipient
+    showingNewMessageSheet = true
+    #endif
   }
 }

@@ -936,6 +936,7 @@ final class AppStateManager {
       accessOrder.removeAll { $0 == currentUserDID }
       await MLSImageCache.shared.purge(for: currentUserDID)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
+      MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
         name: .circleAccountInvalidated,
         object: self,
@@ -1187,6 +1188,7 @@ final class AppStateManager {
     try await previousState.retireAfterAccountSwitch()
     authenticatedStates.removeValue(forKey: previousDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: previousDID)
+    MLSRequestClassificationStore.shared.removeAll(accountDID: previousDID)
     accessOrder.removeAll { $0 == previousDID }
   }
 
@@ -1569,6 +1571,7 @@ final class AppStateManager {
 
     await MLSImageCache.shared.purge(for: userDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
+    MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
     TrendingTopicsDiskCache.remove(accountDID: userDID)
 

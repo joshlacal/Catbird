@@ -1039,6 +1039,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let isIncoming = matchingRequest.consent == "incomingPending" || matchingRequest.consent == "incoming_pending"
       let isOutgoing = matchingRequest.consent == "outgoingPending" || matchingRequest.consent == "outgoing_pending"
       let pending = isIncoming || isOutgoing
+      if isIncoming {
+        MLSRequestClassificationStore.shared.recordIncomingRequest(conversationId, accountDID: currentUserDID)
+      } else {
+        MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
+      }
       isPendingRequest = pending
       hasResolvedConsent = !pending
       directRequestCapabilities = RequestCapabilities(
@@ -1056,6 +1061,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         await MLSImageCache.shared.purge(for: coordinator.accountDid)
       }
     } else if hasConvo {
+      MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
       isPendingRequest = false
       hasResolvedConsent = true
       directRequestCapabilities = nil

@@ -3,9 +3,10 @@ import OSLog
 import Petrel
 import SwiftUI
 
-/// New conversation screen. "Message" picks a person, then the user picks the kind of
-/// conversation: an encrypted chat (when the person can use it) or a Bluesky DM. The two kinds
-/// are separate conversations; nothing is chosen or converted automatically.
+/// New conversation screen. On iOS, "Message" picks a person and opens the chat screen for
+/// them, where a visible switch picks an encrypted chat or a Bluesky DM before the first
+/// message. On macOS the kind is picked on a second screen. The two kinds are separate
+/// conversations; nothing is converted, and the kind never changes after the first message.
 struct NewConversationView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
@@ -102,8 +103,10 @@ struct NewConversationView: View {
     case creating
   }
 
+  /// Encrypted groups are offered only when encrypted chat is on, so a new user is not shown a
+  /// dead end. A screen opened straight into encrypted group creation keeps its mode.
   private var availableModes: [ConversationMode] {
-    ConversationMode.allCases
+    ConversationMode.allCases.filter { $0 != .catbirdGroup || mlsEnabled || mode == .catbirdGroup }
   }
 
   private var mlsEnabled: Bool {
@@ -695,6 +698,15 @@ struct NewConversationView: View {
 
   @MainActor
   private func pick(_ recipient: NewConversationRecipient) async {
+    #if os(iOS)
+    // Straight to the chat screen for this person: the kind is a visible switch there,
+    // and their existing conversation opens from it. Nothing waits here.
+    MLSDirectDraftRoute.rememberRecipient(recipient, accountDID: appState.userDID)
+    dismiss()
+    selectChatTab()
+    sceneContext.navigationManager.targetMLSConversationId =
+      MLSDirectDraftRoute.selectionID(recipientDID: recipient.did)
+    #else
     let model = NewConversationKindModel(
       recipient: recipient,
       checkCapability: { did, force in
@@ -710,6 +722,7 @@ struct NewConversationView: View {
     )
     kindModel = model
     await model.load()
+    #endif
   }
 
   private var kindHandlers: NewConversationKindHandlers {

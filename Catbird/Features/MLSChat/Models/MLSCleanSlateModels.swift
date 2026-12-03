@@ -607,25 +607,35 @@ struct MLSRequestConversationGate<Content: View>: View {
   @State private var isMutating = false
   @State private var errorMessage: String?
 
+  /// What the caller already knows. A conversation known not to be an incoming request is
+  /// shown at once; the gate still checks behind it and switches only if a request appears.
+  let knownClassification: MLSRequestClassification?
+
   init(
     conversationID: String,
+    knownClassification: MLSRequestClassification? = nil,
     onAccepted: ((String) -> Void)? = nil,
     @ViewBuilder content: @escaping () -> Content
   ) {
     self.conversationID = conversationID
+    self.knownClassification = knownClassification
     self.onAccepted = onAccepted
     self.content = content
   }
 
+  private var classification: MLSRequestClassification {
+    knownClassification
+      ?? MLSRequestClassificationStore.shared.classification(of: conversationID, accountDID: appState.userDID)
+  }
+
   var body: some View {
     Group {
-      if !hasChecked {
-        ProgressView()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if let request = pendingRequest {
+      if let request = pendingRequest {
         requestGateBody(request)
-      } else {
+      } else if hasChecked || classification == .notIncomingRequest {
         content()
+      } else {
+        ChatDelayedProgress()
       }
     }
     .task(id: "\(appState.userDID):\(conversationID)") {
@@ -686,9 +696,19 @@ struct MLSRequestConversationGate<Content: View>: View {
       pendingRequest = nil
       return
     }
-    let requests = (try? await coordinator.listRequests(consentFilter: "incomingPending")) ?? []
+    let accountDID = appState.userDID
+    guard let requests = try? await coordinator.listRequests(consentFilter: "incomingPending"),
+          !Task.isCancelled, appState.userDID == accountDID else {
+      pendingRequest = nil
+      return
+    }
     pendingRequest = requests.first {
       $0.conversationId == conversationID || $0.requestId == conversationID
+    }
+    if pendingRequest == nil {
+      MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationID, accountDID: accountDID)
+    } else {
+      MLSRequestClassificationStore.shared.recordIncomingRequest(conversationID, accountDID: accountDID)
     }
   }
 
@@ -699,6 +719,7 @@ struct MLSRequestConversationGate<Content: View>: View {
     defer { isMutating = false }
     do {
       try await coordinator.acceptDirectRequest(requestId: request.requestId)
+      MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationID, accountDID: appState.userDID)
       pendingRequest = nil
       onAccepted?(conversationID)
     } catch {
