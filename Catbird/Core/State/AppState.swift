@@ -2787,7 +2787,8 @@ final class AppState {
     /// Wipes local MLS SQLite artifacts (including legacy `mls-state-*` / `MLS-*` databases and sidecars),
     /// MLS Keychain keys, and per-installation `deviceId` metadata for `accountDid`, even when
     /// `mlsCoordinator` was never opened in this launch. Recovery receipts and Circle keys are also
-    /// erased by default. Clearing `blue.catbird.mls.deviceId.<did>` guarantees a subsequent
+    /// erased by default, and so is a Siri or Shortcuts draft still waiting for one of the account's
+    /// encrypted chats. Clearing `blue.catbird.mls.deviceId.<did>` guarantees a subsequent
     /// sign-in on the same hardware mints a fresh `deviceId` UUIDv4 matching its freshly generated signing keypair.
     nonisolated static func wipeLocalMLSArtifacts(
         for accountDid: String,
@@ -2806,6 +2807,10 @@ final class AppState {
         }
 
         let canonicalDid = (try? MLSAppGroupStorage.canonicalizeAccountDid(trimmedDid)) ?? trimmedDid
+        // A Siri or Shortcuts draft still waiting for one of this account's encrypted chats.
+        for did in Set([trimmedDid, canonicalDid]) {
+            ChatDraftHandoff.purgeStoredDrafts(accountDID: did)
+        }
         let lowerDid = canonicalDid.lowercased()
         let underscoreDid = lowerDid
             .replacingOccurrences(of: ":", with: "_")

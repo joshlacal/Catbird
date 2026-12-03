@@ -6,8 +6,9 @@
 //  composer. Drafts remain unclaimed until the route is accepted by the
 //  intended account and scene. A composer inspects a draft before claiming
 //  that exact token, so an unavailable target does not discard its text.
-//  MLS conversation drafts persist in the account's encrypted MLS store until
-//  the conversation claims them.
+//  A draft for an encrypted (MLS) conversation is also kept across launches,
+//  in the Keychain only (see `ChatDraftVault`), until its conversation claims
+//  it, it expires, or the account's local chat data is wiped.
 //
 
 import Foundation
@@ -38,15 +39,15 @@ struct PendingChatDraft: Codable, Sendable, Equatable {
 }
 
 extension PendingChatDraft {
-  /// A draft for the durable MLS handoff, which scopes it to the account
-  /// passed to `ChatDraftHandoff.storeDurably`. It cannot bind to a scene.
+  /// A draft for the MLS handoff, which scopes it to the account passed to
+  /// `ChatDraftHandoff.storeDurably`. It cannot bind to a scene.
   init(conversationID: String?, text: String) {
     self.init(accountDID: "", conversationID: conversationID, text: text)
   }
 }
 
-/// Persisted row shape for MLS drafts; the row's account scopes it.
-private struct DurableChatDraft: Codable, Sendable, Equatable {
+/// An MLS draft held in memory; the account stored beside it scopes it.
+private struct MLSChatDraft: Sendable, Equatable {
   let conversationID: String?
   let text: String
 }
@@ -56,7 +57,7 @@ final class ChatDraftHandoff {
   static let shared = ChatDraftHandoff()
 
   /// Posted only after a route has bound a draft to its receiving scene, or
-  /// after an MLS draft is persisted for the signed-in account. Observers must
+  /// after an MLS draft is stored for the signed-in account. Observers must
   /// still match the scene, account, conversation, and token.
   static let didStoreDraft = Notification.Name("ChatDraftHandoff.didStoreDraft")
 
@@ -73,11 +74,21 @@ final class ChatDraftHandoff {
   private var order: [UUID] = []
   private var consumedDrafts: [UUID: PendingChatDraft] = [:]
   private let schedulePublication: PublicationScheduler
+  private let vault: ChatDraftVault
+  private let currentAccountDID: @MainActor () -> String?
 
-  init(schedulePublication: @escaping PublicationScheduler = { publication in
-    Task { @MainActor in publication() }
-  }) {
+  init(
+    schedulePublication: @escaping PublicationScheduler = { publication in
+      Task { @MainActor in publication() }
+    },
+    vault: ChatDraftVault = ChatDraftVault(),
+    currentAccountDID: @escaping @MainActor () -> String? = {
+      AppStateManager.shared.lifecycle.userDID
+    }
+  ) {
     self.schedulePublication = schedulePublication
+    self.vault = vault
+    self.currentAccountDID = currentAccountDID
   }
 
   /// Staging never makes a draft consumable, even when its scene is known.
@@ -92,8 +103,9 @@ final class ChatDraftHandoff {
     entries[draft.id] = Entry(staged: draft)
     order.append(draft.id)
     if draft.accountDID.isEmpty && draft.sceneID == nil {
-      pendingMLSAccountDID = AppStateManager.shared.lifecycle.userDID
-      pendingMLSDraft = DurableChatDraft(conversationID: draft.conversationID, text: draft.text)
+      pendingMLSAccountDID = currentAccountDID()
+      pendingMLSDraft = MLSChatDraft(conversationID: draft.conversationID, text: draft.text)
+      pendingMLSStoredAt = nil
     }
     return true
   }
@@ -196,15 +208,22 @@ final class ChatDraftHandoff {
 
   // MARK: - MLS conversations
 
-  /// MLS drafts persist in the account's encrypted MLS store. The latest one
-  /// is mirrored here so a visible conversation can apply it immediately.
-  private var pendingMLSDraft: DurableChatDraft?
+  /// The latest MLS draft, held in memory so a visible conversation can apply
+  /// it immediately. `storeDurably` also writes it to the Keychain.
+  private var pendingMLSDraft: MLSChatDraft?
   private var pendingMLSAccountDID: String?
+  /// When `storeDurably` set the in-memory draft, so `consumeDurably` drops
+  /// it on the same schedule as the Keychain copy.
+  private var pendingMLSStoredAt: Date?
+  /// Accounts whose Keychain slot is known to be empty. Only this object
+  /// writes drafts, so a conversation that opens with nothing waiting does
+  /// not ask the Keychain again.
+  private var accountsWithoutStoredDraft: Set<String> = []
 
-  /// Returns the pending MLS draft text if it targets `conversationID` (or is
-  /// a wildcard draft), clearing it so it is applied exactly once.
+  /// Returns the in-memory MLS draft text if it targets `conversationID` (or
+  /// is a wildcard draft), clearing it so it is applied exactly once.
   func consume(for conversationID: String) -> String? {
-    guard pendingMLSAccountDID == AppStateManager.shared.lifecycle.userDID,
+    guard pendingMLSAccountDID == currentAccountDID(),
       let pending = pendingMLSDraft
     else { return nil }
     guard MLSConversationIdentityBoundary.isCanonicalStableID(conversationID) else {
@@ -217,43 +236,91 @@ final class ChatDraftHandoff {
     guard pending.conversationID == nil || pending.conversationID == conversationID else {
       return nil
     }
-    pendingMLSDraft = nil
-    pendingMLSAccountDID = nil
+    clearPendingMLSDraft()
     return pending.text
   }
-  /// Persists an MLS draft for `accountDID`. The draft's own account and scene
-  /// are not used: MLS conversation views claim drafts by account and
-  /// conversation from the App Group store.
+
+  /// Keeps an MLS draft for `accountDID` until its conversation claims it,
+  /// replacing any earlier one. The text goes to the Keychain (`ChatDraftVault`)
+  /// and nowhere else on disk. The draft's own account and scene are not used:
+  /// MLS conversation views claim drafts by account and conversation.
   func storeDurably(_ draft: PendingChatDraft, accountDID: String) throws {
-    let durable = DurableChatDraft(conversationID: draft.conversationID, text: draft.text)
-    let data = try JSONEncoder().encode(durable)
-    let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-    defaults.set(data, forKey: "blue.catbird.chatDraftHandoff.\(accountDID.lowercased())")
-    guard AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+    try vault.save(conversationID: draft.conversationID, text: draft.text, accountDID: accountDID)
+    accountsWithoutStoredDraft.remove(ChatDraftVault.keychainAccount(for: accountDID))
+    guard currentAccountDID() == accountDID else { return }
     pendingMLSAccountDID = accountDID
-    pendingMLSDraft = durable
+    pendingMLSDraft = MLSChatDraft(conversationID: draft.conversationID, text: draft.text)
+    pendingMLSStoredAt = vault.now()
     NotificationCenter.default.post(name: Self.didStoreDraft, object: self)
   }
 
+  /// Claims the draft waiting for `conversationID` under `accountDID`, which
+  /// must be the signed-in account. A stored draft for another conversation is
+  /// left where it is.
   func consumeDurably(for conversationID: String, accountDID: String) throws -> String? {
-    guard MLSConversationIdentityBoundary.isCanonicalStableID(conversationID) else { return nil }
-    let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-    let key = "blue.catbird.chatDraftHandoff.\(accountDID.lowercased())"
-    var text: String?
-    if let data = defaults.data(forKey: key) {
-      let draft = try JSONDecoder().decode(DurableChatDraft.self, from: data)
-      guard draft.conversationID == nil || draft.conversationID == conversationID else {
-        return nil
-      }
-      defaults.removeObject(forKey: key)
-      text = draft.text
+    guard MLSConversationIdentityBoundary.isCanonicalStableID(conversationID),
+      currentAccountDID() == accountDID
+    else { return nil }
+    if let storedAt = pendingMLSStoredAt, !vault.isLive(storedAt: storedAt) {
+      clearPendingMLSDraft()
     }
-    guard AppStateManager.shared.lifecycle.userDID == accountDID else { return nil }
-    if let text {
-      pendingMLSDraft = nil
-      pendingMLSAccountDID = nil
-      return text
+    let slot = ChatDraftVault.keychainAccount(for: accountDID)
+    guard !accountsWithoutStoredDraft.contains(slot),
+      let stored = try vault.load(accountDID: accountDID)
+    else {
+      accountsWithoutStoredDraft.insert(slot)
+      return consume(for: conversationID)
     }
-    return consume(for: conversationID)
+    guard stored.conversationID == nil || stored.conversationID == conversationID else {
+      return nil
+    }
+    try vault.remove(accountDID: accountDID)
+    accountsWithoutStoredDraft.insert(slot)
+    clearPendingMLSDraft()
+    return stored.text
+  }
+
+  // MARK: - Erasing stored MLS drafts
+
+  /// Erases every MLS draft kept for `accountDID`: the Keychain item, any
+  /// plaintext copy an older build left in defaults, and the in-memory copy.
+  /// Runs wherever the account's local chat data is wiped (sign-out, account
+  /// removal, account deletion), from any thread.
+  nonisolated static func purgeStoredDrafts(accountDID: String) {
+    ChatDraftVault().purge(accountDID: accountDID)
+    Task { @MainActor in shared.forgetDraft(accountDID: accountDID) }
+  }
+
+  /// Housekeeping at launch and on each return to the foreground, off the main
+  /// thread: removes the plaintext drafts older builds left in defaults, then
+  /// deletes Keychain drafts that expired while the app was closed or suspended.
+  nonisolated static func sweepStoredDraftsInBackground() {
+    Task.detached(priority: .utility) {
+      let vault = ChatDraftVault()
+      vault.purgeLegacyPlaintext()
+      let dead = vault.accountsWithDeadDrafts()
+      guard !dead.isEmpty else { return }
+      // Deleted on the main actor, where drafts are written, so a draft
+      // stored since the scan above is re-read and kept.
+      await MainActor.run { shared.discardDeadDrafts(accounts: dead) }
+    }
+  }
+
+  func forgetDraft(accountDID: String) {
+    guard pendingMLSAccountDID == accountDID else { return }
+    clearPendingMLSDraft()
+  }
+
+  private func clearPendingMLSDraft() {
+    pendingMLSDraft = nil
+    pendingMLSAccountDID = nil
+    pendingMLSStoredAt = nil
+  }
+
+  /// `ChatDraftVault.load` deletes a draft that has expired or cannot be read.
+  func discardDeadDrafts(accounts: [String]) {
+    for account in accounts {
+      _ = try? vault.load(accountDID: account)
+    }
   }
 }
