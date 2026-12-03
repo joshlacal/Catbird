@@ -950,6 +950,9 @@ struct CatbirdApp: App {
     // Purges older builds' raw video upload snapshots and keeps that folder out of backups even if
     // no composer opens a video again, off the main thread and before any upload can start.
     VideoUploadCheckpointStore.openSharedInBackground()
+    // Removes the plaintext encrypted-chat drafts older builds left in the App Group defaults,
+    // and Keychain drafts that expired unclaimed.
+    ChatDraftHandoff.sweepStoredDraftsInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Register blue.catbird.* / place.stream.* lexicon types with Petrel's decoder registry
@@ -1653,6 +1656,10 @@ private extension CatbirdApp {
   @MainActor
   func handleScenePhaseChange(from oldPhase: ScenePhase, to newPhase: ScenePhase) {
     guard !isPresentationUIFixture else { return }
+    if newPhase == .active && oldPhase != .active {
+      // An encrypted-chat draft can pass its expiry while the app is suspended.
+      ChatDraftHandoff.sweepStoredDraftsInBackground()
+    }
     let sceneTransitionToken = MLSSceneTransitionTracker.recordTransition(to: newPhase)
     #if os(iOS)
     let hasOtherScenes = hasOtherActiveScenes
