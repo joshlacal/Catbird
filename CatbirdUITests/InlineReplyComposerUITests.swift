@@ -74,20 +74,20 @@ final class InlineReplyComposerUITests: XCTestCase {
     try capture(app, "inline-reply-03-full-source-start")
     try scrollUntil(app, in: scroll, down: false, key: "sourceEndVisible")
     try capture(app, "inline-reply-04-full-source-end")
-    try returnToEditor(app, scroll: scroll)
+    try returnToEditor(app, scroll: scroll, step: "after-source")
     try assertSameEditor(app, before: before)
     try capture(app, "inline-reply-05-source-return-editor-selection")
 
     XCUIDevice.shared.orientation = .landscapeLeft
     try waitOrientation(app, landscape: true)
-    try returnToEditor(app, scroll: scroll)
+    try returnToEditor(app, scroll: scroll, step: "landscape")
     try assertSameEditor(app, before: before)
     XCTAssertTrue(app.buttons["composer-close"].isHittable)
     XCTAssertTrue(app.buttons["composer-drafts"].isHittable)
     try capture(app, "inline-reply-06-landscape-editor-selection")
     XCUIDevice.shared.orientation = .portrait
     try waitOrientation(app, landscape: false)
-    try returnToEditor(app, scroll: scroll)
+    try returnToEditor(app, scroll: scroll, step: "portrait-again")
     try assertSameEditor(app, before: before)
     try capture(app, "inline-reply-07-portrait-return-editor-selection")
   }
@@ -319,6 +319,17 @@ final class InlineReplyComposerUITests: XCTestCase {
   }
 
   private func dragSource(_ app: XCUIApplication, scroll: XCUIElement, down: Bool) {
+    let contact = dragContact(app, scroll: scroll)
+    // Step within the unobscured band (above the footer), a third of it at a
+    // time, and hold before release so no fling carries content past a marker
+    // whose visible window is narrower than one half-viewport drag.
+    let startY = contact.band.minY + contact.band.height * (down ? 0.33 : 0.67)
+    let endY = contact.band.minY + contact.band.height * (down ? 0.67 : 0.33)
+    drag(app, x: contact.x, from: startY, to: endY)
+  }
+
+  /// The outer-scroll gutter to touch, and the unobscured band to drag within.
+  private func dragContact(_ app: XCUIApplication, scroll: XCUIElement) -> (x: CGFloat, band: CGRect) {
     var viewport = scroll.frame.intersection(app.windows.firstMatch.frame)
     let barBottom = app.navigationBars["Reply"].frame.maxY
     let keyboardTop = app.keyboards.firstMatch.frame.minY
@@ -336,16 +347,13 @@ final class InlineReplyComposerUITests: XCTestCase {
     XCTAssertGreaterThan(editorFrame.width, 0)
     let gutterStart = max(viewport.minX, editorFrame.maxX)
     XCTAssertGreaterThan(viewport.maxX - gutterStart, 0)
-    let contactX = (gutterStart + viewport.maxX) / 2
-    // Step within the unobscured band (above the footer), a third of it at a
-    // time, and hold before release so no fling carries content past a marker
-    // whose visible window is narrower than one half-viewport drag.
-    let band = unobscuredReadingRegion(app) ?? viewport
+    return ((gutterStart + viewport.maxX) / 2, unobscuredReadingRegion(app) ?? viewport)
+  }
+
+  private func drag(_ app: XCUIApplication, x: CGFloat, from startY: CGFloat, to endY: CGFloat) {
     let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-    let startY = band.minY + band.height * (down ? 0.33 : 0.67)
-    let endY = band.minY + band.height * (down ? 0.67 : 0.33)
-    origin.withOffset(CGVector(dx: contactX, dy: startY))
-      .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: contactX, dy: endY)),
+    origin.withOffset(CGVector(dx: x, dy: startY))
+      .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: x, dy: endY)),
              withVelocity: .slow, thenHoldForDuration: 0.3)
   }
 
@@ -381,21 +389,234 @@ final class InlineReplyComposerUITests: XCTestCase {
     return frames.allSatisfy { !$0.isEmpty && !$0.isNull && !$0.isInfinite && viewport.contains($0) }
   }
 
-  private func returnToEditor(_ app: XCUIApplication, scroll: XCUIElement) throws {
+  /// Why a return to the editor stopped, so a red run says whether production layout,
+  /// visibility measurement or gesture progress was at fault.
+  private enum EditorReturnFailure: String {
+    case readingRegionUnavailable = "measurement: the reading region above the footer and keyboard could not be built from accessibility frames"
+    case productionMeasurementUnavailable = "measurement: the native probe reported no editor frame or no clipped reading viewport"
+    case checksDisagreeAtTarget = "measurement: the editor sits at its target, but the visibility or hit checks still fail"
+    case regionsDisagree = "measurement: the accessibility reading region and the native viewport do not overlap enough to hold the reply text"
+    case regionTooShort = "layout: the reading region is shorter than the reply text and caret"
+    case scrollLimit = "layout: the composer scroll reached its limit before the editor reached the reading region"
+    case gestureStalled = "gesture: drags in the outer-scroll gutter did not move the content"
+    case budgetExhausted = "gesture: the content moved, but the editor never settled inside the reading region"
+  }
+
+  /// Scrolls back to the existing reply editor by native drags until its whole text, its caret and
+  /// its hit point are in view, by the same three checks as before: the native probe's clipped
+  /// viewport, the independent accessibility reading region, and `isHittable`.
+  /// Each step measures how far the text must move to sit just below the top of both regions,
+  /// drags that far in the outer-scroll gutter, then measures how far it actually moved. On failure
+  /// it attaches every step and names whether layout, measurement or the gesture stopped it.
+  private func returnToEditor(_ app: XCUIApplication, scroll: XCUIElement, step: String,
+                              file: StaticString = #filePath, line: UInt = #line) throws {
     let editor = app.textViews["inline-reply.editor"].firstMatch
-    for _ in 0..<24 {
-      let current = try probe(app)
-      if editor.isHittable, current["editorTextAndCaretVisible"] as? Bool == true,
-         rectsVisible(app, probe: current, key: "editorGlyphFrames", includeCaret: true) { return }
-      // Move toward the editor's actual position; after rotation it can sit
-      // above the reading region as well as below it.
-      var editorAbove = false
-      if let region = unobscuredReadingRegion(app), editor.exists, !editor.frame.isEmpty {
-        editorAbove = editor.frame.minY < region.minY
+    var trace: [[String: Any]] = []
+    var slop: CGFloat = 0
+    var stalls = 0
+    var regionMisses = 0
+    var readsAtTarget = 0
+    var current = try settledProbe(app)
+
+    func fail(_ reason: EditorReturnFailure, _ detail: String, last entry: [String: Any]) {
+      trace.append(entry)
+      let report: [String: Any] = ["step": step, "failure": reason.rawValue, "detail": detail, "trace": trace]
+      let attachment: XCTAttachment
+      if JSONSerialization.isValidJSONObject(report),
+         let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
+        attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+      } else {
+        attachment = XCTAttachment(string: String(describing: report))
       }
-      dragSource(app, scroll: scroll, down: editorAbove)
+      attachment.name = "return-to-editor-\(step)-trace"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      let screen = XCTAttachment(screenshot: app.screenshot())
+      screen.name = "return-to-editor-\(step)-failure"
+      screen.lifetime = .keepAlways
+      add(screen)
+      XCTFail("Could not return to the existing reply editor by native scrolling (\(step)): "
+        + "\(reason.rawValue). \(detail)", file: file, line: line)
     }
-    XCTFail("Could not return to the existing reply editor by native scrolling")
+
+    for attempt in 0..<24 {
+      let region = unobscuredReadingRegion(app)
+      let viewport = probeRect(current, "editorReadingViewport")
+      let editorFrame = probeRect(current, "editorFrame")
+      let glyphs = (current["editorGlyphFrames"] as? [String] ?? []).map { NSCoder.cgRect(for: $0) }
+      let caret = probeRect(current, "editorCaretFrame")
+      let hittable = editor.isHittable
+      let production = current["editorTextAndCaretVisible"] as? Bool == true
+      var entry: [String: Any] = [
+        "attempt": attempt,
+        "windowWidth": current["windowWidth"] ?? NSNull(),
+        "windowHeight": current["windowHeight"] ?? NSNull(),
+        "interfaceOrientation": current["interfaceOrientation"] ?? NSNull(),
+        "focused": current["focused"] ?? NSNull(),
+        "axReadingRegion": encodedRect(region),
+        "axEditorFrame": editor.exists ? NSCoder.string(for: editor.frame) : "missing",
+        "probeReadingViewport": current["editorReadingViewport"] ?? NSNull(),
+        "probeEditorFrame": current["editorFrame"] ?? NSNull(),
+        "probeGlyphFrames": current["editorGlyphFrames"] ?? [String](),
+        "probeCaretFrame": current["editorCaretFrame"] ?? "none",
+        "probeScrollAncestors": current["editorScrollInsets"] ?? [[String: Any]](),
+        "editorHittable": hittable,
+        "productionTextAndCaretVisible": production,
+        "glyphsInAXRegion": region.map { area in !glyphs.isEmpty && glyphs.allSatisfy { area.contains($0) } } ?? false,
+        "caretInAXRegion": region.flatMap { area in caret.map { area.contains($0) } } ?? false,
+      ]
+      if hittable, production,
+         rectsVisible(app, probe: current, key: "editorGlyphFrames", includeCaret: true) { return }
+
+      guard let region else {
+        regionMisses += 1
+        guard regionMisses >= 3 else {
+          trace.append(entry)
+          Thread.sleep(forTimeInterval: 1)
+          current = try settledProbe(app)
+          continue
+        }
+        fail(.readingRegionUnavailable, readingRegionInputs(app), last: entry)
+        return
+      }
+      regionMisses = 0
+      guard let viewport, let editorFrame, let caret, !glyphs.isEmpty else {
+        fail(.productionMeasurementUnavailable,
+             "Probe viewport \(encodedRect(viewport)), editor \(encodedRect(editorFrame)), "
+               + "caret \(encodedRect(caret)), \(glyphs.count) glyph frames.", last: entry)
+        return
+      }
+      // Aim the text just below the top of both regions, so the editor's hit point,
+      // which sits at its middle, stays above the footer in the short landscape region.
+      let reading = region.intersection(viewport)
+      let text = glyphs.reduce(caret) { $0.union($1) }
+      entry["readingIntersection"] = encodedRect(reading)
+      entry["textBlock"] = NSCoder.string(for: text)
+      guard !reading.isNull, reading.height >= text.height else {
+        let separatelyFit = region.height >= text.height && viewport.height >= text.height
+        fail(separatelyFit ? .regionsDisagree : .regionTooShort,
+             "Reading intersection \(encodedRect(reading)) cannot hold text block \(NSCoder.string(for: text)).",
+             last: entry)
+        return
+      }
+      let margin = min(4, (reading.height - text.height) / 2)
+      let needed = reading.minY + margin - text.minY
+      entry["requestedContentDelta"] = Double(needed)
+      if abs(needed) <= 2 {
+        readsAtTarget += 1
+        guard readsAtTarget >= 2 else {
+          trace.append(entry)
+          Thread.sleep(forTimeInterval: 0.5)
+          current = try settledProbe(app)
+          continue
+        }
+        fail(.checksDisagreeAtTarget,
+             "hittable \(hittable), production visible \(production), independent glyphs+caret "
+               + "\(rectsVisible(app, probe: current, key: "editorGlyphFrames", includeCaret: true)); "
+               + "AX region \(NSCoder.string(for: region)), probe viewport \(NSCoder.string(for: viewport)), "
+               + "AX editor \(editor.exists ? NSCoder.string(for: editor.frame) : "missing"), "
+               + "probe editor \(NSCoder.string(for: editorFrame)).",
+             last: entry)
+        return
+      }
+      readsAtTarget = 0
+
+      // Positive moves the content (and the finger) down, revealing what is above.
+      let contact = dragContact(app, scroll: scroll)
+      let direction: CGFloat = needed > 0 ? 1 : -1
+      let travel = min(abs(needed) + slop, contact.band.height * 0.8)
+      let startY = contact.band.midY - direction * travel / 2
+      let endY = startY + direction * travel
+      drag(app, x: contact.x, from: startY, to: endY)
+      let next = try settledProbe(app)
+      let moved = (probeRect(next, "editorFrame")?.minY ?? editorFrame.minY) - editorFrame.minY
+      entry["drag"] = ["x": Double(contact.x), "fromY": Double(startY), "toY": Double(endY),
+                       "band": NSCoder.string(for: contact.band), "slopAllowance": Double(slop)] as [String: Any]
+      entry["observedContentDelta"] = Double(moved)
+      if abs(moved) < 1 {
+        stalls += 1
+        if let limits = outerScrollLimits(next) {
+          entry["outerScroll"] = ["offsetY": Double(limits.offset), "minOffsetY": Double(limits.min),
+                                  "maxOffsetY": Double(limits.max)]
+          let atLimit = direction > 0 ? limits.offset <= limits.min + 1 : limits.offset >= limits.max - 1
+          if atLimit {
+            fail(.scrollLimit, "Needed \(needed) pt; outer scroll offset \(limits.offset) within "
+              + "\(limits.min)...\(limits.max).", last: entry)
+            return
+          }
+        }
+        if stalls >= 3 {
+          fail(.gestureStalled, "Three drags, the last of \(travel) pt, moved the editor \(moved) pt; "
+            + "needed \(needed) pt.", last: entry)
+          return
+        }
+        // A drag shorter than the pan's starting slop never moves the content; lengthen the next one.
+        slop = min(slop + 12, 24)
+      } else {
+        stalls = 0
+        // UIKit keeps the pan's starting slop; carry the shortfall into the next drag.
+        if (moved > 0) == (direction > 0) { slop = min(max(0, travel - abs(moved)), 24) }
+      }
+      trace.append(entry)
+      current = next
+    }
+    fail(.budgetExhausted, "24 measured drags did not satisfy the visibility and hit checks.",
+         last: ["attempt": 24, "productionTextAndCaretVisible": current["editorTextAndCaretVisible"] ?? NSNull()])
+  }
+
+  /// Reads the probe until two reads a refresh apart agree on the editor's frame and viewport,
+  /// so no measurement comes from the middle of a drag or a rotation.
+  private func settledProbe(_ app: XCUIApplication) throws -> [String: Any] {
+    var previous = try probe(app)
+    for _ in 0..<6 {
+      Thread.sleep(forTimeInterval: 0.25)
+      let current = try probe(app)
+      if (current["editorFrame"] as? String) == (previous["editorFrame"] as? String),
+         (current["editorReadingViewport"] as? String) == (previous["editorReadingViewport"] as? String) {
+        return current
+      }
+      previous = current
+    }
+    return previous
+  }
+
+  private func probeRect(_ probe: [String: Any], _ key: String) -> CGRect? {
+    guard let encoded = probe[key] as? String, encoded != "none" else { return nil }
+    let rect = NSCoder.cgRect(for: encoded)
+    guard !rect.isNull, !rect.isInfinite, rect.origin.x.isFinite, rect.origin.y.isFinite,
+          rect.width > 0 || rect.height > 0 else { return nil }
+    return rect
+  }
+
+  private func encodedRect(_ rect: CGRect?) -> String {
+    guard let rect, !rect.isNull, !rect.isInfinite else { return "unavailable" }
+    return NSCoder.string(for: rect)
+  }
+
+  /// The composer scroll's content offset and its limits, from the probe's scroll ancestors.
+  private func outerScrollLimits(_ probe: [String: Any]) -> (offset: CGFloat, min: CGFloat, max: CGFloat)? {
+    for ancestor in probe["editorScrollInsets"] as? [[String: Any]] ?? [] {
+      guard let bounds = (ancestor["bounds"] as? String).map({ NSCoder.cgRect(for: $0) }),
+            let size = (ancestor["contentSize"] as? String).map({ NSCoder.cgSize(for: $0) }),
+            let top = ancestor["adjustedTop"] as? Double, let bottom = ancestor["adjustedBottom"] as? Double,
+            size.height > bounds.height else { continue }
+      let lowest = -CGFloat(top)
+      return (bounds.minY, lowest, max(lowest, size.height + CGFloat(bottom) - bounds.height))
+    }
+    return nil
+  }
+
+  /// Which accessibility frames the reading region needs, for a failure message.
+  private func readingRegionInputs(_ app: XCUIApplication) -> String {
+    let window = app.windows.firstMatch.frame
+    let chips = app.otherElements.matching(NSPredicate(format: "label == %@", "Language English"))
+      .allElementsBoundByIndex.map { NSCoder.string(for: $0.frame) }
+    let parts = [("navigation bar", app.navigationBars["Reply"]), ("keyboard", app.keyboards.firstMatch),
+                 ("attachments button", app.buttons["Attachments and Post Settings"]),
+                 ("thread add button", app.buttons["composer-add-thread-post"])]
+      .map { "\($0.0) \($0.1.exists ? NSCoder.string(for: $0.1.frame) : "missing")" }
+    return "Window \(NSCoder.string(for: window)); " + parts.joined(separator: "; ")
+      + "; language chips \(chips)."
   }
 
   private func dismissNativeSheet(_ app: XCUIApplication) {
