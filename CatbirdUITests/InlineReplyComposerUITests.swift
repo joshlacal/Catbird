@@ -182,7 +182,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let app = launch()
     let editor = try readyEditor(app)
     try assertMentionSuggestions(app, editor: editor, prefix: "Thanks ")
-    try capture(app, "inline-reply-15-mention-suggestions-reply", settleTimeout: 60)
+    try capture(app, "inline-reply-15-mention-suggestions-reply")
   }
 
   func testMentionSuggestionsAppearAboveKeyboardInNewPost() throws {
@@ -193,7 +193,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     app.buttons["inline-reply.new-post"].tap()
     let editor = try readyEditor(app, title: "Post")
     try assertMentionSuggestions(app, editor: editor, prefix: "Hello ")
-    try capture(app, "inline-reply-16-mention-suggestions-new-post", settleTimeout: 60)
+    try capture(app, "inline-reply-16-mention-suggestions-new-post")
   }
 
   func testMentionSuggestionsStayReachableBelowLongText() throws {
@@ -201,7 +201,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let editor = try readyEditor(app)
     let lines = (1...9).map { "Line \($0) of a longer reply." }.joined(separator: "\n")
     try assertMentionSuggestions(app, editor: editor, prefix: lines + "\nThanks ")
-    try capture(app, "inline-reply-17-mention-suggestions-long-text", settleTimeout: 60)
+    try capture(app, "inline-reply-17-mention-suggestions-long-text")
   }
 
   /// Types a partial mention, then requires the typeahead request, a reachable
@@ -422,14 +422,17 @@ final class InlineReplyComposerUITests: XCTestCase {
     }
   }
 
-  /// `settleTimeout` covers three probe reads; on a busy CI simulator one read has taken up
-  /// to 15 s, so the mention journeys allow more than the default.
-  private func capture(_ app: XCUIApplication, _ name: String,
-                       settleTimeout: TimeInterval = 8) throws {
+  /// Waits for three probe reads in a row to agree, then captures the screen.
+  /// The budget counts reads, not seconds: one read takes well under a second
+  /// locally and has taken 7 s on a hosted CI runner, where a seconds budget ran
+  /// out between reads of a screen that had already settled.
+  private func capture(_ app: XCUIApplication, _ name: String) throws {
     var previous: [String: Any]?
     var previousFrame: CGRect?
     var stableSamples = 0
-    _ = try waitProbe(app, timeout: settleTimeout) { current in
+    for _ in 0..<24 {
+      let started = Date()
+      let current = try probe(app)
       let currentFrame = app.windows.firstMatch.frame
       let keys = ["identity", "text", "claim", "editorFrame", "editorReadingViewport"]
       let same = previousFrame == currentFrame
@@ -440,8 +443,12 @@ final class InlineReplyComposerUITests: XCTestCase {
       stableSamples = same ? stableSamples + 1 : 0
       previous = current
       previousFrame = currentFrame
-      return stableSamples >= 2
+      if stableSamples >= 2 { break }
+      // Keep reads at least a second apart, so agreement means the screen held still.
+      let spare = 1 - Date().timeIntervalSince(started)
+      if spare > 0 { Thread.sleep(forTimeInterval: spare) }
     }
+    XCTAssertGreaterThanOrEqual(stableSamples, 2, "The composer never settled: \(previous ?? [:])")
     let before = try probe(app)
     let frame = app.windows.firstMatch.frame
     let orientation = XCUIDevice.shared.orientation
