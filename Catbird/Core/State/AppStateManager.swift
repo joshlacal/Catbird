@@ -178,7 +178,13 @@ final class AppStateManager {
   func setLifecycleForTesting(_ newLifecycle: AppLifecycle) {
     self.lifecycle = newLifecycle
   }
-  nonisolated(unsafe) static var databaseDrainOverride: (@Sendable (String, TimeInterval) async -> Bool)?
+  @ObservationIgnored var databaseDrainOverride: (@MainActor (String, TimeInterval) async -> Bool)?
+
+  static func isolatedForTesting() -> AppStateManager {
+    let manager = AppStateManager()
+    manager.pushPresenceDefaults = nil
+    return manager
+  }
 
   func setPushPresenceDefaultsForTesting(_ defaults: UserDefaults?) {
     self.pushPresenceDefaults = defaults
@@ -651,7 +657,7 @@ final class AppStateManager {
       logger.info("🔒 Closing previous account's MLS database before switch: \(previousDID.prefix(20))")
       #if DEBUG
       let closeSuccess: Bool
-      if let override = AppStateManager.databaseDrainOverride {
+      if let override = databaseDrainOverride {
         closeSuccess = await override(previousDID, 5.0)
       } else {
         closeSuccess = true

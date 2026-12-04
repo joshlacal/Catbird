@@ -1171,379 +1171,251 @@ struct CircleNotificationTests {
   @Test("Account switch Alice -> Bob -> Alice rebuilds fresh Circle models while old model stays inert", .isolatesSharedAccountState)
   @MainActor
   func accountSwitchAliceBobAliceRebuildsFreshCircleModels() async throws {
-    let appStateManager = AppStateManager.shared
-    let previousLifecycle = appStateManager.lifecycle
-    let previousDrainOverride = AppStateManager.databaseDrainOverride
-    let previousSwitchOverride = AuthenticationManager.switchAccountOverride
-    defer {
-      appStateManager.setLifecycleForTesting(previousLifecycle)
-      appStateManager.setAppStateFactoryForTesting(nil)
-      AppStateManager.databaseDrainOverride = previousDrainOverride
-      AuthenticationManager.switchAccountOverride = previousSwitchOverride
+    try await withSwitchFixture { fixture in
+      let appStateManager = fixture.manager
+      let authManager = appStateManager.authentication
+      let client = fixture.client
+      let aliceDID = E2EConstants.aliceDIDString
+      let bobDID = E2EConstants.bobDIDString
+      let activeDID = { @MainActor in appStateManager.lifecycle.userDID }
+
+      // Transition AppStateManager to Alice initially
+      try await appStateManager.transitionToAuthenticated(userDID: aliceDID)
+      guard case .authenticated(let aliceState1) = appStateManager.lifecycle else {
+        Issue.record("Expected authenticated lifecycle for Alice")
+        return
+      }
+      #expect(aliceState1.userDID == aliceDID)
+      #expect(authManager.state.userDID == aliceDID)
+      #expect(await client.hasValidSession())
+      let aliceActiveInfo = await client.getActiveAccountInfo()
+      #expect(aliceActiveInfo.did == aliceDID)
+      #expect(aliceActiveInfo.handle == "alice.test")
+      #expect(aliceActiveInfo.pdsURL == SwitchProfileProtocol.alicePDS)
+      #expect(try await client.com.atproto.server.getSession().1?.did.didString() == aliceDID)
+      let aliceStoredSession = try await fixture.storage.getSession(for: aliceDID, bypassCache: true)
+      #expect(aliceStoredSession == fixture.sessions[aliceDID])
+
+      let model1 = aliceState1.circleNotificationsModel
+      #expect(!model1.isInvalidated)
+      try await model1.refresh(activeAccountCheck: activeDID)
+      #expect(model1.notifications.contains { $0.id == "notif-1" })
+      #expect(!model1.notifications.contains { $0.id == "notif-bob-1" })
+      let feedModel1 = CircleFeedModel(
+        service: aliceState1.circleService,
+        accountDID: aliceDID,
+        activeDIDProvider: { appStateManager.lifecycle.userDID }
+      )
+      #expect(!feedModel1.isInvalidated)
+      try await feedModel1.load()
+      #expect(feedModel1.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
+
+      // Switch to Bob via public AppStateManager.switchAccount entry point
+      let toBob = await appStateManager.switchAccount(to: bobDID)
+      #expect(toBob == .switched(accountDID: bobDID, reopenID: nil))
+      guard case .authenticated(let bobState) = appStateManager.lifecycle else {
+        Issue.record("Expected authenticated lifecycle for Bob")
+        return
+      }
+      #expect(bobState.userDID == bobDID)
+      #expect(authManager.state.userDID == bobDID)
+      #expect(await client.hasValidSession())
+      let bobActiveInfo = await client.getActiveAccountInfo()
+      #expect(bobActiveInfo.did == bobDID)
+      #expect(bobActiveInfo.handle == "bob.test")
+      #expect(bobActiveInfo.pdsURL == SwitchProfileProtocol.bobPDS)
+      #expect(try await client.com.atproto.server.getSession().1?.did.didString() == bobDID)
+      let bobStoredSession = try await fixture.storage.getSession(for: bobDID, bypassCache: true)
+      #expect(bobStoredSession == fixture.sessions[bobDID])
+
+      // Alice's old model1 and feedModel1 are now invalidated and inert
+      #expect(model1.isInvalidated)
+      try? await model1.refresh(activeAccountCheck: activeDID)
+      #expect(model1.isInvalidated)
+      #expect(model1.notifications.isEmpty)
+      #expect(feedModel1.isInvalidated)
+      try? await feedModel1.load()
+      #expect(feedModel1.isInvalidated)
+      #expect(feedModel1.items.isEmpty)
+
+      // Bob's replacement models are fresh
+      let bobModel = bobState.circleNotificationsModel
+      #expect(!bobModel.isInvalidated)
+      try await bobModel.refresh(activeAccountCheck: activeDID)
+      #expect(!bobModel.isInvalidated)
+      #expect(bobModel.error == nil)
+      #expect(bobModel.notifications.contains { $0.id == "notif-bob-1" })
+      #expect(!bobModel.notifications.contains { $0.id == "notif-1" })
+      let bobFeedModel = CircleFeedModel(
+        service: bobState.circleService,
+        accountDID: bobDID,
+        activeDIDProvider: { appStateManager.lifecycle.userDID }
+      )
+      #expect(!bobFeedModel.isInvalidated)
+      try await bobFeedModel.load()
+      #expect(bobFeedModel.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
+      #expect(!bobFeedModel.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.aliceOnlyPostURI })
+
+      // Switch back to Alice via public AppStateManager.switchAccount entry point
+      let toAlice = await appStateManager.switchAccount(to: aliceDID)
+      #expect(toAlice == .switched(accountDID: aliceDID, reopenID: nil))
+      guard case .authenticated(let aliceState2) = appStateManager.lifecycle else {
+        Issue.record("Expected authenticated lifecycle for Alice after switch back")
+        return
+      }
+      #expect(aliceState2.userDID == aliceDID)
+      #expect(authManager.state.userDID == aliceDID)
+      #expect(await client.hasValidSession())
+      let aliceActiveInfo2 = await client.getActiveAccountInfo()
+      #expect(aliceActiveInfo2.did == aliceDID)
+      #expect(aliceActiveInfo2.handle == "alice.test")
+      #expect(aliceActiveInfo2.pdsURL == SwitchProfileProtocol.alicePDS)
+      #expect(try await client.com.atproto.server.getSession().1?.did.didString() == aliceDID)
+      let aliceStoredSession2 = try await fixture.storage.getSession(for: aliceDID, bypassCache: true)
+      #expect(aliceStoredSession2 == fixture.sessions[aliceDID])
+
+      let model2 = aliceState2.circleNotificationsModel
+      #expect(model2 !== model1)
+      #expect(!model2.isInvalidated)
+      try await model2.refresh(activeAccountCheck: activeDID)
+      #expect(model2.notifications.contains { $0.id == "notif-1" })
+      #expect(!model2.notifications.contains { $0.id == "notif-bob-1" })
+      let feedModel2 = CircleFeedModel(
+        service: aliceState2.circleService,
+        accountDID: aliceDID,
+        activeDIDProvider: { appStateManager.lifecycle.userDID }
+      )
+      #expect(feedModel2 !== feedModel1)
+      #expect(!feedModel2.isInvalidated)
+      try await feedModel2.load()
+      #expect(feedModel2.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
+      #expect(feedModel2.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.aliceOnlyPostURI })
+
+      // Old model1 and feedModel1 remain permanently inert
+      #expect(model1.isInvalidated)
+      #expect(feedModel1.isInvalidated)
     }
-
-    AppStateManager.databaseDrainOverride = { _, _ in true }
-    AuthenticationManager.switchAccountOverride = nil
-
-    let namespace = "blue.catbird.test.switch.\(UUID().uuidString)"
-    let storage = KeychainStorage(namespace: namespace)
-    let aliceDID = E2EConstants.aliceDIDString
-    let bobDID = E2EConstants.bobDIDString
-    let aliceKey = CryptoKit.P256.Signing.PrivateKey()
-    try await storage.saveDPoPKey(aliceKey, for: aliceDID)
-    let bobKey = CryptoKit.P256.Signing.PrivateKey()
-    try await storage.saveDPoPKey(bobKey, for: bobDID)
-
-    let aliceAccount = Account(
-      did: aliceDID,
-      handle: "alice.test",
-      pdsURL: URL(string: "https://bsky.social")!
-    )
-    let aliceSession = Session(
-      accessToken: "access-alice",
-      refreshToken: "refresh-alice",
-      createdAt: Date(),
-      expiresIn: 7200,
-      tokenType: .dpop,
-      did: aliceDID
-    )
-    try await storage.saveAccount(aliceAccount, for: aliceDID)
-    try await storage.saveSession(aliceSession, for: aliceDID)
-    try await storage.saveCurrentDID(aliceDID)
-
-    let bobAccount = Account(
-      did: bobDID,
-      handle: "bob.test",
-      pdsURL: URL(string: "https://bsky.social")!
-    )
-    let bobSession = Session(
-      accessToken: "access-bob",
-      refreshToken: "refresh-bob",
-      createdAt: Date(),
-      expiresIn: 7200,
-      tokenType: .dpop,
-      did: bobDID
-    )
-    try await storage.saveAccount(bobAccount, for: bobDID)
-    try await storage.saveSession(bobSession, for: bobDID)
-
-
-    let client = try await ATProtoClient(
-      oauthConfig: OAuthConfig(
-        clientId: "test-client",
-        redirectUri: "https://catbird.blue/oauth/callback",
-        scope: "atproto"
-      ),
-      namespace: namespace,
-      authMode: .publicOAuth
-    )
-
-    final class MockSwitchTransport: CircleTransport, @unchecked Sendable {
-      let accountDID: String
-      let publicEndpointCallCount: Int = 0
-
-      init(accountDID: String) {
-        self.accountDID = accountDID
-      }
-
-      func capabilities() async throws -> CircleCapability {
-        CircleCapability(enabled: true, protocolRevision: CircleConfiguration.protocolRevision, supportsImages: true)
-      }
-
-      func listCircles(cursor: String?) async throws -> CircleListPage {
-        CircleListPage(circles: [CircleTestFixtures.family, CircleTestFixtures.work], cursor: nil)
-      }
-
-      func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage {
-        let familyURI = E2EConstants.familyPostURI
-        let aliceOnlyURI = E2EConstants.aliceOnlyPostURI
-        let item1 = BlueCatbirdCircleDefs.FeedItem(
-          post: .init(AppBskyFeedDefs.FeedViewPost(
-            post: CircleTestFixtures.makePostView(uri: familyURI, text: "Family Post"),
-            reply: nil,
-            reason: nil,
-            feedContext: nil,
-            reqId: nil
-          )),
-          circle: CircleTestFixtures.family
-        )
-        let item2 = BlueCatbirdCircleDefs.FeedItem(
-          post: .init(AppBskyFeedDefs.FeedViewPost(
-            post: CircleTestFixtures.makePostView(uri: aliceOnlyURI, text: "Alice Only Post"),
-            reply: nil,
-            reason: nil,
-            feedContext: nil,
-            reqId: nil
-          )),
-          circle: CircleTestFixtures.work
-        )
-        if accountDID == E2EConstants.aliceDIDString {
-          return CircleFeedPage(items: [item1, item2], cursor: nil)
-        } else {
-          return CircleFeedPage(items: [item1], cursor: nil)
-        }
-      }
-
-      func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage {
-        let postView = CircleTestFixtures.makePostView(uri: uri)
-        let thread = AppBskyFeedDefs.ThreadViewPost(post: postView, parent: nil, replies: nil, threadContext: nil)
-        return CircleThreadPage(thread: thread, circle: CircleTestFixtures.family)
-      }
-
-      func listNotifications(cursor: String?) async throws -> CircleNotificationPage {
-        let notifId = (accountDID == E2EConstants.aliceDIDString) ? "notif-1" : "notif-bob-1"
-        let notif = BlueCatbirdCircleDefs.Notification(
-          id: notifId,
-          reason: .value_reply,
-          actor: CircleFeedCacheIsolationTests.makeProfile(),
-          subject: E2EConstants.familyPostURI,
-          indexedAt: ATProtocolDate(date: Date()),
-          circle: CircleTestFixtures.family
-        )
-        return CircleNotificationPage(notifications: [notif], cursor: nil)
-      }
-
-      func media(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data { Data() }
-      func updatePreferences(space: SpaceRef, muted: Bool) async throws -> Bool { muted }
-      func report(post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?) async throws -> UUID { UUID() }
-      func activateCircle(space: SpaceRef) async throws -> CircleSummary { CircleTestFixtures.family }
-      func publishPost(destination: CircleSummary, draft: CirclePostDraft) async throws -> ATProtocolURI {
-        try! ATProtocolURI(uriString: "at:space/\(E2EConstants.aliceDIDString)/blue.catbird.circle/family123/did:plc:alice/app.bsky.feed.post/post1")
-      }
-      func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI {
-        try! ATProtocolURI(uriString: "at:space/\(E2EConstants.aliceDIDString)/blue.catbird.circle/family123/did:plc:alice/app.bsky.feed.like/like1")
-      }
-      func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
-      func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
-      func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary { CircleTestFixtures.family }
-      func deleteSpace(space: SpaceRef) async throws {}
-      func addMember(space: SpaceRef, did: DID) async throws {}
-      func removeMember(space: SpaceRef, did: DID) async throws {}
-      func listMembers(space: SpaceRef) async throws -> [CircleMember] { [] }
-    }
-
-    appStateManager.setAppStateFactoryForTesting { did, cli in
-      let state = AppState(userDID: did, client: cli)
-      state.circleService = CircleService(transport: MockSwitchTransport(accountDID: did))
-      return state
-    }
-
-    let authManager = appStateManager.authentication
-    authManager.setClientForTesting(client)
-    authManager.storeHandle("alice.test", for: aliceDID)
-    authManager.storeHandle("bob.test", for: bobDID)
-
-    // Transition AppStateManager to Alice initially
-    try await appStateManager.transitionToAuthenticated(userDID: aliceDID)
-    guard case .authenticated(let aliceState1) = appStateManager.lifecycle else {
-      Issue.record("Expected authenticated lifecycle for Alice")
-      return
-    }
-    #expect(aliceState1.userDID == aliceDID)
-    #expect(authManager.state.userDID == aliceDID)
-    #expect(await client.hasValidSession())
-    let aliceActiveInfo = await client.getActiveAccountInfo()
-    #expect(aliceActiveInfo.did == aliceDID)
-    #expect(aliceActiveInfo.handle == "alice.test")
-    #expect(aliceActiveInfo.pdsURL == URL(string: "https://bsky.social"))
-    let aliceStoredSession = try await storage.getSession(for: aliceDID, bypassCache: true)
-    #expect(aliceStoredSession == aliceSession)
-
-    let model1 = aliceState1.circleNotificationsModel
-    #expect(!model1.isInvalidated)
-    try await model1.refresh()
-    #expect(model1.notifications.contains { $0.id == "notif-1" })
-    #expect(!model1.notifications.contains { $0.id == "notif-bob-1" })
-    let feedModel1 = CircleFeedModel(
-      service: aliceState1.circleService,
-      accountDID: aliceDID,
-      activeDIDProvider: { appStateManager.lifecycle.userDID }
-    )
-    #expect(!feedModel1.isInvalidated)
-    try await feedModel1.load()
-    #expect(feedModel1.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
-
-    // Switch to Bob via public AppStateManager.switchAccount entry point
-    await appStateManager.switchAccount(to: bobDID)
-    guard case .authenticated(let bobState) = appStateManager.lifecycle else {
-      Issue.record("Expected authenticated lifecycle for Bob")
-      return
-    }
-    #expect(bobState.userDID == bobDID)
-    #expect(authManager.state.userDID == bobDID)
-    #expect(await client.hasValidSession())
-    let bobActiveInfo = await client.getActiveAccountInfo()
-    #expect(bobActiveInfo.did == bobDID)
-    #expect(bobActiveInfo.handle == "bob.test")
-    #expect(bobActiveInfo.pdsURL == URL(string: "https://bsky.social"))
-    let bobStoredSession = try await storage.getSession(for: bobDID, bypassCache: true)
-    #expect(bobStoredSession == bobSession)
-
-    // Alice's old model1 and feedModel1 are now invalidated and inert
-    #expect(model1.isInvalidated)
-    try? await model1.refresh()
-    #expect(model1.isInvalidated)
-    #expect(model1.notifications.isEmpty)
-    #expect(feedModel1.isInvalidated)
-    try? await feedModel1.load()
-    #expect(feedModel1.isInvalidated)
-    #expect(feedModel1.items.isEmpty)
-
-    // Bob's replacement models are fresh
-    let bobModel = bobState.circleNotificationsModel
-    #expect(!bobModel.isInvalidated)
-    try await bobModel.refresh()
-    #expect(!bobModel.isInvalidated)
-    #expect(bobModel.error == nil)
-    #expect(bobModel.notifications.contains { $0.id == "notif-bob-1" })
-    #expect(!bobModel.notifications.contains { $0.id == "notif-1" })
-    let bobFeedModel = CircleFeedModel(
-      service: bobState.circleService,
-      accountDID: bobDID,
-      activeDIDProvider: { appStateManager.lifecycle.userDID }
-    )
-    #expect(!bobFeedModel.isInvalidated)
-    try await bobFeedModel.load()
-    #expect(bobFeedModel.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
-    #expect(!bobFeedModel.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.aliceOnlyPostURI })
-
-    // Switch back to Alice via public AppStateManager.switchAccount entry point
-    await appStateManager.switchAccount(to: aliceDID)
-    guard case .authenticated(let aliceState2) = appStateManager.lifecycle else {
-      Issue.record("Expected authenticated lifecycle for Alice after switch back")
-      return
-    }
-    #expect(aliceState2.userDID == aliceDID)
-    #expect(authManager.state.userDID == aliceDID)
-    #expect(await client.hasValidSession())
-    let aliceActiveInfo2 = await client.getActiveAccountInfo()
-    #expect(aliceActiveInfo2.did == aliceDID)
-    #expect(aliceActiveInfo2.handle == "alice.test")
-    #expect(aliceActiveInfo2.pdsURL == URL(string: "https://bsky.social"))
-    let aliceStoredSession2 = try await storage.getSession(for: aliceDID, bypassCache: true)
-    #expect(aliceStoredSession2 == aliceSession)
-
-    let model2 = aliceState2.circleNotificationsModel
-    #expect(model2 !== model1)
-    #expect(!model2.isInvalidated)
-    try await model2.refresh()
-    #expect(model2.notifications.contains { $0.id == "notif-1" })
-    #expect(!model2.notifications.contains { $0.id == "notif-bob-1" })
-    let feedModel2 = CircleFeedModel(
-      service: aliceState2.circleService,
-      accountDID: aliceDID,
-      activeDIDProvider: { appStateManager.lifecycle.userDID }
-    )
-    #expect(feedModel2 !== feedModel1)
-    #expect(!feedModel2.isInvalidated)
-    try await feedModel2.load()
-    #expect(feedModel2.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.familyPostURI })
-    #expect(feedModel2.items.contains { $0.post.feedViewPost!.post.uri == E2EConstants.aliceOnlyPostURI })
-
-    // Old model1 and feedModel1 remain permanently inert
-    #expect(model1.isInvalidated)
-    #expect(feedModel1.isInvalidated)
-
-    // Await full cleanup of stored sessions, accounts, DPoP keys, and current DID
-    try await storage.deleteSession(for: aliceDID)
-    try await storage.deleteAccount(for: aliceDID)
-    try await storage.deleteDPoPKey(for: aliceDID)
-    try await storage.deleteSession(for: bobDID)
-    try await storage.deleteAccount(for: bobDID)
-    try await storage.deleteDPoPKey(for: bobDID)
-    try await storage.saveCurrentDID("")
   }
   // 19. Forced database drain failure during switch propagates and recovers without leaving lifecycle .launching
   @Test("Forced database drain failure during account switch propagates and recovers safely", .isolatesSharedAccountState)
   @MainActor
   func forcedDatabaseDrainFailureDuringSwitchRecoversSafely() async throws {
-    let appStateManager = AppStateManager.shared
-    let previousLifecycle = appStateManager.lifecycle
-    appStateManager.authentication.clearPendingAuthAlert()
-    defer {
-      appStateManager.setLifecycleForTesting(previousLifecycle)
-      AppStateManager.databaseDrainOverride = nil
-      appStateManager.authentication.clearPendingAuthAlert()
+    try await withSwitchFixture { fixture in
+      let manager = fixture.manager
+      let alice = E2EConstants.aliceDIDString
+      let bob = E2EConstants.bobDIDString
+      try await manager.transitionToAuthenticated(userDID: alice)
+      var drainedAccounts: [String] = []
+      manager.databaseDrainOverride = { did, _ in
+        drainedAccounts.append(did)
+        return false
+      }
+      let outcome = await manager.switchAccount(to: bob)
+      guard case .failed = outcome else {
+        Issue.record("Expected the rejected drain to fail the switch, got \(outcome)")
+        return
+      }
+      #expect(drainedAccounts == [alice])
+      #expect(manager.lifecycle != .launching)
+      #expect(manager.lifecycle.userDID != bob)
+      #expect(manager.authentication.state.userDID != bob)
+      #expect(try await fixture.client.getDid() == alice)
+      #expect(manager.authentication.pendingAuthAlert?.title == "Restart Required")
     }
-
-    let namespace = "blue.catbird.test.drain.\(UUID().uuidString)"
-    let storage = KeychainStorage(namespace: namespace)
-    let client = try await ATProtoClient(
-      oauthConfig: OAuthConfig(
-        clientId: "test-client",
-        redirectUri: "https://catbird.blue/oauth/callback",
-        scope: "atproto"
-      ),
-      namespace: namespace,
-      authMode: .publicOAuth
-    )
-
-    let aliceAccount = Account(
-      did: "did:plc:alice",
-      handle: "alice.test",
-      pdsURL: URL(string: "https://bsky.social")!
-    )
-    let aliceSession = Session(
-      accessToken: "access-alice",
-      refreshToken: "refresh-alice",
-      createdAt: Date(),
-      expiresIn: 3600,
-      tokenType: .dpop,
-      did: "did:plc:alice"
-    )
-    try await storage.saveAccount(aliceAccount, for: "did:plc:alice")
-    try await storage.saveSession(aliceSession, for: "did:plc:alice")
-    try await storage.saveCurrentDID("did:plc:alice")
-
-    let bobAccount = Account(
-      did: "did:plc:bob",
-      handle: "bob.test",
-      pdsURL: URL(string: "https://bsky.social")!
-    )
-    let bobSession = Session(
-      accessToken: "access-bob",
-      refreshToken: "refresh-bob",
-      createdAt: Date(),
-      expiresIn: 3600,
-      tokenType: .dpop,
-      did: "did:plc:bob"
-    )
-    try await storage.saveAccount(bobAccount, for: "did:plc:bob")
-    try await storage.saveSession(bobSession, for: "did:plc:bob")
-
-    let authManager = appStateManager.authentication
-    authManager.setClientForTesting(client)
-    authManager.storeHandle("alice.test", for: "did:plc:alice")
-    authManager.storeHandle("bob.test", for: "did:plc:bob")
-    var overrideInvoked = false
-    // Force database drain failure via override
-    AppStateManager.databaseDrainOverride = { did, timeout in
-      overrideInvoked = true
-      return false
-    }
-
-    // Initialize Alice authenticated state in AppStateManager
-    try await appStateManager.transitionToAuthenticated(userDID: "did:plc:alice")
-
-    // Attempt switch to Bob via public switchAccount entry point
-    await appStateManager.switchAccount(to: "did:plc:bob")
-
-    // Assert database drain override was actually invoked during the switch
-    #expect(overrideInvoked, "Database drain override must be invoked during switch")
-
-    // Verify lifecycle is NOT stuck in .launching (it safely recovered to authenticated or unauthenticated)
-    #expect(appStateManager.lifecycle != .launching)
-
-    // Verify alert was set explaining the safe recovery
-    #expect(appStateManager.authentication.pendingAuthAlert?.title == "Restart Required")
-
-    // Await full cleanup of stored test accounts, sessions, and current DID
-    try await storage.deleteSession(for: "did:plc:alice")
-    try await storage.deleteAccount(for: "did:plc:alice")
-    try await storage.deleteSession(for: "did:plc:bob")
-    try await storage.deleteAccount(for: "did:plc:bob")
-    try await storage.saveCurrentDID("")
   }
+
+  @MainActor
+  private func withSwitchFixture(_ exercise: (SwitchFixture) async throws -> Void) async throws {
+    let fixture = try await SwitchFixture()
+    defer { fixture.manager.lifecycle.appState?.cleanup() }
+    do {
+      try await exercise(fixture)
+    } catch {
+      try await fixture.clearCredentials()
+      throw error
+    }
+    try await fixture.clearCredentials()
+  }
+
+  @MainActor
+  private struct SwitchFixture {
+    let manager: AppStateManager
+    let storage: KeychainStorage
+    let client: ATProtoClient
+    let sessions: [String: Session]
+
+    init() async throws {
+      let namespace = "blue.catbird.test.switch.\(UUID().uuidString)"
+      let storage = KeychainStorage(namespace: namespace)
+      self.storage = storage
+      var sessions: [String: Session] = [:]
+      for (did, handle) in [(E2EConstants.aliceDIDString, "alice.test"), (E2EConstants.bobDIDString, "bob.test")] {
+        let pds = did == E2EConstants.aliceDIDString ? SwitchProfileProtocol.alicePDS : SwitchProfileProtocol.bobPDS
+        let account = Account(did: did, handle: handle, pdsURL: pds)
+        let session = Session(accessToken: "fixture-\(handle)", refreshToken: "refresh-\(handle)",
+                              createdAt: Date(), expiresIn: 7200, tokenType: .dpop, did: did)
+        try await storage.saveDPoPKey(P256.Signing.PrivateKey(), for: did)
+        try await storage.saveAccount(account, for: did)
+        try await storage.saveSession(session, for: did)
+        sessions[did] = session
+      }
+      self.sessions = sessions
+      try await storage.saveCurrentDID(E2EConstants.aliceDIDString)
+      let result = try await ModerationStateNetworkHook.withProtocol(SwitchProfileProtocol.self) {
+        do {
+          let client = try await ATProtoClient(baseURL: SwitchProfileProtocol.alicePDS,
+            oauthConfig: OAuthConfig(clientId: "test-client", redirectUri: "http://127.0.0.1/callback", scope: "atproto"),
+            namespace: namespace, authMode: .publicOAuth)
+          return Result<ATProtoClient, Error>.success(client)
+        } catch { return .failure(error) }
+      }
+      client = try result.get()
+      let manager = AppStateManager.isolatedForTesting()
+      self.manager = manager
+      manager.modelContainerState = .ready(try CatbirdSwiftDataStore.makeInMemoryContainer())
+      let store = E2ECircleStore()
+      manager.setAppStateFactoryForTesting { did, client in
+        let state = AppState(userDID: did, client: client)
+        state.installE2ECircleFixture(transport: E2ECircleTransport(accountDID: try! DID(didString: did), store: store))
+        return state
+      }
+      manager.authentication.setClientForTesting(client)
+    }
+
+    func clearCredentials() async throws {
+      for did in sessions.keys {
+        try await storage.deleteSession(for: did)
+        try await storage.deleteAccount(for: did)
+        try await storage.deleteDPoPKey(for: did)
+      }
+      try await storage.saveCurrentDID("")
+    }
+  }
+}
+
+private final class SwitchProfileProtocol: URLProtocol, @unchecked Sendable {
+  static let alicePDS = URL(string: "https://127.0.0.1:1")!
+  static let bobPDS = URL(string: "https://127.0.0.1:2")!
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url else { return }
+    let matchesFixture = url.host == Self.alicePDS.host && [Self.alicePDS.port, Self.bobPDS.port].contains(url.port)
+    let supported = matchesFixture && request.httpMethod == "GET" && url.path == "/xrpc/com.atproto.server.getSession"
+    let isAlice = url.port == Self.alicePDS.port
+    let json: [String: Any] = supported
+      ? ["did": isAlice ? E2EConstants.aliceDIDString : E2EConstants.bobDIDString,
+         "handle": isAlice ? "alice.test" : "bob.test", "active": true]
+      : ["error": "UnsupportedFixtureRequest"]
+    let response = HTTPURLResponse(url: url, statusCode: supported ? 200 : 404, httpVersion: nil,
+                                   headerFields: ["Content-Type": "application/json"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
 }
 
 fileprivate actor AsyncGate {
