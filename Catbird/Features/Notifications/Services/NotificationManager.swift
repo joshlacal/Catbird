@@ -2761,82 +2761,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     content.categoryIdentifier = "MLS_MESSAGE"
     content.threadIdentifier = "mls-\(convoId)"
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Parse MLS message payload to determine notification content
-    // Encrypted reactions need special handling
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    // Try to parse as MLSMessagePayload JSON first
-    if let payloadData = plaintext.data(using: .utf8),
-      let payload = try? CatbirdMLSCore.MLSMessagePayload.decodeFromJSON(payloadData) {
-
-      switch payload.messageType {
-      case .text:
-        // Text message - use the text content
-        if let text = payload.text, !text.isEmpty {
-          content.body = text
-        } else {
-          content.body = String(localized: "New Message", comment: "Fallback notification title or body for an encrypted message")
-        }
-        notificationLogger.info("📝 [FG] Text message notification")
-
-      case .reaction:
-        // Only show notifications for added reactions, suppress removed reactions
-        if let reaction = payload.reaction {
-          if reaction.action == .add {
-            content.body = String(
-              localized: "Reacted with \(reaction.emoji)",
-              comment: "Notification body when someone reacts to an encrypted message. %@ is the emoji."
-            )
-            notificationLogger.info("😀 [FG] Reaction notification: \(reaction.emoji)")
-          } else {
-            // Removed reactions should not generate notifications
-            notificationLogger.info("🔇 [FG] Removed reaction - suppressing notification")
-            completionHandler([])  // Suppress original notification
-            return
-          }
-        } else {
-          // Malformed reaction payload - suppress
-          notificationLogger.warning("⚠️ [FG] Malformed reaction payload - suppressing")
-          completionHandler([])
-          return
-        }
-
-      case .readReceipt, .deliveryAck, .recoveryRequest:
-        // Read receipts, delivery acks, and recovery requests should not generate notifications
-        notificationLogger.info("📖 [FG] Read receipt/delivery ack/recovery - suppressing notification")
-        completionHandler([])  // Suppress original notification
-        return
-
-      case .edit, .unknown:
-        // Edits and unrecognized payloads are non-displayable control messages.
-        notificationLogger.info("✏️ [FG] Edit/unknown payload - suppressing notification")
-        completionHandler([])  // Suppress original notification
-        return
-
-      case .typing:
-        // Typing indicators are disabled - suppress notification
-        notificationLogger.info(
-          "⌨️ [FG] Typing indicator (disabled feature) - suppressing notification")
-        completionHandler([])  // Suppress original notification
-        return
-
-      case .adminRoster, .adminAction:
-        // Admin actions - generic notification
-        content.body = String(localized: "Group settings updated", comment: "Notification body when encrypted group settings or admins change")
-        notificationLogger.info("👑 [FG] Admin action notification")
-
-      case .system:
-        // System messages (history boundary markers) - suppress notification
-        notificationLogger.info("🔧 [FG] System message - suppressing notification")
-        completionHandler([])
-        return
-      }
-    } else {
-      // Fallback: If not valid JSON payload, treat as plain text
-      // This handles legacy messages or edge cases
-      content.body = plaintext
-      notificationLogger.info("📄 [FG] Plain text notification (legacy or fallback)")
+    // The engine returns the message text for a text message and the raw payload JSON for
+    // anything else; control messages (removed reactions, edits, receipts) are not announced.
+    switch MLSChatPayloadPreview.notificationBody(forEngineBody: plaintext) {
+    case .visible(let body):
+      content.body = body
+    case .silent:
+      notificationLogger.info("🔇 [FG] Control message - suppressing notification")
+      completionHandler([])
+      return
     }
 
     let conversationTitle = await getMLSConversationTitle(

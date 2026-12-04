@@ -175,6 +175,7 @@
 		212D4B4F2ED205D00036E016 /* Exceptions for "Catbird" folder in "NotificationServiceExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Core/Models/MLSChatPayloadPreview.swift,
 				Core/Settings/MLSAccountPreferenceKeys.swift,
 				Core/Settings/MLSPushReadKeyStore.swift,
 				Core/Settings/PushNotificationSound.swift,
@@ -193,6 +194,7 @@
 		21A1B3C42F80000000CAFE01 /* Exceptions for "Catbird" folder in "CatbirdTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Core/Models/MLSChatPayloadPreview.swift,
 				Core/Settings/CatbirdFeatures.swift,
 				Core/Settings/MLSAccountPreferenceKeys.swift,
 				Core/Settings/MLSPushReadKeyStore.swift,
