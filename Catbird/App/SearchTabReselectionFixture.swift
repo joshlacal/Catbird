@@ -30,6 +30,8 @@ struct SearchTabReselectionFixture: View {
   /// Adds a notification that another account reposted the viewer's post, for the repost
   /// menu and notification tab-switch journeys.
   static let repostNotificationArgument = "--repost-notification-fixture"
+  /// Serves a grouped follow notification (several followers) for the expand/collapse row.
+  static let followGroupNotificationArgument = "--follow-group-notification-fixture"
 
   @State private var account: AppState?
   @State private var context: SceneNavigationContext?
@@ -86,6 +88,7 @@ struct SearchTabReselectionFixture: View {
       let profile = arguments.contains(Self.profileArgument)
       let feedScreens = arguments.contains(Self.feedScreensArgument)
       let repostNotification = arguments.contains(Self.repostNotificationArgument)
+      let followGroupNotification = arguments.contains(Self.followGroupNotificationArgument)
       // Each launch starts on the timeline; Home otherwise restores the previous run's feed.
       UserDefaults.standard.removeObject(forKey: "lastSelectedFeed_\(Self.accountDID)")
       FeedLibraryPendingStore().clear(accountDID: Self.accountDID)
@@ -93,7 +96,8 @@ struct SearchTabReselectionFixture: View {
       try SearchTabLocalProtocol.prepare(visual: visual, topics: topics,
                                          hashtag: hashtag, moderatedHashtag: moderatedHashtag,
                                          profile: profile, feedScreens: feedScreens,
-                                         repostNotification: repostNotification)
+                                         repostNotification: repostNotification,
+                                         followGroupNotification: followGroupNotification)
       if visual {
         let queryCount = arguments.contains(Self.shortHistoryArgument) ? 1
           : arguments.contains(Self.overflowHistoryArgument) ? 10 : nil
@@ -215,7 +219,8 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
   static func prepare(visual: Bool = false, topics: Bool = false,
                       hashtag: Bool = false, moderatedHashtag: Bool = false,
                       profile: Bool = false, feedScreens: Bool = false,
-                      repostNotification: Bool = false) throws {
+                      repostNotification: Bool = false,
+                      followGroupNotification: Bool = false) throws {
     let timestamp = ISO8601DateFormatter().string(from: Date())
     func post(_ index: Int, text: String) -> [String: Any] {
       ["uri": "at://did:plc:searchtabfixtureauthor/app.bsky.feed.post/row\(index)",
@@ -279,6 +284,23 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
         "isRead": false, "indexedAt": timestamp
       ]]]
       merged["app.bsky.feed.getPosts"] = ["posts": [result, viewerPost]]
+    }
+    if followGroupNotification {
+      let followerNames = ["Ada Lovelace", "Grace Hopper", "Alan Turing", "Katherine Johnson",
+                           "Edsger Dijkstra", "Barbara Liskov", "Donald Knuth"]
+      let follows: [[String: Any]] = followerNames.enumerated().map { index, name in
+        let did = "did:plc:followfixture\(index)"
+        return [
+          "uri": "at://\(did)/app.bsky.graph.follow/f\(index)",
+          "cid": CID.fromDAGCBOR(Data("follow-fixture-\(index)".utf8)).string,
+          "author": ["did": did, "handle": "follower\(index).test", "displayName": name],
+          "reason": "follow",
+          "record": ["$type": "app.bsky.graph.follow",
+                     "subject": SearchTabReselectionFixture.accountDID, "createdAt": timestamp],
+          "isRead": true, "indexedAt": timestamp
+        ]
+      }
+      merged["app.bsky.notification.listNotifications"] = ["notifications": follows]
     }
     if profile {
       let detailedProfile: [String: Any] = [

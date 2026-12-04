@@ -21,6 +21,9 @@ struct NotificationsView: View {
   private let loadMoreTriggerDedupInterval: TimeInterval = 0.35
   @State private var openIntervalState: OSSignpostIntervalState?
   @State private var wasBackgrounded = false
+  /// Grouped-follow notifications whose follower rows are shown.
+  @State private var expandedFollowGroupIDs: Set<String> = []
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
 
@@ -414,16 +417,20 @@ struct NotificationsView: View {
           ForEach(indexedGroups) { item in
             let index = item.index
             let group = item.group
+            let isFollowExpanded = expandedFollowGroupIDs.contains(group.id)
             NotificationCard(
               group: group,
               onTap: { destination in
                 navigationPath.wrappedValue.append(destination)
-              }, path: navigationPath
+              }, path: navigationPath,
+              isFollowExpanded: isFollowExpanded,
+              onToggleFollowExpanded: { toggleFollowGroup(group.id) }
             )
             .equatable()
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.visible)
             .listRowSeparator(index == 0 ? .hidden : .visible, edges: .top)
+            .listRowSeparator(isFollowExpanded ? .hidden : .visible, edges: .bottom)
             .alignmentGuide(.listRowSeparatorLeading) { _ in
               0
             }
@@ -431,6 +438,28 @@ struct NotificationsView: View {
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             .onAppear {
               triggerLoadMoreNotificationsIfNeeded(currentIndex: index)
+            }
+
+            if isFollowExpanded {
+              let followers = group.notifications
+              ForEach(followers, id: \.cid) { follower in
+                let isLast = follower.cid == followers.last?.cid
+                FollowGroupFollowerRow(
+                  notification: follower,
+                  showsDivider: !isLast,
+                  onTap: {
+                    navigationPath.wrappedValue.append(
+                      NavigationDestination.profile(follower.author.did.didString())
+                    )
+                  }
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden, edges: .top)
+                .listRowSeparator(isLast ? .visible : .hidden, edges: .bottom)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+              }
             }
           }
 
@@ -488,6 +517,18 @@ struct NotificationsView: View {
     }
   }
 
+  /// Shows or hides a grouped-follow notification's follower rows. They are separate List
+  /// rows, so List animates their insertion and the header row never changes height.
+  private func toggleFollowGroup(_ groupID: String) {
+    Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
+      if expandedFollowGroupIDs.contains(groupID) {
+        expandedFollowGroupIDs.remove(groupID)
+      } else {
+        expandedFollowGroupIDs.insert(groupID)
+      }
+    }
+  }
+
   @MainActor
   private func triggerLoadMoreNotificationsIfNeeded(currentIndex: Int) {
     guard viewModel.shouldLoadMore(afterShowingIndex: currentIndex) else { return }
@@ -517,9 +558,13 @@ struct NotificationCard: View, Equatable {
   let group: GroupedNotification
   let onTap: (NavigationDestination) -> Void
   @Binding var path: NavigationPath
+  /// Whether this grouped-follow card's follower rows are shown (owned by the list).
+  var isFollowExpanded: Bool = false
+  var onToggleFollowExpanded: () -> Void = {}
 
   static func == (lhs: NotificationCard, rhs: NotificationCard) -> Bool {
     guard lhs.group.contentFingerprint == rhs.group.contentFingerprint,
+          lhs.isFollowExpanded == rhs.isFollowExpanded,
           lhs.group.id == rhs.group.id,
           lhs.group.type == rhs.group.type,
           lhs.group.pageNumber == rhs.group.pageNumber,
@@ -547,7 +592,6 @@ struct NotificationCard: View, Equatable {
   }
   @Environment(AppState.self) private var appState: AppState
 
-  @State private var isFollowExpanded = false
   @Environment(\.moderationPolicy) private var moderationPolicy
   /// The hidden preview's cause identity the viewer chose to show.
   @State private var revealedModerationFilter: String?
@@ -557,7 +601,7 @@ struct NotificationCard: View, Equatable {
       Button {
         if group.type == .follow || group.type == .followBack {
           if group.notifications.count > 1 {
-            isFollowExpanded.toggle()
+            onToggleFollowExpanded()
           } else {
             if let follower = group.notifications.first {
               onTap(NavigationDestination.profile(follower.author.did.didString()))
@@ -575,79 +619,14 @@ struct NotificationCard: View, Equatable {
         }
       }
       .buttonStyle(.plain)
-
-      if (group.type == .follow || group.type == .followBack) && isFollowExpanded {
-        expandedFollowersList
-      }
     }
     // Leading 5pt puts icons and reply avatars ~11pt from the edge, the same
     // column as avatars in the home feed, instead of hugging the screen edge.
     .padding(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 16))
-    .animation(.none, value: isFollowExpanded)
     .catbirdMeasure(.feed)
     .background(
       group.hasUnreadNotifications ? Color.accentColor.opacity(0.2) : Color.clear
     )
-  }
-
-  private var expandedFollowersList: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      ForEach(group.notifications, id: \.cid) { notification in
-        Button {
-          onTap(NavigationDestination.profile(notification.author.did.didString()))
-        } label: {
-          HStack(spacing: DesignTokens.Spacing.base) {
-            NotificationAuthorAvatar(author: notification.author, size: 36)
-
-            VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 4) {
-                Text(
-                  notification.author.displayName.flatMap {
-                    $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-                  } ?? notification.author.handle.description
-                )
-                  .fontWeight(.semibold)
-                  .themedText(appState.themeManager, style: .primary, appSettings: appState.appSettings)
-                  .lineLimit(1)
-                  .truncationMode(.tail)
-
-                if let badgeKind = VerificationBadge.kind(
-                  for: notification.author.verification,
-                  did: notification.author.did,
-                  hideBadges: appState.preferencesManager.hideVerificationBadges
-                ) {
-                  VerificationBadgeView(kind: badgeKind)
-                    .appFont(AppTextRole.caption)
-                }
-              }
-
-              Text(verbatim: "@\(notification.author.handle)")
-                .appSubheadline()
-                .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.forward")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary.opacity(0.6))
-          }
-          .spacingBase(.horizontal)
-          .spacingMD(.vertical)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(PlainButtonStyle())
-        .contentShape(Rectangle())
-
-        if notification.cid != group.notifications.last?.cid {
-          Divider()
-            .padding(.leading, DesignTokens.Spacing.base + 36 + DesignTokens.Spacing.base)
-        }
-      }
-    }
-    .padding(.leading, 50)
-    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    .padding(.bottom, 8)
   }
 
   private func replyOrQuoteNotificationView(post: AppBskyFeedDefs.PostView) -> some View {
