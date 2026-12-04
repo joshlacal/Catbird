@@ -46,16 +46,21 @@ final class CirclesUITests: XCTestCase {
 
   // MARK: - Navigation & Action Helpers
 
-  private func tapNotificationsTab() {
-    let tab = app.descendants(matching: .any).matching(identifier: "tab_notifications").firstMatch
-    XCTAssertTrue(tab.waitForExistence(timeout: 5), "Expected Notifications tab")
+  private func tapTab(_ name: String) {
+    let tab = app.tabBars.buttons.matching(
+      NSPredicate(format: "identifier == %@ OR label == %@", "tab_" + name.lowercased(), name)
+    ).firstMatch
+    XCTAssertTrue(tab.waitForExistence(timeout: 10), "Expected the \(name) tab")
     tab.tap()
   }
 
-  private func tapHomeTab() {
-    let tab = app.descendants(matching: .any).matching(identifier: "tab_home").firstMatch
-    XCTAssertTrue(tab.waitForExistence(timeout: 5), "Expected Home tab")
-    tab.tap()
+  private func switchAccount(to did: String) {
+    let settings = app.navigationBars.buttons["Settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5), "Expected the account menu on the Settings button")
+    settings.press(forDuration: 1.5)
+    let account = app.buttons["account.switch.\(did)"]
+    XCTAssertTrue(account.waitForExistence(timeout: 5), "Expected the account menu to contain \(did)")
+    account.tap()
   }
 
   private func openDrawer() {
@@ -68,7 +73,7 @@ final class CirclesUITests: XCTestCase {
     if app.navigationBars["Circles"].exists {
       return
     }
-    tapHomeTab()
+    tapTab("Home")
     openDrawer()
     let circlesButton = app.buttons["Circles"]
     XCTAssertTrue(circlesButton.waitForExistence(timeout: 5), "Expected Circles feed entry in drawer or navigation")
@@ -83,7 +88,7 @@ final class CirclesUITests: XCTestCase {
         backButton.tap()
       }
     }
-    tapHomeTab()
+    tapTab("Home")
   }
 
   private func postContainer(for uri: String) -> XCUIElement {
@@ -205,7 +210,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertEqual(likeButton.label, "Unlike. Like count: 1")
 
     // 6. Open Notifications, tap create-invite row, open settings, add & remove Bob
-    tapNotificationsTab()
+    tapTab("Notifications")
     let inviteRow = app.buttons["circle.notification.notif-e2e-circle-1"]
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected create invite notification row")
     inviteRow.tap()
@@ -271,7 +276,7 @@ final class CirclesUITests: XCTestCase {
     editor.tap()
     editor.typeText("image destination lock")
 
-    let mediaPreview = app.buttons["Remove image"].firstMatch
+    let mediaPreview = app.buttons["Remove Image"].firstMatch
     XCTAssertTrue(mediaPreview.waitForExistence(timeout: 5), "Expected deterministic image preview")
 
     let postButton = app.buttons["Post"]
@@ -388,7 +393,7 @@ final class CirclesUITests: XCTestCase {
   func testGenericNotificationRefresh() throws {
     launchWithCircles()
 
-    tapNotificationsTab()
+    tapTab("Notifications")
     let initialNotif = app.buttons["circle.notification.notif-1"]
     XCTAssertTrue(initialNotif.waitForExistence(timeout: 10), "Expected initial seeded Circle notification row")
 
@@ -411,13 +416,7 @@ final class CirclesUITests: XCTestCase {
 
     // Pop back to Home
     popToHome()
-    let profileButton = app.buttons["Profile and settings"]
-    XCTAssertTrue(profileButton.waitForExistence(timeout: 5), "Expected Profile and settings button")
-    profileButton.press(forDuration: 1.5)
-
-    let bobSwitch = app.buttons["account.switch.did:plc:bobe2efixture"]
-    XCTAssertTrue(bobSwitch.waitForExistence(timeout: 5), "Expected Bob switch option in account menu")
-    bobSwitch.tap()
+    switchAccount(to: "did:plc:bobe2efixture")
 
     // Bob Circles feed: Family is present, Alice-only post is absent
     openCirclesFeed()
@@ -428,13 +427,7 @@ final class CirclesUITests: XCTestCase {
     // Pop back to Home
     popToHome()
     // Switch back to Alice
-    let profileButton2 = app.buttons["Profile and settings"]
-    XCTAssertTrue(profileButton2.waitForExistence(timeout: 5), "Expected Profile and settings button")
-    profileButton2.press(forDuration: 1.5)
-
-    let aliceSwitch = app.buttons["account.switch.did:plc:alicee2efixture"]
-    XCTAssertTrue(aliceSwitch.waitForExistence(timeout: 5), "Expected Alice switch option in account menu")
-    aliceSwitch.tap()
+    switchAccount(to: "did:plc:alicee2efixture")
 
     openCirclesFeed()
     let restoredAlicePost = app.staticTexts["Alice secret notes"]
@@ -444,7 +437,7 @@ final class CirclesUITests: XCTestCase {
   /// 8. Removal disclosure copy is displayed in Circle management
   func testMemberRemovalDisclosure() throws {
     launchWithCircles()
-    tapNotificationsTab()
+    tapTab("Notifications")
 
     let inviteRow = app.buttons["circle.notification.notif-1"]
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected invite notification row")
