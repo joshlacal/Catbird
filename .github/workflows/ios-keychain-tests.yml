@@ -5,6 +5,7 @@ on:
     paths:
       - "Catbird/**"
       - "CatbirdTests/**"
+      - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
@@ -15,6 +16,7 @@ on:
     paths:
       - "Catbird/**"
       - "CatbirdTests/**"
+      - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
