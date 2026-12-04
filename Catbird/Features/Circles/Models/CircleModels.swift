@@ -573,6 +573,15 @@ extension CircleTransport {
   }
 }
 
+// Petrel wraps declared lexicon errors with their response metadata.
+private protocol CircleResponseError {
+  var circleErrorName: String { get }
+}
+
+extension ATProtoError: CircleResponseError {
+  fileprivate var circleErrorName: String { error.errorName }
+}
+
 /// Maps a generated `BlueCatbirdCircle*` error (or gateway/network error) to a
 /// typed `CircleError`. Unknown or non-Circle errors are wrapped as a network
 /// error so the boundary stays `CircleError`-shaped.
@@ -581,31 +590,18 @@ func circleError(from error: any Error) -> CircleError {
     return circleError
   }
 
-  if let atprotoError = error as? any ATProtoErrorType {
-    switch atprotoError.errorName {
-    case "AuthRequired": return .authRequired
-    case "AccessRemoved": return .accessRemoved
-    case "UnsupportedPDS": return .unsupportedPDS
-    case "ProtocolRevisionMismatch": return .protocolRevisionMismatch
-    case "UpstreamUnavailable", "UpstreamFailure": return .upstreamUnavailable
-    case "NotAuthorized", "AccountNotAuthorized", "SpaceNotFound": return .notAuthorized
-    default: break
-    }
+  let name = (error as? any CircleResponseError)?.circleErrorName
+    ?? (error as? any ATProtoErrorType)?.errorName
+    ?? (error as? ATProtoXRPCError)?.error
+  switch name {
+  case "AuthRequired": return .authRequired
+  case "AccessRemoved": return .accessRemoved
+  case "UnsupportedPDS": return .unsupportedPDS
+  case "ProtocolRevisionMismatch": return .protocolRevisionMismatch
+  case "UpstreamUnavailable", "UpstreamFailure": return .upstreamUnavailable
+  case "NotAuthorized", "AccountNotAuthorized", "SpaceNotFound": return .notAuthorized
+  default: return .networkError(error.localizedDescription)
   }
-
-  if let xrpc = error as? ATProtoXRPCError {
-    switch xrpc.error {
-    case "AuthRequired": return .authRequired
-    case "AccessRemoved": return .accessRemoved
-    case "UnsupportedPDS": return .unsupportedPDS
-    case "ProtocolRevisionMismatch": return .protocolRevisionMismatch
-    case "UpstreamUnavailable", "UpstreamFailure": return .upstreamUnavailable
-    case "NotAuthorized", "AccountNotAuthorized", "SpaceNotFound": return .notAuthorized
-    default: break
-    }
-  }
-
-  return .networkError(error.localizedDescription)
 }
 
 public extension Notification.Name {
