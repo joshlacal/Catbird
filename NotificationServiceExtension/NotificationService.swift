@@ -221,7 +221,7 @@ class NotificationService: UNNotificationServiceExtension {
     let preview = MLSPushExtensionProcessor.process(
       storageRoot: appGroupRoot,
       accountDidHash: wake.recipientAccountHash,
-      keystore: KeychainPlatformKeyStore(),
+      keystore: MLSPushReadKeyStore(storageRoot: appGroupRoot),
       transport: PetrelPlatformTransport(
         homeDsEndpoint: homeDsURL,
         ownPdsEndpoint: ownPdsURL,

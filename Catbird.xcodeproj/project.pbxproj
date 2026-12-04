@@ -176,6 +176,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Core/Settings/MLSAccountPreferenceKeys.swift,
+				Core/Settings/MLSPushReadKeyStore.swift,
 				Core/Settings/PushNotificationSound.swift,
 			);
 			target = 212D4B3E2ED1FE730036E016 /* NotificationServiceExtension */;
@@ -194,6 +195,7 @@
 			membershipExceptions = (
 				Core/Settings/CatbirdFeatures.swift,
 				Core/Settings/MLSAccountPreferenceKeys.swift,
+				Core/Settings/MLSPushReadKeyStore.swift,
 				Core/Settings/PushNotificationSound.swift,
 			);
 			target = 212E94102D60132A00D3E1DD /* CatbirdTests */;

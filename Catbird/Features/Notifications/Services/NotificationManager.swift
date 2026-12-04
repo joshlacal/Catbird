@@ -2556,10 +2556,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         inlineCiphertext: inlineCiphertext
       )
 
+      await getAppStateForUser(recipientDid)?.reserveMLSNotificationRead()
       let preview = MLSPushExtensionProcessor.process(
         storageRoot: storageRoot,
         accountDidHash: accountDidHash,
-        keystore: KeychainPlatformKeyStore(),
+        keystore: MLSPushReadKeyStore(storageRoot: storageRoot),
         transport: PetrelPlatformTransport(
           atProtoClient: apiClient?.client,
           homeDsEndpoint: homeDsEndpoint

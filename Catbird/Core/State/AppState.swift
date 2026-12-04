@@ -2389,6 +2389,34 @@ final class AppState {
         } catch {
             logger.error("MLS: prepareForBackground failed: \(error.localizedDescription)")
         }
+        await reserveMLSNotificationRead()
+    }
+
+    /// Reserves a token exclusively for an authenticated notification read.
+    @MainActor
+    func reserveMLSNotificationRead() async {
+        guard AppStateManager.shared.lifecycle.appState === self, let coordinator = mlsCoordinator else { return }
+        let account = coordinator.accountDid
+        let activeClient = client
+        let serviceDID = CatbirdGatewayConfiguration.current.mlsServiceDID(for: account)
+        let environment = serviceDID.map { MLSEnvironment.custom(serviceDID: $0) } ?? .production
+        let method = MLSPushReadKeyStore.method
+        do {
+            let minted = await Self.runBoundedAsync(timeoutSeconds: 2) { () async throws -> String? in
+                guard try await activeClient.getDid() == account else { return nil }
+                let (code, output) = try await activeClient.com.atproto.server.getServiceAuth(input: .init(
+                    aud: environment.bareServiceDID, exp: nil, lxm: try NSID(nsidString: method)
+                ))
+                return code == 200 ? output?.token : nil
+            }
+            guard case let .success(token?) = minted, account == userDID,
+                  AppStateManager.shared.lifecycle.appState === self,
+                  mlsCoordinator === coordinator, client === activeClient else { return }
+            let keyStore = try MLSPushReadKeyStore(storageRoot: MLSAppGroupStorage.defaultStorageRoot())
+            try keyStore.reserve(token, accountDid: account, audience: environment.bareServiceDID)
+        } catch {
+            logger.debug("MLS notification read credential unavailable")
+        }
     }
 
     /// Re-open SQLite handle and refresh conversation projection on foreground resume (`I9`, `I11`).
