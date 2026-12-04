@@ -244,10 +244,10 @@ final class CirclesUITests: XCTestCase {
     bob.tap()
     app.buttons["Finish selecting members"].tap()
 
-    let bobDIDText = app.staticTexts["did:plc:bobe2efixture"]
-    XCTAssertTrue(bobDIDText.waitForExistence(timeout: 5), "Expected Bob DID in member list")
+    let bobHandle = app.staticTexts["@bob.test"]
+    XCTAssertTrue(bobHandle.waitForExistence(timeout: 5), "Expected Bob’s handle in member list")
 
-    let removeBobButton = app.buttons["Remove member did:plc:bobe2efixture"]
+    let removeBobButton = app.buttons["Remove member Bob"]
     XCTAssertTrue(removeBobButton.waitForExistence(timeout: 5), "Expected Remove member button for Bob")
     removeBobButton.tap()
 
@@ -255,7 +255,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(confirmRemove.waitForExistence(timeout: 5), "Expected Remove Member confirmation button")
     confirmRemove.tap()
 
-    XCTAssertFalse(app.staticTexts["did:plc:bobe2efixture"].exists, "Bob DID should no longer be present in member list")
+    XCTAssertFalse(bobHandle.exists, "Bob should no longer be present in member list")
 
     app.swipeUp()
     let removeDisclosure = app.otherElements["Circle privacy and membership disclosures"]

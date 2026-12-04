@@ -231,17 +231,7 @@ struct CircleMemberPickerView: View {
 
     searchTask = Task {
       try? await Task.sleep(for: .milliseconds(250))
-      guard !Task.isCancelled else { return }
-      #if DEBUG
-      if let fixture = appState.e2eCircleTransport {
-        let profiles = await fixture.store.matchingProfiles(trimmed)
-        guard !Task.isCancelled else { return }
-        searchResults = profiles
-        isSearching = false
-        return
-      }
-      #endif
-      guard let client = appState.atProtoClient else { return }
+      guard !Task.isCancelled, let client = appState.atProtoClient else { return }
 
       isSearching = true
       do {
