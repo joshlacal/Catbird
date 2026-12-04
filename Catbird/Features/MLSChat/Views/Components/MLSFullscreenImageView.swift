@@ -21,6 +21,9 @@ struct MLSFullscreenImageView: View {
   let userDID: String
   let conversationID: String?
   let altText: String?
+  /// Closes the viewer when a UIKit controller presented it. Without it the
+  /// viewer closes through SwiftUI's dismiss action.
+  let onClose: (() -> Void)?
 
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
@@ -39,13 +42,15 @@ struct MLSFullscreenImageView: View {
     imageEmbed: MLSImageEmbed? = nil,
     userDID: String = "",
     conversationID: String? = nil,
-    altText: String? = nil
+    altText: String? = nil,
+    onClose: (() -> Void)? = nil
   ) {
     self.thumbnail = thumbnail
     self.imageEmbed = imageEmbed
     self.userDID = userDID
     self.conversationID = conversationID
     self.altText = altText ?? imageEmbed?.altText
+    self.onClose = onClose
   }
 
   private var displayImage: PlatformImage {
@@ -83,6 +88,7 @@ struct MLSFullscreenImageView: View {
     #if os(iOS)
     .statusBarHidden(!showControls)
     #endif
+    .accessibilityAction(.escape) { close() }
     .task {
       await loadFullResolutionImage()
     }
@@ -173,7 +179,7 @@ struct MLSFullscreenImageView: View {
           size: .md,
           style: .glass
         ) {
-          self.dismiss()
+          self.close()
         }
       }
       .catbirdForcedDarkTheme()
@@ -198,6 +204,14 @@ struct MLSFullscreenImageView: View {
         )
         .padding(.bottom, 16)
       }
+    }
+  }
+
+  private func close() {
+    if let onClose {
+      onClose()
+    } else {
+      dismiss()
     }
   }
 

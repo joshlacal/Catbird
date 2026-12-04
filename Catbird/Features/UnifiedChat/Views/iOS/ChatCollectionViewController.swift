@@ -179,6 +179,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private var lastComposerLayoutWidth: CGFloat = 0
 
   private weak var reactionDetailsController: UIViewController?
+  private weak var imageViewerController: UIViewController?
   private weak var navigationScrollOwner: UIViewController?
   #if DEBUG
   private let fixtureRecordStore = ChatPresentationFixtureRecordStore()
@@ -567,6 +568,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
             .trackingModerationPolicy(of: appState)
             .applyAppStateEnvironment(appState)
             .environment(self.sceneContext)
+            // The row is a reusable hosted cell, so the transcript presents the
+            // image viewer rather than the row.
+            .environment(\.mlsChatImageViewerPresenter, { [weak self] request in
+              self?.presentImageViewer(request)
+            })
           }
         }
       }
@@ -1474,6 +1480,32 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     ))
     host.modalPresentationStyle = .pageSheet
     reactionDetailsController = host
+    present(host, animated: true)
+  }
+
+  /// Opens a tapped chat image in the full-screen viewer, over the whole chat.
+  /// The transcript presents it because a cover presented from a hosted row
+  /// would end whenever that cell is reconfigured or reused.
+  private func presentImageViewer(_ request: MLSChatImageViewerRequest) {
+    guard let appState, imageViewerController == nil else { return }
+    dismissMessageMenus()
+    guard presentedViewController == nil else { return }
+    view.window?.endEditing(true)
+    let viewer = MLSFullscreenImageView(
+      thumbnail: request.thumbnail,
+      imageEmbed: request.imageEmbed,
+      userDID: appState.userDID,
+      conversationID: request.conversationID,
+      onClose: { [weak self] in
+        self?.imageViewerController?.dismiss(animated: true)
+      }
+    )
+    .applyAppStateEnvironment(appState)
+    .environment(sceneContext)
+    let host = UIHostingController(rootView: viewer)
+    host.modalPresentationStyle = .fullScreen
+    host.modalTransitionStyle = .crossDissolve
+    imageViewerController = host
     present(host, animated: true)
   }
 
