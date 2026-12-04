@@ -11,6 +11,8 @@
 import CatbirdMLS
 @testable import CatbirdMLSCore
 import Darwin
+import CryptoKit
+import PetrelCrypto
 import Foundation
 import Security
 import Testing
@@ -98,6 +100,48 @@ struct BulkheadSealTests {
       }
     }
     return matches
+  }
+
+  @Test("A dedicated service token can be claimed only once by a push reader for the correct account")
+  func dedicatedNotificationReadCredential() async throws {
+    let root = try makeTempDir(prefix: "push-read")
+    defer { archiveTempDir(root) }
+    let backend = BulkheadKeychainBackend()
+    let keyStore = KeychainPlatformKeyStore(service: UUID().uuidString, backend: backend)
+    let producer = MLSPushReadKeyStore(storageRoot: root, keyStore: keyStore)
+    let account = "did:plc:abcdefghijklmnopqrstuvwx"
+    let audience = "did:web:chat.catbird.blue"
+    let token = try ServiceJWT.mint(
+      issuer: account, audience: audience, method: MLSPushReadKeyStore.method,
+      eventID: UUID().uuidString, key: P256.Signing.PrivateKey()
+    )
+    let hash = try MLSAppGroupStorage.accountDidHash(for: account)
+    let other = "did:plc:bcdefghijklmnopqrstuvwxy"
+    try producer.reserve(token, accountDid: other, audience: audience)
+    #expect(try producer.loadCachedChatDpopToken(accountDidHash: MLSAppGroupStorage.accountDidHash(for: other)) == nil)
+    try producer.reserve(token, accountDid: account, audience: "did:web:other.example")
+    for (method, issued) in [("blue.catbird.chat.sendMessage", Date()), (MLSPushReadKeyStore.method, Date().addingTimeInterval(-300))] {
+      let unusable = try ServiceJWT.mint(
+        issuer: account, audience: audience, method: method,
+        eventID: UUID().uuidString, key: P256.Signing.PrivateKey(), now: issued, lifetime: 30
+      )
+      try producer.reserve(unusable, accountDid: account, audience: audience)
+    }
+    #expect(try producer.loadCachedChatDpopToken(accountDidHash: hash) == nil)
+    try producer.reserve(token, accountDid: account, audience: audience)
+    let claims = try await withThrowingTaskGroup(of: Bool.self) { group in
+      for _ in 0..<8 {
+        group.addTask {
+          let reader = MLSPushReadKeyStore(storageRoot: root, keyStore: keyStore)
+          return try reader.loadCachedChatDpopToken(accountDidHash: hash) == token
+        }
+      }
+      var count = 0
+      for try await claimed in group where claimed { count += 1 }
+      return count
+    }
+    #expect(claims == 1)
+    #expect(try producer.loadCachedChatDpopToken(accountDidHash: hash) == nil)
   }
 
   @Test("T7-BULKHEAD-FD: prepareForBackground closes 100% of SQLite file descriptors (<did_hash>.db*) before 0xdead10cc suspension")
