@@ -81,6 +81,15 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Circles"].waitForExistence(timeout: 5), "Expected Circles navigation bar")
   }
 
+  private func openCircleManagement() {
+    let actions = app.navigationBars.buttons["Circle actions and settings"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 5), "Expected the actions menu in the Circle detail view")
+    actions.tap()
+    let settings = app.buttons["Circle Settings & Members"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5), "Expected Circle management in the actions menu")
+    settings.tap()
+  }
+
   private func popToHome() {
     if app.navigationBars["Circles"].exists {
       let backButton = app.navigationBars["Circles"].buttons.firstMatch
@@ -215,9 +224,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected create invite notification row")
     inviteRow.tap()
 
-    let settingsButton = app.buttons["Circle settings and members"]
-    XCTAssertTrue(settingsButton.waitForExistence(timeout: 5), "Expected Circle settings button in detail view")
-    settingsButton.tap()
+    openCircleManagement()
 
     let addMemberButton = app.buttons["Add Member"]
     XCTAssertTrue(addMemberButton.waitForExistence(timeout: 5), "Expected Add Member button")
@@ -443,9 +450,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected invite notification row")
     inviteRow.tap()
 
-    let settingsButton = app.buttons["Circle settings and members"]
-    XCTAssertTrue(settingsButton.waitForExistence(timeout: 5), "Expected Circle settings button in detail view")
-    settingsButton.tap()
+    openCircleManagement()
 
     app.swipeUp()
     let removeDisclosure = app.otherElements["Circle privacy and membership disclosures"]
