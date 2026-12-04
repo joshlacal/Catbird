@@ -178,23 +178,13 @@ struct AltTextEditorView: View {
             .accessibilityLabel("Description editor")
             .sheet(isPresented: $showingOCRSelection) {
                 if let imageData = imageData {
-                    if #available(iOS 26.0, macOS 26.0, *) {
-                        OCRTextSelectionView(
-                            image: image,
-                            imageData: imageData,
-                            onTextSelected: { selectedText in
-                                insertOCRText(selectedText)
-                            }
-                        )
-                    } else {
-                        OCRTextSelectionViewLegacy(
-                            image: image,
-                            imageData: imageData,
-                            onTextSelected: { selectedText in
-                                insertOCRText(selectedText)
-                            }
-                        )
-                    }
+                    OCRTextSelectionView(
+                        image: image,
+                        imageData: imageData,
+                        onTextSelected: { selectedText in
+                            insertOCRText(selectedText)
+                        }
+                    )
                 }
             }
             .alert("Couldn’t Generate Alt Text", isPresented: $showingErrorAlert) {

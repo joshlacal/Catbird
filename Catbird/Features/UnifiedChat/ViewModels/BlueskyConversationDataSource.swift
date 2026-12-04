@@ -58,6 +58,8 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   private(set) var error: Error?
   private(set) var expandedSystemGroupIDs: Set<String> = []
   private var hasReceivedInitialMessages: Bool = false
+  /// Gives new-message feedback only for live arrivals, never for load or backfill.
+  private var arrivalFeedback = ChatArrivalFeedbackGate()
   @ObservationIgnored private var readAckRule = ChatReadAckRule()
   @ObservationIgnored private var isReadRetryPending = false
   private static let readRetryDelay: Duration = .seconds(3)
@@ -112,6 +114,8 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     // The transcript owns load-error presentation; polling and Retry share this state.
     await chatManager.loadMessages(convoId: convoID, refresh: true)
     updateMessagesFromManager()
+    // The first load has painted the history; polls after this deliver live messages.
+    arrivalFeedback.markInitialLoadComplete()
   }
 
   // MARK: - Read State
@@ -570,14 +574,13 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     // Check if there's a cursor for this conversation - if there is, more messages may be available
     hasMoreMessages = chatManager.hasMoreMessages(for: convoID)
 
-    // Trigger haptic feedback for genuinely new incoming messages.
-    // Guard with hasReceivedInitialMessages to skip the first load, and
-    // sentAt > maxExistingTimestamp to exclude paginated historical messages.
+    // Feedback for new incoming messages, only once the chat is live: never while the
+    // history loads, and never for older pages (sentAt > maxExistingTimestamp).
     if hasReceivedInitialMessages {
-      let hasNewIncoming = self.messages.contains {
-        !existingIDs.contains($0.id) && !$0.isFromCurrentUser && $0.sentAt > maxExistingTimestamp
-      }
-      if hasNewIncoming {
+      let incomingSentAt = self.messages.lazy
+        .filter { !existingIDs.contains($0.id) && !$0.isFromCurrentUser && $0.sentAt > maxExistingTimestamp }
+        .map(\.sentAt)
+      if arrivalFeedback.shouldSignal(incomingSentAt: incomingSentAt) {
         CatbirdFeedback.play(.messageReceived)
       }
     }
