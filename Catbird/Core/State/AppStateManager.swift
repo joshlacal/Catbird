@@ -380,6 +380,10 @@ final class AppStateManager {
       ])
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       authManager.setClientForTesting(client)
+      authManager.fetchGrantedScopesHook = { did in
+        guard did == fixtureDID || did == bobDID else { throw AuthError.invalidUserDID }
+        return [GatewayPermission.circleSpaces.rawValue, GatewayPermission.circleEncryptedSpaces.rawValue]
+      }
       authManager.storeHandle("alice.test", for: fixtureDID)
       authManager.storeHandle("bob.test", for: bobDID)
       authManager.cacheProfileData(for: fixtureDID, handle: "alice.test", displayName: "Alice", avatarURL: nil)

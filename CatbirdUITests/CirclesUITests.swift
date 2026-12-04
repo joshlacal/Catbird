@@ -54,12 +54,12 @@ final class CirclesUITests: XCTestCase {
     tab.tap()
   }
 
-  private func switchAccount(to did: String) {
+  private func switchAccount(to menuLabel: String) {
     let settings = app.navigationBars.buttons["Settings"]
     XCTAssertTrue(settings.waitForExistence(timeout: 5), "Expected the account menu on the Settings button")
     settings.press(forDuration: 1.5)
-    let account = app.buttons["account.switch.\(did)"]
-    XCTAssertTrue(account.waitForExistence(timeout: 5), "Expected the account menu to contain \(did)")
+    let account = app.buttons[menuLabel]
+    XCTAssertTrue(account.waitForExistence(timeout: 5), "Expected the account menu to contain \(menuLabel)")
     account.tap()
   }
 
@@ -423,7 +423,7 @@ final class CirclesUITests: XCTestCase {
 
     // Pop back to Home
     popToHome()
-    switchAccount(to: "did:plc:bobe2efixture")
+    switchAccount(to: "Bob, @bob.test")
 
     // Bob Circles feed: Family is present, Alice-only post is absent
     openCirclesFeed()
@@ -434,7 +434,7 @@ final class CirclesUITests: XCTestCase {
     // Pop back to Home
     popToHome()
     // Switch back to Alice
-    switchAccount(to: "did:plc:alicee2efixture")
+    switchAccount(to: "Alice, @alice.test")
 
     openCirclesFeed()
     let restoredAlicePost = app.staticTexts["Alice secret notes"]
