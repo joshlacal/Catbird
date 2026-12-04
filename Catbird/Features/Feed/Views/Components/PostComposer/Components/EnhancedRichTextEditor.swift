@@ -8,6 +8,7 @@
 import SwiftUI
 import Petrel
 import os
+import UniformTypeIdentifiers
 
 // MARK: - Link Creation Protocol
 
@@ -240,6 +241,7 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         "public.html",
         "public.url",
         UTType.image.identifier,
+        UTType.movie.identifier,
         UTType.rtfd.identifier,
         UTType.flatRTFD.identifier,
         ComposerImageInput.adaptiveGlyphIdentifier
@@ -305,6 +307,8 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       // Exception: Always update if text content differs (e.g., draft restoration)
       if !uiView.isFirstResponder || textChanged {
         uiView.attributedText = displayText
+        // The new storage carries its own colors; drop draw-only highlights from the old text.
+        context.coordinator.clearHighlightRenderingAttributes(in: uiView)
         context.coordinator.lastAppliedSource = NSAttributedString(attributedString: attributedText)
         
         // Restore selection only if no pending selection
@@ -545,11 +549,6 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     private func resetTypingAttributesIfNeeded(_ textView: UITextView, at cursorPosition: Int) {
       guard cursorPosition >= 0 && cursorPosition <= textView.attributedText.length else { return }
       
-      let defaultTyping: [NSAttributedString.Key: Any] = [
-        .font: textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body),
-        .foregroundColor: UIColor.label
-      ]
-      
       // Check if we're at a link boundary
       if cursorPosition > 0 {
         let prevIndex = cursorPosition - 1
@@ -559,13 +558,13 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         if attrs[.link] != nil {
           // At end of link run?
           if cursorPosition == effectiveRange.location + effectiveRange.length {
-            textView.typingAttributes = defaultTyping
+            setDefaultTypingAttributesIfNeeded(textView)
           }
         } else {
-          textView.typingAttributes = defaultTyping
+          setDefaultTypingAttributesIfNeeded(textView)
         }
       } else {
-        textView.typingAttributes = defaultTyping
+        setDefaultTypingAttributesIfNeeded(textView)
       }
     }
     
@@ -626,7 +625,10 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       transform item: UITextPasteItem
     ) {
       let provider = item.itemProvider
-      guard ComposerImageInput.shouldAttachDirectly(provider) else {
+      // Images and videos become attachments; a post's text cannot hold them.
+      guard ComposerImageInput.shouldAttachDirectly(provider)
+        || PostComposerViewModel.pastedMovieType(in: provider) != nil
+      else {
         item.setDefaultResult()
         return
       }
@@ -724,42 +726,111 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
       }
     }
 
-    // Apply visual attributes (links, colors, underline) from a source
-    // NSAttributedString to the current UITextView without changing characters.
-    // This preserves IME/composition and prevents cursor jumps while restoring
-    // facet-driven highlighting for mentions, hashtags, and links.
+    // Apply facet highlighting (mentions, hashtags, links) from the view model's
+    // attributed text to the live text view without changing characters.
+    //
+    // This runs about 300 ms after the last keystroke, which is exactly when the
+    // keyboard shows an inline prediction (the dim completion after the caret).
+    // Any edit to the text storage, even an attribute-only one, tells the input
+    // system the document changed, and it commits the pending prediction into the
+    // text. So colors go through TextKit 2 rendering attributes, which only
+    // affect drawing, and the storage is touched only when the link set changes.
     func applyVisualAttributes(from source: NSAttributedString, to textView: UITextView) {
-      // If strings differ, a full replace will (and should) occur elsewhere.
       guard textView.text == source.string else { return }
       guard textView.markedTextRange == nil else { return }
-      if textView.attributedText.isEqual(to: source) || lastAppliedSource?.isEqual(to: source) == true {
-        lastAppliedSource = NSAttributedString(attributedString: source)
-        return
-      }
+      if lastAppliedSource?.isEqual(to: source) == true { return }
 
       let storage = textView.textStorage
       let nsLen = storage.length
-      let full = NSRange(location: 0, length: nsLen)
 
+      if let layoutManager = textView.textLayoutManager,
+         let contentManager = layoutManager.textContentManager {
+        syncLinkAttributes(from: source, into: textView)
+        applyHighlightRenderingAttributes(
+          from: source, layoutManager: layoutManager, contentManager: contentManager)
+      } else {
+        // TextKit 1 has no draw-only attributes; fall back to styling storage.
+        applyHighlightToStorage(from: source, storage: storage, length: nsLen)
+      }
+
+      resetTypingAttributesIfOutsideLink(textView)
+      lastAppliedSource = NSAttributedString(attributedString: source)
+    }
+
+    func clearHighlightRenderingAttributes(in textView: UITextView) {
+      guard let layoutManager = textView.textLayoutManager,
+            let document = layoutManager.textContentManager?.documentRange else { return }
+      layoutManager.removeRenderingAttribute(.foregroundColor, for: document)
+      layoutManager.removeRenderingAttribute(.backgroundColor, for: document)
+    }
+
+    private func linkRuns(in text: NSAttributedString) -> [(NSRange, URL)] {
+      var runs: [(NSRange, URL)] = []
+      text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+        if let url = value as? URL { runs.append((range, url)) }
+      }
+      return runs
+    }
+
+    /// Writes `.link` into the storage only when the source's links differ from the
+    /// text view's, so ordinary typing never edits the storage.
+    private func syncLinkAttributes(from source: NSAttributedString, into textView: UITextView) {
+      let desired = linkRuns(in: source)
+      let current = linkRuns(in: textView.textStorage)
+      let unchanged = desired.count == current.count
+        && zip(desired, current).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+      guard !unchanged else { return }
+
+      let storage = textView.textStorage
+      let full = NSRange(location: 0, length: storage.length)
       storage.beginEditing()
-      // Reset attributes we manage; keep font as-is to avoid font churn.
+      storage.removeAttribute(.link, range: full)
+      for (range, url) in desired where NSMaxRange(range) <= storage.length {
+        storage.addAttribute(.link, value: url, range: range)
+      }
+      storage.endEditing()
+    }
+
+    private func applyHighlightRenderingAttributes(
+      from source: NSAttributedString,
+      layoutManager: NSTextLayoutManager,
+      contentManager: NSTextContentManager
+    ) {
+      let document = contentManager.documentRange
+      layoutManager.removeRenderingAttribute(.foregroundColor, for: document)
+      layoutManager.removeRenderingAttribute(.backgroundColor, for: document)
+
+      source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, range, _ in
+        var rendering: [NSAttributedString.Key: Any] = [:]
+        // Links are drawn by the text view's `linkTextAttributes`.
+        if attrs[.link] == nil, let color = attrs[.foregroundColor] as? UIColor {
+          rendering[.foregroundColor] = color
+        }
+        // Characters past the post limit carry a warning background.
+        if let background = attrs[.backgroundColor] as? UIColor {
+          rendering[.backgroundColor] = background
+        }
+        guard !rendering.isEmpty,
+              let start = contentManager.location(document.location, offsetBy: range.location),
+              let end = contentManager.location(start, offsetBy: range.length),
+              let textRange = NSTextRange(location: start, end: end) else { return }
+        layoutManager.setRenderingAttributes(rendering, for: textRange)
+      }
+    }
+
+    private func applyHighlightToStorage(from source: NSAttributedString, storage: NSTextStorage, length nsLen: Int) {
+      let full = NSRange(location: 0, length: nsLen)
+      storage.beginEditing()
       storage.removeAttribute(.link, range: full)
       storage.removeAttribute(.underlineStyle, range: full)
       storage.removeAttribute(.foregroundColor, range: full)
       storage.addAttribute(.foregroundColor, value: UIColor.label, range: full)
-
-      // Copy selected attributes from the source attributed text.
       source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, range, _ in
-        guard range.location >= 0, range.location + range.length <= nsLen else { return }
-
+        guard NSMaxRange(range) <= nsLen else { return }
         var newAttrs: [NSAttributedString.Key: Any] = [:]
         if let url = attrs[.link] as? URL {
           newAttrs[.link] = url
-          newAttrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-          newAttrs[.foregroundColor] = UIColor.systemBlue
         } else if let fg = attrs[.foregroundColor] {
-          // Mentions/hashtags are colored in the Petrel-generated styled text;
-          // mirror that here for visual parity while editing.
           newAttrs[.foregroundColor] = fg
         }
         if !newAttrs.isEmpty {
@@ -767,20 +838,27 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
         }
       }
       storage.endEditing()
+    }
 
-      // Keep caret and typing attributes stable (default typing outside links)
+    /// Keeps new typing in the default style unless the caret sits inside a link.
+    private func resetTypingAttributesIfOutsideLink(_ textView: UITextView) {
+      let nsLen = textView.textStorage.length
       let cursor = textView.selectedRange.location
-      if cursor > 0 && cursor <= nsLen {
-        let idx = min(max(cursor - 1, 0), nsLen - 1)
-        let attrs = storage.attributes(at: idx, effectiveRange: nil)
-        if attrs[.link] == nil {
-          textView.typingAttributes = [
-            .font: textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body),
-            .foregroundColor: UIColor.label
-          ]
-        }
-      }
-      lastAppliedSource = NSAttributedString(attributedString: source)
+      guard cursor > 0, cursor <= nsLen else { return }
+      let attrs = textView.textStorage.attributes(at: cursor - 1, effectiveRange: nil)
+      guard attrs[.link] == nil else { return }
+      setDefaultTypingAttributesIfNeeded(textView)
+    }
+
+    /// Sets the default typing attributes only when they differ, so a keystroke
+    /// does not needlessly reset the input state.
+    func setDefaultTypingAttributesIfNeeded(_ textView: UITextView) {
+      let font = textView.font ?? UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
+      let currentFont = textView.typingAttributes[.font] as? UIFont
+      let currentColor = textView.typingAttributes[.foregroundColor] as? UIColor
+      let hasExtras = textView.typingAttributes.keys.contains { $0 != .font && $0 != .foregroundColor }
+      if currentFont == font, currentColor == UIColor.label, !hasExtras { return }
+      textView.typingAttributes = [.font: font, .foregroundColor: UIColor.label]
     }
 
     // Apply a default font and text color to any ranges that lack these attributes.

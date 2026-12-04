@@ -3,6 +3,7 @@ import os
 import OSLog
 import Petrel
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -397,6 +398,14 @@ extension PostComposerViewModel {
 
     @MainActor
     func handleMediaPaste(_ items: [NSItemProvider]) async {
+        // A post carries images or one video, never both.
+        if let videoProvider = items.first(where: { Self.pastedMovieType(in: $0) != nil }) {
+            if items.count > 1 {
+                alertItem = oneKindOfMediaAlert()
+            }
+            await pasteVideo(from: videoProvider)
+            return
+        }
         guard videoItem == nil, selectedGif == nil else {
             alertItem = AlertItem(
                 title: String(localized: "Can’t Add Image", comment: "Alert title when pasting an image while a video or GIF is already attached"),
@@ -469,6 +478,72 @@ extension PostComposerViewModel {
                     message: String(localized: "Try pasting or dropping the image again.", comment: "Alert message when an image from the composer input cannot be read")
                 )
             }
+        }
+    }
+
+    private func oneKindOfMediaAlert() -> AlertItem {
+        AlertItem(
+            title: String(localized: "One Kind of Media per Post", comment: "Alert title when mixing incompatible media types on a post"),
+            message: String(localized: "Remove the existing attachments before adding a video.", comment: "Alert message instructing user to remove existing attachments before adding a video")
+        )
+    }
+
+    /// The registered movie type of a pasted item, if it is a video.
+    nonisolated static func pastedMovieType(in provider: NSItemProvider) -> String? {
+        provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .movie) == true }
+    }
+
+    /// Copies a pasted video out of the provider's short-lived file into a
+    /// temporary file the composer owns.
+    @MainActor
+    static func copyPastedVideo(from provider: NSItemProvider, typeIdentifier: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
+                guard let url else {
+                    continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
+                    return
+                }
+                do {
+                    let directory = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("ComposerPaste", isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let fileExtension = url.pathExtension.isEmpty
+                        ? (UTType(typeIdentifier)?.preferredFilenameExtension ?? "mov")
+                        : url.pathExtension
+                    let destination = directory
+                        .appendingPathComponent(UUID().uuidString)
+                        .appendingPathExtension(fileExtension)
+                    try FileManager.default.copyItem(at: url, to: destination)
+                    continuation.resume(returning: destination)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func pasteVideo(from provider: NSItemProvider) async {
+        guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil else {
+            alertItem = oneKindOfMediaAlert()
+            return
+        }
+        guard let typeIdentifier = Self.pastedMovieType(in: provider) else { return }
+        do {
+            let url = try await Self.copyPastedVideo(from: provider, typeIdentifier: typeIdentifier)
+            // Something may have been attached while the file copied.
+            guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil else {
+                try? FileManager.default.removeItem(at: url)
+                alertItem = oneKindOfMediaAlert()
+                return
+            }
+            await ingestCapturedVideo(url)
+        } catch {
+            logger.error("Failed to paste video: \(error.localizedDescription)")
+            alertItem = AlertItem(
+                title: String(localized: "Couldn’t Paste Video", comment: "Alert title when a pasted video cannot be read"),
+                message: String(localized: "Try adding the video from your photo library instead.", comment: "Alert message suggesting the photo picker after a failed video paste")
+            )
         }
     }
 

@@ -54,6 +54,68 @@ final class EnhancedRichTextEditorUpdateTests: XCTestCase {
     }
 
     @MainActor
+    private func makeCoordinator(source: NSAttributedString) -> EnhancedRichTextEditor.Coordinator {
+        EnhancedRichTextEditor(
+            attributedText: .constant(source),
+            linkFacets: .constant([]),
+            pendingSelectionRange: .constant(nil),
+            placeholder: "",
+            onMediaPasted: { _ in },
+            onTextChanged: { _, _ in },
+            onLinkCreationRequested: { _, _ in }
+        ).makeCoordinator()
+    }
+
+    /// Facet colors arrive ~300 ms after typing, while the keyboard may be showing an
+    /// inline prediction. Any text storage edit commits that prediction, so coloring
+    /// must happen without touching the storage.
+    @MainActor
+    func testHighlightColorsDoNotEditTextStorage() {
+        let text = "Thanks @bsky.app see you tomo"
+        let textView = UITextView(usingTextLayoutManager: true)
+        textView.attributedText = NSAttributedString(
+            string: text, attributes: [.foregroundColor: UIColor.label]
+        )
+        let recorder = StorageEditRecorder()
+        textView.textStorage.delegate = recorder
+
+        let source = NSMutableAttributedString(string: text)
+        source.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: NSRange(location: 7, length: 9))
+        let coordinator = makeCoordinator(source: source)
+
+        coordinator.applyVisualAttributes(from: source, to: textView)
+
+        XCTAssertEqual(recorder.editCount, 0)
+        XCTAssertEqual(textView.text, text)
+    }
+
+    /// Links are part of the document, so they are written once and then left alone.
+    @MainActor
+    func testLinksSyncOnceThenStayUntouched() throws {
+        let text = "Read the docs"
+        let textView = UITextView(usingTextLayoutManager: true)
+        textView.attributedText = NSAttributedString(string: text)
+        let recorder = StorageEditRecorder()
+        textView.textStorage.delegate = recorder
+
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        let linked = NSMutableAttributedString(string: text)
+        linked.addAttribute(.link, value: url, range: NSRange(location: 9, length: 4))
+        let coordinator = makeCoordinator(source: linked)
+
+        coordinator.applyVisualAttributes(from: linked, to: textView)
+        XCTAssertEqual(textView.textStorage.attribute(.link, at: 10, effectiveRange: nil) as? URL, url)
+        let editsAfterLink = recorder.editCount
+        XCTAssertGreaterThan(editsAfterLink, 0)
+
+        // A later pass with new colors but the same links must not edit storage.
+        let recolored = NSMutableAttributedString(attributedString: linked)
+        recolored.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: NSRange(location: 0, length: 4))
+        coordinator.applyVisualAttributes(from: recolored, to: textView)
+        XCTAssertEqual(recorder.editCount, editsAfterLink)
+    }
+
+    @MainActor
     func testHeightMeasurementAndThresholdBehavior() {
         let textView = CountingTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
         textView.text = "Sample text for measurement"

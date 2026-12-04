@@ -36,11 +36,15 @@ actor OCRTextDetector {
           let cgImage = image.cgImage else {
       throw OCRError.invalidImageData
     }
+    // Photos often store pixels sideways plus an EXIF rotation; Vision must know
+    // it, or the boxes land in the wrong place on the displayed image.
+    let orientation = CGImagePropertyOrientation(image.imageOrientation)
     #elseif canImport(AppKit)
     guard let image = NSImage(data: imageData),
           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
       throw OCRError.invalidImageData
     }
+    let orientation = CGImagePropertyOrientation.up
     #endif
 
     return try await withCheckedThrowingContinuation { continuation in
@@ -79,7 +83,7 @@ actor OCRTextDetector {
       request.automaticallyDetectsLanguage = true
       #endif
 
-      let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+      let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
 
       do {
         try handler.perform([request])
@@ -107,3 +111,21 @@ enum OCRError: LocalizedError {
     }
   }
 }
+
+#if canImport(UIKit)
+private extension CGImagePropertyOrientation {
+  init(_ orientation: UIImage.Orientation) {
+    switch orientation {
+    case .up: self = .up
+    case .upMirrored: self = .upMirrored
+    case .down: self = .down
+    case .downMirrored: self = .downMirrored
+    case .left: self = .left
+    case .leftMirrored: self = .leftMirrored
+    case .right: self = .right
+    case .rightMirrored: self = .rightMirrored
+    @unknown default: self = .up
+    }
+  }
+}
+#endif
