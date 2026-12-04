@@ -313,6 +313,13 @@ actor E2ECircleStore {
     return spaceMembers.contains { $0.didString() == userDIDString }
   }
 
+  func matchingProfiles(_ query: String) -> [AppBskyActorDefs.ProfileViewBasic] {
+    [E2EConstants.aliceDID, E2EConstants.bobDID].map { profile(for: $0) }.filter { profile in
+      profile.handle.description.localizedCaseInsensitiveContains(query)
+        || profile.displayName?.localizedCaseInsensitiveContains(query) == true
+    }
+  }
+
   private func profile(for did: DID) -> AppBskyActorDefs.ProfileViewBasic {
     let isBob = did.didString() == E2EConstants.bobDIDString
     let handleString = isBob ? "bob.test" : "alice.test"

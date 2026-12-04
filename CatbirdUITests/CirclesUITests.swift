@@ -188,7 +188,13 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(circleBadge.waitForExistence(timeout: 5), "Expected UI Family circle badge on post")
 
     // 5. Verify reply and like actions inside this post container
-    let targetContainer = postContainer(for: "at:space/did:plc:alicee2efixture/blue.catbird.circle/e2e-circle-1/did:plc:alicee2efixture/app.bsky.feed.post/e2e-post-1")
+    let targetContainer = app.otherElements.matching(NSPredicate(
+      format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+      "post.at:space/did:plc:alicee2efixture/blue.catbird.circle/",
+      "/did:plc:alicee2efixture/app.bsky.feed.post/e2e-post-1"
+    )).containing(.staticText, identifier: "private family update for all members").firstMatch
+    XCTAssertTrue(targetContainer.waitForExistence(timeout: 5))
+    let createdPostIdentifier = targetContainer.identifier
     let replyButton = targetContainer.buttons["replyButton"].firstMatch
     XCTAssertTrue(replyButton.waitForExistence(timeout: 5), "Expected replyButton on Circle post")
     replyButton.tap()
@@ -208,7 +214,7 @@ final class CirclesUITests: XCTestCase {
 
     // Refresh Circles feed and check reply count
     openCirclesFeed()
-    let updatedTarget = postContainer(for: "at:space/did:plc:alicee2efixture/blue.catbird.circle/e2e-circle-1/did:plc:alicee2efixture/app.bsky.feed.post/e2e-post-1")
+    let updatedTarget = app.otherElements[createdPostIdentifier]
     let updatedReplyButton = updatedTarget.buttons["replyButton"].firstMatch
     XCTAssertTrue(updatedReplyButton.waitForExistence(timeout: 5), "Expected reply button on updated post")
     XCTAssertTrue(updatedReplyButton.label.contains("1"), "Reply count should be 1, got \(updatedReplyButton.label)")
@@ -220,24 +226,23 @@ final class CirclesUITests: XCTestCase {
 
     // 6. Open Notifications, tap create-invite row, open settings, add & remove Bob
     tapTab("Notifications")
-    let inviteRow = app.buttons["circle.notification.notif-e2e-circle-1"]
+    let inviteRow = app.buttons["Alice invited you to UI Family"]
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected create invite notification row")
     inviteRow.tap()
 
     openCircleManagement()
 
-    let addMemberButton = app.buttons["Add Member"]
-    XCTAssertTrue(addMemberButton.waitForExistence(timeout: 5), "Expected Add Member button")
-    addMemberButton.tap()
-
-    let memberField = app.textFields["Member DID to add"]
-    XCTAssertTrue(memberField.waitForExistence(timeout: 5), "Expected Member DID text field")
-    memberField.tap()
-    memberField.typeText("did:plc:bobe2efixture")
-
-    let confirmAdd = app.buttons["Confirm add member"]
-    XCTAssertTrue(confirmAdd.waitForExistence(timeout: 5), "Expected Confirm add member button")
-    confirmAdd.tap()
+    let addMembers = app.buttons["Add Members"]
+    XCTAssertTrue(addMembers.waitForExistence(timeout: 5))
+    addMembers.tap()
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("bob.test")
+    let bob = app.buttons["Bob"]
+    XCTAssertTrue(bob.waitForExistence(timeout: 5), "Expected Bob in member search results")
+    bob.tap()
+    app.buttons["Finish selecting members"].tap()
 
     let bobDIDText = app.staticTexts["did:plc:bobe2efixture"]
     XCTAssertTrue(bobDIDText.waitForExistence(timeout: 5), "Expected Bob DID in member list")
