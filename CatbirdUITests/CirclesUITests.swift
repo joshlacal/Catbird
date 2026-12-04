@@ -216,7 +216,9 @@ final class CirclesUITests: XCTestCase {
     let likeButton = updatedTarget.buttons["likeButton"].firstMatch
     XCTAssertTrue(likeButton.waitForExistence(timeout: 5), "Expected likeButton on Circle post")
     likeButton.tap()
-    XCTAssertEqual(likeButton.label, "Unlike. Like count: 1")
+    let liked = NSPredicate(format: "label == %@", "Unlike, 1 likes")
+    let likedState = XCTNSPredicateExpectation(predicate: liked, object: likeButton)
+    XCTAssertEqual(XCTWaiter.wait(for: [likedState], timeout: 5), .completed, "Expected the private post to show the unlike action and one like")
 
     // 6. Open Notifications, tap create-invite row, open settings, add & remove Bob
     tapTab("Notifications")
