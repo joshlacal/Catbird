@@ -177,6 +177,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var lastObservedChangeRevision: UInt64 = 0
   @ObservationIgnored private var lastObservedDarwinWakeupCount: Int = 0
   @ObservationIgnored private var hasReceivedInitialMessages = false
+  /// Gives new-message feedback only for live arrivals, never for load or backfill.
+  @ObservationIgnored private var arrivalFeedback = ChatArrivalFeedbackGate()
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
   @ObservationIgnored private var inFlightLoadID: UUID?
   @ObservationIgnored private var lastSendAuthWarmAttemptAt: ContinuousClock.Instant?
@@ -254,6 +256,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   func stopObserving() {
     observationID = UUID()
+    arrivalFeedback.reset()
     isObservingCoordinator = false
     inFlightLoadTask?.cancel()
     inFlightLoadTask = nil
@@ -687,6 +690,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
        coordinator.changeRevision == revBeforeSync,
        coordinator.darwinWakeupCount == darwinBeforeSync
     {
+      arrivalFeedback.markInitialLoadComplete()
       if mayMarkReadNow(maxSeq: maxLoadedSeq) {
         await performRemoteReadAckIfNeeded(
           maxSeq: maxLoadedSeq,
@@ -703,6 +707,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       needsConsentCheck: true,
       allowRemoteReadAck: true
     )
+    // History the sync just pulled in has been painted; only later arrivals are live.
+    if self.observationID == currentObservation, !Task.isCancelled {
+      arrivalFeedback.markInitialLoadComplete()
+    }
     warmSendServiceAuthIfNeeded()
   }
 
@@ -851,14 +859,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         let maxExistingTime = confirmedMessages.last?.sentAt ?? .distantPast
         if tryApplyStrictlyNewerRowsIncrementally(addedRows) {
           hasMoreMessages = window.hasMore
-          let hasNewIncoming = addedRows.contains { row in
+          let incomingSentAt = addedRows.compactMap { row -> Date? in
             let cached = decodeRowCached(row)
             if case .display? = cached.event, !cached.isCurrentUser, cached.sentAt > maxExistingTime {
-              return true
+              return cached.sentAt
             }
-            return false
+            return nil
           }
-          if hasNewIncoming {
+          if arrivalFeedback.shouldSignal(incomingSentAt: incomingSentAt) {
             CatbirdFeedback.play(.messageReceived)
           }
           if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
@@ -891,14 +899,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
       if hasReceivedInitialMessages {
         let maxExistingTime = confirmedMessages.last?.sentAt ?? .distantPast
-        var hasNewIncoming = false
-        for adapter in adapters where confirmedIndexByID[adapter.id] == nil {
-          if !adapter.isFromCurrentUser && adapter.sentAt > maxExistingTime {
-            hasNewIncoming = true
-            break
-          }
-        }
-        if hasNewIncoming {
+        let incomingSentAt = adapters.lazy
+          .filter { self.confirmedIndexByID[$0.id] == nil && !$0.isFromCurrentUser && $0.sentAt > maxExistingTime }
+          .map(\.sentAt)
+        if arrivalFeedback.shouldSignal(incomingSentAt: incomingSentAt) {
           CatbirdFeedback.play(.messageReceived)
         }
       }
