@@ -216,7 +216,7 @@ final class CirclesUITests: XCTestCase {
     let likeButton = updatedTarget.buttons["likeButton"].firstMatch
     XCTAssertTrue(likeButton.waitForExistence(timeout: 5), "Expected likeButton on Circle post")
     likeButton.tap()
-    let liked = NSPredicate(format: "label == %@", "Unlike, 1 likes")
+    let liked = NSPredicate(format: "label == %@", "Unlike, 1 like")
     let likedState = XCTNSPredicateExpectation(predicate: liked, object: likeButton)
     XCTAssertEqual(XCTWaiter.wait(for: [likedState], timeout: 5), .completed, "Expected the private post to show the unlike action and one like")
 
