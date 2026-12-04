@@ -148,13 +148,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(submitCreate.waitForExistence(timeout: 5), "Expected submit Create Circle button")
     submitCreate.tap()
 
-    let createdLabel = app.staticTexts["Circle Created Successfully"]
-    XCTAssertTrue(createdLabel.waitForExistence(timeout: 5), "Expected Circle Created Successfully label")
-
-    let cancelButton = app.buttons["Cancel creating circle"]
-    XCTAssertTrue(cancelButton.waitForExistence(timeout: 5), "Expected cancel/dismiss button")
-    cancelButton.tap()
-    XCTAssertFalse(createdLabel.exists, "Wait for create circle sheet to dismiss")
+    XCTAssertTrue(nameField.waitForNonExistence(timeout: 10), "Expected successful creation to dismiss the new Circle sheet")
 
     // Pop back to Home
     popToHome()
@@ -266,7 +260,7 @@ final class CirclesUITests: XCTestCase {
 
   /// 3. Destination lock during image upload: destination remains visible and non-interactive through upload
   func testDestinationLockedDuringImageUpload() throws {
-    launchWithCircles(extraArgs: ["--e2e-auto-photo"])
+    launchWithCircles(extraArgs: ["--e2e-auto-photo", "--e2e-slow-circle-upload"])
 
     let composeButton = app.buttons["compose.fab"]
     XCTAssertTrue(composeButton.waitForExistence(timeout: 5), "Expected compose FAB")
@@ -295,12 +289,13 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(postButton.waitForExistence(timeout: 5), "Expected Post button")
     postButton.tap()
 
-    // During the 2-second upload, verify audience picker remains visible, label is Family, and is disabled
+    // Observe the destination while the fixture upload is in flight.
     XCTAssertTrue(audiencePicker.exists, "Audience picker must remain visible during upload")
     XCTAssertTrue(audiencePicker.label.contains("Family"), "Audience picker must retain Family destination")
     XCTAssertFalse(audiencePicker.isEnabled, "Audience picker must be locked (disabled) during image upload")
 
     // Verify after post completes and feed displays rendered image
+    XCTAssertTrue(audiencePicker.waitForNonExistence(timeout: 15), "Expected the successful post to dismiss the composer")
     XCTAssertTrue(app.buttons["compose.fab"].waitForExistence(timeout: 10), "Expected compose FAB after post submission")
     openCirclesFeed()
     let uploadedPost = app.staticTexts["image destination lock"]

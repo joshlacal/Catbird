@@ -997,7 +997,10 @@ final class E2ECircleTransport: CircleTransport, @unchecked Sendable {
   }
 
   func uploadImage(_ data: Data) async throws -> Blob {
-    await store.uploadImage(imageData: data)
+    if ProcessInfo.processInfo.arguments.contains("--e2e-slow-circle-upload") {
+      try await Task.sleep(for: .seconds(5))
+    }
+    return await store.uploadImage(imageData: data)
   }
 
   func enqueueGenericActivity() async {
