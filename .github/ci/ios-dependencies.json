@@ -3,19 +3,19 @@
   "packages": {
     "Petrel": {
       "repository": "joshlacal/Petrel",
-      "revision": "4d1ab9a18fc4b439fbc239d87d188369f6345d32"
+      "revision": "a9b6f98a3c3174e7c511e05d1354f99025e46503"
     },
     "PetrelCatbird": {
       "repository": "joshlacal/PetrelCatbird",
-      "revision": "5280de9b1fd6220d4432cd7771be0c44b93adcfa"
+      "revision": "18902305a2ea0032778b5d0021ed755785a27eaf"
     },
     "CatbirdMLSCore": {
       "repository": "joshlacal/CatbirdMLSCore",
-      "revision": "ce4d34142b021a2eeab94d11a14304390a297f03"
+      "revision": "b3938149bb0fad2edc87a832530fe9c8fb731bd9"
     }
   },
   "nativeArtifact": {
-    "url": "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.29/CatbirdMLSFFI.xcframework.zip",
-    "checksum": "598f0a2f400cea2ab7e36ae5f3c09a83405e06f71f921ee722653fe57235ca23"
+    "url": "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.32/CatbirdMLSFFI.xcframework.zip",
+    "checksum": "658cbe334cc77e20a3de68ee7754b1ff8b5a5b3259354c38284e7eba0891bdf8"
   }
 }
