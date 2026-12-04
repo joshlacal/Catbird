@@ -454,6 +454,15 @@ struct CircleServiceTests {
     #expect(!appState.circlesEnabled)
   }
 
+  @Test("A declared Circle feed error retains its meaning through Petrel's response wrapper")
+  func wrappedFeedDenial() {
+    let refusal = ATProtoError(error: BlueCatbirdCircleGetFeed.Error.accessRemoved,
+                              message: "Not on the member list", statusCode: 403)
+    #expect(circleError(from: refusal) == .accessRemoved)
+    let unrelated = ATProtoXRPCError(error: "Forbidden", message: "AccessRemoved", statusCode: 403)
+    #expect(circleError(from: unrelated) == .networkError(unrelated.localizedDescription))
+  }
+
   @Test("Protocol error classification uses current Spaces names")
   func protocolErrorClassification() {
     let cases: [(Int, String, Bool)] = [
