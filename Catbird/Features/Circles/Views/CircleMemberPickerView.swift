@@ -176,10 +176,12 @@ struct CircleMemberPickerView: View {
           .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
           .imageScale(.large)
       }
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(atCapacity)
     .opacity(atCapacity ? 0.4 : 1)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityLabel(Text(verbatim: profile.displayName ?? "@\(profile.handle)"))
     .accessibilityHint(
       isSelected

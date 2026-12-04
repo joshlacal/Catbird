@@ -208,11 +208,11 @@ struct ActionButtonsView: View {
     }
   }
 
-  /// Feed rows on iOS draw the row in UIKit (see `FeedActionBar`); the large
-  /// thread-detail row and macOS keep the SwiftUI row.
+  /// The compact UIKit row exposes public redistribution controls. Circle posts
+  /// use the capability-aware row so only permitted actions are displayed.
   private var usesUIKitRow: Bool {
     #if os(iOS)
-    !isBig
+    !isBig && postViewModel.visibilityContext == .public
     #else
     false
     #endif

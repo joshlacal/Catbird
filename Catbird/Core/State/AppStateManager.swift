@@ -372,14 +372,17 @@ final class AppStateManager {
     if isE2EMode, ProcessInfo.processInfo.arguments.contains("--e2e-fixture-account") {
       let fixtureDID = "did:plc:alicee2efixture"
       let bobDID = "did:plc:bobe2efixture"
-      // The synthetic accounts' own profiles are served on device; every other request still
-      // uses the network.
+      // Serve the synthetic sessions and profiles on device.
       E2EFixtureProfileProtocol.install(serving: [
         .init(did: fixtureDID, handle: "alice.test", displayName: "Alice"),
         .init(did: bobDID, handle: "bob.test", displayName: "Bob")
-      ])
+      ], activeDID: fixtureDID)
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       authManager.setClientForTesting(client)
+      authManager.fetchGrantedScopesHook = { did in
+        guard did == fixtureDID || did == bobDID else { throw AuthError.invalidUserDID }
+        return [GatewayPermission.circleSpaces.rawValue, GatewayPermission.circleEncryptedSpaces.rawValue]
+      }
       authManager.storeHandle("alice.test", for: fixtureDID)
       authManager.storeHandle("bob.test", for: bobDID)
       authManager.cacheProfileData(for: fixtureDID, handle: "alice.test", displayName: "Alice", avatarURL: nil)
@@ -453,13 +456,8 @@ final class AppStateManager {
       }
 
       AuthenticationManager.switchAccountOverride = { targetDID in
-        if targetDID == fixtureDID {
-          return (fixtureDID, "alice.test")
-        } else if targetDID == bobDID {
-          return (bobDID, "bob.test")
-        } else {
-          throw AuthError.invalidUserDID
-        }
+        let account = try E2EFixtureProfileProtocol.switchSession(to: targetDID)
+        return (account.did, account.handle)
       }
 
       let appState = makeAppState(userDID: fixtureDID, client: client)

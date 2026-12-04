@@ -1228,7 +1228,13 @@ final class AppState {
     func initialize() async {
         logger.info("🚀 Starting AppState.initialize() for user: \(self.userDID)")
 
-        // Normal initialization path
+        #if DEBUG
+        // Each synthetic account's state factory has already installed its Circle services.
+        // Starting live chat and preference polling here leaves anonymous requests in flight
+        // during the next switch, unlike the initial fixture account.
+        if e2eCircleTransport != nil { return }
+        #endif
+
         // Configure Nuke image pipeline with GIF support
         configureImagePipeline()
 
