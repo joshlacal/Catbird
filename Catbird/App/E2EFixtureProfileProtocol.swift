@@ -2,8 +2,7 @@
 import Foundation
 @testable import Petrel
 
-/// Serves synthetic account profiles through the same XRPC reads the profile screen and member
-/// picker use. Requests for other accounts continue through the normal network protocols.
+/// Serves the local fixture session and its two profiles through the app’s ordinary XRPC reads.
 final class E2EFixtureProfileProtocol: URLProtocol, @unchecked Sendable {
   struct Account: Sendable {
     let did: String
@@ -13,18 +12,34 @@ final class E2EFixtureProfileProtocol: URLProtocol, @unchecked Sendable {
 
   private static let lock = NSLock()
   nonisolated(unsafe) private static var accounts: [Account] = []
+  nonisolated(unsafe) private static var sessionAccount: Account?
 
   /// Routes sessions created from now on through this protocol first, then the system defaults.
-  static func install(serving accounts: [Account]) {
-    lock.withLock { self.accounts = accounts }
+  static func install(serving accounts: [Account], activeDID: String) {
+    lock.withLock {
+      self.accounts = accounts
+      sessionAccount = accounts.first { $0.did == activeDID }
+    }
     NetworkService.setNetworkTestProtocolClasses(
       [E2EFixtureProfileProtocol.self] + (URLSessionConfiguration.ephemeral.protocolClasses ?? []))
   }
 
+  static func switchSession(to did: String) throws -> Account {
+    try lock.withLock {
+      guard let account = accounts.first(where: { $0.did == did }) else { throw AuthError.invalidUserDID }
+      sessionAccount = account
+      return account
+    }
+  }
+
   private static func responseBody(for request: URLRequest) -> [String: Any]? {
-    guard request.httpMethod == "GET", let url = request.url,
-          let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-    else { return nil }
+    guard request.httpMethod == "GET", let url = request.url else { return nil }
+    if url.path == "/xrpc/com.atproto.server.getSession", request.value(forHTTPHeaderField: "Authorization") == nil {
+      return lock.withLock {
+        sessionAccount.map { ["did": $0.did, "handle": $0.handle, "active": true] }
+      }
+    }
+    guard let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
 
     let fixture = lock.withLock { accounts }
     func profile(_ account: Account) -> [String: Any] {

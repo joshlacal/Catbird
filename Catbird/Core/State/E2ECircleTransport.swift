@@ -635,6 +635,14 @@ actor E2ECircleStore {
     return Array(members[space] ?? Set())
   }
 
+  private func imageView(_ image: AppBskyEmbedImages.Image) throws -> AppBskyEmbedImages.ViewImage {
+    guard let cid = image.image.ref?.cid.string ?? image.image.cid else {
+      throw CircleError.invalidParameter("image blob is missing a CID")
+    }
+    let uri = URI(uriString: "cid:\(cid)")
+    return AppBskyEmbedImages.ViewImage(thumb: uri, fullsize: uri, alt: image.alt, aspectRatio: image.aspectRatio)
+  }
+
   func publishPost(userDID: DID, destination: CircleSummary, draft: CirclePostDraft) throws -> ATProtocolURI {
     guard isMember(space: destination.uri, userDID: userDID) else {
       throw CircleError.accessRemoved
@@ -679,15 +687,7 @@ actor E2ECircleStore {
       postEmbed = embed
       switch embed {
       case .appBskyEmbedImages(let images):
-        let viewImages = images.images.map { img -> AppBskyEmbedImages.ViewImage in
-          let imageCID = img.image.cid
-          return AppBskyEmbedImages.ViewImage(
-            thumb: try! URI(uriString: "https://example.com/blob/\(imageCID)"),
-            fullsize: try! URI(uriString: "https://example.com/blob/\(imageCID)"),
-            alt: img.alt,
-            aspectRatio: img.aspectRatio
-          )
-        }
+        let viewImages = try images.images.map(imageView)
         postViewEmbed = .appBskyEmbedImagesView(AppBskyEmbedImages.View(images: viewImages))
       case .appBskyEmbedRecord(let rec):
         let viewRecord = AppBskyEmbedRecord.ViewRecord(
@@ -745,14 +745,7 @@ actor E2ECircleStore {
         let mediaUnion: AppBskyEmbedRecordWithMedia.ViewMediaUnion?
         switch rwm.media {
         case .appBskyEmbedImages(let imgs):
-          let viewImages = imgs.images.map { img in
-            AppBskyEmbedImages.ViewImage(
-              thumb: try! URI(uriString: "https://example.com/blob/\(img.image.cid)"),
-              fullsize: try! URI(uriString: "https://example.com/blob/\(img.image.cid)"),
-              alt: img.alt,
-              aspectRatio: img.aspectRatio
-            )
-          }
+          let viewImages = try imgs.images.map(imageView)
           mediaUnion = .appBskyEmbedImagesView(AppBskyEmbedImages.View(images: viewImages))
         case .appBskyEmbedVideo(let vid):
           // The blob ref already carries a real CID; parsing one from a string

@@ -238,7 +238,11 @@ final class CirclesUITests: XCTestCase {
     let bob = app.buttons["Bob"]
     XCTAssertTrue(bob.waitForExistence(timeout: 5), "Expected Bob in member search results")
     bob.tap()
-    app.buttons["Finish selecting members"].tap()
+    // iOS hides the navigation toolbar while the native search field is active.
+    app.buttons["Close"].tap()
+    let finish = app.buttons["Finish selecting members"]
+    XCTAssertTrue(finish.waitForExistence(timeout: 5))
+    finish.tap()
 
     let bobHandle = app.staticTexts["@bob.test"]
     XCTAssertTrue(bobHandle.waitForExistence(timeout: 5), "Expected Bob’s handle in member list")
@@ -353,6 +357,11 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(replyButton.waitForExistence(timeout: 5), "Reply button must remain available for Circle post")
     XCTAssertTrue(likeButton.waitForExistence(timeout: 5), "Like button must remain available for Circle post")
 
+    let privateRow = XCTAttachment(screenshot: postTarget.screenshot())
+    privateRow.name = "Private Circle post with reply and like controls"
+    privateRow.lifetime = .keepAlways
+    add(privateRow)
+
     // Pop back to Home
     popToHome()
     let publicTarget = postContainer(for: "at://did:plc:alicee2efixture/app.bsky.feed.post/publicpost1")
@@ -365,6 +374,12 @@ final class CirclesUITests: XCTestCase {
     let publicShareButton = publicTarget.buttons["shareButton"].firstMatch
     XCTAssertTrue(publicRepostButton.waitForExistence(timeout: 5), "Public post must display repostButton")
     XCTAssertTrue(publicShareButton.waitForExistence(timeout: 5), "Public post must display shareButton")
+    XCTAssertEqual(publicRepostButton.label, "Repost or Quote Post, 0 reposts")
+    XCTAssertEqual(publicShareButton.label, "Share post")
+    let publicRow = XCTAttachment(screenshot: publicTarget.screenshot())
+    publicRow.name = "Public post with repost and share controls"
+    publicRow.lifetime = .keepAlways
+    add(publicRow)
   }
 
   /// 5. Thread: private reply remains locked in Family Circle.
