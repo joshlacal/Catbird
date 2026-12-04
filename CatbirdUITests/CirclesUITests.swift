@@ -238,6 +238,7 @@ final class CirclesUITests: XCTestCase {
     let bob = app.buttons["Bob"]
     XCTAssertTrue(bob.waitForExistence(timeout: 5), "Expected Bob in member search results")
     bob.tap()
+    XCTAssertTrue(bob.isSelected, "Tapping the member row must select Bob")
     // iOS hides the navigation toolbar while the native search field is active.
     app.buttons["Close"].tap()
     let finish = app.buttons["Finish selecting members"]
@@ -255,7 +256,7 @@ final class CirclesUITests: XCTestCase {
     XCTAssertTrue(confirmRemove.waitForExistence(timeout: 5), "Expected Remove Member confirmation button")
     confirmRemove.tap()
 
-    XCTAssertFalse(bobHandle.exists, "Bob should no longer be present in member list")
+    XCTAssertTrue(bobHandle.waitForNonExistence(timeout: 5), "Bob should no longer be present in member list")
 
     app.swipeUp()
     let removeDisclosure = app.otherElements["Circle privacy and membership disclosures"]
