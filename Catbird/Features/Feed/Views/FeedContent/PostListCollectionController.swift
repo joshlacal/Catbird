@@ -102,6 +102,8 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private var previousFooterState: PostListFooterState = .hidden
   private var needsRowReconfiguration = false
   private var snapshotRevision = 0
+  /// A snapshot held back while the list is pulled past its top; see `applySnapshot`.
+  private var deferredSnapshot: (animated: Bool, pending: Bool) = (false, false)
 
   var headerView: AnyView?
   /// A header that scrolls with the content until it reaches the navigation bar, then
@@ -538,6 +540,17 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
 
   private func applySnapshot(animated: Bool = false) {
     guard let dataSource else { return }
+    // Applying a snapshot lays the list out again, and UIKit then clamps an offset past the
+    // top back into bounds at once: a pull, or its bounce back, snaps shut. The header is
+    // reconfigured on every apply, and a refresh started by the pull changes state while the
+    // banner is still springing back, so wait until the list is back inside its bounds.
+    // A requested scroll moves the list anyway, so it goes ahead.
+    if pendingScrollOffset == nil, isPulledPastTop {
+      deferredSnapshot = (deferredSnapshot.animated || animated, true)
+      return
+    }
+    let animated = animated || deferredSnapshot.animated
+    deferredSnapshot = (false, false)
     let previous = dataSource.snapshot()
     var snapshot = makeSnapshot()
     preparePinnedHeader(for: snapshot)
@@ -588,6 +601,13 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     updatePinnedHeaderState()
     guard pendingScrollOffset == nil else { return }
     reportScrollOffset(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+    if deferredSnapshot.pending, !isPulledPastTop { applySnapshot() }
+  }
+
+  /// The list is pulled, or still springing back, past its top.
+  private var isPulledPastTop: Bool {
+    guard let collectionView else { return false }
+    return collectionView.contentOffset.y < -collectionView.adjustedContentInset.top - 0.5
   }
 
   private func triggerLoadMoreIfNeeded(at indexPath: IndexPath) {
