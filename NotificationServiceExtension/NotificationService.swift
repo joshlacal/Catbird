@@ -161,7 +161,12 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     guard let wake else {
-      contentHandler(mutable)
+      // A like, reply or other social push. The gateway marks it mutable only when it carries
+      // a picture, so the only work here is to fetch and attach that picture.
+      Task {
+        await NotificationImageAttachment.attach(to: mutable, userInfo: userInfo)
+        contentHandler(mutable)
+      }
       return
     }
 
@@ -273,8 +278,10 @@ class NotificationService: UNNotificationServiceExtension {
     let convoId = userInfo["convoId"] as? String
     let messageText = userInfo["messageText"] as? String
 
+    var knownSenderName: String?
     if let senderDid, let cached = await ProfileCacheDatabase.shared.read(did: senderDid) {
       content.title = cached.displayName ?? cached.handle
+      knownSenderName = content.title
     } else if content.title.isEmpty {
       content.title = String(
         localized: "New Message",
@@ -301,7 +308,28 @@ class NotificationService: UNNotificationServiceExtension {
       updatedInfo.removeValue(forKey: "recipientDid")
     }
     content.userInfo = updatedInfo
-    contentHandler(content)
+
+    // The picture of a post the message shares, when the gateway sent one.
+    await NotificationImageAttachment.attach(to: content, userInfo: userInfo)
+
+    // Shown as a message from a person, with their picture, when the app knows who they are.
+    // The picture is one the app saved earlier; nothing about the sender is fetched here.
+    guard let senderDid, let convoId, let senderName = knownSenderName else {
+      contentHandler(content)
+      return
+    }
+    let appGroupRoot = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName)
+    let intent = Self.incomingMessageIntent(
+      senderID: Self.canonicalRootDID(senderDid),
+      senderName: senderName,
+      conversationID: convoId,
+      senderAvatar: appGroupRoot.flatMap { Self.savedAvatar(forDID: senderDid, container: $0) }
+    )
+    let interaction = INInteraction(intent: intent, response: nil)
+    interaction.direction = .incoming
+    try? await interaction.donate()
+    contentHandler((try? content.updating(from: intent)) ?? content)
   }
 
   private func resolveChatRecipientDID(
@@ -454,7 +482,12 @@ class NotificationService: UNNotificationServiceExtension {
   /// extension never fetches a picture when a message arrives.
   static func savedSenderAvatar(for preview: NotificationPreview, container: URL) -> Data? {
     guard !preview.fallbackGeneric else { return nil }
-    let senderDID = canonicalRootDID(preview.senderDid)
+    return savedAvatar(forDID: preview.senderDid, container: container)
+  }
+
+  /// The picture the app saved for `did`, if it did. A file read only.
+  static func savedAvatar(forDID did: String, container: URL) -> Data? {
+    let senderDID = canonicalRootDID(did)
     guard !senderDID.isEmpty else { return nil }
     let data = try? Data(contentsOf: ChatAvatarFiles.fileURL(forDID: senderDID, container: container))
     return data?.isEmpty == false ? data : nil
@@ -491,6 +524,24 @@ class NotificationService: UNNotificationServiceExtension {
     senderAvatar: Data? = nil
   ) -> INSendMessageIntent {
     let senderId = preview.senderDid.isEmpty ? preview.conversationId : canonicalRootDID(preview.senderDid)
+    return incomingMessageIntent(
+      senderID: senderId,
+      senderName: senderName,
+      conversationID: preview.conversationId,
+      groupTitle: preview.groupTitle,
+      senderAvatar: senderAvatar
+    )
+  }
+
+  /// The same intent for a message whose sender and conversation are already known in the
+  /// clear, as they are for a Bluesky direct message.
+  static func incomingMessageIntent(
+    senderID senderId: String,
+    senderName: String,
+    conversationID: String,
+    groupTitle: String? = nil,
+    senderAvatar: Data? = nil
+  ) -> INSendMessageIntent {
     let sender = INPerson(
       personHandle: INPersonHandle(value: senderId, type: .unknown),
       nameComponents: nil,
@@ -503,8 +554,8 @@ class NotificationService: UNNotificationServiceExtension {
       recipients: nil,
       outgoingMessageType: .outgoingMessageText,
       content: nil,
-      speakableGroupName: preview.groupTitle.map(INSpeakableString.init(spokenPhrase:)),
-      conversationIdentifier: preview.conversationId,
+      speakableGroupName: groupTitle.map(INSpeakableString.init(spokenPhrase:)),
+      conversationIdentifier: conversationID,
       serviceName: "Catbird",
       sender: sender,
       attachments: nil
