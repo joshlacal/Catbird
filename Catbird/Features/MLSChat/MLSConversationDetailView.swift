@@ -51,6 +51,7 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var memberDIDs: [String] = []
   @State private var showingGroupInfo = false
   @State private var showingLabyrinthSettings = false
+  @State private var showingChatCheckup = false
   @State private var isMuted = false
   @State private var groupInfoError: String?
   @State private var historyBackupEnabled: Bool?
@@ -237,14 +238,17 @@ struct MLSOrdinaryConversationDetailView: View {
               .accessibilityIdentifier("mls-image-uploading-status")
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
-              Label(
-                "Couldn't update this conversation. Catbird will try again.",
-                systemImage: "exclamationmark.arrow.triangle.2.circlepath"
-              )
-              .appFont(AppTextRole.footnote)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
-              .background(.regularMaterial, in: Capsule())
+              Button {
+                showingChatCheckup = true
+              } label: {
+                Label(
+                  "Couldn't update this conversation. Tap to check chat.",
+                  systemImage: "exclamationmark.arrow.triangle.2.circlepath"
+                )
+                .appFont(AppTextRole.footnote)
+              }
+              .buttonStyle(.catbird(.tonal, size: .sm))
+              .accessibilityHint(Text("Opens Chat Checkup, which tries again and shows what's wrong."))
               .accessibilityIdentifier("mls-sync-incomplete-status")
             }
           }
@@ -301,6 +305,14 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(isPresented: $showingGroupInfo) {
       groupInfoSheet.task { await refreshMetadata() }
+    }
+    .sheet(isPresented: $showingChatCheckup) {
+      NavigationStack {
+        ChatCheckupView()
+          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: { showingChatCheckup = false })
+      }
+      .applyAppStateEnvironment(appState)
+      .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
     }
     .sheet(isPresented: $showingJoinRequestsSheet) {
       NavigationStack {
