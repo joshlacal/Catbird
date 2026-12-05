@@ -1196,7 +1196,7 @@
     "Catbird/Features/MLSChat/Views/Components/MLSImageView.swift" : {
       "raw_animation" : 1,
       "raw_color" : 1,
-      "raw_corner_radius" : 10,
+      "raw_corner_radius" : 9,
       "raw_spacing" : 4
     },
     "Catbird/Features/MLSChat/Views/Components/MLSPostPickerView.swift" : {

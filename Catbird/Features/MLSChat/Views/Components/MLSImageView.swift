@@ -21,6 +21,7 @@ struct MLSImageView: View {
   @State private var showSensitiveModal = false
   @State private var showFullscreen = false
   @Namespace private var imageTransition
+  @Environment(\.mlsChatImageViewerPresenter) private var viewerPresenter
 
   /// Whether the user is allowed to reveal sensitive content.
   /// Controlled by whether adult content is enabled in moderation preferences.
@@ -119,45 +120,97 @@ struct MLSImageView: View {
 
   @ViewBuilder
   private func loadedImageView(_ platformImg: PlatformImage) -> some View {
-    switch analysisResult {
-    case .sensitive(let policy):
-      if policy == .simpleInterventions {
-        sensitiveBlurView(platformImg)
-      } else {
-        sensitiveModalView(platformImg)
-      }
+    switch tapCover {
+    case .blurred(revealed: false):
+      sensitiveBlurView(platformImg)
+    case .described(revealed: false):
+      sensitiveModalView(platformImg)
     default:
-      let size = loadedDisplaySize(for: platformImg)
+      tappableImage(platformImg)
+    }
+  }
+
+  /// The decoded image, which opens the full-screen viewer on tap.
+  ///
+  /// A `Button` rather than a tap gesture: the bubble around it carries its own
+  /// tap and double-tap gestures, and a button always takes its tap first. The
+  /// message's hold menu still opens from a long press on the image.
+  @ViewBuilder
+  private func tappableImage(_ platformImg: PlatformImage) -> some View {
+    let size = loadedDisplaySize(for: platformImg)
+    Button {
+      openViewer(platformImg)
+    } label: {
       platformSwiftUIImage(platformImg)
         .resizable()
         .scaledToFill()
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-        .matchedTransitionSource(id: imageEmbed.blobId, in: imageTransition) { source in
-          source.clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-        }
-        .onTapGesture { showFullscreen = true }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showFullscreen) {
-          MLSFullscreenImageView(
-            thumbnail: platformImg,
-            imageEmbed: imageEmbed,
-            userDID: appState.userDID,
-            conversationID: conversationID
-          )
-          .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
-        }
-        #else
-        .sheet(isPresented: $showFullscreen) {
-          MLSFullscreenImageView(
-            thumbnail: platformImg,
-            imageEmbed: imageEmbed,
-            userDID: appState.userDID,
-            conversationID: conversationID
-          )
-        }
-        #endif
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(imageAccessibilityLabel)
+    .accessibilityHint(Text(
+      "Opens the image full screen",
+      comment: "Accessibility hint on an image in a chat message."
+    ))
+    .accessibilityIdentifier("chat.image")
+    .matchedTransitionSource(id: imageEmbed.blobId, in: imageTransition) { source in
+      source.clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    }
+    .modifier(MLSImageViewerFallbackPresentation(
+      isPresented: $showFullscreen,
+      thumbnail: platformImg,
+      imageEmbed: imageEmbed,
+      userDID: appState.userDID,
+      conversationID: conversationID,
+      transition: imageTransition
+    ))
+  }
+
+  private var imageAccessibilityLabel: Text {
+    if let alt = imageEmbed.altText, !alt.isEmpty {
+      return Text(verbatim: alt)
+    }
+    return Text("Image", comment: "Accessibility label for an image in a chat message that has no alt text.")
+  }
+
+  /// Hands the image to the transcript's presenter when there is one, and
+  /// otherwise presents the viewer from this view.
+  private func openViewer(_ platformImg: PlatformImage) {
+    guard MLSChatImageTapPolicy.opensViewer(display: tapDisplay, cover: tapCover) else { return }
+    if let viewerPresenter {
+      viewerPresenter(MLSChatImageViewerRequest(
+        thumbnail: platformImg,
+        imageEmbed: imageEmbed,
+        conversationID: conversationID
+      ))
+    } else {
+      showFullscreen = true
+    }
+  }
+
+  private var tapDisplay: MLSChatImageTapPolicy.Display {
+    switch loadState {
+    case .idle, .loading:
+      return .placeholder
+    case .loaded:
+      return image == nil ? .placeholder : .loaded
+    case .expired:
+      return .expired
+    case .error:
+      return .failed
+    }
+  }
+
+  private var tapCover: MLSChatImageTapPolicy.Cover {
+    switch analysisResult {
+    case .sensitive(let policy):
+      return policy == .simpleInterventions
+        ? .blurred(revealed: isRevealed)
+        : .described(revealed: isRevealed)
+    default:
+      return .none
     }
   }
 
@@ -173,6 +226,8 @@ struct MLSImageView: View {
 
   // MARK: - Sensitive Content (Simple Interventions)
 
+  /// The blurred image with its Show button. Once shown, the image is the
+  /// ordinary tappable image.
   @ViewBuilder
   private func sensitiveBlurView(_ platformImg: PlatformImage) -> some View {
     let size = loadedDisplaySize(for: platformImg)
@@ -182,53 +237,23 @@ struct MLSImageView: View {
         .scaledToFill()
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-        .blur(radius: isRevealed ? 0 : 30)
+        .blur(radius: 30)
 
-      if !isRevealed {
-        VStack(spacing: 8) {
-          Image(systemName: "eye.slash.fill")
-            .appFont(AppTextRole.title2)
-          Text("This may contain sensitive content")
-            .appFont(AppTextRole.caption)
-          if canRevealSensitiveContent {
-            Button("Show") {
-              withAnimation { isRevealed = true }
-            }
-            .buttonStyle(.catbird(.primary, size: .sm))
+      VStack(spacing: 8) {
+        Image(systemName: "eye.slash.fill")
+          .appFont(AppTextRole.title2)
+        Text("This may contain sensitive content")
+          .appFont(AppTextRole.caption)
+        if canRevealSensitiveContent {
+          Button("Show") {
+            withAnimation { isRevealed = true }
           }
+          .buttonStyle(.catbird(.primary, size: .sm))
         }
-        .foregroundStyle(.white)
       }
+      .foregroundStyle(.white)
     }
     .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-    .matchedTransitionSource(id: imageEmbed.blobId, in: imageTransition) { source in
-      source.clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-    }
-    .onTapGesture {
-      if isRevealed {
-        showFullscreen = true
-      }
-    }
-    #if os(iOS)
-    .fullScreenCover(isPresented: $showFullscreen) {
-      MLSFullscreenImageView(
-        thumbnail: platformImg,
-        imageEmbed: imageEmbed,
-        userDID: appState.userDID,
-        conversationID: conversationID
-      )
-      .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: imageTransition))
-    }
-    #else
-    .sheet(isPresented: $showFullscreen) {
-      MLSFullscreenImageView(
-        thumbnail: platformImg,
-        imageEmbed: imageEmbed,
-        userDID: appState.userDID,
-        conversationID: conversationID
-      )
-    }
-    #endif
   }
 
   // MARK: - Sensitive Content (Descriptive Interventions)
@@ -470,5 +495,40 @@ struct MLSImageView: View {
       mlsImageViewLogger.error("Encrypted image load failed: \(error.localizedDescription, privacy: .public)")
       loadState = .error(String(localized: "Could not load image"))
     }
+  }
+}
+
+// MARK: - Fallback Presentation
+
+/// Presents the viewer from the image view itself, for hosts that do not set
+/// `mlsChatImageViewerPresenter`.
+private struct MLSImageViewerFallbackPresentation: ViewModifier {
+  @Binding var isPresented: Bool
+  let thumbnail: PlatformImage
+  let imageEmbed: MLSImageEmbed
+  let userDID: String
+  let conversationID: String?
+  let transition: Namespace.ID
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.fullScreenCover(isPresented: $isPresented) {
+      viewer
+        .navigationTransition(.zoom(sourceID: imageEmbed.blobId, in: transition))
+    }
+    #else
+    content.sheet(isPresented: $isPresented) {
+      viewer
+    }
+    #endif
+  }
+
+  private var viewer: MLSFullscreenImageView {
+    MLSFullscreenImageView(
+      thumbnail: thumbnail,
+      imageEmbed: imageEmbed,
+      userDID: userDID,
+      conversationID: conversationID
+    )
   }
 }
