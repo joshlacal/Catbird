@@ -369,6 +369,11 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
     case dormant
     case pendingApproval = "pending_approval"
     case revoked
+    /// A device listed only by its record on the account's PDS, with no chat server entry:
+    /// usually left over from an earlier install. It can't receive messages.
+    case leftoverRecord = "pds_only"
+    /// Listed from the PDS while the chat server couldn't be asked, so its status is unknown.
+    case unconfirmed = "ds_unavailable"
 
     /// Matches the 48-hour dormant threshold for multi-device ack-driven pruning.
     static let dormancyThresholdSeconds: TimeInterval = 48 * 3600
@@ -379,14 +384,36 @@ enum MLSDeviceActivityState: String, Equatable, Sendable {
         case .dormant: String(localized: "Inactive 2+ days", comment: "Device status badge for a device not seen for two or more days.")
         case .pendingApproval: String(localized: "Pending Approval", comment: "Device status badge.")
         case .revoked: String(localized: "Removed", comment: "Device status badge.")
+        case .leftoverRecord: String(localized: "Old Record", comment: "Device status badge for a device that exists only as a leftover account record and can't receive messages.")
+        case .unconfirmed: String(localized: "Not Checked", comment: "Device status badge when the chat server couldn't be reached to check the device.")
         }
     }
 
     var badgeTone: CatbirdBadgeTone {
         switch self {
         case .active: .success
-        case .dormant, .pendingApproval: .warning
-        case .revoked: .neutral
+        case .dormant, .pendingApproval, .unconfirmed: .warning
+        case .revoked, .leftoverRecord: .neutral
+        }
+    }
+
+    /// True when the chat server reported this device, so its last-seen time means something.
+    var hasServerActivity: Bool {
+        switch self {
+        case .leftoverRecord, .unconfirmed: false
+        case .active, .dormant, .pendingApproval, .revoked: true
+        }
+    }
+
+    /// Caption shown in place of a last-seen time when the chat server has no activity for it.
+    var unknownActivityCaption: String? {
+        switch self {
+        case .leftoverRecord:
+            String(localized: "Not on the chat server. It can’t get messages, and Remove clears it.", comment: "Caption for a leftover device record.")
+        case .unconfirmed:
+            String(localized: "Couldn’t reach the chat server to check this device.", comment: "Caption for a device whose status couldn't be checked.")
+        case .active, .dormant, .pendingApproval, .revoked:
+            nil
         }
     }
 }
@@ -549,11 +576,23 @@ struct DeviceRowModel: Identifiable, Equatable, Sendable {
         let isCurrent = registered.isCurrentDevice || Self.matchesDeviceID(registered.deviceId, currentDeviceId)
         let parsedLastActive = Self.parseISO8601(registered.lastActiveAt)
         let parsedCreated = Self.parseISO8601(registered.createdAt) ?? now
-        let effectiveLastSeen = parsedLastActive ?? parsedCreated
         let parsedDormantAt = Self.parseISO8601(registered.dormantAt)
+        let serverListed = registered.status != MLSDeviceActivityState.leftoverRecord.rawValue
+            && registered.status != MLSDeviceActivityState.unconfirmed.rawValue
+        // A row the chat server didn't report has no activity time. Sort it last instead of
+        // showing it as "Last seen just now".
+        let effectiveLastSeen = serverListed || isCurrent
+            ? (parsedLastActive ?? parsedCreated)
+            : Date.distantPast
 
         let resolvedState: MLSDeviceActivityState
         switch registered.status {
+        case _ where isCurrent && !serverListed:
+            resolvedState = .active
+        case "pds_only":
+            resolvedState = .leftoverRecord
+        case "ds_unavailable":
+            resolvedState = .unconfirmed
         case "revoked":
             resolvedState = .revoked
         case "pending_approval":
@@ -626,7 +665,7 @@ struct DeviceRow: View {
                             .accessibilityIdentifier("device-status-badge-\(device.activityState.rawValue)")
                     }
 
-                    Text(verbatim: formatDate(device.lastSeenAt))
+                    Text(verbatim: device.activityState.unknownActivityCaption ?? formatDate(device.lastSeenAt))
                         .appFont(AppTextRole.caption)
                         .foregroundStyle(catbirdTheme.text(.secondary))
 
@@ -1001,6 +1040,8 @@ final class DeviceManagementViewModel {
         "Encrypted chat isn’t ready on this device. Open Messages, then try removing the device again."
     static let incompleteRevocationMessage =
         "The removal didn’t fully finish, so the device is still listed. Try again."
+    static let pendingDeviceCannotRemoveMessage =
+        "This device is still waiting for approval, so it can’t remove an approved device yet. Approve this device from one of your other devices, or remove the other device from a device that’s already approved."
     static let receiptNotSavedMessage =
         "The device was removed, but Catbird couldn’t save the removal report on this device. Review the report on screen now; it can’t be shown again later."
 
@@ -1079,8 +1120,31 @@ final class DeviceManagementViewModel {
         } catch {
             logger.error("Failed to revoke device: \(error.localizedDescription)")
             failedAction = .revoke
-            deleteError = error
+            deleteError = Self.pendingCallerError(for: device, devices: devices, currentDeviceId: activeCurrentId)
+                ?? error
         }
+    }
+
+    /// The chat server refuses a device that's still pending approval when it tries to remove an
+    /// approved one. Explain that instead of showing the server's raw refusal.
+    static func pendingCallerError(
+        for target: DeviceRowModel,
+        devices: [DeviceRowModel],
+        currentDeviceId: String?
+    ) -> Error? {
+        let thisDeviceIsPending = devices.contains {
+            $0.isCurrentDevice(currentDeviceId: currentDeviceId) && $0.activityState == .pendingApproval
+        }
+        guard thisDeviceIsPending,
+              target.activityState == .active || target.activityState == .dormant
+        else {
+            return nil
+        }
+        return NSError(
+            domain: "DeviceManagement",
+            code: 6,
+            userInfo: [NSLocalizedDescriptionKey: pendingDeviceCannotRemoveMessage]
+        )
     }
 }
 
