@@ -88,6 +88,46 @@ private struct SimpleTextEnvelope: Decodable {
   let text: String?
 }
 
+/// A read acknowledgment waiting for its debounce timer.
+private struct QueuedRemoteReadAck {
+  var maxSeq: Int64
+  let coordinator: MLSClientCoordinator
+}
+
+/// The conversations holding a queued read acknowledgment, so the background transition can send
+/// them before the MLS SQLite handle closes (I9).
+@MainActor
+final class MLSReadAckFlushRegistry {
+  static let shared = MLSReadAckFlushRegistry()
+
+  private struct WeakSource {
+    weak var source: MLSConversationDataSource?
+  }
+
+  private var sources: [ObjectIdentifier: WeakSource] = [:]
+
+  var hasQueuedAcknowledgments: Bool {
+    sources.values.contains { $0.source != nil }
+  }
+
+  func register(_ source: MLSConversationDataSource) {
+    sources[ObjectIdentifier(source)] = WeakSource(source: source)
+  }
+
+  func unregister(_ source: MLSConversationDataSource) {
+    sources[ObjectIdentifier(source)] = nil
+  }
+
+  /// Sends every queued acknowledgment now, ignoring in-flight sends.
+  func flushAll() async {
+    let pending = sources.values.compactMap(\.source)
+    sources.removeAll()
+    for source in pending {
+      await source.flushQueuedRemoteReadAck(force: true)
+    }
+  }
+}
+
 @MainActor
 @Observable
 final class MLSConversationDataSource: UnifiedChatDataSource {
@@ -164,6 +204,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var remoteReadCutoff: (epoch: Int64, sequenceNumber: Int64)?
   @ObservationIgnored private var lastMarkedReadSeq: Int64 = 0
   @ObservationIgnored private var remoteReadProgress = MLSRemoteReadProgress()
+  @ObservationIgnored private var queuedRemoteReadAck: QueuedRemoteReadAck?
+  @ObservationIgnored private var remoteReadAckTimer: Task<Void, Never>?
+  @ObservationIgnored private var remoteReadAckSendDeferrals = 0
   @ObservationIgnored private var hasFetchedInitialReadState = false
   /// Who decides when this conversation is read. See `MLSReadStatePolicy`.
   @ObservationIgnored var readStatePolicy = MLSReadStatePolicy.platformDefault
@@ -255,6 +298,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func stopObserving() {
+    if queuedRemoteReadAck != nil {
+      Task { @MainActor [self] in await self.flushQueuedRemoteReadAck(force: true) }
+    }
     observationID = UUID()
     arrivalFeedback.reset()
     isObservingCoordinator = false
@@ -984,6 +1030,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     await performRemoteReadAckIfNeeded(maxSeq: seq, using: coordinator, observationID: currentObservation)
   }
 
+  /// Queues the remote read acknowledgment for `maxSeq`. With `maxSeq == 0` it instead fetches
+  /// the stored read state once, which marks nothing and so runs at once.
+  ///
+  /// Acknowledgments are coalesced: the first call arms a `remoteReadAckDelay` timer and later
+  /// calls only raise the queued sequence number, so a burst of arrivals costs one
+  /// `acknowledgeEntries` and one `advanceReadState` round trip instead of one each per arrival.
+  /// The queue is flushed early when the conversation stops being observed (the view
+  /// disappears) and when the app moves to the background, before the SQLite handle closes (I9).
   private func performRemoteReadAckIfNeeded(
     maxSeq: Int64,
     using coordinator: MLSClientCoordinator,
@@ -991,26 +1045,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   ) async {
     guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
     if maxSeq > 0 {
-      if maxSeq > remoteReadProgress.acknowledgedThrough {
-        do {
-          try await coordinator.acknowledgeEntriesUpTo(conversationId: conversationId, upToSeq: maxSeq)
-          guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
-          remoteReadProgress.recordAcknowledgment(through: maxSeq)
-        } catch {
-          logger.debug("Deferred MLS entry acknowledgment at seq \(maxSeq): \(error.localizedDescription)")
-        }
+      guard maxSeq > remoteReadProgress.acknowledgedThrough || maxSeq > remoteReadProgress.readThrough else {
+        return
       }
-      guard self.observationID == observationID, !coordinator.isHandleClosed,
-            maxSeq > remoteReadProgress.readThrough
-      else { return }
-      if let advanced = try? await coordinator.advanceReadState(
-        conversationId: conversationId,
-        candidateSeq: UInt64(maxSeq)
-      ) {
-        guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
-        remoteReadProgress.recordReadAdvance(through: Int64(clamping: advanced.readThroughSeq))
-        remoteReadCutoff = (epoch: 0, sequenceNumber: remoteReadProgress.readThrough)
-      }
+      enqueueRemoteReadAck(maxSeq: maxSeq, using: coordinator)
     } else if !hasFetchedInitialReadState {
       hasFetchedInitialReadState = true
       if let readState = try? await coordinator.getReadState(conversationId: conversationId) {
@@ -1018,6 +1056,89 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         remoteReadProgress.recordReadAdvance(through: Int64(clamping: readState.readThroughSeq))
         remoteReadCutoff = (epoch: 0, sequenceNumber: remoteReadProgress.readThrough)
       }
+    }
+  }
+
+  /// Trailing delay before a queued read acknowledgment is sent.
+  static let remoteReadAckDelay: Duration = .seconds(2)
+  /// How many times a flush may wait for an in-flight send to carry the acknowledgment before it
+  /// sends its own anyway (about 10 s at the default delay).
+  static let remoteReadAckMaxSendDeferrals = 5
+
+  private func enqueueRemoteReadAck(maxSeq: Int64, using coordinator: MLSClientCoordinator) {
+    if let queued = queuedRemoteReadAck, queued.coordinator === coordinator {
+      queuedRemoteReadAck?.maxSeq = max(queued.maxSeq, maxSeq)
+    } else {
+      queuedRemoteReadAck = QueuedRemoteReadAck(maxSeq: maxSeq, coordinator: coordinator)
+    }
+    MLSReadAckFlushRegistry.shared.register(self)
+    armRemoteReadAckTimer()
+  }
+
+  private func armRemoteReadAckTimer() {
+    guard remoteReadAckTimer == nil else { return }
+    remoteReadAckTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.remoteReadAckDelay)
+      guard let self, !Task.isCancelled else { return }
+      self.remoteReadAckTimer = nil
+      await self.flushQueuedRemoteReadAck(force: false)
+    }
+  }
+
+  /// True while a send for this conversation is queued or on the wire. `sendMessage` carries a
+  /// piggybacked acknowledgment up to the conversation's durable `last_seq` (catbird-mls
+  /// `live_plane.rs`, `piggybacked_ack`), so a standalone `acknowledgeEntries` would be redundant.
+  private var hasSendInFlight: Bool {
+    pendingSends.contains { pending in
+      switch pending.state {
+      case .sending, .retrying: return true
+      default: return false
+      }
+    }
+  }
+
+  /// Sends the queued acknowledgment now. Without `force`, a send in flight defers it (up to
+  /// `remoteReadAckMaxSendDeferrals` times) so the send's piggybacked acknowledgment can cover it;
+  /// the native client then skips the standalone call locally once `acked_seq` has advanced.
+  func flushQueuedRemoteReadAck(force: Bool) async {
+    guard let queued = queuedRemoteReadAck else {
+      MLSReadAckFlushRegistry.shared.unregister(self)
+      return
+    }
+    if !force, hasSendInFlight, remoteReadAckSendDeferrals < Self.remoteReadAckMaxSendDeferrals {
+      remoteReadAckSendDeferrals += 1
+      armRemoteReadAckTimer()
+      return
+    }
+    remoteReadAckTimer?.cancel()
+    remoteReadAckTimer = nil
+    remoteReadAckSendDeferrals = 0
+    queuedRemoteReadAck = nil
+    MLSReadAckFlushRegistry.shared.unregister(self)
+    await sendRemoteReadAck(maxSeq: queued.maxSeq, using: queued.coordinator)
+  }
+
+  /// One `acknowledgeEntries` and one `advanceReadState` for this conversation through `maxSeq`.
+  /// Not tied to the current observation: the rows through `maxSeq` were shown while observed,
+  /// so the acknowledgment stays valid after the view goes away. The coordinator it was queued
+  /// on is used, so an account switch cannot redirect it.
+  private func sendRemoteReadAck(maxSeq: Int64, using coordinator: MLSClientCoordinator) async {
+    guard !coordinator.isHandleClosed else { return }
+    if maxSeq > remoteReadProgress.acknowledgedThrough {
+      do {
+        try await coordinator.acknowledgeEntriesUpTo(conversationId: conversationId, upToSeq: maxSeq)
+        remoteReadProgress.recordAcknowledgment(through: maxSeq)
+      } catch {
+        logger.debug("Deferred MLS entry acknowledgment at seq \(maxSeq): \(error.localizedDescription)")
+      }
+    }
+    guard !coordinator.isHandleClosed, maxSeq > remoteReadProgress.readThrough else { return }
+    if let advanced = try? await coordinator.advanceReadState(
+      conversationId: conversationId,
+      candidateSeq: UInt64(maxSeq)
+    ) {
+      remoteReadProgress.recordReadAdvance(through: Int64(clamping: advanced.readThroughSeq))
+      remoteReadCutoff = (epoch: 0, sequenceNumber: remoteReadProgress.readThrough)
     }
   }
 

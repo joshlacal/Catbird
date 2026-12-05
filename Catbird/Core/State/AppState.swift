@@ -2383,6 +2383,12 @@ final class AppState {
         mlsCoordinatorInitTask?.cancel()
         mlsCoordinatorInitTask = nil
         guard let coordinator = mlsCoordinator else { return }
+        // Send debounced chat read acknowledgments while the handle is still open (I9). Bounded so
+        // a slow delivery service cannot hold the SQLite handle open past the background budget.
+        if MLSReadAckFlushRegistry.shared.hasQueuedAcknowledgments {
+            let flush = Task { @MainActor in await MLSReadAckFlushRegistry.shared.flushAll() }
+            _ = await Self.runBoundedAsync(timeoutSeconds: 2) { await flush.value }
+        }
         do {
             _ = try await coordinator.prepareForBackground()
             logger.info("MLS: Checkpointed and closed SQLite descriptors for background (I9)")
