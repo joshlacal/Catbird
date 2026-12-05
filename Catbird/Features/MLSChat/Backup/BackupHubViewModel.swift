@@ -1196,7 +1196,7 @@ final class BackupHubViewModel {
       warningBanner = String(
         localized: "Recovery remains not ready. If secure code storage failed, retry generation; the previous recovery code may no longer work."
       )
-      errorMessage = error.localizedDescription
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1248,7 +1248,7 @@ final class BackupHubViewModel {
         status = acknowledgedStatus
       } catch {
         await refreshRecoveryMaterial(appState: appState)
-        errorMessage = error.localizedDescription
+        errorMessage = backupErrorMessage(for: error)
         return false
       }
     }
@@ -1429,7 +1429,7 @@ final class BackupHubViewModel {
       await refreshRecoveryMethods()
       return result
     } catch {
-      errorMessage = error.localizedDescription
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1493,7 +1493,7 @@ final class BackupHubViewModel {
             backend: keychainBackend
           )
         } catch {
-          errorMessage = error.localizedDescription
+          errorMessage = backupErrorMessage(for: error)
           return false
         }
       }
@@ -1501,7 +1501,7 @@ final class BackupHubViewModel {
       do {
         acknowledgedStatus = try await ackClosure(generation)
       } catch {
-        errorMessage = error.localizedDescription
+        errorMessage = backupErrorMessage(for: error)
         return false
       }
     }
@@ -1593,7 +1593,7 @@ final class BackupHubViewModel {
     } catch let passkeyError as BackupPasskeyError where passkeyError == .cancelled {
       return nil
     } catch {
-      errorMessage = error.localizedDescription
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1689,6 +1689,61 @@ final class BackupHubViewModel {
 
   // MARK: - Start Fresh (Clear Old Backup Chain)
 
+  /// Plain copy for a backup step the chat server refused, or `nil` when `error` is not a refusal.
+  ///
+  /// The chat library reports every refusal (HTTP 401/403 from the chat server or the PDS Space)
+  /// as "store refused access" and drops the server's reason. On a device that is still waiting
+  /// for approval the usual cause is the one-hour deny window, so say when setup can finish.
+  nonisolated static func backupRefusalMessage(
+    for error: Error,
+    approvalState: DeviceApprovalState?,
+    isPendingDeviceApproval: Bool
+  ) -> String? {
+    let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
+    let refusalTerms = [
+      "store refused access",
+      "notauthorized",
+      "not authorized",
+      "forbidden",
+      "pendingdeviceaccess",
+      "devicependingapproval",
+    ]
+    guard refusalTerms.contains(where: { raw.contains($0) }) else { return nil }
+
+    let isPending = approvalState?.isPending == true || isPendingDeviceApproval
+    guard isPending else {
+      return String(
+        localized: "Your chat server didn’t accept this backup request. Check that this device is still listed in Devices, then try again."
+      )
+    }
+    if case .askApprover(let approvers, let date) = approvalState, date > Date() {
+      let name = approvers.first?.displayName ?? String(localized: "another device")
+      let formatted = date.formatted(date: .omitted, time: .shortened)
+      return String(
+        localized: "This device is still waiting to be approved. Approve it from \(name), or finish setting up your backup after \(formatted)."
+      )
+    }
+    if let date = approvalState?.selfApprovalDate, date > Date() {
+      let formatted = date.formatted(date: .omitted, time: .shortened)
+      return String(
+        localized: "This device is still in its one-hour waiting period. You can finish setting up your backup after \(formatted), or approve this device from another one now."
+      )
+    }
+    return String(
+      localized: "This device is still waiting to be approved. Approve it from another device, or try again once its one-hour waiting period has passed."
+    )
+  }
+
+  /// The message to show for a failed backup step: plain refusal copy when the server refused,
+  /// otherwise the error's own description.
+  func backupErrorMessage(for error: Error) -> String {
+    Self.backupRefusalMessage(
+      for: error,
+      approvalState: approvalState,
+      isPendingDeviceApproval: isPendingDeviceApproval
+    ) ?? error.localizedDescription
+  }
+
   nonisolated static func startFreshErrorMessage(
     for error: Error,
     approvalState: DeviceApprovalState?
@@ -1711,7 +1766,8 @@ final class BackupHubViewModel {
       )
     }
     if approvalState?.isPending == true,
-       raw.contains("notauthorized") || raw.contains("not authorized") || raw.contains("401") || raw.contains("forbidden")
+       raw.contains("notauthorized") || raw.contains("not authorized") || raw.contains("401")
+       || raw.contains("forbidden") || raw.contains("refused access")
     {
       if case .askApprover(let approvers, let date) = approvalState {
         let name = approvers.first?.displayName ?? String(localized: "another device")
@@ -1945,7 +2001,7 @@ final class BackupHubViewModel {
       }
     } catch {
       lastFlushOutcome = coordinator.lastBackupFlushOutcome
-      errorMessage = error.localizedDescription
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
