@@ -18,6 +18,15 @@ struct ChatTroubleshootingSettingsView: View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       if appState.isMLSRuntimeAllowed {
         Section {
+          NavigationLink(destination: ChatCheckupView()) {
+            SettingsNavigationRow(
+              title: "Chat Checkup",
+              summary: "Find and fix problems with encrypted chat on this device",
+              systemImage: "stethoscope",
+              family: .advanced
+            )
+          }
+          .settingsControl(.init(rawValue: "troubleshooting.chatCheckup"))
           NavigationLink(destination: MLSChatDiagnosticsView()) {
             SettingsNavigationRow(
               title: "Chat Diagnostics",
@@ -30,7 +39,7 @@ struct ChatTroubleshootingSettingsView: View {
         } header: {
           Text("Encrypted Chat")
         } footer: {
-          Text("These troubleshooting tools never run automatically.")
+          Text("Chat Checkup fixes only what it can undo by itself, and asks before anything else. The other tools never run automatically.")
         }
 
         Section {

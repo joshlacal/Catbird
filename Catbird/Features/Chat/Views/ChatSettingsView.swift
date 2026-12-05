@@ -274,6 +274,12 @@ struct ChatSettingsView: View {
     if isOptedIn && !isLoadingOptInStatus {
       Section {
         NavigationLink {
+          ChatCheckupView()
+        } label: {
+          Label("Chat Checkup", systemImage: "stethoscope")
+        }
+        .settingsControl(.init(rawValue: "messages.chatCheckup"))
+        NavigationLink {
           MLSChatSettingsView()
         } label: {
           Label("Encrypted Chat Options", systemImage: "lock.shield")
@@ -297,7 +303,7 @@ struct ChatSettingsView: View {
           .settingsControl(.init(rawValue: "messages.devices"))
         }
       } footer: {
-        Text("Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
+        Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
       }
     }
     #endif

@@ -238,20 +238,7 @@ struct MLSSpacesRequiredGateView: View {
 
   @MainActor
   private func presentConsent(_ authURL: URL) async throws -> URL {
-    if #available(iOS 17.4, macOS 14.4, *) {
-      return try await webAuthenticationSession.authenticate(
-        using: authURL,
-        callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-        preferredBrowserSession: .shared,
-        additionalHeaderFields: [:]
-      )
-    } else {
-      return try await webAuthenticationSession.authenticate(
-        using: authURL,
-        callbackURLScheme: "catbird",
-        preferredBrowserSession: .shared
-      )
-    }
+    try await webAuthenticationSession.presentEncryptedChatConsent(authURL)
   }
 
   private func triggerRefresh(_ action: @escaping () async -> Void) {

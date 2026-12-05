@@ -204,6 +204,7 @@ jobs:
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \
             -only-testing:CatbirdTests/CrossLanguageRealFFITests \
             -only-testing:CatbirdTests/DeviceApprovalStateTests \
+            -only-testing:CatbirdTests/ChatCheckupTests \
             -only-testing:CatbirdTests/ChatConversationKindPresentationTests \
             "-only-testing:CatbirdTests/$feed_preview_test" \
             -only-testing:CatbirdTests/ComposerImageInputTests \
