@@ -182,7 +182,7 @@ struct DeviceApprovalStateTests {
       currentDeviceId: me,
       rows: [
         OwnDeviceApprovalRow(deviceId: mac, deviceName: "Catbird", status: .active, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(12)),
-        OwnDeviceApprovalRow(deviceId: me, deviceName: "Catbird", status: .pendingApproval, createdAt: hoursAgo(40)),
+        OwnDeviceApprovalRow(deviceId: me, deviceName: "Catbird", status: .pendingApproval, createdAt: hoursAgo(0.5)),
       ],
       now: now
     ))
