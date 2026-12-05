@@ -615,6 +615,20 @@ struct MLSChatPerformanceTests {
     #expect(dataSource.messages.count == 1)
     #expect(dataSource.messages.first?.text == "First fast message")
 
+    // Lane E1: remote read acknowledgments are debounced (2 s trailing) and coalesced to the
+    // highest seq. Nothing has gone out yet; the background/disappear flush sends at most one
+    // acknowledgeEntries and empties the queue.
+    let queuedBeforeFlush = MLSReadAckFlushRegistry.shared.hasQueuedAcknowledgments
+    print("[E1] queued read ack before flush: \(queuedBeforeFlush)")
+    counter.resetCounts()
+    await MLSReadAckFlushRegistry.shared.flushAll()
+    #expect(counter.acknowledgeCallCount <= 1)
+    #expect(!MLSReadAckFlushRegistry.shared.hasQueuedAcknowledgments)
+    counter.resetCounts()
+    await dataSource.loadMessages()
+    try await Task.sleep(for: .milliseconds(2_300))
+    #expect(counter.acknowledgeCallCount == 0, "already-acknowledged seq must not re-send after the debounce")
+
     dataSource.stopObserving()
     await coordinator.close()
   }
