@@ -1059,6 +1059,67 @@ struct MLSResurrectionWave0Tests {
     #expect(resolvedExplicit.activityState == .active)
   }
 
+  @Test("Device rows the chat server didn't list show as old or unchecked records, not active just now")
+  func deviceRowsForPDSOnlyRecordsAreNotShownAsActive() {
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    func info(_ id: String, status: String, current: Bool = false) -> RegisteredDeviceInfo {
+      RegisteredDeviceInfo(
+        deviceId: id,
+        deviceName: nil,
+        signaturePublicKey: Data([0x01]),
+        keyId: "key-\(id)",
+        authGeneration: 0,
+        status: status,
+        createdAt: "",
+        lastActiveAt: nil,
+        dormantAt: nil,
+        labyrinthDeviceKeyHex: nil,
+        isCurrentDevice: current,
+        unrecognized: !current
+      )
+    }
+
+    let leftover = DeviceRowModel(info("cccccccc-1111-4222-8333-666666666666", status: "pds_only"), now: now)
+    #expect(leftover.activityState == .leftoverRecord)
+    #expect(leftover.lastSeenAt == .distantPast)
+    #expect(leftover.activityState.unknownActivityCaption != nil)
+    #expect(leftover.canRevoke(currentDeviceId: "aaaaaaaa-1111-4222-8333-444444444444"))
+
+    let unchecked = DeviceRowModel(info("dddddddd-1111-4222-8333-777777777777", status: "ds_unavailable"), now: now)
+    #expect(unchecked.activityState == .unconfirmed)
+    #expect(unchecked.lastSeenAt == .distantPast)
+
+    let current = DeviceRowModel(
+      info("aaaaaaaa-1111-4222-8333-444444444444", status: "ds_unavailable", current: true),
+      now: now
+    )
+    #expect(current.activityState == .active)
+    #expect(current.lastSeenAt != .distantPast)
+  }
+
+  @Test("A pending device that can't remove an approved device gets a plain explanation")
+  func pendingDeviceRemovalErrorIsExplained() {
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let currentID = "aaaaaaaa-1111-4222-8333-444444444444"
+    let thisDevice = DeviceRowModel(deviceId: currentID, activityState: .pendingApproval, currentDeviceId: currentID, now: now)
+    let approved = DeviceRowModel(deviceId: "bbbbbbbb-1111-4222-8333-555555555555", lastSeenAt: now, activityState: .active, now: now)
+    let leftover = DeviceRowModel(deviceId: "cccccccc-1111-4222-8333-666666666666", lastSeenAt: .distantPast, activityState: .leftoverRecord, now: now)
+    let rows = [thisDevice, approved, leftover]
+
+    let explained = DeviceManagementViewModel.pendingCallerError(for: approved, devices: rows, currentDeviceId: currentID)
+    #expect(explained?.localizedDescription == DeviceManagementViewModel.pendingDeviceCannotRemoveMessage)
+    #expect(DeviceManagementViewModel.pendingCallerError(for: leftover, devices: rows, currentDeviceId: currentID) == nil)
+
+    let approvedThisDevice = DeviceRowModel(deviceId: currentID, activityState: .active, currentDeviceId: currentID, now: now)
+    #expect(
+      DeviceManagementViewModel.pendingCallerError(
+        for: approved,
+        devices: [approvedThisDevice, approved],
+        currentDeviceId: currentID
+      ) == nil
+    )
+  }
+
   @Test("DeviceManagementViewModel fails closed on revocation error and preserves the replacement recovery report on success")
   @MainActor
   func deviceManagementDeleteDeviceFailsClosedOnRevocationError() async {
