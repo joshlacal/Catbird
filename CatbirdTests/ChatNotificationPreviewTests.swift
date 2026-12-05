@@ -231,4 +231,32 @@ struct ChatNotificationPreviewTests {
     #expect(generic.userInfo["recipient_account"] as? String == hash)
     #expect(generic.userInfo["message_id"] == nil)
   }
+
+  @Test("A new device on the account is announced with what the app needs to open its chats")
+  func deviceAddedWakeIsAnnounced() throws {
+    let hash = try MLSAppGroupStorage.accountDidHash(for: Self.accountDID)
+    let newDevice = "12345678-1234-4123-8123-123456789abc"
+    let wake = PushWakePayload(
+      kind: NotificationService.deviceAddedWakeKind,
+      conversationId: newDevice,
+      generation: 0,
+      entrySeq: 1,
+      messageId: "",
+      recipientAccountHash: hash,
+      fetchRequired: false,
+      senderDid: nil,
+      inlineCiphertext: nil
+    )
+
+    let content = NotificationService.deviceAddedNotification(
+      base: UNMutableNotificationContent(), wake: wake)
+    #expect(content.title == "New device on your account")
+    #expect(content.body.contains("within the hour"))
+    #expect(content.sound == .default)
+    #expect(content.userInfo["type"] as? String == NotificationManager.deviceAddedNotificationType)
+    #expect(content.userInfo["device_id"] as? String == newDevice)
+    #expect(content.userInfo["recipient_account"] as? String == hash)
+    #expect(content.userInfo["convo_id"] == nil)
+    #expect(!NotificationManager.isNavigableMLSNotification(fromUserInfo: content.userInfo))
+  }
 }

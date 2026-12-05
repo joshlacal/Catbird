@@ -2391,6 +2391,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
+    if userInfo["type"] as? String == Self.deviceAddedNotificationType {
+      // A new device on the account: always shown, so the owner can remove it in time.
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+
     // Check if this is an MLS message that needs decryption
     if let type = userInfo["type"] as? String, type == "mls_message" {
       notificationLogger.info("🔐 [FG] MLS message detected - attempting foreground decryption")
@@ -3014,6 +3020,35 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let uriString = userInfo["uri"] as? String
     let typeString = userInfo["type"] as? String
 
+    // A new device enrolled on the account: open its chats, where the waiting device can be
+    // approved or removed.
+    if typeString == Self.deviceAddedNotificationType {
+      guard let recipientDid = resolveRecipientDID(from: userInfo) else {
+        completionHandler()
+        return
+      }
+      Task { @MainActor in
+        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+          completionHandler()
+          return
+        }
+        await ensureActiveAccount(for: target.accountDID)
+        guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
+              state.userDID == recipientDid
+        else {
+          completionHandler()
+          return
+        }
+        SceneRouteCoordinator.shared.submit(SceneRouteRequest(
+          accountDID: target.accountDID,
+          command: .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
+          preferredSceneID: target.preferredSceneID
+        ))
+        completionHandler()
+      }
+      return
+    }
+
     // Handle MLS message notifications (from NSE) and direct message requests (F65)
     if Self.isNavigableMLSNotification(fromUserInfo: userInfo) {
       guard let recipientDid = resolveRecipientDID(from: userInfo) else {
@@ -3127,6 +3162,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     completionHandler()
   }
+  /// The notification extension's `type` for a new device that enrolled on the account.
+  nonisolated static let deviceAddedNotificationType = "mls_device_added"
+
   /// Validate whether an incoming push payload represents a navigable MLS notification
   /// (ordinary message, decrypted message, or direct message request per F65).
   nonisolated static func isNavigableMLSNotification(fromUserInfo userInfo: [AnyHashable: Any]) -> Bool {

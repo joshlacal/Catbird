@@ -231,7 +231,7 @@ struct RestoreBackupSheet: View {
 
         if viewModel.isPendingDeviceApproval {
           Text(
-            "For your account’s safety, starting fresh on a new device requires completing the 72-hour waiting period with no other device active."
+            "For your account’s safety, a new device that starts fresh joins your encrypted chats an hour later, and your other devices are alerted so they can remove it."
           )
           .appFont(AppTextRole.caption)
           .foregroundStyle(catbirdTheme.text(.tertiary))

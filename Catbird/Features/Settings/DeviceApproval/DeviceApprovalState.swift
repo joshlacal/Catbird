@@ -8,10 +8,10 @@ import Foundation
 /// The chat server enrolls every device after the first as `pending_approval`. A pending
 /// device becomes active in one of two ways:
 /// - an approved sibling approves it in Settings > Devices, or
-/// - after a backup restore (passkey or recovery code), the pending device approves itself
-///   once its pending notice is `selfApprovalHold` old and no approved sibling has been used
-///   for `selfApprovalHold`. Servers that skip the hold when no approved sibling is left
-///   approve it as soon as the restore publishes.
+/// - it proves the account's backup. A restore with the passkey or recovery code approves it
+///   at once. Starting fresh approves it once its pending notice is `selfApprovalHold` old,
+///   unless an approved sibling removes it first. The account's other devices get an alert
+///   when it enrolls so they can.
 ///
 /// The evaluation is pure so that every screen (chat list, sign-out, Devices, backup restore)
 /// tells the same story from the same rows.
@@ -21,22 +21,25 @@ enum DeviceApprovalState: Equatable, Sendable {
   /// one that can approve the waiting devices.
   case approved(waiting: [DeviceApprovalPeer], otherApprovedCount: Int)
   /// This device waits for approval and an approved sibling was used recently enough to
-  /// approve it. After a backup restore, servers that keep the hold approve this device at
-  /// `selfApprovesAt`, which moves later if that sibling is used again.
+  /// approve it. After starting fresh, this device approves itself at `selfApprovesAt`.
   case askApprover(approvers: [DeviceApprovalPeer], selfApprovesAt: Date)
   /// This device waits for approval. Approved siblings exist, but none was used recently.
-  /// After a backup restore this device approves itself at `selfApprovesAt`.
+  /// After starting fresh this device approves itself at `selfApprovesAt`.
   case approversQuiet(approvers: [DeviceApprovalPeer], selfApprovesAt: Date)
   /// This device waits for approval and no approved device is left. A backup restore
-  /// approves it. `holdEndsAt` is the latest moment that can take, on servers that keep the
-  /// hold even when no approved device is left.
+  /// approves it at once; after starting fresh it approves itself at `holdEndsAt`.
   case noApprover(holdEndsAt: Date)
   /// This device was removed from the account.
   case revoked
 
-  /// The server's self-approval hold. `CHAT_PENDING_DEVICE_HOLD_HOURS` can lengthen the
-  /// notice hold on a server but never shorten it below this.
-  static let selfApprovalHold: TimeInterval = 72 * 3600
+  /// The server's deny window: how long after enrolling a device that started fresh waits
+  /// before it approves itself. `CHAT_PENDING_DEVICE_HOLD_HOURS` can lengthen it on a server
+  /// but never shorten it below this.
+  static let selfApprovalHold: TimeInterval = 3600
+
+  /// How recently an approved sibling must have been used for the card to suggest it as the
+  /// approver. The server records use by day, and it no longer delays self-approval.
+  static let recentApproverWindow: TimeInterval = 72 * 3600
 
   /// True while this device cannot read or send encrypted chat yet.
   var isPending: Bool {
@@ -46,7 +49,7 @@ enum DeviceApprovalState: Equatable, Sendable {
     }
   }
 
-  /// When this device approves itself after a backup restore, if the server keeps the hold.
+  /// When this device approves itself after starting fresh.
   var selfApprovalDate: Date? {
     switch self {
     case .askApprover(_, let date), .approversQuiet(_, let date): date
@@ -92,20 +95,17 @@ enum DeviceApprovalState: Equatable, Sendable {
       break
     }
 
-    let hold = selfApprovalHold
-    let noticeHoldEnds = (current.createdAt ?? now).addingTimeInterval(hold)
+    let selfApprovesAt = (current.createdAt ?? now).addingTimeInterval(selfApprovalHold)
     guard !approved.isEmpty else {
-      return .noApprover(holdEndsAt: noticeHoldEnds)
+      return .noApprover(holdEndsAt: selfApprovesAt)
     }
 
     let approvers = approved
       .sorted { ($0.lastActiveAt ?? .distantPast) > ($1.lastActiveAt ?? .distantPast) }
       .map(DeviceApprovalPeer.init)
     let latestApproverActivity = approved.compactMap(\.lastActiveAt).max()
-    let activityHoldEnds = latestApproverActivity.map { $0.addingTimeInterval(hold) }
-    let selfApprovesAt = max(noticeHoldEnds, activityHoldEnds ?? noticeHoldEnds)
-    // The server vetoes self-approval while any approved sibling was active after now − hold.
-    let anyApproverAwake = activityHoldEnds.map { $0 > now } ?? false
+    let anyApproverAwake = latestApproverActivity
+      .map { $0.addingTimeInterval(recentApproverWindow) > now } ?? false
     if anyApproverAwake {
       return .askApprover(approvers: approvers, selfApprovesAt: selfApprovesAt)
     }
