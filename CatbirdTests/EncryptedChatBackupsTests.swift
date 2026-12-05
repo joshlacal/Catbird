@@ -1121,4 +1121,68 @@ struct EncryptedChatBackupsTests {
     #expect(!prompt.message.lowercased().contains("labyrinth"))
     #expect(!prompt.message.lowercased().contains("epoch"))
   }
+
+  @Test("A refused backup step on a pending device says when setup can finish instead of the raw refusal")
+  func backupRefusalCopyNamesTheWaitingPeriod() {
+    let refused = CatbirdMLS.MlsError.Internal(
+      message: "Internal error: API error: labyrinth: store refused access"
+    )
+    let holdEnds = Date().addingTimeInterval(1800)
+
+    let waiting = BackupHubViewModel.backupRefusalMessage(
+      for: refused,
+      approvalState: .noApprover(holdEndsAt: holdEnds),
+      isPendingDeviceApproval: true
+    )
+    #expect(waiting?.contains("one-hour waiting period") == true)
+    #expect(waiting?.contains(holdEnds.formatted(date: .omitted, time: .shortened)) == true)
+    #expect(waiting?.lowercased().contains("labyrinth") == false)
+    #expect(waiting?.lowercased().contains("refused access") == false)
+
+    let approver = DeviceApprovalPeer(
+      deviceId: "dev-mac",
+      displayName: "MacBook Pro",
+      name: "MacBook Pro",
+      addedAt: Date().addingTimeInterval(-86_400 * 10),
+      lastActiveAt: Date().addingTimeInterval(-3600)
+    )
+    let askApprover = BackupHubViewModel.backupRefusalMessage(
+      for: refused,
+      approvalState: .askApprover(approvers: [approver], selfApprovesAt: holdEnds),
+      isPendingDeviceApproval: true
+    )
+    #expect(askApprover?.contains("MacBook Pro") == true)
+
+    // Pending on the server even before the approval state has loaded.
+    let unloaded = BackupHubViewModel.backupRefusalMessage(
+      for: refused,
+      approvalState: nil,
+      isPendingDeviceApproval: true
+    )
+    #expect(unloaded?.contains("waiting to be approved") == true)
+
+    let activeDevice = BackupHubViewModel.backupRefusalMessage(
+      for: refused,
+      approvalState: nil,
+      isPendingDeviceApproval: false
+    )
+    #expect(activeDevice?.contains("didn’t accept this backup request") == true)
+    #expect(activeDevice?.lowercased().contains("labyrinth") == false)
+
+    let other = CatbirdMLS.MlsError.Internal(message: "The network connection was lost.")
+    #expect(
+      BackupHubViewModel.backupRefusalMessage(
+        for: other,
+        approvalState: .noApprover(holdEndsAt: holdEnds),
+        isPendingDeviceApproval: true
+      ) == nil
+    )
+
+    // Start fresh maps the same bare refusal to its waiting-period copy too.
+    let startFresh = BackupHubViewModel.startFreshErrorMessage(
+      for: refused,
+      approvalState: .noApprover(holdEndsAt: holdEnds)
+    )
+    #expect(startFresh.contains("one-hour waiting period"))
+  }
 }
