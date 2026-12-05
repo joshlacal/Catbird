@@ -1696,18 +1696,18 @@ final class BackupHubViewModel {
     let raw = "\(String(describing: error)) \(error.localizedDescription)".lowercased()
     if raw.contains("sibling") || raw.contains("recently active") || raw.contains("active device") {
       return String(
-        localized: "Another device on your account was active within the last 72 hours. Restore from that device, or wait until no other device has been active for 72 hours before starting fresh."
+        localized: "Another device on your account was active recently. Approve this device from it, or try starting fresh again in a little while."
       )
     }
-    if raw.contains("72") || raw.contains("hold") || raw.contains("notice") {
+    if raw.contains("hold") || raw.contains("notice") || raw.contains("deny window") {
       if let date = approvalState?.selfApprovalDate, date > Date() {
         let formatted = date.formatted(date: .abbreviated, time: .shortened)
         return String(
-          localized: "This device is still in its 72-hour waiting period. You can approve it from another device now, or start fresh after \(formatted)."
+          localized: "This device is still in its one-hour waiting period. You can approve it from another device now, or it finishes on its own after \(formatted)."
         )
       }
       return String(
-        localized: "This device is still in its 72-hour waiting period. Approve it from another device, or wait until the hold finishes before starting fresh."
+        localized: "This device is still in its one-hour waiting period. Approve it from another device, or wait for the hour to pass."
       )
     }
     if approvalState?.isPending == true,
@@ -1717,17 +1717,17 @@ final class BackupHubViewModel {
         let name = approvers.first?.displayName ?? String(localized: "another device")
         let formatted = date.formatted(date: .abbreviated, time: .shortened)
         return String(
-          localized: "Starting fresh isn’t available yet because \(name) was active recently. Restore from that device, or try again after \(formatted)."
+          localized: "Starting fresh isn’t available yet. Approve this device from \(name), or try again after \(formatted)."
         )
       }
       if let date = approvalState?.selfApprovalDate, date > Date() {
         let formatted = date.formatted(date: .abbreviated, time: .shortened)
         return String(
-          localized: "Starting fresh isn’t available until this device’s 72-hour waiting period finishes (around \(formatted))."
+          localized: "Starting fresh isn’t available until this device’s one-hour waiting period finishes (around \(formatted))."
         )
       }
       return String(
-        localized: "Starting fresh isn’t available for this device yet. Make sure the 72-hour waiting period has finished and no other device has been active recently."
+        localized: "Starting fresh isn’t available for this device yet. Try again once its one-hour waiting period has finished."
       )
     }
     let internalTerms = [
@@ -1752,7 +1752,7 @@ final class BackupHubViewModel {
 
   /// Destructively clears the account's old encrypted backup chain and starts a fresh empty backup
   /// on this device, keeping this device's identity intact so a pending device can self-promote
-  /// once the 72-hour hold is complete.
+  /// once the one-hour deny window passes.
   func startFreshBackup(
     appState: AppState?,
     accountDid overrideAccountDid: String? = nil,

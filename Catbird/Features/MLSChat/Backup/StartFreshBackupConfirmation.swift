@@ -16,11 +16,11 @@ struct StartFreshBackupPrompt: Equatable, Sendable {
       case .askApprover(let approvers, _):
         let deviceName = approvers.first?.displayName ?? String(localized: "another device")
         return String(
-          localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup. Because \(deviceName) was active recently, starting fresh is only allowed once no other device has been active for 72 hours. This can’t be undone."
+          localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup. This device joins your encrypted chats an hour later unless it’s removed from \(deviceName) first. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
         )
       case .approversQuiet, .noApprover:
         return String(
-          localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup once the 72-hour waiting period is complete. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
+          localized: "This permanently deletes your old encrypted chat backup, previous recovery codes and passkeys, and backed-up chat history so this device can begin a new backup. It joins your encrypted chats an hour later unless another of your devices removes it first. You’ll need to add a new passkey or recovery code afterward. This can’t be undone."
         )
       case .approved, .revoked, .none:
         return String(

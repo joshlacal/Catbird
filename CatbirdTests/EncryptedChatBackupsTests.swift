@@ -1061,7 +1061,7 @@ struct EncryptedChatBackupsTests {
     )
   }
 
-  @Test("Start fresh translates 72-hour hold and active-sibling server refusals into plain language without mutating state")
+  @Test("Start fresh translates waiting-period and active-sibling server refusals into plain language without mutating state")
   @MainActor
   func startFreshErrorMappingAndFailClosedBehavior() async throws {
     let approver = DeviceApprovalPeer(
@@ -1071,14 +1071,14 @@ struct EncryptedChatBackupsTests {
       addedAt: Date().addingTimeInterval(-86_400 * 10),
       lastActiveAt: Date().addingTimeInterval(-3600)
     )
-    let holdDate = Date().addingTimeInterval(48 * 3600)
+    let holdDate = Date().addingTimeInterval(1800)
     let askApproverState = DeviceApprovalState.askApprover(approvers: [approver], selfApprovesAt: holdDate)
 
     let siblingError = CatbirdMLS.MlsError.Internal(
       message: "purgeMailbox refused (HTTP 401 NotAuthorized): active sibling device seen within 72h"
     )
     let siblingCopy = BackupHubViewModel.startFreshErrorMessage(for: siblingError, approvalState: askApproverState)
-    #expect(siblingCopy.contains("72 hours"))
+    #expect(siblingCopy.contains("active recently"))
     #expect(!siblingCopy.lowercased().contains("labyrinth"))
     #expect(!siblingCopy.lowercased().contains("epoch"))
 
@@ -1086,7 +1086,7 @@ struct EncryptedChatBackupsTests {
       message: "purgeMailbox refused (HTTP 401 NotAuthorized): pending device notice hold incomplete"
     )
     let holdCopy = BackupHubViewModel.startFreshErrorMessage(for: holdError, approvalState: askApproverState)
-    #expect(holdCopy.contains("72-hour"))
+    #expect(holdCopy.contains("one-hour waiting period"))
     #expect(!holdCopy.lowercased().contains("labyrinth"))
 
     let rawProtocolError = CatbirdMLS.MlsError.Internal(
@@ -1116,7 +1116,7 @@ struct EncryptedChatBackupsTests {
 
     let prompt = StartFreshBackupPrompt(isPendingDeviceApproval: true, approvalState: askApproverState)
     #expect(prompt.message.contains("MacBook Pro"))
-    #expect(prompt.message.contains("72 hours"))
+    #expect(prompt.message.contains("an hour later"))
     #expect(prompt.message.contains("can’t be undone"))
     #expect(!prompt.message.lowercased().contains("labyrinth"))
     #expect(!prompt.message.lowercased().contains("epoch"))

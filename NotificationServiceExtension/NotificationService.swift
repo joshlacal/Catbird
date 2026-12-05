@@ -183,6 +183,13 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
 
+    // A new device enrolled on this account. Always say so, even with chat notifications or
+    // previews off: the owner has an hour to remove it if it isn't theirs.
+    if wake.kind == Self.deviceAddedWakeKind {
+      contentHandler(Self.deviceAddedNotification(base: mutable, wake: wake))
+      return
+    }
+
     guard let appGroupRoot = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: Self.appGroupSuite
     ) else {
@@ -600,6 +607,37 @@ class NotificationService: UNNotificationServiceExtension {
       sender: sender,
       attachments: nil
     )
+  }
+
+  /// The chat server's wake for a device that just enrolled on the account and waits for
+  /// approval. Its `conversationId` carries the new device's id.
+  static let deviceAddedWakeKind = "deviceAdded"
+
+  /// "A new device signed in", with what the app needs to open the account's chats, where the
+  /// waiting device can be approved or removed.
+  static func deviceAddedNotification(
+    base: UNMutableNotificationContent,
+    wake: PushWakePayload
+  ) -> UNNotificationContent {
+    base.title = String(
+      localized: "New device on your account",
+      comment: "Notification title when a new device signs in to the user's encrypted chats."
+    )
+    base.body = String(
+      localized: "A device just signed in to your encrypted chats. If it isn’t yours, open Catbird and remove it within the hour.",
+      comment: "Notification body when a new device signs in to the user's encrypted chats."
+    )
+    base.subtitle = ""
+    base.threadIdentifier = "mls-device-added"
+    base.categoryIdentifier = ""
+    base.sound = .default
+    var info = base.userInfo
+    info["type"] = "mls_device_added"
+    info["protocol_version"] = "2"
+    info["device_id"] = wake.conversationId
+    info["recipient_account"] = wake.recipientAccountHash
+    base.userInfo = info
+    return base
   }
 
   /// "New encrypted message", with what the app needs to open the conversation and nothing

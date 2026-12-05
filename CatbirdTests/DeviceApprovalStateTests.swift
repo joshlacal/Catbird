@@ -77,12 +77,12 @@ struct DeviceApprovalStateTests {
       currentDeviceId: me,
       rows: [
         OwnDeviceApprovalRow(deviceId: mac, deviceName: "Mac", status: .active, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(24)),
-        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(10)),
+        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.25)),
       ],
       now: now
     ))
-    // The later of the notice hold (created 10h ago) and the sibling's quiet hold (24h ago).
-    let expected = hoursAgo(10).addingTimeInterval(hold)
+    // One hour after this device enrolled, 15 minutes ago.
+    let expected = hoursAgo(0.25).addingTimeInterval(hold)
     guard case .askApprover(let approvers, let selfApprovesAt) = state else {
       Issue.record("Expected askApprover, got \(state)")
       return
@@ -96,17 +96,18 @@ struct DeviceApprovalStateTests {
     #expect(copy.tone == .blocking)
   }
 
-  @Test("The sibling's last use pushes the self-approval date past the notice hold")
-  func siblingActivityExtendsHold() throws {
+  @Test("A sibling in use no longer delays self-approval past the one-hour window")
+  func siblingActivityDoesNotExtendHold() throws {
     let state = try #require(DeviceApprovalState.evaluate(
       currentDeviceId: me,
       rows: [
-        OwnDeviceApprovalRow(deviceId: mac, status: .active, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(2)),
-        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(70)),
+        OwnDeviceApprovalRow(deviceId: mac, status: .active, createdAt: hoursAgo(900), lastActiveAt: now),
+        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.5)),
       ],
       now: now
     ))
-    #expect(state.selfApprovalDate == hoursAgo(2).addingTimeInterval(hold))
+    #expect(hold == 3600)
+    #expect(state.selfApprovalDate == hoursAgo(0.5).addingTimeInterval(hold))
   }
 
   @Test("Quiet siblings mean a restore approves this device when the hold ends")
@@ -115,7 +116,7 @@ struct DeviceApprovalStateTests {
       currentDeviceId: me,
       rows: [
         OwnDeviceApprovalRow(deviceId: mac, deviceName: "Mac", status: .dormant, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(80)),
-        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(30)),
+        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.5)),
       ],
       now: now
     ))
@@ -123,7 +124,7 @@ struct DeviceApprovalStateTests {
       Issue.record("Expected approversQuiet, got \(state)")
       return
     }
-    #expect(selfApprovesAt == hoursAgo(30).addingTimeInterval(hold))
+    #expect(selfApprovesAt == hoursAgo(0.5).addingTimeInterval(hold))
 
     let before = try #require(DeviceApprovalCopy.make(for: state, restoreQueued: false, now: now))
     #expect(before.primary == .restoreBackup)
@@ -145,7 +146,7 @@ struct DeviceApprovalStateTests {
       currentDeviceId: me,
       rows: [
         OwnDeviceApprovalRow(deviceId: mac, status: .dormant, createdAt: hoursAgo(900), lastActiveAt: hoursAgo(168)),
-        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(30)),
+        OwnDeviceApprovalRow(deviceId: me, status: .pendingApproval, createdAt: hoursAgo(0.5)),
       ],
       now: now
     ))
@@ -154,7 +155,7 @@ struct DeviceApprovalStateTests {
       return
     }
     let after = try #require(DeviceApprovalCopy.make(for: state, restoreQueued: true, now: now))
-    #expect(after.message.contains("still counts as signed in"))
+    #expect(after.message.contains("If you still have another device"))
     #expect(!after.message.contains("Another device you’re signed in on can approve"))
   }
 
