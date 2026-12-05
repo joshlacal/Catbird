@@ -434,29 +434,68 @@ class NotificationService: UNNotificationServiceExtension {
     preview: NotificationPreview,
     hasFilteringEntitlement: Bool
   ) -> UNNotificationContent {
+    quietedNotification(
+      wake: wake,
+      preview: preview,
+      body: String(
+        localized: "Synced message from your other device",
+        comment: "Passive notification body when an encrypted message was sent from another device on the same account."
+      ),
+      threadIdentifier: "catbird-own-device-suppressed",
+      reasonKey: "suppressedForOwnSiblingDevice",
+      hasFilteringEntitlement: hasFilteringEntitlement
+    )
+  }
+
+  /// A decrypted control message (a removed reaction, an edit, a read receipt, a delivery ack)
+  /// that nobody should be alerted about. Without the managed filtering entitlement the
+  /// extension must still deliver something, so it is passive, silent and out of the way.
+  private static func quietedForControlMessage(
+    wake: PushWakePayload,
+    preview: NotificationPreview,
+    hasFilteringEntitlement: Bool
+  ) -> UNNotificationContent {
+    quietedNotification(
+      wake: wake,
+      preview: preview,
+      body: String(
+        localized: "Encrypted chat updated",
+        comment: "Passive notification body for an encrypted chat update that is not a new message, such as an edit or a removed reaction."
+      ),
+      threadIdentifier: "catbird-control-message-suppressed",
+      reasonKey: "suppressedForControlMessage",
+      hasFilteringEntitlement: hasFilteringEntitlement
+    )
+  }
+
+  private static func quietedNotification(
+    wake: PushWakePayload,
+    preview: NotificationPreview,
+    body: String,
+    threadIdentifier: String,
+    reasonKey: String,
+    hasFilteringEntitlement: Bool
+  ) -> UNNotificationContent {
     if hasFilteringEntitlement {
       return UNNotificationContent()
     }
     let content = UNMutableNotificationContent()
     content.title = preview.groupTitle ?? "Catbird"
     content.subtitle = ""
-    content.body = String(
-      localized: "Synced message from your other device",
-      comment: "Passive notification body when an encrypted message was sent from another device on the same account."
-    )
+    content.body = body
     content.sound = nil
     content.badge = nil
     content.interruptionLevel = .passive
     content.relevanceScore = 0
     content.attachments = []
-    content.threadIdentifier = "catbird-own-device-suppressed"
+    content.threadIdentifier = threadIdentifier
     content.categoryIdentifier = ""
     content.targetContentIdentifier = nil
     #if os(iOS)
     content.launchImageName = ""
     #endif
     content.userInfo = [
-      "suppressedForOwnSiblingDevice": true,
+      reasonKey: true,
       "silentDropRequiresManagedFilteringEntitlement": true,
       "convo_id": preview.conversationId,
       "message_id": preview.messageId,
@@ -514,6 +553,7 @@ class NotificationService: UNNotificationServiceExtension {
   ) -> Bool {
     !preview.fallbackGeneric
       && !isOwnSiblingSender(preview: preview, wake: wake, recipientAccountDID: recipientAccountDID)
+      && MLSChatPayloadPreview.notificationBody(forEngineBody: preview.body) != .silent
   }
 
   /// The intent iOS uses to present the notification as a message from `senderName`. It carries
@@ -603,13 +643,23 @@ class NotificationService: UNNotificationServiceExtension {
       )
     }
 
+    // The engine returns the raw payload JSON for anything that is not a text message, so the
+    // body is turned into words here; control messages are not announced.
+    guard let body = MLSChatPayloadPreview.notificationBody(forEngineBody: preview.body).text else {
+      return Self.quietedForControlMessage(
+        wake: wake,
+        preview: preview,
+        hasFilteringEntitlement: hasFilteringEntitlement
+      )
+    }
+
     let senderName = Self.senderName(preview: preview, cachedSenderName: cachedSenderName)
     base.title = preview.groupTitle ?? senderName
     // In a named group the title is the group, so the sender goes on the second line.
     if preview.groupTitle != nil, senderName != "Catbird" {
       base.subtitle = senderName
     }
-    base.body = preview.body
+    base.body = body
     base.threadIdentifier = "mls-\(preview.conversationId)"
     base.categoryIdentifier = "MLS_MESSAGE"
     base.sound = PushNotificationSound.message.notificationSound

@@ -969,15 +969,9 @@ extension MLSMessageRow {
 }
 
 extension MLSRequestRow {
+  /// The request's opening message as a person reads it, never its payload JSON.
   var previewText: String? {
-    if let payload = try? MLSMessagePayload.decodeFromJSON(Data(payloadJson.utf8)),
-       let text = payload.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !text.isEmpty
-    {
-      return text
-    }
-    let trimmed = payloadJson.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
+    MLSChatPayloadPreview.requestPreviewText(payloadJSON: payloadJson)
   }
 }
 

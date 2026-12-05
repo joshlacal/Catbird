@@ -408,12 +408,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   }
 
   private static func parsePreviewText(from payloadJson: String) -> String? {
-    guard let data = payloadJson.data(using: .utf8),
-          let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    else {
-      return nil
-    }
-    return (dict["text"] as? String) ?? (dict["plaintext"] as? String)
+    MLSChatPayloadPreview.requestPreviewText(payloadJSON: payloadJson)
   }
 
   private static func participant(did: String, profiles: [String: MLSProfileEnricher.ProfileData]) -> RequestParticipant {
