@@ -163,6 +163,7 @@ struct DeviceManagementView: View {
         .alert("Remove Device", isPresented: $viewModel.showDeleteConfirmation, presenting: viewModel.deviceToDelete) { device in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
+                viewModel.bulkRemovedCount = 0
                 Task {
                     await viewModel.deleteDevice(device)
                 }
@@ -190,11 +191,17 @@ struct DeviceManagementView: View {
             }
         }
         .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
-            isShowingRevocationReport = receipt != nil
+            isShowingRevocationReport = receipt != nil && !viewModel.isRemovingAllDevices
+        }
+        .onChange(of: viewModel.isRemovingAllDevices) { _, isRemoving in
+            // One report for the whole batch, shown once every removal has finished.
+            if !isRemoving {
+                isShowingRevocationReport = viewModel.revocationReceipt != nil
+            }
         }
         .sheet(isPresented: $isShowingRevocationReport) {
             if let receipt = viewModel.revocationReceipt {
-                DeviceRevocationReceiptSheet(receipt: receipt) {
+                DeviceRevocationReceiptSheet(receipt: receipt, removedDeviceCount: viewModel.bulkRemovedCount) {
                     let coordinator: MLSClientCoordinator?
                     if receipt.changedRecoveryMaterial {
                         guard let opened = await appState.getOrOpenMLSCoordinator() else { return false }
@@ -215,6 +222,7 @@ struct DeviceManagementView: View {
                         return false
                     }
                     viewModel.revocationReceipt = nil
+                    viewModel.bulkRemovedCount = 0
                     await viewModel.refreshRecoveryMaterial()
                     return true
                 }
@@ -225,6 +233,9 @@ struct DeviceManagementView: View {
 
 struct DeviceRevocationReceiptSheet: View {
     let receipt: AppState.PendingMLSDeviceRevocationReceipt
+    /// More than one when the report closes a "Remove All Other Devices" run. The report details
+    /// describe the last removal, which holds the current replacement recovery code.
+    var removedDeviceCount = 0
     let acknowledge: @MainActor () async -> Bool
 
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -255,22 +266,34 @@ struct DeviceRevocationReceiptSheet: View {
         BackupClipboard.copy(text)
     }
 
+    private var headline: String {
+        guard receipt.dsRevoked else {
+            return String(localized: "The removal didn’t fully finish. Review every result and try again from the device list.")
+        }
+        let removed = removedDeviceCount > 1
+            ? String(localized: "\(removedDeviceCount) devices were removed.")
+            : String(localized: "The device was removed.")
+        let next = receipt.replacementRecoveryCode == nil
+            ? String(localized: "Review this report before leaving the screen.")
+            : String(localized: "Save the replacement recovery code before leaving this screen.")
+        return "\(removed) \(next)"
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Label(
-                        receipt.dsRevoked
-                            ? (receipt.replacementRecoveryCode == nil
-                                ? "The device was removed. Review this report before leaving the screen."
-                                : "The device was removed. Save the replacement recovery code before leaving this screen.")
-                            : "The removal didn’t fully finish. Review every result and try again from the device list.",
+                        headline,
                         systemImage: receipt.dsRevoked
                             ? "checkmark.shield.fill"
                             : "exclamationmark.shield.fill"
                     )
                     .foregroundStyle(receipt.dsRevoked ? catbirdTheme.semantic(.success) : catbirdTheme.semantic(.warning))
-                    LabeledContent("Removed Device") {
+                    if removedDeviceCount > 1 {
+                        LabeledContent("Devices Removed", value: "\(removedDeviceCount)")
+                    }
+                    LabeledContent(removedDeviceCount > 1 ? "Last Removed Device" : "Removed Device") {
                         Text(receipt.targetDeviceId)
                             .appFont(AppTextRole.caption.monospaced())
                             .lineLimit(1)
@@ -792,6 +815,12 @@ final class DeviceManagementViewModel {
     var showClearAllConfirmation = false
     var deviceToDelete: DeviceRowModel?
     var revocationReceipt: AppState.PendingMLSDeviceRevocationReceipt?
+    /// True while "Remove All Other Devices" runs. Each removal re-secures the backup and replaces
+    /// the report, so the report sheet waits until the whole batch has finished.
+    private(set) var isRemovingAllDevices = false
+    /// How many devices the latest "Remove All Other Devices" run removed, shown on its report.
+    /// Zero for a single removal.
+    var bulkRemovedCount = 0
     var recoveryNeedsAttention = false
     var hasCurrentRecoveryCode = false
     var identityMismatchDetected = false
@@ -886,11 +915,21 @@ final class DeviceManagementViewModel {
         }
 
         isLoading = true
+        isRemovingAllDevices = true
+        bulkRemovedCount = 0
+        defer {
+            isLoading = false
+            isRemovingAllDevices = false
+        }
         let otherDevices = devices.filter { $0.canRevoke(currentDeviceId: currentId) }
         for device in otherDevices {
             await deleteDevice(device)
+            if !devices.contains(where: { DeviceRowModel.matchesDeviceID($0.deviceId, device.deviceId) }) {
+                bulkRemovedCount += 1
+            }
+            // Stop at the first problem so it gets one alert, not one per remaining device.
+            if deleteError != nil { break }
         }
-        isLoading = false
     }
 
     @MainActor

@@ -104,4 +104,59 @@ struct DeviceRevocationAcknowledgementTests {
       )
     }
   }
+
+  private static let currentID = "aaaaaaaa-1111-4222-8333-444444444444"
+
+  private static func bulkModel(siblings: [String]) -> DeviceManagementViewModel {
+    let now = Date()
+    let vm = DeviceManagementViewModel()
+    vm.currentDeviceId = currentID
+    vm.devices = ([currentID] + siblings).map {
+      DeviceRowModel(deviceId: $0, lastSeenAt: now, keyPackageCount: 10, currentDeviceId: currentID, now: now)
+    }
+    return vm
+  }
+
+  @Test("Removing all other devices holds the report until the whole batch finishes")
+  func removeAllShowsOneReportAtTheEnd() async {
+    let siblings = (1...3).map { "bbbbbbbb-1111-4222-8333-00000000000\($0)" }
+    let vm = Self.bulkModel(siblings: siblings)
+    var removedWhileBatchRunning: [Bool] = []
+    var generation: UInt64 = 0
+    vm.customRevokerForTesting = { _ in
+      removedWhileBatchRunning.append(vm.isRemovingAllDevices)
+      generation += 1
+      return Self.receipt(rotated: true, code: "CODE-\(generation)", generation: generation)
+    }
+
+    await vm.clearAllOtherDevices()
+
+    #expect(removedWhileBatchRunning == [true, true, true])
+    #expect(!vm.isRemovingAllDevices)
+    #expect(vm.bulkRemovedCount == 3)
+    #expect(vm.devices.map(\.deviceId) == [Self.currentID])
+    #expect(vm.deleteError == nil)
+    // The report left for the single sheet is the last one, carrying the current code.
+    #expect(vm.revocationReceipt?.replacementRecoveryCode == "CODE-3")
+  }
+
+  @Test("Removing all other devices stops at the first failure")
+  func removeAllStopsAtFirstFailure() async {
+    let siblings = (1...3).map { "bbbbbbbb-1111-4222-8333-00000000000\($0)" }
+    let vm = Self.bulkModel(siblings: siblings)
+    var calls = 0
+    vm.customRevokerForTesting = { _ in
+      calls += 1
+      if calls == 2 { throw Refused() }
+      return Self.receipt(rotated: true, generation: UInt64(calls))
+    }
+
+    await vm.clearAllOtherDevices()
+
+    #expect(calls == 2)
+    #expect(vm.bulkRemovedCount == 1)
+    #expect(vm.deleteError != nil)
+    #expect(!vm.isRemovingAllDevices)
+    #expect(vm.devices.count == 3)
+  }
 }
