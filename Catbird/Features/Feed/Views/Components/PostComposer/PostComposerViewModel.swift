@@ -85,6 +85,7 @@ final class PostComposerViewModel {
   var videoUploadBlockedReason: String?
   // Optional machine-readable code for blocked state (e.g., "unconfirmed_email")
   var videoUploadBlockedCode: String?
+  var isResendingVerificationEmail: Bool = false
   
   // MARK: - GIF Properties
   
@@ -145,6 +146,8 @@ final class PostComposerViewModel {
   /// These are merged into the facets used for posting so inline links survive even when
   /// the visible text does not contain the raw URL.
   var manualLinkFacets: [AppBskyRichtextFacet] = []
+  /// Editable inline link ranges for the active post or active thread entry.
+  var activeLinkFacets: [RichTextFacetUtils.LinkFacet] = []
 
   // Controls whether to autosave the transient draft on each edit.
   // Default: false. We autosave via periodic timer and onDisappear.
@@ -256,7 +259,51 @@ final class PostComposerViewModel {
   
   var canAddMoreMedia: Bool {
     if case .circle = destination, !appState.circleSupportsImages { return false }
-    return videoItem == nil && mediaItems.count < maxImagesAllowed
+    return videoItem == nil && selectedGif == nil && pendingAudioURL == nil && mediaItems.count < maxImagesAllowed
+  }
+
+  /// Human-readable reason why photos cannot currently be added, or nil if photos can be added.
+  var photosDisabledReason: String? {
+    if case .circle = destination, !appState.circleSupportsImages {
+      return String(localized: "Unavailable in this Circle", comment: "Disabled reason for photos when the selected Circle does not support images")
+    }
+    if videoItem != nil {
+      return String(localized: "Remove video to add photos", comment: "Disabled reason for photos when a video is already attached")
+    }
+    if selectedGif != nil {
+      return String(localized: "Remove GIF to add photos", comment: "Disabled reason for photos when a GIF is already attached")
+    }
+    if pendingAudioURL != nil {
+      return String(localized: "Remove audio to add photos", comment: "Disabled reason for photos when an audio recording is pending")
+    }
+    if mediaItems.count >= maxImagesAllowed {
+      return String(localized: "Maximum of \(maxImagesAllowed) photos reached", comment: "Disabled reason for photos when attachment limit is reached")
+    }
+    return nil
+  }
+
+  /// Human-readable reason why video/GIF/audio cannot currently be added, or nil if available.
+  func incompatibleSingleMediaReason(for targetName: String) -> String? {
+    if destination != .public {
+      return String(localized: "Unavailable in Circles", comment: "Disabled reason for video, GIF, or audio when posting to a Circle")
+    }
+    if !mediaItems.isEmpty {
+      return String(localized: "Remove photos to add \(targetName)", comment: "Disabled reason when photos prevent attaching video, GIF, or audio; variable is target media type")
+    }
+    if videoItem != nil {
+      return String(localized: "Remove video to add \(targetName)", comment: "Disabled reason when a video prevents attaching incompatible media; variable is target media type")
+    }
+    if selectedGif != nil {
+      return String(localized: "Remove GIF to add \(targetName)", comment: "Disabled reason when a GIF prevents attaching incompatible media; variable is target media type")
+    }
+    if pendingAudioURL != nil {
+      return String(localized: "Remove audio to add \(targetName)", comment: "Disabled reason when pending audio prevents attaching incompatible media; variable is target media type")
+    }
+    return nil
+  }
+
+  var hasAttachedMediaForReplacementPrompt: Bool {
+    !mediaItems.isEmpty || videoItem != nil || selectedGif != nil || pendingAudioURL != nil
   }
   
   var hasVideo: Bool {
@@ -630,6 +677,14 @@ final class PostComposerViewModel {
   }
 
   @discardableResult
+  func revertEditingDraft() -> Bool {
+    guard ownsEditingDraft, let editingSession, let editingClaim,
+          editingSession.revert(claim: editingClaim) else { return false }
+    clearAll()
+    return true
+  }
+
+  @discardableResult
   func preserveRecordedAudio(at url: URL, claim: ComposerDraftClaim?, threadEntryID: UUID) -> Bool {
     guard ownsEditingDraft, editingClaim == claim, pendingAudioURL == nil,
           threadEntries.contains(where: { $0.id == threadEntryID }) else { return false }
@@ -731,6 +786,7 @@ final class PostComposerViewModel {
     let languages: [LanguageCodeContainer]
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
     let tags: [String]
+    let activeLinkFacets: [RichTextFacetUtils.LinkFacet]
     let threadEntries: [ThreadEntry]
     let threadMedia: [[Media]]
     let threadVideos: [Media?]
@@ -754,6 +810,7 @@ final class PostComposerViewModel {
       text: postText, media: mediaItems.map(EditingContent.Media.init),
       video: videoItem.map(EditingContent.Media.init), gif: selectedGif,
       languages: selectedLanguages, labels: selectedLabels, tags: outlineTags,
+      activeLinkFacets: activeLinkFacets,
       threadEntries: threadEntries,
       threadMedia: threadEntries.map { $0.mediaItems.map(EditingContent.Media.init) },
       threadVideos: threadEntries.map { $0.videoItem.map(EditingContent.Media.init) },
@@ -860,33 +917,42 @@ final class PostComposerViewModel {
 
   // MARK: - Email Verification
   func resendVerificationEmail() async {
+    guard !isResendingVerificationEmail else { return }
     guard let manager = mediaUploadManager else { 
       logger.warning("PostComposerViewModel: resendVerificationEmail - no mediaUploadManager")
       return 
     }
+    isResendingVerificationEmail = true
+    defer { isResendingVerificationEmail = false }
     logger.info("PostComposerViewModel: Requesting email verification")
     do {
       try await manager.requestEmailConfirmation()
       logger.info("PostComposerViewModel: Email verification request successful")
-      await MainActor.run {
-        self.videoUploadBlockedReason = String(localized: "Verification email sent. Check your inbox.", comment: "Confirmation message after resending account verification email")
-        self.videoUploadBlockedCode = nil
-      }
-      // Optionally trigger a forced re-check after a short delay (user may confirm quickly)
+      self.videoUploadBlockedReason = String(localized: "Verification email sent. Check your inbox, then try again.", comment: "Confirmation message after resending account verification email")
+      self.videoUploadBlockedCode = nil
+      // Trigger a forced re-check after a short delay (user may confirm quickly)
       try? await Task.sleep(nanoseconds: 2_000_000_000) // 2s
       logger.debug("PostComposerViewModel: Re-checking video upload permission after email sent")
-      _ = await manager.preflightUploadPermission(force: true)
+      let permission = await manager.preflightUploadPermission(force: true)
+      if permission.allowed {
+        self.videoUploadBlockedReason = nil
+        self.videoUploadBlockedCode = nil
+      } else if let code = permission.code {
+        self.videoUploadBlockedCode = code
+      }
     } catch {
       logger.error("PostComposerViewModel: Failed to send verification email - error: \(error.localizedDescription)")
-      await MainActor.run {
-        self.videoUploadBlockedReason = String(localized: "Failed to send verification email. Please try again.", comment: "Error message when resending account verification email fails")
-      }
+      self.videoUploadBlockedReason = String(localized: "Failed to send verification email. Please try again.", comment: "Error message when resending account verification email fails")
     }
   }
 
   // MARK: - Manual Link Facets Update
   func updateManualLinkFacets(from linkFacets: [RichTextFacetUtils.LinkFacet]) {
+    activeLinkFacets = linkFacets
     manualLinkFacets = RichTextFacetUtils.createFacets(from: linkFacets, in: postText)
+    if threadEntries.indices.contains(currentThreadIndex) {
+      threadEntries[currentThreadIndex].linkFacets = linkFacets
+    }
     logger.debug("PostComposerVM: Updated manualLinkFacets to \(self.manualLinkFacets.count) facets from \(linkFacets.count) linkFacets, postText length: \(self.postText.count)")
   }
   
@@ -1093,6 +1159,8 @@ final class PostComposerViewModel {
     selectedLanguages = []
     selectedLabels = []
     outlineTags = []
+    activeLinkFacets = []
+    manualLinkFacets = []
     threadEntries = [ThreadEntry()]
     currentThreadIndex = 0
     isThreadMode = false
@@ -1127,15 +1195,35 @@ final class PostComposerViewModel {
     selectedLanguages = draft.selectedLanguages
     selectedLabels = draft.selectedLabels
     outlineTags = draft.outlineTags
-    threadEntries = draft.threadEntries.map { $0.toThreadEntry() }
+    threadEntries = draft.threadEntries.enumerated().map { index, codableEntry in
+      var entry = codableEntry.toThreadEntry()
+      // Legacy drafts stored languages only at top-level; preserve them on entries that predate per-entry storage.
+      if codableEntry.selectedLanguages == nil, !draft.selectedLanguages.isEmpty {
+        entry.selectedLanguages = draft.selectedLanguages
+      }
+      if !draft.isThreadMode, index == 0, entry.outlineTags.isEmpty, !draft.outlineTags.isEmpty {
+        entry.outlineTags = draft.outlineTags
+        entry.hashtags = draft.outlineTags
+      }
+      return entry
+    }
     if threadEntries.isEmpty { threadEntries = [ThreadEntry()] }
     rememberRestoredDraftImageFiles()
     isThreadMode = draft.isThreadMode
     currentThreadIndex = min(max(0, draft.currentThreadIndex), threadEntries.count - 1)
-    detectedURLs = threadEntries[currentThreadIndex].detectedURLs
-    urlCards = threadEntries[currentThreadIndex].urlCards
-    selectedEmbedURL = threadEntries[currentThreadIndex].selectedEmbedURL
-    urlsKeptForEmbed = threadEntries[currentThreadIndex].urlsKeptForEmbed
+    let activeEntry = threadEntries[currentThreadIndex]
+    detectedURLs = activeEntry.detectedURLs
+    urlCards = activeEntry.urlCards
+    selectedEmbedURL = activeEntry.selectedEmbedURL
+    urlsKeptForEmbed = activeEntry.urlsKeptForEmbed
+    if !activeEntry.selectedLanguages.isEmpty {
+      selectedLanguages = activeEntry.selectedLanguages
+    }
+    if !activeEntry.outlineTags.isEmpty {
+      outlineTags = activeEntry.outlineTags
+    }
+    activeLinkFacets = activeEntry.linkFacets
+    manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
     parentPost = nil
     replyTo = nil
     quotedPost = nil
@@ -1160,7 +1248,27 @@ final class PostComposerViewModel {
     
       logger.debug("PostComposerViewModel: Draft state restored - isThreadMode: \(self.isThreadMode), threadEntries: \(self.threadEntries.count), currentIndex: \(self.currentThreadIndex)")
 
-    richAttributedText = NSAttributedString(string: postText)
+    #if os(iOS)
+    let baseAttributes: [NSAttributedString.Key: Any] = [
+      .font: AppUIFont.font(
+        appState.fontManager,
+        size: Typography.Size.body,
+        weight: .regular,
+        textStyle: .body
+      )
+    ]
+    richAttributedText = RichTextFacetUtils.createAttributedString(
+      from: postText,
+      linkFacets: activeLinkFacets,
+      baseAttributes: baseAttributes
+    )
+    #else
+    richAttributedText = RichTextFacetUtils.createAttributedString(
+      from: postText,
+      linkFacets: activeLinkFacets,
+      baseAttributes: [:]
+    )
+    #endif
     updatePostContent()
 
     // Retain strong refs before fetching display metadata, so autosave is lossless.

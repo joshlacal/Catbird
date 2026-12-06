@@ -30,18 +30,21 @@ struct TenorCategory: Codable, Identifiable {
 
 struct GifPickerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var theme
     @State private var searchText = ""
     @State private var gifs: [TenorGif] = []
     @State private var categories: [TenorCategory] = []
     @State private var suggestions: [String] = []
     @State private var isLoading = false
     @State private var isLoadingMore = false
+    @State private var hasSearched = false
     @State private var nextCursor: String?
     @State private var currentQuery: String?
     @State private var selectedCategory: TenorCategory?
     @State private var showingSearch = false
     @State private var showingSuggestions = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var suppressAutocompleteForText: String?
     @State private var isLoadingCategories = false
     @State private var categoriesFailed = false
     @State private var searchFailed = false
@@ -50,8 +53,8 @@ struct GifPickerView: View {
     
     private var gridColumns: [GridItem] {
         [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12)
+            GridItem(.flexible(), spacing: Space.md),
+            GridItem(.flexible(), spacing: Space.md)
         ]
     }
     
@@ -64,16 +67,14 @@ struct GifPickerView: View {
                 // Show suggestions, search results, or categories
                 if showingSuggestions && !suggestions.isEmpty {
                     suggestionsSection
-                } else if showingSearch || !searchText.isEmpty {
+                } else if showingSearch || isLoading || hasSearched {
                     searchResultsSection
                 } else {
                     categoriesSection
                 }
             }
             .navigationTitle("Add GIF")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+            .modifier(GifPickerInlineTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -84,6 +85,9 @@ struct GifPickerView: View {
             .task {
                 await loadCategories()
             }
+            .onDisappear {
+                searchTask?.cancel()
+            }
         }
     }
     
@@ -91,72 +95,99 @@ struct GifPickerView: View {
     
     private var searchSection: some View {
         VStack(spacing: 0) {
-            HStack {
-                Image(systemName: "magnifyingglass")
-                    .foregroundColor(.secondary)
-                
-                TextField("Search GIFs…", text: $searchText)
-                    .textFieldStyle(PlainTextFieldStyle())
-                    .onSubmit {
-                        showingSuggestions = false
-                        Task {
-                            await searchGifs(query: searchText)
-                        }
+            HStack(spacing: Space.sm) {
+                if showingSearch {
+                    Button(action: returnToCategories) {
+                        Image(systemName: "chevron.backward")
+                            .catbirdSymbol(.compact, weight: .semibold)
+                            .foregroundStyle(theme.accentText)
+                            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                            .contentShape(Rectangle())
                     }
-                    .onChange(of: searchText) { _, newValue in
-                        searchTask?.cancel()
-                        
-                        if newValue.isEmpty {
-                            showingSearch = false
-                            showingSuggestions = false
-                            gifs = []
-                            suggestions = []
-                            isLoadingMore = false
-                            nextCursor = nil
-                            currentQuery = nil
-                        } else if newValue.count >= 2 {
-                            // Start autocomplete after 2 characters with debounce
-                            searchTask = Task {
-                                try? await Task.sleep(for: .milliseconds(500)) // Longer debounce for better UX
-                                if !Task.isCancelled && !newValue.isEmpty {
-                                    await loadSuggestions(query: newValue)
-                                }
-                            }
-                        } else {
-                            showingSuggestions = false
-                            suggestions = []
-                        }
-                    }
-                
-                if !searchText.isEmpty {
-                    Button("Clear") {
-                        searchText = ""
-                        showingSearch = false
-                        gifs = []
-                        isLoadingMore = false
-                        nextCursor = nil
-                        currentQuery = nil
-                    }
-                    .appFont(AppTextRole.caption)
-                    .foregroundColor(.accentColor)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to GIF categories")
                 }
+
+                HStack(spacing: Space.sm) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(theme.text(.secondary))
+                    
+                    TextField("Search GIFs…", text: $searchText)
+                        .textFieldStyle(PlainTextFieldStyle())
+                        .onSubmit {
+                            showingSuggestions = false
+                            searchTask?.cancel()
+                            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !query.isEmpty else { return }
+                            Task {
+                                await searchGifs(query: query)
+                            }
+                        }
+                        .onChange(of: searchText) { _, newValue in
+                            searchTask?.cancel()
+                            if suppressAutocompleteForText == newValue {
+                                suppressAutocompleteForText = nil
+                                return
+                            }
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed.isEmpty {
+                                returnToCategories()
+                            } else if trimmed.count >= 2 {
+                                // Start autocomplete after 2 characters with debounce; never flash empty search error before a search runs.
+                                searchTask = Task {
+                                    try? await Task.sleep(for: .milliseconds(350))
+                                    if !Task.isCancelled && !trimmed.isEmpty {
+                                        await loadSuggestions(query: trimmed)
+                                    }
+                                }
+                            } else {
+                                showingSuggestions = false
+                                suggestions = []
+                            }
+                        }
+                    
+                    if !searchText.isEmpty || showingSearch {
+                        Button("Clear") {
+                            returnToCategories()
+                        }
+                        .appFont(AppTextRole.caption.weight(.medium))
+                        .foregroundStyle(theme.accentText)
+                        .frame(minHeight: ControlHeight.minHitTarget)
+                        .contentShape(Rectangle())
+                    }
+                }
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.xs)
+                .background(theme.surface(.elevated), in: Radius.md.shape)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color(platformColor: .platformSystemGray6))
-            .cornerRadius(10)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, Space.lg)
+            .padding(.top, Space.sm)
 
             klipyAttributionRow
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.horizontal, Space.lg)
+                .padding(.top, Space.sm)
 
-            Rectangle()
-                .fill(Color(platformColor: .platformSystemGray4))
-                .frame(height: 0.5)
-                .padding(.top, 12)
+            CatbirdHairline()
+                .padding(.top, Space.md)
         }
+    }
+
+    private func returnToCategories() {
+        searchTask?.cancel()
+        searchTask = nil
+        suppressAutocompleteForText = nil
+        searchText = ""
+        showingSearch = false
+        showingSuggestions = false
+        hasSearched = false
+        isLoading = false
+        isLoadingMore = false
+        searchFailed = false
+        selectedCategory = nil
+        gifs = []
+        suggestions = []
+        nextCursor = nil
+        currentQuery = nil
     }
 
     // MARK: - Klipy Attribution
@@ -202,9 +233,13 @@ struct GifPickerView: View {
             ) {
                 ForEach(categories, id: \.id) { (category: TenorCategory) in
                     CategoryCardView(category: category) {
+                        selectedCategory = category
+                        suppressAutocompleteForText = category.searchterm
+                        searchText = category.searchterm
+                        showingSuggestions = false
+                        showingSearch = true
                         Task {
                             await searchGifs(query: category.searchterm)
-                            showingSearch = true
                         }
                     }
                 }
@@ -234,6 +269,7 @@ struct GifPickerView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(suggestions, id: \.self) { (suggestion: String) in
                     Button(action: {
+                        suppressAutocompleteForText = suggestion
                         searchText = suggestion
                         showingSuggestions = false
                         Task {
@@ -286,17 +322,16 @@ struct GifPickerView: View {
                         await searchGifs(query: query)
                     }
                 }
-            } else if gifs.isEmpty && !searchText.isEmpty {
-                VStack {
+            } else if hasSearched && !isLoading && gifs.isEmpty {
+                VStack(spacing: Space.sm) {
                     Image(systemName: "magnifyingglass")
-                        .appFont(size: 48)
-                        .foregroundColor(.secondary)
+                        .catbirdSymbol(.hero)
+                        .foregroundStyle(theme.text(.secondary))
                     Text("No GIFs Found")
                         .appFont(AppTextRole.headline)
-                        .padding(.top, 8)
                     Text("Try a different search.")
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(theme.text(.secondary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -429,9 +464,12 @@ struct GifPickerView: View {
         guard !query.isEmpty else { return }
         
         await MainActor.run {
+            searchTask?.cancel()
             isLoading = true
+            hasSearched = false
             searchFailed = false
             showingSuggestions = false
+            showingSearch = true
             isLoadingMore = false
             nextCursor = nil // Reset cursor for new search
             currentQuery = query
@@ -446,14 +484,18 @@ struct GifPickerView: View {
             let response = try JSONDecoder().decode(TenorSearchResponse.self, from: data)
             
             await MainActor.run {
+                guard self.currentQuery == query else { return }
                 self.gifs = response.results
                 self.nextCursor = response.next
                 self.isLoading = false
+                self.hasSearched = true
                 self.showingSearch = true
             }
         } catch {
             await MainActor.run {
+                guard self.currentQuery == query else { return }
                 self.isLoading = false
+                self.hasSearched = true
                 self.searchFailed = true
                 self.showingSearch = true
             }
@@ -494,6 +536,18 @@ struct GifPickerView: View {
             }
             logger.debug("Failed to load more GIFs: \(error)")
         }
+    }
+}
+
+// MARK: - Platform Chrome
+
+private struct GifPickerInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 

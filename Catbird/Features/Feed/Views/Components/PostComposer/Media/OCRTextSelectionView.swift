@@ -17,6 +17,7 @@ struct OCRTextSelectionView: View {
 
   let image: Image
   let imageData: Data
+  var isPushedInNavigationStack: Bool = false
   let onTextSelected: (String) -> Void
 
   @State private var regions: [DetectedTextRegion] = []
@@ -40,29 +41,37 @@ struct OCRTextSelectionView: View {
   }
 
   var body: some View {
-    NavigationStack {
-      content
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.surface(.canvas))
-        .navigationTitle(Text("Select Text", comment: "Title of the sheet for picking text found in an image"))
-        .modifier(InlineTitleModifier())
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button {
-              dismiss()
-            } label: {
-              Label {
-                Text("Cancel", comment: "Closes the text selection sheet without inserting text")
-              } icon: {
-                Image(systemName: "xmark")
+    if isPushedInNavigationStack {
+      screenContent
+    } else {
+      NavigationStack {
+        screenContent
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button {
+                dismiss()
+              } label: {
+                Label {
+                  Text("Cancel", comment: "Closes the text selection sheet without inserting text")
+                } icon: {
+                  Image(systemName: "xmark")
+                }
               }
             }
           }
-        }
-        .task {
-          await detectText()
-        }
+      }
     }
+  }
+
+  private var screenContent: some View {
+    content
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(theme.surface(.canvas))
+      .navigationTitle(Text("Select Text", comment: "Title of the sheet for picking text found in an image"))
+      .modifier(InlineTitleModifier())
+      .task {
+        await detectText()
+      }
   }
 
   // MARK: - States

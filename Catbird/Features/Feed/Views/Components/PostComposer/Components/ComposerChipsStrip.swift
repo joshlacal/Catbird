@@ -19,8 +19,8 @@ struct ComposerChipsStrip: View {
   let onApplySuggestedLanguage: () -> Void
   let onEditInteractionSettings: () -> Void
   let onEditLabels: () -> Void
-  /// Reply settings only apply to the first post of a thread, so replies hide them.
   let showsInteractionSettings: Bool
+  let canEditThreadgate: Bool
   @Environment(\.locale) private var locale
 
   init(
@@ -35,7 +35,8 @@ struct ComposerChipsStrip: View {
     onApplySuggestedLanguage: @escaping () -> Void,
     onEditInteractionSettings: @escaping () -> Void,
     onEditLabels: @escaping () -> Void,
-    showsInteractionSettings: Bool = true
+    showsInteractionSettings: Bool = true,
+    canEditThreadgate: Bool = true
   ) {
     self.outlineTags = outlineTags
     self.selectedLanguages = selectedLanguages
@@ -49,6 +50,7 @@ struct ComposerChipsStrip: View {
     self.onEditInteractionSettings = onEditInteractionSettings
     self.onEditLabels = onEditLabels
     self.showsInteractionSettings = showsInteractionSettings
+    self.canEditThreadgate = canEditThreadgate
   }
 
   init(
@@ -90,7 +92,20 @@ struct ComposerChipsStrip: View {
   }
 
   private var interactionSettingsIsCustom: Bool {
-    showsInteractionSettings && interactionSettings.isCustom
+    guard showsInteractionSettings else { return false }
+    if canEditThreadgate {
+      return interactionSettings.isCustom
+    }
+    return !interactionSettings.allowQuotes
+  }
+
+  private var interactionSummaryText: String {
+    if canEditThreadgate {
+      return interactionSettings.summary
+    }
+    return interactionSettings.allowQuotes
+      ? String(localized: "Quotes allowed", comment: "Post interaction summary when quoting a reply is allowed")
+      : String(localized: "No quotes", comment: "Post interaction summary when quote posts are disabled")
   }
 
   private var showsLanguageSuggestion: Bool {
@@ -128,7 +143,7 @@ struct ComposerChipsStrip: View {
           }
 
           if interactionSettingsIsCustom {
-            let summary = interactionSettings.summary
+            let summary = interactionSummaryText
             tappableChip(
               text: summary,
               systemImage: "bubble.left.and.bubble.right",

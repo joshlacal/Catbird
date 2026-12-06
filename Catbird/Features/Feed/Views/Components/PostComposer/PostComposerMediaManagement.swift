@@ -201,6 +201,8 @@ extension PostComposerViewModel {
         mediaPreviewLoads.cancel(for: id)
         if videoItem?.id == id {
             videoItem = nil
+            videoUploadBlockedReason = nil
+            videoUploadBlockedCode = nil
         } else {
             mediaItems.removeAll(where: { $0.id == id })
         }
@@ -457,7 +459,8 @@ extension PostComposerViewModel {
                 rejectVideo(
                     videoItem,
                     title: String(localized: "Video Too Large", comment: "Alert title when selected video exceeds maximum file size"),
-                    message: VideoUploadPolicy.sizeMessage
+                    message: VideoUploadPolicy.sizeMessage,
+                    removeAttachment: true
                 )
                 return
             }
@@ -467,7 +470,8 @@ extension PostComposerViewModel {
                 rejectVideo(
                     videoItem,
                     title: String(localized: "Video Too Long", comment: "Alert title when selected video exceeds maximum duration"),
-                    message: VideoUploadPolicy.durationMessage
+                    message: VideoUploadPolicy.durationMessage,
+                    removeAttachment: true
                 )
                 return
             }
@@ -525,12 +529,27 @@ extension PostComposerViewModel {
     static let maxVideoFileSize = VideoUploadPolicy.maximumBytes
     static let maxVideoDurationSeconds = VideoUploadPolicy.maximumDuration
 
-    /// Keep the source, description and captions available for retry or explicit removal.
+    /// Keep transient load failures available for retry, while auto-removing videos that
+    /// permanently violate size or duration limits so the user isn't stuck with an unpostable tile.
     @MainActor
-    private func rejectVideo(_ rejected: MediaItem, title: String, message: String) {
+    private func rejectVideo(
+        _ rejected: MediaItem,
+        title: String,
+        message: String,
+        removeAttachment: Bool = false
+    ) {
         guard self.videoItem?.id == rejected.id else { return }
-        self.videoItem?.isLoading = false
-        syncMediaStateToCurrentThread()
+        if removeAttachment {
+            mediaPreviewLoads.cancel(for: rejected.id)
+            self.videoItem = nil
+            videoUploadBlockedReason = nil
+            videoUploadBlockedCode = nil
+            syncMediaStateToCurrentThread()
+            saveDraftIfNeeded()
+        } else {
+            self.videoItem?.isLoading = false
+            syncMediaStateToCurrentThread()
+        }
         alertItem = AlertItem(title: title, message: message)
     }
     

@@ -53,6 +53,8 @@ extension PostComposerViewModel {
         alertItem = nil
         mediaSourceTracker.removeAll()
         outlineTags.removeAll()
+        activeLinkFacets.removeAll()
+        manualLinkFacets.removeAll()
 
         // Reset thread mode state
         threadEntries = [ThreadEntry()]
@@ -65,12 +67,16 @@ extension PostComposerViewModel {
 
     func addThreadPost() {
         guard isThreadMode, allowsThreads else { return }
-        threadEntries.append(ThreadEntry())
+        let inheritedLanguages = selectedLanguages
+        var newEntry = ThreadEntry()
+        newEntry.selectedLanguages = inheritedLanguages
+        threadEntries.append(newEntry)
         currentThreadIndex = threadEntries.count - 1
         isThread = threadEntries.count > 1
 
-        // Clear composer state for new post
+        // Clear composer state for new post while keeping language choice inherited as a default
         clearComposerState()
+        selectedLanguages = inheritedLanguages
     }
 
     private func clearComposerState() {
@@ -83,7 +89,11 @@ extension PostComposerViewModel {
         selectedGif = nil
         detectedURLs = []
         urlCards = [:]
+        selectedEmbedURL = nil
+        urlsKeptForEmbed = []
         outlineTags = []
+        activeLinkFacets = []
+        manualLinkFacets = []
         richAttributedText = NSAttributedString()
         quotedPost = nil
 
@@ -185,18 +195,28 @@ extension PostComposerViewModel {
         }
 
         if appState.appSettings.requireAltText {
-            let currentMissing = PostComposerAltTextRequirement.hasMissingAltText(
-                imageAltTexts: mediaItems.map(\.altText),
-                videoAltText: videoItem?.altText
-            )
-            let otherMissing = otherEntries.contains { item in
-                PostComposerAltTextRequirement.hasMissingAltText(
-                    imageAltTexts: item.entry.mediaItems.map(\.altText),
-                    videoAltText: item.entry.videoItem?.altText
+            if isThreadMode {
+                for index in threadEntries.indices {
+                    let images = index == currentThreadIndex ? mediaItems : threadEntries[index].mediaItems
+                    let video = index == currentThreadIndex ? videoItem : threadEntries[index].videoItem
+                    if PostComposerAltTextRequirement.hasMissingAltText(
+                        imageAltTexts: images.map(\.altText),
+                        videoAltText: video?.altText
+                    ) {
+                        return PostComposerSubmitValidationState(
+                            canSubmit: false,
+                            reason: .threadPostMissingAltText(postNumber: index + 1)
+                        )
+                    }
+                }
+            } else {
+                let currentMissing = PostComposerAltTextRequirement.hasMissingAltText(
+                    imageAltTexts: mediaItems.map(\.altText),
+                    videoAltText: videoItem?.altText
                 )
-            }
-            if currentMissing || otherMissing {
-                return PostComposerSubmitValidationState(canSubmit: false, reason: .missingAltText)
+                if currentMissing {
+                    return PostComposerSubmitValidationState(canSubmit: false, reason: .missingAltText)
+                }
             }
         }
 
@@ -282,6 +302,7 @@ extension PostComposerViewModel {
 
             // CRITICAL FIX: Clear manual link facets that reference the removed URL
             // This prevents stale facets with invalid byte ranges from persisting
+            activeLinkFacets.removeAll { $0.url.absoluteString == url }
             manualLinkFacets.removeAll { facet in
                 facet.features.contains { feature in
                     if case .appBskyRichtextFacetLink(let link) = feature {
@@ -290,6 +311,10 @@ extension PostComposerViewModel {
                     return false
                 }
             }
+            if threadEntries.indices.contains(currentThreadIndex) {
+                threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
+            }
+            syncAttributedTextFromPlainText()
             logger.debug("Cleared manual link facets for removed URL: \(url)")
 
             // Update content to regenerate facets without this URL
@@ -343,7 +368,12 @@ extension PostComposerViewModel {
         threadEntries[0].selectedGif = selectedGif
         threadEntries[0].detectedURLs = detectedURLs
         threadEntries[0].urlCards = urlCards
+        threadEntries[0].selectedEmbedURL = selectedEmbedURL
+        threadEntries[0].urlsKeptForEmbed = urlsKeptForEmbed
         threadEntries[0].hashtags = outlineTags
+        threadEntries[0].outlineTags = outlineTags
+        threadEntries[0].selectedLanguages = selectedLanguages
+        threadEntries[0].linkFacets = activeLinkFacets
         threadEntries[0].quotedPost = quotedPost
 
         isThreadMode = true
@@ -369,17 +399,28 @@ extension PostComposerViewModel {
             urlCards = firstEntry.urlCards
             selectedEmbedURL = firstEntry.selectedEmbedURL
             urlsKeptForEmbed = firstEntry.urlsKeptForEmbed
-            outlineTags = firstEntry.hashtags
+            outlineTags = firstEntry.outlineTags.isEmpty ? firstEntry.hashtags : firstEntry.outlineTags
+            selectedLanguages = firstEntry.selectedLanguages
+            activeLinkFacets = firstEntry.linkFacets
+            manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
             quotedPost = firstEntry.quotedPost
 
-            // Preserve font attributes when exiting thread mode
+            // Preserve font and inline link attributes when exiting thread mode
             #if os(iOS)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
             ]
-            richAttributedText = NSAttributedString(string: postText, attributes: attributes)
+            richAttributedText = RichTextFacetUtils.createAttributedString(
+                from: postText,
+                linkFacets: activeLinkFacets,
+                baseAttributes: attributes
+            )
             #else
-            richAttributedText = NSAttributedString(string: postText)
+            richAttributedText = RichTextFacetUtils.createAttributedString(
+                from: postText,
+                linkFacets: activeLinkFacets,
+                baseAttributes: [:]
+            )
             #endif
         }
 
@@ -661,14 +702,22 @@ extension PostComposerViewModel {
         // Extract just the text from each entry for the batch thread creation
         let postTexts = validEntries.map { $0.text }
 
-        // Process facets for each post. Manual inline links belong to the entry being edited.
+        // Process facets for each post, preserving manual inline links per thread entry.
         let currentEntryID = threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil
         var allFacets: [[AppBskyRichtextFacet]] = []
         for entry in validEntries {
             try appState.ageAccess.require(.generalContent)
+            let entryManualFacets: [AppBskyRichtextFacet]
+            if !entry.linkFacets.isEmpty {
+                entryManualFacets = RichTextFacetUtils.createFacets(from: entry.linkFacets, in: entry.text)
+            } else if entry.id == currentEntryID {
+                entryManualFacets = manualLinkFacets
+            } else {
+                entryManualFacets = []
+            }
             let facets = await processFacets(
                 for: entry.text,
-                manualLinkFacets: entry.id == currentEntryID ? manualLinkFacets : []
+                manualLinkFacets: entryManualFacets
             )
             allFacets.append(facets)
         }
@@ -725,19 +774,28 @@ extension PostComposerViewModel {
         let threadgateRules = postingThreadgateRules()
         let postgateRules = postingPostgateRules()
 
+        let perPostLanguages: [[LanguageCodeContainer]] = validEntries.map { entry in
+            entry.selectedLanguages
+        }
+        let perPostHashtags: [[String]] = validEntries.map { entry in
+            entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
+        }
+
         // Create the entire thread in one batch operation. Failures propagate so the
         // composer stays open with the draft intact and the user is told what happened.
         try appState.ageAccess.require(.generalContent)
         try await postManager.createThread(
             posts: postTexts,
-            languages: selectedLanguages,
+            languages: perPostLanguages.first ?? selectedLanguages,
             selfLabels: selfLabels,
-            hashtags: outlineTags,
+            hashtags: perPostHashtags.first ?? outlineTags,
             facets: allFacets,
             embeds: allEmbeds,
             parentPost: parentPost,
             threadgateAllowRules: threadgateRules,
-            postgateEmbeddingRules: postgateRules
+            postgateEmbeddingRules: postgateRules,
+            perPostLanguages: perPostLanguages,
+            perPostHashtags: perPostHashtags
         )
 
         return completeEditingSubmission(submissionSnapshot, content: submittedContent)
@@ -1095,6 +1153,7 @@ extension PostComposerViewModel {
         threadEntries[currentThreadIndex].hashtags = outlineTags
         threadEntries[currentThreadIndex].selectedLanguages = selectedLanguages
         threadEntries[currentThreadIndex].outlineTags = outlineTags
+        threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
         threadEntries[currentThreadIndex].quotedPost = quotedPost
     }
 
@@ -1119,18 +1178,28 @@ extension PostComposerViewModel {
         urlCards = entry.urlCards
         selectedEmbedURL = entry.selectedEmbedURL
         urlsKeptForEmbed = entry.urlsKeptForEmbed
-        outlineTags = entry.hashtags.isEmpty ? entry.outlineTags : entry.hashtags
+        outlineTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
         selectedLanguages = entry.selectedLanguages
+        activeLinkFacets = entry.linkFacets
+        manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
         quotedPost = entry.quotedPost
 
-        // Sync attributed text with proper font attributes
+        // Sync attributed text with proper font and inline link attributes
         #if os(iOS)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.preferredFont(forTextStyle: UIFont.TextStyle.body)
         ]
-        richAttributedText = NSAttributedString(string: postText, attributes: attributes)
+        richAttributedText = RichTextFacetUtils.createAttributedString(
+            from: postText,
+            linkFacets: activeLinkFacets,
+            baseAttributes: attributes
+        )
         #else
-        richAttributedText = NSAttributedString(string: postText)
+        richAttributedText = RichTextFacetUtils.createAttributedString(
+            from: postText,
+            linkFacets: activeLinkFacets,
+            baseAttributes: [:]
+        )
         #endif
 
         // Restoring a value does not resume its former task.
@@ -1169,19 +1238,24 @@ extension PostComposerViewModel {
     func moveThreadEntry(from index: Int, direction: Int) {
         // direction: -1 for up, +1 for down
         let newIndex = index + direction
-        guard threadEntries.indices.contains(index), threadEntries.indices.contains(newIndex) else { return }
-        let entry = threadEntries.remove(at: index)
-        threadEntries.insert(entry, at: newIndex)
-        currentThreadIndex = newIndex
+        moveThreadEntry(from: index, to: newIndex)
     }
 
     func moveThreadEntry(from sourceIndex: Int, to destinationIndex: Int) {
         guard sourceIndex != destinationIndex,
               threadEntries.indices.contains(sourceIndex),
               threadEntries.indices.contains(destinationIndex) else { return }
+        updateCurrentThreadEntry()
+        let activeEntryID = threadEntries.indices.contains(currentThreadIndex)
+            ? threadEntries[currentThreadIndex].id
+            : nil
         let entry = threadEntries.remove(at: sourceIndex)
         threadEntries.insert(entry, at: destinationIndex)
         currentThreadIndex = destinationIndex
+        if threadEntries[currentThreadIndex].id != activeEntryID {
+            loadEntryState()
+        }
+        saveDraftIfNeeded()
     }
 
     // MARK: - Embed Creation Helpers

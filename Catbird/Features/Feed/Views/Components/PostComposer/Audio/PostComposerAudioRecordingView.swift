@@ -27,7 +27,8 @@ struct PostComposerAudioRecordingView: View {
   @State private var recordingStart = ComposerRecordingStart()
   @State private var showingPermissionAlert = false
   @State private var recordingPhase: RecordingPhase = .ready
-  @State private var showingDiscardAlert = false
+  @State private var showingRerecordAlert = false
+  @State private var showingCancelDiscardAlert = false
   @State private var audioPlaybackService = AudioPlaybackService()
   
   let onAudioRecorded: (URL) -> Void
@@ -56,9 +57,7 @@ struct PostComposerAudioRecordingView: View {
         .padding(.horizontal, 20)
       }
       .navigationTitle("Record Audio")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .modifier(AudioRecorderInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", systemImage: "xmark") {
@@ -96,8 +95,8 @@ struct PostComposerAudioRecordingView: View {
       } message: {
         Text("Please allow microphone access in Settings to record audio.")
       }
-      .alert("Start New Recording?", isPresented: $showingDiscardAlert) {
-        Button("Start New", role: .destructive) {
+      .alert("Start New Recording?", isPresented: $showingRerecordAlert) {
+        Button("Start New Recording", role: .destructive) {
           recordingStart.cancelPendingStart()
           audioPlaybackService.stop()
           audioRecorder.cancelRecording()
@@ -106,6 +105,19 @@ struct PostComposerAudioRecordingView: View {
         Button("Keep Current", role: .cancel) { }
       } message: {
         Text("This will replace your current recording.")
+      }
+      .alert("Discard Recording?", isPresented: $showingCancelDiscardAlert) {
+        Button("Discard & Close", role: .destructive) {
+          recordingStart.cancelPendingStart()
+          audioPlaybackService.stop()
+          audioRecorder.cancelRecording()
+          recordingPhase = .ready
+          onCancel()
+          dismiss()
+        }
+        Button("Keep Recording", role: .cancel) { }
+      } message: {
+        Text("Closing now will discard your current audio recording.")
       }
     }
     .onAppear { recordingStart.activate() }
@@ -232,7 +244,7 @@ struct PostComposerAudioRecordingView: View {
       if recordingPhase == .finished {
         HStack(spacing: 32) {
           Button(action: {
-            showingDiscardAlert = true
+            showingRerecordAlert = true
           }) {
             VStack(spacing: 6) {
               Image(systemName: "arrow.clockwise")
@@ -434,15 +446,15 @@ struct PostComposerAudioRecordingView: View {
     audioPlaybackService.stop()
     
     if audioRecorder.isRecording {
-      // If actively recording, stop and then ask about discarding
+      // If actively recording, stop and then confirm discarding and closing
       audioRecorder.stopRecording()
       recordingPhase = .finished
-      showingDiscardAlert = true
+      showingCancelDiscardAlert = true
     } else if recordingPhase == .finished {
-      // If finished recording, ask about discarding
-      showingDiscardAlert = true
+      // If finished recording, confirm discarding and closing
+      showingCancelDiscardAlert = true
     } else {
-      // If ready state or no recording, just cancel
+      // If ready state or no recording, just close immediately
       onCancel()
       dismiss()
     }
@@ -458,6 +470,18 @@ struct PostComposerAudioRecordingView: View {
     if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
       UIApplication.shared.open(settingsURL)
     }
+    #endif
+  }
+}
+
+// MARK: - Platform Chrome
+
+private struct AudioRecorderInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
     #endif
   }
 }

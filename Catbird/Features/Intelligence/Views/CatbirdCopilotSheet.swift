@@ -1,6 +1,11 @@
 import SwiftUI
 import Petrel
 import CatbirdMLSCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct CatbirdCopilotSheet: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -25,15 +30,21 @@ struct CatbirdCopilotSheet: View {
     @State private var contextTrimmedNotice: String?
     @State private var route: CopilotModelRoute = .onDevice
     @State private var cloudStatus: CopilotCloudStatus?
+    @State private var confirmingDeleteConversation: Bool = false
     @State private var confirmingClearAll: Bool = false
     @State private var exactContextConversations: [CopilotConversation] = []
     @State private var navigationPath = NavigationPath()
     @State private var selectedTab: Int = 0
     @State private var successMessage: String?
+    @State private var undoableProposal: (proposal: CopilotProposal, turnID: UUID)?
+    @State private var retryablePrompt: String?
+    @State private var retryableImageID: String?
+    @State private var composerFocusRequestID = UUID()
     @State private var selectedImageID: String?
     @State private var imageRevealSession = CopilotImageRevealSession()
     @State private var imageUnavailableReason: String?
     @State private var historySession = AskCatbirdHistorySession()
+    private var availabilityStatus: CopilotAvailability.Status { CopilotAvailability.status }
     private var unavailableMessage: String? { CopilotAvailability.unavailableMessage }
 
     init(
@@ -82,8 +93,13 @@ struct CatbirdCopilotSheet: View {
                     turns: turns,
                     streamingTurnID: streamingAssistantTurnID,
                     unavailableMessage: unavailableMessage,
+                    availabilityStatus: availabilityStatus,
+                    onOpenSettings: openSystemSettings,
                     onRetry: refreshAvailability,
-                    onSuggestion: { prompt = $0 },
+                    onSuggestion: { suggestion in
+                        prompt = suggestion
+                        composerFocusRequestID = UUID()
+                    },
                     onSource: routeSource
                 ) { turn in
                     if let proposal = turn.proposal {
@@ -98,14 +114,31 @@ struct CatbirdCopilotSheet: View {
                 }
 
                 if let successMessage {
-                    noticeBanner(text: successMessage, icon: "checkmark.circle.fill", color: .green) {
+                    AskCatbirdNotice(
+                        text: successMessage,
+                        icon: "checkmark.circle.fill",
+                        color: .green,
+                        actionTitle: undoableProposal != nil ? String(localized: "Undo", comment: "Undo button on Ask Catbird completed action notice") : nil,
+                        onAction: undoableProposal != nil ? { Task { await undoLastProposal() } } : nil,
+                        isActionDisabled: isExecutingProposal || isResponding
+                    ) {
                         self.successMessage = nil
+                        self.undoableProposal = nil
                     }
                 }
 
                 if let errorMessage {
-                    noticeBanner(text: errorMessage, icon: "exclamationmark.triangle.fill", color: .red) {
+                    AskCatbirdNotice(
+                        text: errorMessage,
+                        icon: "exclamationmark.triangle.fill",
+                        color: .red,
+                        actionTitle: retryablePrompt != nil ? String(localized: "Retry", comment: "Retry button on Ask Catbird error notice") : nil,
+                        onAction: retryablePrompt != nil ? { retryLastFailedPrompt() } : nil,
+                        isActionDisabled: isResponding
+                    ) {
                         self.errorMessage = nil
+                        self.retryablePrompt = nil
+                        self.retryableImageID = nil
                     }
                 }
 
@@ -132,10 +165,11 @@ struct CatbirdCopilotSheet: View {
                     candidates: permittedImageCandidates,
                     imageUnavailableReason: imageUnavailableReason,
                     isResponding: isResponding,
-                    isDisabled: hasUnresolvedProposal || unavailableMessage != nil,
+                    isDisabled: unavailableMessage != nil,
                     hasUnresolvedProposal: hasUnresolvedProposal,
+                    focusRequestID: composerFocusRequestID,
                     onSend: { Task { await send(promptText: prompt) } },
-                    onStop: stopGeneration
+                    onStop: { stopGeneration(preservePartial: true) }
                 )
             }
             .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))
@@ -165,7 +199,7 @@ struct CatbirdCopilotSheet: View {
             .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
                 clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
                 refreshAvailability()
-                stopGeneration()
+                stopGeneration(preservePartial: false)
                 prompt = ""
                 selectedImageID = nil
                 let did = appState.userDID
@@ -179,6 +213,9 @@ struct CatbirdCopilotSheet: View {
                 exactContextConversations = []
                 errorMessage = nil
                 successMessage = nil
+                undoableProposal = nil
+                retryablePrompt = nil
+                retryableImageID = nil
                 contextTrimmedNotice = nil
                 await loadInitialConversation(for: did)
                 if #available(iOS 26.0, macOS 26.0, *) {
@@ -191,7 +228,19 @@ struct CatbirdCopilotSheet: View {
             .onDisappear {
                 imageRevealSession.hide()
                 historySession.invalidate()
-                stopGeneration()
+                stopGeneration(preservePartial: false)
+            }
+            .confirmationDialog(
+                "Delete This Conversation?",
+                isPresented: $confirmingDeleteConversation,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Conversation", role: .destructive) {
+                    Task { await deleteCurrentConversation() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes the current Ask Catbird conversation.")
             }
             .confirmationDialog(
                 "Clear All Ask Catbird History?",
@@ -232,7 +281,7 @@ struct CatbirdCopilotSheet: View {
         imageRevealSession.hide()
         selectedImageID = nil
         if turns.contains(where: { $0.id == streamingUserTurnID && $0.selectedImageID != nil }) {
-            stopGeneration()
+            stopGeneration(preservePartial: false)
         }
     }
 
@@ -245,6 +294,18 @@ struct CatbirdCopilotSheet: View {
     private func refreshAvailability() {
         CopilotAvailability.refresh()
         imageUnavailableReason = CopilotImageSupport.unavailableReason()
+    }
+
+    private func openSystemSettings() {
+        #if os(iOS)
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+        #elseif os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
     }
 
     // MARK: - Menus
@@ -276,7 +337,7 @@ struct CatbirdCopilotSheet: View {
 
             Section {
                 Button(role: .destructive) {
-                    Task { await deleteCurrentConversation() }
+                    confirmingDeleteConversation = true
                 } label: {
                     Label("Delete Conversation", systemImage: "trash")
                 }
@@ -299,6 +360,7 @@ struct CatbirdCopilotSheet: View {
     private func proposalCard(proposal: CopilotProposal, forTurnID turnID: UUID) -> some View {
         AskCatbirdProposalCard(
             confirmation: CopilotProposalCoordinator.confirmationText(for: proposal, context: context),
+            draftPreview: CopilotProposalCoordinator.draftPreviewText(for: proposal),
             isDedicatedFlow: proposal.disposition == .dedicatedFlow,
             isDisabled: isExecutingProposal || isResponding,
             onConfirm: {
@@ -321,7 +383,7 @@ struct CatbirdCopilotSheet: View {
     @MainActor
     private func send(promptText: String) async {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isResponding, !hasUnresolvedProposal else { return }
+        guard !trimmed.isEmpty, !isResponding else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
             errorMessage = "The active account changed."
             return
@@ -331,6 +393,17 @@ struct CatbirdCopilotSheet: View {
         if let unavailableMessage {
             errorMessage = unavailableMessage
             return
+        }
+
+        // Auto-dismiss any unresolved stale proposals when the user sends a follow-up turn.
+        var dismissedStaleProposal = false
+        for idx in turns.indices where turns[idx].proposal != nil {
+            turns[idx].proposal = nil
+            turns[idx].proposalOutcome = "Dismissed when a new message was sent."
+            dismissedStaleProposal = true
+        }
+        if dismissedStaleProposal {
+            await persistCurrentConversation()
         }
 
         let priorHistory = turns
@@ -351,7 +424,10 @@ struct CatbirdCopilotSheet: View {
         streamingAssistantTurnID = assistantTurnID
         isResponding = true
         errorMessage = nil
+        retryablePrompt = nil
+        retryableImageID = nil
         successMessage = nil
+        undoableProposal = nil
         contextTrimmedNotice = nil
         let targetConversationID = conversationID
         let accountDID = conversationAccountDID
@@ -385,14 +461,14 @@ struct CatbirdCopilotSheet: View {
                     for try await event in stream {
                         guard !Task.isCancelled else { break }
                         if chosenImageID != nil && !imageAuthorization.permits(currentContext, accountDID) {
-                            stopGeneration()
+                            stopGeneration(preservePartial: false)
                             break
                         }
                         guard streamingAssistantTurnID == assistantTurnID,
                             targetConversationID == conversationID, currentContext == context else { break }
                         guard accountDID == appState.userDID,
                             clientID == appState.atProtoClient.map(ObjectIdentifier.init) else {
-                            stopGeneration()
+                            stopGeneration(preservePartial: false)
                             break
                         }
                         guard let turnIndex = turns.firstIndex(where: { $0.id == assistantTurnID }) else { break }
@@ -473,6 +549,7 @@ struct CatbirdCopilotSheet: View {
                                 turns[turnIndex].text.append(deltaBuffer)
                                 deltaBuffer = ""
                             }
+                            restoreFailedPrompt(trimmed, imageID: chosenImageID)
                             removeInFlightTurnPair()
                             isResponding = false
                             activeStreamTask = nil
@@ -485,24 +562,30 @@ struct CatbirdCopilotSheet: View {
                     }
                 } catch {
                     if streamingAssistantTurnID == assistantTurnID {
-                        removeInFlightTurnPair()
-                        isResponding = false
-                        activeStreamTask = nil
                         if !Task.isCancelled {
+                            restoreFailedPrompt(trimmed, imageID: chosenImageID)
+                            removeInFlightTurnPair()
+                            isResponding = false
+                            activeStreamTask = nil
                             errorMessage = error.localizedDescription
                             if error is CopilotCloudTurnError || error is CopilotCloudUnavailableError {
                                 await refreshCloudStatus()
                             }
+                        } else {
+                            isResponding = false
+                            activeStreamTask = nil
                         }
                     }
                 }
             } else {
+                restoreFailedPrompt(trimmed, imageID: chosenImageID)
                 removeInFlightTurnPair()
                 isResponding = false
                 activeStreamTask = nil
                 errorMessage = "Ask Catbird requires iOS 26 or later."
             }
             #else
+            restoreFailedPrompt(trimmed, imageID: chosenImageID)
             removeInFlightTurnPair()
             isResponding = false
             activeStreamTask = nil
@@ -543,16 +626,76 @@ struct CatbirdCopilotSheet: View {
                 )
             }
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            successMessage = "Action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: context))"
+            let completed = CopilotProposalCoordinator.completedText(for: proposal, context: context)
+            successMessage = completed
+            undoableProposal = (onConfirmedAction == nil && CopilotProposalCoordinator.canUndo(proposal))
+                ? (proposal: proposal, turnID: turnID)
+                : nil
             if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                 turns[idx].proposal = nil
-                turns[idx].proposalOutcome = "Confirmed action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: context))"
+                turns[idx].proposalOutcome = completed
                 await persistCurrentConversation()
             }
         } catch {
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
             errorMessage = error.localizedDescription
         }
+    }
+
+    @MainActor
+    private func undoLastProposal() async {
+        guard !isExecutingProposal, let pending = undoableProposal else { return }
+        guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
+            errorMessage = CopilotProposalError.accountChanged.localizedDescription
+            return
+        }
+        guard let identity = activeHistoryIdentity else { return }
+        isExecutingProposal = true
+        errorMessage = nil
+        defer {
+            if historySession.isCurrent(identity, activeAccountDID: appState.userDID) { isExecutingProposal = false }
+        }
+
+        do {
+            try await CopilotProposalCoordinator.undoConfirmed(
+                pending.proposal,
+                context: context,
+                expectedAccountDID: conversationAccountDID,
+                appState: appState
+            )
+            guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+            let undoneText = CopilotProposalCoordinator.undoCompletedText(for: pending.proposal, context: context)
+            successMessage = undoneText
+            undoableProposal = nil
+            if let idx = turns.firstIndex(where: { $0.id == pending.turnID }) {
+                turns[idx].proposalOutcome = undoneText
+                await persistCurrentConversation()
+            }
+        } catch {
+            guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func restoreFailedPrompt(_ failedPrompt: String, imageID: String?) {
+        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            prompt = failedPrompt
+            selectedImageID = imageID
+        }
+        retryablePrompt = failedPrompt
+        retryableImageID = imageID
+    }
+
+    @MainActor
+    private func retryLastFailedPrompt() {
+        guard let retryPrompt = retryablePrompt else { return }
+        let retryImage = retryableImageID
+        errorMessage = nil
+        retryablePrompt = nil
+        retryableImageID = nil
+        selectedImageID = retryImage
+        Task { await send(promptText: retryPrompt) }
     }
 
     @MainActor
@@ -598,11 +741,30 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func stopGeneration() {
+    private func stopGeneration(preservePartial: Bool = true) {
         activeStreamTask?.cancel()
         activeStreamTask = nil
-        removeInFlightTurnPair()
         isResponding = false
+
+        if preservePartial,
+           let assistantID = streamingAssistantTurnID,
+           let assistantTurn = turns.first(where: { $0.id == assistantID }) {
+            let hasPartialReply = !assistantTurn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasPartialReply {
+                streamingAssistantTurnID = nil
+                streamingUserTurnID = nil
+                Task { await persistCurrentConversation() }
+                return
+            }
+            if let userID = streamingUserTurnID,
+               let userTurn = turns.first(where: { $0.id == userID }),
+               prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                prompt = userTurn.text
+                selectedImageID = userTurn.selectedImageID
+            }
+        }
+
+        removeInFlightTurnPair()
     }
 
     @MainActor
@@ -660,7 +822,7 @@ struct CatbirdCopilotSheet: View {
     }
 
     private func startNewChat() {
-        stopGeneration()
+        stopGeneration(preservePartial: false)
         prompt = ""
         selectedImageID = nil
         conversationID = UUID()
@@ -669,7 +831,10 @@ struct CatbirdCopilotSheet: View {
         turns = []
         isExecutingProposal = false
         errorMessage = nil
+        retryablePrompt = nil
+        retryableImageID = nil
         successMessage = nil
+        undoableProposal = nil
         contextTrimmedNotice = nil
     }
 
@@ -681,7 +846,7 @@ struct CatbirdCopilotSheet: View {
             errorMessage = String(localized: "Cannot load conversation from a different account.", comment: "Error when loading an Ask Catbird conversation belonging to another account.")
             return
         }
-        stopGeneration()
+        stopGeneration(preservePartial: false)
         prompt = ""
         selectedImageID = nil
         conversationID = conversation.id
@@ -690,7 +855,10 @@ struct CatbirdCopilotSheet: View {
         turns = conversation.turns
         isExecutingProposal = false
         errorMessage = nil
+        retryablePrompt = nil
+        retryableImageID = nil
         successMessage = nil
+        undoableProposal = nil
         contextTrimmedNotice = nil
 
         if conversation.context != context && conversation.context.matchesHistoryContext(context) {
@@ -734,14 +902,14 @@ struct CatbirdCopilotSheet: View {
     @MainActor
     private func deleteCurrentConversation() async {
         guard let identity = activeHistoryIdentity else { return }
-        stopGeneration()
+        stopGeneration(preservePartial: false)
         await performHistory(.delete, identity: identity)
     }
 
     @MainActor
     private func clearAllHistory() async {
         guard let identity = activeHistoryIdentity else { return }
-        stopGeneration()
+        stopGeneration(preservePartial: false)
         await performHistory(.clear, identity: identity)
     }
 

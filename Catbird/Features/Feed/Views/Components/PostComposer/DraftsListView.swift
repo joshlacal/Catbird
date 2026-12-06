@@ -5,34 +5,79 @@ import SwiftUI
 /// Sheet for browsing, restoring, and deleting saved post drafts.
 struct DraftsListView: View {
   let appState: AppState
+  var editingSession: SceneComposerEditingSession? = nil
+  var onResumeMinimized: (() -> Void)? = nil
   var onSelectDraft: ((DraftPostViewModel) -> Void)?
 
+  init(
+    appState: AppState,
+    editingSession: SceneComposerEditingSession? = nil,
+    onResumeMinimized: (() -> Void)? = nil,
+    onSelectDraft: ((DraftPostViewModel) -> Void)? = nil
+  ) {
+    self.appState = appState
+    self.editingSession = editingSession
+    self.onResumeMinimized = onResumeMinimized
+    self.onSelectDraft = onSelectDraft
+  }
+
   var body: some View {
-    DraftsListContent(appState: appState, onSelectDraft: onSelectDraft)
-      .applyTheme(appState.themeManager)
+    DraftsListContent(
+      appState: appState,
+      editingSession: editingSession,
+      onResumeMinimized: onResumeMinimized,
+      onSelectDraft: onSelectDraft
+    )
+    .applyTheme(appState.themeManager)
   }
 }
 
 private struct DraftsListContent: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   let appState: AppState
+  let editingSession: SceneComposerEditingSession?
+  let onResumeMinimized: (() -> Void)?
 
   @State private var isLoading = true
   @State private var isSyncing = false
+  @State private var syncEnabled = false
   @State private var draftToDelete: DraftPostViewModel?
   @State private var draftWithUnavailableMedia: DraftPostViewModel?
   @State private var confirmsSync = false
+  @State private var confirmsDiscardMinimized = false
   @State private var draftToCopy: DraftPostViewModel?
 
   var onSelectDraft: ((DraftPostViewModel) -> Void)?
+
+  private var activeSession: SceneComposerEditingSession? {
+    editingSession ?? sceneContext?.composerEditingSession
+  }
+
+  private var minimizedDraft: PostComposerDraft? {
+    guard let session = activeSession, session.hasMinimizedDraft else { return nil }
+    return session.currentDraft
+  }
+
+  private var minimizedSavedDraftID: UUID? {
+    guard let session = activeSession, session.hasMinimizedDraft else { return nil }
+    return session.savedDraftID
+  }
 
   private var drafts: [DraftPostViewModel] {
     appState.composerDraftManager.savedDrafts
   }
 
+  private var displayedSavedDrafts: [DraftPostViewModel] {
+    if let minimizedSavedDraftID {
+      return drafts.filter { $0.id != minimizedSavedDraftID }
+    }
+    return drafts
+  }
+
   private var isSyncEnabled: Bool {
-    appState.composerDraftManager.isDraftSyncEnabled
+    syncEnabled || appState.composerDraftManager.isDraftSyncEnabled
   }
 
   private var syncIssue: String? {
@@ -45,7 +90,7 @@ private struct DraftsListContent: View {
         if isLoading {
           ProgressView()
             .controlSize(.large)
-        } else if drafts.isEmpty {
+        } else if displayedSavedDrafts.isEmpty && minimizedDraft == nil {
           emptyState
         } else {
           draftsList
@@ -59,12 +104,8 @@ private struct DraftsListContent: View {
             dismiss()
           }
         }
-        if isSyncing {
-          ToolbarItem(placement: .confirmationAction) {
-            ProgressView()
-              .controlSize(.small)
-              .accessibilityLabel("Syncing drafts")
-          }
+        ToolbarItem(placement: .primaryAction) {
+          syncToolbarControl
         }
       }
       .confirmationDialog(
@@ -88,6 +129,38 @@ private struct DraftsListContent: View {
         }
       }
       .confirmationDialog(
+        minimizedSavedDraftID != nil ? "Delete Saved Draft?" : "Discard Minimized Draft?",
+        isPresented: $confirmsDiscardMinimized,
+        titleVisibility: .visible
+      ) {
+        if minimizedSavedDraftID != nil {
+          Button("Revert Changes") {
+            revertMinimizedDraft()
+          }
+          Button("Delete Saved Draft", role: .destructive) {
+            discardMinimizedDraft()
+          }
+        } else {
+          Button("Save to Drafts") {
+            saveMinimizedToDrafts()
+          }
+          Button("Discard Draft", role: .destructive) {
+            discardMinimizedDraft()
+          }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        if minimizedSavedDraftID != nil {
+          if isSyncEnabled {
+            Text("Deleting removes this saved draft from this device and all synced devices. Revert Changes keeps the saved draft intact.")
+          } else {
+            Text("Deleting removes this saved draft from this device. Revert Changes keeps the saved draft intact.")
+          }
+        } else {
+          Text("This minimized post hasn’t been saved to Drafts yet.")
+        }
+      }
+      .confirmationDialog(
         "Save a new copy to Bluesky?",
         isPresented: Binding(get: { draftToCopy != nil }, set: { if !$0 { draftToCopy = nil } }),
         titleVisibility: .visible,
@@ -105,6 +178,7 @@ private struct DraftsListContent: View {
           Task {
             isSyncing = true
             await appState.composerDraftManager.enableDraftSync()
+            syncEnabled = appState.composerDraftManager.isDraftSyncEnabled
             isSyncing = false
           }
         }
@@ -124,12 +198,65 @@ private struct DraftsListContent: View {
         Text("You can edit the text here. The original photos and videos stay attached to the Bluesky draft, but cannot be included if you publish from Catbird. Open the originating app to publish with that media.")
       }
       .task(id: appState.userDID) {
+        syncEnabled = appState.composerDraftManager.isDraftSyncEnabled
         await loadDrafts()
       }
       .refreshable {
         await loadDrafts()
       }
     }
+  }
+
+  @ViewBuilder
+  private var syncToolbarControl: some View {
+    if isSyncing {
+      ProgressView()
+        .controlSize(.small)
+        .accessibilityLabel("Syncing drafts")
+    } else {
+      Menu {
+        Section {
+          Text(
+            isSyncEnabled
+              ? (syncIssue ?? String(localized: "Bluesky draft sync is on", comment: "Menu status label when draft sync is active"))
+              : String(localized: "Bluesky draft sync is off", comment: "Menu status label when draft sync is disabled")
+          )
+        }
+        if isSyncEnabled {
+          Button {
+            Task { await syncNow() }
+          } label: {
+            Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+          }
+          Button(role: .destructive) {
+            ExperimentalSettings.shared.draftSyncEnabled = false
+            syncEnabled = false
+          } label: {
+            Label("Turn Off Draft Sync", systemImage: "icloud.slash")
+          }
+        } else {
+          Button {
+            confirmsSync = true
+          } label: {
+            Label("Turn On Draft Sync…", systemImage: "icloud.and.arrow.up")
+          }
+        }
+      } label: {
+        Image(systemName: syncMenuIcon)
+      }
+      .accessibilityLabel(
+        isSyncEnabled
+          ? Text("Draft sync settings, sync on", comment: "Accessibility label for draft sync toolbar menu when sync is enabled")
+          : Text("Draft sync settings, sync off", comment: "Accessibility label for draft sync toolbar menu when sync is disabled")
+      )
+    }
+  }
+
+  private var syncMenuIcon: String {
+    if !isSyncEnabled {
+      return "icloud.slash"
+    }
+    return syncIssue != nil ? "exclamationmark.icloud" : "checkmark.icloud"
   }
 
   private var emptyState: some View {
@@ -146,6 +273,78 @@ private struct DraftsListContent: View {
 
   private var draftsList: some View {
     List {
+      if let minimizedDraft {
+        Section {
+          Button {
+            resumeMinimizedDraft()
+          } label: {
+            MinimizedDraftRow(
+              draft: minimizedDraft,
+              isEditingSavedDraft: minimizedSavedDraftID != nil
+            )
+          }
+          .buttonStyle(.plain)
+          .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+              confirmsDiscardMinimized = true
+            } label: {
+              Label(
+                minimizedSavedDraftID != nil ? "Remove" : "Discard",
+                systemImage: "trash"
+              )
+            }
+            if minimizedSavedDraftID == nil {
+              Button {
+                saveMinimizedToDrafts()
+              } label: {
+                Label("Save", systemImage: "tray.and.arrow.down")
+              }
+              .tint(theme.accentChrome)
+            }
+          }
+          .contextMenu {
+            Button {
+              resumeMinimizedDraft()
+            } label: {
+              Label("Resume Editing", systemImage: "square.and.pencil")
+            }
+            Button {
+              saveMinimizedToDrafts()
+            } label: {
+              Label(
+                minimizedSavedDraftID != nil ? "Save Changes" : "Save to Drafts",
+                systemImage: "tray.and.arrow.down"
+              )
+            }
+            if minimizedSavedDraftID != nil {
+              Button {
+                revertMinimizedDraft()
+              } label: {
+                Label("Revert Changes", systemImage: "arrow.uturn.backward")
+              }
+            }
+            Button(role: .destructive) {
+              confirmsDiscardMinimized = true
+            } label: {
+              Label(
+                minimizedSavedDraftID != nil ? "Delete Saved Draft" : "Discard Draft",
+                systemImage: "trash"
+              )
+            }
+          }
+        } header: {
+          Text("In Progress")
+        } footer: {
+          Text(
+            minimizedSavedDraftID != nil
+              ? "Minimized in the composer. Tap to resume, or swipe to save, revert, or delete."
+              : "Minimized in the composer on this device. Save it to keep it in your Drafts library."
+          )
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.tertiary))
+        }
+      }
+
       if !isSyncEnabled {
         Section {
           Button {
@@ -178,49 +377,59 @@ private struct DraftsListContent: View {
         }
       }
 
-      Section {
-        ForEach(drafts) { draft in
-          Button {
-            selectDraft(draft)
-          } label: {
-            DraftRow(draft: draft, isSyncEnabled: isSyncEnabled)
-          }
-          .buttonStyle(.plain)
-          .alignmentGuide(.listRowSeparatorLeading) { dimensions in
-            dimensions[.leading]
-          }
-          .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-              draftToDelete = draft
-            } label: {
-              Label("Delete", systemImage: "trash")
-            }
-          }
-          .contextMenu {
-            if draft.canSyncToBluesky,
-               draft.recoveryReason != nil || draft.syncIssue != nil || draft.isLocalOnly {
-              Button("Save New Copy to Bluesky", systemImage: "icloud.and.arrow.up") {
-                draftToCopy = draft
-              }
-              .disabled(!isSyncEnabled)
-            }
+      if !displayedSavedDrafts.isEmpty {
+        Section {
+          ForEach(displayedSavedDrafts) { draft in
             Button {
               selectDraft(draft)
             } label: {
-              Label("Open in Composer", systemImage: "square.and.pencil")
+              DraftRow(
+                draft: draft,
+                isSyncEnabled: isSyncEnabled,
+                isCurrentlyOpen: activeSession?.savedDraftID == draft.id && activeSession?.isMinimized == false
+              )
             }
-            Button(role: .destructive) {
-              draftToDelete = draft
-            } label: {
-              Label("Delete", systemImage: "trash")
+            .buttonStyle(.plain)
+            .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+              dimensions[.leading]
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              Button(role: .destructive) {
+                draftToDelete = draft
+              } label: {
+                Label("Delete", systemImage: "trash")
+              }
+            }
+            .contextMenu {
+              if draft.canSyncToBluesky,
+                 draft.recoveryReason != nil || draft.syncIssue != nil || draft.isLocalOnly {
+                Button("Save New Copy to Bluesky", systemImage: "icloud.and.arrow.up") {
+                  draftToCopy = draft
+                }
+                .disabled(!isSyncEnabled)
+              }
+              Button {
+                selectDraft(draft)
+              } label: {
+                Label("Open in Composer", systemImage: "square.and.pencil")
+              }
+              Button(role: .destructive) {
+                draftToDelete = draft
+              } label: {
+                Label("Delete", systemImage: "trash")
+              }
             }
           }
-        }
-      } footer: {
-        if isSyncEnabled {
-          Text("Drafts sync with your Bluesky account. Photos and videos stay in the app and installation where they were added, even on the same phone.")
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(theme.text(.tertiary))
+        } header: {
+          if minimizedDraft != nil {
+            Text("Saved Drafts")
+          }
+        } footer: {
+          if isSyncEnabled {
+            Text("Drafts sync with your Bluesky account. Photos and videos stay in the app and installation where they were added, even on the same phone.")
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.tertiary))
+          }
         }
       }
     }
@@ -266,9 +475,58 @@ private struct DraftsListContent: View {
     }
   }
 
+  private func resumeMinimizedDraft() {
+    if let onResumeMinimized {
+      onResumeMinimized()
+      dismiss()
+      return
+    }
+    guard let session = activeSession, let claim = session.activeClaim, let sceneContext else {
+      dismiss()
+      return
+    }
+    dismiss()
+    Task { @MainActor in
+      // Allow the Drafts sheet dismissal to finish before presenting the composer.
+      try? await Task.sleep(for: .milliseconds(250))
+      guard session.isCurrent(claim) else { return }
+      sceneContext.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
+    }
+  }
+
+  private func saveMinimizedToDrafts() {
+    guard let session = activeSession, let snapshot = session.snapshot() else { return }
+    do {
+      _ = try session.stash(snapshot)
+    } catch {
+      appState.toastManager.show(
+        ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
+      )
+    }
+  }
+
+  private func revertMinimizedDraft() {
+    guard let session = activeSession, let claim = session.activeClaim else { return }
+    _ = session.revert(claim: claim)
+  }
+
+  private func discardMinimizedDraft() {
+    guard let session = activeSession, let claim = session.activeClaim else { return }
+    _ = session.discard(claim: claim)
+  }
+
+  @MainActor
+  private func syncNow() async {
+    guard appState.composerDraftManager.isDraftSyncEnabled else { return }
+    isSyncing = true
+    defer { isSyncing = false }
+    await appState.composerDraftManager.performRemoteSync()
+  }
+
   @MainActor
   private func loadDrafts() async {
     await appState.composerDraftManager.loadSavedDrafts()
+    syncEnabled = appState.composerDraftManager.isDraftSyncEnabled
     isLoading = false
 
     guard appState.composerDraftManager.isDraftSyncEnabled else { return }
@@ -279,6 +537,107 @@ private struct DraftsListContent: View {
 
   private func deleteDraft(_ draft: DraftPostViewModel) {
     appState.composerDraftManager.deleteSavedDraft(draft.id)
+  }
+}
+
+// MARK: - Minimized Draft Row
+
+private struct MinimizedDraftRow: View {
+  @Environment(\.catbirdTheme) private var theme
+  let draft: PostComposerDraft
+  let isEditingSavedDraft: Bool
+
+  private var previewText: String {
+    DraftPost.previewText(for: draft).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var hasBodyText: Bool {
+    !draft.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || draft.threadEntries.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  }
+
+  private var thumbnailURL: URL? {
+    let images = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
+    return images.compactMap { $0.rawImageURLString.flatMap(URL.init(string:)) }.first
+  }
+
+  private var mediaCount: Int {
+    let images = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
+    let videos = ([draft.videoItem] + draft.threadEntries.map(\.videoItem)).compactMap { $0 }
+    let gifs = ([draft.selectedGif] + draft.threadEntries.map(\.selectedGif)).compactMap { $0 }
+    return images.count + videos.count + gifs.count
+  }
+
+  private var hasVideo: Bool {
+    draft.videoItem != nil || draft.threadEntries.contains(where: { $0.videoItem != nil })
+  }
+
+  var body: some View {
+    HStack(alignment: .top, spacing: Space.md) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        if !previewText.isEmpty {
+          Text(previewText)
+            .appFont(AppTextRole.body)
+            .lineLimit(3)
+            .foregroundStyle(hasBodyText ? theme.text(.primary) : theme.text(.secondary))
+            .multilineTextAlignment(.leading)
+        }
+
+        FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
+          CatbirdBadge(
+            Text(LocalizedStringResource("Minimized", comment: "Badge on an active minimized draft pinned at the top of Drafts")),
+            systemImage: "square.and.pencil",
+            tone: .accent
+          )
+          if isEditingSavedDraft {
+            CatbirdBadge(
+              Text(LocalizedStringResource("Saved Draft", comment: "Badge showing a minimized draft is editing a saved draft")),
+              systemImage: "doc.text",
+              tone: .info
+            )
+          }
+          if let circleName = draft.circleDestination?.name {
+            CatbirdBadge(Text(verbatim: circleName), systemImage: "person.2.fill", tone: .accent)
+          }
+          if draft.parentPostURI != nil || draft.threadEntries.first?.parentPostURI != nil {
+            CatbirdBadge(
+              Text(LocalizedStringResource("Reply", comment: "Badge on a draft indicating it is a reply")),
+              systemImage: "arrowshape.turn.up.left",
+              tone: .neutral
+            )
+          }
+          if draft.quotedPostURI != nil || draft.threadEntries.first?.quotedPostURI != nil {
+            CatbirdBadge(
+              Text(LocalizedStringResource("Quote", comment: "Badge on a draft indicating it quotes another post")),
+              systemImage: "quote.opening",
+              tone: .neutral
+            )
+          }
+          if draft.isThreadMode && draft.threadEntries.count > 1 {
+            CatbirdBadge(
+              Text(LocalizedStringResource("Thread · \(draft.threadEntries.count) posts", comment: "Badge on a draft indicating a multi-post thread")),
+              systemImage: "text.line.first.and.arrowtriangle.forward",
+              tone: .neutral
+            )
+          }
+        }
+
+        Text("Tap to resume editing")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.accentText)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      if let thumbnailURL {
+        DraftThumbnail(
+          url: thumbnailURL,
+          extraCount: max(0, mediaCount - 1),
+          showsVideoGlyph: hasVideo
+        )
+      }
+    }
+    .padding(.vertical, Space.xs)
+    .contentShape(Rectangle())
   }
 }
 
@@ -310,6 +669,7 @@ private struct DraftRow: View {
   @Environment(\.catbirdTheme) private var theme
   let draft: DraftPostViewModel
   let isSyncEnabled: Bool
+  var isCurrentlyOpen: Bool = false
 
   private var displayPreview: String {
     draft.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -366,13 +726,20 @@ private struct DraftRow: View {
   }
 
   private var hasBadges: Bool {
-    draft.circleName != nil || draft.isReply || draft.isQuote || draft.isThread
+    isCurrentlyOpen || draft.circleName != nil || draft.isReply || draft.isQuote || draft.isThread
       || draft.remoteMediaDeviceName != nil
       || (draft.hasMedia && draft.thumbnailURLs.isEmpty)
   }
 
   private var badgeRow: some View {
     FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
+      if isCurrentlyOpen {
+        CatbirdBadge(
+          Text(LocalizedStringResource("Open Now", comment: "Badge indicating a saved draft is currently open in the composer")),
+          systemImage: "pencil",
+          tone: .accent
+        )
+      }
       if let circleName = draft.circleName {
         CatbirdBadge(Text(verbatim: circleName), systemImage: "person.2.fill", tone: .accent)
       }

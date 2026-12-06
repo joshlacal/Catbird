@@ -26,13 +26,16 @@ enum SmartFilterRuleCompiler {
     static func compileDeterministically(
         _ rawText: String,
         accountDID: String,
-        targetActorDID: String
+        targetActorDID: String,
+        preferredAction: FeedFilterAction? = nil,
+        existingID: UUID? = nil
     ) throws -> FeedFilterRule {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw SmartFilterCompilerError.emptyRule }
         let normalized = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
 
-        let action: FeedFilterAction = normalized.contains("collapse") ? .collapse : .hide
+        let inferredAction: FeedFilterAction = normalized.contains("collapse") ? .collapse : .hide
+        let action = preferredAction ?? inferredAction
         var roles: Set<FeedFilterActorRole> = [.contentAuthor]
         var kinds: Set<FeedFilterPostKind> = []
         var alternatives: [SemanticPredicate] = []
@@ -81,6 +84,7 @@ enum SmartFilterRuleCompiler {
         }
 
         return FeedFilterRule(
+            id: existingID ?? UUID(),
             accountDID: accountDID,
             rawText: text,
             targetActorDID: targetActorDID,
@@ -89,6 +93,95 @@ enum SmartFilterRuleCompiler {
             semanticGroups: alternatives.isEmpty ? [] : [SemanticPredicateGroup(alternatives: alternatives)],
             action: action
         )
+    }
+
+    /// Plain-language breakdown of every structural and semantic predicate in `rule`.
+    static func predicateDescriptions(for rule: FeedFilterRule) -> [String] {
+        var lines: [String] = []
+
+        let actionLabel: String
+        switch rule.effectiveAction {
+        case .hide:
+            actionLabel = String(localized: "Action: Hide matching posts in Home", comment: "Smart Filter predicate breakdown line for Hide action")
+        case .collapse:
+            if rule.action == .hide {
+                actionLabel = String(localized: "Action: Collapse in Home (behavioral rules always collapse)", comment: "Smart Filter predicate breakdown line when behavioral predicate forces Collapse")
+            } else {
+                actionLabel = String(localized: "Action: Collapse matching posts in Home", comment: "Smart Filter predicate breakdown line for Collapse action")
+            }
+        }
+        lines.append(actionLabel)
+
+        let kindNames = rule.postKinds
+            .sorted { $0.rawValue < $1.rawValue }
+            .map { kind -> String in
+                switch kind {
+                case .original: return String(localized: "Original posts", comment: "Smart Filter post kind label")
+                case .reply: return String(localized: "Replies", comment: "Smart Filter post kind label")
+                case .quote: return String(localized: "Quote posts", comment: "Smart Filter post kind label")
+                case .repost: return String(localized: "Reposts", comment: "Smart Filter post kind label")
+                }
+            }
+        if !kindNames.isEmpty {
+            lines.append(
+                String(
+                    localized: "Post types: \(kindNames.formatted())",
+                    comment: "Smart Filter predicate breakdown line listing matched post kinds"
+                )
+            )
+        }
+
+        if rule.actorRoles == [.repostActor] {
+            lines.append(String(localized: "Applies when: Reposted by this account", comment: "Smart Filter actor role description"))
+        } else {
+            lines.append(String(localized: "Applies when: Written by this account", comment: "Smart Filter actor role description"))
+        }
+
+        for group in rule.semanticGroups {
+            let groupLabels = group.alternatives.map { predicate -> String in
+                switch predicate {
+                case .topic(let topic):
+                    return String(localized: "Topic “\(topic)”", comment: "Smart Filter topic predicate label")
+                case .tone(let tone):
+                    return String(localized: "Tone: \(toneLabel(tone))", comment: "Smart Filter tone predicate label")
+                case .behavior(let behavior):
+                    return String(localized: "Behavior: \(behaviorLabel(behavior))", comment: "Smart Filter behavior predicate label")
+                }
+            }
+            if !groupLabels.isEmpty {
+                lines.append(
+                    String(
+                        localized: "Matches: \(groupLabels.formatted(.list(type: .or)))",
+                        comment: "Smart Filter semantic match condition line"
+                    )
+                )
+            }
+        }
+
+        return lines
+    }
+
+    private static func toneLabel(_ tone: SemanticTone) -> String {
+        switch tone {
+        case .anger: return String(localized: "Anger", comment: "Smart Filter tone label")
+        case .hostility: return String(localized: "Hostility", comment: "Smart Filter tone label")
+        case .contempt: return String(localized: "Contempt", comment: "Smart Filter tone label")
+        case .distress: return String(localized: "Distress", comment: "Smart Filter tone label")
+        case .sadness: return String(localized: "Sadness", comment: "Smart Filter tone label")
+        case .fear: return String(localized: "Fear", comment: "Smart Filter tone label")
+        case .positive: return String(localized: "Positive", comment: "Smart Filter tone label")
+        case .neutral: return String(localized: "Neutral", comment: "Smart Filter tone label")
+        }
+    }
+
+    private static func behaviorLabel(_ behavior: ObservablePostBehavior) -> String {
+        switch behavior {
+        case .hostility: return String(localized: "Hostility", comment: "Smart Filter behavior label")
+        case .personalInsult: return String(localized: "Personal insults", comment: "Smart Filter behavior label")
+        case .activeConflict: return String(localized: "Active conflict", comment: "Smart Filter behavior label")
+        case .sarcasm: return String(localized: "Sarcasm", comment: "Smart Filter behavior label")
+        case .solicitation: return String(localized: "Solicitation", comment: "Smart Filter behavior label")
+        }
     }
 
     static func confirmationSummary(for rule: FeedFilterRule, actorName: String) -> String {

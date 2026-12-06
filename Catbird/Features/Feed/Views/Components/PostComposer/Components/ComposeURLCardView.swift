@@ -36,19 +36,31 @@ extension URLCardResponse {
 
 // Replace URLCardView with this adapter for ExternalEmbedView
 struct ComposeURLCardView: View {
+  @Environment(\.catbirdTheme) private var theme
   let card: URLCardResponse
   let onRemove: () -> Void
   let willBeUsedAsEmbed: Bool
   var onRemoveURLFromText: (() -> Void)?
+  var urlPresentInText: Bool = true
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       cardPreview
+
+      if let removeURLAction = onRemoveURLFromText, willBeUsedAsEmbed, urlPresentInText {
+        CatbirdChip(
+          title: Text("Hide URL in text"),
+          systemImage: "text.badge.minus",
+          size: .sm,
+          action: removeURLAction
+        )
+        .accessibilityHint("Removes the link text from your post while keeping this preview card")
+      }
 
       if !willBeUsedAsEmbed {
         Text("Link previews aren’t posted with photos, videos or GIFs.")
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
       }
     }
   }
@@ -67,33 +79,14 @@ struct ComposeURLCardView: View {
       .accessibilityLabel("Link preview")
       .opacity(willBeUsedAsEmbed ? 1 : 0.5)
 
-      VStack(alignment: .trailing, spacing: 4) {
-        // Button to remove URL from text but keep card
-//        if let removeURLAction = onRemoveURLFromText, willBeUsedAsEmbed {
-//          Button(action: removeURLAction) {
-//            Label("Remove link from text", systemImage: "text.badge.minus")
-//              .labelStyle(.iconOnly)
-//              .appFont(AppTextRole.body)
-//              .foregroundStyle(.white)
-//              .padding(6)
-//              .background(
-//                Circle()
-//                  .fill(Color.accentColor)
-//              )
-//          }
-//          .help("Remove URL from text but keep embed card")
-//        }
-
-        CatbirdIconButton(
-          systemImage: "xmark",
-          label: "Remove Link Preview",
-          kind: .glass,
-          size: .sm,
-          action: onRemove
-        )
-        .padding(Space.xs)
-      }
-      .padding(4)
+      CatbirdIconButton(
+        systemImage: "xmark",
+        label: "Remove Link Preview",
+        kind: .glass,
+        size: .sm,
+        action: onRemove
+      )
+      .padding(Space.sm)
     }
   }
 }

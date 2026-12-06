@@ -17,6 +17,7 @@ struct MediaGalleryView: View {
     let maxImagesAllowed: Int
     let onAddMore: () -> Void
     var onRetry: ((UUID) -> Void)? = nil
+    var onEditImage: ((UUID) -> Void)? = nil
     /// The composer's removal (PostComposerViewModel.removeMediaItem). Without it the gallery
     /// only edits its binding.
     var onRemove: ((UUID) -> Void)? = nil
@@ -30,11 +31,12 @@ struct MediaGalleryView: View {
     var onExternalImageDrop: (([Data]) -> Void)? = nil
     #endif
 
+    @Environment(\.catbirdTheme) private var theme
     @State private var draggingId: UUID?
     @State private var isExternalTargeted: Bool = false
     
     private let itemSize: CGFloat = 100
-    private let spacing: CGFloat = 12
+    private let spacing: CGFloat = Space.md
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -52,90 +54,86 @@ struct MediaGalleryView: View {
             .padding(.horizontal)
             
             // Image gallery
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: spacing) {
-                    // Existing media items
-                    ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
-                        VStack(spacing: 6) {
-                            MediaItemView(
-                                item: item,
-                                onRemove: { removeMediaItem(withId: item.id) },
-                                onEditAlt: { beginEditingAltText(for: item.id) },
-                                onRetry: onRetry.map { retry in { retry(item.id) } }
-                            )
-                            .draggable(item.id.uuidString)
-                            .dropDestination(for: String.self) { items, _ in
-                                guard let idStr = items.first,
-                                      let sourceIndex = mediaItems.firstIndex(where: { $0.id.uuidString == idStr }) else { return false }
-                                if let onReorder = onReorder {
-                                    onReorder(sourceIndex, index)
-                                } else {
-                                    reorderLocal(from: sourceIndex, to: index)
-                                }
-                                return true
-                            }
-                            #if os(iOS)
-                            .onDrop(of: [UTType.image], isTargeted: $isExternalTargeted) { providers in
-                                guard let onExternalImageDrop = onExternalImageDrop else { return false }
-                                // Completion handlers run on arbitrary queues, so collect behind a lock.
-                                let collected = DroppedImageDataCollector()
-                                let group = DispatchGroup()
-                                for p in providers {
-                                    group.enter()
-                                    p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                                        if let data = data { collected.append(data) }
-                                        group.leave()
+            ScrollViewReader { horizontalProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: spacing) {
+                        // Existing media items
+                        ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
+                            VStack(spacing: Space.xs) {
+                                MediaItemView(
+                                    item: item,
+                                    onRemove: { removeMediaItem(withId: item.id) },
+                                    onEditAlt: { beginEditingAltText(for: item.id) },
+                                    onEditImage: onEditImage.map { edit in { edit(item.id) } },
+                                    onRetry: onRetry.map { retry in { retry(item.id) } }
+                                )
+                                .draggable(item.id.uuidString)
+                                .dropDestination(for: String.self) { items, _ in
+                                    guard let idStr = items.first,
+                                          let sourceIndex = mediaItems.firstIndex(where: { $0.id.uuidString == idStr }) else { return false }
+                                    if let onReorder = onReorder {
+                                        onReorder(sourceIndex, index)
+                                    } else {
+                                        reorderLocal(from: sourceIndex, to: index)
                                     }
+                                    return true
                                 }
-                                group.notify(queue: .main) {
-                                    let room = max(0, maxImagesAllowed - mediaItems.count)
-                                    let datas = Array(collected.values.prefix(room))
-                                    if !datas.isEmpty { onExternalImageDrop(datas) }
-                                }
-                                return true
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                if isExternalTargeted {
-                                    Image(systemName: "plus.circle.fill")
-                                        .foregroundStyle(Color.accentColor)
-                                        .padding(6)
-                                }
-                            }
-                            #endif
-                            HStack(spacing: 0) {
-                                if let onMoveLeft = onMoveLeft {
-                                    Button(action: { onMoveLeft(item.id) }) { galleryControlIcon("arrow.backward") }
-                                        .accessibilityLabel(Text("Move Earlier", comment: "Accessibility label to move an attached photo earlier in the gallery order"))
-                                }
-                                if let onMoveRight = onMoveRight {
-                                    Button(action: { onMoveRight(item.id) }) { galleryControlIcon("arrow.forward") }
-                                        .accessibilityLabel(Text("Move Later", comment: "Accessibility label to move an attached photo later in the gallery order"))
-                                }
-                                if let onCropSquare = onCropSquare {
-                                    Button(action: { onCropSquare(item.id) }) { galleryControlIcon("crop") }
-                                        .accessibilityLabel("Crop to Square")
+                                .modifier(
+                                    ExternalImageDropModifier(
+                                        maxImagesAllowed: maxImagesAllowed,
+                                        currentCount: mediaItems.count,
+                                        isTargeted: $isExternalTargeted,
+                                        onExternalImageDrop: externalDropHandler
+                                    )
+                                )
+                                if mediaItems.count > 1 && (onMoveLeft != nil || onMoveRight != nil) {
+                                    HStack(spacing: Space.xs) {
+                                        if let onMoveLeft {
+                                            Button(action: { onMoveLeft(item.id) }) { galleryControlIcon("arrow.backward") }
+                                                .disabled(index == 0)
+                                                .accessibilityLabel(Text("Move Earlier", comment: "Accessibility label to move an attached photo earlier in the gallery order"))
+                                        }
+                                        if let onMoveRight {
+                                            Button(action: { onMoveRight(item.id) }) { galleryControlIcon("arrow.forward") }
+                                                .disabled(index == mediaItems.count - 1)
+                                                .accessibilityLabel(Text("Move Later", comment: "Accessibility label to move an attached photo later in the gallery order"))
+                                        }
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .appFont(AppTextRole.caption2)
+                                    .foregroundStyle(theme.text(.secondary))
                                 }
                             }
-                            .buttonStyle(.borderless)
-                            .appFont(AppTextRole.caption2)
-                            .foregroundStyle(.secondary)
+                            .id(item.id)
+                        }
+                        
+                        // Paste button (if clipboard has media and we can add more)
+                        if canAddMoreMedia && hasClipboardMedia, let onPaste = onPaste {
+                            pasteButton(action: onPaste)
+                        }
+                        
+                        // Add more button
+                        if canAddMoreMedia {
+                            addMoreButton
                         }
                     }
-                    
-                    // Paste button (if clipboard has media and we can add more)
-                    if canAddMoreMedia && hasClipboardMedia, let onPaste = onPaste {
-                        pasteButton(action: onPaste)
-                    }
-                    
-                    // Add more button
-                    if canAddMoreMedia {
-                        addMoreButton
-                    }
+                    .padding(.horizontal, Space.lg)
                 }
-                .padding(.horizontal)
+                .scrollClipDisabled()
+                .onChange(of: mediaItems.count) { oldCount, newCount in
+                    guard newCount > oldCount, let latestID = mediaItems.last?.id else { return }
+                    horizontalProxy.scrollTo(latestID, anchor: .trailing)
+                }
             }
-            .frame(height: itemSize + 8) // Add a bit of padding
         }
+    }
+
+    private var externalDropHandler: (([Data]) -> Void)? {
+        #if os(iOS)
+        onExternalImageDrop
+        #else
+        nil
+        #endif
     }
     
     /// Button to paste media from clipboard
@@ -196,9 +194,8 @@ struct MediaGalleryView: View {
     }
 
     private func galleryControlIcon(_ systemName: String) -> some View {
-        // Three controls share the 100 pt thumbnail width; keep each a full 44 pt tall.
         Image(systemName: systemName)
-            .frame(minWidth: 33, minHeight: 44)
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
     }
 
@@ -208,6 +205,46 @@ struct MediaGalleryView: View {
               mediaItems.indices.contains(destinationIndex) else { return }
         let item = mediaItems.remove(at: sourceIndex)
         mediaItems.insert(item, at: destinationIndex)
+    }
+}
+
+private struct ExternalImageDropModifier: ViewModifier {
+    let maxImagesAllowed: Int
+    let currentCount: Int
+    @Binding var isTargeted: Bool
+    let onExternalImageDrop: (([Data]) -> Void)?
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .onDrop(of: [UTType.image], isTargeted: $isTargeted) { providers in
+                guard let onExternalImageDrop else { return false }
+                let collected = DroppedImageDataCollector()
+                let group = DispatchGroup()
+                for p in providers {
+                    group.enter()
+                    p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                        if let data { collected.append(data) }
+                        group.leave()
+                    }
+                }
+                group.notify(queue: .main) {
+                    let room = max(0, maxImagesAllowed - currentCount)
+                    let datas = Array(collected.values.prefix(room))
+                    if !datas.isEmpty { onExternalImageDrop(datas) }
+                }
+                return true
+            }
+            .overlay(alignment: .topTrailing) {
+                if isTargeted {
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .padding(Space.xs)
+                }
+            }
+        #else
+        content
+        #endif
     }
 }
 

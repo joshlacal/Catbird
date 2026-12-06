@@ -17,77 +17,28 @@ extension PostComposerViewUIKit {
       VStack(spacing: 0) {
         ForEach(Array(vm.threadEntries.enumerated()), id: \.element.id) { index, entry in
           VStack(spacing: 6) {
-            HStack(alignment: .top, spacing: 12) {
-              VStack(spacing: 4) {
-                // Use UIKit avatar view for consistency
-                Button(action: {
-                  pcThreadLogger.info("PostComposerThread: Avatar tapped in thread entry - opening account switcher")
-                  if hasContent(vm: vm) {
-                    vm.saveDraftIfNeeded()
-                  }
-                  accountSwitchSnapshot = vm.captureEditingSnapshot()
-                  showingAccountSwitcher = accountSwitchSnapshot != nil
-                }) {
-                  #if os(iOS)
-                  UIKitAvatarView(
-                    did: appState.userDID,
-                    client: appState.atProtoClient,
-                    size: Self.composerAvatarSize,
-                    avatarURL: appState.currentUserProfile?.finalAvatarURL()
-                  )
-                  .frame(width: Self.composerAvatarSize, height: Self.composerAvatarSize)
-                  #else
-                  if let profile = appState.currentUserProfile, let avatarURL = profile.avatar {
-                    AsyncImage(url: URL(string: avatarURL.description)) { image in
-                      image.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: {
-                      Circle().fill(Color.systemGray5)
-                    }
-                    .frame(width: Self.composerAvatarSize, height: Self.composerAvatarSize)
-                    .clipShape(Circle())
-                  } else {
-                    Circle()
-                      .fill(Color.systemGray5)
-                      .frame(width: Self.composerAvatarSize, height: Self.composerAvatarSize)
-                  }
-                  #endif
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Switch account")
-                .disabled(hasPendingMediaIntent)
+            HStack(alignment: .top, spacing: Space.md) {
+              VStack(spacing: Space.xs) {
+                composerAvatarButton(vm: vm, size: Self.composerAvatarSize)
               }
 
               if index == vm.currentThreadIndex {
                 activeThreadEntry(vm: vm)
               } else {
-                inactiveThreadEntry(entry: entry, vm: vm)
+                inactiveThreadEntry(entry: entry, index: index, vm: vm)
               }
 
               if vm.threadEntries.count > 1 {
-                Button(action: {
-                  pcThreadLogger.info("PostComposerThread: Removing thread entry at index \(index)")
-                  vm.removeThreadEntry(at: index)
-                }) {
-                  Image(systemName: "xmark.circle.fill")
-                    .appFont(size: 20)
-                    .foregroundStyle(.white, Color.systemGray3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, -10)
-                .padding(.trailing, -12)
-                .accessibilityLabel(Text("Remove Post \(index + 1)", comment: "Accessibility label to remove a numbered post from a thread; variable is 1-based post number"))
-                .disabled(hasPendingMediaIntent)
+                threadEntryControls(entry: entry, index: index, vm: vm)
               }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, index == 0 ? 12 : 4)
+            .padding(.horizontal, Space.lg)
+            .padding(.top, index == 0 ? Space.md : Space.xs)
             .contentShape(Rectangle())
             .onTapGesture {
               guard !hasPendingMediaIntent else { return }
               pcThreadLogger.info("PostComposerThread: Switching to thread entry at index \(index)")
-              withAnimation(.easeInOut(duration: 0.2)) {
+              Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
                 vm.updateCurrentThreadEntry()
                 vm.currentThreadIndex = index
                 vm.loadEntryState()
@@ -137,6 +88,63 @@ extension PostComposerViewUIKit {
   }
 
   @ViewBuilder
+  private func threadEntryControls(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) -> some View {
+    HStack(spacing: 0) {
+      if vm.threadEntries.count > 1 {
+        Button {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+            vm.moveThreadEntry(from: index, direction: -1)
+          }
+        } label: {
+          Image(systemName: "chevron.up")
+            .catbirdSymbol(.compact)
+            .foregroundStyle(index > 0 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(index == 0 || hasPendingMediaIntent)
+        .accessibilityLabel(Text("Move Post \(index + 1) Up", comment: "Accessibility label to move a numbered thread post earlier"))
+
+        Button {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+            vm.moveThreadEntry(from: index, direction: 1)
+          }
+        } label: {
+          Image(systemName: "chevron.down")
+            .catbirdSymbol(.compact)
+            .foregroundStyle(index < vm.threadEntries.count - 1 ? catbirdTheme.text(.secondary) : catbirdTheme.text(.disabled))
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(index >= vm.threadEntries.count - 1 || hasPendingMediaIntent)
+        .accessibilityLabel(Text("Move Post \(index + 1) Down", comment: "Accessibility label to move a numbered thread post later"))
+      }
+
+      Button(action: {
+        pcThreadLogger.info("PostComposerThread: Remove tapped for thread entry at index \(index)")
+        if isThreadEntryNonEmpty(entry, at: index, vm: vm) {
+          pendingRemoveThreadIndex = index
+        } else {
+          vm.removeThreadEntry(at: index)
+        }
+      }) {
+        Image(systemName: "xmark.circle.fill")
+          .catbirdSymbol(.row)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(Text("Remove Post \(index + 1)", comment: "Accessibility label to remove a numbered post from a thread; variable is 1-based post number"))
+      .disabled(hasPendingMediaIntent)
+    }
+    .padding(.top, -Space.sm)
+    .padding(.trailing, -Space.md)
+  }
+
+  @ViewBuilder
   private func activeThreadEntry(vm: PostComposerViewModel) -> some View {
       let minHeight = editorMinHeight(vm: vm)
       RichEditorContainer(
@@ -144,7 +152,10 @@ extension PostComposerViewUIKit {
           get: { vm.richAttributedText },
           set: { vm.richAttributedText = $0 }
         ),
-        linkFacets: $linkFacets,
+        linkFacets: Binding(
+          get: { vm.activeLinkFacets },
+          set: { vm.activeLinkFacets = $0 }
+        ),
         pendingSelectionRange: $pendingSelectionRange,
         placeholder: String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
       onMediaPasted: { attachPastedImages($0, to: vm) },
@@ -153,7 +164,7 @@ extension PostComposerViewUIKit {
       },
       onTextChanged: { attrString, cursorPos in
         vm.updateFromAttributedText(attrString, cursorPosition: cursorPos)
-        vm.updateManualLinkFacets(from: linkFacets)
+        vm.updateManualLinkFacets(from: vm.activeLinkFacets)
       },
       onLinkCreationRequested: { text, range in
         pcThreadLogger.info("PostComposerThread: Link creation requested in thread entry - text: '\(text)', range: \(range)")
@@ -163,12 +174,9 @@ extension PostComposerViewUIKit {
       focusOnAppear: false,
       focusActivationID: activeEditorFocusID,
       onPhotosAction: { presentPhotoPicker(vm: vm) },
-      onVideoAction: { videoPickerVisible = true },
-      onAudioAction: {
-        if vm.pendingAudioURL != nil { showingAudioVisualizerPreview = true }
-        else { showingAudioRecorder = true }
-      },
-      onGifAction: { showingGifPicker = true },
+      onVideoAction: { requestSingleMediaAction(.video, vm: vm) },
+      onAudioAction: { requestSingleMediaAction(.audio, vm: vm) },
+      onGifAction: { requestSingleMediaAction(.gif, vm: vm) },
       onLabelsAction: { showingLabelSelector = true },
       onThreadgateAction: { showingThreadgate = true },
       onLanguageAction: { showingLanguagePicker = true },
@@ -211,21 +219,36 @@ extension PostComposerViewUIKit {
   }
 
   @ViewBuilder
-  private func inactiveThreadEntry(entry: ThreadEntry, vm: PostComposerViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let profile = appState.currentUserProfile {
-        Text(profile.displayName ?? profile.handle.description)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.semibold)
+  private func inactiveThreadEntry(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) -> some View {
+    let remaining = vm.maxCharacterCount - entry.text.count
+    let isMissingAltText = appState.appSettings.requireAltText
+      && PostComposerAltTextRequirement.hasMissingAltText(
+        imageAltTexts: entry.mediaItems.map(\.altText),
+        videoAltText: entry.videoItem?.altText
+      )
+    let entryTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
+    let showsCharPill = remaining <= 40
+
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        if let profile = appState.currentUserProfile {
+          Text(profile.displayName ?? profile.handle.description)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .lineLimit(1)
+        }
+        Text("Post \(index + 1)", comment: "Numbered post indicator on an inactive thread post; variable is 1-based post number")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.tertiary))
       }
 
       Group {
         if entry.text.isEmpty {
           Text("Write post…", comment: "Placeholder for an empty post in a thread")
-            .foregroundColor(.secondary)
+            .foregroundStyle(catbirdTheme.text(.secondary))
         } else {
           Text(entry.text)
-            .foregroundColor(.primary)
+            .foregroundStyle(catbirdTheme.text(.primary))
         }
       }
       .appFont(AppTextRole.body)
@@ -233,14 +256,45 @@ extension PostComposerViewUIKit {
       .lineLimit(6)
       .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
 
-      if entry.text.count > vm.maxCharacterCount {
-        let over = entry.text.count - vm.maxCharacterCount
-        Text("\(over) characters over the limit", comment: "Validation message when a thread post exceeds character limit; variable is number of extra characters")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(Color.red)
+      if showsCharPill || isMissingAltText || !entryTags.isEmpty || !entry.selectedLanguages.isEmpty {
+        FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
+          if remaining < 0 {
+            let over = -remaining
+            CatbirdBadge(
+              Text("\(over) over", comment: "Compact status badge showing how many characters over the limit a thread post is"),
+              systemImage: "exclamationmark.circle.fill",
+              tone: .danger
+            )
+          } else if showsCharPill {
+            CatbirdBadge(
+              Text("\(remaining) left", comment: "Compact status badge showing remaining characters on a thread post near the limit"),
+              tone: .warning
+            )
+          }
+
+          if isMissingAltText {
+            CatbirdBadge(
+              Text("Alt missing", comment: "Compact status badge on an inactive thread post missing required alt text"),
+              systemImage: "exclamationmark.triangle",
+              tone: .warning
+            )
+          }
+
+          ForEach(entryTags.prefix(3), id: \.self) { tag in
+            CatbirdBadge(Text(verbatim: "#\(tag)"), tone: .neutral)
+          }
+
+          ForEach(entry.selectedLanguages, id: \.self) { lang in
+            CatbirdBadge(
+              Text(ComposerChipsStrip.languageDisplayName(lang, locale: locale)),
+              systemImage: "globe",
+              tone: .neutral
+            )
+          }
+        }
       }
     }
-    .padding(.vertical, 12)
+    .padding(.vertical, Space.md)
     .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
@@ -250,75 +304,15 @@ extension PostComposerViewUIKit {
       pendingAudioAttachmentSection(vm: vm)
       if let gif = vm.selectedGif {
         selectedGifView(gif, vm: vm)
-          .padding(.horizontal, 16)
-          .padding(.vertical, 8)
+          .padding(.horizontal, Space.lg)
+          .padding(.vertical, Space.sm)
           .frame(maxWidth: .infinity, alignment: .leading)
       } else if let videoItem = vm.videoItem {
         videoAttachmentView(videoItem: videoItem, vm: vm)
-          .padding(.horizontal)
+          .padding(.horizontal, Space.lg)
       } else if !vm.mediaItems.isEmpty {
-#if os(iOS)
-        MediaGalleryView(
-          mediaItems: Binding(
-            get: { vm.mediaItems },
-            set: { vm.mediaItems = $0 }
-          ),
-          currentEditingMediaId: Binding(
-            get: { vm.currentEditingMediaId },
-            set: { vm.currentEditingMediaId = $0 }
-          ),
-          isAltTextEditorPresented: Binding(
-            get: { vm.isAltTextEditorPresented },
-            set: { vm.isAltTextEditorPresented = $0 }
-          ),
-          maxImagesAllowed: vm.maxImagesAllowed,
-          onAddMore: { presentPhotoPicker(vm: vm) },
-          onRetry: { id in Task { await vm.retryMediaLoading(withId: id) } },
-          onRemove: { id in vm.removeMediaItem(withId: id) },
-          onMoveLeft: { id in vm.moveMediaItemLeft(id: id) },
-          onMoveRight: { id in vm.moveMediaItemRight(id: id) },
-          onCropSquare: { id in vm.cropMediaItemToSquare(id: id) },
-          onPaste: nil,
-          hasClipboardMedia: false,
-          onReorder: { from, to in vm.moveMediaItem(from: from, to: to) },
-          onExternalImageDrop: { datas in
-            let providers: [NSItemProvider] = datas.compactMap { data in
-#if os(iOS)
-              if let image = UIImage(data: data) { return NSItemProvider(object: image) }
-#endif
-              return nil
-            }
-            attachPastedImages(providers, to: vm)
-          }
-        )
-        .padding(.top, 8)
-#else
-        MediaGalleryView(
-          mediaItems: Binding(
-            get: { vm.mediaItems },
-            set: { vm.mediaItems = $0 }
-          ),
-          currentEditingMediaId: Binding(
-            get: { vm.currentEditingMediaId },
-            set: { vm.currentEditingMediaId = $0 }
-          ),
-          isAltTextEditorPresented: Binding(
-            get: { vm.isAltTextEditorPresented },
-            set: { vm.isAltTextEditorPresented = $0 }
-          ),
-          maxImagesAllowed: vm.maxImagesAllowed,
-          onAddMore: { presentPhotoPicker(vm: vm) },
-          onRetry: { id in Task { await vm.retryMediaLoading(withId: id) } },
-          onRemove: { id in vm.removeMediaItem(withId: id) },
-          onMoveLeft: { id in vm.moveMediaItemLeft(id: id) },
-          onMoveRight: { id in vm.moveMediaItemRight(id: id) },
-          onCropSquare: { id in vm.cropMediaItemToSquare(id: id) },
-          onPaste: nil,
-          hasClipboardMedia: false,
-          onReorder: { from, to in vm.moveMediaItem(from: from, to: to) }
-        )
-        .padding(.top, 8)
-#endif
+        unifiedMediaGalleryView(vm: vm)
+          .padding(.top, Space.sm)
       }
     }
   }
@@ -328,16 +322,17 @@ extension PostComposerViewUIKit {
   private func activeEntryEmbedSection(vm: PostComposerViewModel) -> some View {
     if let quoted = vm.quotedPost {
       quotedPostView(quoted: quoted, vm: vm)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.lg)
     }
     if let embedURL = vm.selectedEmbedURL, let card = vm.urlCards[embedURL] {
       ComposeURLCardView(
         card: card,
         onRemove: { vm.removeURLCard(for: embedURL) },
         willBeUsedAsEmbed: vm.willBeUsedAsEmbed(for: embedURL),
-        onRemoveURLFromText: { vm.removeURLFromText(for: embedURL) }
+        onRemoveURLFromText: { vm.removeURLFromText(for: embedURL) },
+        urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
       )
-      .padding(.horizontal, 16)
+      .padding(.horizontal, Space.lg)
     }
   }
 

@@ -15,6 +15,8 @@ struct AudioVisualizerPreview: View {
   @Environment(\.colorScheme) private var colorScheme
   
   @State private var visualizerService = AudioVisualizerService()
+  @State private var audioPlaybackService = AudioPlaybackService()
+  @State private var generationTask: Task<Void, Never>?
   @State private var isGeneratingVideo = false
   @State private var generationError: String?
   @State private var showingErrorAlert = false
@@ -24,15 +26,13 @@ struct AudioVisualizerPreview: View {
   let onVideoGenerated: (URL) -> Void
   let onCancel: () -> Void
   
-  // Preview state
-  @State private var isPlaying = false
-  @State private var currentTime: TimeInterval = 0
-  @State private var playbackTimer: Timer?
-  
   // Waveform data
   @State private var waveformAnalyzer = AudioWaveformAnalyzer()
   @State private var waveformData: [WaveformPoint] = []
   @State private var isLoadingWaveform = false
+
+  private var isPlaying: Bool { audioPlaybackService.isPlaying }
+  private var currentTime: TimeInterval { audioPlaybackService.progress }
   
   var body: some View {
     NavigationStack {
@@ -47,9 +47,7 @@ struct AudioVisualizerPreview: View {
         }
       }
       .navigationTitle("Audio Visualizer")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .modifier(AudioVisualizerInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", systemImage: "xmark") {
@@ -78,6 +76,11 @@ struct AudioVisualizerPreview: View {
       }
       .task {
         await loadWaveformData()
+      }
+      .onDisappear {
+        audioPlaybackService.stop()
+        generationTask?.cancel()
+        generationTask = nil
       }
     }
   }
@@ -407,7 +410,7 @@ struct AudioVisualizerPreview: View {
   // MARK: - Actions
   
   private func togglePlayback() {
-    if isPlaying {
+    if audioPlaybackService.isPlaying {
       stopPreview()
     } else {
       startPreview()
@@ -415,34 +418,33 @@ struct AudioVisualizerPreview: View {
   }
   
   private func startPreview() {
-    isPlaying = true
-    
-    playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-      if currentTime >= audioDuration {
-        stopPreview()
-      } else {
-        currentTime += 0.1
-      }
+    do {
+      try audioPlaybackService.play(url: audioURL)
+    } catch {
+      generationError = error.localizedDescription
+      showingErrorAlert = true
     }
   }
   
   private func stopPreview() {
-    isPlaying = false
-    playbackTimer?.invalidate()
-    playbackTimer = nil
+    audioPlaybackService.stop()
   }
   
   private func resetPreview() {
     stopPreview()
-    currentTime = 0
   }
   
   private func generateVideo() {
     guard !isGeneratingVideo else { return }
     
+    stopPreview()
     isGeneratingVideo = true
+    generationTask?.cancel()
     
-    Task {
+    generationTask = Task { @MainActor in
+      defer {
+        generationTask = nil
+      }
       do {
         let username = appState.currentUserProfile?.handle.description ?? "user"
         let avatarURL = appState.currentUserProfile?.avatar?.description
@@ -457,23 +459,32 @@ struct AudioVisualizerPreview: View {
           avatarURL: avatarURL
         )
         
-        await MainActor.run {
+        guard !Task.isCancelled else {
           isGeneratingVideo = false
-          onVideoGenerated(videoURL)
-          dismiss()
+          try? FileManager.default.removeItem(at: videoURL)
+          return
         }
-        
+        isGeneratingVideo = false
+        onVideoGenerated(videoURL)
+        dismiss()
+      } catch is CancellationError {
+        isGeneratingVideo = false
       } catch {
-        await MainActor.run {
+        guard !Task.isCancelled else {
           isGeneratingVideo = false
-          generationError = error.localizedDescription
-          showingErrorAlert = true
+          return
         }
+        isGeneratingVideo = false
+        generationError = error.localizedDescription
+        showingErrorAlert = true
       }
     }
   }
   
   private func handleCancel() {
+    generationTask?.cancel()
+    generationTask = nil
+    isGeneratingVideo = false
     resetPreview()
     onCancel()
     dismiss()
@@ -482,6 +493,18 @@ struct AudioVisualizerPreview: View {
   private func formatDuration(_ duration: TimeInterval) -> String {
     let safeSeconds = duration.isFinite ? max(0, Int(duration)) : 0
     return Duration.seconds(safeSeconds).formatted(.time(pattern: .minuteSecond))
+  }
+}
+
+// MARK: - Platform Chrome
+
+private struct AudioVisualizerInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }
 

@@ -68,8 +68,35 @@ private struct ComposerMinimizedDraftEnvelope: Codable {
   let draft: PostComposerDraft
   let savedDraftID: UUID?
   let savedDraftBaseline: PostComposerDraft?
+  let initialSavedDraft: PostComposerDraft?
   let isMinimized: Bool
   let detachedSavedRowRecoveryReason: String?
+
+  init(
+    version: Int,
+    sceneID: UUID,
+    accountDID: String,
+    claimToken: UUID,
+    revision: UInt64,
+    draft: PostComposerDraft,
+    savedDraftID: UUID?,
+    savedDraftBaseline: PostComposerDraft?,
+    initialSavedDraft: PostComposerDraft? = nil,
+    isMinimized: Bool,
+    detachedSavedRowRecoveryReason: String?
+  ) {
+    self.version = version
+    self.sceneID = sceneID
+    self.accountDID = accountDID
+    self.claimToken = claimToken
+    self.revision = revision
+    self.draft = draft
+    self.savedDraftID = savedDraftID
+    self.savedDraftBaseline = savedDraftBaseline
+    self.initialSavedDraft = initialSavedDraft
+    self.isMinimized = isMinimized
+    self.detachedSavedRowRecoveryReason = detachedSavedRowRecoveryReason
+  }
 }
 
 @MainActor
@@ -99,6 +126,7 @@ final class SceneComposerEditingSession {
   @ObservationIgnored private var liveDraftProvider: LiveDraftProvider?
   @ObservationIgnored private var isFlushingLiveDraft = false
   @ObservationIgnored private var savedDraftBaseline: PostComposerDraft?
+  @ObservationIgnored private var initialSavedDraft: PostComposerDraft?
   @ObservationIgnored private var detachedSavedRowRecoveryReason: String?
   @ObservationIgnored private var isInvalidated = false
   /// Draft photo files the active composition created (CodableMediaItem.writeImageData). When the
@@ -191,7 +219,14 @@ final class SceneComposerEditingSession {
     let draft = try manager.claimSavedDraft(id: saved.id, claim: claim)
     do {
       let abandonedFiles = try preserveReplacedEditor()
-      install(draft: draft, savedID: saved.id, claim: claim, minimized: false, baseline: draft)
+      install(
+        draft: draft,
+        savedID: saved.id,
+        claim: claim,
+        minimized: false,
+        baseline: draft,
+        initialSavedDraft: draft
+      )
       defer { removeUnreferencedDraftImageFiles(abandonedFiles) }
       try persistCurrentRecovery()
       return claim
@@ -340,6 +375,37 @@ final class SceneComposerEditingSession {
     }
   }
 
+  /// Ends the composition without deleting its saved draft row. If debounced autosave
+  /// already wrote edits through to the saved row during this session, restores the row
+  /// to its pre-session baseline before releasing the claim.
+  @discardableResult
+  func revert(claim: ComposerDraftClaim) -> Bool {
+    guard owns(claim), !Task.isCancelled, let snapshot = snapshot() else { return false }
+    persistTask?.cancel()
+    persistTask = nil
+    let createdFiles = createdDraftImageFiles
+    if let id = snapshot.savedDraftID,
+       let original = initialSavedDraft,
+       let currentBaseline = savedDraftBaseline,
+       !currentBaseline.matchesSavedBaseline(original) {
+      let revertSnapshot = ComposerEditingSnapshot(
+        claim: claim,
+        revision: snapshot.revision,
+        draft: original,
+        savedDraftID: id
+      )
+      do {
+        _ = try manager.saveEditingSnapshot(revertSnapshot, expectedSavedDraft: currentBaseline)
+      } catch {
+        // Leave any concurrently modified remote/local row intact when releasing the claim.
+        lastIssue = error.localizedDescription
+      }
+    }
+    finish(snapshot: snapshot)
+    removeUnreferencedDraftImageFiles(createdFiles)
+    return true
+  }
+
   @discardableResult
   func completeSubmission(_ snapshot: ComposerEditingSnapshot) -> Bool {
     do {
@@ -397,6 +463,7 @@ final class SceneComposerEditingSession {
         ) {
           savedDraftID = recoveryID
           savedDraftBaseline = previous.draft
+          initialSavedDraft = previous.draft
           detachedSavedRowRecoveryReason = nil
         }
       } catch {
@@ -461,6 +528,7 @@ final class SceneComposerEditingSession {
   private func install(
     draft: PostComposerDraft, savedID: UUID?, claim: ComposerDraftClaim,
     minimized: Bool, baseline: PostComposerDraft? = nil,
+    initialSavedDraft: PostComposerDraft? = nil,
     detachedSavedRowReason: String? = nil
   ) {
     persistTask?.cancel()
@@ -473,6 +541,7 @@ final class SceneComposerEditingSession {
     currentDraft = draft
     savedDraftID = savedID
     savedDraftBaseline = baseline
+    self.initialSavedDraft = initialSavedDraft ?? baseline
     detachedSavedRowRecoveryReason = detachedSavedRowReason
     activeClaim = claim
     revision = 0
@@ -518,6 +587,7 @@ final class SceneComposerEditingSession {
     currentDraft = nil
     savedDraftID = nil
     savedDraftBaseline = nil
+    initialSavedDraft = nil
     detachedSavedRowRecoveryReason = nil
     revision &+= 1
     isMinimized = false
@@ -553,7 +623,9 @@ final class SceneComposerEditingSession {
       version: 1, sceneID: sceneID, accountDID: accountDID,
       claimToken: snapshot.claim.token, revision: snapshot.revision,
       draft: snapshot.draft, savedDraftID: snapshot.savedDraftID,
-      savedDraftBaseline: savedDraftBaseline, isMinimized: isMinimized,
+      savedDraftBaseline: savedDraftBaseline,
+      initialSavedDraft: initialSavedDraft,
+      isMinimized: isMinimized,
       detachedSavedRowRecoveryReason: detachedSavedRowRecoveryReason
     ))
   }
@@ -636,6 +708,7 @@ final class SceneComposerEditingSession {
       persistTask = nil
       savedDraftID = recoveryID
       savedDraftBaseline = recoveryID == nil ? nil : previous.draft
+      initialSavedDraft = recoveryID == nil ? nil : previous.draft
       detachedSavedRowRecoveryReason = recoveryID == nil ? conflictReason : nil
       revision &+= 1
       try persistCurrentRecovery()
@@ -701,7 +774,9 @@ final class SceneComposerEditingSession {
     }
     install(
       draft: restoredDraft, savedID: restoredSavedID, claim: claim,
-      minimized: true, baseline: baseline, detachedSavedRowReason: detachedReason
+      minimized: true, baseline: baseline,
+      initialSavedDraft: restoredSavedID == nil ? nil : (envelope.initialSavedDraft ?? baseline),
+      detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
     catch { recoveryIssue = error.localizedDescription }
@@ -779,6 +854,8 @@ extension PostComposerDraft {
 
 extension SceneComposerEditingSession: DraftMediaReferenceHolder {
   var heldDraftMediaURLStrings: [String] {
-    (currentDraft?.referencedFileURLStrings ?? []) + (savedDraftBaseline?.referencedFileURLStrings ?? [])
+    (currentDraft?.referencedFileURLStrings ?? [])
+      + (savedDraftBaseline?.referencedFileURLStrings ?? [])
+      + (initialSavedDraft?.referencedFileURLStrings ?? [])
   }
 }

@@ -617,7 +617,9 @@ final class PostManager {
     embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]? = nil,
     parentPost: AppBskyFeedDefs.PostView? = nil,
     threadgateAllowRules: [AppBskyFeedThreadgate.AppBskyFeedThreadgateAllowUnion]? = nil,
-    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil
+    postgateEmbeddingRules: [AppBskyFeedPostgate.AppBskyFeedPostgateEmbeddingRulesUnion]? = nil,
+    perPostLanguages: [[LanguageCodeContainer]]? = nil,
+    perPostHashtags: [[String]]? = nil
   ) async throws {
     logger.info("Starting thread creation with \(posts.count) posts, isReply: \(parentPost != nil)")
 
@@ -718,6 +720,13 @@ final class PostManager {
           logger.debug("Post #\(index+1) includes an embed")
         }
 
+        let postLanguages = (perPostLanguages != nil && index < perPostLanguages!.count)
+          ? perPostLanguages![index]
+          : languages
+        let postHashtags = (perPostHashtags != nil && index < perPostHashtags!.count)
+          ? perPostHashtags![index]
+          : hashtags
+
         // Create the post object
         let post = AppBskyFeedPost(
           text: postText,
@@ -725,9 +734,9 @@ final class PostManager {
           facets: postFacets?.isEmpty == true ? nil : postFacets,
           reply: reply,
           embed: postEmbed,
-          langs: Array(languages.prefix(3)),
+          langs: Array(postLanguages.prefix(3)),
           labels: postLabels,
-          tags: hashtags.isEmpty ? nil : hashtags,
+          tags: postHashtags.isEmpty ? nil : postHashtags,
           createdAt: postATProtocolDate
         )
         logger.debug("Post #\(index+1) object created")
@@ -841,7 +850,7 @@ final class PostManager {
             parentPost: parentPost,
             embed: embeds?.first ?? nil,
             facets: facets?.first ?? nil,
-            languages: languages,
+            languages: perPostLanguages?.first ?? languages,
             labels: selfLabels,
             createdAt: ATProtocolDate(date: currentDate)
           )

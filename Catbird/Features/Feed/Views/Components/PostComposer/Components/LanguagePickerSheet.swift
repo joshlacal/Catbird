@@ -5,6 +5,7 @@ struct LanguagePickerSheet: View {
   @Binding var selectedLanguages: [LanguageCodeContainer]
   @Environment(\.dismiss) private var dismiss
   @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
 
   @State private var searchText: String = ""
 
@@ -31,6 +32,14 @@ struct LanguagePickerSheet: View {
       .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 
+  private var selectedLanguageOptions: [LanguageOption] {
+    selectedLanguages.compactMap { container in
+      let code = container.lang.languageCode?.identifier ?? container.lang.minimalIdentifier
+      guard !code.isEmpty else { return nil }
+      return LanguageOption(code: code, name: locale.localizedString(forLanguageCode: code) ?? code)
+    }
+  }
+
   private var filtered: [LanguageOption] {
     let allLanguages = languages
     guard !searchText.isEmpty else { return allLanguages }
@@ -47,6 +56,39 @@ struct LanguagePickerSheet: View {
   var body: some View {
     NavigationStack {
       List {
+        if !selectedLanguageOptions.isEmpty && searchText.isEmpty {
+          Section {
+            ForEach(selectedLanguageOptions) { language in
+              Button {
+                toggle(language.code)
+              } label: {
+                HStack {
+                  Text(language.name)
+                    .appFont(AppTextRole.body)
+                    .foregroundStyle(theme.text(.primary))
+                  Spacer()
+                  Image(systemName: "checkmark")
+                    .foregroundStyle(theme.accentChrome)
+                }
+                .contentShape(Rectangle())
+              }
+              .accessibilityAddTraits(.isSelected)
+            }
+
+            Button {
+              saveDefaultLanguage()
+            } label: {
+              Label("Use as Default for New Posts", systemImage: "pin")
+                .appFont(AppTextRole.subheadline.weight(.medium))
+                .foregroundStyle(theme.accentText)
+            }
+          } header: {
+            Text("Selected (\(selectedLanguages.count)/\(Self.maxLanguages))")
+          } footer: {
+            Text("You can choose up to \(Self.maxLanguages) languages per post.", comment: "Footer in post language picker explaining maximum selectable languages")
+          }
+        }
+
         Section {
           ForEach(filtered) { language in
             let selected = isSelected(language.code)
@@ -56,11 +98,11 @@ struct LanguagePickerSheet: View {
               HStack {
                 Text(language.name)
                   .appFont(AppTextRole.body)
-                  .foregroundStyle(Color.primary)
+                  .foregroundStyle(theme.text(.primary))
                 Spacer()
                 if selected {
                   Image(systemName: "checkmark")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accentChrome)
                 }
               }
               .contentShape(Rectangle())
@@ -68,15 +110,13 @@ struct LanguagePickerSheet: View {
             .disabled(!selected && isAtLimit)
             .accessibilityAddTraits(selected ? .isSelected : [])
           }
+        } header: {
+          if !selectedLanguageOptions.isEmpty && searchText.isEmpty {
+            Text("All Languages")
+          }
         } footer: {
-          Text("You can choose up to \(Self.maxLanguages) languages.", comment: "Footer in post language picker explaining maximum selectable languages")
-        }
-
-        if !selectedLanguages.isEmpty {
-          Section {
-            Button("Use as Default for New Posts") {
-              saveDefaultLanguage()
-            }
+          if selectedLanguageOptions.isEmpty || !searchText.isEmpty {
+            Text("You can choose up to \(Self.maxLanguages) languages.", comment: "Footer in post language picker explaining maximum selectable languages")
           }
         }
       }

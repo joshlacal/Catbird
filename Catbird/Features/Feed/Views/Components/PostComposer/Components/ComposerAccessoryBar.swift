@@ -7,6 +7,8 @@ import SwiftUI
 
 struct ComposerBarActions {
   let onPhotos: () -> Void
+  let onTakePhoto: (() -> Void)?
+  let onRecordVideo: (() -> Void)?
   let onVideo: () -> Void
   let onGif: () -> Void
   let onAudio: () -> Void
@@ -16,6 +18,34 @@ struct ComposerBarActions {
   let onTags: () -> Void
   let onLabels: () -> Void
   let onAddToThread: () -> Void
+
+  init(
+    onPhotos: @escaping () -> Void,
+    onTakePhoto: (() -> Void)? = nil,
+    onRecordVideo: (() -> Void)? = nil,
+    onVideo: @escaping () -> Void,
+    onGif: @escaping () -> Void,
+    onAudio: @escaping () -> Void,
+    onLink: @escaping () -> Void,
+    onThreadgate: @escaping () -> Void,
+    onLanguage: @escaping () -> Void,
+    onTags: @escaping () -> Void,
+    onLabels: @escaping () -> Void,
+    onAddToThread: @escaping () -> Void
+  ) {
+    self.onPhotos = onPhotos
+    self.onTakePhoto = onTakePhoto
+    self.onRecordVideo = onRecordVideo
+    self.onVideo = onVideo
+    self.onGif = onGif
+    self.onAudio = onAudio
+    self.onLink = onLink
+    self.onThreadgate = onThreadgate
+    self.onLanguage = onLanguage
+    self.onTags = onTags
+    self.onLabels = onLabels
+    self.onAddToThread = onAddToThread
+  }
 }
 
 struct ComposerAccessoryBar: View {
@@ -25,13 +55,21 @@ struct ComposerAccessoryBar: View {
   var isAddToThreadDisabled: Bool = false
   var arePhotosDisabled: Bool = false
   var isPublicMediaDisabled: Bool = false
-  /// Reply settings only apply to the first post of a thread, so replies hide them.
   var showsThreadgate: Bool = true
+  var isThreadMode: Bool = false
+  var isReply: Bool = false
+  var photosDisabledReason: String? = nil
+  var videoDisabledReason: String? = nil
+  var gifDisabledReason: String? = nil
+  var audioDisabledReason: String? = nil
+  var takePhotoDisabledReason: String? = nil
+  var recordVideoDisabledReason: String? = nil
   let threadgateValue: String
   let languageValue: String
   let actions: ComposerBarActions
   @Namespace private var glassNamespace
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var theme
   @AccessibilityFocusState private var menuFocused: Bool
 
   var body: some View {
@@ -132,77 +170,223 @@ struct ComposerAccessoryBar: View {
     .padding(.vertical, 4)
   }
 
+  private var interactionSettingsLabel: LocalizedStringResource {
+    isReply
+      ? LocalizedStringResource("Quote Settings", comment: "Composer menu row label for editing quote settings on a reply")
+      : LocalizedStringResource("Reply & Quote Settings", comment: "Composer menu row label for editing reply and quote interaction settings")
+  }
+
+  private var isVideoDisabled: Bool {
+    isPublicMediaDisabled || videoDisabledReason != nil
+  }
+
+  private var isGifDisabled: Bool {
+    isPublicMediaDisabled || gifDisabledReason != nil
+  }
+
+  private var isAudioDisabled: Bool {
+    isPublicMediaDisabled || audioDisabledReason != nil
+  }
+
+  private var isTakePhotoDisabled: Bool {
+    arePhotosDisabled || takePhotoDisabledReason != nil
+  }
+
+  private var isRecordVideoDisabled: Bool {
+    isVideoDisabled || recordVideoDisabledReason != nil
+  }
+
   private var plusMenu: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      menuRow("Photos", systemImage: "photo", action: actions.onPhotos)
-        .disabled(arePhotosDisabled)
-      menuRow("Video", systemImage: "video", action: actions.onVideo)
-        .disabled(isPublicMediaDisabled)
-      if allowTenor {
-        menuRow("GIF", systemImage: "play.rectangle", action: actions.onGif)
-        .disabled(isPublicMediaDisabled)
-      }
-      menuRow("Audio", systemImage: "mic", action: actions.onAudio)
-        .disabled(isPublicMediaDisabled)
-      menuRow("Link", systemImage: "link", action: actions.onLink)
-
-      Divider()
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-
-      if showsThreadgate {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
         menuRow(
-          "Who Can Reply",
-          systemImage: "bubble.left.and.bubble.right",
-          value: threadgateValue,
-          action: actions.onThreadgate
+          "Photos",
+          systemImage: "photo",
+          subtitle: photosDisabledReason,
+          action: actions.onPhotos
+        )
+        .disabled(arePhotosDisabled || photosDisabledReason != nil)
+
+        if let onTakePhoto = actions.onTakePhoto {
+          menuRow(
+            "Take Photo",
+            systemImage: "camera",
+            subtitle: takePhotoDisabledReason ?? photosDisabledReason,
+            action: onTakePhoto
+          )
+          .disabled(isTakePhotoDisabled)
+        }
+
+        if let onRecordVideo = actions.onRecordVideo {
+          menuRow(
+            "Record Video",
+            systemImage: "video.badge.plus",
+            subtitle: recordVideoDisabledReason ?? videoDisabledReason,
+            action: onRecordVideo
+          )
+          .disabled(isRecordVideoDisabled)
+        }
+
+        menuRow(
+          "Video",
+          systemImage: "video",
+          subtitle: videoDisabledReason,
+          action: actions.onVideo
+        )
+        .disabled(isVideoDisabled)
+
+        if allowTenor {
+          menuRow(
+            "GIF",
+            systemImage: "play.rectangle",
+            subtitle: gifDisabledReason,
+            action: actions.onGif
+          )
+          .disabled(isGifDisabled)
+        }
+
+        menuRow(
+          "Audio",
+          systemImage: "mic",
+          subtitle: audioDisabledReason,
+          action: actions.onAudio
+        )
+        .disabled(isAudioDisabled)
+
+        menuRow("Link", systemImage: "link", action: actions.onLink)
+
+        CatbirdHairline()
+          .padding(.horizontal, Space.lg)
+          .padding(.vertical, Space.xs)
+
+        if isThreadMode {
+          menuSectionHeader("This Post")
+        }
+        menuRow("Language", systemImage: "globe", value: languageValue, action: actions.onLanguage)
+        menuRow("Hashtags", systemImage: "number", action: actions.onTags)
+
+        if isThreadMode {
+          CatbirdHairline()
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.xs)
+          menuSectionHeader("Thread Settings")
+        }
+
+        if showsThreadgate {
+          menuRow(
+            interactionSettingsLabel,
+            systemImage: "bubble.left.and.bubble.right",
+            value: threadgateValue,
+            action: actions.onThreadgate
+          )
+        }
+        menuRow(
+          "Content Label",
+          systemImage: "exclamationmark.triangle",
+          action: actions.onLabels
         )
       }
-      menuRow("Language", systemImage: "globe", value: languageValue, action: actions.onLanguage)
-      menuRow("Hashtags", systemImage: "number", action: actions.onTags)
-      menuRow(
-        "Content Label",
-        systemImage: "exclamationmark.triangle",
-        action: actions.onLabels
-      )
+      .padding(.vertical, Space.sm)
     }
-    .padding(.vertical, 8)
-    .frame(minWidth: 250, alignment: .leading)
+    .scrollIndicators(.hidden)
+    .frame(minWidth: 264, maxHeight: 440, alignment: .leading)
     .fixedSize(horizontal: true, vertical: false)
     .accessibilityFocused($menuFocused)
     .accessibilityAction(.escape) { setMenu(false) }
   }
 
+  private func menuSectionHeader(_ title: LocalizedStringResource) -> some View {
+    Text(title)
+      .appFont(AppTextRole.caption.weight(.semibold))
+      .foregroundStyle(theme.text(.tertiary))
+      .padding(.horizontal, Space.lg)
+      .padding(.top, Space.xs)
+      .padding(.bottom, Space.hairline)
+  }
+
   @ViewBuilder
   private var attachmentMenuItems: some View {
-    Button(action: actions.onPhotos) { Label("Photos", systemImage: "photo") }
-      .disabled(arePhotosDisabled)
-    Button(action: actions.onVideo) { Label("Video", systemImage: "video") }
-        .disabled(isPublicMediaDisabled)
-    if allowTenor {
-      Button(action: actions.onGif) { Label("GIF", systemImage: "play.rectangle") }
-        .disabled(isPublicMediaDisabled)
+    Button(action: actions.onPhotos) {
+      Label("Photos", systemImage: "photo")
+      if let reason = photosDisabledReason { Text(reason) }
     }
-    Button(action: actions.onAudio) { Label("Audio", systemImage: "mic") }
-        .disabled(isPublicMediaDisabled)
+    .disabled(arePhotosDisabled || photosDisabledReason != nil)
+
+    if let onTakePhoto = actions.onTakePhoto {
+      Button(action: onTakePhoto) {
+        Label("Take Photo", systemImage: "camera")
+        if let reason = takePhotoDisabledReason ?? photosDisabledReason { Text(reason) }
+      }
+      .disabled(isTakePhotoDisabled)
+    }
+
+    if let onRecordVideo = actions.onRecordVideo {
+      Button(action: onRecordVideo) {
+        Label("Record Video", systemImage: "video.badge.plus")
+        if let reason = recordVideoDisabledReason ?? videoDisabledReason { Text(reason) }
+      }
+      .disabled(isRecordVideoDisabled)
+    }
+
+    Button(action: actions.onVideo) {
+      Label("Video", systemImage: "video")
+      if let reason = videoDisabledReason { Text(reason) }
+    }
+    .disabled(isVideoDisabled)
+
+    if allowTenor {
+      Button(action: actions.onGif) {
+        Label("GIF", systemImage: "play.rectangle")
+        if let reason = gifDisabledReason { Text(reason) }
+      }
+      .disabled(isGifDisabled)
+    }
+
+    Button(action: actions.onAudio) {
+      Label("Audio", systemImage: "mic")
+      if let reason = audioDisabledReason { Text(reason) }
+    }
+    .disabled(isAudioDisabled)
+
     Button(action: actions.onLink) { Label("Link", systemImage: "link") }
   }
 
   @ViewBuilder
   private var settingsMenuItems: some View {
-    if showsThreadgate {
-      Button(action: actions.onThreadgate) {
-        Label("Who Can Reply", systemImage: "bubble.left.and.bubble.right")
-        Text(threadgateValue)
+    if isThreadMode {
+      Section("This Post") {
+        Button(action: actions.onLanguage) {
+          Label("Language", systemImage: "globe")
+          Text(languageValue)
+        }
+        Button(action: actions.onTags) { Label("Hashtags", systemImage: "number") }
       }
-    }
-    Button(action: actions.onLanguage) {
-      Label("Language", systemImage: "globe")
-      Text(languageValue)
-    }
-    Button(action: actions.onTags) { Label("Hashtags", systemImage: "number") }
-    Button(action: actions.onLabels) {
-      Label("Content Label", systemImage: "exclamationmark.triangle")
+      Section("Thread Settings") {
+        if showsThreadgate {
+          Button(action: actions.onThreadgate) {
+            Label(interactionSettingsLabel, systemImage: "bubble.left.and.bubble.right")
+            Text(threadgateValue)
+          }
+        }
+        Button(action: actions.onLabels) {
+          Label("Content Label", systemImage: "exclamationmark.triangle")
+        }
+      }
+    } else {
+      if showsThreadgate {
+        Button(action: actions.onThreadgate) {
+          Label(interactionSettingsLabel, systemImage: "bubble.left.and.bubble.right")
+          Text(threadgateValue)
+        }
+      }
+      Button(action: actions.onLanguage) {
+        Label("Language", systemImage: "globe")
+        Text(languageValue)
+      }
+      Button(action: actions.onTags) { Label("Hashtags", systemImage: "number") }
+      Button(action: actions.onLabels) {
+        Label("Content Label", systemImage: "exclamationmark.triangle")
+      }
     }
   }
 
@@ -210,6 +394,7 @@ struct ComposerAccessoryBar: View {
     _ title: LocalizedStringResource,
     systemImage: String,
     value: String? = nil,
+    subtitle: String? = nil,
     action: @escaping () -> Void
   ) -> some View {
     let resolvedTitle = String(localized: title)
@@ -217,29 +402,40 @@ struct ComposerAccessoryBar: View {
       setMenu(false)
       action()
     } label: {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Image(systemName: systemImage)
           .appFont(AppTextRole.body)
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(subtitle == nil ? theme.accentChrome : theme.text(.disabled))
           .frame(width: 26)
-        Text(title)
-          .appFont(AppTextRole.body)
-          .foregroundStyle(.primary)
-        Spacer(minLength: 12)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(title)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(subtitle == nil ? theme.text(.primary) : theme.text(.secondary))
+          if let subtitle {
+            Text(subtitle)
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.tertiary))
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        Spacer(minLength: Space.md)
         if let value {
           Text(value)
             .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
             .lineLimit(1)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 11)
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, Space.md)
+      .frame(minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel(
-      value.map {
+      subtitle.map {
+        Text("\(resolvedTitle), unavailable: \($0)", comment: "Accessibility label for disabled composer row; first variable is control name, second is reason")
+      } ?? value.map {
         Text("\(resolvedTitle), currently \($0)", comment: "Accessibility label for composer setting row; first variable is setting name, second is current value")
       } ?? Text(title)
     )

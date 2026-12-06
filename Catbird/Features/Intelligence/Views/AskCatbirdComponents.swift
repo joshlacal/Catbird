@@ -8,6 +8,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let turns: [CopilotStoredTurn]
   let streamingTurnID: UUID?
   let unavailableMessage: String?
+  var availabilityStatus: CopilotAvailability.Status? = nil
+  var onOpenSettings: (() -> Void)? = nil
   let onRetry: () -> Void
   let onSuggestion: (String) -> Void
   let onSource: (CopilotSource) -> Void
@@ -19,8 +21,14 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
         LazyVStack(alignment: .leading, spacing: Space.xxl) {
           AskCatbirdContextCard(context: context)
           if turns.isEmpty {
-            AskCatbirdEmptyState(context: context, unavailableMessage: unavailableMessage,
-              onRetry: onRetry, onSuggestion: onSuggestion)
+            AskCatbirdEmptyState(
+              context: context,
+              unavailableMessage: unavailableMessage,
+              availabilityStatus: availabilityStatus,
+              onOpenSettings: onOpenSettings,
+              onRetry: onRetry,
+              onSuggestion: onSuggestion
+            )
           } else {
             ForEach(turns) { turn in
               VStack(alignment: .leading, spacing: Space.md) {
@@ -197,8 +205,40 @@ struct AskCatbirdContextPresentation {
 struct AskCatbirdEmptyState: View {
   let context: CopilotContext
   let unavailableMessage: String?
+  var availabilityStatus: CopilotAvailability.Status? = nil
+  var onOpenSettings: (() -> Void)? = nil
   let onRetry: () -> Void
   let onSuggestion: (String) -> Void
+
+  private var contextualSubtitle: String {
+    switch context {
+    case .post, .thread:
+      return String(
+        localized: "Ask about this post or thread, check claims, or draft a reply. You review any suggested action before it happens.",
+        comment: "Ask Catbird empty-state subtitle when opened on a post or thread"
+      )
+    case .profile:
+      return String(
+        localized: "Ask about this account, see what they post about, or discover similar accounts. You review any suggested action before it happens.",
+        comment: "Ask Catbird empty-state subtitle when opened on a profile"
+      )
+    case .feed:
+      return String(
+        localized: "Ask what this feed covers, who curates it, or find related feeds. You review any suggested action before it happens.",
+        comment: "Ask Catbird empty-state subtitle when opened on a feed"
+      )
+    case .topic, .search:
+      return String(
+        localized: "Catch up on this topic, compare viewpoints, or draft a post. You review any suggested action before it happens.",
+        comment: "Ask Catbird empty-state subtitle when opened on a topic or search"
+      )
+    case .smartFilter:
+      return String(
+        localized: "Ask how this Smart Filter works or how to refine it. You review any changes before they’re saved.",
+        comment: "Ask Catbird empty-state subtitle when opened on a Smart Filter"
+      )
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xl) {
@@ -211,13 +251,13 @@ struct AskCatbirdEmptyState: View {
           .appFont(AppTextRole.title2)
           .fontWeight(.semibold)
           .accessibilityAddTraits(.isHeader)
-        Text(unavailableMessage ?? "Ask a question, explore the context, or draft a reply. You review any suggested action before it happens.")
+        Text(unavailableMessage ?? contextualSubtitle)
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
       if unavailableMessage != nil {
-        Button("Try Again", action: onRetry).buttonStyle(.catbird(.tonal, size: .md))
+        unavailableActions
       } else {
         VStack(spacing: 0) {
           ForEach(suggestions, id: \.self) { suggestion in
@@ -243,6 +283,26 @@ struct AskCatbirdEmptyState: View {
     }
     .padding(.top, Space.xs)
     .accessibilityIdentifier("ask-catbird-empty-state")
+  }
+
+  @ViewBuilder
+  private var unavailableActions: some View {
+    switch availabilityStatus {
+    case .appleIntelligenceNotEnabled:
+      HStack(spacing: Space.md) {
+        if let onOpenSettings {
+          Button("Open Settings", action: onOpenSettings)
+            .buttonStyle(.catbird(.primary, size: .md))
+        }
+        Button("Check Again", action: onRetry)
+          .buttonStyle(.catbird(.tonal, size: .md))
+      }
+    case .deviceNotEligible, .requiresNewerOS, .disabled:
+      EmptyView()
+    case .modelNotReady, .available, nil:
+      Button("Try Again", action: onRetry)
+        .buttonStyle(.catbird(.tonal, size: .md))
+    }
   }
 
   private var suggestions: [String] {
@@ -397,6 +457,7 @@ struct AskCatbirdComposer: View {
   let isResponding: Bool
   let isDisabled: Bool
   let hasUnresolvedProposal: Bool
+  var focusRequestID: UUID = UUID()
   let onSend: () -> Void
   let onStop: () -> Void
   @FocusState private var isFocused: Bool
@@ -408,7 +469,7 @@ struct AskCatbirdComposer: View {
         imageChoice
       }
       if hasUnresolvedProposal {
-        Text("Review the proposed action to continue.")
+        Text("Review the proposed action above, or send a message to dismiss it and continue.")
           .appFont(AppTextRole.caption).foregroundStyle(.secondary)
       }
       HStack(alignment: .bottom, spacing: Space.sm) {
@@ -442,6 +503,11 @@ struct AskCatbirdComposer: View {
     .catbirdMeasure(.prose)
     .background(.background)
     .accessibilityIdentifier("ask-catbird-composer")
+    .onChange(of: focusRequestID) { _, _ in
+      if !isDisabled && !isResponding {
+        isFocused = true
+      }
+    }
   }
 
   func performPrimaryAction() {
@@ -502,7 +568,9 @@ struct AskCatbirdComposer: View {
 }
 
 struct AskCatbirdProposalCard: View {
+  @Environment(\.catbirdTheme) private var theme
   let confirmation: String
+  var draftPreview: String? = nil
   let isDedicatedFlow: Bool
   let isDisabled: Bool
   let onConfirm: () -> Void
@@ -514,6 +582,21 @@ struct AskCatbirdProposalCard: View {
         .appFont(AppTextRole.subheadline)
         .fontWeight(.semibold)
       Text(confirmation).appFont(AppTextRole.subheadline).fixedSize(horizontal: false, vertical: true)
+      if let draftPreview, !draftPreview.isEmpty {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text("Draft preview")
+            .appFont(AppTextRole.caption.weight(.semibold))
+            .foregroundStyle(theme.text(.secondary))
+          Text(verbatim: draftPreview)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(theme.text(.primary))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .catbirdCard(.embed, radius: .md)
+      }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Space.md) { buttons(fullWidth: false) }
         VStack(alignment: .leading, spacing: Space.md) { buttons(fullWidth: true) }
@@ -563,6 +646,9 @@ struct AskCatbirdNotice: View {
   let text: String
   let icon: String
   let color: Color
+  var actionTitle: String? = nil
+  var onAction: (() -> Void)? = nil
+  var isActionDisabled: Bool = false
   let onDismiss: () -> Void
 
   /// Maps the caller's colour onto the kit tone (callers pass `.green`, `.red` or a neutral colour).
@@ -589,7 +675,13 @@ struct AskCatbirdNotice: View {
         .padding(.trailing, -Space.sm)
         .alignmentGuide(.top) { $0[VerticalAlignment.center] - 10 }
       },
-      actions: { EmptyView() }
+      actions: {
+        if let actionTitle, let onAction {
+          Button(actionTitle, action: onAction)
+            .buttonStyle(.catbird(.tonal, size: .sm))
+            .disabled(isActionDisabled)
+        }
+      }
     )
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.hairline)

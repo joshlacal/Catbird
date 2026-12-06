@@ -24,14 +24,56 @@ struct RichTextFacetUtils {
   private static let logger = Logger(subsystem: "blue.catbird", category: "RichText.Utils")
   
   /// Represents a link facet with its range and URL
-  struct LinkFacet: Identifiable, Equatable {
-    let id = UUID()
+  struct LinkFacet: Identifiable, Hashable, Codable {
+    let id: UUID
     let range: NSRange
     let url: URL
     let displayText: String
-    
+
+    init(id: UUID = UUID(), range: NSRange, url: URL, displayText: String) {
+      self.id = id
+      self.range = range
+      self.url = url
+      self.displayText = displayText
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case id, location, length, url, displayText
+    }
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+      let location = try container.decode(Int.self, forKey: .location)
+      let length = try container.decode(Int.self, forKey: .length)
+      self.range = NSRange(location: location, length: length)
+      self.url = try container.decode(URL.self, forKey: .url)
+      self.displayText = try container.decode(String.self, forKey: .displayText)
+    }
+
+    func encode(to encoder: Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encode(id, forKey: .id)
+      try container.encode(range.location, forKey: .location)
+      try container.encode(range.length, forKey: .length)
+      try container.encode(url, forKey: .url)
+      try container.encode(displayText, forKey: .displayText)
+    }
+
     static func == (lhs: LinkFacet, rhs: LinkFacet) -> Bool {
       lhs.id == rhs.id
+        && lhs.range.location == rhs.range.location
+        && lhs.range.length == rhs.range.length
+        && lhs.url == rhs.url
+        && lhs.displayText == rhs.displayText
+    }
+
+    func hash(into hasher: inout Hasher) {
+      hasher.combine(id)
+      hasher.combine(range.location)
+      hasher.combine(range.length)
+      hasher.combine(url)
+      hasher.combine(displayText)
     }
   }
   
@@ -138,8 +180,14 @@ struct RichTextFacetUtils {
   static func createAttributedString(from text: String, linkFacets: [LinkFacet], baseAttributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
     let attributedString = NSMutableAttributedString(string: text, attributes: baseAttributes)
     
-    // Apply link styling to each facet
+    // Apply link styling to each facet within valid UTF-16 bounds
+    let length = attributedString.length
     for linkFacet in linkFacets {
+      guard linkFacet.range.location >= 0,
+            linkFacet.range.length > 0,
+            linkFacet.range.location + linkFacet.range.length <= length else {
+        continue
+      }
       attributedString.addAttributes([
         .foregroundColor: PlatformColor.platformSystemBlue,
         .underlineStyle: NSUnderlineStyle.single.rawValue,

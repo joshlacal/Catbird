@@ -28,6 +28,7 @@ struct PostComposerViewUIKit: View {
   @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
   @Environment(\.accessibilityReduceMotion) var reduceMotion
+  @Environment(\.catbirdTheme) var catbirdTheme
   
   // Store AppState reference locally to avoid global observation
   let appState: AppState
@@ -44,7 +45,6 @@ struct PostComposerViewUIKit: View {
   // Link creation state
   @State var showingLinkCreation = false
   @State var linkSelection: ComposerLinkEdit.Selection?
-  @State var linkFacets: [RichTextFacetUtils.LinkFacet] = []
   @State var pendingSelectionRange: NSRange? = nil
 
   // Submission
@@ -53,6 +53,9 @@ struct PostComposerViewUIKit: View {
   // Media pickers & sheets
   @State var photoPickerVisible = false
   @State var videoPickerVisible = false
+  @State var activeCameraCaptureMode: CameraCaptureMode? = nil
+  @State var pendingMediaReplacement: PendingMediaReplacement? = nil
+  @State var pendingRemoveThreadIndex: Int? = nil
   @State var photoPickerItems: [PhotosPickerItem] = []
   @State var videoPickerItems: [PhotosPickerItem] = []
   @State var pendingPasteCount = 0
@@ -254,6 +257,70 @@ struct PostComposerViewUIKit: View {
     }
   }
   
+  private var shouldShowDraftsButton: Bool {
+    !appState.composerDraftManager.savedDrafts.isEmpty || editingSession.hasMinimizedDraft
+  }
+
+  private var isEditingSavedDraft: Bool {
+    editingSession.savedDraftID != nil
+  }
+
+  private var dismissDialogTitle: LocalizedStringResource {
+    isEditingSavedDraft
+      ? LocalizedStringResource("Close Saved Draft?", comment: "Confirmation dialog title when closing an open saved draft")
+      : LocalizedStringResource("Discard Post?", comment: "Confirmation dialog title when discarding an unsaved post")
+  }
+
+  private var dismissDialogMessage: LocalizedStringResource {
+    if isEditingSavedDraft {
+      if appState.composerDraftManager.isDraftSyncEnabled {
+        return LocalizedStringResource(
+          "Saving updates this draft across your synced devices. Reverting keeps the previously saved draft. Deleting permanently removes it from this device and all synced devices.",
+          comment: "Confirmation dialog message when closing a reopened saved draft with sync enabled"
+        )
+      }
+      return LocalizedStringResource(
+        "Saving updates this draft on this device. Reverting keeps the previously saved draft. Deleting permanently removes it from this device.",
+        comment: "Confirmation dialog message when closing a reopened saved draft with sync disabled"
+      )
+    }
+    return LocalizedStringResource(
+      "You’ll lose your post if you discard now.",
+      comment: "Confirmation dialog message when discarding an unsaved post"
+    )
+  }
+
+  @ViewBuilder
+  private func dismissDialogActions(vm: PostComposerViewModel) -> some View {
+    if isEditingSavedDraft {
+      Button("Save Changes") {
+        saveDraftAndDismiss(vm: vm)
+      }
+      .disabled(hasPendingMediaIntent || !hasContent(vm: vm))
+
+      Button("Revert Changes") {
+        revertSavedDraftAndDismiss(vm: vm)
+      }
+
+      Button("Delete Saved Draft", role: .destructive) {
+        discardDraftAndDismiss(vm: vm)
+      }
+
+      Button("Keep Editing", role: .cancel) { }
+    } else {
+      Button("Save Draft") {
+        saveDraftAndDismiss(vm: vm)
+      }
+      .disabled(hasPendingMediaIntent)
+
+      Button("Discard", role: .destructive) {
+        discardDraftAndDismiss(vm: vm)
+      }
+
+      Button("Keep Editing", role: .cancel) { }
+    }
+  }
+
   @ViewBuilder
   private func navigationContainer(vm: PostComposerViewModel) -> some View {
     #if os(iOS)
@@ -266,52 +333,24 @@ struct PostComposerViewUIKit: View {
           ToolbarItem(placement: .topBarLeading) {
             Button(action: {
               closePlusMenu()
-              if hasContent(vm: vm) {
-                showingDismissAlert = true
-              } else {
-                let ended = vm.isReply ? vm.minimizeEditingDraft() : vm.discardEditingDraft()
-                guard ended else { return }
-                dismissReason = .discard
-                dismiss()
-              }
+              cancelAction(vm: vm)
             }) {
               Image(systemName: "xmark")
             }
             .accessibilityLabel("Cancel")
             .accessibilityIdentifier("composer-close")
             .confirmationDialog(
-              "Discard Post?",
+              dismissDialogTitle,
               isPresented: $showingDismissAlert,
               titleVisibility: .visible
             ) {
-              Button("Save Draft") {
-                guard let snapshot = vm.captureEditingSnapshot() else { return }
-                do {
-                  _ = try editingSession.stash(snapshot)
-                  suppressAutoSaveOnDismiss = true
-                  vm.clearAll()
-                  dismissReason = .discard
-                  dismiss()
-                } catch {
-                  appState.toastManager.show(
-                    ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
-                  )
-                }
-              }
-              .disabled(hasPendingMediaIntent)
-              Button("Discard", role: .destructive) {
-                guard vm.discardEditingDraft() else { return }
-                suppressAutoSaveOnDismiss = true
-                dismissReason = .discard
-                dismiss()
-              }
-              Button("Keep Editing", role: .cancel) { }
+              dismissDialogActions(vm: vm)
             } message: {
-              Text("You’ll lose your post if you discard now.")
+              Text(dismissDialogMessage)
             }
           }
 
-          if !appState.composerDraftManager.savedDrafts.isEmpty {
+          if shouldShowDraftsButton {
             #if compiler(>=6.2)
             if #available(iOS 26.0, macOS 26.0, *) {
               ToolbarSpacer(.fixed, placement: .topBarLeading)
@@ -357,29 +396,29 @@ struct PostComposerViewUIKit: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") {
-              if hasContent(vm: vm) {
-                showingDismissAlert = true
-              } else {
-                let ended = vm.isReply ? vm.minimizeEditingDraft() : vm.discardEditingDraft()
-                guard ended else { return }
-                dismissReason = .discard
-                dismiss()
-              }
+              cancelAction(vm: vm)
             }
             .confirmationDialog(
-              "Discard Post?",
+              dismissDialogTitle,
               isPresented: $showingDismissAlert,
               titleVisibility: .visible
             ) {
-              Button("Discard", role: .destructive) {
-                suppressAutoSaveOnDismiss = true
-                guard vm.discardEditingDraft() else { return }
-                dismissReason = .discard
-                dismiss()
-              }
-              Button("Keep Editing", role: .cancel) { }
+              dismissDialogActions(vm: vm)
             } message: {
-              Text("You’ll lose your post if you discard now.")
+              Text(dismissDialogMessage)
+            }
+          }
+          if shouldShowDraftsButton {
+            ToolbarItem(placement: .automatic) {
+              Button {
+                showingDrafts = true
+              } label: {
+                Label("Drafts", systemImage: "doc.text")
+              }
+              .accessibilityLabel("Open Drafts")
+              .accessibilityIdentifier("composer-drafts")
+              .disabled(hasPendingMediaIntent)
+              .help("Open saved drafts")
             }
           }
           ToolbarItem(placement: .primaryAction) {
@@ -670,13 +709,11 @@ struct PostComposerViewUIKit: View {
         languageValue: languageSummary(vm: vm),
         actions: ComposerBarActions(
           onPhotos: { presentPhotoPicker(vm: vm) },
-          onVideo: { if vm.destination == .public { videoPickerVisible = true } },
-          onGif: { if vm.destination == .public { showingGifPicker = true } },
-          onAudio: {
-            guard vm.destination == .public else { return }
-            if vm.pendingAudioURL != nil { showingAudioVisualizerPreview = true }
-            else { showingAudioRecorder = true }
-          },
+          onTakePhoto: isCameraAvailable ? { presentCameraCapture(.photo, vm: vm) } : nil,
+          onRecordVideo: isCameraAvailable ? { presentCameraCapture(.video, vm: vm) } : nil,
+          onVideo: { requestSingleMediaAction(.video, vm: vm) },
+          onGif: { requestSingleMediaAction(.gif, vm: vm) },
+          onAudio: { requestSingleMediaAction(.audio, vm: vm) },
           onLink: { presentLinkCreation(vm: vm) },
           onThreadgate: { showingThreadgate = true },
           onLanguage: { showingLanguagePicker = true },
@@ -715,17 +752,26 @@ struct PostComposerViewUIKit: View {
       .joined(separator: ", ")
   }
 
+  private var isCameraAvailable: Bool {
+    #if os(iOS)
+    UIImagePickerController.isSourceTypeAvailable(.camera)
+    #else
+    false
+    #endif
+  }
+
   private var isPresentingFromPlusMenu: Bool {
-    photoPickerVisible || videoPickerVisible || showingGifPicker
+    photoPickerVisible || videoPickerVisible || activeCameraCaptureMode != nil || showingGifPicker
       || showingAudioRecorder || showingLinkCreation || showingThreadgate
       || showingLanguagePicker || showingOutlineTagsEditor
       || showingLabelSelector || showingDrafts || showingAccountSwitcher
-      || showingDismissAlert
+      || showingDismissAlert || pendingMediaReplacement != nil
   }
 
   var hasPendingMediaIntent: Bool {
-    photoPickerVisible || videoPickerVisible || showingGifPicker || showingAudioRecorder
-      || showingAudioVisualizerPreview || !photoPickerItems.isEmpty || !videoPickerItems.isEmpty
+    photoPickerVisible || videoPickerVisible || activeCameraCaptureMode != nil || showingGifPicker
+      || showingAudioRecorder || showingAudioVisualizerPreview
+      || !photoPickerItems.isEmpty || !videoPickerItems.isEmpty
       || pendingPasteCount > 0 || viewModel?.isPreparingPendingAudio == true
   }
 
@@ -737,27 +783,24 @@ struct PostComposerViewUIKit: View {
   }
   
   @ViewBuilder
-  private func composerEditorSection(vm: PostComposerViewModel) -> some View {
-    let avatarSize = usesCompactReplyLayout(vm: vm) ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
-    let minHeight = editorMinHeight(vm: vm)
-    HStack(alignment: .top, spacing: 12) {
-      // Tappable avatar that opens account switcher
-      Button(action: {
-        pcUIKitLogger.info("PostComposerViewUIKit: Avatar tapped - opening account switcher")
-        if hasContent(vm: vm) {
-          vm.saveDraftIfNeeded()
-        }
-        accountSwitchSnapshot = vm.captureEditingSnapshot()
-        showingAccountSwitcher = accountSwitchSnapshot != nil
-      }) {
+  func composerAvatarButton(vm: PostComposerViewModel, size: CGFloat) -> some View {
+    Button(action: {
+      pcUIKitLogger.info("PostComposerViewUIKit: Avatar tapped - opening account switcher")
+      if hasContent(vm: vm) {
+        vm.saveDraftIfNeeded()
+      }
+      accountSwitchSnapshot = vm.captureEditingSnapshot()
+      showingAccountSwitcher = accountSwitchSnapshot != nil
+    }) {
+      ZStack(alignment: .bottomTrailing) {
         #if os(iOS)
         UIKitAvatarView(
           did: appState.userDID,
           client: appState.atProtoClient,
-          size: avatarSize,
+          size: size,
           avatarURL: appState.currentUserProfile?.finalAvatarURL()
         )
-        .frame(width: avatarSize, height: avatarSize)
+        .frame(width: size, height: size)
         .contentShape(Circle())
         .clipShape(Circle())
         .clipped()
@@ -766,27 +809,48 @@ struct PostComposerViewUIKit: View {
           AsyncImage(url: URL(string: avatarURL.description)) { image in
             image.resizable().aspectRatio(contentMode: .fill)
           } placeholder: {
-            Circle().fill(Color.systemGray5)
+            Circle().fill(catbirdTheme.surface(.elevated))
           }
-          .frame(width: avatarSize, height: avatarSize)
+          .frame(width: size, height: size)
           .clipShape(Circle())
         } else {
-          Circle().fill(Color.systemGray5)
-            .frame(width: avatarSize, height: avatarSize)
+          Circle().fill(catbirdTheme.surface(.elevated))
+            .frame(width: size, height: size)
         }
         #endif
+
+        Image(systemName: "arrow.up.arrow.down.circle.fill")
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(catbirdTheme.text(.primary), catbirdTheme.surface(.elevated))
+          .catbirdSymbol(.inline, weight: .semibold)
+          .offset(x: Space.hairline, y: Space.hairline)
+          .accessibilityHidden(true)
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Switch account")
-      .accessibilityHint("Tap to switch between accounts")
-      .disabled(hasPendingMediaIntent)
+      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Switch account")
+    .accessibilityHint("Tap to switch between accounts")
+    .disabled(hasPendingMediaIntent)
+  }
+
+  @ViewBuilder
+  private func composerEditorSection(vm: PostComposerViewModel) -> some View {
+    let avatarSize = usesCompactReplyLayout(vm: vm) ? DesignTokens.Size.avatarMD : Self.composerAvatarSize
+    let minHeight = editorMinHeight(vm: vm)
+    HStack(alignment: .top, spacing: 12) {
+      composerAvatarButton(vm: vm, size: avatarSize)
       
       RichEditorContainer(
         attributedText: Binding(
           get: { vm.richAttributedText },
           set: { vm.richAttributedText = $0 }
         ),
-        linkFacets: $linkFacets,
+        linkFacets: Binding(
+          get: { vm.activeLinkFacets },
+          set: { vm.activeLinkFacets = $0 }
+        ),
         pendingSelectionRange: $pendingSelectionRange,
         placeholder: vm.isReply
           ? String(localized: "Write your reply…", comment: "Placeholder text when composing a reply")
@@ -797,7 +861,7 @@ struct PostComposerViewUIKit: View {
         },
         onTextChanged: { attrString, cursorPos in
           vm.updateFromAttributedText(attrString, cursorPosition: cursorPos)
-          vm.updateManualLinkFacets(from: linkFacets)
+          vm.updateManualLinkFacets(from: vm.activeLinkFacets)
         },
         onLinkCreationRequested: { selectedText, range in
           pcUIKitLogger.info("PostComposerViewUIKit: Link creation requested - text: '\(selectedText)', range: \(range)")
@@ -812,16 +876,15 @@ struct PostComposerViewUIKit: View {
         },
         onVideoAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Video action triggered")
-          videoPickerVisible = true 
+          requestSingleMediaAction(.video, vm: vm)
         },
         onAudioAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Audio action triggered")
-          if vm.pendingAudioURL != nil { showingAudioVisualizerPreview = true }
-          else { showingAudioRecorder = true } 
+          requestSingleMediaAction(.audio, vm: vm)
         },
         onGifAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: GIF action triggered")
-          showingGifPicker = true
+          requestSingleMediaAction(.gif, vm: vm)
         },
         onLabelsAction: { 
           pcUIKitLogger.info("PostComposerViewUIKit: Labels action triggered")
@@ -1001,7 +1064,8 @@ private struct ComposerChipsStripLeaf: View {
       onApplySuggestedLanguage: onApplySuggestedLanguage,
       onEditInteractionSettings: onEditInteractionSettings,
       onEditLabels: onEditLabels,
-      showsInteractionSettings: !vm.isReply
+      showsInteractionSettings: true,
+      canEditThreadgate: !vm.isReply
     )
   }
 }
@@ -1014,6 +1078,15 @@ private struct ComposerAccessoryBarLeaf: View {
   let languageValue: String
   let actions: ComposerBarActions
 
+  private var interactionSummaryValue: String {
+    if vm.isReply {
+      return vm.interactionSettings.allowQuotes
+        ? String(localized: "Quotes allowed", comment: "Summary value on reply composer when quoting is allowed")
+        : String(localized: "No quotes", comment: "Summary value on reply composer when quoting is disabled")
+    }
+    return vm.interactionSettings.summary
+  }
+
   var body: some View {
     ComposerAccessoryBar(
       isPlusMenuOpen: $isPlusMenuOpen,
@@ -1022,8 +1095,22 @@ private struct ComposerAccessoryBarLeaf: View {
       isAddToThreadDisabled: isAddToThreadDisabled || !vm.allowsThreads,
       arePhotosDisabled: !vm.canAddMoreMedia,
       isPublicMediaDisabled: vm.destination != .public,
-      showsThreadgate: !vm.isReply,
-      threadgateValue: vm.interactionSettings.summary,
+      showsThreadgate: true,
+      isThreadMode: vm.isThreadMode,
+      isReply: vm.isReply,
+      photosDisabledReason: vm.photosDisabledReason,
+      videoDisabledReason: vm.incompatibleSingleMediaReason(
+        for: String(localized: "video", comment: "Media noun used in disabled composer menu reason")
+      ),
+      gifDisabledReason: vm.incompatibleSingleMediaReason(
+        for: String(localized: "GIF", comment: "Media noun used in disabled composer menu reason")
+      ),
+      audioDisabledReason: vm.pendingAudioURL != nil
+        ? nil
+        : vm.incompatibleSingleMediaReason(
+          for: String(localized: "audio", comment: "Media noun used in disabled composer menu reason")
+        ),
+      threadgateValue: interactionSummaryValue,
       languageValue: languageValue,
       actions: actions
     )

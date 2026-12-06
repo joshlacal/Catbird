@@ -375,6 +375,142 @@ enum CopilotProposalCoordinator {
         guard succeeded else { throw CopilotProposalError.failed }
     }
 
+    static func draftPreviewText(for proposal: CopilotProposal) -> String? {
+        switch proposal {
+        case .prepareReply(_, _, let text),
+             .prepareQuote(_, _, let text),
+             .preparePostDraft(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        default:
+            return nil
+        }
+    }
+
+    static func canUndo(_ proposal: CopilotProposal) -> Bool {
+        switch proposal {
+        case .followActor, .unfollowActor,
+             .muteActor, .unmuteActor,
+             .muteThread, .unmuteThread,
+             .saveFeed, .unsaveFeed,
+             .pinFeed, .unpinFeed,
+             .createSmartFilter,
+             .setSmartFilterEnabled:
+            return true
+        default:
+            return false
+        }
+    }
+
+    @MainActor
+    static func undoConfirmed(
+        _ proposal: CopilotProposal,
+        context: CopilotContext,
+        expectedAccountDID: String,
+        appState: AppState
+    ) async throws {
+        try validate(
+            proposal,
+            context: context,
+            expectedAccountDID: expectedAccountDID,
+            currentAccountDID: appState.userDID
+        )
+
+        switch proposal {
+        case .followActor(let did):
+            try await executeConfirmed(.unfollowActor(actorDID: did), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .unfollowActor(let did):
+            try await executeConfirmed(.followActor(actorDID: did), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .muteActor(let did):
+            try await executeConfirmed(.unmuteActor(actorDID: did), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .unmuteActor(let did):
+            try await executeConfirmed(.muteActor(actorDID: did), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .muteThread(let uri):
+            try await executeConfirmed(.unmuteThread(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .unmuteThread(let uri):
+            try await executeConfirmed(.muteThread(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .saveFeed(let uri):
+            try await executeConfirmed(.unsaveFeed(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .unsaveFeed(let uri):
+            try await executeConfirmed(.saveFeed(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .pinFeed(let uri):
+            try await executeConfirmed(.unpinFeed(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .unpinFeed(let uri):
+            try await executeConfirmed(.pinFeed(uri: uri), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        case .createSmartFilter(let rule):
+            try await SmartFilterRuleStore.shared.remove(id: rule.id, accountDID: expectedAccountDID)
+        case .setSmartFilterEnabled(let id, let enabled):
+            try await executeConfirmed(.setSmartFilterEnabled(id: id, enabled: !enabled), context: context, expectedAccountDID: expectedAccountDID, appState: appState)
+        default:
+            throw CopilotProposalError.unsupported
+        }
+    }
+
+    static func completedText(for proposal: CopilotProposal, context: CopilotContext? = nil) -> String {
+        switch proposal {
+        case .followActor: String(localized: "Followed this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unfollowActor: String(localized: "Unfollowed this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .muteActor: String(localized: "Muted this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unmuteActor: String(localized: "Unmuted this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .blockActor: String(localized: "Blocked this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unblockActor: String(localized: "Unblocked this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .reportActor: String(localized: "Reported this account.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .addActorToList: String(localized: "Added this account to a list.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .likePost: String(localized: "Liked this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unlikePost: String(localized: "Removed like.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .repostPost: String(localized: "Reposted this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unrepostPost: String(localized: "Removed repost.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .bookmarkPost: String(localized: "Bookmarked this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unbookmarkPost: String(localized: "Removed bookmark.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .hidePost: String(localized: "Hid this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unhidePost: String(localized: "Unhid this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .prepareReply: String(localized: "Opened reply draft.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .prepareQuote: String(localized: "Opened quote post draft.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .reportPost: String(localized: "Reported this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .deletePost: String(localized: "Deleted this post.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .muteThread: String(localized: "Muted this thread.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unmuteThread: String(localized: "Unmuted this thread.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .saveFeed: String(localized: "Saved this feed.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unsaveFeed: String(localized: "Removed this saved feed.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .pinFeed: String(localized: "Pinned this feed.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .unpinFeed: String(localized: "Unpinned this feed.", comment: "Ask Catbird past-tense confirmation banner.")
+        case .createSmartFilter(let rule):
+            String(localized: "Saved Smart Filter: \(rule.rawText)", comment: "Ask Catbird past-tense banner after saving a Smart Filter — variable is filter rule text.")
+        case .setSmartFilterEnabled(let id, let enabled):
+            if case .smartFilter(let filterID, let name) = context, filterID == id {
+                enabled
+                    ? String(localized: "Enabled Smart Filter '\(name)'.", comment: "Ask Catbird past-tense banner after enabling a named Smart Filter.")
+                    : String(localized: "Disabled Smart Filter '\(name)'.", comment: "Ask Catbird past-tense banner after disabling a named Smart Filter.")
+            } else {
+                enabled
+                    ? String(localized: "Enabled this Smart Filter.", comment: "Ask Catbird past-tense banner after enabling a Smart Filter.")
+                    : String(localized: "Disabled this Smart Filter.", comment: "Ask Catbird past-tense banner after disabling a Smart Filter.")
+            }
+        case .preparePostDraft:
+            String(localized: "Opened post draft.", comment: "Ask Catbird past-tense confirmation banner.")
+        }
+    }
+
+    static func undoCompletedText(for proposal: CopilotProposal, context: CopilotContext? = nil) -> String {
+        switch proposal {
+        case .followActor: String(localized: "Undid follow.", comment: "Ask Catbird confirmation after undoing a follow action.")
+        case .unfollowActor: String(localized: "Followed this account again.", comment: "Ask Catbird confirmation after undoing an unfollow action.")
+        case .muteActor: String(localized: "Unmuted this account.", comment: "Ask Catbird confirmation after undoing a mute action.")
+        case .unmuteActor: String(localized: "Muted this account again.", comment: "Ask Catbird confirmation after undoing an unmute action.")
+        case .muteThread: String(localized: "Unmuted this thread.", comment: "Ask Catbird confirmation after undoing a thread mute.")
+        case .unmuteThread: String(localized: "Muted this thread again.", comment: "Ask Catbird confirmation after undoing a thread unmute.")
+        case .saveFeed: String(localized: "Removed saved feed.", comment: "Ask Catbird confirmation after undoing saving a feed.")
+        case .unsaveFeed: String(localized: "Restored saved feed.", comment: "Ask Catbird confirmation after undoing removing a feed.")
+        case .pinFeed: String(localized: "Unpinned this feed.", comment: "Ask Catbird confirmation after undoing pinning a feed.")
+        case .unpinFeed: String(localized: "Pinned this feed again.", comment: "Ask Catbird confirmation after undoing unpinning a feed.")
+        case .createSmartFilter: String(localized: "Removed Smart Filter.", comment: "Ask Catbird confirmation after undoing Smart Filter creation.")
+        case .setSmartFilterEnabled(let id, let enabled):
+            completedText(for: .setSmartFilterEnabled(id: id, enabled: !enabled), context: context)
+        default:
+            String(localized: "Action undone.", comment: "Fallback Ask Catbird confirmation after undoing an action.")
+        }
+    }
+
     static func confirmationText(for proposal: CopilotProposal, context: CopilotContext? = nil) -> String {
         switch proposal {
         case .followActor: String(localized: "Follow this account?", comment: "Ask Catbird action confirmation prompt.")
