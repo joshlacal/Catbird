@@ -937,6 +937,11 @@ final class DeviceManagementViewModel {
                     keyPackagesByDeviceID[item.device.deviceId.lowercased()] = item.device.availablePackageCount
                 }
             }
+            // The device list's count for this device can lag or read 0; the chat library's
+            // signed inventory read is authoritative for this device.
+            if let signedCount = try? await coordinator?.availableKeyPackageCount() {
+                keyPackagesByDeviceID[actorDeviceId.lowercased()] = Int(clamping: signedCount)
+            }
 
             guard isCurrentRefresh(appState: appState, revision: revision) else { return }
             let loaded: [DeviceRowModel]

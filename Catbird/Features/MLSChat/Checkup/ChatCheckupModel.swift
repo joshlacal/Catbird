@@ -221,14 +221,18 @@ final class ChatCheckupModel {
     // Keys for new chats. Coming back from the background is what makes the chat library
     // check its supply and make more.
     currentItem = .keyPackages
-    var keyPackages = devices.keyPackages
+    var keyPackages = await signedKeyPackageCount(coordinator: coordinator) ?? devices.keyPackages
     if let before = keyPackages, before < ChatCheckup.lowKeyPackageCount {
       do {
         try await coordinator.resumeFromBackground()
       } catch {
         logger.error("Chat Checkup: refreshing keys failed: \(error.localizedDescription, privacy: .public)")
       }
-      if let after = await readUnsignedDevices(appState: appState, deviceId: deviceId)?.keyPackages {
+      let signedAfter = await signedKeyPackageCount(coordinator: coordinator)
+      let unsignedAfter = signedAfter == nil
+        ? await readUnsignedDevices(appState: appState, deviceId: deviceId)?.keyPackages
+        : nil
+      if let after = signedAfter ?? unsignedAfter {
         keyPackages = after
         if after > before {
           snapshot.fixes[.keyPackages] = String(localized: "Catbird made more keys for new chats. \(after) are ready.", comment: "Chat Checkup fix")
@@ -257,6 +261,17 @@ final class ChatCheckupModel {
     let rows: [OwnDeviceApprovalRow]
     /// This device's key count on the chat server, when the list holds this device.
     let keyPackages: Int?
+  }
+
+  /// This device's key count from the chat library's signed inventory read, or nil when that
+  /// read failed and the unsigned device list has to stand in.
+  private func signedKeyPackageCount(coordinator: MLSClientCoordinator) async -> Int? {
+    do {
+      return Int(clamping: try await coordinator.availableKeyPackageCount())
+    } catch {
+      logger.error("Chat Checkup: signed key count read failed: \(String(describing: error), privacy: .public)")
+      return nil
+    }
   }
 
   /// The unsigned `getOwnDevices` read, or nil when the chat server didn't answer it.
