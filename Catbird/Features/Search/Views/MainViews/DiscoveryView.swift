@@ -17,6 +17,7 @@ struct DiscoveryView: View {
     @Binding var showSuggestedProfiles: Bool
     @Binding var showAddFeedSheet: Bool
     let onQueryLoaded: (String) -> Void
+    var onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
@@ -47,11 +48,9 @@ struct DiscoveryView: View {
                         }
                     )
                 }
-                // Live Events Banner (G52)
-                if let liveEvent = appState.liveEventService.activeEvents.first {
-                    LiveEventBanner(event: liveEvent, style: .wide)
-                        .padding(.horizontal)
-                }
+                // Live Events Banner (G52) — uses service-owned slot so Undo survives hiding
+                LiveEventBannerSlot(style: .wide)
+                    .padding(.horizontal, Space.screenMargin)
                 // Explore interests NUX card (G07)
                 if viewModel.showExploreInterestsCard {
                     ExploreInterestsCard(
@@ -72,7 +71,8 @@ struct DiscoveryView: View {
                     DiscoveryTrendingTopicsContainer(
                         viewModel: viewModel,
                         client: client,
-                        showAllTrendingTopics: $showAllTrendingTopics
+                        showAllTrendingTopics: $showAllTrendingTopics,
+                        onSelectTopic: onSelectTopic
                     )
                 }
                 
@@ -142,6 +142,7 @@ private struct DiscoveryTrendingTopicsContainer: View {
     let viewModel: RefinedSearchViewModel
     let client: ATProtoClient
     @Binding var showAllTrendingTopics: Bool
+    let onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)?
 
     var body: some View {
         TrendingTopicsSection(
@@ -151,6 +152,7 @@ private struct DiscoveryTrendingTopicsContainer: View {
                 viewModel.searchQuery = term
                 viewModel.commitSearch(client: client)
             },
+            onSelectTopic: onSelectTopic,
             onSeeAll: {
                 showAllTrendingTopics = true
             },

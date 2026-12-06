@@ -9,11 +9,13 @@ struct CircleManagementView: View {
 
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
   @State private var viewModel: CircleManagementViewModel?
+  @State private var ownerHandle: String?
   @State private var membersToAdd: [AppBskyActorDefs.ProfileViewBasic] = []
   /// Hydrated profiles for the member roster, keyed by DID string.
   @State private var memberProfiles: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
@@ -72,6 +74,7 @@ struct CircleManagementView: View {
           vm.reconcileOnAppear()
           await hydrateMemberProfiles()
         }
+        await resolveOwnerHandle()
       }
       .sheet(isPresented: $showingAddMemberSheet, onDismiss: confirmPendingMembers) {
         CircleMemberPickerView(
@@ -171,15 +174,53 @@ struct CircleManagementView: View {
 
   // MARK: - Sections
 
+  private var ownerSubtitleText: String {
+    let isOwner = circle.owner.didString() == appState.userDID
+    let handle = ownerHandle ?? (isOwner ? appState.currentUserProfile?.handle.description : nil)
+    if isOwner {
+      if let handle, !handle.isEmpty {
+        return String(
+          localized: "Owned by you (@\(handle))",
+          comment: "Circle settings owner label when the signed-in user owns the Circle — %1$@ is their handle."
+        )
+      }
+      return String(localized: "Owned by you", comment: "Circle settings owner label when the signed-in user owns the Circle.")
+    }
+    if let handle, !handle.isEmpty {
+      return String(
+        localized: "Owner: @\(handle)",
+        comment: "Circle settings owner label — %1$@ is the owner's handle."
+      )
+    }
+    return String(localized: "Private Circle", comment: "Fallback Circle owner label while handle resolves.")
+  }
+
+  @MainActor
+  private func resolveOwnerHandle() async {
+    if circle.owner.didString() == appState.userDID,
+       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      ownerHandle = handle
+      return
+    }
+    if let resolved = await appState.circleOwnerHandleResolver(circle.owner), !resolved.isEmpty {
+      ownerHandle = resolved
+    }
+  }
+
   @ViewBuilder
   private var circleInfoSection: some View {
     Section("Circle") {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(circle.name)
-          .appFont(AppTextRole.headline)
-        Text("Owner: \(circle.owner.didString())", comment: "Circle owner metadata label — %1$@ is the owner's DID.")
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
+          Text(circle.name)
+            .appFont(AppTextRole.headline)
+          if circle.isEncrypted {
+            CatbirdBadge("End-to-end encrypted", systemImage: "lock.fill", tone: .success)
+          }
+        }
+        Text(ownerSubtitleText)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
       }
 
       if let vm = viewModel {

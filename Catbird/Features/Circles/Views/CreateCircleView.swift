@@ -4,7 +4,10 @@ import PetrelCatbird
 
 /// View for creating a new named Circle Space.
 struct CreateCircleView: View {
+  var onCreated: ((CircleSummary) -> Void)? = nil
+
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -13,12 +16,28 @@ struct CreateCircleView: View {
   @State private var name: String = ""
   @State private var selectedMembers: [AppBskyActorDefs.ProfileViewBasic] = []
   @State private var showingMemberPicker = false
+  @State private var showingDiscardConfirmation = false
   @State private var isSubmitting = false
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
+
+  private var hasUnsavedChanges: Bool {
+    guard viewModel?.state != .complete, viewModel?.hasCreatedSpace != true else {
+      return false
+    }
+    return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !selectedMembers.isEmpty
+  }
 
   var body: some View {
     NavigationStack {
       Form {
+        Section {
+          CatbirdNotice(
+            tone: .info,
+            title: Text("Private feed for close friends"),
+            message: Text("Only people you add can read or reply to posts in this Circle — separate from public Lists and encrypted group chats.")
+          )
+        }
+
         Section("Circle Name") {
           TextField("e.g. Close Friends, Family", text: $name)
             .accessibilityLabel("Circle name")
@@ -83,35 +102,48 @@ struct CreateCircleView: View {
             Section {
               Label(CircleManagementCopy.encryptionCheckFailed, systemImage: "exclamationmark.triangle")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
           } else if !vm.createEncrypted {
             Section {
               Text(CircleManagementCopy.encryptionUnavailableHint)
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
-          } else if !vm.createIneligible.isEmpty {
+          } else {
             Section {
+              VStack(alignment: .leading, spacing: Space.xs) {
+                CatbirdBadge("End-to-end encrypted", systemImage: "lock.fill", tone: .success)
+                Text("Posts and media in this Circle are encrypted so only members' devices can read them.")
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(catbirdTheme.text(.secondary))
+              }
+
               ForEach(vm.createIneligible, id: \.did) { entry in
                 Label(vm.ineligibleMessage(for: entry.did), systemImage: "lock.slash")
                   .appFont(AppTextRole.caption)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(catbirdTheme.text(.secondary))
               }
+            } header: {
+              Text("Encryption")
             }
           }
         }
 
-        Section("Privacy & History Disclosure") {
+        Section {
           Label {
             Text(CircleManagementCopy.addMemberDisclosure)
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(catbirdTheme.text(.secondary))
           } icon: {
             Image(systemName: "clock.arrow.circlepath")
-              .foregroundStyle(Color.accentColor)
+              .foregroundStyle(catbirdTheme.accentChrome)
           }
           .accessibilityLabel("Membership history disclosure")
+        } header: {
+          Text("Privacy & Permissions")
+        } footer: {
+          Text("When you tap Create, Catbird may open a brief browser prompt to approve Circle permissions for your account before activating the Circle.")
         }
 
         if let vm = viewModel {
@@ -179,13 +211,16 @@ struct CreateCircleView: View {
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("New Circle")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .modifier(CreateCircleInlineTitleModifier())
+      .interactiveDismissDisabled(isSubmitting || hasUnsavedChanges)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") {
-            dismiss()
+            if hasUnsavedChanges {
+              showingDiscardConfirmation = true
+            } else {
+              dismiss()
+            }
           }
           .disabled(isSubmitting)
           .accessibilityLabel("Cancel creating circle")
@@ -210,6 +245,18 @@ struct CreateCircleView: View {
             .accessibilityHint("Validates name and member DIDs, then creates the Circle")
           }
         }
+      }
+      .confirmationDialog(
+        "Discard New Circle?",
+        isPresented: $showingDiscardConfirmation,
+        titleVisibility: .visible
+      ) {
+        Button("Discard", role: .destructive) {
+          dismiss()
+        }
+        Button("Keep Editing", role: .cancel) {}
+      } message: {
+        Text("Your Circle name and selected members won't be saved.")
       }
       .sheet(isPresented: $showingMemberPicker) {
         CircleMemberPickerView(
@@ -314,9 +361,10 @@ struct CreateCircleView: View {
         guard vm.userDID == appStateManager.lifecycle.userDID else {
           throw GatewayPermissionError.stateChanged
         }
-        _ = try await vm.createCircle(name: name, memberDIDs: memberDIDs)
+        let created = try await vm.createCircle(name: name, memberDIDs: memberDIDs)
         if vm.state == .complete {
           dismiss()
+          onCreated?(created)
         }
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // User dismissed the consent sheet; preserve form in idle state unless Space was created
@@ -349,7 +397,9 @@ struct CreateCircleView: View {
         startedRetry = true
         try await vm.retryActivation()
         if vm.state == .complete {
+          let created = vm.circle
           dismiss()
+          onCreated?(created)
         }
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // User dismissed the consent sheet; preserve partial state (.activationFailed)
@@ -361,5 +411,15 @@ struct CreateCircleView: View {
         }
       }
     }
+  }
+}
+
+private struct CreateCircleInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }

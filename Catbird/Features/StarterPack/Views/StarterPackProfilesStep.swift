@@ -12,9 +12,13 @@ import OSLog
 struct StarterPackProfilesStep: View {
     @Binding var draft: StarterPackDraft
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
     
     @State private var searchQuery: String = ""
     @State private var searchResults: [AppBskyActorDefs.ProfileViewBasic] = []
+    @State private var followingProfiles: [AppBskyActorDefs.ProfileViewBasic] = []
+    @State private var isLoadingFollowing: Bool = false
+    @State private var hasLoadedFollowing: Bool = false
     @State private var isSearching: Bool = false
     @State private var searchError: String?
     @State private var searchTask: Task<Void, Never>?
@@ -85,6 +89,9 @@ struct StarterPackProfilesStep: View {
             } else {
                 selectedProfilesList
             }
+        }
+        .task(id: appState.userDID) {
+            await preloadFollowingIfNeeded()
         }
     }
     
@@ -174,42 +181,29 @@ struct StarterPackProfilesStep: View {
         .padding(.vertical, 4)
     }
     
-    // MARK: - Selected Profiles
+    // MARK: - Selected & Following Profiles
     
     private var selectedProfilesList: some View {
         List {
-            if draft.profiles.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "person.3")
-                        .appFont(size: 40)
-                        .foregroundColor(.secondary)
-                    Text("No People Added Yet")
-                        .appFont(AppTextRole.headline)
-                    Text("Search above to add people to this starter pack.")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 30)
-                .listRowBackground(Color.clear)
-            } else {
-                Section(footer: Text("Swipe or tap ✕ to remove an account.", comment: "Hint below the selected people in a starter pack: swipe a row or tap its ✕ button to remove that person.")) {
+            if !draft.profiles.isEmpty {
+                Section(
+                    header: Text("Selected People"),
+                    footer: Text("Swipe or tap ✕ to remove an account.", comment: "Hint below the selected people in a starter pack: swipe a row or tap its ✕ button to remove that person.")
+                ) {
                     ForEach(draft.profiles, id: \.did) { profile in
-                        HStack(spacing: 12) {
+                        HStack(spacing: Space.md) {
                             AsyncProfileImage(
-                                url: URL(string: profile.avatar?.uriString() ?? ""), size: 40,
+                                url: URL(string: profile.avatar?.uriString() ?? ""), size: AvatarSize.md,
                                 did: profile.did.didString(), labels: profile.labels)
                             
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: Space.hairline) {
                                 Text(verbatim: profile.displayName ?? "@\(profile.handle)")
-                                    .appFont(AppTextRole.subheadline)
-                                    .fontWeight(.semibold)
+                                    .appFont(AppTextRole.subheadline.weight(.semibold))
                                     .lineLimit(1)
                                 
                                 Text(verbatim: "@\(profile.handle)")
                                     .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(theme.text(.secondary))
                                     .lineLimit(1)
                             }
                             
@@ -224,15 +218,87 @@ struct StarterPackProfilesStep: View {
                                 draft.removeProfile(did: profile.did)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, Space.xs)
                     }
                     .onDelete { indexSet in
                         draft.profiles.remove(atOffsets: indexSet)
                     }
                 }
+            } else if followingProfiles.isEmpty && !isLoadingFollowing {
+                VStack(spacing: Space.md) {
+                    Image(systemName: "person.3")
+                        .appFont(size: 40)
+                        .foregroundStyle(theme.text(.secondary))
+                    Text("No People Added Yet")
+                        .appFont(AppTextRole.headline)
+                    Text("Search above to add people to this starter pack.")
+                        .appFont(AppTextRole.subheadline)
+                        .foregroundStyle(theme.text(.secondary))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Space.xxl)
+                .listRowBackground(Color.clear)
+            }
+
+            if isLoadingFollowing && followingProfiles.isEmpty {
+                Section(header: Text("People You Follow")) {
+                    HStack(spacing: Space.sm) {
+                        ProgressView()
+                        Text("Loading people you follow…")
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(theme.text(.secondary))
+                    }
+                    .padding(.vertical, Space.sm)
+                }
+            } else if !followingProfiles.isEmpty {
+                Section(header: Text("People You Follow")) {
+                    ForEach(followingProfiles, id: \.did) { profile in
+                        searchResultRow(profile: profile)
+                    }
+                }
             }
         }
         .platformInsetGroupedListStyle()
+    }
+
+    @MainActor
+    private func preloadFollowingIfNeeded() async {
+        guard !hasLoadedFollowing, !isLoadingFollowing,
+              !appState.userDID.isEmpty,
+              let client = appState.atProtoClient,
+              let actor = try? ATIdentifier(string: appState.userDID) else { return }
+
+        isLoadingFollowing = true
+        defer { isLoadingFollowing = false }
+
+        do {
+            let params = AppBskyGraphGetFollows.Parameters(actor: actor, limit: 50, cursor: nil)
+            let (code, output) = try await client.app.bsky.graph.getFollows(input: params)
+            guard (200..<300).contains(code), let follows = output?.follows else { return }
+            let selfDID = appState.userDID
+            followingProfiles = follows
+                .filter { $0.did.didString() != selfDID }
+                .map { profile in
+                    AppBskyActorDefs.ProfileViewBasic(
+                        did: profile.did,
+                        handle: profile.handle,
+                        displayName: profile.displayName,
+                        pronouns: profile.pronouns,
+                        avatar: profile.avatar,
+                        associated: profile.associated,
+                        viewer: profile.viewer,
+                        labels: profile.labels,
+                        createdAt: profile.createdAt,
+                        verification: profile.verification,
+                        status: profile.status,
+                        debug: profile.debug
+                    )
+                }
+            hasLoadedFollowing = true
+        } catch {
+            logger.debug("Couldn't preload following list for starter pack picker: \(error.localizedDescription)")
+        }
     }
     
     // MARK: - Search Execution

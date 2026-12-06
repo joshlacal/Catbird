@@ -8,6 +8,7 @@ import SwiftUI
 /// the search field is empty.
 struct CircleMemberPickerView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   /// Ordered selection, insertion order preserved.
@@ -45,41 +46,52 @@ struct CircleMemberPickerView: View {
           resultsSection
         }
       }
-      #if os(iOS)
-      .listStyle(.insetGrouped)
-      #else
-      .listStyle(.inset)
-      #endif
+      .modifier(CircleMemberPickerPlatformModifier(searchText: $searchText))
       .navigationTitle("Add Members")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") {
             dismiss()
           }
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.body.weight(.semibold))
           .accessibilityLabel("Finish selecting members")
         }
       }
-      #if os(iOS)
-      .searchable(
-        text: $searchText,
-        placement: .navigationBarDrawer(displayMode: .always),
-        prompt: "Search by name or handle"
-      )
-      #else
-      .searchable(text: $searchText, prompt: "Search by name or handle")
-      #endif
+      .safeAreaInset(edge: .bottom) {
+        persistentActionBar
+      }
       .autocorrectionDisabled()
-      #if os(iOS)
-      .textInputAutocapitalization(.never)
-      #endif
       .onChange(of: searchText) { _, newValue in
         performSearch(query: newValue)
       }
     }
+  }
+
+  private var confirmButtonTitle: String {
+    if selection.isEmpty {
+      return String(localized: "Done", comment: "Bottom action bar button when no new Circle members are selected.")
+    }
+    return selection.count == 1
+      ? String(localized: "Add 1 Person", comment: "Bottom action bar button when 1 Circle member is selected.")
+      : String(localized: "Add \(selection.count) People", comment: "Bottom action bar button when multiple Circle members are selected.")
+  }
+
+  private var persistentActionBar: some View {
+    VStack(spacing: 0) {
+      CatbirdHairline()
+      Button {
+        dismiss()
+      } label: {
+        Text(confirmButtonTitle)
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.catbird(.primary, size: .lg))
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.sm)
+      .accessibilityLabel(confirmButtonTitle)
+      .accessibilityHint("Confirms your member selection and closes the picker")
+    }
+    .background(catbirdTheme.surface(.elevated))
   }
 
   // MARK: - Sections
@@ -247,5 +259,35 @@ struct CircleMemberPickerView: View {
       }
       isSearching = false
     }
+  }
+}
+
+private struct CircleMemberPickerPlatformModifier: ViewModifier {
+  @Binding var searchText: String
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content
+      .listStyle(.insetGrouped)
+      .navigationBarTitleDisplayMode(.inline)
+      .searchable(
+        text: $searchText,
+        placement: .navigationBarDrawer(displayMode: .always),
+        prompt: "Search by name or handle"
+      )
+      .searchPresentationToolbarBehavior(.avoidHidingContent)
+      .textInputAutocapitalization(.never)
+    #else
+    if #available(macOS 14.1, *) {
+      content
+        .listStyle(.inset)
+        .searchable(text: $searchText, prompt: "Search by name or handle")
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+    } else {
+      content
+        .listStyle(.inset)
+        .searchable(text: $searchText, prompt: "Search by name or handle")
+    }
+    #endif
   }
 }

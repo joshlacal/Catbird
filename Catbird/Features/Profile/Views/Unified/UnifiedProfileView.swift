@@ -47,11 +47,10 @@ struct UnifiedProfileView: View {
   @State private var isShowingLiveStatusEditor = false
   @State private var isShowingLabelsOnMe = false
   @State private var isShowingMuteConfirmation = false
-  @State private var isShowingSignOutConfirmation = false
+  @State private var signOutPreflight = SignOutPreflightCoordinator()
   @State private var isShowingAddToListSheet = false
   @State private var isShowingCopilot = false
   @State private var pendingDedicatedProposal: CopilotProposal?
-  @State private var isShowingSmartFilterEditor = false
   @State private var isBlocking = false
   /// Conversations the current user would auto-leave if they block this profile.
   /// Populated just before presenting the block-confirmation alert so the
@@ -388,7 +387,7 @@ struct UnifiedProfileView: View {
   }
 
   private func searchPostsForProfile(_ profile: AppBskyActorDefs.ProfileViewDetailed) {
-    let queryHandle = "from:\(profile.handle.description)"
+    let queryHandle = "from:\(profile.handle.description) "
 
     sceneContext.navigationManager.clearPath(for: 1)
 
@@ -424,6 +423,8 @@ struct UnifiedProfileView: View {
     // scanned only for list-muted profiles (see directMuteState).
     if let profile = viewModel.profile, !viewModel.isCurrentUser {
       await applyRelationshipState(from: profile)
+    } else if viewModel.isCurrentUser {
+      await signOutPreflight.refreshApprovalState(using: appState)
     }
 
     viewModel.endOpenSignpostIfNothingToShow()
@@ -766,14 +767,6 @@ struct UnifiedProfileView: View {
           handleDedicatedProposal(proposal)
         }
       }
-      .sheet(isPresented: $isShowingSmartFilterEditor) {
-        if let profile = viewModel.profile {
-          SmartFilterEditorSheet(
-            targetActorDID: profile.did.didString(),
-            actorName: "@\(profile.handle.description)"
-          )
-        }
-      }
       .sheet(isPresented: $isShowingBlockSheet) {
         if let profile = viewModel.profile {
           let basic = AppBskyActorDefs.ProfileViewBasic(
@@ -905,28 +898,7 @@ struct UnifiedProfileView: View {
           )
         }
       }
-      .confirmationDialog(
-        signOutConfirmationTitle,
-        isPresented: $isShowingSignOutConfirmation,
-        titleVisibility: .visible
-      ) {
-        Button("Sign Out", role: .destructive) {
-          Task {
-            do {
-              try await appState.handleLogout()
-            } catch {
-              logger.error("Sign out failed: \(error.localizedDescription)")
-              appState.toastManager.show(
-                ToastItem(
-                  message: String(localized: "Couldn’t sign out. Try again.", comment: "Toast shown when signing out fails."),
-                  icon: "exclamationmark.triangle.fill"
-                )
-              )
-            }
-          }
-        }
-        Button("Cancel", role: .cancel) {}
-      }
+      .signOutPreflight(coordinator: signOutPreflight)
       .onChange(of: lastTappedTab) { _, newValue in
         handleTabChange(newValue)
       }
@@ -990,24 +962,15 @@ struct UnifiedProfileView: View {
       }
       
       Button(role: .destructive) {
-        isShowingSignOutConfirmation = true
+        signOutPreflight.beginSignOut(using: appState)
       } label: {
         Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
       }
+      .disabled(signOutPreflight.isBusy)
     } label: {
       Image(systemName: "ellipsis")
         .accessibilityLabel("More Options")
     }
-  }
-
-  private var signOutConfirmationTitle: String {
-    if let handle = loadedProfile?.handle.description {
-      return String(
-        localized: "Sign out of @\(handle)?",
-        comment: "Confirmation dialog title when signing out of a specific account — %1$@ is the account handle (without @)."
-      )
-    }
-    return String(localized: "Sign out?", comment: "Confirmation dialog title when signing out.")
   }
   
   @ViewBuilder
@@ -1029,7 +992,7 @@ struct UnifiedProfileView: View {
 
         Divider()
 
-        // Labeler-specific options
+        // Labeler-specific subscription option (retain Search, Mute, Block below)
         if viewModel.isLabeler {
           Button {
             Task {
@@ -1050,16 +1013,9 @@ struct UnifiedProfileView: View {
               Label("Subscribe to Labeler", systemImage: "checkmark.circle")
             }
           }
-          
+
           Divider()
-          
-          Button {
-            showReportProfileSheet()
-          } label: {
-            Label("Report Labeler", systemImage: "flag")
-          }
         } else {
-          // Regular user options
           if CopilotAvailability.isAvailable {
             Button {
               isShowingCopilot = true
@@ -1075,39 +1031,70 @@ struct UnifiedProfileView: View {
           } label: {
             Label("Add to List", systemImage: "list.bullet.rectangle")
           }
+        }
 
-          Button {
-            searchPostsForProfile(profile)
-          } label: {
-            Label("Search This Profile", systemImage: "magnifyingglass")
+        Button {
+          searchPostsForProfile(profile)
+        } label: {
+          Label("Search This Profile", systemImage: "magnifyingglass")
+        }
+
+        let targetDID = profile.did.didString()
+        let repostsMuted = appState.feedFilterSettings.isRepostMuted(for: targetDID)
+        Button {
+          let nextMuted = !repostsMuted
+          appState.feedFilterSettings.setRepostMuted(nextMuted, for: targetDID)
+          appState.toastManager.show(
+            ToastItem(
+              message: nextMuted
+                ? String(
+                  localized: "Hiding reposts from @\(profile.handle.description)",
+                  comment: "Toast shown when hiding reposts from an account in feeds — %1$@ is the handle (without @)."
+                )
+                : String(
+                  localized: "Showing reposts from @\(profile.handle.description)",
+                  comment: "Toast shown when showing reposts from an account in feeds again — %1$@ is the handle (without @)."
+                ),
+              icon: "arrow.2.squarepath"
+            )
+          )
+        } label: {
+          if repostsMuted {
+            Label("Show Reposts", systemImage: "arrow.2.squarepath")
+          } else {
+            Label("Hide Reposts", systemImage: "arrow.2.squarepath")
           }
-          
-          Divider()
-          
-          Button {
-            showReportProfileSheet()
-          } label: {
+        }
+
+        Divider()
+
+        Button {
+          showReportProfileSheet()
+        } label: {
+          if viewModel.isLabeler {
+            Label("Report Labeler", systemImage: "flag")
+          } else {
             Label("Report User", systemImage: "flag")
           }
+        }
 
-          Button {
-            requestMuteToggle()
-          } label: {
-            if isMuting {
-              Label("Unmute User", systemImage: "speaker.wave.2")
-            } else {
-              Label("Mute User", systemImage: "speaker.slash")
-            }
+        Button {
+          requestMuteToggle()
+        } label: {
+          if isMuting {
+            Label("Unmute User", systemImage: "speaker.wave.2")
+          } else {
+            Label("Mute User", systemImage: "speaker.slash")
           }
-          
-          Button(role: .destructive) {
-            Task { await prepareBlockConfirmation() }
-          } label: {
-            if isBlocking {
-              Label("Unblock User", systemImage: "person.crop.circle.badge.checkmark")
-            } else {
-              Label("Block User", systemImage: "person.crop.circle.badge.xmark")
-            }
+        }
+
+        Button(role: .destructive) {
+          Task { await prepareBlockConfirmation() }
+        } label: {
+          if isBlocking {
+            Label("Unblock User", systemImage: "person.crop.circle.badge.checkmark")
+          } else {
+            Label("Block User", systemImage: "person.crop.circle.badge.xmark")
           }
         }
       }

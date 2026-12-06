@@ -7,9 +7,11 @@ struct ProfileSectionView: View {
     let tab: ProfileTab
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var isInitialLoading = true
     @State private var hasLoaded = false
     @State private var loadError: Error?
+    @State private var showingCreateList = false
     @State private var showingCreateStarterPack = false
     
     var body: some View {
@@ -54,6 +56,14 @@ struct ProfileSectionView: View {
             // Load once; returning from a pushed list or post shouldn't reload and flash a spinner.
             guard !hasLoaded else { return }
             await loadContent()
+        }
+        .sheet(isPresented: $showingCreateList) {
+            CreateListView(isPresentedAsSheet: true) { created in
+                path.append(NavigationDestination.listFeed(created.uri))
+                Task {
+                    try? await viewModel.refreshLists()
+                }
+            }
         }
         .sheet(isPresented: $showingCreateStarterPack) {
             StarterPackWizardView(mode: .create) { uri in
@@ -212,13 +222,46 @@ struct ProfileSectionView: View {
         .frame(maxWidth: .infinity, minHeight: 100)
         .padding()
     } else if viewModel.lists.isEmpty {
-      emptyContentView(
-        "No Lists",
-        viewModel.isCurrentUser
-          ? LocalizedStringResource("You haven’t created any lists yet.", comment: "Empty state message on the user's own Lists profile section.")
-          : LocalizedStringResource("This user hasn’t created any lists yet.", comment: "Empty state message on another user's Lists profile section.")
-      )
+      VStack(spacing: Space.lg) {
+        emptyContentView(
+          "No Lists",
+          viewModel.isCurrentUser
+            ? LocalizedStringResource("You haven’t created any lists yet.", comment: "Empty state message on the user's own Lists profile section.")
+            : LocalizedStringResource("This user hasn’t created any lists yet.", comment: "Empty state message on another user's Lists profile section.")
+        )
+
+        if viewModel.isCurrentUser {
+          Button {
+            showingCreateList = true
+          } label: {
+            Label("Create List", systemImage: "plus")
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+        }
+      }
     } else {
+      if viewModel.isCurrentUser {
+        Button {
+          showingCreateList = true
+        } label: {
+          HStack(spacing: Space.sm) {
+            Image(systemName: "plus.circle.fill")
+              .foregroundStyle(catbirdTheme.accentChrome)
+            Text("Create List")
+              .appFont(AppTextRole.subheadline.weight(.semibold))
+              .foregroundStyle(catbirdTheme.accentText)
+            Spacer()
+          }
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.sm)
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        CatbirdHairline(extent: .fullWidth)
+      }
+
       ForEach(viewModel.lists, id: \.uri) { list in
         Button {
           path.append(NavigationDestination.listFeed(list.uri))
@@ -227,7 +270,7 @@ struct ProfileSectionView: View {
         }
         .buttonStyle(.plain)
         .padding(.vertical, Space.xs)
-        .modifier(SectionRowLayout(isFirst: list.uri == viewModel.lists.first?.uri))
+        .modifier(SectionRowLayout(isFirst: !viewModel.isCurrentUser && list.uri == viewModel.lists.first?.uri))
       }
 
       // Pagination trigger & loading indicator

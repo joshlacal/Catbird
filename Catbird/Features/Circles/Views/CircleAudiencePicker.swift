@@ -106,7 +106,7 @@ struct CircleAudiencePicker: View {
               Image(systemName: "globe")
               Text("Public")
             case .circle(let circle):
-              Image(systemName: "person.2.fill")
+              Image(systemName: circle.isEncrypted ? "lock.fill" : "person.2.fill")
               Text(circle.name)
             }
           }

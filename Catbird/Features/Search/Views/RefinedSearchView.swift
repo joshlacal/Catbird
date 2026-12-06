@@ -165,6 +165,7 @@ struct RefinedSearchView: View {
     // MARK: - Properties
     
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.locale) private var locale
@@ -186,7 +187,6 @@ struct RefinedSearchView: View {
     @State private var hostWindowRef = SearchHostWindowRef()
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
-    @State private var showingSettings = false
     @State private var isShowingCopilot = false
     @State private var pendingDedicatedProposal: CopilotProposal?
 
@@ -268,11 +268,13 @@ struct RefinedSearchView: View {
             SaveSearchSheet(
                 query: viewModel.searchQuery,
                 filters: viewModel.filterState,
+                contentType: viewModel.selectedContentType,
                 onSave: { name in
                     let savedSearch = SavedSearch(
                         name: name,
                         query: viewModel.searchQuery,
-                        filters: viewModel.filterState
+                        filters: viewModel.filterState,
+                        contentType: viewModel.selectedContentType
                     )
                     viewModel.saveSearch(savedSearch)
                 }
@@ -302,21 +304,70 @@ struct RefinedSearchView: View {
         sceneContext.navigationManager.pathBinding(for: 1)
     }
 
-    /// The sort/filter bar only applies to post results (Top + Latest scopes).
+    /// The active-filter chip bar applies to post results (Top + Latest scopes).
     private var shouldShowFilterBar: Bool {
         viewModel.searchState == .results
             && (viewModel.selectedContentType == .top || viewModel.selectedContentType == .latest)
     }
 
-    private var availableScopes: [ContentType] {
-        if viewModel.filterState.hasPostOnlyFilters {
-            return [.top, .latest]
+    /// Post filters remain accessible whenever a query or results are active.
+    private var canAccessFilters: Bool {
+        !activeSearchQuery.isEmpty
+            || viewModel.searchState == .results
+            || viewModel.filterState.activeFilterCount > 0
+    }
+
+    /// Subtle reminder shown when post-only filters are active while browsing People, Feeds, or Packs.
+    private var shouldShowPostFiltersScopeNote: Bool {
+        viewModel.searchState == .results
+            && viewModel.filterState.activeFilterCount > 0
+            && viewModel.selectedContentType != .top
+            && viewModel.selectedContentType != .latest
+    }
+
+    private var canSaveCurrentSearch: Bool {
+        viewModel.searchState == .results
+            && viewModel.isCommittedSearch
+            && !viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isCurrentSearchSaved: Bool {
+        let query = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return false }
+        return viewModel.savedSearches.contains { saved in
+            saved.query.caseInsensitiveCompare(query) == .orderedSame
+                && saved.filters == viewModel.filterState
+                && saved.resolvedContentType == viewModel.selectedContentType
         }
-        return ContentType.allCases
+    }
+
+    /// Always keep all 5 scopes visible so post filters never silently delete People/Feeds/Packs.
+    private var availableScopes: [ContentType] {
+        ContentType.allCases
+    }
+
+    /// On iPadOS, render search suggestions/history in a SwiftUI overlay instead of UIKit's
+    /// `.searchSuggestions` table so tapping `arrow.up.left` ("Edit <query>") never triggers
+    /// UISearchController deactivation and clears the field (ctl #13).
+    private var usesSwiftUISearchOverlay: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        return UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        return false
+        #endif
+    }
+
+    private var scopeSelectionBinding: Binding<ContentType> {
+        Binding(
+            get: { viewModel.selectedContentType },
+            set: { newScope in
+                handleScopeSelection(newScope)
+            }
+        )
     }
     
-    /// True while the page is hidden behind the native `.searchSuggestions` list,
-    /// which happens only on iOS; see `SearchSuggestionsOverlayGate`.
+    /// True while the page is hidden behind the suggestions list (native on iPhone,
+    /// SwiftUI overlay on iPadOS); see `SearchSuggestionsOverlayGate`.
     private var hidesPageBehindSearchSuggestions: Bool {
         SearchSuggestionsOverlayGate.hidesPageContent(
             suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage,
@@ -344,7 +395,6 @@ struct RefinedSearchView: View {
 
     @ViewBuilder
     private func mainContentContainer(navigationPath: Binding<NavigationPath>) -> some View {
-        @Bindable var bindableViewModel = viewModel
         ZStack {
             // Full-width semantic background layer (respects Dim and Black themes)
             Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
@@ -367,109 +417,33 @@ struct RefinedSearchView: View {
                         }
                     )
                     .transition(.move(edge: .top).combined(with: .opacity))
+                } else if shouldShowPostFiltersScopeNote {
+                    postFiltersScopeNoteBanner
                 }
                 mainContentArea(navigationPath: navigationPath)
             }
             .opacity(hidesPageBehindSearchSuggestions ? 0 : 1)
             .allowsHitTesting(!hidesPageBehindSearchSuggestions)
             .accessibilityHidden(hidesPageBehindSearchSuggestions)
+
+            if usesSwiftUISearchOverlay && isSearchFieldFocused {
+                ipadSearchOverlay(navigationPath: navigationPath)
+            }
         }
         .navigationTitle("Search")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Profiles, posts, or feeds"
+        .modifier(
+            SearchBarScopePlatformModifier(
+                searchText: $searchText,
+                isSearchFieldFocused: $isSearchFieldFocused,
+                selectedScope: scopeSelectionBinding,
+                availableScopes: availableScopes
+            )
         )
-        .searchFocused($isSearchFieldFocused)
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
-        .searchScopes($bindableViewModel.selectedContentType) {
-            ForEach(availableScopes, id: \.self) { scope in
-                Text(scope.localizedScopeTitle).tag(scope)
+        .modifier(
+            ConditionalSearchSuggestionsModifier(usesSwiftUISearchOverlay: usesSwiftUISearchOverlay) {
+                searchSuggestionsContent(navigationPath: navigationPath)
             }
-        }
-        .onChange(of: bindableViewModel.selectedContentType) { oldValue, newValue in
-            logger.debug("Search scope changed from \(oldValue.title) to \(newValue.title)")
-            logger.debug("Current search state: \(String(describing: viewModel.searchState)), searchText: '\(searchText)', isCommittedSearch: \(viewModel.isCommittedSearch)")
-
-            if isApplyingPendingSearchRequest {
-                logger.debug("Skipping scope side effects while applying pending search request")
-                return
-            }
-            
-            // Ensure scope changes while typing commit a search and dismiss typeahead
-            guard let client = appState.atProtoClient else { 
-                logger.error("No AT Proto client available for search scope change")
-                return 
-            }
-            
-            if !searchText.isEmpty {
-                logger.debug("Committing search with query: '\(searchText)' for scope: \(newValue.title), dismissing keyboard")
-                
-                // Forcefully dismiss keyboard and search field focus
-                isSearchFieldFocused = false
-                
-                // Delay to ensure keyboard dismissal takes effect
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    viewModel.searchQuery = searchText
-                    viewModel.commitSearch(client: client)
-                }
-            } else if viewModel.isCommittedSearch {
-                logger.debug("Refreshing existing committed search for new scope: \(newValue.title)")
-                Task { await viewModel.refreshSearch(client: client, displayScale: displayScale) }
-            } else {
-                logger.debug("No action taken - empty search text and no committed search")
-            }
-        }
-        #else
-        .searchable(
-            text: $searchText,
-            prompt: "Profiles, posts, or feeds"
         )
-        .searchFocused($isSearchFieldFocused)
-        .searchScopes($bindableViewModel.selectedContentType) {
-            ForEach(availableScopes, id: \.self) { scope in
-                Text(scope.localizedScopeTitle).tag(scope)
-            }
-        }
-        .onChange(of: bindableViewModel.selectedContentType) { oldValue, newValue in
-            logger.debug("Search scope changed from \(oldValue.title) to \(newValue.title)")
-            logger.debug("Current search state: \(String(describing: viewModel.searchState)), searchText: '\(searchText)', isCommittedSearch: \(viewModel.isCommittedSearch)")
-
-            if isApplyingPendingSearchRequest {
-                logger.debug("Skipping scope side effects while applying pending search request")
-                return
-            }
-            
-            // Ensure scope changes while typing commit a search and dismiss typeahead
-            guard let client = appState.atProtoClient else { 
-                logger.error("No AT Proto client available for search scope change")
-                return 
-            }
-            
-            if !searchText.isEmpty {
-                logger.debug("Committing search with query: '\(searchText)' for scope: \(newValue.title), dismissing keyboard")
-                
-                // Forcefully dismiss keyboard and search field focus
-                isSearchFieldFocused = false
-                
-                // Delay to ensure keyboard dismissal takes effect
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    viewModel.searchQuery = searchText
-                    viewModel.commitSearch(client: client)
-                }
-            } else if viewModel.isCommittedSearch {
-                logger.debug("Refreshing existing committed search for new scope: \(newValue.title)")
-                Task { await viewModel.refreshSearch(client: client, displayScale: displayScale) }
-            } else {
-                logger.debug("No action taken - empty search text and no committed search")
-            }
-        }
-        #endif
-        .searchSuggestions {
-            searchSuggestionsContent(navigationPath: navigationPath)
-        }
         // Targets the native suggestions list (the page's own lists set their own
         // background): on iOS it is transparent so the ZStack's themed background
         // shows below the last row; see SearchSuggestionsOverlayGate.
@@ -487,7 +461,22 @@ struct RefinedSearchView: View {
         }
         #if !targetEnvironment(macCatalyst)
         .toolbar {
-            if shouldShowFilterBar {
+            if canSaveCurrentSearch {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        isShowingSaveSearchSheet = true
+                    } label: {
+                        Image(systemName: isCurrentSearchSaved ? "bookmark.fill" : "bookmark")
+                    }
+                    .accessibilityIdentifier("searchToolbarSaveButton")
+                    .accessibilityLabel(
+                        isCurrentSearchSaved
+                            ? Text("Saved Search", comment: "Toolbar button label when current search is saved")
+                            : Text("Save Search", comment: "Toolbar button label to save current search")
+                    )
+                }
+            }
+            if canAccessFilters {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         isShowingFiltersSheet = true
@@ -511,16 +500,11 @@ struct RefinedSearchView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 SettingsAvatarToolbarButton {
-                    showingSettings = true
+                    sceneContext.presentSettings(.home)
                 }
             }
         }
         #endif
-        .sheet(isPresented: $showingSettings) {
-            SettingsView()
-                .applyAppStateEnvironment(appState)
-                .environment(appState)
-        }
         .sheet(isPresented: $isShowingCopilot) {
             let query = activeSearchQuery
             CatbirdCopilotSheet(
@@ -604,8 +588,150 @@ struct RefinedSearchView: View {
             showAllSavedSearches: $isShowingAllSavedSearches,
             showSuggestedProfiles: $isShowingSuggestedProfiles,
             showAddFeedSheet: $isShowingAddFeedSheet,
-            onQueryLoaded: { searchText = $0 }
+            onQueryLoaded: { searchText = $0 },
+            onSelectTopic: handleTopicSelection
         )
+    }
+
+    private var postFiltersScopeNoteBanner: some View {
+        HStack(spacing: Space.sm) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .foregroundStyle(catbirdTheme.text(.secondary))
+                .accessibilityHidden(true)
+            Text("Post filters apply to Top and Latest results.")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(catbirdTheme.text(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.xs)
+            Button("View Posts") {
+                handleScopeSelection(.top)
+            }
+            .buttonStyle(.catbird(.quiet, size: .sm))
+        }
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.xs)
+        .background(catbirdTheme.surface(.card))
+        .overlay(alignment: .bottom) {
+            CatbirdHairline()
+        }
+    }
+
+    /// SwiftUI-managed search suggestions and history overlay used on iPadOS so
+    /// interactive rows (especially the `arrow.up.left` refill button) never race
+    /// UIKit's UISearchController suggestion table dismissal (ctl #13).
+    @ViewBuilder
+    private func ipadSearchOverlay(navigationPath: Binding<NavigationPath>) -> some View {
+        List {
+            if !trimmedSearchText.isEmpty {
+                typeaheadSuggestions(navigationPath: navigationPath)
+            } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {
+                searchHistorySuggestions(navigationPath: navigationPath)
+                if !viewModel.savedSearches.isEmpty, appState.atProtoClient != nil {
+                    ipadSavedSearchesOverlaySection
+                }
+            } else {
+                SearchHistoryEmptyHint()
+                    .modifier(SearchSuggestionRowModifier())
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(catbirdTheme.surface(.canvas))
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("search.ipadHistoryOverlay")
+    }
+
+    @ViewBuilder
+    private var ipadSavedSearchesOverlaySection: some View {
+        Section {
+            ForEach(viewModel.savedSearches.prefix(5)) { savedSearch in
+                Button {
+                    guard let client = appState.atProtoClient else { return }
+                    isSearchFieldFocused = false
+                    viewModel.loadAndApplySavedSearch(
+                        savedSearch,
+                        client: client,
+                        onQueryLoaded: { searchText = $0 }
+                    )
+                } label: {
+                    HStack(spacing: Space.md) {
+                        Image(systemName: "bookmark.fill")
+                            .appFont(AppTextRole.body)
+                            .foregroundStyle(catbirdTheme.accentChrome)
+                            .frame(width: Space.xxl)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: Space.hairline) {
+                            Text(savedSearch.name)
+                                .appFont(AppTextRole.body)
+                                .foregroundStyle(catbirdTheme.text(.primary))
+                                .lineLimit(1)
+                            Text(savedSearch.query)
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(catbirdTheme.text(.secondary))
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: Space.xs)
+
+                        if let scope = savedSearch.contentType, scope != .top {
+                            CatbirdBadge(Text(scope.localizedScopeTitle), tone: .neutral)
+                        }
+                    }
+                    .padding(.horizontal, Space.screenMargin)
+                    .frame(minHeight: ControlHeight.minHitTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(SearchSuggestionRowModifier())
+            }
+        } header: {
+            HStack {
+                Text("Saved Searches")
+                    .appFont(AppTextRole.footnote.weight(.semibold))
+                    .foregroundStyle(catbirdTheme.text(.secondary))
+                Spacer()
+                if viewModel.savedSearches.count > 5 {
+                    Button("See All") {
+                        isSearchFieldFocused = false
+                        isShowingAllSavedSearches = true
+                    }
+                    .appFont(AppTextRole.footnote.weight(.semibold))
+                    .foregroundStyle(catbirdTheme.accentText)
+                }
+            }
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.top, Space.sm)
+        }
+    }
+
+    private func handleScopeSelection(_ newScope: ContentType) {
+        logger.debug("Search scope changed to \(newScope.title)")
+
+        if isApplyingPendingSearchRequest {
+            viewModel.selectedContentType = newScope
+            return
+        }
+
+        guard let client = appState.atProtoClient else {
+            viewModel.selectedContentType = newScope
+            return
+        }
+
+        let trimmed = trimmedSearchText
+        let currentQuery = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
+            isSearchFieldFocused = false
+            viewModel.setScope(newScope, client: client)
+        } else if !trimmed.isEmpty {
+            isSearchFieldFocused = false
+            viewModel.selectedContentType = newScope
+            viewModel.searchQuery = trimmed
+            viewModel.commitSearch(client: client)
+        } else {
+            viewModel.setScope(newScope, client: client)
+        }
     }
     
     private func typeaheadView(navigationPath: Binding<NavigationPath>) -> some View {
@@ -650,7 +776,7 @@ struct RefinedSearchView: View {
                 Divider()
             }
 
-            if shouldShowFilterBar {
+            if canAccessFilters {
                 Button {
                     isShowingFiltersSheet = true
                 } label: {
@@ -1152,6 +1278,7 @@ struct RefinedSearchView: View {
     
     private func initializeOnAppear() {
         viewModel.ensureLocalPreferencesAndStoredSearchesLoaded()
+        viewModel.loadSavedSearches()
         // Subscribe to events only if this is the active search tab
         if selectedTab == 1 {
             viewModel.subscribeToEvents(displayScale: displayScale)
@@ -1240,6 +1367,59 @@ struct RefinedSearchView: View {
         searchText = ""
         viewModel.resetSearch()
         navigationPath.wrappedValue.removeLast(navigationPath.wrappedValue.count)
+    }
+}
+
+private struct ConditionalSearchSuggestionsModifier<Suggestions: View>: ViewModifier {
+    let usesSwiftUISearchOverlay: Bool
+    @ViewBuilder let suggestions: () -> Suggestions
+
+    func body(content: Content) -> some View {
+        if usesSwiftUISearchOverlay {
+            content
+        } else {
+            content.searchSuggestions {
+                suggestions()
+            }
+        }
+    }
+}
+
+private struct SearchBarScopePlatformModifier: ViewModifier {
+    @Binding var searchText: String
+    var isSearchFieldFocused: FocusState<Bool>.Binding
+    @Binding var selectedScope: ContentType
+    let availableScopes: [ContentType]
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .toolbarTitleDisplayMode(.large)
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Profiles, posts, or feeds"
+            )
+            .searchFocused(isSearchFieldFocused)
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
+            .searchScopes($selectedScope) {
+                ForEach(availableScopes, id: \.self) { scope in
+                    Text(scope.localizedScopeTitle).tag(scope)
+                }
+            }
+        #else
+        content
+            .searchable(
+                text: $searchText,
+                prompt: "Profiles, posts, or feeds"
+            )
+            .searchFocused(isSearchFieldFocused)
+            .searchScopes($selectedScope) {
+                ForEach(availableScopes, id: \.self) { scope in
+                    Text(scope.localizedScopeTitle).tag(scope)
+                }
+            }
+        #endif
     }
 }
 

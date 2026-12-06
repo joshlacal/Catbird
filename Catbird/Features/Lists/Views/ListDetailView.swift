@@ -225,19 +225,80 @@ final class ListDetailViewModel {
       showingError = true
     }
   }
+
+  /// Mutes every account on this moderation list (private to the viewer).
+  @MainActor
+  func muteListAccounts() async {
+    guard let client = appState.atProtoClient else { return }
+    do {
+      let code = try await client.app.bsky.graph.muteActorList(
+        input: AppBskyGraphMuteActorList.Input(list: listURI)
+      )
+      guard (200..<300).contains(code) else {
+        throw ListError.invalidResponse
+      }
+      NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+      await refreshData()
+    } catch {
+      logger.error("Failed to mute list accounts: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(for: error, action: "mute these accounts")
+        ?? String(localized: "Try again.", comment: "Generic retry prompt when a list action fails.")
+      showingError = true
+    }
+  }
+
+  /// Unmutes every account muted through this moderation list.
+  @MainActor
+  func unmuteListAccounts() async {
+    guard let client = appState.atProtoClient else { return }
+    do {
+      let code = try await client.app.bsky.graph.unmuteActorList(
+        input: AppBskyGraphUnmuteActorList.Input(list: listURI)
+      )
+      guard (200..<300).contains(code) else {
+        throw ListError.invalidResponse
+      }
+      NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
+      await refreshData()
+    } catch {
+      logger.error("Failed to unmute list accounts: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(for: error, action: "unmute these accounts")
+        ?? String(localized: "Try again.", comment: "Generic retry prompt when a list action fails.")
+      showingError = true
+    }
+  }
+
+  /// Deletes the viewer's own list.
+  @MainActor
+  func deleteList() async -> Bool {
+    do {
+      try await appState.listManager.deleteList(listURI.description)
+      return true
+    } catch {
+      logger.error("Failed to delete list: \(error.localizedDescription)")
+      errorMessage = UserFacingError.message(for: error, action: "delete this list")
+        ?? String(localized: "Try again.", comment: "Generic retry prompt when a list action fails.")
+      showingError = true
+      return false
+    }
+  }
 }
 
 struct ListDetailView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
   @State private var vm: ListDetailViewModel?
   @State private var didAttemptInit = false
   @State private var localDestination: ListLocalDestination?
   @State private var feedSelectedTab: Int = 0
+  @State private var isConfirmingListMute = false
+  @State private var isConfirmingListUnmute = false
   @State private var isConfirmingListBlock = false
   @State private var isConfirmingListUnblock = false
+  @State private var isConfirmingListDelete = false
   @State private var isShowingReportSheet = false
   @State private var isPreparingEncryptedGroup = false
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
@@ -384,6 +445,38 @@ struct ListDetailView: View {
         Text(errorMessage)
       }
     }
+    .alert("Mute accounts on this list", isPresented: $isConfirmingListMute) {
+      Button("Cancel", role: .cancel) {}
+      Button("Mute List", role: .destructive) {
+        Task { await viewModel.muteListAccounts() }
+      }
+    } message: {
+      Text("Posts from accounts on this list will be hidden from your feeds. Mutes are private.")
+    }
+    .alert("Unmute accounts on this list", isPresented: $isConfirmingListUnmute) {
+      Button("Cancel", role: .cancel) {}
+      Button("Unmute List") {
+        Task { await viewModel.unmuteListAccounts() }
+      }
+    } message: {
+      Text("Stop muting accounts on this list? Accounts you muted directly stay muted.")
+    }
+    .alert("Delete List", isPresented: $isConfirmingListDelete) {
+      Button("Cancel", role: .cancel) {}
+      Button("Delete List", role: .destructive) {
+        Task {
+          if await viewModel.deleteList() {
+            dismiss()
+          }
+        }
+      }
+    } message: {
+      let listName = viewModel.listDetails?.name ?? String(localized: "this list", comment: "Fallback list name in delete confirmation alert.")
+      Text(
+        "Delete “\(listName)”? This can’t be undone.",
+        comment: "Confirmation alert message when deleting a user list — %1$@ is the list name."
+      )
+    }
     .alert("Block accounts on this list", isPresented: $isConfirmingListBlock) {
       Button("Cancel", role: .cancel) {}
       Button("Block accounts on this list", role: .destructive) {
@@ -486,6 +579,12 @@ struct ListDetailView: View {
       .disabled(isPreparingEncryptedGroup)
     }
 
+    if let listDetails = viewModel.listDetails, let shareURL = shareURL(for: listDetails) {
+      ShareLink(item: shareURL) {
+        Label("Share List", systemImage: "square.and.arrow.up")
+      }
+    }
+
     Button {
       Task { await viewModel.refreshData() }
     } label: {
@@ -500,19 +599,52 @@ struct ListDetailView: View {
         Label("Report List", systemImage: "flag")
       }
     }
-    if let listDetails = viewModel.listDetails, listDetails.purpose.rawValue == "app.bsky.graph.defs#modlist" {
+    if let listDetails = viewModel.listDetails, listDetails.purpose == .appbskygraphdefsmodlist {
       Divider()
 
-      if listDetails.viewer?.blocked != nil {
-        Button("Stop blocking accounts on this list", role: .destructive) {
-          isConfirmingListUnblock = true
+      if listDetails.viewer?.muted == true {
+        Button {
+          isConfirmingListUnmute = true
+        } label: {
+          Label("Unmute accounts on this list", systemImage: "speaker.wave.2")
         }
       } else {
-        Button("Block accounts on this list", role: .destructive) {
+        Button {
+          isConfirmingListMute = true
+        } label: {
+          Label("Mute accounts on this list", systemImage: "speaker.slash")
+        }
+      }
+
+      if listDetails.viewer?.blocked != nil {
+        Button(role: .destructive) {
+          isConfirmingListUnblock = true
+        } label: {
+          Label("Stop blocking accounts on this list", systemImage: "hand.raised.slash")
+        }
+      } else {
+        Button(role: .destructive) {
           isConfirmingListBlock = true
+        } label: {
+          Label("Block accounts on this list", systemImage: "hand.raised")
         }
       }
     }
+
+    if viewModel.isOwnList, viewModel.listDetails != nil {
+      Divider()
+      Button(role: .destructive) {
+        isConfirmingListDelete = true
+      } label: {
+        Label("Delete List", systemImage: "trash")
+      }
+    }
+  }
+
+  private func shareURL(for listDetails: AppBskyGraphDefs.ListView) -> URL? {
+    guard let rkey = listDetails.uri.recordKey else { return nil }
+    let handle = listDetails.creator.handle.description
+    return URL(string: "https://bsky.app/profile/\(handle)/lists/\(rkey)")
   }
 
   @ViewBuilder
@@ -540,38 +672,49 @@ struct ListDetailView: View {
   }
   
   private func listHeaderView(_ listDetails: AppBskyGraphDefs.ListView, viewModel: ListDetailViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .center, spacing: 14) {
-        ListAvatarView(list: listDetails, size: 64)
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(alignment: .center, spacing: Space.md) {
+        ListAvatarView(list: listDetails, size: AvatarSize.xl)
         
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           Text(listDetails.name)
-            .appFont(AppTextRole.title3)
-            .fontWeight(.bold)
-            .foregroundStyle(.primary)
+            .appFont(AppTextRole.title3.weight(.bold))
+            .foregroundStyle(catbirdTheme.text(.primary))
             .lineLimit(2)
 
-          Button {
-            path.append(NavigationDestination.profile(listDetails.creator.did.didString()))
-          } label: {
+          if usesLocalNavigation {
             Text(creatorLine(for: listDetails))
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(catbirdTheme.text(.secondary))
               .lineLimit(1)
+          } else {
+            Button {
+              path.append(NavigationDestination.profile(listDetails.creator.did.didString()))
+            } label: {
+              Text(creatorLine(for: listDetails))
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(catbirdTheme.accentText)
+                .lineLimit(1)
+            }
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
-          // Profiles open in the main app, not inside Settings.
-          .allowsHitTesting(!usesLocalNavigation)
 
-          HStack(spacing: 8) {
+          HStack(spacing: Space.sm) {
             ListPurposeBadge(purpose: listDetails.purpose)
+
+            if listDetails.viewer?.muted == true {
+              CatbirdBadge("Muted", systemImage: "speaker.slash", tone: .warning)
+            }
+            if listDetails.viewer?.blocked != nil {
+              CatbirdBadge("Blocked", systemImage: "hand.raised", tone: .danger)
+            }
 
             Text(
               "\(listDetails.listItemCount ?? viewModel.members.count) members",
               comment: "Number of members on a user list — %1$lld is the member count."
             )
               .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(catbirdTheme.text(.secondary))
           }
         }
         
@@ -582,18 +725,28 @@ struct ListDetailView: View {
          !description.isEmpty {
         Text(description)
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(catbirdTheme.text(.primary))
           .lineLimit(4)
           .fixedSize(horizontal: false, vertical: true)
+      }
+
+      if listDetails.purpose == .appbskygraphdefscuratelist && !usesLocalNavigation {
+        FeedLibraryButton(
+          uri: listDetails.uri,
+          displayName: listDetails.name,
+          size: .regular,
+          showsStatus: true,
+          showsEducation: true
+        )
       }
 
       if viewModel.isOwnList {
         ownerActions(viewModel: viewModel)
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 8)
-    .padding(.bottom, 12)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.top, Space.sm)
+    .padding(.bottom, Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -653,41 +806,32 @@ struct ListDetailView: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
       } else {
-        ForEach(viewModel.members, id: \.did) { member in
-          Button {
-            path.append(NavigationDestination.profile(member.did.didString()))
-          } label: {
-            HStack(alignment: .top, spacing: 12) {
-              AsyncProfileImage(url: member.finalAvatarURL(), size: 44, did: member.did.didString(), labels: member.labels)
-                .accessibilityHidden(true)
-              
-              VStack(alignment: .leading, spacing: 2) {
-                Text(memberDisplayName(member))
-                  .appFont(AppTextRole.subheadline)
-                  .fontWeight(.semibold)
-                  .foregroundStyle(.primary)
-                  .lineLimit(1)
-                
-                Text(verbatim: "@\(member.handle.description)")
-                  .appFont(AppTextRole.footnote)
-                  .foregroundStyle(.secondary)
-                  .lineLimit(1)
+        if usesLocalNavigation {
+          Text(
+            viewModel.isOwnList
+              ? "Close Settings to open member profiles. Swipe left on a row to remove someone."
+              : "Close Settings to open member profiles.",
+            comment: "Hint explaining why member rows are non-navigable when a list is viewed inside Settings."
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+        }
 
-                if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
-                  Text(bio)
-                    .appFont(AppTextRole.footnote)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .padding(.top, 2)
-                }
+        ForEach(viewModel.members, id: \.did) { member in
+          Group {
+            if usesLocalNavigation {
+              memberRowContent(member: member, showChevron: false)
+            } else {
+              Button {
+                path.append(NavigationDestination.profile(member.did.didString()))
+              } label: {
+                memberRowContent(member: member, showChevron: true)
               }
-              
-              Spacer(minLength: 0)
+              .buttonStyle(.plain)
             }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
           .listRowBackground(Color.clear)
           .listRowSeparator(member.did == viewModel.members.first?.did ? .hidden : .automatic, edges: .top)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -699,9 +843,6 @@ struct ListDetailView: View {
               }
             }
           }
-          // Profiles open in the main app, not inside Settings.
-          .allowsHitTesting(!usesLocalNavigation)
-          .accessibilityRemoveTraits(usesLocalNavigation ? .isButton : [])
         }
         if viewModel.hasMoreMembers {
           ProgressView()
@@ -716,6 +857,44 @@ struct ListDetailView: View {
     }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
+  }
+
+  private func memberRowContent(member: AppBskyActorDefs.ProfileView, showChevron: Bool) -> some View {
+    HStack(alignment: .center, spacing: Space.md) {
+      AsyncProfileImage(url: member.finalAvatarURL(), size: ControlHeight.minHitTarget, did: member.did.didString(), labels: member.labels)
+        .accessibilityHidden(true)
+      
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(memberDisplayName(member))
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+        
+        Text(verbatim: "@\(member.handle.description)")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .lineLimit(1)
+
+        if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
+          Text(bio)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .lineLimit(2)
+            .padding(.top, Space.hairline)
+        }
+      }
+      
+      Spacer(minLength: 0)
+
+      if showChevron {
+        Image(systemName: "chevron.forward")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
+    }
+    .padding(.vertical, Space.xs)
+    .contentShape(Rectangle())
   }
 
   private func memberDisplayName(_ member: AppBskyActorDefs.ProfileView) -> String {

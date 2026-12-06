@@ -25,6 +25,7 @@ struct StarterPackView: View {
     @State private var error: Error?
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     
     // Tabs state
@@ -43,7 +44,6 @@ struct StarterPackView: View {
     
     // Action Sheets & Dialogs
     @State private var showingShareSheet = false
-    @State private var showingQRCode = false
     @State private var showingEditWizard = false
     @State private var showingCreateListAlert = false
     @State private var showingCreateListSheet = false
@@ -68,25 +68,21 @@ struct StarterPackView: View {
             }
         }
         .navigationTitle("Starter Pack")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inline)
-        #endif
+        .modifier(StarterPackInlineTitleModifier())
         .toolbar {
             if let pack = starterPack {
                 ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingShareSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share Starter Pack")
+                    .accessibilityHint("Share link, copy URL, or show QR code")
+                }
+
+                ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button {
-                            showingShareSheet = true
-                        } label: {
-                            Label("Share Starter Pack", systemImage: "square.and.arrow.up")
-                        }
-                        
-                        Button {
-                            showingQRCode = true
-                        } label: {
-                            Label("Show QR Code", systemImage: "qrcode")
-                        }
-                        
                         if pack.list?.uri != nil {
                             Button {
                                 showingCreateListAlert = true
@@ -96,7 +92,9 @@ struct StarterPackView: View {
                         }
                         
                         if isOwner(pack) {
-                            Divider()
+                            if pack.list?.uri != nil {
+                                Divider()
+                            }
                             Button {
                                 showingEditWizard = true
                             } label: {
@@ -109,7 +107,9 @@ struct StarterPackView: View {
                             }
                             .disabled(isDeleting)
                         } else {
-                            Divider()
+                            if pack.list?.uri != nil {
+                                Divider()
+                            }
                             Button(role: .destructive) {
                                 showingReport = true
                             } label: {
@@ -174,14 +174,6 @@ struct StarterPackView: View {
                 StarterPackShareView(starterPack: pack)
             }
         }
-        .sheet(isPresented: $showingQRCode) {
-            if let pack = starterPack {
-                let handle = pack.creator.handle
-                let rkey = pack.uri.recordKey ?? "default"
-                let shareURL = URL(string: "https://bsky.app/start/\(handle)/\(rkey)")!
-                StarterPackQRCodeCard(starterPack: pack, shareURL: shareURL)
-            }
-        }
         .sheet(isPresented: $showingEditWizard) {
             if let pack = starterPack {
                 StarterPackWizardView(mode: .edit(existingPack: pack)) { _ in
@@ -211,7 +203,8 @@ struct StarterPackView: View {
                 CreateListView(
                     initialName: packName,
                     initialDescription: packDescription,
-                    initialPurpose: .appbskygraphdefscuratelist
+                    initialPurpose: .appbskygraphdefscuratelist,
+                    isPresentedAsSheet: true
                 ) { createdList in
                     await handleListCreated(createdList, from: pack)
                 }
@@ -336,93 +329,124 @@ struct StarterPackView: View {
     
     // MARK: - Main Content View
     
+    @ViewBuilder
     private func packContentView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        VStack(spacing: 10) {
-            // Header with creator info, description, stats, follow all button, and tabs
-            VStack(alignment: .leading, spacing: 12) {
+        if selectedTab == .posts {
+            // FeedView owns its own scroll view, so show a compact bar + tab picker above it.
+            VStack(spacing: Space.sm) {
                 headerView(pack)
-                
-                if case .knownType(let recordValue) = pack.record,
-                   let starterpack = recordValue as? AppBskyGraphStarterpack,
-                   let description = starterpack.description,
-                   !description.isEmpty {
-                    Text(description)
-                        .appFont(AppTextRole.subheadline)
-                        .padding(.horizontal)
-                }
-                
-                statsView(pack)
-                
-                followAllButton(pack)
-                
-                if let error = followAllError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundColor(.red)
-                        Text(error)
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.red)
-                        Spacer()
-                        Button("Dismiss") {
-                            followAllError = nil
-                        }
-                        .appFont(AppTextRole.caption)
-                    }
-                    .padding(.horizontal)
-                }
-                
+                    .padding(.top, Space.sm)
                 tabPicker(pack)
+                postsTabContent(pack)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.top, 8)
-            
-            // Tab Content
-            Group {
-                switch selectedTab {
-                case .people:
-                    peopleTabContent(pack)
-                case .feeds:
-                    feedsTabContent(pack)
-                case .posts:
-                    postsTabContent(pack)
+        } else {
+            // Scroll the entire header smoothly with the list and pin only the compact tab picker.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    packHeaderSection(pack)
+
+                    Section {
+                        switch selectedTab {
+                        case .people:
+                            peopleTabRows(pack)
+                        case .feeds:
+                            feedsTabRows(pack)
+                        case .posts:
+                            EmptyView()
+                        }
+                    } header: {
+                        VStack(spacing: 0) {
+                            tabPicker(pack)
+                                .padding(.vertical, Space.sm)
+                            CatbirdHairline()
+                        }
+                        .background(theme.surface(.canvas))
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    @ViewBuilder
+    private func packHeaderSection(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            headerView(pack)
+            
+            if case .knownType(let recordValue) = pack.record,
+               let starterpack = recordValue as? AppBskyGraphStarterpack,
+               let description = starterpack.description,
+               !description.isEmpty {
+                Text(description)
+                    .appFont(AppTextRole.subheadline)
+                    .foregroundStyle(theme.text(.primary))
+                    .padding(.horizontal, Space.screenMargin)
+            }
+            
+            statsView(pack)
+            
+            followAllButton(pack)
+            
+            if let error = followAllError {
+                CatbirdNotice(
+                    tone: .error,
+                    message: Text(error),
+                    actionTitle: Text("Dismiss"),
+                    action: { followAllError = nil }
+                )
+                .padding(.horizontal, Space.screenMargin)
+            }
+        }
+        .padding(.top, Space.sm)
+        .padding(.bottom, Space.xs)
     }
     
     // MARK: - Header & Stats
     
     private func headerView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        HStack(spacing: 16) {
-            AsyncProfileImage(
-                url: URL(string: pack.creator.avatar?.uriString() ?? ""), size: 54,
-                did: pack.creator.did.didString(), labels: pack.creator.labels)
-                .padding(.leading)
+        HStack(spacing: Space.md) {
+            Button {
+                path.append(NavigationDestination.profile(pack.creator.did.didString()))
+            } label: {
+                AsyncProfileImage(
+                    url: URL(string: pack.creator.avatar?.uriString() ?? ""), size: AvatarSize.lg,
+                    did: pack.creator.did.didString(), labels: pack.creator.labels)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("View @\(pack.creator.handle.description)")
+            .padding(.leading, Space.screenMargin)
             
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 if case .knownType(let recordValue) = pack.record,
                    let starterpack = recordValue as? AppBskyGraphStarterpack {
                     Text(starterpack.name)
-                        .appFont(AppTextRole.title3)
-                        .fontWeight(.bold)
-                        .lineLimit(1)
+                        .appFont(AppTextRole.title3.weight(.bold))
+                        .foregroundStyle(theme.text(.primary))
+                        .lineLimit(2)
                 } else {
                     Text("Starter Pack", comment: "Fallback title for a starter pack detail screen")
-                        .appFont(AppTextRole.title3)
-                        .fontWeight(.bold)
+                        .appFont(AppTextRole.title3.weight(.bold))
+                        .foregroundStyle(theme.text(.primary))
                 }
                 
-                Text(
-                    "Created by @\(pack.creator.handle.description)",
-                    comment: "Starter pack creator attribution — variable is the creator's handle"
-                )
+                Button {
+                    path.append(NavigationDestination.profile(pack.creator.did.didString()))
+                } label: {
+                    Text(
+                        "Created by @\(pack.creator.handle.description)",
+                        comment: "Starter pack creator attribution — variable is the creator's handle"
+                    )
                     .appFont(AppTextRole.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(theme.accentText)
                     .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens creator's profile")
             }
             
-            Spacer()
+            Spacer(minLength: Space.sm)
         }
+        .padding(.trailing, Space.screenMargin)
     }
     
     private func statsView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
@@ -639,36 +663,32 @@ struct StarterPackView: View {
     
     // MARK: - People Tab Content
     
-    private func peopleTabContent(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if allProfiles.isEmpty && !isLoadingMore {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.2.slash")
-                            .font(.system(size: 36))
-                            .foregroundColor(.secondary)
-                        Text("No Profiles")
-                            .appFont(AppTextRole.headline)
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 40)
-                } else {
-                    ForEach(Array(allProfiles.enumerated()), id: \.element.uri) { index, item in
-                        memberRow(item: item, index: index)
-                    }
-                    
-                    if isLoadingMore {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                            Spacer()
-                        }
-                        .padding()
-                    }
-                }
+    @ViewBuilder
+    private func peopleTabRows(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+        if allProfiles.isEmpty && !isLoadingMore {
+            VStack(spacing: Space.md) {
+                Image(systemName: "person.2.slash")
+                    .appFont(AppTextRole.title1)
+                    .foregroundStyle(theme.text(.secondary))
+                Text("No Profiles")
+                    .appFont(AppTextRole.headline)
+                    .foregroundStyle(theme.text(.secondary))
             }
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .padding(.top, Space.x4l)
+        } else {
+            ForEach(Array(allProfiles.enumerated()), id: \.element.uri) { index, item in
+                memberRow(item: item, index: index)
+            }
+            
+            if isLoadingMore {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                }
+                .padding(Space.lg)
+            }
         }
     }
     
@@ -785,27 +805,23 @@ struct StarterPackView: View {
     
     // MARK: - Feeds Tab Content
     
-    private func feedsTabContent(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if let feeds = pack.feeds, !feeds.isEmpty {
-                    ForEach(feeds, id: \.uri) { feed in
-                        feedRow(feed: feed, isLast: feed.uri == feeds.last?.uri)
-                    }
-                } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "rectangle.grid.1x2")
-                            .font(.system(size: 36))
-                            .foregroundColor(.secondary)
-                        Text("No Suggested Feeds")
-                            .appFont(AppTextRole.headline)
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 40)
-                }
+    @ViewBuilder
+    private func feedsTabRows(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+        if let feeds = pack.feeds, !feeds.isEmpty {
+            ForEach(feeds, id: \.uri) { feed in
+                feedRow(feed: feed, isLast: feed.uri == feeds.last?.uri)
             }
-            .padding(.vertical, 8)
+        } else {
+            VStack(spacing: Space.md) {
+                Image(systemName: "rectangle.grid.1x2")
+                    .appFont(AppTextRole.title1)
+                    .foregroundStyle(theme.text(.secondary))
+                Text("No Suggested Feeds")
+                    .appFont(AppTextRole.headline)
+                    .foregroundStyle(theme.text(.secondary))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, Space.x4l)
         }
     }
     
@@ -993,6 +1009,16 @@ struct StarterPackView: View {
         isLoadingMore = true
         await loadProfileList(client: client, listUri: listUri, cursor: currentCursor)
         isLoadingMore = false
+    }
+}
+
+private struct StarterPackInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 

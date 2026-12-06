@@ -28,6 +28,15 @@ final class ListsManagerViewModel {
   var showingCreateStarterPack = false
   var showingDeleteConfirmation = false
   var listToDelete: AppBskyGraphDefs.ListView?
+  var starterPackToEdit: EditableStarterPack?
+  var starterPackToDelete: AppBskyGraphDefs.StarterPackViewBasic?
+  var showingDeleteStarterPackConfirmation = false
+  var isLoadingStarterPackAction = false
+
+  struct EditableStarterPack: Identifiable {
+    var id: String { pack.uri.uriString() }
+    let pack: AppBskyGraphDefs.StarterPackView
+  }
   
   // Search and filtering
   var searchText = "" {
@@ -235,6 +244,55 @@ final class ListsManagerViewModel {
     listToDelete = list
     showingDeleteConfirmation = true
   }
+
+  func confirmDeleteStarterPack(_ pack: AppBskyGraphDefs.StarterPackViewBasic) {
+    starterPackToDelete = pack
+    showingDeleteStarterPackConfirmation = true
+  }
+
+  @MainActor
+  func beginEditingStarterPack(_ basic: AppBskyGraphDefs.StarterPackViewBasic) async {
+    guard !isLoadingStarterPackAction, let client = appState.atProtoClient else { return }
+    isLoadingStarterPackAction = true
+    defer { isLoadingStarterPackAction = false }
+    do {
+      let params = AppBskyGraphGetStarterPack.Parameters(starterPack: basic.uri)
+      let (code, output) = try await client.app.bsky.graph.getStarterPack(input: params)
+      guard (200..<300).contains(code), let fullPack = output?.starterPack else {
+        throw ListError.invalidResponse
+      }
+      starterPackToEdit = EditableStarterPack(pack: fullPack)
+    } catch {
+      logger.error("Failed to load starter pack for edit: \(error.localizedDescription)")
+      errorMessage = error.localizedDescription
+      showingError = true
+    }
+  }
+
+  @MainActor
+  func deleteStarterPack(_ basic: AppBskyGraphDefs.StarterPackViewBasic) async {
+    guard !isLoadingStarterPackAction, let client = appState.atProtoClient else { return }
+    isLoadingStarterPackAction = true
+    defer { isLoadingStarterPackAction = false }
+    do {
+      let params = AppBskyGraphGetStarterPack.Parameters(starterPack: basic.uri)
+      let (code, output) = try await client.app.bsky.graph.getStarterPack(input: params)
+      guard (200..<300).contains(code), let fullPack = output?.starterPack else {
+        throw ListError.invalidResponse
+      }
+      try await StarterPackService.shared.deleteStarterPack(
+        client: client,
+        starterPack: fullPack,
+        accountDID: appState.userDID
+      )
+      starterPacks.removeAll { $0.uri == basic.uri }
+      logger.info("Successfully deleted starter pack: \(basic.uri.uriString())")
+    } catch {
+      logger.error("Failed to delete starter pack: \(error.localizedDescription)")
+      errorMessage = error.localizedDescription
+      showingError = true
+    }
+  }
 }
 
 struct ListsManagerView: View {
@@ -331,7 +389,13 @@ private struct ListsManagerContent: View {
         await viewModel.refreshData()
       }
       .searchable(text: $viewModel.searchText, prompt: "Search your lists")
-      .modifier(ListsManagerPresentations(viewModel: viewModel, isHostedInSettings: isHostedInSettings))
+      .modifier(
+        ListsManagerPresentations(
+          viewModel: viewModel,
+          isHostedInSettings: isHostedInSettings,
+          onOpenList: { uri in navigate(to: .detail(uri)) }
+        )
+      )
   }
 
   @ViewBuilder
@@ -402,6 +466,35 @@ private struct ListsManagerContent: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              Button(role: .destructive) {
+                viewModel.confirmDeleteStarterPack(pack)
+              } label: {
+                Label("Delete Starter Pack", systemImage: "trash")
+              }
+
+              Button {
+                Task { await viewModel.beginEditingStarterPack(pack) }
+              } label: {
+                Label("Edit Starter Pack", systemImage: "pencil")
+              }
+              .tint(.accentColor)
+            }
+            .contextMenu {
+              Button {
+                Task { await viewModel.beginEditingStarterPack(pack) }
+              } label: {
+                Label("Edit Starter Pack", systemImage: "pencil")
+              }
+
+              Divider()
+
+              Button(role: .destructive) {
+                viewModel.confirmDeleteStarterPack(pack)
+              } label: {
+                Label("Delete Starter Pack", systemImage: "trash")
+              }
+            }
           }
         } header: {
           Text("Starter Packs", comment: "Section header for the user's own starter packs on the lists screen.")
@@ -434,6 +527,7 @@ private struct ListsManagerPresentations: ViewModifier {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var viewModel: ListsManagerViewModel
   let isHostedInSettings: Bool
+  let onOpenList: (ATProtocolURI) -> Void
 
   func body(content: Content) -> some View {
     content
@@ -460,14 +554,50 @@ private struct ListsManagerPresentations: ViewModifier {
           comment: "Confirmation alert message when deleting a user list — %1$@ is the list name."
         )
       }
+      .alert(
+        "Delete Starter Pack",
+        isPresented: $viewModel.showingDeleteStarterPackConfirmation,
+        presenting: viewModel.starterPackToDelete
+      ) { pack in
+        Button("Cancel", role: .cancel) {
+          viewModel.starterPackToDelete = nil
+        }
+        Button("Delete", role: .destructive) {
+          viewModel.starterPackToDelete = nil
+          Task { await viewModel.deleteStarterPack(pack) }
+        }
+      } message: { pack in
+        let name: String = {
+          if case .knownType(let value) = pack.record,
+             let record = value as? AppBskyGraphStarterpack {
+            return record.name
+          }
+          return String(localized: "this starter pack", comment: "Fallback starter pack name in delete alert.")
+        }()
+        Text(
+          "Delete “\(name)”? This can’t be undone.",
+          comment: "Confirmation alert message when deleting a starter pack — %1$@ is the starter pack name."
+        )
+      }
       .sheet(isPresented: $viewModel.showingCreateList, onDismiss: {
         viewModel.syncFromCache()
       }) {
-        CreateListView(initialPurpose: isHostedInSettings ? .appbskygraphdefsmodlist : .appbskygraphdefscuratelist)
+        CreateListView(
+          initialPurpose: isHostedInSettings ? .appbskygraphdefsmodlist : .appbskygraphdefscuratelist,
+          isPresentedAsSheet: true
+        ) { created in
+          viewModel.syncFromCache()
+          onOpenList(created.uri)
+        }
       }
       .sheet(isPresented: $viewModel.showingCreateStarterPack) {
         StarterPackWizardView(mode: .create) { uri in
           sceneContext.navigationManager.navigate(to: .starterPack(uri))
+          Task { await viewModel.loadStarterPacks() }
+        }
+      }
+      .sheet(item: $viewModel.starterPackToEdit) { editable in
+        StarterPackWizardView(mode: .edit(existingPack: editable.pack)) { _ in
           Task { await viewModel.loadStarterPacks() }
         }
       }

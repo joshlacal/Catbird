@@ -20,6 +20,7 @@ struct TrendingTopicsSection: View {
     let topics: [AppBskyUnspeccedDefs.TrendView]
     let isLoading: Bool
     let onSelect: (String) -> Void
+    let onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)?
     let onSeeAll: () -> Void
     let maxItems: Int
     @State private var copilotTopic: AppBskyUnspeccedDefs.TrendView?
@@ -30,12 +31,14 @@ struct TrendingTopicsSection: View {
         topics: [AppBskyUnspeccedDefs.TrendView],
         isLoading: Bool = false,
         onSelect: @escaping (String) -> Void,
+        onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)? = nil,
         onSeeAll: @escaping () -> Void,
         maxItems: Int = 5
     ) {
         self.topics = topics
         self.isLoading = isLoading
         self.onSelect = onSelect
+        self.onSelectTopic = onSelectTopic
         self.onSeeAll = onSeeAll
         self.maxItems = maxItems
     }
@@ -150,12 +153,16 @@ struct TrendingTopicsSection: View {
     // Extract the row view to a separate function
     private func topicRow(topic: AppBskyUnspeccedDefs.TrendView) -> some View {
         Button {
-            if let uri = appState.seedTrendingFeedPlaceholder(for: topic) {
+            if let onSelectTopic {
+                onSelectTopic(topic)
+            } else if let uri = appState.seedTrendingFeedPlaceholder(for: topic) {
                 sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
             } else if topic.link.starts(with: "http"), let fullURL = URL(string: topic.link) {
                 _ = sceneContext.urlHandler.handle(fullURL, tabIndex: 1)
             } else if let url = URL(string: "https://bsky.app\(topic.link)") {
                 _ = sceneContext.urlHandler.handle(url, tabIndex: 1)
+            } else {
+                onSelect(topic.displayName.isEmpty ? topic.topic : topic.displayName)
             }
         } label: {
             topicLabel(topic)
