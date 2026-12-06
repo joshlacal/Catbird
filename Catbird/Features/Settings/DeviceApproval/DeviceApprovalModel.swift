@@ -91,6 +91,7 @@ final class DeviceApprovalModel {
 
   private(set) var state: DeviceApprovalState?
   var presentedSheet: Sheet?
+  let signOutPreflight = SignOutPreflightCoordinator()
   private(set) var restoreQueued = false
   private(set) var isWorking = false
   private(set) var failure: DeviceApprovalFailure?

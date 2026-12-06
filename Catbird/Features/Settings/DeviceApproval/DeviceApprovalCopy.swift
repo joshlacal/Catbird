@@ -11,10 +11,22 @@ struct DeviceApprovalCopy: Equatable, Sendable {
     case restoreBackup
     /// Approve the one waiting device from this device.
     case approve(DeviceApprovalPeer)
-    /// Open Settings > Devices.
+    /// Open Devices management.
     case reviewDevices
     /// Read the device list again.
     case checkAgain
+    /// Begin signing out so a revoked device can sign back in cleanly.
+    case signOut
+    /// Open Settings > Account.
+    case openAccountSettings
+  }
+
+  private static var devicesBreadcrumb: String {
+    #if os(iOS)
+    "Settings > Account > Devices"
+    #else
+    "Settings > Devices"
+    #endif
   }
 
   enum Tone: Equatable, Sendable {
@@ -86,10 +98,10 @@ struct DeviceApprovalCopy: Equatable, Sendable {
         // browser), so don't promise it can approve.
         let isQuiet: Bool
         if case .approversQuiet = state { isQuiet = true } else { isQuiet = false }
-        let sooner = approver.map { "\($0) can approve this device sooner in Settings > Devices." }
+        let sooner = approver.map { "\($0) can approve this device sooner in \(devicesBreadcrumb)." }
           ?? (isQuiet
-            ? "If you still have another device on your account, it can approve this one sooner in Settings > Devices."
-            : "Another device you’re signed in on can approve it sooner in Settings > Devices.")
+            ? "If you still have another device on your account, it can approve this one sooner in \(devicesBreadcrumb)."
+            : "Another device you’re signed in on can approve it sooner in \(devicesBreadcrumb).")
         return DeviceApprovalCopy(
           title: "Encrypted chat unlocks \(when(selfApprovesAt))",
           message: "Your backup is restored. \(sooner)",
@@ -98,8 +110,8 @@ struct DeviceApprovalCopy: Equatable, Sendable {
           secondary: nil
         )
       }
-      let orApprove = approver.map { "You can also approve this device from \($0) in Settings > Devices." }
-        ?? "You can also approve it from another device you’re signed in on, in Settings > Devices."
+      let orApprove = approver.map { "You can also approve this device from \($0) in \(devicesBreadcrumb)." }
+        ?? "You can also approve it from another device you’re signed in on, in \(devicesBreadcrumb)."
       return DeviceApprovalCopy(
         title: "Restore your backup to use encrypted chat",
         message: "Use your passkey or recovery code. \(orApprove)",
@@ -132,8 +144,8 @@ struct DeviceApprovalCopy: Equatable, Sendable {
         title: "This device was removed from encrypted chat",
         message: "Sign out and sign back in to add it again, then restore your backup or approve it from another device.",
         tone: .blocking,
-        primary: .reviewDevices,
-        secondary: nil
+        primary: .signOut,
+        secondary: .openAccountSettings
       )
     }
   }

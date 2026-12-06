@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import PetrelOzone
 
 /// Plain-language wording for every server string the Moderation Inbox shows.
@@ -227,19 +228,122 @@ enum ModerationInboxCopy {
 
   // MARK: Reports
 
-  /// Readable reason for a report. Accepts `com.atproto.moderation.defs#reasonSpam` and short forms.
+  /// Single canonical reason-title table shared between `ReportCategory` (`ReportFormView`)
+  /// and Moderation Inbox rows/details. Accepts both modern `tools.ozone.report.defs#reason*`
+  /// and legacy `com.atproto.moderation.defs#reason*` values as well as short forms.
+  static func reportReason(_ reason: ComAtprotoModerationDefs.ReasonType) -> String {
+    reportReason(reason.rawValue)
+  }
+
   static func reportReason(_ reasonType: String) -> String {
     let tail = reasonType.split(separator: "#").last.map(String.init) ?? reasonType
     let key = tail.hasPrefix("reason") ? String(tail.dropFirst("reason".count)) : tail
     switch key.lowercased() {
-    case "spam": return String(localized: "Spam", comment: "Report reason")
-    case "violation": return String(localized: "Breaks the rules", comment: "Report reason")
-    case "misleading": return String(localized: "Misleading", comment: "Report reason")
-    case "sexual": return String(localized: "Unwanted sexual content", comment: "Report reason")
-    case "rude": return String(localized: "Rude or harassing", comment: "Report reason")
-    case "other": return String(localized: "Other", comment: "Report reason")
-    case "appeal": return String(localized: "Appeal", comment: "Report reason")
-    default: return String(localized: "Report", comment: "Report reason fallback")
+    // Misleading / Spam
+    case "spam", "misleadingspam":
+      return String(localized: "Spam", comment: "Moderation report reason.")
+    case "misleadingbot":
+      return String(localized: "Bot Account", comment: "Moderation report reason.")
+    case "misleadingimpersonation":
+      return String(localized: "Impersonation", comment: "Moderation report reason.")
+    case "misleadingscam":
+      return String(localized: "Scam or Fraud", comment: "Moderation report reason.")
+    case "misleadingelections":
+      return String(localized: "Election Misinformation", comment: "Moderation report reason.")
+    case "misleadingother":
+      return String(localized: "Other Misleading Behavior", comment: "Moderation report reason.")
+    case "misleading":
+      return String(localized: "Misleading", comment: "Moderation report reason.")
+
+    // Harassment & Hate
+    case "harassmenttargeted":
+      return String(localized: "Targeted Harassment", comment: "Moderation report reason.")
+    case "harassmenthatespeech":
+      return String(localized: "Hate Speech", comment: "Moderation report reason.")
+    case "harassmentdoxxing":
+      return String(localized: "Doxxing / Private Info", comment: "Moderation report reason.")
+    case "harassmenttroll":
+      return String(localized: "Trolling / Incitement", comment: "Moderation report reason.")
+    case "harassmentother":
+      return String(localized: "Other Harassment", comment: "Moderation report reason.")
+    case "rude":
+      return String(localized: "Rude or harassing", comment: "Moderation report reason.")
+
+    // Violence & Physical Harm
+    case "violencethreats":
+      return String(localized: "Threats of Violence", comment: "Moderation report reason.")
+    case "violencegraphiccontent":
+      return String(localized: "Graphic Violence or Gore", comment: "Moderation report reason.")
+    case "violenceglorification":
+      return String(localized: "Glorification of Violence", comment: "Moderation report reason.")
+    case "violenceextremistcontent":
+      return String(localized: "Violent Extremism / Terrorism", comment: "Moderation report reason.")
+    case "violencetrafficking":
+      return String(localized: "Human Trafficking", comment: "Moderation report reason.")
+    case "violenceanimal":
+      return String(localized: "Animal Cruelty", comment: "Moderation report reason.")
+    case "violenceother":
+      return String(localized: "Other Violence", comment: "Moderation report reason.")
+
+    // Adult & Sexual Content
+    case "sexualncii":
+      return String(localized: "Non-Consensual Intimate Imagery", comment: "Moderation report reason.")
+    case "sexualdeepfake":
+      return String(localized: "Sexually Explicit Deepfakes", comment: "Moderation report reason.")
+    case "sexualunlabeled":
+      return String(localized: "Unlabeled Adult Content", comment: "Moderation report reason.")
+    case "sexualabusecontent":
+      return String(localized: "Sexual Violence / Assault", comment: "Moderation report reason.")
+    case "sexualanimal":
+      return String(localized: "Bestiality", comment: "Moderation report reason.")
+    case "sexualother":
+      return String(localized: "Other Sexual Content", comment: "Moderation report reason.")
+    case "sexual":
+      return String(localized: "Unwanted sexual content", comment: "Moderation report reason.")
+
+    // Child Safety
+    case "childsafetycsam":
+      return String(localized: "Child Sexual Abuse Material (CSAM)", comment: "Moderation report reason.")
+    case "childsafetygroom":
+      return String(localized: "Grooming / Exploitation", comment: "Moderation report reason.")
+    case "childsafetyprivacy":
+      return String(localized: "Child Privacy Violation", comment: "Moderation report reason.")
+    case "childsafetyharassment":
+      return String(localized: "Harassment of a Minor", comment: "Moderation report reason.")
+    case "childsafetyother":
+      return String(localized: "Other Child Safety Concern", comment: "Moderation report reason.")
+
+    // Self-Harm
+    case "selfharmcontent":
+      return String(localized: "Suicide or Self-Harm", comment: "Moderation report reason.")
+    case "selfharmed":
+      return String(localized: "Eating Disorders", comment: "Moderation report reason.")
+    case "selfharmstunts":
+      return String(localized: "Dangerous Stunts", comment: "Moderation report reason.")
+    case "selfharmsubstances":
+      return String(localized: "Substance Abuse", comment: "Moderation report reason.")
+    case "selfharmother":
+      return String(localized: "Other Self-Harm", comment: "Moderation report reason.")
+
+    // Rule Breaking & Security
+    case "rulesitesecurity":
+      return String(localized: "Site Security & Malware", comment: "Moderation report reason.")
+    case "ruleprohibitedsales":
+      return String(localized: "Prohibited Goods", comment: "Moderation report reason.")
+    case "rulebanevasion":
+      return String(localized: "Ban Evasion", comment: "Moderation report reason.")
+    case "ruleother":
+      return String(localized: "Other Policy Violation", comment: "Moderation report reason.")
+    case "violation":
+      return String(localized: "Breaks the rules", comment: "Moderation report reason.")
+
+    // General
+    case "other":
+      return String(localized: "Other Issue", comment: "Moderation report reason.")
+    case "appeal":
+      return String(localized: "Appeal", comment: "Moderation report reason.")
+    default:
+      return String(localized: "Report", comment: "Moderation report reason fallback.")
     }
   }
 

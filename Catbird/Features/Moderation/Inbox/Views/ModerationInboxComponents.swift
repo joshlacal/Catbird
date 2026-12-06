@@ -199,7 +199,7 @@ struct ModerationActionRow: View {
     let subject = ModerationSubjectRef(view.subject)
     ModerationRowLayout(
       title: ModerationInboxCopy.actionTitle(type: view.latestAction?.type),
-      detail: subject.plainTitle,
+      detail: subject.plainTitle(for: .actionOnViewer),
       date: view.updatedAt.toDate,
       isUnread: !view.isRead
     ) {
@@ -218,13 +218,253 @@ struct ModerationReportRow: View {
     let subject = ModerationSubjectRef(report.subject)
     ModerationRowLayout(
       title: ModerationInboxCopy.reportReason(report.reasonType),
-      detail: subject.plainTitle,
+      detail: subject.plainTitle(for: .sentReport),
       date: report.createdAt.toDate,
       isUnread: !report.isRead
     ) {
       CatbirdBadge(
         LocalizedStringKey(ModerationInboxCopy.reportStatus(report.status)),
         tone: report.status == "resolved" ? .success : .neutral)
+    }
+  }
+}
+
+// MARK: - Subject Context Hydration
+
+/// Best-effort resolved preview for a Moderation Inbox subject (post or profile).
+enum ModerationSubjectPreview: Equatable, Sendable {
+  case idle
+  case loading
+  case post(uri: ATProtocolURI, authorHandle: String, authorDisplayName: String?, text: String, createdAt: Date?)
+  case profile(did: String, handle: String, displayName: String?)
+  case unavailable(archivedText: String?)
+
+  /// Hydrates a subject via `getPosts` or `getProfile`, falling back gracefully when content
+  /// has been deleted, taken down, or cannot be fetched.
+  static func hydrate(
+    subject: ModerationSubjectRef,
+    embeddedRecord: ATProtocolValueContainer? = nil,
+    client: ATProtoClient?
+  ) async -> ModerationSubjectPreview {
+    let archivedPostText = extractArchivedPostText(from: embeddedRecord)
+
+    switch subject {
+    case .account(let did):
+      guard let client else { return .unavailable(archivedText: nil) }
+      return await fetchProfile(did: did.didString(), client: client)
+
+    case .record(let ref):
+      guard let client else { return .unavailable(archivedText: archivedPostText) }
+      if ref.uri.description.contains("/app.bsky.feed.post/") {
+        do {
+          let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [ref.uri]))
+          if (200..<300).contains(code), let post = output?.posts.first {
+            let feedPost: AppBskyFeedPost? = {
+              if case .knownType(let value) = post.record {
+                return value as? AppBskyFeedPost
+              }
+              return nil
+            }()
+            return .post(
+              uri: post.uri,
+              authorHandle: post.author.handle.description,
+              authorDisplayName: post.author.displayName,
+              text: feedPost?.text ?? archivedPostText ?? "",
+              createdAt: feedPost?.createdAt.date ?? post.indexedAt.date
+            )
+          }
+        } catch {
+          // Fall through to unavailable preview.
+        }
+        return .unavailable(archivedText: archivedPostText)
+      } else {
+        let authority = ref.uri.authority
+        if authority.hasPrefix("did:") {
+          return await fetchProfile(did: authority, client: client)
+        }
+        return .unavailable(archivedText: archivedPostText)
+      }
+
+    case .chatMessage(let messageRef):
+      guard let client else { return .idle }
+      return await fetchProfile(did: messageRef.did.didString(), client: client)
+
+    case .chatConversation, .unknown:
+      return .idle
+    }
+  }
+
+  private static func fetchProfile(did: String, client: ATProtoClient) async -> ModerationSubjectPreview {
+    do {
+      let (code, profile) = try await client.app.bsky.actor.getProfile(
+        input: .init(actor: ATIdentifier(string: did))
+      )
+      if (200..<300).contains(code), let profile {
+        return .profile(
+          did: profile.did.didString(),
+          handle: profile.handle.description,
+          displayName: profile.displayName
+        )
+      }
+    } catch {
+      // Fall through to unavailable preview.
+    }
+    return .unavailable(archivedText: nil)
+  }
+
+  private static func extractArchivedPostText(from record: ATProtocolValueContainer?) -> String? {
+    guard let record else { return nil }
+    if case .knownType(let known) = record, let feedPost = known as? AppBskyFeedPost {
+      let trimmed = feedPost.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? nil : trimmed
+    }
+    if case .object(let dict) = record, case .string(let text) = dict["text"] {
+      let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? nil : trimmed
+    }
+    return nil
+  }
+}
+
+/// Renders hydrated subject context (post snippet + date or @handle, with View Post/Profile link
+/// or graceful deleted/taken-down fallback) inside Moderation Inbox detail screens.
+struct ModerationSubjectContextSection: View {
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+
+  let preview: ModerationSubjectPreview
+  let subject: ModerationSubjectRef
+
+  var body: some View {
+    switch preview {
+    case .idle:
+      EmptyView()
+
+    case .loading:
+      Section {
+        HStack(spacing: Space.sm) {
+          ProgressView()
+          Text("Loading content preview…", comment: "Moderation inbox subject preview loading")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(minHeight: ControlHeight.minHitTarget)
+      } header: {
+        Text("Content", comment: "Moderation inbox subject context section header")
+      }
+
+    case .post(let uri, let authorHandle, let authorDisplayName, let text, let createdAt):
+      Section {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          HStack(spacing: Space.xs) {
+            if let displayName = authorDisplayName, !displayName.isEmpty {
+              Text(displayName)
+                .appFont(AppTextRole.subheadline.weight(.semibold))
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(1)
+            }
+            Text(verbatim: "@\(authorHandle)")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+              .lineLimit(1)
+            Spacer(minLength: 0)
+            if let createdAt {
+              Text(ModerationInboxCopy.formatted(createdAt))
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.tertiary))
+            }
+          }
+          if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text(text)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+              .lineLimit(4)
+          } else {
+            Text("Media or attachment post", comment: "Moderation inbox preview fallback for post with no text")
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if let sceneContext {
+          Button {
+            sceneContext.navigationManager.navigate(to: .post(uri))
+          } label: {
+            Label(
+              String(localized: "View Post", comment: "Moderation inbox button to open reported or actioned post"),
+              systemImage: "arrow.up.right.square"
+            )
+            .appFont(AppTextRole.body)
+            .frame(minHeight: ControlHeight.minHitTarget)
+          }
+        }
+      } header: {
+        Text("Content", comment: "Moderation inbox subject context section header")
+      }
+
+    case .profile(let did, let handle, let displayName):
+      Section {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          if let displayName, !displayName.isEmpty {
+            Text(displayName)
+              .appFont(AppTextRole.headline)
+              .foregroundStyle(theme.text(.primary))
+          }
+          Text(verbatim: "@\(handle)")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        if let sceneContext {
+          Button {
+            sceneContext.navigationManager.navigate(to: .profile(did))
+          } label: {
+            Label(
+              String(localized: "View Profile", comment: "Moderation inbox button to open reported or actioned account"),
+              systemImage: "person.crop.circle"
+            )
+            .appFont(AppTextRole.body)
+            .frame(minHeight: ControlHeight.minHitTarget)
+          }
+        }
+      } header: {
+        Text("Account", comment: "Moderation inbox subject context section header for account")
+      }
+
+    case .unavailable(let archivedText):
+      Section {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          if let archivedText, !archivedText.isEmpty {
+            Text(archivedText)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+              .lineLimit(4)
+          }
+          Text(unavailableCopy)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } header: {
+        Text("Content", comment: "Moderation inbox subject context section header")
+      }
+    }
+  }
+
+  private var unavailableCopy: String {
+    switch subject {
+    case .account:
+      return String(
+        localized: "Account details aren’t available right now — the account may have been deactivated or taken down.",
+        comment: "Moderation inbox fallback when account profile cannot be hydrated"
+      )
+    default:
+      return String(
+        localized: "This content is no longer publicly available — it may have been deleted or taken down.",
+        comment: "Moderation inbox fallback when post or record cannot be hydrated"
+      )
     }
   }
 }

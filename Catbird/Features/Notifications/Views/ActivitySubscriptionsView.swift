@@ -4,6 +4,7 @@ import Petrel
 
 struct ActivitySubscriptionsView: View {
   @Environment(AppState.self) private var appState: AppState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   /// Present only inside the Settings sheet, whose stack can't push app destinations like profiles.
   @Environment(\.settingsDraftGuard) private var settingsDraftGuard
 
@@ -53,13 +54,46 @@ struct ActivitySubscriptionsView: View {
             Group {
               if settingsDraftGuard == nil {
                 NavigationLink(value: NavigationDestination.profile(entry.profile.did)) {
-                  ActivitySubscriptionRow(entry: entry)
+                  ActivitySubscriptionRow(entry: entry, onOpenProfile: nil)
                 }
               } else {
-                ActivitySubscriptionRow(entry: entry)
+                ActivitySubscriptionRow(
+                  entry: entry,
+                  onOpenProfile: sceneContext.map { ctx in
+                    { ctx.navigationManager.navigate(to: .profile(entry.profile.did)) }
+                  }
+                )
               }
             }
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+          }
+        }
+      }
+
+      Section("Alert Privacy") {
+        if settingsDraftGuard != nil {
+          SettingsLink(
+            screen: .activityPrivacy,
+            summary: String(
+              localized: "Choose who can get alerts when you post",
+              comment: "Summary for Activity Alert privacy cross-link"
+            ),
+            systemImage: "person.badge.shield.checkmark",
+            family: .privacy
+          )
+        } else {
+          NavigationLink {
+            ActivityPrivacySettingsView()
+          } label: {
+            SettingsNavigationRow(
+              title: SettingsScreenID.activityPrivacy.title,
+              summary: String(
+                localized: "Choose who can get alerts when you post",
+                comment: "Summary for Activity Alert privacy cross-link"
+              ),
+              systemImage: "person.badge.shield.checkmark",
+              family: .privacy
+            )
           }
         }
       }
@@ -70,7 +104,7 @@ struct ActivitySubscriptionsView: View {
     .listStyle(.automatic)
     #endif
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    .navigationTitle("People I Subscribe To")
+    .navigationTitle("Activity Alerts")
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
@@ -98,6 +132,7 @@ private struct ActivitySubscriptionRow: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
   let entry: ActivitySubscriptionService.SubscriptionEntry
+  let onOpenProfile: (() -> Void)?
   @State private var actionError: String?
 
   private var service: ActivitySubscriptionService { appState.activitySubscriptionService }
@@ -105,21 +140,17 @@ private struct ActivitySubscriptionRow: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.md) {
-        avatarView
-
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(entry.profile.displayNameOrHandle)
-            .fontWeight(.semibold)
-            .appBody()
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-
-          Text(verbatim: "@\(entry.profile.handle)")
-            .appSubheadline()
-            .foregroundStyle(.secondary)
+        if let onOpenProfile {
+          Button(action: onOpenProfile) {
+            profileSummaryContent
+          }
+          .buttonStyle(.plain)
+          .accessibilityHint(
+            Text("Opens profile", comment: "Accessibility hint for opening a subscribed account's profile from Settings")
+          )
+        } else {
+          profileSummaryContent
         }
-
-        Spacer()
 
         if service.isUpdating(did: entry.id) {
           ProgressView()
@@ -135,6 +166,28 @@ private struct ActivitySubscriptionRow: View {
       }
     }
     .padding(.vertical, 4)
+  }
+
+  private var profileSummaryContent: some View {
+    HStack(spacing: Space.md) {
+      avatarView
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(entry.profile.displayNameOrHandle)
+          .fontWeight(.semibold)
+          .appBody()
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+
+        Text(verbatim: "@\(entry.profile.handle)")
+          .appSubheadline()
+          .foregroundStyle(.secondary)
+      }
+
+      Spacer(minLength: 0)
+    }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
   }
 
   private var avatarView: some View {

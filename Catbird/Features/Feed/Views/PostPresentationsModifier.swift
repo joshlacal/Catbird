@@ -28,9 +28,26 @@ struct PostPresentationsModifier: ViewModifier {
   let contextMenuViewModel: PostContextMenuViewModel
   let viewModel: PostViewModel
   let visibilityContext: PostVisibilityContext
+  @State private var isShowingBlockSheet = false
+  @State private var blockAffectedConvoCount = 0
 
   func body(content: Content) -> some View {
     content
+      .task(id: postState.showBlockConfirmation) {
+        guard postState.showBlockConfirmation else {
+          isShowingBlockSheet = false
+          return
+        }
+        let targetDID = postState.currentPostBox.value.author.did.didString()
+        if let coord = appState.mlsBlockCoordinator {
+          let convos = await coord.affectedConversations(for: targetDID)
+          blockAffectedConvoCount = convos.count
+        } else {
+          blockAffectedConvoCount = 0
+        }
+        guard !Task.isCancelled, postState.showBlockConfirmation else { return }
+        isShowingBlockSheet = true
+      }
       .onChange(of: postState.isShowingCopilot) { wasShowing, isShowing in
         if wasShowing && !isShowing, let proposal = postState.pendingDedicatedProposal {
           postState.pendingDedicatedProposal = nil
@@ -112,13 +129,17 @@ struct PostPresentationsModifier: ViewModifier {
           } message: {
             Text("Are you sure you want to delete this post? This action cannot be undone.")
           }
-          .alert("Block User", isPresented: $postState.showBlockConfirmation) {
-            Button("Cancel", role: .cancel) { }
-            Button("Block", role: .destructive) {
-              Task { await contextMenuViewModel.blockUser() }
-            }
-          } message: {
-            Text("Block @\(postState.currentPostBox.value.author.handle.description)? You won't see each other's posts, and they won't be able to follow you.")
+          .sheet(isPresented: $isShowingBlockSheet, onDismiss: {
+            postState.showBlockConfirmation = false
+            blockAffectedConvoCount = 0
+          }) {
+            BlockAccountView(
+              profile: postState.currentPostBox.value.author,
+              mlsAffectedConvoCount: blockAffectedConvoCount,
+              onConfirmBlock: {
+                await contextMenuViewModel.blockUser(showFailureToast: false)
+              }
+            )
           }
           .alert("Mute User", isPresented: $postState.showMuteUserConfirmation) {
             Button("Cancel", role: .cancel) { }

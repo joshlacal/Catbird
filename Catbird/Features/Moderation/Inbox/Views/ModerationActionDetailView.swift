@@ -4,6 +4,7 @@ import SwiftUI
 
 /// What happened to one account, post or item, and whether it can be appealed.
 struct ModerationActionDetailView: View {
+  @Environment(AppState.self) private var appState: AppState?
   @Environment(\.catbirdTheme) private var theme
   let subject: ModerationSubjectRef
   let model: ModerationInboxModel
@@ -11,6 +12,7 @@ struct ModerationActionDetailView: View {
   @State private var detail: ToolsOzoneInboxDefs.SubjectViewDetail?
   @State private var failure: String?
   @State private var isLoading = true
+  @State private var subjectPreview: ModerationSubjectPreview = .idle
   @State private var showsAppeal = false
   @State private var justAppealed = false
 
@@ -18,6 +20,7 @@ struct ModerationActionDetailView: View {
     List {
       if let detail {
         summarySection(detail)
+        ModerationSubjectContextSection(preview: subjectPreview, subject: subject)
         if justAppealed {
           Section {
             CatbirdNotice(
@@ -35,7 +38,7 @@ struct ModerationActionDetailView: View {
         ModerationInboxLoadingRow()
       }
     }
-    .navigationTitle(Text(subject.plainTitle))
+    .navigationTitle(Text(subject.plainTitle(for: .actionOnViewer)))
     #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
     #endif
@@ -57,7 +60,7 @@ struct ModerationActionDetailView: View {
   private func summarySection(_ detail: ToolsOzoneInboxDefs.SubjectViewDetail) -> some View {
     Section {
       VStack(alignment: .leading, spacing: Space.sm) {
-        Text(subject.plainTitle)
+        Text(subject.plainTitle(for: .actionOnViewer))
           .appFont(AppTextRole.headline)
           .foregroundStyle(theme.text(.primary))
         if let sentence = ModerationInboxCopy.enforcementSentence(
@@ -141,12 +144,18 @@ struct ModerationActionDetailView: View {
   private func load() async {
     isLoading = true
     defer { isLoading = false }
+    subjectPreview = .loading
+    async let previewTask = ModerationSubjectPreview.hydrate(
+      subject: subject,
+      client: appState?.atProtoClient
+    )
     do {
       detail = try await model.detail(for: subject)
       failure = nil
     } catch {
       failure = ModerationInboxError.classify(error).loadFailureMessage
     }
+    subjectPreview = await previewTask
   }
 }
 

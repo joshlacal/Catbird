@@ -54,15 +54,17 @@ struct AccountDeletionSheet: View {
               .foregroundStyle(.secondary)
               .textSelection(.enabled)
           }
-          LabeledContent("Account Provider") {
-            if let host = providerHost {
-              Text(host)
-            } else if flow.isResolvingDestination {
-              ProgressView()
-                .accessibilityLabel("Finding your account provider")
-            } else {
-              Text("Unavailable")
-                .foregroundStyle(.secondary)
+          if flow.target.purpose != .eraseCatbirdData {
+            LabeledContent("Account Provider") {
+              if let host = providerHost {
+                Text(host)
+              } else if flow.isResolvingDestination {
+                ProgressView()
+                  .accessibilityLabel("Finding your account provider")
+              } else {
+                Text("Unavailable")
+                  .foregroundStyle(.secondary)
+              }
             }
           }
         }
@@ -153,83 +155,87 @@ struct AccountDeletionSheet: View {
           }
         }
 
-        Section {
-          if flow.target.purpose == .deletionOptions {
-            Text("External Hosting Provider Fallback")
-              .appFont(AppTextRole.subheadline)
-          }
-          Text(handoffExplanation)
-            .foregroundStyle(.secondary)
+        if flow.target.purpose == .manageAccount || flow.target.purpose == .deletionOptions {
+          Section {
+            if flow.target.purpose == .deletionOptions {
+              Text("External Hosting Provider Fallback")
+                .appFont(AppTextRole.subheadline)
+            }
+            Text(handoffExplanation)
+              .foregroundStyle(.secondary)
 
-          Button(action: openAccountPage) {
-            HStack {
-              Text(continueTitle)
-              Spacer()
-              if flow.isResolvingDestination || isOpening {
-                ProgressView()
-              } else {
-                Image(systemName: "arrow.up.right")
+            Button(action: openAccountPage) {
+              HStack {
+                Text(continueTitle)
+                Spacer()
+                if flow.isResolvingDestination || isOpening {
+                  ProgressView()
+                } else {
+                  Image(systemName: "arrow.up.right")
+                }
               }
             }
-          }
-          .disabled(!flow.canOpen || !isCurrentAccount)
-          .accessibilityIdentifier("AccountDeletion.OpenProvider")
+            .disabled(!flow.canOpen || !isCurrentAccount)
+            .accessibilityIdentifier("AccountDeletion.OpenProvider")
 
-          if let statusMessage {
-            Text(statusMessage)
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(.secondary)
-              .accessibilityIdentifier("AccountDeletion.Status")
+            if let statusMessage {
+              Text(statusMessage)
+                .appFont(AppTextRole.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("AccountDeletion.Status")
+            }
+            if flow.phase == .failed, let destination = flow.destination {
+              Text(destination.url.absoluteString)
+                .appFont(AppTextRole.footnote)
+                .textSelection(.enabled)
+            }
+          } footer: {
+            Text("If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account.")
           }
-          if flow.phase == .failed, let destination = flow.destination {
-            Text(destination.url.absoluteString)
-              .appFont(AppTextRole.footnote)
-              .textSelection(.enabled)
-          }
-        } footer: {
-          Text("If the website is signed in to a different account, switch accounts there first. Opening this page does not change or delete an account.")
         }
 
-        Section {
-          Button(role: .destructive) {
-            confirmingDataErasure = true
-          } label: {
-            HStack {
-              Text("Erase Catbird Cloud & Local Data")
-              Spacer()
-              if isErasingData {
-                ProgressView()
-              }
-            }
-          }
-          .disabled(isErasingData || !isCurrentAccount)
-          .accessibilityIdentifier("AccountDeletion.EraseData")
-
-          if let erasureError {
-            Text(erasureError)
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(.red)
-              .accessibilityIdentifier("AccountDeletion.ErasureError")
-
+        if flow.target.purpose == .eraseCatbirdData {
+          Section {
             Button(role: .destructive) {
-              confirmingLocalOnlyErasure = true
+              confirmingDataErasure = true
             } label: {
               HStack {
-                Text("Sign Out & Erase Local Device Data Only")
+                Text("Erase Catbird Cloud & Local Data")
                 Spacer()
-                Image(systemName: "iphone.slash")
+                if isErasingData {
+                  ProgressView()
+                }
               }
             }
             .disabled(isErasingData || !isCurrentAccount)
-            .accessibilityIdentifier("AccountDeletion.EraseLocalOnly")
+            .accessibilityIdentifier("AccountDeletion.EraseData")
+
+            if let erasureError {
+              Text(erasureError)
+                .appFont(AppTextRole.footnote)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("AccountDeletion.ErasureError")
+
+              Button(role: .destructive) {
+                confirmingLocalOnlyErasure = true
+              } label: {
+                HStack {
+                  Text("Sign Out & Erase Local Device Data Only")
+                  Spacer()
+                  Image(systemName: "iphone.slash")
+                }
+              }
+              .disabled(isErasingData || !isCurrentAccount)
+              .accessibilityIdentifier("AccountDeletion.EraseLocalOnly")
+            }
+          } header: {
+            Text("Catbird Data")
+          } footer: {
+            Text("Erase everything Catbird holds for this account on Catbird’s servers and on this device: encrypted chat data, your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted.")
           }
-        } header: {
-          Text("Catbird Data")
-        } footer: {
-          Text("Erase everything Catbird holds for this account on Catbird’s servers and on this device: encrypted chat data, your sign-in with Catbird’s servers, notification registrations, drafts, local settings, and the Circle keys stored on this device. Your Bluesky account and posts are not deleted.")
         }
 
-        if let privacyURL = LegalConfig.privacyPolicyURL {
+        if flow.target.purpose != .manageAccount, let privacyURL = LegalConfig.privacyPolicyURL {
           Section {
             Link("Catbird Privacy Policy", destination: privacyURL)
           } footer: {
@@ -237,7 +243,7 @@ struct AccountDeletionSheet: View {
           }
         }
       }
-      .navigationTitle(flow.target.purpose == .manageAccount ? "Manage Hosted Account" : "Delete Account")
+      .navigationTitle(navigationTitleText)
       #if os(iOS)
       .toolbarTitleDisplayMode(.inline)
       #endif
@@ -295,7 +301,9 @@ struct AccountDeletionSheet: View {
         Text("Catbird will erase your encrypted cloud backups and wait for confirmation from every participating chat service. Catbird will then ask your hosting provider to permanently delete the account. Once the provider confirms deletion, Catbird will erase this device’s chat store and other local account data.")
       }
       .task {
-        await resolveAccountPage()
+        if flow.target.purpose != .eraseCatbirdData {
+          await resolveAccountPage()
+        }
       }
       .onChange(of: appState.userDID) { _, did in
         flow.accountDidChange(to: did, revision: accountRevision)
@@ -308,6 +316,17 @@ struct AccountDeletionSheet: View {
         deletionAuthFactorToken = ""
         flow.cancel()
       }
+    }
+  }
+
+  private var navigationTitleText: String {
+    switch flow.target.purpose {
+    case .manageAccount:
+      return String(localized: "Manage Hosted Account", comment: "Navigation title for managing hosted account via provider")
+    case .eraseCatbirdData:
+      return String(localized: "Erase Catbird Data", comment: "Navigation title for erasing Catbird cloud and local data")
+    case .deletionOptions:
+      return String(localized: "Delete Account", comment: "Navigation title for permanent account deletion")
     }
   }
 

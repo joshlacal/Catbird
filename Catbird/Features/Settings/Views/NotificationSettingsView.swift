@@ -79,9 +79,20 @@ struct NotificationSettingsView: View {
           ? "Choose direct message and encrypted chat alerts for this account. Push delivery also needs device permission and a ready connection. Encrypted message text is decrypted on this device; when it is off, alerts say only that a message arrived."
           : "Choose direct message alerts for this account. Push delivery also needs device permission and a ready connection.")
       }
-      Section("Post Alerts") {
+      Section("Activity Alerts") {
         SettingsLink(screen: .activitySubscriptions, systemImage: "bell.badge", family: .notifications)
           .settingsControl(.init(rawValue: "notifications.subscriptions"))
+        SettingsLink(screen: .activityPrivacy, systemImage: "person.badge.shield.checkmark", family: .privacy)
+          .settingsControl(.init(rawValue: "notifications.activityPrivacy"))
+      }
+      Section("Moderation") {
+        SettingsLink(
+          screen: .moderationInboxNotifications,
+          summary: String(localized: "Reports, account actions, and labels on your posts", comment: "Summary for Moderation Inbox Notifications link in Notification Settings."),
+          systemImage: "tray.full",
+          family: .moderation
+        )
+        .settingsControl(.init(rawValue: "notifications.moderationInbox"))
       }
     }
     .navigationTitle("Notifications")

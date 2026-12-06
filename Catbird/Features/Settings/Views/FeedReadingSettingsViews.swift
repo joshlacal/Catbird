@@ -32,6 +32,9 @@ struct FeedsDiscoverySettingsView: View {
         NavigationLink { FeedFilterSettingsView() } label: {
           SettingsNavigationRow(title: "Feed Filtering", summary: "Replies, reposts, quotes, post types and links", systemImage: "line.3.horizontal.decrease", family: .feeds)
         }
+        NavigationLink { SmartFiltersManagementView() } label: {
+          SettingsNavigationRow(title: "Smart Filters", summary: "Rules that hide or collapse matching posts", systemImage: "line.3.horizontal.decrease.circle", family: .feeds)
+        }.settingsControl(.init(rawValue: "feed.smartFilters"))
         NavigationLink { ThreadSettingsView() } label: {
           SettingsNavigationRow(title: "Threads", summary: "Reply order, layout and author-hidden replies", systemImage: "text.bubble", family: .feeds)
         }
@@ -95,6 +98,9 @@ struct MediaLinksSettingsView: View {
 struct DiscoverySettingsView: View {
   @Environment(AppState.self) private var appState
   var initialFocus: SettingsControlID? = nil
+  @State private var isUpdatingLiveEvents = false
+  @State private var liveEventsError: String?
+
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       SettingsScopeSection()
@@ -109,6 +115,29 @@ struct DiscoverySettingsView: View {
       } header: { Text("Discovery Surfaces") } footer: {
         Text("These choices control trending topics and videos for this account in feeds and Search.")
       }.disabled(!appState.appSettings.canEditPersistedSettings)
+
+      if CatbirdFeatures.live {
+        Section {
+          Toggle("Show Live Event Banners", isOn: Binding(
+            get: { !appState.liveEventService.hideAllFeeds },
+            set: { show in updateLiveEventBanners(show: show) }
+          ))
+          .disabled(isUpdatingLiveEvents || appState.atProtoClient == nil)
+          .settingsControl(.init(rawValue: "feed.liveEventBanners"))
+
+          if isUpdatingLiveEvents {
+            ProgressView("Saving live event preference…")
+          }
+          if let liveEventsError {
+            CatbirdNotice(tone: .warning, message: Text(liveEventsError))
+          }
+        } header: {
+          FeedSettingsSourceHeader(title: "Live Events", source: .synced)
+        } footer: {
+          Text("Show featured live event banners in feeds and Search. Turning this off hides all live event banners for your account.")
+        }
+      }
+
       Section {
         NavigationLink { InterestsSettingsView() } label: {
           SettingsNavigationRow(title: "Your Interests", summary: "Topics that help personalize discovery", systemImage: "heart.text.square", family: .feeds)
@@ -119,6 +148,28 @@ struct DiscoverySettingsView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
+    .task(id: appState.userDID) {
+      if CatbirdFeatures.live {
+        await appState.liveEventService.loadPreferences()
+      }
+    }
+  }
+
+  private func updateLiveEventBanners(show: Bool) {
+    guard !isUpdatingLiveEvents else { return }
+    isUpdatingLiveEvents = true
+    liveEventsError = nil
+    Task { @MainActor in
+      defer { isUpdatingLiveEvents = false }
+      do {
+        try await appState.liveEventService.setHideAllEvents(!show)
+      } catch is CancellationError {
+        return
+      } catch {
+        liveEventsError = UserFacingError.message(for: error, action: "update live event banners")
+          ?? String(localized: "Couldn’t update live event banner settings. Try again.", comment: "Error when toggling live event banners fails")
+      }
+    }
   }
 }
 

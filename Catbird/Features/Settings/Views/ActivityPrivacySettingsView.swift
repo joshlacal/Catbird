@@ -32,6 +32,7 @@ private struct ActivityPrivacySettingsRecord {
 
 struct ActivityPrivacySettingsView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.settingsDraftGuard) private var settingsDraftGuard
   let initialFocus: SettingsControlID?
   @State private var editor: AccountSettingsEditSession<ActivityPrivacySettingsRecord>?
 
@@ -119,6 +120,33 @@ struct ActivityPrivacySettingsView: View {
         }
       } else {
         Section { ProgressView("Loading this setting…") }
+      }
+      Section("Activity Alerts") {
+        if settingsDraftGuard != nil {
+          SettingsLink(
+            screen: .activitySubscriptions,
+            summary: String(
+              localized: "Manage accounts you get post alerts from",
+              comment: "Summary for Activity Alerts link in privacy settings"
+            ),
+            systemImage: "bell.badge",
+            family: .notifications
+          )
+        } else {
+          NavigationLink {
+            ActivitySubscriptionsView()
+          } label: {
+            SettingsNavigationRow(
+              title: SettingsScreenID.activitySubscriptions.title,
+              summary: String(
+                localized: "Manage accounts you get post alerts from",
+                comment: "Summary for Activity Alerts link in privacy settings"
+              ),
+              systemImage: "bell.badge",
+              family: .notifications
+            )
+          }
+        }
       }
     }
     .navigationTitle("Who Can Get Alerts About Your Posts")

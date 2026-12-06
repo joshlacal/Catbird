@@ -10,6 +10,7 @@ import SwiftUI
 /// loads the state and presents the screens the card opens, so they outlive the card.
 struct DeviceApprovalCard: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var catbirdTheme
   let model: DeviceApprovalModel
 
@@ -83,6 +84,8 @@ struct DeviceApprovalCard: View {
     case .approve: "Approve"
     case .reviewDevices: "Review Devices"
     case .checkAgain: "Check Again"
+    case .signOut: "Sign Out"
+    case .openAccountSettings: "Account Settings"
     }
   }
 
@@ -99,6 +102,10 @@ struct DeviceApprovalCard: View {
         await model.refresh(appState: appState)
         await model.finishQueuedRestore(appState: appState, force: true)
       }
+    case .signOut:
+      model.signOutPreflight.beginSignOut(using: appState)
+    case .openAccountSettings:
+      sceneContext?.navigationManager.navigate(to: .settings(.account))
     }
   }
 }
@@ -128,6 +135,7 @@ struct DeviceApprovalTracking: ViewModifier {
           await model.finishQueuedRestore(appState: appState)
         }
       }
+      .signOutPreflight(coordinator: model.signOutPreflight)
       .sheet(item: $model.presentedSheet, onDismiss: {
         Task { @MainActor in await model.refresh(appState: appState) }
       }) { sheet in
@@ -140,8 +148,15 @@ struct DeviceApprovalTracking: ViewModifier {
               initialPresentation: .restore
             )
             .id(appState.mlsCoordinator?.accountDidHash)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Done") {
+                  model.presentedSheet = nil
+                }
+              }
+            }
           case .devices:
-            DeviceManagementView()
+            DeviceManagementView(showsModalDoneButton: true)
           }
         }
         .environment(appState)

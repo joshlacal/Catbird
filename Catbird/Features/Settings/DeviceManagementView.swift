@@ -8,6 +8,8 @@ import CatbirdMLSCore
 struct DeviceManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
+    @Environment(\.dismiss) private var dismiss
+    var showsModalDoneButton: Bool = false
     @State private var viewModel = DeviceManagementViewModel()
     @State private var resetIdentityPrompt: ResetLocalChatIdentityPrompt?
     /// Presentation only. The report itself stays in `viewModel.revocationReceipt`, so a sheet
@@ -45,13 +47,28 @@ struct DeviceManagementView: View {
             }
             if viewModel.recoveryNeedsAttention && viewModel.revocationReceipt == nil {
                 Section {
-                    Label(
-                        !viewModel.hasCurrentRecoveryCode
-                            ? "Encrypted chat backup recovery was updated, but the one-time replacement details are no longer available on this device. Open Encrypted Chat Backups… and generate a new recovery code. Recovery remains not ready until you save and confirm it."
-                            : "A replacement recovery code is stored securely on this device. Open Encrypted Chat Backups… to save and confirm it before recovery can become ready.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .foregroundStyle(catbirdTheme.semantic(.warning))
+                    NavigationLink {
+                        LabyrinthSettingsAndRestoreView(
+                            coordinator: appState.mlsCoordinator,
+                            currentDeviceId: appState.resolvedMLSDeviceID()
+                        )
+                        .id(appState.mlsCoordinator?.accountDidHash)
+                    } label: {
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            Label(
+                                !viewModel.hasCurrentRecoveryCode
+                                    ? "Encrypted chat backup recovery was updated, but the one-time replacement details are no longer available on this device. Open Chat Backup & Recovery to generate a new recovery code. Recovery remains not ready until you save and confirm it."
+                                    : "A replacement recovery code is stored securely on this device. Open Chat Backup & Recovery to save and confirm it before recovery can become ready.",
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(catbirdTheme.semantic(.warning))
+                            Text("Open Chat Backup & Recovery")
+                                .appFont(AppTextRole.footnote.weight(.semibold))
+                                .foregroundStyle(catbirdTheme.accentText)
+                        }
+                        .padding(.vertical, Space.xs)
+                    }
                     .accessibilityIdentifier("device-management-unavailable-recovery-material-warning")
                 }
             }
@@ -124,6 +141,13 @@ struct DeviceManagementView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            if showsModalDoneButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 let otherDevices = viewModel.devices.filter { $0.canRevoke(currentDeviceId: viewModel.currentDeviceId) }
                 if !otherDevices.isEmpty {
@@ -279,6 +303,10 @@ struct DeviceRevocationReceiptSheet: View {
         return "\(removed) \(next)"
     }
 
+    private var requiresPasskeyRemovalConfirmation: Bool {
+        receipt.dsRevoked && receipt.rekeyedPasskeyCount > 0
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -339,7 +367,7 @@ struct DeviceRevocationReceiptSheet: View {
                     }
                 }
 
-                if receipt.dsRevoked {
+                if requiresPasskeyRemovalConfirmation {
                     Section {
                         Toggle(
                             "I removed or secured the removed device in my Apple or Google account",
@@ -380,7 +408,7 @@ struct DeviceRevocationReceiptSheet: View {
                     .frame(maxWidth: .infinity)
                     .disabled(
                         isAcknowledging
-                            || (receipt.dsRevoked && !confirmedLostDeviceRemoved)
+                            || (requiresPasskeyRemovalConfirmation && !confirmedLostDeviceRemoved)
                     )
                     .accessibilityIdentifier("device-revocation-acknowledge-report")
                 }
@@ -709,13 +737,55 @@ struct DeviceRow: View {
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: Space.xs) {
+                HStack(spacing: Space.xs) {
                     if let onApprove {
                         Button("Approve") {
                             onApprove()
                         }
                         .buttonStyle(.catbird(.primary, size: .sm))
                         .accessibilityIdentifier("device-approve-\(device.deviceId)")
+                    }
+
+                    if !isCurrentDevice && device.activityState != .revoked {
+                        if onApprove != nil {
+                            Menu {
+                                Button(role: .destructive) {
+                                    onDelete()
+                                } label: {
+                                    Label("Remove Device", systemImage: "trash")
+                                }
+                                Button {
+                                    copyDeviceID()
+                                } label: {
+                                    Label("Copy Device ID", systemImage: "doc.on.doc")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .foregroundStyle(catbirdTheme.text(.secondary))
+                                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(
+                                Text(
+                                    "More actions for \(device.deviceName)",
+                                    comment: "Accessibility label for per-row device actions menu"
+                                )
+                            )
+                            .accessibilityIdentifier("device-actions-\(device.deviceId)")
+                        } else {
+                            Button("Remove", role: .destructive) {
+                                onDelete()
+                            }
+                            .buttonStyle(.catbird(.tonal, size: .sm))
+                            .frame(minHeight: ControlHeight.minHitTarget)
+                            .accessibilityLabel(
+                                Text(
+                                    "Remove \(device.deviceName)",
+                                    comment: "Accessibility label for per-row device remove button"
+                                )
+                            )
+                            .accessibilityIdentifier("device-remove-\(device.deviceId)")
+                        }
                     }
                 }
             }
@@ -756,16 +826,20 @@ struct DeviceRow: View {
             }
 
             Button {
-                #if os(iOS)
-                UIPasteboard.general.string = device.deviceId
-                #elseif os(macOS)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(device.deviceId, forType: .string)
-                #endif
+                copyDeviceID()
             } label: {
                 Label("Copy Device ID", systemImage: "doc.on.doc")
             }
         }
+    }
+
+    private func copyDeviceID() {
+        #if os(iOS)
+        UIPasteboard.general.string = device.deviceId
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(device.deviceId, forType: .string)
+        #endif
     }
 
     private func formatDate(_ date: Date) -> String {
@@ -1259,11 +1333,11 @@ struct DeviceVerificationError: LocalizedError {
             )
         case .notRegistered:
             String(
-                localized: "The chat server doesn’t recognize this device right now. Pull to refresh or open Settings > Chat Checkup to reconnect."
+                localized: "The chat server doesn’t recognize this device right now. Pull to refresh or open Settings > Messages > Chat Checkup to reconnect."
             )
         case .revoked:
             String(
-                localized: "This device was removed from encrypted chat. Open Settings > Chat Checkup to set it up again."
+                localized: "This device was removed from encrypted chat. Open Settings > Messages > Chat Checkup to set it up again."
             )
         }
     }

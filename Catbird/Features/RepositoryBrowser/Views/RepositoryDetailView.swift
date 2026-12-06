@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 // MARK: - Repository Detail View
 
@@ -13,6 +14,8 @@ struct RepositoryDetailView: View {
     @State private var selectedTab: DetailTab = .overview
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var isExportingAll = false
+    @State private var exportedFileURL: URL?
 
     var body: some View {
         NavigationStack {
@@ -47,8 +50,11 @@ struct RepositoryDetailView: View {
                             }
 
                             Button("Export All Data", systemImage: "square.and.arrow.up") {
-                                // Export functionality would go here
+                                if let repository {
+                                    exportAllData(for: repository)
+                                }
                             }
+                            .disabled(isExportingAll)
 
                             Button("Repository Info", systemImage: "info.circle") {
                                 selectedTab = .overview
@@ -66,6 +72,23 @@ struct RepositoryDetailView: View {
         }
         .onAppear {
             loadRepository()
+        }
+        .fileExporter(
+            isPresented: Binding(
+                get: { exportedFileURL != nil },
+                set: { if !$0 { exportedFileURL = nil } }
+            ),
+            document: exportedFileURL.map { RepositoryExportFileDocument(url: $0) },
+            contentType: .json,
+            defaultFilename: (repository?.userHandle ?? "repository") + "_export.json"
+        ) { result in
+            if case .failure(let error) = result {
+                errorMessage = String(
+                    localized: "Export failed: \(error.localizedDescription)",
+                    comment: "Error alert when exporting parsed repository data fails."
+                )
+            }
+            exportedFileURL = nil
         }
         .alert("Repository Error", isPresented: Binding(
             get: { errorMessage != nil },
@@ -197,6 +220,41 @@ struct RepositoryDetailView: View {
         }
 
         isLoading = false
+    }
+
+    private func exportAllData(for repository: RepositoryRecord) {
+        guard !isExportingAll else { return }
+        isExportingAll = true
+        let repoData = RepositoryData(from: repository)
+        let vm = RepositoryBrowserViewModel(modelContext: modelContext)
+        Task { @MainActor in
+            defer { isExportingAll = false }
+            do {
+                exportedFileURL = try await vm.exportRepositoryData(repoData, format: .json)
+            } catch {
+                errorMessage = String(
+                    localized: "Export failed: \(error.localizedDescription)",
+                    comment: "Error alert when exporting parsed repository data fails."
+                )
+            }
+        }
+    }
+}
+
+private struct RepositoryExportFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json, .data] }
+    let url: URL
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        throw CocoaError(.fileReadNoPermission)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        try FileWrapper(url: url)
     }
 }
 

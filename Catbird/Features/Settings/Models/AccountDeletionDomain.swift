@@ -4,6 +4,7 @@ import Foundation
 struct AccountDeletionTarget: Identifiable, Equatable {
   enum Purpose: Equatable {
     case manageAccount
+    case eraseCatbirdData
     case deletionOptions
   }
   let id = UUID()

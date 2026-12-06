@@ -4,8 +4,17 @@ import PetrelOzone
 
 /// What a moderation row is about, independent of which generated union carried it.
 enum ModerationSubjectRef: Sendable, Equatable {
+  enum Context: Sendable, Equatable {
+    /// Moderation action taken on the viewer's own account or content.
+    case actionOnViewer
+    /// Report filed by the viewer (typically against another account, post, or chat).
+    case sentReport
+  }
+
   case account(did: DID)
   case record(ComAtprotoRepoStrongRef)
+  case chatMessage(ChatBskyConvoDefs.MessageRef)
+  case chatConversation(ChatBskyConvoDefs.ConvoRef)
   case unknown
 
   init(_ union: ToolsOzoneInboxDefs.SubjectViewSubjectUnion) {
@@ -36,7 +45,19 @@ enum ModerationSubjectRef: Sendable, Equatable {
     switch union {
     case .comAtprotoAdminDefsRepoRef(let ref): self = .account(did: ref.did)
     case .comAtprotoRepoStrongRef(let ref): self = .record(ref)
-    case .chatBskyConvoDefsMessageRef, .chatBskyConvoDefsConvoRef, .unexpected: self = .unknown
+    case .chatBskyConvoDefsMessageRef(let ref): self = .chatMessage(ref)
+    case .chatBskyConvoDefsConvoRef(let ref): self = .chatConversation(ref)
+    case .unexpected: self = .unknown
+    }
+  }
+
+  init(_ union: ToolsOzoneInboxGetReport.ReportViewSubjectUnion) {
+    switch union {
+    case .comAtprotoAdminDefsRepoRef(let ref): self = .account(did: ref.did)
+    case .comAtprotoRepoStrongRef(let ref): self = .record(ref)
+    case .chatBskyConvoDefsMessageRef(let ref): self = .chatMessage(ref)
+    case .chatBskyConvoDefsConvoRef(let ref): self = .chatConversation(ref)
+    case .unexpected: self = .unknown
     }
   }
 
@@ -45,7 +66,7 @@ enum ModerationSubjectRef: Sendable, Equatable {
     switch self {
     case .account(let did): return did.description
     case .record(let ref): return ref.uri.description
-    case .unknown: return nil
+    case .chatMessage, .chatConversation, .unknown: return nil
     }
   }
 
@@ -53,21 +74,65 @@ enum ModerationSubjectRef: Sendable, Equatable {
     switch self {
     case .account(let did): return .comAtprotoAdminDefsRepoRef(ComAtprotoAdminDefs.RepoRef(did: did))
     case .record(let ref): return .comAtprotoRepoStrongRef(ref)
-    case .unknown: return nil
+    case .chatMessage, .chatConversation, .unknown: return nil
     }
   }
 
-  /// Plain description of the subject, for example "Your account" or "One of your posts".
+  /// Plain description of the subject for actions on the signed-in user.
   var plainTitle: String {
-    switch self {
-    case .account:
-      return String(localized: "Your account", comment: "Moderation inbox: subject")
-    case .record(let ref):
-      return ref.uri.description.contains("/app.bsky.feed.post/")
-        ? String(localized: "One of your posts", comment: "Moderation inbox: subject")
-        : String(localized: "One of your items", comment: "Moderation inbox: subject fallback")
-    case .unknown:
-      return String(localized: "Something on your account", comment: "Moderation inbox: subject fallback")
+    plainTitle(for: .actionOnViewer)
+  }
+
+  /// Context-aware plain description of the subject so reports filed against others
+  /// never say "Your account" or "One of your posts".
+  func plainTitle(for context: Context) -> String {
+    switch context {
+    case .actionOnViewer:
+      switch self {
+      case .account:
+        return String(localized: "Your account", comment: "Moderation inbox: action subject")
+      case .record(let ref):
+        let uri = ref.uri.description
+        if uri.contains("/app.bsky.feed.post/") {
+          return String(localized: "One of your posts", comment: "Moderation inbox: action subject")
+        } else if uri.contains("/app.bsky.graph.list/") {
+          return String(localized: "One of your lists", comment: "Moderation inbox: action subject")
+        } else if uri.contains("/app.bsky.feed.generator/") {
+          return String(localized: "One of your feeds", comment: "Moderation inbox: action subject")
+        } else if uri.contains("/app.bsky.graph.starterpack/") {
+          return String(localized: "One of your starter packs", comment: "Moderation inbox: action subject")
+        }
+        return String(localized: "One of your items", comment: "Moderation inbox: action subject fallback")
+      case .chatMessage:
+        return String(localized: "One of your messages", comment: "Moderation inbox: action subject")
+      case .chatConversation:
+        return String(localized: "One of your conversations", comment: "Moderation inbox: action subject")
+      case .unknown:
+        return String(localized: "Something on your account", comment: "Moderation inbox: action subject fallback")
+      }
+    case .sentReport:
+      switch self {
+      case .account:
+        return String(localized: "Reported account", comment: "Moderation inbox: sent report subject")
+      case .record(let ref):
+        let uri = ref.uri.description
+        if uri.contains("/app.bsky.feed.post/") {
+          return String(localized: "Reported post", comment: "Moderation inbox: sent report subject")
+        } else if uri.contains("/app.bsky.graph.list/") {
+          return String(localized: "Reported list", comment: "Moderation inbox: sent report subject")
+        } else if uri.contains("/app.bsky.feed.generator/") {
+          return String(localized: "Reported feed", comment: "Moderation inbox: sent report subject")
+        } else if uri.contains("/app.bsky.graph.starterpack/") {
+          return String(localized: "Reported starter pack", comment: "Moderation inbox: sent report subject")
+        }
+        return String(localized: "Reported content", comment: "Moderation inbox: sent report subject fallback")
+      case .chatMessage:
+        return String(localized: "Reported chat message", comment: "Moderation inbox: sent report subject")
+      case .chatConversation:
+        return String(localized: "Reported chat conversation", comment: "Moderation inbox: sent report subject")
+      case .unknown:
+        return String(localized: "Reported item", comment: "Moderation inbox: sent report subject fallback")
+      }
     }
   }
 }

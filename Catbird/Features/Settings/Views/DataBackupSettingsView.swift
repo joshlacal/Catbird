@@ -90,9 +90,9 @@ struct DataBackupSettingsView: View {
   // MARK: - Backup Action
 
   private var backupActionSection: some View {
-    Section("Backup") {
+    Section {
       if isBackingUp {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.sm) {
           // Follows the backup manager progress, with a plain spinner until it reports any.
           if let manager = appState.backupManager, manager.backupProgress > 0 {
             ProgressView(value: manager.backupProgress)
@@ -101,14 +101,18 @@ struct DataBackupSettingsView: View {
           }
           Text(backupStatusText)
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
       } else {
         Button("Back Up Now") {
           startBackup()
         }
       }
+    } header: {
+      Text("Public Repository Backup")
+    } footer: {
+      Text("Saves a local .car archive of your public Bluesky repository (posts, follows, and profile). Encrypted Chat backups are managed separately under Account › Chat Backup & Recovery.")
     }
   }
 
