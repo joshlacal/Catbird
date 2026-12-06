@@ -628,6 +628,11 @@ final class AppState {
     /// see `claimIdentityMismatchAutoRecovery`.
     @ObservationIgnored private var attemptedIdentityMismatchAutoRecoveryDIDs: Set<String> = []
 
+    /// Account DIDs whose automatic non-destructive re-enrollment after `DeviceNotRegistered`
+    /// has been claimed in this launch. Single-shot per launch so a persistent server refusal
+    /// never loops in background sync.
+    @ObservationIgnored private var attemptedUnregisteredAutoReenrollmentDIDs: Set<String> = []
+
     /// The identity reset in flight. Overlapping callers await it instead of starting a second
     /// wipe, which would delete the identity the first caller had just minted and enrolled.
     @ObservationIgnored private var localChatIdentityResetTask: Task<Bool, Never>?
@@ -4541,7 +4546,7 @@ final class AppState {
         }
         if case CatbirdMLS.MlsError.InvalidState(let code) = error {
             let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-            if ["NotAuthorized", "InsufficientPermissions", "AuthRequired", "InvalidSignature", "DeviceKeyMismatch"].contains(trimmed) {
+            if ["NotAuthorized", "InsufficientPermissions", "AuthRequired", "InvalidSignature", "DeviceKeyMismatch", "DeviceNotRegistered", "DeviceRevoked"].contains(trimmed) {
                 return true
             }
             return containsSignedReadAuthMarker(trimmed)
@@ -4560,11 +4565,39 @@ final class AppState {
             "AuthRequired",
             "InvalidSignature",
             "DeviceKeyMismatch",
+            "DeviceNotRegistered",
+            "DeviceRevoked",
             "HTTP 401",
             "status 401",
             "statusCode: 401",
         ]
         return markers.contains { text.contains($0) }
+    }
+
+    /// Returns `true` when the chat delivery service reported `DeviceNotRegistered` for this
+    /// device (e.g. after a server database wipe or expired registration). Never matches
+    /// `DeviceRevoked`, `EnrollmentDeviceIdentityMismatch`, or network/5xx errors.
+    nonisolated static func isDeviceNotRegisteredError(_ error: Error) -> Bool {
+        if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+            return ChatFailureMessage.serviceRefusalCode(in: message) == "DeviceNotRegistered"
+        }
+        if case CatbirdMLS.MlsError.SyncIncomplete(let message) = error {
+            return message.contains("DeviceNotRegistered")
+        }
+        if case CatbirdMLS.MlsError.Internal(let message) = error {
+            return message.contains("DeviceNotRegistered")
+        }
+        return false
+    }
+
+    /// Returns `true` when the chat delivery service or local revocation guard reported that
+    /// this device was revoked.
+    nonisolated static func isDeviceRevokedError(_ error: Error) -> Bool {
+        if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+            return ChatFailureMessage.serviceRefusalCode(in: message) == "DeviceRevoked"
+        }
+        let text = "\(String(describing: error)) \(error.localizedDescription)"
+        return text.contains("DeviceRevoked")
     }
 
     /// Returns `true` when `error` reports that this device's local MLS signing keypair is not
@@ -4648,6 +4681,76 @@ final class AppState {
         }
         defaults.set(now.timeIntervalSince1970, forKey: key)
         return true
+    }
+
+    /// Claims the one automatic non-destructive re-enrollment per launch for `accountDid` when
+    /// the chat server reports `DeviceNotRegistered`.
+    nonisolated static func claimUnregisteredAutoReenrollment(
+        accountDid: String,
+        claimedThisLaunch: inout Set<String>
+    ) -> Bool {
+        guard !claimedThisLaunch.contains(accountDid) else { return false }
+        claimedThisLaunch.insert(accountDid)
+        return true
+    }
+
+    /// Outcome of attempting non-destructive re-enrollment of this device's existing key after
+    /// `mls-ds` reports `DeviceNotRegistered`.
+    enum MLSDeviceReenrollmentOutcome: Equatable, Sendable {
+        case reenrolled
+        case skipped
+        case revoked
+        case identityMismatch
+        case failed
+    }
+
+    /// Re-enrolls this device's existing `(device_id, signing_key)` with `mls-ds` without
+    /// erasing local chat storage or minting a new device ID.
+    ///
+    /// - Parameter force: Pass `true` for explicit user-initiated actions (Retry Setup, Chat
+    ///   Checkup, Devices screen) to bypass the background single-shot launch cap.
+    @MainActor
+    @discardableResult
+    func attemptUnregisteredMLSDeviceReenrollment(
+        using coordinator: MLSClientCoordinator,
+        force: Bool = false
+    ) async -> MLSDeviceReenrollmentOutcome {
+        guard isMLSRuntimeAllowed else { return .skipped }
+        let accountDid = userDID
+        if !force {
+            guard Self.claimUnregisteredAutoReenrollment(
+                accountDid: accountDid,
+                claimedThisLaunch: &attemptedUnregisteredAutoReenrollmentDIDs
+            ) else {
+                return .skipped
+            }
+        }
+
+        let grantedScopes = await resolveGrantedOAuthScopes()
+        guard userDID == accountDid else { return .skipped }
+        do {
+            let status = try await coordinator.checkSpacesEligibility(grantedScopes: grantedScopes)
+            spacesEligibility = status
+            guard status.eligible else { return .failed }
+            _ = try await coordinator.enrollDevice(grantedScopes: grantedScopes)
+            mlsDeviceIdentityMismatch = false
+            ExperimentalSettings.shared.recordMLSEnrollment(for: accountDid)
+            logger.info("MLS: Automatically re-enrolled existing device identity after DeviceNotRegistered")
+            await reconcilePendingMLSDeviceRetirements(using: coordinator)
+            return .reenrolled
+        } catch {
+            if Self.isDeviceRevokedError(error) {
+                logger.warning("MLS: Refused automatic re-enrollment because device is revoked")
+                return .revoked
+            }
+            if Self.isDeviceIdentityMismatchError(error) {
+                mlsDeviceIdentityMismatch = true
+                logger.error("MLS: Automatic re-enrollment detected EnrollmentDeviceIdentityMismatch")
+                return .identityMismatch
+            }
+            logger.warning("MLS: Automatic re-enrollment after DeviceNotRegistered failed: \(String(describing: error), privacy: .public)")
+            return .failed
+        }
     }
 
     /// Whether every read needed to call this device's chat state empty succeeded and said so.
@@ -4984,12 +5087,29 @@ final class AppState {
 
     /// One MLS sync pass. A `SyncIncomplete` still applied every conversation it does not name, so
     /// callers go on to refresh; only the named conversations are marked.
+    ///
+    /// If the delivery service answers `DeviceNotRegistered` (for example after a server database
+    /// reset), performs a single non-destructive re-enrollment of this device's existing identity
+    /// and retries sync once.
     @MainActor
     func syncMLS(using coordinator: MLSClientCoordinator) async {
         do {
             try await coordinator.sync()
             mlsSyncIncompleteConversationIDs = []
         } catch {
+            if Self.isDeviceNotRegisteredError(error) {
+                let outcome = await attemptUnregisteredMLSDeviceReenrollment(using: coordinator)
+                if outcome == .reenrolled {
+                    do {
+                        try await coordinator.sync()
+                        mlsSyncIncompleteConversationIDs = []
+                        return
+                    } catch {
+                        recordMLSSyncFailure(error)
+                        return
+                    }
+                }
+            }
             recordMLSSyncFailure(error)
         }
     }

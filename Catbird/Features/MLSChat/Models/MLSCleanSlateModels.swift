@@ -1701,28 +1701,31 @@ struct MLSPendingGroupCreationBanner: View {
   let onRetry: () -> Void
   let onCancel: () -> Void
 
-  private var statusMessage: String {
-    switch status.state {
-    case .pendingRetry:
-      return String(localized: "Finishing encrypted group setup. Catbird can retry right now or cancel.", comment: "Banner message when encrypted group creation is awaiting retry")
-    case .needsUserAction:
-      return String(localized: "Encrypted group setup needs your confirmation to retry or cancel.", comment: "Banner message when encrypted group creation requires user confirmation")
-    }
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  private var copy: GroupSetupCopy {
+    ChatFailureMessage.groupSetupCopy(for: status)
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      Label("Pending Encrypted Group Creation", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-        .appFont(AppTextRole.subheadline).fontWeight(.semibold)
-        .foregroundStyle(.orange)
-      Text(statusMessage)
+      Label(copy.title, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .foregroundStyle(catbirdTheme.semantic(.warning))
+      Text(copy.message)
         .appFont(AppTextRole.footnote)
-        .foregroundStyle(.secondary)
-      if let code = ChatFailureMessage.groupSetupSupportCode(status.lastErrorCode) {
-        Text("Support code: \(code)", comment: "Shareable group setup support code. %@ is an untranslated code.")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .textSelection(.enabled)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+      if let detail = copy.technicalDetail {
+        DisclosureGroup("Details for Support") {
+          Text(verbatim: detail)
+            .appFont(AppTextRole.caption2.monospaced())
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .accessibilityIdentifier("mls-pending-group-details")
       }
       HStack(spacing: Space.md) {
         Button {

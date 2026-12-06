@@ -1052,7 +1052,13 @@ final class BackupHubViewModel {
       return true
     }
     if AppState.isSignedDeviceReadAuthError(error) {
-      errorMessage = String(localized: "Catbird couldn't verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in.")
+      if AppState.isDeviceRevokedError(error) {
+        errorMessage = String(localized: "This device was removed from encrypted chat. Open Settings > Chat Checkup to set it up again.")
+      } else if AppState.isDeviceNotRegisteredError(error) {
+        errorMessage = String(localized: "The chat server doesn’t recognize this device right now. Open Settings > Chat Checkup to reconnect.")
+      } else {
+        errorMessage = String(localized: "Catbird couldn’t verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in.")
+      }
     }
     return false
   }

@@ -98,6 +98,34 @@ final class ChatCheckupModel {
       signedError = error
       logger.error("Chat Checkup: signed device list failed: \(String(describing: error), privacy: .public)")
     }
+    if let initialError = signedError, AppState.isDeviceNotRegisteredError(initialError) {
+      let outcome = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
+      switch outcome {
+      case .reenrolled:
+        do {
+          signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
+          signedError = nil
+          if appState.mlsDeviceIdentityMismatch {
+            appState.mlsDeviceIdentityMismatch = false
+          }
+          snapshot.fixes[.connection] = String(
+            localized: "Catbird reconnected this device to the chat server.",
+            comment: "Chat Checkup fix"
+          )
+        } catch {
+          signedError = error
+          logger.error("Chat Checkup: signed device list still failed after re-enrollment: \(String(describing: error), privacy: .public)")
+        }
+      case .revoked:
+        snapshot.approval = .revoked
+        return snapshot
+      case .identityMismatch:
+        snapshot.identityMismatch = true
+        return snapshot
+      case .skipped, .failed:
+        break
+      }
+    }
     let unsigned = await readUnsignedDevices(appState: appState, deviceId: deviceId)
     if let signedError {
       // A refused signed read alone is not a mismatch: an expired session and a replayed
@@ -114,6 +142,10 @@ final class ChatCheckupModel {
     if snapshot.identityMismatch { return snapshot }
     if let signedError, Self.isRevokedDeviceError(signedError) {
       snapshot.approval = .revoked
+      return snapshot
+    }
+    if let signedError, AppState.isDeviceNotRegisteredError(signedError) {
+      snapshot.connection = .deviceNotRegistered
       return snapshot
     }
     var devices: OwnDevices

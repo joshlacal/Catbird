@@ -217,6 +217,8 @@ struct ChatCheckupSnapshot: Equatable, Sendable {
     case chatServerUnreachable
     /// The chat server answered but refused this device's signed requests.
     case deviceRefused
+    /// The chat server does not recognize this device even after an automatic reconnect attempt.
+    case deviceNotRegistered
     /// This device has no chat identity yet.
     case deviceNotSetUp
   }
@@ -359,6 +361,13 @@ enum ChatCheckup {
         title: String(localized: "The chat server didn’t accept this device", comment: "Chat Checkup problem"),
         message: String(localized: "It answered, but refused this device’s sign-in. Check that this device is still listed in Devices, then check again.", comment: "Chat Checkup problem"),
         actions: [.openDevices, .checkAgain],
+        blocksLaterChecks: true
+      ))
+    case .deviceNotRegistered:
+      return .needsYou(ChatCheckupProblem(
+        title: String(localized: "This device isn’t registered with the chat server", comment: "Chat Checkup problem"),
+        message: String(localized: "The chat server doesn’t recognize this device right now. Catbird tried to reconnect automatically and couldn’t. Check again in a moment, or reset encrypted chat on this device to start fresh.", comment: "Chat Checkup problem"),
+        actions: [.checkAgain, .resetThisDevice],
         blocksLaterChecks: true
       ))
     case .deviceNotSetUp:

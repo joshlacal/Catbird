@@ -236,6 +236,17 @@ struct ChatCheckupTests {
     #expect(report.firstProblem?.problem.actions == [.checkAgain])
   }
 
+  @Test("An unregistered device explains that the chat server does not recognize it and offers Check Again or Reset")
+  func deviceNotRegistered() {
+    var snapshot = healthy
+    snapshot.connection = .deviceNotRegistered
+    let report = evaluate(snapshot)
+    #expect(report.firstProblem?.item == .connection)
+    #expect(report.firstProblem?.problem.actions == [.checkAgain, .resetThisDevice])
+    #expect(report.firstProblem?.problem.blocksLaterChecks == true)
+    #expect(isNotChecked(report.result(for: .permissions)))
+  }
+
   @Test("The signed device list keeps the rows the chat server reported")
   func signedDeviceRows() {
     func registered(_ id: String, status: String) -> RegisteredDeviceInfo {

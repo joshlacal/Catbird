@@ -90,6 +90,11 @@ struct MacOSMLSOrdinaryConversationView: View {
                     guard let coordinator = appState.mlsCoordinator else { return }
                     isMutatingPendingCreation = true
                     defer { isMutatingPendingCreation = false }
+                    if pendingCreationStatus.lastErrorCode == "DeviceNotRegistered"
+                      || ChatFailureMessage.serverRefusalCode(in: pendingCreationStatus.lastServerRefusal) == "DeviceNotRegistered"
+                    {
+                      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
+                    }
                     _ = try? await coordinator.retryPendingGroupCreation(conversationId: conversationId)
                     self.pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
                     await dataSource.loadMessages()

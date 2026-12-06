@@ -942,7 +942,36 @@ final class DeviceManagementViewModel {
             let loaded: [DeviceRowModel]
             if let coordinator {
                 do {
-                    let registered = try await coordinator.listDevices()
+                    let registered: [RegisteredDeviceInfo]
+                    do {
+                        registered = try await coordinator.listDevices()
+                    } catch {
+                        if AppState.isDeviceNotRegisteredError(error) {
+                            let outcome = await appState.attemptUnregisteredMLSDeviceReenrollment(
+                                using: coordinator,
+                                force: true
+                            )
+                            guard isCurrentRefresh(appState: appState, revision: revision) else { return }
+                            switch outcome {
+                            case .reenrolled:
+                                registered = try await coordinator.listDevices()
+                            case .revoked:
+                                identityMismatchDetected = false
+                                devices = []
+                                self.error = DeviceVerificationError(.revoked)
+                                return
+                            case .identityMismatch:
+                                identityMismatchDetected = true
+                                devices = []
+                                self.error = nil
+                                return
+                            case .skipped, .failed:
+                                throw error
+                            }
+                        } else {
+                            throw error
+                        }
+                    }
                     guard isCurrentRefresh(appState: appState, revision: revision) else { return }
                     identityMismatchDetected = false
                     appState.mlsDeviceIdentityMismatch = false
@@ -974,7 +1003,13 @@ final class DeviceManagementViewModel {
                         logger.error("Signed device list refused: \(error.localizedDescription, privacy: .public)")
                         identityMismatchDetected = false
                         devices = []
-                        self.error = DeviceVerificationError()
+                        if AppState.isDeviceRevokedError(error) {
+                            self.error = DeviceVerificationError(.revoked)
+                        } else if AppState.isDeviceNotRegisteredError(error) {
+                            self.error = DeviceVerificationError(.notRegistered)
+                        } else {
+                            self.error = DeviceVerificationError()
+                        }
                         return
                     }
                     if AppState.isDeviceIdentityMismatchError(error)
@@ -1157,12 +1192,36 @@ final class DeviceManagementViewModel {
 }
 
 /// The signed device list was refused for a reason that says nothing about this device's key:
-/// an expired session, a replayed request or a device still awaiting approval.
+/// an expired session, a replayed request, a device still awaiting approval, a revoked device,
+/// or a device the chat server no longer recognizes.
 struct DeviceVerificationError: LocalizedError {
+    enum Reason: Sendable {
+        case general
+        case notRegistered
+        case revoked
+    }
+
+    let reason: Reason
+
+    init(_ reason: Reason = .general) {
+        self.reason = reason
+    }
+
     var errorDescription: String? {
-        String(
-            localized: "Catbird couldn't verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in."
-        )
+        switch reason {
+        case .general:
+            String(
+                localized: "Catbird couldn’t verify this device with the chat server. Try again in a moment. If this keeps happening, sign out and sign back in."
+            )
+        case .notRegistered:
+            String(
+                localized: "The chat server doesn’t recognize this device right now. Pull to refresh or open Settings > Chat Checkup to reconnect."
+            )
+        case .revoked:
+            String(
+                localized: "This device was removed from encrypted chat. Open Settings > Chat Checkup to set it up again."
+            )
+        }
     }
 }
 

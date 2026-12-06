@@ -351,6 +351,124 @@ struct ChatConversationKindPresentationTests {
     #expect(ChatFailureMessage.groupSetupSupportCode("CreationStateUnverified did:plc:private") == nil)
   }
 
+  @Test("Group setup copy turns pending status and server refusals into plain English without leaking raw codes")
+  func groupSetupCopyIsHumanReadable() {
+    func status(
+      state: PendingGroupCreationState = .pendingRetry,
+      lastErrorCode: String? = nil,
+      lastServerRefusal: String? = nil
+    ) -> PendingGroupCreationStatus {
+      PendingGroupCreationStatus(
+        conversationId: "11111111-1111-4111-8111-111111111111",
+        state: state,
+        retryAtMs: nil,
+        lastErrorCode: lastErrorCode,
+        lastServerRefusal: lastServerRefusal
+      )
+    }
+
+    let cases: [(PendingGroupCreationStatus, String)] = [
+      (status(lastErrorCode: "DeviceNotRegistered", lastServerRefusal: "401 DeviceNotRegistered"), "DeviceNotRegistered"),
+      (status(lastErrorCode: "CreationAttemptsMayStillCommit", lastServerRefusal: "401 DeviceNotRegistered"), "DeviceNotRegistered"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "403 DevicePendingApproval"), "DevicePendingApproval"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "401 DeviceRevoked"), "DeviceRevoked"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "400 BlockedRelationship"), "BlockedRelationship"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "400 GroupInvitesDisabled"), "GroupInvitesDisabled"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "400 NotFollowedByRecipient"), "NotFollowedByRecipient"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: "503 CapacityUnavailable"), "CapacityUnavailable"),
+      (status(lastErrorCode: "GroupCreationTransportUnavailable", lastServerRefusal: "transport"), "GroupCreationTransportUnavailable"),
+      (status(lastErrorCode: "CreationStateUnverified", lastServerRefusal: nil), "CreationStateUnverified"),
+      (status(state: .needsUserAction, lastErrorCode: "CreationAttemptsMayStillCommit", lastServerRefusal: nil), "CreationAttemptsMayStillCommit"),
+    ]
+
+    for (pending, rawCode) in cases {
+      let copy = ChatFailureMessage.groupSetupCopy(for: pending)
+      #expect(!copy.title.isEmpty)
+      #expect(!copy.message.isEmpty)
+      #expect(!copy.title.contains(rawCode), "title leaked \(rawCode): \(copy.title)")
+      #expect(!copy.message.contains(rawCode), "message leaked \(rawCode): \(copy.message)")
+      #expect(!copy.message.contains("did:"))
+      #expect(copy.technicalDetail != nil, "expected allowlisted technical detail for \(rawCode)")
+    }
+
+    // Own-device DeviceNotRegistered copy differs from peer-refusal DeviceNotRegistered copy.
+    let ownDeviceCopy = ChatFailureMessage.groupSetupCopy(
+      for: status(lastErrorCode: "DeviceNotRegistered", lastServerRefusal: "401 DeviceNotRegistered"))
+    let peerRefusalCopy = ChatFailureMessage.groupSetupCopy(
+      for: status(lastErrorCode: "CreationAttemptsMayStillCommit", lastServerRefusal: "401 DeviceNotRegistered"))
+    #expect(ownDeviceCopy.title != peerRefusalCopy.title)
+    #expect(ownDeviceCopy.message.localizedCaseInsensitiveContains("reconnect"))
+
+    // Tainted or arbitrary engine strings never leak into title, message, or technicalDetail.
+    let tainted = status(
+      lastErrorCode: "OpaqueToken did:plc:secret live_plane.rs:99",
+      lastServerRefusal: "500 SecretInternalError did:plc:secret"
+    )
+    let taintedCopy = ChatFailureMessage.groupSetupCopy(for: tainted)
+    #expect(!taintedCopy.title.contains("did:"))
+    #expect(!taintedCopy.message.contains("did:"))
+    #expect(!taintedCopy.message.contains(".rs"))
+    #expect(taintedCopy.technicalDetail == nil)
+  }
+
+  @Test("Group creation pending, rejected, and unproven-cancel errors use specific human explanations")
+  func groupCreationErrorsAreSpecificAndHumanReadable() {
+    let pendingStatus = PendingGroupCreationStatus(
+      conversationId: "11111111-1111-4111-8111-111111111111",
+      state: .pendingRetry,
+      retryAtMs: nil,
+      lastErrorCode: "DeviceNotRegistered",
+      lastServerRefusal: "401 DeviceNotRegistered"
+    )
+    let pendingWithStatus = ChatFailureMessage.text(
+      for: MlsError.GroupCreationPending(message: "group creation pending"),
+      context: .createEncryptedGroup,
+      pendingStatus: pendingStatus
+    )
+    #expect(pendingWithStatus == ChatFailureMessage.groupSetupCopy(for: pendingStatus).message)
+    #expect(!pendingWithStatus.contains("DeviceNotRegistered"))
+
+    let genericRejected = ChatFailureMessage.text(
+      for: MlsError.GroupCreationRejected(message: "group creation abc rejected: UnknownFutureCode"),
+      context: .createEncryptedGroup
+    )
+    for code in [
+      "DeviceNotRegistered", "DeviceRevoked", "BlockedRelationship",
+      "GroupInvitesDisabled", "NotFollowedByRecipient", "InvitationLimitReached",
+      "DeviceLimitReached", "DeviceTombstoned", "ForeignConversationCreation"
+    ] {
+      let rejectedText = ChatFailureMessage.text(
+        for: MlsError.GroupCreationRejected(message: "group creation 11111111-1111-4111-8111-111111111111 rejected: \(code)"),
+        context: .createEncryptedGroup
+      )
+      #expect(rejectedText != genericRejected, "\(code)")
+      #expect(!rejectedText.contains(code), "\(code)")
+      #expect(!rejectedText.contains("11111111-1111-4111-8111-111111111111"))
+
+      let serviceText = ChatFailureMessage.text(
+        for: MlsError.InvalidState(message: "Invalid state: \(code)"),
+        context: .createEncryptedGroup
+      )
+      #expect(!serviceText.contains(code), "\(code)")
+    }
+
+    let genericCancel = ChatFailureMessage.text(
+      for: MlsError.Internal(message: "x"),
+      context: .cancelEncryptedGroup
+    )
+    for reason in ["CreationAttemptsMayStillCommit", "CreationStateUnverified", "DeviceNotRegistered"] {
+      let cancelText = ChatFailureMessage.text(
+        for: MlsError.GroupCreationCancellationUnproven(
+          message: "cannot cancel group creation 11111111-1111-4111-8111-111111111111: \(reason)"
+        ),
+        context: .cancelEncryptedGroup
+      )
+      #expect(cancelText != genericCancel, "\(reason)")
+      #expect(!cancelText.contains(reason), "\(reason)")
+      #expect(!cancelText.contains("11111111-1111-4111-8111-111111111111"))
+    }
+  }
+
   @Test("Capability answers map to the same lines the new conversation screen shows")
   func capabilityText() {
     #expect(ChatFailureMessage.text(for: .capable) == nil)
