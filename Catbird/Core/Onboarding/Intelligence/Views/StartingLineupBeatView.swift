@@ -46,7 +46,7 @@ struct StartingLineupBeatView: View {
 
         if viewModel.isSolvingBundle {
           VStack(spacing: Space.md) {
-            BirdSpinner()
+            BirdSpinner(mood: .thinking)
             Text("Loading feeds and suggested accounts…")
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(theme.text(.secondary))

@@ -294,14 +294,15 @@ extension ContentUnavailableStateView {
   }
 
   /// Create an empty following feed state view
-  static func emptyFollowingFeed(onDiscover: @escaping () -> Void) -> ContentUnavailableStateView {
-    ContentUnavailableStateView(
-      title: String(localized: "Your Timeline is Empty", comment: "Empty state title when user's Following timeline has no posts."),
-      description: String(localized: "Follow some people to see their posts in your timeline. Discover interesting accounts to get started.", comment: "Empty Following timeline description."),
-      systemImage: "person.2",
-      actionTitle: String(localized: "Discover People", comment: "Button to discover accounts to follow from empty timeline.")
+  @ViewBuilder
+  static func emptyFollowingFeed(onDiscover: @escaping () -> Void) -> some View {
+    CatbirdEmptyState(
+      "Start Your Timeline",
+      message: "Follow a few people and their posts will gather here.",
+      mood: .curious
     ) {
-      onDiscover()
+      Button("Discover People", action: onDiscover)
+        .buttonStyle(.catbird(.primary, size: .md))
     }
   }
 

@@ -115,7 +115,7 @@ struct MLSEncryptedGroupInviteSheet: View {
   private var contentBody: some View {
     if isLoading {
       VStack(spacing: Space.md) {
-        BirdSpinner(size: ControlHeight.lg)
+        BirdSpinner(size: AvatarSize.xl, mood: .thinking)
         Text("Loading encrypted group invite…", comment: "Loading indicator while decrypting an encrypted group invite preview")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(theme.text(.secondary))

@@ -11,7 +11,30 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let onRetry: () -> Void
   let onSuggestion: (String) -> Void
   let onSource: (CopilotSource) -> Void
+  let isComposerFocused: Bool
   @ViewBuilder var proposalContent: (CopilotStoredTurn) -> ProposalContent
+
+  init(
+    context: CopilotContext,
+    turns: [CopilotStoredTurn],
+    streamingTurnID: UUID?,
+    unavailableMessage: String?,
+    onRetry: @escaping () -> Void,
+    onSuggestion: @escaping (String) -> Void,
+    onSource: @escaping (CopilotSource) -> Void,
+    isComposerFocused: Bool = false,
+    @ViewBuilder proposalContent: @escaping (CopilotStoredTurn) -> ProposalContent
+  ) {
+    self.context = context
+    self.turns = turns
+    self.streamingTurnID = streamingTurnID
+    self.unavailableMessage = unavailableMessage
+    self.onRetry = onRetry
+    self.onSuggestion = onSuggestion
+    self.onSource = onSource
+    self.isComposerFocused = isComposerFocused
+    self.proposalContent = proposalContent
+  }
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -19,8 +42,13 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
         LazyVStack(alignment: .leading, spacing: Space.xxl) {
           AskCatbirdContextCard(context: context)
           if turns.isEmpty {
-            AskCatbirdEmptyState(context: context, unavailableMessage: unavailableMessage,
-              onRetry: onRetry, onSuggestion: onSuggestion)
+            AskCatbirdEmptyState(
+              context: context,
+              unavailableMessage: unavailableMessage,
+              onRetry: onRetry,
+              onSuggestion: onSuggestion,
+              isComposerFocused: isComposerFocused
+            )
           } else {
             ForEach(turns) { turn in
               VStack(alignment: .leading, spacing: Space.md) {
@@ -195,18 +223,34 @@ struct AskCatbirdContextPresentation {
 }
 
 struct AskCatbirdEmptyState: View {
+  @Environment(\.catbirdTheme) private var theme
   let context: CopilotContext
   let unavailableMessage: String?
   let onRetry: () -> Void
   let onSuggestion: (String) -> Void
+  var isComposerFocused: Bool = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xl) {
       VStack(alignment: .leading, spacing: Space.md) {
-        Image(systemName: "sparkles")
-          .appFont(AppTextRole.title2)
-          .foregroundStyle(Color.accentColor)
-          .accessibilityHidden(true)
+        if unavailableMessage == nil {
+          HStack {
+            Spacer(minLength: 0)
+            BirdSpinner(
+              size: AvatarSize.xl,
+              role: .companion,
+              mood: .curious,
+              attention: isComposerFocused ? .below : nil
+            )
+            Spacer(minLength: 0)
+          }
+          .padding(.top, Space.md)
+        } else {
+          Image(systemName: "exclamationmark.circle")
+            .catbirdSymbol(.prominent)
+            .foregroundStyle(theme.text(.secondary))
+            .accessibilityHidden(true)
+        }
         Text(unavailableMessage == nil ? "What would you like to know?" : "Ask Catbird is unavailable")
           .appFont(AppTextRole.title2)
           .fontWeight(.semibold)
@@ -399,6 +443,7 @@ struct AskCatbirdComposer: View {
   let hasUnresolvedProposal: Bool
   let onSend: () -> Void
   let onStop: () -> Void
+  var onFocusChanged: ((Bool) -> Void)? = nil
   @FocusState private var isFocused: Bool
   @State private var showsImageAvailability = false
 
@@ -442,6 +487,12 @@ struct AskCatbirdComposer: View {
     .catbirdMeasure(.prose)
     .background(.background)
     .accessibilityIdentifier("ask-catbird-composer")
+    .onChange(of: isFocused) { _, focused in
+      onFocusChanged?(focused)
+    }
+    .onDisappear {
+      onFocusChanged?(false)
+    }
   }
 
   func performPrimaryAction() {

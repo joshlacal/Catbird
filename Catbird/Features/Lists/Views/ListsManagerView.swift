@@ -348,34 +348,52 @@ private struct ListsManagerContent: View {
     }
   }
 
+  @ViewBuilder
   private var emptyStateView: some View {
-    ContentUnavailableView {
-      if isHostedInSettings {
+    if isHostedInSettings {
+      ContentUnavailableView {
         Label("No Moderation Lists Yet", systemImage: "list.bullet.rectangle")
-      } else {
-        Label("No Lists Yet", systemImage: "list.bullet.rectangle")
-      }
-    } description: {
-      if isHostedInSettings {
+      } description: {
         Text("Create a moderation list to mute or block a group of accounts at once.")
-      } else {
-        Text("Lists group accounts into a feed you can browse or pin. Starter packs help new people find who to follow. Both are public.")
-      }
-    } actions: {
-      Button("Create List") {
-        viewModel.showingCreateList = true
-      }
-      .buttonStyle(.catbird(.primary, size: .md))
-      if viewModel.showsStarterPacks {
-        Button {
-          viewModel.showingCreateStarterPack = true
-        } label: {
-          Text("New Starter Pack", comment: "Button to create a new starter pack from the empty lists screen.")
+      } actions: {
+        Button("Create List") {
+          viewModel.showingCreateList = true
         }
-        .buttonStyle(.catbird(.tonal, size: .md))
+        .buttonStyle(.catbird(.primary, size: .md))
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
+      CatbirdEmptyState(
+        "Start a List",
+        message: "Group accounts into a public list you can browse or pin, or put together a starter pack.",
+        mood: .neutral
+      ) {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Space.sm) {
+            emptyListActions
+          }
+          VStack(spacing: Space.sm) {
+            emptyListActions
+          }
+        }
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder
+  private var emptyListActions: some View {
+    Button("Create List") {
+      viewModel.showingCreateList = true
+    }
+    .buttonStyle(.catbird(.primary, size: .md))
+    if viewModel.showsStarterPacks {
+      Button {
+        viewModel.showingCreateStarterPack = true
+      } label: {
+        Text("New Starter Pack", comment: "Button to create a new starter pack from the empty lists screen.")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md))
+    }
   }
 
   private var listsView: some View {

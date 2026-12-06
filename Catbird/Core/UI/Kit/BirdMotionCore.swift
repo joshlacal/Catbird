@@ -1,0 +1,1528 @@
+//
+//  BirdMotionCore.swift
+//  Catbird
+//
+//  Pure Swift deterministic motion, expression, audio-sync, and petting
+//  classifier for the 3D Catbird mascot. Deliberately free of RealityKit
+//  imports so every animation invariant can be pinned with fake-clock Swift
+//  Testing unit tests.
+//
+
+import Foundation
+import simd
+
+// MARK: - Public SwiftUI API Vocabulary
+
+/// Ambient posture and micro-life tempo for `BirdSpinner`. All four moods are
+/// silent and stay strictly inside `docs/brand/10-delight.md`'s quiet company
+/// contract.
+enum BirdMood: String, Equatable, Hashable, Sendable, CaseIterable {
+  /// Default calm presence: crisp avian glances, occasional subtle head-cocks,
+  /// organic blinks. On `.companion` screens, drifts into a cozy sleepy loaf
+  /// after sustained untouched idle.
+  case neutral
+  /// Alert and interested: slightly livelier saccades, gentle head-cock,
+  /// occasional curious two-beat double-take, optionally biased by `attention`.
+  case curious
+  /// Contemplative wait for deliberate loads: unhurried upward-angled glances
+  /// and calmer springs.
+  case thinking
+  /// Quiet rest: soft half-closed upper lids (`+46°`), slower bob and blinks,
+  /// waking with a crisp silent feather ruffle on interaction.
+  case sleepy
+}
+
+/// Earned, bounded one-shot expressions layered over the active `BirdMood`.
+enum BirdEmote: Equatable, Hashable, Sendable, CaseIterable {
+  /// Silent companion hello hop on screen entry.
+  case greet
+  /// Warm centered `◠ ◠` happy squint with a gentle hop. Pass
+  /// `feedback: .supportThanks` on Support Catbird so `BirdSpinnerMotion`
+  /// routes the haptic and 2-syllable nest hello once through `CatbirdFeedback`
+  /// and syncs the beak jaw; `nil` stays silent with a closed beak.
+  case happy(feedback: CatbirdFeedback.Moment? = nil)
+  /// Direct user tap: bounce, reflex blink, and synced chirp. Three rapid taps
+  /// within 1.4 s escalate internally into a playful double-hop flutter.
+  case poke(sound: BirdVoice.Sound? = nil)
+
+  static let allCases: [BirdEmote] = [.greet, .happy(), .poke()]
+}
+
+/// Declarative one-shot trigger token so SwiftUI views fire emotes cleanly via
+/// `.onChange` without replaying on unrelated body updates.
+struct BirdEmoteTrigger: Equatable, Sendable {
+  let id: UInt64
+  let emote: BirdEmote
+
+  @MainActor private static var nextID: UInt64 = 0
+
+  @MainActor
+  static func fire(_ emote: BirdEmote) -> Self {
+    nextID &+= 1
+    return Self(id: nextID, emote: emote)
+  }
+}
+
+/// Optional normalized gaze bias in the bird's view space (`x: -1` left to `+1`
+/// right, `y: -1` up to `+1` down). Used for coarse focus attention (never
+/// keystroke tracking).
+struct BirdAttentionTarget: Equatable, Hashable, Sendable {
+  var x: Float
+  var y: Float
+
+  init(x: Float, y: Float) {
+    self.x = min(max(x, -1), 1)
+    self.y = min(max(y, -1), 1)
+  }
+
+  static let center = BirdAttentionTarget(x: 0, y: 0)
+  static let below = BirdAttentionTarget(x: 0, y: 0.40)
+}
+
+// MARK: - Output Pose & Side-Effect Requests
+
+/// Complete frame pose produced by `BirdMotionCore` and consumed by `BirdRig`.
+struct BirdPose: Equatable, Sendable {
+  /// Rest yaw (30° toward the viewer's right): launch art, first frame, and
+  /// Reduce Motion pose.
+  static let restYaw: Float = 30 * .pi / 180
+  /// Constant subtle forward tilt (top toward the viewer) in radians.
+  static let forwardTilt: Float = 0.10
+
+  var yaw: Float
+  var pitch: Float
+  var roll: Float
+  var offsetY: Float
+  var scale: SIMD3<Float>
+  var blinkL: Float          // 0 open .. 1 closed (+82° upper, -64° lower)
+  var blinkR: Float
+  var lidDroopDeg: Float     // 0° open .. 46° explicit sleepy .. 53° loaf
+  var happySquint: Float     // 0 .. 1 staged centered `◠ ◠` squint
+  var beakOpen: Float        // 0 closed .. 1 open (-6° upper, +22° lower)
+  var gazeLead: SIMD2<Float> // (yawRad, pitchRad) clamped ±5° on Eye*Gaze
+
+  static let rest = BirdPose(
+    yaw: restYaw,
+    pitch: 0,
+    roll: 0,
+    offsetY: 0,
+    scale: .one,
+    blinkL: 0,
+    blinkR: 0,
+    lidDroopDeg: 0,
+    happySquint: 0,
+    beakOpen: 0,
+    gazeLead: .zero
+  )
+
+  static func pinned(
+    yaw: Float,
+    pitch: Float,
+    roll: Float = 0,
+    blink: Float = 0,
+    lidDroopDeg: Float = 0,
+    happySquint: Float = 0,
+    beakOpen: Float = 0
+  ) -> BirdPose {
+    BirdPose(
+      yaw: yaw,
+      pitch: pitch,
+      roll: roll,
+      offsetY: 0,
+      scale: .one,
+      blinkL: min(max(blink, 0), 1),
+      blinkR: min(max(blink, 0), 1),
+      lidDroopDeg: min(max(lidDroopDeg, 0), 53),
+      happySquint: min(max(happySquint, 0), 1),
+      beakOpen: min(max(beakOpen, 0), 1),
+      gazeLead: .zero
+    )
+  }
+}
+
+/// Pure description of tactile/audio side effects emitted by `BirdMotionCore`
+/// so the hosting `BirdSpinnerMotion` executes them on the main actor.
+struct BirdMotionEffects: Equatable, Sendable {
+  var hapticLight = false
+  var hapticSoft = false
+  var hapticPetPurr = false
+  var deferredFeedback: CatbirdFeedback.Moment?
+}
+
+// MARK: - Audio-Synced Beak Chirp Envelopes
+
+/// One vocal syllable envelope mirrored from `Catbird/tools/bird-voice/generate.py`.
+struct BirdChirpSyllable: Equatable, Sendable {
+  let start: Float
+  let duration: Float
+  let peakPosition: Float
+  let amplitude: Float
+  let plateauEnd: Float?
+
+  init(
+    start: Float,
+    duration: Float,
+    peakPosition: Float,
+    amplitude: Float,
+    plateauEnd: Float? = nil
+  ) {
+    self.start = start
+    self.duration = duration
+    self.peakPosition = peakPosition
+    self.amplitude = amplitude
+    self.plateauEnd = plateauEnd
+  }
+
+  func value(at elapsed: Float) -> Float {
+    let local = elapsed - start
+    guard local >= 0, local <= duration, duration > 0 else { return 0 }
+    let progress = local / duration
+    if let plateauEnd, progress >= peakPosition, progress <= plateauEnd {
+      return amplitude
+    }
+    if progress < peakPosition {
+      let ramp = progress / max(peakPosition, 1e-4)
+      return amplitude * (0.5 - 0.5 * cos(.pi * ramp))
+    }
+    let fallStart = plateauEnd ?? peakPosition
+    let decay = (progress - fallStart) / max(1 - fallStart, 1e-4)
+    return amplitude * pow(0.5 + 0.5 * cos(.pi * decay), 1.35)
+  }
+}
+
+/// Multi-syllable jaw curve matched 1:1 to `BirdVoice.Sound` clips.
+struct BirdChirpEnvelope: Equatable, Sendable {
+  let syllables: [BirdChirpSyllable]
+  let totalDuration: Float
+  let closeTau: Float
+
+  func rawAmplitude(at elapsed: Float) -> Float {
+    var peak: Float = 0
+    for syllable in syllables {
+      peak = max(peak, syllable.value(at: elapsed))
+    }
+    return peak
+  }
+
+  static func forSound(_ sound: BirdVoice.Sound) -> BirdChirpEnvelope {
+    switch sound {
+    case .peep1:
+      // `chirrup(seconds=0.118)`: shy grace-scoop linked into a warm rising crest.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.044, peakPosition: 0.45, amplitude: 0.65),
+          BirdChirpSyllable(start: 0.038, duration: 0.095, peakPosition: 0.34, amplitude: 0.92),
+        ],
+        totalDuration: 0.165,
+        closeTau: 0.032
+      )
+    case .peep2:
+      // Single crisp 84 ms peep.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.084, peakPosition: 0.26, amplitude: 0.85),
+        ],
+        totalDuration: 0.145,
+        closeTau: 0.034
+      )
+    case .peep3:
+      // Two distinct syllables (`0..56 ms` + `74..160 ms`) — reads as "peep-PEEP!".
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.056, peakPosition: 0.28, amplitude: 0.74),
+          BirdChirpSyllable(start: 0.074, duration: 0.086, peakPosition: 0.25, amplitude: 0.96),
+        ],
+        totalDuration: 0.220,
+        closeTau: 0.022
+      )
+    case .follow:
+      // Two-syllable warm nest hello (also used by `supportThanks`).
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.062, peakPosition: 0.28, amplitude: 0.68),
+          BirdChirpSyllable(start: 0.074, duration: 0.132, peakPosition: 0.25, amplitude: 0.94),
+        ],
+        totalDuration: 0.250,
+        closeTau: 0.024
+      )
+    case .publish:
+      // Three rising take-off chirps.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.056, peakPosition: 0.26, amplitude: 0.68),
+          BirdChirpSyllable(start: 0.060, duration: 0.060, peakPosition: 0.25, amplitude: 0.84),
+          BirdChirpSyllable(start: 0.124, duration: 0.134, peakPosition: 0.24, amplitude: 0.98),
+        ],
+        totalDuration: 0.305,
+        closeTau: 0.020
+      )
+    case .repost:
+      // Primary chirp + softer echo.
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.058, peakPosition: 0.26, amplitude: 0.88),
+          BirdChirpSyllable(start: 0.095, duration: 0.058, peakPosition: 0.28, amplitude: 0.50),
+        ],
+        totalDuration: 0.200,
+        closeTau: 0.024
+      )
+    case .refresh:
+      // Sustained sub-song mew (`205 ms`) with formant plateau (`0.24...0.46`).
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(
+            start: 0.000,
+            duration: 0.205,
+            peakPosition: 0.24,
+            amplitude: 0.94,
+            plateauEnd: 0.46
+          ),
+        ],
+        totalDuration: 0.255,
+        closeTau: 0.035
+      )
+    case .like, .messageSent, .messageReceived:
+      return BirdChirpEnvelope(
+        syllables: [
+          BirdChirpSyllable(start: 0.000, duration: 0.086, peakPosition: 0.26, amplitude: 0.82),
+        ],
+        totalDuration: 0.145,
+        closeTau: 0.032
+      )
+    }
+  }
+}
+
+// MARK: - Petting / Head-Scritch Classifier
+
+/// Zero-allocation touch-trajectory classifier embedded inside the existing
+/// `DragGesture` so gentle crown rubs melt into petting bliss without ever
+/// breaking normal drag-to-look or `ScrollView` gestures.
+struct PetClassifier: Equatable, Sendable {
+  enum Mode: Equatable, Sendable {
+    case looking
+    case petting
+  }
+
+  struct Update: Equatable, Sendable {
+    let mode: Mode
+    let enteredPetting: Bool
+    let exitedPetting: Bool
+    let purrPulse: Bool
+    let strokeSpeed: Float
+  }
+
+  private(set) var mode: Mode = .looking
+  private(set) var petDuration: Float = 0
+
+  private var lastPosition: SIMD2<Float>?
+  private var lastDirection: SIMD2<Float>?
+  private var reversals: Int = 0
+  private var cumulativeAngle: Float = 0
+  private var pathLength: Float = 0
+  private var windowElapsed: Float = 0
+  private var minBounds = SIMD2<Float>(repeating: 99)
+  private var maxBounds = SIMD2<Float>(repeating: -99)
+  private var timeSincePurr: Float = 0.14
+
+  /// Minimum interval between soft iPhone petting purr pulses (seconds).
+  static let purrInterval: Float = 0.14
+  /// Minimum sustained petting time to earn a quiet happy peep on release.
+  static let releasePeepThreshold: Float = 0.45
+
+  mutating func reset() {
+    mode = .looking
+    petDuration = 0
+    lastPosition = nil
+    lastDirection = nil
+    reversals = 0
+    cumulativeAngle = 0
+    pathLength = 0
+    windowElapsed = 0
+    minBounds = SIMD2<Float>(repeating: 99)
+    maxBounds = SIMD2<Float>(repeating: -99)
+    timeSincePurr = Self.purrInterval
+  }
+
+  /// Feeds a normalized view-space point (`nx, ny ∈ [-1, 1]`, `ny < 0` upper
+  /// head crown) and frame delta.
+  mutating func feed(
+    normalized point: SIMD2<Float>,
+    deltaTime dt: Float,
+    allowPetting: Bool
+  ) -> Update {
+    let safeDt = max(dt, 0)
+    let radius = simd_length(point)
+
+    if mode == .petting {
+      petDuration += safeDt
+      timeSincePurr += safeDt
+      if !allowPetting || radius > 1.15 {
+        mode = .looking
+        resetWindow(at: point)
+        return Update(
+          mode: .looking,
+          enteredPetting: false,
+          exitedPetting: true,
+          purrPulse: false,
+          strokeSpeed: 0
+        )
+      }
+      var speed: Float = 0
+      var purr = false
+      if let prev = lastPosition {
+        let dist = simd_length(point - prev)
+        if safeDt > 1e-4 { speed = dist / safeDt }
+        if dist > 0.018 {
+          lastPosition = point
+          if timeSincePurr >= Self.purrInterval {
+            timeSincePurr = 0
+            purr = true
+          }
+        }
+      } else {
+        lastPosition = point
+      }
+      return Update(
+        mode: .petting,
+        enteredPetting: false,
+        exitedPetting: false,
+        purrPulse: purr,
+        strokeSpeed: min(speed, 6.0)
+      )
+    }
+
+    guard allowPetting else {
+      resetWindow(at: point)
+      return Update(
+        mode: .looking,
+        enteredPetting: false,
+        exitedPetting: false,
+        purrPulse: false,
+        strokeSpeed: 0
+      )
+    }
+
+    let inCrown = radius <= 0.85 && point.y <= 0.25
+    guard inCrown else {
+      resetWindow(at: point)
+      return Update(
+        mode: .looking,
+        enteredPetting: false,
+        exitedPetting: false,
+        purrPulse: false,
+        strokeSpeed: 0
+      )
+    }
+
+    windowElapsed += safeDt
+    minBounds = simd_min(minBounds, point)
+    maxBounds = simd_max(maxBounds, point)
+
+    if let prev = lastPosition {
+      let delta = point - prev
+      let dist = simd_length(delta)
+      let speed = safeDt > 1e-4 ? dist / safeDt : 0
+      if dist > 0.025 && speed >= 0.25 && speed <= 6.5 {
+        let dir = delta / dist
+        pathLength += dist
+        if let prevDir = lastDirection {
+          let dotVal = simd_clamp(simd_dot(prevDir, dir), -1, 1)
+          if dotVal < -0.25 {
+            reversals += 1
+            lastDirection = dir
+          } else {
+            let cross = prevDir.x * dir.y - prevDir.y * dir.x
+            cumulativeAngle += atan2(cross, dotVal)
+            lastDirection = simd_normalize(prevDir * 0.4 + dir * 0.6)
+          }
+        } else {
+          lastDirection = dir
+        }
+        lastPosition = point
+      }
+    } else {
+      lastPosition = point
+    }
+
+    let span = max(maxBounds.x - minBounds.x, maxBounds.y - minBounds.y)
+    if windowElapsed >= 0.24
+      && pathLength >= 0.55
+      && span <= 1.35
+      && (reversals >= 2 || abs(cumulativeAngle) >= 3.8)
+    {
+      mode = .petting
+      petDuration = 0
+      timeSincePurr = 0
+      lastPosition = point
+      return Update(
+        mode: .petting,
+        enteredPetting: true,
+        exitedPetting: false,
+        purrPulse: true,
+        strokeSpeed: 1.0
+      )
+    }
+
+    if windowElapsed > 0.75 {
+      windowElapsed *= 0.5
+      reversals = max(0, reversals - 1)
+      cumulativeAngle *= 0.5
+      pathLength *= 0.5
+    }
+
+    return Update(
+      mode: .looking,
+      enteredPetting: false,
+      exitedPetting: false,
+      purrPulse: false,
+      strokeSpeed: 0
+    )
+  }
+
+  private mutating func resetWindow(at point: SIMD2<Float>) {
+    lastPosition = point
+    lastDirection = nil
+    reversals = 0
+    cumulativeAngle = 0
+    pathLength = 0
+    windowElapsed = 0
+    minBounds = point
+    maxBounds = point
+  }
+}
+
+// MARK: - Deterministic Motion Engine
+
+/// Seedable deterministic PRNG (SplitMix64) so `BirdMotionCore` can be driven
+/// identically across fake-clock unit tests without global randomness.
+struct BirdRNG: Sendable {
+  private var state: UInt64
+
+  init(seed: UInt64 = UInt64.random(in: 1...UInt64.max)) {
+    self.state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
+  }
+
+  mutating func nextUInt64() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
+  }
+
+  mutating func nextUnitFloat() -> Float {
+    Float(nextUInt64() >> 40) / Float(1 << 24)
+  }
+
+  mutating func range(_ bounds: ClosedRange<Float>) -> Float {
+    bounds.lowerBound + (bounds.upperBound - bounds.lowerBound) * nextUnitFloat()
+  }
+}
+
+/// Pure deterministic state machine for `BirdSpinner`.
+struct BirdMotionCore: Sendable {
+  // MARK: Configuration & Invariants
+
+  var role: BirdSpinner.Role
+  var reduceMotion: Bool = false
+  var isPaused: Bool = false
+  var isAwake: Bool = false
+  var mood: BirdMood = .neutral
+  var attention: BirdAttentionTarget?
+  /// Optional pinned pose (used by `BirdSpinnerArtCapture` and DEBUG pin flags).
+  var pinnedPose: BirdPose?
+  /// Debug time-scale multiplier (e.g. `0.25` for slow-mo lip-sync inspection).
+  var timeScale: Float = 1.0
+  /// Optional debug manual override (nil during normal playback).
+  var debugManualPose: BirdPose?
+
+  // MARK: Tuning Constants
+
+  static let stillness: Float = 0.1
+  static let sleepyAutoIdleDelay: Float = 28.0
+  static let pokeEscalationWindow: Float = 1.4
+  static let pokeEscalationCooldown: Float = 4.0
+  static let maxGazeLeadRad: Float = 5 * .pi / 180
+
+  private let maxYaw: Float = 55 * .pi / 180
+  private let maxPitch: Float = 38 * .pi / 180
+  private let idleYaw: Float = 32 * .pi / 180
+  private let idlePitch: Float = 16 * .pi / 180
+  private let idleHold: ClosedRange<Float> = 1.2...2.8
+  private let bobAmplitude: Float = 0.025
+  private let bobPeriod: Float = 2.6
+
+  private struct Spring: Sendable {
+    let stiffness: Float
+    let dampingRatio: Float
+    var damping: Float { 2 * stiffness.squareRoot() * dampingRatio }
+  }
+
+  /// Snappy avian saccade (~150 ms snap + ~3.8% micro-overshoot → calm hold).
+  private let saccadeSpring = Spring(stiffness: 195, dampingRatio: 0.72)
+  private let followSpring = Spring(stiffness: 150, dampingRatio: 0.80)
+  private let thinkingSpring = Spring(stiffness: 48, dampingRatio: 0.86)
+  private let sleepySpring = Spring(stiffness: 24, dampingRatio: 0.92)
+  private let rollSpring = Spring(stiffness: 85, dampingRatio: 0.68)
+  private let gazeSpring = Spring(stiffness: 260, dampingRatio: 0.82)
+
+  private enum Facing: Equatable, Sendable {
+    case front, left, right, upward, downward
+  }
+
+  private struct BlinkState: Sendable {
+    var age: Float = 0
+    let closeDuration: Float
+    let dwellDuration: Float
+    let openDuration: Float
+    var totalDuration: Float { closeDuration + dwellDuration + openDuration }
+
+    var value: Float {
+      if age <= 0 || age >= totalDuration { return 0 }
+      if age < closeDuration {
+        let u = age / closeDuration
+        return u * u
+      }
+      if age < closeDuration + dwellDuration {
+        return 1
+      }
+      let u = (age - closeDuration - dwellDuration) / openDuration
+      return 1 - pow(u, 1.0 / 2.4)
+    }
+
+    static let normal = BlinkState(closeDuration: 0.050, dwellDuration: 0.025, openDuration: 0.080)
+    static let quick = BlinkState(closeDuration: 0.040, dwellDuration: 0.020, openDuration: 0.060)
+    static let reflex = BlinkState(closeDuration: 0.038, dwellDuration: 0.020, openDuration: 0.057)
+    static let sleepy = BlinkState(closeDuration: 0.072, dwellDuration: 0.040, openDuration: 0.108)
+  }
+
+  private struct DoubleTakeState: Sendable {
+    var remaining: Float
+    let secondRoll: Float
+    let restorePitch: Float
+    let blinkOnBeat2: Bool
+  }
+
+  private struct HopState: Sendable {
+    var age: Float = 0
+    let height: Float
+    let secondHeight: Float?
+    let rollWiggleRad: Float
+
+    var isDouble: Bool { secondHeight != nil }
+    var totalDuration: Float { isDouble ? 0.68 : 0.58 }
+  }
+
+  private struct SquintState: Sendable {
+    var age: Float = 0
+    let entryDuration: Float
+    let holdDuration: Float
+    let exitDuration: Float
+    var totalDuration: Float { entryDuration + holdDuration + exitDuration }
+
+    var value: Float {
+      if age <= 0 || age >= totalDuration { return 0 }
+      if age < entryDuration {
+        return BirdMotionCore.smoothstep(0, entryDuration, age)
+      }
+      if age < entryDuration + holdDuration {
+        return 1
+      }
+      return 1 - BirdMotionCore.smoothstep(entryDuration + holdDuration, totalDuration, age)
+    }
+
+    static let happy = SquintState(entryDuration: 0.11, holdDuration: 0.71, exitDuration: 0.23)
+    static let flutter = SquintState(entryDuration: 0.11, holdDuration: 0.34, exitDuration: 0.20)
+  }
+
+  private struct ChirpState: Sendable {
+    let envelope: BirdChirpEnvelope
+    var age: Float = 0
+  }
+
+  // MARK: Dynamic State
+
+  private var rng: BirdRNG
+  private(set) var clock: Float = 0
+  private var yaw: Float = BirdPose.restYaw
+  private var pitch: Float = 0
+  private var roll: Float = 0
+  private var yawRate: Float = 0
+  private var pitchRate: Float = 0
+  private var rollRate: Float = 0
+  private var targetYaw: Float = BirdPose.restYaw
+  private var targetPitch: Float = 0
+  private var targetRoll: Float = 0
+
+  private var gazeYaw: Float = 0
+  private var gazePitch: Float = 0
+  private var gazeYawRate: Float = 0
+  private var gazePitchRate: Float = 0
+
+  private var holdRemaining: Float = 1.2
+  private var nextBlinkIn: Float = 2.8
+  private var pendingDoubleBlinkIn: Float?
+  private var activeBlink: BlinkState?
+  private var doubleTake: DoubleTakeState?
+  private var lastDoubleTakeSign: Float = 1
+  private var lastTapRollSign: Float = 1
+  private var tapRollDecayIn: Float?
+
+  private var activeHop: HopState?
+  private var activeSquint: SquintState?
+  private var activeChirp: ChirpState?
+  private var smoothedBeakOpen: Float = 0
+
+  private var greetingIn: Float?
+
+  // Sleepy loaf & wake ruffle
+  private var untouchedSeconds: Float = 0
+  private(set) var sleepBlend: Float = 0        // 0 awake .. 1 full sleepy/loaf
+  private(set) var isAutoSleepyLoaf: Bool = false
+  private var wakeRuffleAge: Float?
+
+  // Poke escalation ring buffer (last 3 tap timestamps)
+  private var recentPokeTimes: [Float] = []
+  private var flutterCooldownRemaining: Float = 0
+
+  // Drag, petting & macOS hover
+  private(set) var isDragging: Bool = false
+  private var isHovering: Bool = false
+  private var facing: Facing = .front
+  private(set) var petClassifier = PetClassifier()
+  private var petBlend: Float = 0
+  private var petStrokeSquish: Float = 0
+  private var petReleaseHoldRemaining: Float?
+  private var pendingPetReleasePeep: Bool = false
+  private var simulatedPetRemaining: Float?
+  private var lastDragClock: Float = 0
+
+  private(set) var lastPose: BirdPose = .rest
+
+  init(role: BirdSpinner.Role = .loading, seed: UInt64 = UInt64.random(in: 1...UInt64.max)) {
+    self.role = role
+    self.rng = BirdRNG(seed: seed)
+    self.nextBlinkIn = self.rng.range(2.6...4.6)
+  }
+
+  // MARK: Lifecycle & External Inputs
+
+  mutating func wake() {
+    isAwake = true
+  }
+
+  mutating func setMood(_ newMood: BirdMood) {
+    guard newMood != mood else { return }
+    let wasSleepy = mood == .sleepy || isAutoSleepyLoaf
+    mood = newMood
+    if newMood != .sleepy {
+      untouchedSeconds = 0
+      isAutoSleepyLoaf = false
+      if wasSleepy && sleepBlend > 0.35 && isAwake && !reduceMotion {
+        triggerWakeRuffle()
+      }
+    }
+    if newMood == .curious && !isDragging && isAwake && !reduceMotion {
+      targetRoll = lastDoubleTakeSign * (8.5 * .pi / 180)
+      lastDoubleTakeSign = -lastDoubleTakeSign
+      holdRemaining = min(holdRemaining, 0.9)
+    } else if newMood == .neutral && !isDragging {
+      targetRoll = 0
+    }
+  }
+
+  mutating func setAttention(_ target: BirdAttentionTarget?) {
+    guard target != attention else { return }
+    attention = target
+    if target != nil {
+      noteActivity(triggerRuffleIfSleeping: true)
+    }
+  }
+
+  /// Schedules the silent companion hello hop right after the stillness window.
+  mutating func triggerGreet() {
+    guard !reduceMotion else { return }
+    greetingIn = Self.stillness
+  }
+
+  /// Triggers a warm `◠ ◠` happy squint + gentle hop, optionally synced to a
+  /// `BirdVoice.Sound` jaw curve (e.g. `.follow` for Support Catbird).
+  mutating func triggerHappy(chirpSound: BirdVoice.Sound? = nil) {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    noteActivity(triggerRuffleIfSleeping: true)
+    activeSquint = .happy
+    activeBlink = nil
+    pendingDoubleBlinkIn = nil
+    activeHop = HopState(height: 0.085, secondHeight: nil, rollWiggleRad: 0)
+    targetYaw = 0
+    targetPitch = -0.04
+    targetRoll = lastTapRollSign * (6 * .pi / 180)
+    lastTapRollSign = -lastTapRollSign
+    tapRollDecayIn = 1.05
+    holdRemaining = 1.5
+    if let chirpSound {
+      startChirp(sound: chirpSound)
+    }
+  }
+
+  /// Records a direct user tap. Returns `true` if this tap escalated into a
+  /// playful 3-tap double-hop flutter (caller can prefer 2-syllable `.peep3`).
+  @discardableResult
+  mutating func registerPokeTap() -> Bool {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return false }
+    noteActivity(triggerRuffleIfSleeping: true)
+    recentPokeTimes.append(clock)
+    recentPokeTimes.removeAll { clock - $0 > Self.pokeEscalationWindow }
+    if recentPokeTimes.count >= 3 && flutterCooldownRemaining <= 0 {
+      recentPokeTimes.removeAll()
+      flutterCooldownRemaining = Self.pokeEscalationCooldown
+      return true
+    }
+    return false
+  }
+
+  /// Executes the tap animation (normal bounce or escalated playful flutter)
+  /// synchronized to the exact `BirdVoice.Sound` selected by `CatbirdFeedback`.
+  mutating func triggerPoke(escalatedToFlutter: Bool, chirpSound: BirdVoice.Sound?) {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    doubleTake = nil
+    targetYaw = 0
+    targetPitch = 0
+    holdRemaining = 1.4
+
+    if escalatedToFlutter {
+      activeHop = HopState(
+        height: 0.135,
+        secondHeight: 0.105,
+        rollWiggleRad: 14 * .pi / 180
+      )
+      activeSquint = .flutter
+      activeBlink = nil
+      pendingDoubleBlinkIn = nil
+      targetRoll = 0
+    } else {
+      activeHop = HopState(height: 0.11, secondHeight: nil, rollWiggleRad: 0)
+      if activeBlink == nil && activeSquint == nil {
+        activeBlink = .reflex
+      }
+      targetRoll = lastTapRollSign * (7 * .pi / 180)
+      lastTapRollSign = -lastTapRollSign
+      tapRollDecayIn = 0.9
+    }
+
+    if let chirpSound {
+      startChirp(sound: chirpSound)
+    }
+  }
+
+  mutating func startChirp(sound: BirdVoice.Sound) {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    activeChirp = ChirpState(envelope: .forSound(sound))
+  }
+
+  // MARK: Debug / Playground Explicit Triggers
+
+  mutating func triggerBlink(double: Bool = false) {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    activeSquint = nil
+    activeBlink = .normal
+    pendingDoubleBlinkIn = double ? 0.13 : nil
+  }
+
+  mutating func triggerDoubleTake() {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    noteActivity(triggerRuffleIfSleeping: true)
+    let sign = lastDoubleTakeSign
+    lastDoubleTakeSign = -lastDoubleTakeSign
+    targetYaw = sign * (8 * .pi / 180)
+    targetPitch = -3 * .pi / 180
+    targetRoll = sign * (10 * .pi / 180)
+    doubleTake = DoubleTakeState(
+      remaining: 0.35,
+      secondRoll: -sign * (6 * .pi / 180),
+      restorePitch: 0,
+      blinkOnBeat2: true
+    )
+    holdRemaining = 2.0
+  }
+
+  mutating func triggerSleepyLoafNow() {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    isAutoSleepyLoaf = true
+    untouchedSeconds = Self.sleepyAutoIdleDelay
+    activeHop = nil
+    activeSquint = nil
+    doubleTake = nil
+  }
+
+  mutating func triggerWakeRuffle() {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    isAutoSleepyLoaf = false
+    untouchedSeconds = 0
+    wakeRuffleAge = 0
+    activeBlink = .normal
+    doubleTake = nil
+  }
+
+  mutating func triggerSimulatedPet(duration: Float = 1.8) {
+    guard isAwake, !reduceMotion, pinnedPose == nil else { return }
+    noteActivity(triggerRuffleIfSleeping: true)
+    simulatedPetRemaining = duration
+    pendingPetReleasePeep = true
+  }
+
+  // MARK: Pointer / Gesture Inputs
+
+  /// Handles continuous drag movement (`DragGesture.onChanged`), disambiguating
+  /// look-around from crown head-scritch petting with zero competing gestures.
+  mutating func pointerDragged(
+    locationX: Float,
+    locationY: Float,
+    viewSize: Float,
+    allowPetting: Bool
+  ) -> BirdMotionEffects {
+    var effects = BirdMotionEffects()
+    guard isAwake, !reduceMotion else { return effects }
+
+    let half = max(viewSize, 1) / 2
+    let nx = (locationX - half) / half
+    let ny = (locationY - half) / half
+
+    if !isDragging {
+      isDragging = true
+      lastDragClock = clock
+      petClassifier.reset()
+      petReleaseHoldRemaining = nil
+      pendingPetReleasePeep = false
+      doubleTake = nil
+      noteActivity(triggerRuffleIfSleeping: true)
+      effects.hapticLight = true
+    }
+
+    let dt = max(clock - lastDragClock, 1.0 / 120.0)
+    lastDragClock = clock
+    let petUpdate = petClassifier.feed(
+      normalized: SIMD2(nx, ny),
+      deltaTime: min(dt, 0.1),
+      allowPetting: allowPetting
+    )
+
+    if petUpdate.mode == .petting {
+      // Affectionate lean toward the rubbing finger + cozy puff squish.
+      targetYaw = min(max(nx, -1), 1) * (14 * .pi / 180)
+      targetPitch = (-8 + min(max(ny, -1), 1) * 6) * .pi / 180
+      targetRoll = -min(max(nx, -1), 1) * (11 * .pi / 180)
+      petStrokeSquish = min(petUpdate.strokeSpeed * 0.004, 0.008)
+      if petUpdate.purrPulse {
+        effects.hapticPetPurr = true
+      }
+      return effects
+    }
+
+    // Normal drag-to-look with gentle bank roll.
+    targetYaw = maxYaw * tanh(nx * 1.2)
+    targetPitch = maxPitch * tanh(ny * 1.2)
+    targetRoll = -(9 * .pi / 180) * tanh(nx * 1.1)
+    if updateFacingAndDidChange() {
+      effects.hapticSoft = true
+    }
+    return effects
+  }
+
+  /// Handles finger/pointer release (`DragGesture.onEnded`).
+  mutating func releaseDrag() {
+    guard isDragging else { return }
+    let wasPetting = petClassifier.mode == .petting
+    let sustainedPet = wasPetting && petClassifier.petDuration >= PetClassifier.releasePeepThreshold
+    isDragging = false
+    petClassifier.reset()
+    petStrokeSquish = 0
+    holdRemaining = 0.7
+
+    if sustainedPet {
+      petReleaseHoldRemaining = 0.35
+      pendingPetReleasePeep = true
+      targetRoll = 0
+    } else if !wasPetting && activeBlink == nil && activeSquint == nil && rng.nextUnitFloat() < 0.50 {
+      // Soft settling blink ~0.35 s after drag release.
+      nextBlinkIn = min(nextBlinkIn, 0.35)
+    }
+  }
+
+  /// Soft native macOS pointer hover bias (clamped calmer than drag).
+  mutating func pointerHovered(locationX: Float, locationY: Float, viewSize: Float) {
+    guard isAwake, !reduceMotion, !isDragging, pinnedPose == nil else { return }
+    isHovering = true
+    noteActivity(triggerRuffleIfSleeping: false)
+    let half = max(viewSize, 1) / 2
+    let nx = min(max((locationX - half) / half, -1), 1)
+    let ny = min(max((locationY - half) / half, -1), 1)
+    targetYaw = (18 * .pi / 180) * nx
+    targetPitch = (12 * .pi / 180) * ny
+    targetRoll = -(5 * .pi / 180) * nx
+    holdRemaining = 0.8
+  }
+
+  mutating func hoverEnded() {
+    guard isHovering else { return }
+    isHovering = false
+    holdRemaining = 0.7
+  }
+
+  // MARK: Frame Loop
+
+  /// Advances the state machine by `rawDelta` seconds and returns the next
+  /// `BirdPose` plus any deferred audio/haptic effects.
+  mutating func step(delta rawDelta: Float) -> (pose: BirdPose, effects: BirdMotionEffects) {
+    var effects = BirdMotionEffects()
+
+    if isPaused {
+      return (lastPose, effects)
+    }
+
+    // Strict rest-pose invariant for LaunchIcon handoff and Reduce Motion.
+    if reduceMotion || !isAwake {
+      resetVolatileTransientsForRest()
+      lastPose = .rest
+      return (.rest, effects)
+    }
+
+    if let manual = debugManualPose {
+      lastPose = manual
+      return (manual, effects)
+    }
+
+    if let pinned = pinnedPose, !isDragging {
+      lastPose = pinned
+      return (pinned, effects)
+    }
+
+    let delta = min(max(rawDelta, 0), 1.0 / 30.0) * max(timeScale, 0)
+    clock += delta
+
+    if flutterCooldownRemaining > 0 {
+      flutterCooldownRemaining = max(0, flutterCooldownRemaining - delta)
+    }
+
+    // Scheduled companion hello hop (silent, closed beak).
+    if let wait = greetingIn {
+      if wait > delta {
+        greetingIn = wait - delta
+      } else {
+        greetingIn = nil
+        activeHop = HopState(height: 0.105, secondHeight: nil, rollWiggleRad: 0)
+        targetYaw = 0
+        targetPitch = 0
+        targetRoll = 0
+        holdRemaining = 1.4
+      }
+    }
+
+    // Simulated petting timer (Playground debug button).
+    if var sim = simulatedPetRemaining {
+      sim -= delta
+      if sim <= 0 {
+        simulatedPetRemaining = nil
+        petReleaseHoldRemaining = 0.35
+      } else {
+        simulatedPetRemaining = sim
+        targetYaw = 10 * .pi / 180 * sin(clock * 4)
+        targetPitch = -8 * .pi / 180
+        targetRoll = -10 * .pi / 180 * sin(clock * 4)
+      }
+    }
+
+    // Petting blend + release bliss hold -> quiet peep.
+    let pettingActive = petClassifier.mode == .petting || simulatedPetRemaining != nil
+    if var releaseHold = petReleaseHoldRemaining {
+      releaseHold -= delta
+      if releaseHold <= 0 {
+        petReleaseHoldRemaining = nil
+        if pendingPetReleasePeep {
+          pendingPetReleasePeep = false
+          effects.deferredFeedback = .birdPoke
+        }
+      } else {
+        petReleaseHoldRemaining = releaseHold
+      }
+    }
+    let wantPetBliss = pettingActive || petReleaseHoldRemaining != nil
+    let petBlendRate: Float = wantPetBliss ? (1.0 / 0.24) : (1.0 / 0.28)
+    if wantPetBliss {
+      petBlend = min(1, petBlend + delta * petBlendRate)
+    } else {
+      petBlend = max(0, petBlend - delta * petBlendRate)
+    }
+
+    // Companion auto-sleepy loaf (ONLY .companion, never .loading).
+    let idleEligible = role == .companion
+      && !isDragging
+      && !isHovering
+      && !wantPetBliss
+      && activeHop == nil
+      && activeSquint == nil
+      && attention == nil
+      && (mood == .neutral || mood == .sleepy)
+    if idleEligible {
+      untouchedSeconds += delta
+      if untouchedSeconds >= Self.sleepyAutoIdleDelay {
+        isAutoSleepyLoaf = true
+      }
+    } else if !isDragging && mood != .sleepy {
+      untouchedSeconds = 0
+    }
+
+    let wantsSleep = mood == .sleepy || isAutoSleepyLoaf
+    if wantsSleep && wakeRuffleAge == nil {
+      sleepBlend = min(1, sleepBlend + delta / 1.6)
+    } else {
+      sleepBlend = max(0, sleepBlend - delta / 0.18)
+    }
+
+    // Double-take beat 2 trigger.
+    if var dtState = doubleTake {
+      dtState.remaining -= delta
+      if dtState.remaining <= 0 {
+        targetRoll = dtState.secondRoll
+        targetPitch = dtState.restorePitch
+        if dtState.blinkOnBeat2 && activeBlink == nil && activeSquint == nil {
+          activeBlink = .quick
+        }
+        doubleTake = nil
+      } else {
+        doubleTake = dtState
+      }
+    }
+
+    // Tap roll decay back to neutral.
+    if let decay = tapRollDecayIn {
+      if decay <= delta {
+        tapRollDecayIn = nil
+        if !isDragging && !isHovering && mood != .curious && doubleTake == nil {
+          targetRoll = 0
+        }
+      } else {
+        tapRollDecayIn = decay - delta
+      }
+    }
+
+    // Idle gaze / attention scheduling.
+    if !isDragging && !isHovering && !wantPetBliss {
+      if let attn = attention {
+        // Calm attentive gaze toward coarse target (e.g. LoginView focused field).
+        targetYaw = (14 * .pi / 180) * attn.x
+        targetPitch = (14 * .pi / 180) * attn.y
+        if doubleTake == nil && tapRollDecayIn == nil {
+          targetRoll = mood == .curious ? (5.5 * .pi / 180) : 0
+        }
+      } else {
+        holdRemaining -= delta
+        if holdRemaining <= 0 {
+          pickIdleGlance()
+        }
+      }
+    }
+
+    // Advance yaw, pitch, roll springs with mood-dependent tempo.
+    let headSpring: Spring
+    if isDragging || isHovering {
+      headSpring = followSpring
+    } else if wantsSleep {
+      headSpring = sleepySpring
+    } else if mood == .thinking {
+      headSpring = thinkingSpring
+    } else {
+      headSpring = saccadeSpring
+    }
+    Self.stepSpring(&yaw, rate: &yawRate, toward: targetYaw, spring: headSpring, delta: delta)
+    Self.stepSpring(&pitch, rate: &pitchRate, toward: targetPitch, spring: headSpring, delta: delta)
+    Self.stepSpring(&roll, rate: &rollRate, toward: targetRoll, spring: rollSpring, delta: delta)
+
+    // Eye glint lead + whisper-subtle organic catch-light shimmer.
+    let rawLeadYaw = min(max((targetYaw - yaw) * 0.35, -Self.maxGazeLeadRad), Self.maxGazeLeadRad)
+    let rawLeadPitch = min(max((targetPitch - pitch) * 0.35, -Self.maxGazeLeadRad), Self.maxGazeLeadRad)
+    Self.stepSpring(&gazeYaw, rate: &gazeYawRate, toward: rawLeadYaw, spring: gazeSpring, delta: delta)
+    Self.stepSpring(&gazePitch, rate: &gazePitchRate, toward: rawLeadPitch, spring: gazeSpring, delta: delta)
+
+    let shimmerWeight = (mood == .neutral || mood == .curious) ? (1 - sleepBlend) * (1 - petBlend) : 0
+    let shimmerAmp: Float = 0.6 * .pi / 180 * shimmerWeight
+    let shimmerYaw = shimmerAmp * sin(clock * 2 * .pi / 4.7)
+    let shimmerPitch = shimmerAmp * cos(clock * 2 * .pi / 6.1)
+    let gazeLead = SIMD2<Float>(
+      min(max(gazeYaw + shimmerYaw, -Self.maxGazeLeadRad), Self.maxGazeLeadRad),
+      min(max(gazePitch + shimmerPitch, -Self.maxGazeLeadRad), Self.maxGazeLeadRad)
+    )
+
+    // Happy squint timeline + petting bliss.
+    var squintAmount: Float = petBlend
+    if var squint = activeSquint {
+      squint.age += delta
+      if squint.age >= squint.totalDuration {
+        activeSquint = nil
+        nextBlinkIn = max(nextBlinkIn, rng.range(1.6...3.0))
+      } else {
+        squintAmount = max(squintAmount, squint.value)
+        activeSquint = squint
+      }
+    }
+
+    // Organic blink scheduler (suppressed while happySquint is active).
+    var blinkValue: Float = 0
+    if squintAmount > 0.05 {
+      activeBlink = nil
+      pendingDoubleBlinkIn = nil
+    } else {
+      if var blink = activeBlink {
+        blink.age += delta
+        if blink.age >= blink.totalDuration {
+          activeBlink = nil
+          if pendingDoubleBlinkIn == nil && !wantsSleep && rng.nextUnitFloat() < 0.14 {
+            pendingDoubleBlinkIn = rng.range(0.11...0.16)
+          }
+          nextBlinkIn = sampleBlinkInterval(wantsSleep: wantsSleep)
+        } else {
+          blinkValue = blink.value
+          activeBlink = blink
+        }
+      } else if let dblWait = pendingDoubleBlinkIn {
+        if dblWait <= delta {
+          pendingDoubleBlinkIn = nil
+          activeBlink = .quick
+          blinkValue = activeBlink?.value ?? 0
+        } else {
+          pendingDoubleBlinkIn = dblWait - delta
+        }
+      } else {
+        nextBlinkIn -= delta
+        if nextBlinkIn <= 0 {
+          activeBlink = wantsSleep ? .sleepy : .normal
+          blinkValue = activeBlink?.value ?? 0
+        }
+      }
+    }
+
+    // Beak chirp envelope + asymmetric 1-pole legibility smoother.
+    var rawBeak: Float = 0
+    if var chirp = activeChirp {
+      rawBeak = chirp.envelope.rawAmplitude(at: chirp.age)
+      chirp.age += delta
+      let tau = rawBeak > smoothedBeakOpen ? Float(0.012) : chirp.envelope.closeTau
+      let alpha = 1 - exp(-delta / max(tau, 1e-4))
+      smoothedBeakOpen += (rawBeak - smoothedBeakOpen) * alpha
+      if chirp.age >= chirp.envelope.totalDuration && smoothedBeakOpen < 0.005 {
+        activeChirp = nil
+        smoothedBeakOpen = 0
+      } else {
+        activeChirp = chirp
+      }
+    } else if smoothedBeakOpen > 0 {
+      let alpha = 1 - exp(-delta / 0.032)
+      smoothedBeakOpen += (0 - smoothedBeakOpen) * alpha
+      if smoothedBeakOpen < 0.004 { smoothedBeakOpen = 0 }
+    }
+
+    // 4-phase anticipation / launch / apex hang / cushioned landing hop.
+    var hopOffsetY: Float = 0
+    var hopScaleY: Float = 1
+    var hopPitch: Float = 0
+    var hopRoll: Float = 0
+    if var hop = activeHop {
+      hop.age += delta
+      if hop.age >= hop.totalDuration {
+        activeHop = nil
+      } else {
+        let eval = Self.evaluateHop(hop)
+        hopOffsetY = eval.offsetY
+        hopScaleY = eval.scaleY
+        hopPitch = eval.pitchRad
+        if hop.rollWiggleRad != 0 {
+          hopRoll = hop.rollWiggleRad * exp(-4.8 * hop.age) * sin(2 * .pi * 4.2 * hop.age)
+        }
+        activeHop = hop
+      }
+    }
+
+    // Wake ruffle (230 ms silent feather-shake + brief puff).
+    var ruffleYaw: Float = 0
+    var ruffleRoll: Float = 0
+    var rufflePuff: Float = 1
+    if var ruffle = wakeRuffleAge {
+      ruffle += delta
+      if ruffle >= 0.23 {
+        wakeRuffleAge = nil
+      } else {
+        let decay = exp(-9.5 * ruffle)
+        ruffleYaw = (8.5 * .pi / 180) * decay * sin(2 * .pi * 9.5 * ruffle)
+        ruffleRoll = (7.5 * .pi / 180) * decay * sin(2 * .pi * 9.5 * ruffle + 0.5)
+        rufflePuff = 1 + 0.045 * sin(.pi * ruffle / 0.23)
+        wakeRuffleAge = ruffle
+      }
+    }
+
+    // Breathing + bob (starts smoothly after stillness window).
+    let activeTime = max(0, clock - Self.stillness)
+    let effectiveBobAmp = bobAmplitude + (0.010 - bobAmplitude) * sleepBlend
+    let bob = effectiveBobAmp * sin(activeTime * 2 * .pi / bobPeriod)
+
+    let breathPeriod: Float = 3.4 + (4.6 - 3.4) * sleepBlend
+    let breathAmp: Float = 0.008 + (0.012 - 0.008) * sleepBlend
+    let breathY = 1 + breathAmp * sin(activeTime * 2 * .pi / breathPeriod)
+
+    // Compose cozy puff-squish scales (sleepy loaf [1.03, 0.96, 1.03] & petting [1.04, 0.96, 1.04]).
+    let loafWeight = isAutoSleepyLoaf ? sleepBlend : sleepBlend * 0.45
+    let loafScale = SIMD3<Float>(
+      1 + 0.03 * loafWeight,
+      1 - 0.04 * loafWeight,
+      1 + 0.03 * loafWeight
+    )
+    let petExtra = petStrokeSquish * petBlend
+    let petScale = SIMD3<Float>(
+      1 + (0.04 + petExtra) * petBlend,
+      1 - (0.04 + petExtra) * petBlend,
+      1 + (0.04 + petExtra) * petBlend
+    )
+
+    let combinedY = hopScaleY * breathY
+    let combinedXZ = 1 / max(combinedY, 0.5).squareRoot()
+    let dynamicScale = SIMD3<Float>(combinedXZ, combinedY, combinedXZ)
+      * loafScale
+      * petScale
+      * SIMD3<Float>(repeating: rufflePuff)
+
+    let sleepOffsetY: Float = -0.015 * loafWeight
+    let sleepChinTuck: Float = (4.5 * .pi / 180) * loafWeight
+    let chirpHeadLift: Float = -0.06 * smoothedBeakOpen
+
+    // Lid droop: explicit .sleepy settles at 46°; auto-idle companion loaf deepens to 53°.
+    let targetDroopMax: Float = isAutoSleepyLoaf ? 53.0 : 46.0
+    let lidDroopDeg = targetDroopMax * sleepBlend
+
+    let pose = BirdPose(
+      yaw: yaw + ruffleYaw,
+      pitch: pitch + hopPitch + sleepChinTuck + chirpHeadLift,
+      roll: roll + hopRoll + ruffleRoll,
+      offsetY: bob + hopOffsetY + sleepOffsetY,
+      scale: dynamicScale,
+      blinkL: blinkValue,
+      blinkR: blinkValue,
+      lidDroopDeg: lidDroopDeg,
+      happySquint: squintAmount,
+      beakOpen: smoothedBeakOpen,
+      gazeLead: gazeLead
+    )
+    lastPose = pose
+    return (pose, effects)
+  }
+
+  // MARK: Kinematics & Helpers
+
+  /// 4-phase Pixar anticipation + parabolic ascent/apex hang + descent +
+  /// C0-continuous cushioned landing settle (`0.58 s` single, `0.68 s` double).
+  static func evaluateSingleHop(
+    age t: Float,
+    height: Float
+  ) -> (offsetY: Float, scaleY: Float, pitchRad: Float) {
+    let crouchEnd: Float = 0.048
+    let apexTime: Float = 0.210
+    let landTime: Float = 0.365
+    let settleEnd: Float = 0.580
+    if t <= 0 || t >= settleEnd { return (0, 1, 0) }
+
+    if t < crouchEnd {
+      let u = smoothstep(0, crouchEnd, t)
+      return (offsetY: -0.022 * u, scaleY: 1 - 0.13 * u, pitchRad: 0.06 * u)
+    } else if t < apexTime {
+      let u = (t - crouchEnd) / (apexTime - crouchEnd)
+      let arc = 1 - (1 - u) * (1 - u)
+      let y = -0.022 * (1 - smoothstep(0, 0.25, u)) + height * arc
+      let stretch = 0.87 + 0.26 * smoothstep(0, 0.28, u) - 0.11 * smoothstep(0.28, 1.0, u)
+      let pitch = 0.06 * (1 - smoothstep(0, 0.35, u)) - 0.05 * smoothstep(0.15, 0.7, u)
+      return (y, stretch, pitch)
+    } else if t < landTime {
+      let u = (t - apexTime) / (landTime - apexTime)
+      let y = height * (1 - u * u)
+      let stretch = 1.02 + 0.04 * smoothstep(0.3, 0.92, u)
+      let pitch = -0.05 * (1 - u)
+      return (y, stretch, pitch)
+    } else {
+      let dt = t - landTime
+      let dur = settleEnd - landTime
+      let u = dt / dur
+      let env = (1 - u) * (1 - u) * exp(-4.5 * dt)
+      let wave = sin(dt * .pi / 0.095)
+      let y = -0.014 * env * wave
+      // Smoothly cushions from pre-landing stretch `1.06` into `0.92` squash, then rebounds to `1.00`.
+      let carry = 0.06 * exp(-22 * dt) * cos(dt * .pi / 0.045)
+      let sy = 1 + carry - 0.10 * env * wave
+      let pitch = 0.035 * env * wave
+      return (y, sy, pitch)
+    }
+  }
+
+  private static func evaluateHop(
+    _ hop: HopState
+  ) -> (offsetY: Float, scaleY: Float, pitchRad: Float) {
+    guard let secondHeight = hop.secondHeight else {
+      return evaluateSingleHop(age: hop.age, height: hop.height)
+    }
+    // Double-hop flutter: brisk Hop 1 (`0...0.26 s`) flows into Hop 2 (`0.26...0.68 s`).
+    let split: Float = 0.26
+    if hop.age < split {
+      let mapped = hop.age * (0.365 / split)
+      return evaluateSingleHop(age: mapped, height: hop.height)
+    } else {
+      let mapped = (hop.age - split) * (0.580 / (0.68 - split))
+      return evaluateSingleHop(age: mapped, height: secondHeight)
+    }
+  }
+
+  static func smoothstep(_ edge0: Float, _ edge1: Float, _ value: Float) -> Float {
+    let t = min(max((value - edge0) / (edge1 - edge0), 0), 1)
+    return t * t * (3 - 2 * t)
+  }
+
+  private static func stepSpring(
+    _ value: inout Float,
+    rate: inout Float,
+    toward target: Float,
+    spring: Spring,
+    delta: Float
+  ) {
+    rate += (spring.stiffness * (target - value) - spring.damping * rate) * delta
+    value += rate * delta
+  }
+
+  private mutating func noteActivity(triggerRuffleIfSleeping: Bool) {
+    untouchedSeconds = 0
+    let wasLoaf = isAutoSleepyLoaf
+    if isAutoSleepyLoaf {
+      isAutoSleepyLoaf = false
+    }
+    if triggerRuffleIfSleeping && (wasLoaf || sleepBlend > 0.35) && wakeRuffleAge == nil {
+      wakeRuffleAge = 0
+      activeBlink = .normal
+    }
+  }
+
+  private mutating func resetVolatileTransientsForRest() {
+    activeBlink = nil
+    pendingDoubleBlinkIn = nil
+    activeHop = nil
+    activeSquint = nil
+    activeChirp = nil
+    smoothedBeakOpen = 0
+    doubleTake = nil
+    wakeRuffleAge = nil
+    sleepBlend = 0
+    petBlend = 0
+    petReleaseHoldRemaining = nil
+    pendingPetReleasePeep = false
+    simulatedPetRemaining = nil
+    isDragging = false
+    isHovering = false
+    yaw = BirdPose.restYaw
+    pitch = 0
+    roll = 0
+    yawRate = 0
+    pitchRate = 0
+    rollRate = 0
+    targetYaw = BirdPose.restYaw
+    targetPitch = 0
+    targetRoll = 0
+    gazeYaw = 0
+    gazePitch = 0
+    gazeYawRate = 0
+    gazePitchRate = 0
+  }
+
+  private mutating func sampleBlinkInterval(wantsSleep: Bool) -> Float {
+    if wantsSleep { return rng.range(1.9...3.8) }
+    switch mood {
+    case .thinking: return rng.range(3.4...6.8)
+    case .sleepy: return rng.range(1.9...3.8)
+    case .neutral, .curious: return rng.range(2.6...6.2)
+    }
+  }
+
+  private mutating func pickIdleGlance() {
+    let prevYaw = targetYaw
+    let prevPitch = targetPitch
+    let wantsSleep = mood == .sleepy || isAutoSleepyLoaf
+
+    if wantsSleep {
+      holdRemaining = rng.range(2.2...4.2)
+      targetYaw = rng.range((-12 * .pi / 180)...(12 * .pi / 180))
+      targetPitch = rng.range((-4 * .pi / 180)...(4 * .pi / 180))
+      targetRoll = rng.range((-3 * .pi / 180)...(3 * .pi / 180))
+      return
+    }
+
+    if mood == .thinking {
+      holdRemaining = rng.range(1.8...3.4)
+      targetYaw = rng.range((-20 * .pi / 180)...(24 * .pi / 180))
+      targetPitch = rng.range((-15 * .pi / 180)...(-4 * .pi / 180)) // subtle upward contemplation
+      targetRoll = rng.range((-7 * .pi / 180)...(7 * .pi / 180))
+      return
+    }
+
+    holdRemaining = mood == .curious ? rng.range(1.0...2.2) : rng.range(idleHold)
+    let lookingFront = abs(targetYaw) + abs(targetPitch) > 0.05 && rng.nextUnitFloat() < 0.35
+    if lookingFront {
+      targetYaw = 0
+      targetPitch = 0
+    } else {
+      var nextYaw: Float
+      repeat {
+        nextYaw = rng.range(-idleYaw...idleYaw)
+      } while abs(nextYaw - targetYaw) < idleYaw * 0.5
+      targetYaw = nextYaw
+      targetPitch = rng.range(-idlePitch...idlePitch)
+    }
+
+    // Saccade-coupled blink on larger head snaps (> 22°).
+    let deltaAngle = abs(targetYaw - prevYaw) + abs(targetPitch - prevPitch)
+    if deltaAngle > 22 * .pi / 180 && activeBlink == nil && activeSquint == nil && rng.nextUnitFloat() < 0.65 {
+      activeBlink = .normal
+      nextBlinkIn = sampleBlinkInterval(wantsSleep: false)
+    }
+
+    // Curious two-beat double-take (~20% on .curious, ~12% on .neutral front glance).
+    let doubleTakeChance: Float = mood == .curious ? 0.20 : (abs(targetYaw) < 10 * .pi / 180 ? 0.12 : 0)
+    if rng.nextUnitFloat() < doubleTakeChance {
+      let sign = lastDoubleTakeSign
+      lastDoubleTakeSign = -lastDoubleTakeSign
+      let basePitch = targetPitch
+      targetRoll = sign * (10 * .pi / 180)
+      targetPitch = basePitch - (3 * .pi / 180)
+      doubleTake = DoubleTakeState(
+        remaining: 0.35,
+        secondRoll: -sign * (6 * .pi / 180),
+        restorePitch: basePitch,
+        blinkOnBeat2: rng.nextUnitFloat() < 0.50
+      )
+      holdRemaining = max(holdRemaining, 1.8)
+    } else if rng.nextUnitFloat() < (mood == .curious ? 0.65 : 0.45) {
+      let maxRoll: Float = mood == .curious ? 11 * .pi / 180 : 10 * .pi / 180
+      targetRoll = rng.range(-maxRoll...maxRoll)
+    } else {
+      targetRoll = 0
+    }
+  }
+
+  private mutating func updateFacingAndDidChange() -> Bool {
+    let horizontal = targetYaw / maxYaw
+    let vertical = targetPitch / maxPitch
+    let next: Facing
+    if max(abs(horizontal), abs(vertical)) <= 0.5 {
+      next = .front
+    } else if abs(horizontal) >= abs(vertical) {
+      next = horizontal > 0 ? .right : .left
+    } else {
+      next = vertical > 0 ? .downward : .upward
+    }
+    guard next != facing else { return false }
+    facing = next
+    return true
+  }
+}

@@ -34,6 +34,7 @@ struct CatbirdCopilotSheet: View {
     @State private var imageRevealSession = CopilotImageRevealSession()
     @State private var imageUnavailableReason: String?
     @State private var historySession = AskCatbirdHistorySession()
+    @State private var isComposerFocused: Bool = false
     private var unavailableMessage: String? { CopilotAvailability.unavailableMessage }
 
     init(
@@ -84,7 +85,8 @@ struct CatbirdCopilotSheet: View {
                     unavailableMessage: unavailableMessage,
                     onRetry: refreshAvailability,
                     onSuggestion: { prompt = $0 },
-                    onSource: routeSource
+                    onSource: routeSource,
+                    isComposerFocused: isComposerFocused
                 ) { turn in
                     if let proposal = turn.proposal {
                         proposalCard(proposal: proposal, forTurnID: turn.id)
@@ -135,7 +137,8 @@ struct CatbirdCopilotSheet: View {
                     isDisabled: hasUnresolvedProposal || unavailableMessage != nil,
                     hasUnresolvedProposal: hasUnresolvedProposal,
                     onSend: { Task { await send(promptText: prompt) } },
-                    onStop: stopGeneration
+                    onStop: stopGeneration,
+                    onFocusChanged: { isComposerFocused = $0 }
                 )
             }
             .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))

@@ -132,15 +132,26 @@ private struct DraftsListContent: View {
     }
   }
 
+  @ViewBuilder
   private var emptyState: some View {
-    VStack(spacing: Space.lg) {
-      ContentUnavailableView {
-        Label("No Drafts", systemImage: "square.and.pencil")
-      } description: {
-        Text("When you save a post for later, it will appear here.")
+    if isSyncEnabled && syncIssue != nil {
+      VStack(spacing: Space.lg) {
+        ContentUnavailableView {
+          Label("No Drafts", systemImage: "square.and.pencil")
+        } description: {
+          Text("When you save a post for later, it will appear here.")
+        }
+        emptySyncStatus
+          .padding(.horizontal, Space.screenMargin)
       }
-      emptySyncStatus
-        .padding(.horizontal, Space.screenMargin)
+    } else {
+      CatbirdEmptyState(
+        "Nothing Drafted Yet",
+        message: "Save a post for later and it will wait for you here.",
+        mood: .neutral
+      ) {
+        emptySyncStatus
+      }
     }
   }
 

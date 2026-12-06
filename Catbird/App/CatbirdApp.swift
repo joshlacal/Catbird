@@ -3207,7 +3207,7 @@ struct BiometricAuthenticationOverlay: View {
         .platformIgnoresSafeArea()
       
       VStack(spacing: 30) {
-        BirdSpinner(size: 96)
+        BirdSpinner(size: AvatarSize.xxl, role: .companion)
           .accessibilityHidden(true)
         
         Text("Catbird Locked")

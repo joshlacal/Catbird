@@ -42,7 +42,7 @@ public struct OnboardingSuggestedAccountsStep: View {
       if isLoading {
         VStack(spacing: Space.md) {
           Spacer()
-          BirdSpinner()
+          BirdSpinner(mood: .thinking)
           Text("Finding accounts for you…")
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(theme.text(.secondary))

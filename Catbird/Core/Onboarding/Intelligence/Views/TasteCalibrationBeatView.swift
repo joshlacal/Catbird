@@ -141,7 +141,7 @@ struct TasteCalibrationBeatView: View {
   private var duelArenaSection: some View {
     if viewModel.isLoadingSwipes {
       VStack(spacing: Space.md) {
-        BirdSpinner()
+        BirdSpinner(mood: .thinking)
         Text("Loading group comparisons…")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(theme.text(.secondary))

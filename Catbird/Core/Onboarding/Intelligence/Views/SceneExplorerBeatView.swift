@@ -162,7 +162,9 @@ struct SceneExplorerBeatView: View {
         Spacer(minLength: Space.xs)
 
         if viewModel.isSearching {
-          BirdSpinner(size: IconSize.lg)
+          ProgressView()
+            .controlSize(.small)
+            .accessibilityLabel("Searching topics")
         }
       }
 
@@ -335,7 +337,7 @@ struct SceneExplorerBeatView: View {
 
       if viewModel.isLoadingCatalog {
         VStack(spacing: Space.md) {
-          BirdSpinner()
+          BirdSpinner(mood: .thinking)
           Text("Loading public activity groups…")
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(theme.text(.secondary))

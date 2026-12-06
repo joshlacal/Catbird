@@ -217,11 +217,11 @@ struct CircleDetailView: View {
   // MARK: - State Views
 
   private var emptyStateView: some View {
-    ContentUnavailableView {
-      Label("No Posts Yet", systemImage: "bubble.left.and.bubble.right")
-    } description: {
-      Text("Posts shared to this Circle will appear here.")
-    }
+    CatbirdEmptyState(
+      "Nothing Shared Yet",
+      message: "Posts shared to this Circle will show up here.",
+      mood: .neutral
+    )
   }
 
   @ViewBuilder

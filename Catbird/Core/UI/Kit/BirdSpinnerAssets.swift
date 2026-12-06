@@ -78,10 +78,13 @@ enum BirdSpinnerAssets {
     return root
   }
 
-  /// Dims the eyes' inner glow and brightens their glints.
+  /// Dims the eyes' inner glow and brightens their glints. Explicitly matches
+  /// `EyeL`, `EyeR`, and `Eye*Glint*` so eyelid prims never receive emissive tuning.
   private static func tuneEyes(in entity: Entity) {
     let name = entity.name
-    if name.hasPrefix("Eye"), var model = entity.components[ModelComponent.self] {
+    let isEyeSurface = name == "EyeL" || name == "EyeR"
+      || name.hasPrefix("EyeLGlint") || name.hasPrefix("EyeRGlint")
+    if isEyeSurface, var model = entity.components[ModelComponent.self] {
       let intensity = name.contains("Glint") ? glintIntensity : eyeGlowIntensity
       model.materials = model.materials.map { material in
         guard var pbr = material as? PhysicallyBasedMaterial else { return material }
@@ -93,22 +96,42 @@ enum BirdSpinnerAssets {
     for child in entity.children { tuneEyes(in: child) }
   }
 
-  /// RealityKit's default specular (0.5) puts a grazing sheen on the matte
-  /// head that the Blender material (Specular IOR Level 0) never had; the beak
-  /// keeps Blender's 0.4.
+  /// RealityKit's default specular (0.5) puts a grazing sheen on matte surfaces
+  /// (head, eyelids, mouth interior, tongue) that the Blender materials never
+  /// had; the glossy outer beak keeps Blender's 0.4. Matches by `Material.name`
+  /// first so multi-material `GeomSubset` meshes (`BeakUpper`/`BeakLower`/
+  /// `LidUpper`) get exact per-surface specular, with entity-name fallback.
   private static func matchBlenderSpecular(in entity: Entity) {
-    let specular: Float? = switch entity.name {
-    case "Head": 0
-    case beakName: 0.4
-    default: nil
-    }
-    if let specular, var model = entity.components[ModelComponent.self] {
+    if var model = entity.components[ModelComponent.self] {
+      var changed = false
       model.materials = model.materials.map { material in
         guard var pbr = material as? PhysicallyBasedMaterial else { return material }
-        pbr.specular = .init(floatLiteral: specular)
+        let targetSpecular: Float?
+        if let materialName = pbr.name {
+          switch materialName {
+          case "CatbirdBeak":
+            targetSpecular = 0.4
+          case "CatbirdHead", "CatbirdLid", "CatbirdLidRim", "CatbirdMouth", "CatbirdTongue":
+            targetSpecular = 0
+          default:
+            targetSpecular = nil
+          }
+        } else {
+          switch entity.name {
+          case "Head": targetSpecular = 0
+          case beakName: targetSpecular = 0.4
+          default: targetSpecular = nil
+          }
+        }
+        if let targetSpecular {
+          pbr.specular = .init(floatLiteral: targetSpecular)
+          changed = true
+        }
         return pbr
       }
-      entity.components.set(model)
+      if changed {
+        entity.components.set(model)
+      }
     }
     for child in entity.children { matchBlenderSpecular(in: child) }
   }

@@ -4,23 +4,64 @@ import UIKit
 #endif
 import OSLog
 
-public enum AppIconChoice: String, CaseIterable, Identifiable {
+public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     case `default` = "Default"
     case classic = "CatbirdClassic"
-    
+    case midnight = "CatbirdMidnight"
+    case sunrise = "CatbirdSunrise"
+    case lavender = "CatbirdLavender"
+    case chirp = "CatbirdChirp"
+    case sleepy = "CatbirdSleepy"
+
     public var id: String { rawValue }
-    
+
     public var displayName: String {
         switch self {
-        case .default: return String(localized: "Default", comment: "Default Catbird app icon choice.")
-        case .classic: return String(localized: "Classic", comment: "Classic Catbird app icon choice.")
+        case .default:
+            return String(localized: "Default", comment: "Default Catbird app icon choice.")
+        case .classic:
+            return String(localized: "Classic", comment: "Classic Catbird app icon choice.")
+        case .midnight:
+            return String(localized: "Midnight", comment: "Midnight dark 3D Catbird app icon choice.")
+        case .sunrise:
+            return String(localized: "Sunrise", comment: "Sunrise warm 3D Catbird app icon choice.")
+        case .lavender:
+            return String(localized: "Lavender", comment: "Lavender twilight 3D Catbird app icon choice.")
+        case .chirp:
+            return String(localized: "Chirp", comment: "Happy chirping 3D Catbird app icon choice.")
+        case .sleepy:
+            return String(localized: "Sleepy", comment: "Cozy sleepy 3D Catbird app icon choice.")
         }
     }
-    
+
+    public var subtitle: String {
+        switch self {
+        case .default:
+            return String(localized: "Catbird blue glass", comment: "Subtitle for the Default Catbird app icon.")
+        case .classic:
+            return String(localized: "Original illustrated mark", comment: "Subtitle for the Classic Catbird app icon.")
+        case .midnight:
+            return String(localized: "Moonlight on deep obsidian", comment: "Subtitle for the Midnight Catbird app icon.")
+        case .sunrise:
+            return String(localized: "Warm golden-hour glow", comment: "Subtitle for the Sunrise Catbird app icon.")
+        case .lavender:
+            return String(localized: "Soft twilight violet", comment: "Subtitle for the Lavender Catbird app icon.")
+        case .chirp:
+            return String(localized: "Happy squint mid-song", comment: "Subtitle for the Chirp Catbird app icon.")
+        case .sleepy:
+            return String(localized: "Quiet dusk slate", comment: "Subtitle for the Sleepy Catbird app icon.")
+        }
+    }
+
     public var alternateIconName: String? {
         switch self {
         case .default: return nil
         case .classic: return "CatbirdClassic"
+        case .midnight: return "CatbirdMidnight"
+        case .sunrise: return "CatbirdSunrise"
+        case .lavender: return "CatbirdLavender"
+        case .chirp: return "CatbirdChirp"
+        case .sleepy: return "CatbirdSleepy"
         }
     }
 
@@ -29,6 +70,11 @@ public enum AppIconChoice: String, CaseIterable, Identifiable {
         switch self {
         case .default: return "AppIconPreviewDefault"
         case .classic: return "AppIconPreviewClassic"
+        case .midnight: return "AppIconPreviewMidnight"
+        case .sunrise: return "AppIconPreviewSunrise"
+        case .lavender: return "AppIconPreviewLavender"
+        case .chirp: return "AppIconPreviewChirp"
+        case .sleepy: return "AppIconPreviewSleepy"
         }
     }
 
@@ -36,7 +82,7 @@ public enum AppIconChoice: String, CaseIterable, Identifiable {
     @MainActor static var current: AppIconChoice {
         #if os(iOS)
         guard let alternateName = UIApplication.shared.alternateIconName else { return .default }
-        return AppIconChoice(rawValue: alternateName) ?? .classic
+        return AppIconChoice(rawValue: alternateName) ?? .default
         #else
         return .default
         #endif
@@ -44,12 +90,13 @@ public enum AppIconChoice: String, CaseIterable, Identifiable {
 }
 
 struct AppIconSettingsView: View {
+    @Environment(\.catbirdTheme) private var theme
     @State private var currentIconChoice: AppIconChoice = .default
     @State private var errorMessage: String?
     @State private var isSettingIcon = false
-    
+
     private let logger = Logger(subsystem: "blue.catbird", category: "AppIconSettings")
-    
+
     var body: some View {
         Form {
             if let errorMessage {
@@ -69,13 +116,18 @@ struct AppIconSettingsView: View {
                     } label: {
                         HStack(spacing: Space.lg) {
                             iconPreview(for: choice)
-                            
-                            Text(choice.displayName)
-                                .appFont(AppTextRole.body)
-                                .foregroundStyle(Color.primary)
-                            
-                            Spacer()
-                            
+
+                            VStack(alignment: .leading, spacing: Space.hairline) {
+                                Text(choice.displayName)
+                                    .appFont(AppTextRole.body)
+                                    .foregroundStyle(Color.primary)
+                                Text(choice.subtitle)
+                                    .appFont(AppTextRole.caption)
+                                    .foregroundStyle(Color.secondary)
+                            }
+
+                            Spacer(minLength: Space.sm)
+
                             if currentIconChoice == choice {
                                 Image(systemName: "checkmark")
                                     .appFont(AppTextRole.headline)
@@ -89,6 +141,7 @@ struct AppIconSettingsView: View {
                     .buttonStyle(.plain)
                     .disabled(isSettingIcon)
                     .accessibilityLabel(choice.displayName)
+                    .accessibilityValue(choice.subtitle)
                     .accessibilityAddTraits(currentIconChoice == choice ? .isSelected : [])
                 }
             } header: {
@@ -98,33 +151,31 @@ struct AppIconSettingsView: View {
             }
         }
         .navigationTitle("App Icon")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .modifier(AppIconInlineTitleModifier())
         .onAppear {
             updateCurrentIcon()
         }
     }
-    
+
     @ViewBuilder
     private func iconPreview(for choice: AppIconChoice) -> some View {
         Image(choice.previewImageName)
             .resizable()
             .scaledToFit()
-            .frame(width: 48, height: 48)
+            .frame(width: AvatarSize.lg, height: AvatarSize.lg)
             .catbirdClip(.sm)
             .overlay(
                 Radius.sm.shape
-                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                    .strokeBorder(theme.border(.subtle), lineWidth: 1)
             )
             .accessibilityHidden(true)
     }
-    
+
     @MainActor
     private func updateCurrentIcon() {
         currentIconChoice = AppIconChoice.current
     }
-    
+
     @MainActor
     private func setIcon(_ choice: AppIconChoice) {
         #if os(iOS)
@@ -132,12 +183,12 @@ struct AppIconSettingsView: View {
             errorMessage = String(localized: "This device doesn’t support changing the app icon.", comment: "Error when alternate app icons are unsupported.")
             return
         }
-        
+
         guard choice != currentIconChoice else { return }
         let previousChoice = currentIconChoice
         errorMessage = nil
         isSettingIcon = true
-        
+
         Task { @MainActor in
             defer { isSettingIcon = false }
             do {
@@ -150,6 +201,16 @@ struct AppIconSettingsView: View {
                 errorMessage = String(localized: "iOS didn’t switch the icon (\(error.localizedDescription)). Your current icon is unchanged. Try again.", comment: "Error when changing the alternate app icon fails; the variable is the system reason.")
             }
         }
+        #endif
+    }
+}
+
+private struct AppIconInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.navigationBarTitleDisplayMode(.inline)
+        #else
+        content
         #endif
     }
 }

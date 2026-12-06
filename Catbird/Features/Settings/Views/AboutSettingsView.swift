@@ -7,13 +7,33 @@ struct SupportCatbirdSection: View {
     let supportStore: SupportTipStore
     @Environment(\.catbirdTheme) private var theme
     @ScaledMetric(relativeTo: .body) private var minimumRowHeight: CGFloat = 44
+    @State private var thanksEmoteTrigger: BirdEmoteTrigger?
+
+    private var showsCompanionBird: Bool {
+        supportStore.loadState != .failed && supportStore.loadState != .unavailable
+    }
 
     var body: some View {
         Section("Support Catbird") {
-            Text("Leave an optional tip to support Catbird’s development. Thanks for your support!")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: Space.lg) {
+                if showsCompanionBird {
+                    BirdSpinner(
+                        size: AvatarSize.xl,
+                        role: .companion,
+                        mood: supportStore.isPurchasing ? .curious : .neutral,
+                        emote: thanksEmoteTrigger
+                    )
+                    .padding(.top, Space.lg)
+                }
+
+                Text("Leave an optional tip to support Catbird’s development.")
+                    .appFont(AppTextRole.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .multilineTextAlignment(showsCompanionBird ? .center : .leading)
+                    .frame(maxWidth: .infinity, alignment: showsCompanionBird ? .center : .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
 
             ForEach(supportStore.products) { product in
                 tipRow(product)
@@ -47,6 +67,11 @@ struct SupportCatbirdSection: View {
 
             if let message = supportStore.purchaseMessage {
                 purchaseMessageRow(message)
+            }
+        }
+        .onChange(of: supportStore.purchaseMessage) { _, message in
+            if message == SupportTipStore.thanksMessage {
+                thanksEmoteTrigger = .fire(.happy(feedback: .supportThanks))
             }
         }
     }

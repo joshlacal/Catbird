@@ -548,15 +548,14 @@ struct MessageRequestsEmptyState: View {
   let onOpenSettings: () -> Void
 
   var body: some View {
-    ContentUnavailableView {
-      Label("No Message Requests", systemImage: "tray")
-    } description: {
-      Text("When someone you don’t follow messages you, their request waits here until you accept or decline it.")
-    } actions: {
+    CatbirdEmptyState(
+      "Nothing Waiting Here",
+      message: "When someone you don’t follow messages you, their request will wait here for you to accept or decline.",
+      mood: .neutral
+    ) {
       Button("Who Can Message You", action: onOpenSettings)
-        .buttonStyle(.catbird(.tonal))
+        .buttonStyle(.catbird(.tonal, size: .md))
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("messageRequests.empty")
   }
 }

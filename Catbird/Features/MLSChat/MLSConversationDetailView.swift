@@ -132,6 +132,22 @@ struct MLSOrdinaryConversationDetailView: View {
     dataSource?.messages.last { !$0.mlsReactions.isEmpty }
   }
 
+  private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
+    dataSource.messages.isEmpty
+      && !dataSource.isLoading
+      && !dataSource.isPendingRequest
+      && dataSource.hasResolvedConsent
+      && hasLocalConversationRow
+      && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
+      && pendingCreationStatus == nil
+      && !appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+      && !SendBlockedNotice.hidesComposer(
+        for: dataSource.conversationRecoveryState,
+        leave: dataSource.leavePresentation
+      )
+      && MLSSoloGroupInviteBannerStore.shared.link(for: conversationId) == nil
+  }
+
   var body: some View {
     Group {
       if let eligibility = appState.spacesEligibility, !eligibility.eligible {
@@ -180,6 +196,16 @@ struct MLSOrdinaryConversationDetailView: View {
             deleteForMeMessageID = message.id
           }
         )
+        .overlay {
+          if shouldShowEmptyCompanion(for: dataSource) {
+            CatbirdEmptyState(
+              "Say Hello",
+              message: "Your messages here are end-to-end encrypted, and the first one is yours.",
+              mood: .curious
+            )
+            .fixedSize(horizontal: false, vertical: true)
+          }
+        }
         .overlay(alignment: .top) {
           VStack(spacing: Space.sm) {
             if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),

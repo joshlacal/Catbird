@@ -60,7 +60,7 @@ public struct SceneIntelligenceOnboardingView: View {
         .padding(Space.screenMargin)
       } else {
         VStack(spacing: Space.md) {
-          BirdSpinner()
+          BirdSpinner(mood: .thinking)
           Text("Loading topics and groups…")
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(theme.text(.secondary))

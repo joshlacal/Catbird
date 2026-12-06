@@ -148,11 +148,11 @@ struct CirclesFeedView: View {
 
   @ViewBuilder
   private func emptyStateView(model: CircleFeedModel) -> some View {
-    ContentUnavailableView {
-      Label("No Posts in Circles", systemImage: "person.2.circle")
-    } description: {
-      Text("Posts shared to your private Circles will appear here.")
-    } actions: {
+    CatbirdEmptyState(
+      "Nothing Shared Yet",
+      message: "Posts shared to your private Circles will show up here.",
+      mood: .neutral
+    ) {
       Button("Refresh") {
         Task {
           errorMessage = nil

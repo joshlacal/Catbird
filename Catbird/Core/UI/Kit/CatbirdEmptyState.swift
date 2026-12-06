@@ -19,6 +19,7 @@ import SwiftUI
 struct CatbirdEmptyState<Actions: View>: View {
   private let title: LocalizedStringResource
   private let message: LocalizedStringResource
+  private let mood: BirdMood
   private let actions: Actions
 
   @Environment(\.catbirdTheme) private var theme
@@ -26,16 +27,18 @@ struct CatbirdEmptyState<Actions: View>: View {
   init(
     _ title: LocalizedStringResource,
     message: LocalizedStringResource,
+    mood: BirdMood = .neutral,
     @ViewBuilder actions: () -> Actions
   ) {
     self.title = title
     self.message = message
+    self.mood = mood
     self.actions = actions()
   }
 
   var body: some View {
     VStack(spacing: Space.lg) {
-      BirdSpinner(size: AvatarSize.xxl, role: .companion)
+      BirdSpinner(size: AvatarSize.xxl, role: .companion, mood: mood)
 
       VStack(spacing: Space.sm) {
         Text(title)
@@ -57,8 +60,12 @@ struct CatbirdEmptyState<Actions: View>: View {
 }
 
 extension CatbirdEmptyState where Actions == EmptyView {
-  init(_ title: LocalizedStringResource, message: LocalizedStringResource) {
-    self.init(title, message: message) { EmptyView() }
+  init(
+    _ title: LocalizedStringResource,
+    message: LocalizedStringResource,
+    mood: BirdMood = .neutral
+  ) {
+    self.init(title, message: message, mood: mood) { EmptyView() }
   }
 }
 

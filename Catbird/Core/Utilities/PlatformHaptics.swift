@@ -274,6 +274,23 @@ public struct PlatformHaptics {
     
     // MARK: - Advanced Feedback
     
+    /// Soft impact with explicit intensity (0.0 to 1.0), strictly gated to real
+    /// tactile hardware (iPhone Taptic Engine). Silent no-op on macOS and iPad so
+    /// continuous micro-pulses like mascot petting never trigger macOS alert sounds.
+    public static func softImpact(intensity: CGFloat = 0.40) {
+        guard isEnabled, isTrueHapticsSupported else { return }
+        let clamped = max(0.0, min(1.0, intensity))
+        #if os(iOS)
+        if Thread.isMainThread {
+            impactGenerator(for: .soft).impactOccurred(intensity: clamped)
+        } else {
+            DispatchQueue.main.async {
+                impactGenerator(for: .soft).impactOccurred(intensity: clamped)
+            }
+        }
+        #endif
+    }
+
     /// Custom impact with intensity value (0.0 to 1.0)
     public static func customImpact(intensity: CGFloat) {
         guard isEnabled else { return }

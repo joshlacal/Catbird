@@ -46,11 +46,10 @@ struct MacOSDetailRouter: View {
         chatDetail
 
       case nil:
-        ContentUnavailableView {
-          Label("Catbird", systemImage: "bird")
-        } description: {
-          Text("Select an item from the sidebar")
-        }
+        CatbirdEmptyState(
+          "Nothing Open Yet",
+          message: "Choose a feed, conversation, or section from the sidebar to open it here."
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.surface(.canvas))
       }

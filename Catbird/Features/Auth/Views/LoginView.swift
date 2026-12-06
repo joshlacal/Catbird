@@ -49,6 +49,8 @@ struct LoginView: View {
     /// 0 while the screen still looks like the loading screen (bird centred, no sky), 1 once settled.
     @State private var launchHandoffProgress: CGFloat
     @State private var signInBirdIsLive = false
+    @State private var loginBirdEmote: BirdEmoteTrigger?
+    @State private var hasGreetedStarterPack = false
     
     // MARK: - State
     @State private var handle = ""
@@ -127,10 +129,19 @@ struct LoginView: View {
                         // Center logo and text
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.4)) {
                             // Live 3D mascot: drag to spin, tap to bounce.
-                            BirdSpinner(size: birdSize(geometry), onAwake: {
-                                signInBirdIsLive = true
-                                finishLaunchHandoffIfReady()
-                            })
+                            BirdSpinner(
+                                size: birdSize(geometry),
+                                role: .companion,
+                                mood: loginBirdMood,
+                                emote: loginBirdEmote,
+                                attention: loginBirdAttention,
+                                greetsOnAppear: !arrivesFromLoadingScreen,
+                                onAwake: {
+                                    signInBirdIsLive = true
+                                    finishLaunchHandoffIfReady()
+                                    greetStarterPackIfReady()
+                                }
+                            )
                                 .accessibilityHidden(true)
                                 .padding(.bottom, adaptiveSpacing(geometry, factor: 0.2))
                                 .launchHandoffBird(progress: launchHandoffProgress, screenMidY: screenMidY(geometry))
@@ -418,8 +429,19 @@ struct LoginView: View {
         // This screen stutters for its first half second while the sky, the glass
         // and the 3D bird set up. The bird rises once he is live and the scene is
         // active, so the rise is not eaten by that work.
-        .onAppear { finishLaunchHandoffIfReady() }
+        .onAppear {
+            finishLaunchHandoffIfReady()
+            greetStarterPackIfReady()
+        }
         .onChange(of: scenePhase) { _, _ in finishLaunchHandoffIfReady() }
+        .onChange(of: launchHandoffProgress) { _, _ in greetStarterPackIfReady() }
+        .onChange(of: StarterPackOnboardingManager.shared.pendingContext != nil) { _, hasContext in
+            if hasContext {
+                greetStarterPackIfReady()
+            } else {
+                hasGreetedStarterPack = false
+            }
+        }
         .task {
             // If the 3D bird never loads, do not hold the sign-in screen back.
             try? await Task.sleep(for: .seconds(Self.launchHandoffTimeout))
@@ -710,6 +732,41 @@ struct LoginView: View {
     /// Lets the bird rise from the loading screen's centre to his place while the
     /// sky and the controls fade in, once he is live and the scene is active.
     /// With Reduce Motion the screen simply appears.
+    private var loginBirdMood: BirdMood {
+        if arrivesFromLoadingScreen && launchHandoffProgress < 1 { return .neutral }
+        if error != nil || authenticationCancelled { return .neutral }
+        if isLoggingIn || loginProgress != .idle { return .thinking }
+        if focusedField != nil { return .curious }
+        if StarterPackOnboardingManager.shared.pendingContext != nil { return .curious }
+        return .neutral
+    }
+
+    private var loginBirdAttention: BirdAttentionTarget? {
+        guard !(arrivesFromLoadingScreen && launchHandoffProgress < 1),
+              error == nil,
+              !authenticationCancelled,
+              !isLoggingIn,
+              loginProgress == .idle,
+              focusedField != nil else {
+            return nil
+        }
+        return .below
+    }
+
+    private func greetStarterPackIfReady() {
+        guard !hasGreetedStarterPack,
+              launchHandoffProgress >= 1,
+              signInBirdIsLive,
+              error == nil,
+              !authenticationCancelled,
+              !isLoggingIn,
+              StarterPackOnboardingManager.shared.pendingContext != nil else {
+            return
+        }
+        hasGreetedStarterPack = true
+        loginBirdEmote = .fire(.greet)
+    }
+
     private func finishLaunchHandoffIfReady() {
         guard launchHandoffProgress < 1, scenePhase == .active, signInBirdIsLive || reduceMotion else { return }
         Motion.withAnimation(Motion.emphasis, reduceMotion: reduceMotion, reducedFallback: nil) {

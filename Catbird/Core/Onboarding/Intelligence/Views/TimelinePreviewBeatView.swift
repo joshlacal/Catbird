@@ -89,7 +89,7 @@ struct TimelinePreviewBeatView: View {
   private var postsStreamSection: some View {
     if viewModel.isLoadingPreview {
       VStack(spacing: Space.md) {
-        BirdSpinner()
+        BirdSpinner(mood: .thinking)
         Text("Loading sample posts…")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(theme.text(.secondary))

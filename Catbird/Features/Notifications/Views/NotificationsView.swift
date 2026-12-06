@@ -307,46 +307,26 @@ struct NotificationsView: View {
 
   private var emptyView: some View {
     let isMentions = selectedFilter == .mentions
-    return VStack(spacing: DesignTokens.Spacing.xl) {
-      Image(systemName: isMentions ? "at" : "bell.slash")
-        .appFont(size: 48)
-        .foregroundColor(.secondary)
-
-      Group {
-        if isMentions {
-          Text("No Mentions Yet")
-        } else {
-          Text("No Notifications")
+    return CatbirdEmptyState(
+      isMentions ? "Nothing Mentioned Yet" : "All Quiet Here",
+      message: isMentions
+        ? "Replies, mentions, and quotes will show up here."
+        : "Likes, replies, follows, and mentions will show up here.",
+      mood: .neutral
+    ) {
+      VStack(spacing: Space.sm) {
+        if viewModel.hasMoreNotifications {
+          loadMoreFilteredNotificationsButton
         }
-      }
-      .enhancedAppHeadline()
-      .fontWeight(.semibold)
 
-      Group {
-        if isMentions {
-          Text("Replies, mentions, and quotes will appear here.")
-        } else {
-          Text("You don’t have any notifications yet.")
+        Button("Refresh") {
+          Task {
+            await viewModel.refreshNotifications()
+          }
         }
+        .buttonStyle(.catbird(.primary, size: .md))
       }
-      .enhancedAppSubheadline()
-      .foregroundColor(.secondary)
-      .multilineTextAlignment(.center)
-
-      if viewModel.hasMoreNotifications {
-        loadMoreFilteredNotificationsButton
-      }
-
-      Button("Refresh") {
-        Task {
-          await viewModel.refreshNotifications()
-        }
-      }
-      .buttonStyle(.catbird(.primary, size: .md))
-      .padding(.top, 8)
     }
-    .padding(.horizontal)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var loadMoreFilteredNotificationsButton: some View {

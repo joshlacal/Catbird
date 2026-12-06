@@ -153,13 +153,13 @@ struct TileLiveView: View {
       )
 
       if loadState == .loading {
-        VStack(spacing: Space.sm) {
-          BirdSpinner(size: AvatarSize.lg)
+        VStack(spacing: Space.md) {
+          BirdSpinner(size: AvatarSize.lg, mood: .neutral)
           Text("Loading tile…")
             .appFont(AppTextRole.caption2)
             .foregroundStyle(catbirdTheme.text(.secondary))
         }
-        .padding(Space.md)
+        .padding(Space.lg)
         .catbirdGlass(.regular, in: Radius.md.shape)
       } else if case .failed(let message) = loadState {
         CatbirdNotice(

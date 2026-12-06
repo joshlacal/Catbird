@@ -35,14 +35,21 @@ enum CatbirdFeedback {
     case feedRefreshed
     /// Tapping the mascot.
     case birdPoke
+    /// Completing a Support Catbird tip jar purchase (reuses the warm `follow` nest hello).
+    case supportThanks
   }
 
   enum Haptic: Sendable {
     case light, soft, medium, success
   }
 
-  /// Plays the moment's haptic and sound.
-  static func play(_ moment: Moment) {
+  /// Plays the moment's haptic and sound, returning the chosen `BirdVoice.Sound`
+  /// (if any) so visual animations such as the 3D bird's beak can sync to the exact clip.
+  @discardableResult
+  static func play(
+    _ moment: Moment,
+    preferring preferredPeep: BirdVoice.Sound? = nil
+  ) -> BirdVoice.Sound? {
     switch moment.haptic {
     case .light: PlatformHaptics.light()
     case .soft: PlatformHaptics.soft()
@@ -50,10 +57,12 @@ enum CatbirdFeedback {
     case .success: PlatformHaptics.success()
     }
     if moment == .birdPoke {
-      BirdVoice.peep()
+      return BirdVoice.peep(preferring: preferredPeep)
     } else if let sound = moment.sound {
       BirdVoice.play(sound)
+      return sound
     }
+    return nil
   }
 }
 
@@ -62,7 +71,7 @@ extension CatbirdFeedback.Moment {
   var haptic: CatbirdFeedback.Haptic {
     switch self {
     case .like, .repost: return .medium
-    case .follow, .postPublished: return .success
+    case .follow, .postPublished, .supportThanks: return .success
     case .messageSent: return .soft
     case .unlike, .unrepost, .messageReceived, .feedRefreshed, .birdPoke: return .light
     }
@@ -70,11 +79,12 @@ extension CatbirdFeedback.Moment {
 
   /// The sound that goes with the moment. Undoing is silent. `birdPoke`
   /// returns its first take; playback picks among `BirdVoice.Sound.peeps`.
+  /// `supportThanks` intentionally reuses `.follow` (zero extra `.wav` files).
   var sound: BirdVoice.Sound? {
     switch self {
     case .like: return .like
     case .repost: return .repost
-    case .follow: return .follow
+    case .follow, .supportThanks: return .follow
     case .postPublished: return .publish
     case .messageSent: return .messageSent
     case .messageReceived: return .messageReceived

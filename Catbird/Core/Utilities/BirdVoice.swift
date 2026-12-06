@@ -72,10 +72,19 @@ enum BirdVoice {
   }
 
   /// The bird says something: one of his peeps, never the same take twice running.
-  static func peep() {
-    let next = Sound.peeps.filter { $0 != lastPeep }.randomElement() ?? .peep1
+  /// Always selects and returns the chosen take even when muted or throttled so
+  /// direct user taps can still articulate a matching visual beak chirp.
+  @discardableResult
+  static func peep(preferring preferred: Sound? = nil) -> Sound {
+    let next: Sound
+    if let preferred, Sound.peeps.contains(preferred), preferred != lastPeep {
+      next = preferred
+    } else {
+      next = Sound.peeps.filter { $0 != lastPeep }.randomElement() ?? .peep1
+    }
     lastPeep = next
     play(next)
+    return next
   }
 
   /// Loads every sound ahead of the first play so the first peep is not late.

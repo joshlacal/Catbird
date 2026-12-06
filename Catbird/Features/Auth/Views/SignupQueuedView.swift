@@ -46,17 +46,13 @@ public struct SignupQueuedView: View {
                 VStack(spacing: 28) {
                     Spacer(minLength: 24)
                     
-                    // Icon
-                    ZStack {
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.12))
-                            .frame(width: 100, height: 100)
-                        
-                        Image(systemName: "hourglass.circle.fill")
-                            .font(.system(size: 64, weight: .regular))
-                            .foregroundStyle(Color.accentColor)
-                            .symbolEffect(.pulse, options: .repeating)
-                    }
+                    // Companion mascot
+                    BirdSpinner(
+                        size: AvatarSize.xxl,
+                        role: .companion,
+                        mood: .neutral
+                    )
+                    .padding(.top, Space.xl)
                     
                     // Title & Description
                     VStack(spacing: 8) {

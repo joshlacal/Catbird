@@ -35,7 +35,7 @@ struct ScenePeekSheet: View {
 
           if state.isLoading {
             VStack(spacing: Space.md) {
-              BirdSpinner()
+              BirdSpinner(mood: .thinking)
               Text("Loading sample posts and accounts…")
                 .appFont(AppTextRole.subheadline)
                 .foregroundStyle(theme.text(.secondary))

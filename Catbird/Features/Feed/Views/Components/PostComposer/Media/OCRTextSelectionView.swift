@@ -72,7 +72,7 @@ struct OCRTextSelectionView: View {
     switch phase {
     case .detecting:
       VStack(spacing: Space.lg) {
-        BirdSpinner(size: AvatarSize.xl)
+        BirdSpinner(size: AvatarSize.xl, mood: .curious)
         Text("Finding text…", comment: "Shown while text in an image is being recognized")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(theme.text(.secondary))

@@ -273,15 +273,15 @@ struct TileEmbedView: View {
   }
 
   private var loadingOverlay: some View {
-    VStack(spacing: Space.sm) {
-      BirdSpinner(size: AvatarSize.lg)
+    VStack(spacing: Space.md) {
+      BirdSpinner(size: AvatarSize.lg, mood: .neutral)
       Text("Loading tile…")
         .appFont(AppTextRole.caption)
         .foregroundStyle(catbirdTheme.text(.primary))
       Button("Cancel", role: .cancel) { cancelLoading() }
         .buttonStyle(.catbird(.quiet, size: .sm))
     }
-    .padding(Space.md)
+    .padding(Space.lg)
     .catbirdGlass(.regular, in: Radius.md.shape)
   }
 

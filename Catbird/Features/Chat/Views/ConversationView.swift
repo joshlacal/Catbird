@@ -325,9 +325,9 @@ struct ConversationView: View {
         case .loaded:
           CatbirdEmptyState(
             "Say Hello",
-            message: "This conversation is brand new. The first message is yours."
+            message: "This conversation is brand new. The first message is yours.",
+            mood: .curious
           )
-          .allowsHitTesting(false)
         case .interrupted:
           ContentUnavailableView {
             Label("Messages Not Loaded", systemImage: "bubble.left")

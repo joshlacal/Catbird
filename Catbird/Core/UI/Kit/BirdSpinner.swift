@@ -2,29 +2,33 @@
 //  BirdSpinner.swift
 //  Catbird
 //
-//  A tactile loading indicator: the 3D Catbird mascot rendered by RealityKit
-//  (virtual camera, transparent background). The bird pivots about the centre
-//  of its head and looks around: idle, it glances in different directions
-//  with a slight forward tilt and a gentle bob; drag, and it follows your
-//  finger (up, down, left, right); tap, and it looks at you and bounces.
-//  Reduce Motion shows a still front three-quarter pose.
+//  A tactile living 3D Catbird mascot rendered by RealityKit (virtual camera,
+//  transparent background). Pivots about the centre of its head and layers
+//  organic songbird micro-life (blinks, snappy avian saccades, curious
+//  double-takes, Z-roll head-cocks, breathing, glint lead, and BirdVoice-synced
+//  beak chirps) with quiet contextual moods, earned one-shot emotes, drag-to-look,
+//  and a discoverable head-scritch petting Easter egg.
 //
+//  Reduce Motion shows a still front three-quarter pose (`BirdPose.rest`).
 //  That three-quarter pose is his rest pose, and the static launch art
 //  (`LaunchIcon`) is a capture of the live model in it. He starts there and
 //  holds still until the art has faded out, so the still image becomes the
 //  live bird without a jump. Change the pose, the lighting or the model and
 //  the art must be captured again: `tools/bird-art/capture.sh`.
 //
-//  The bird is drawn on a stage larger than the view's own frame, so a beak
-//  turned all the way to one side overhangs the frame instead of being cut
-//  off at its edge. Layout and touches still use the frame.
+//  The bird is drawn on a stage larger than the view's own frame (`1.4×`), so
+//  a turned beak or hop overhangs the frame instead of being cut off at its
+//  edge. Layout and touches still use the frame.
 //
-//  As `.companion` he keeps someone company on an empty screen instead of
-//  standing in for progress: he hops once to say hello and is hidden from
-//  VoiceOver, where the words on screen do the talking.
+//  As `.companion` he keeps someone company on a friendly empty screen instead
+//  of standing in for progress: he hops once silently to say hello (unless
+//  `greetsOnAppear` is false), drifts into a cozy sleepy loaf after sustained
+//  untouched idle, and is hidden from VoiceOver where the words do the talking.
 //
 //  Debug playground: `simctl launch <udid> blue.catbird -BirdSpinnerPlayground 1`
-//  (add `-BirdSpinnerPinYaw 55 -BirdSpinnerPinPitch 0` to hold one pose,
+//  (add `-BirdSpinnerPinYaw 30 -BirdSpinnerPinPitch 0 -BirdSpinnerPinRoll 16
+//  -BirdSpinnerPinBlink 1 -BirdSpinnerPinDroop 53 -BirdSpinnerPinSquint 1
+//  -BirdSpinnerPinBeak 1` to hold an exact expression, or
 //  `-BirdSpinnerPlaygroundArt onion` to lay the launch art over him).
 //
 
@@ -37,19 +41,70 @@ struct BirdSpinner: View {
   enum Role: Sendable {
     /// Standing in for progress. Announced to VoiceOver as "Loading".
     case loading
-    /// Keeping an empty screen company. Decorative: hidden from VoiceOver.
+    /// Keeping a friendly screen company. Decorative: hidden from VoiceOver.
     case companion
   }
 
   var size: CGFloat = 120
   var role: Role = .loading
+  var mood: BirdMood = .neutral
+  var emote: BirdEmoteTrigger?
+  var attention: BirdAttentionTarget?
+  /// Honored when `role == .companion`. Pass `false` when handing off directly
+  /// from the launch screen so the bird does not double-hop.
+  var greetsOnAppear: Bool = true
   /// Called once the live bird has replaced the static art and may move.
   var onAwake: (@MainActor () -> Void)?
 
+  #if DEBUG
+  fileprivate var debugBridge: BirdSpinnerDebugBridge?
+  #endif
+
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
   @State private var motion = BirdSpinnerMotion()
   @State private var hasRendered = false
+  @State private var isVisible = false
 
+  init(
+    size: CGFloat = 120,
+    role: Role = .loading,
+    mood: BirdMood = .neutral,
+    emote: BirdEmoteTrigger? = nil,
+    attention: BirdAttentionTarget? = nil,
+    greetsOnAppear: Bool = true,
+    onAwake: (@MainActor () -> Void)? = nil
+  ) {
+    self.size = size
+    self.role = role
+    self.mood = mood
+    self.emote = emote
+    self.attention = attention
+    self.greetsOnAppear = greetsOnAppear
+    self.onAwake = onAwake
+  }
+
+  #if DEBUG
+  fileprivate init(
+    size: CGFloat = 120,
+    role: Role = .loading,
+    mood: BirdMood = .neutral,
+    emote: BirdEmoteTrigger? = nil,
+    attention: BirdAttentionTarget? = nil,
+    greetsOnAppear: Bool = true,
+    debugBridge: BirdSpinnerDebugBridge?,
+    onAwake: (@MainActor () -> Void)? = nil
+  ) {
+    self.size = size
+    self.role = role
+    self.mood = mood
+    self.emote = emote
+    self.attention = attention
+    self.greetsOnAppear = greetsOnAppear
+    self.debugBridge = debugBridge
+    self.onAwake = onAwake
+  }
+  #endif
 
   var body: some View {
     Color.clear
@@ -67,8 +122,50 @@ struct BirdSpinner: View {
       }
       .contentShape(Rectangle())
       .gesture(dragGesture, isEnabled: !reduceMotion)
-      .onTapGesture { if !reduceMotion { motion.bounce() } }
-      .onAppear { motion.reduceMotion = reduceMotion }
+      .onTapGesture {
+        if !reduceMotion { motion.poke() }
+      }
+      .modifier(BirdSpinnerHoverModifier(
+        isEnabled: !reduceMotion,
+        viewSize: size,
+        onHover: { point in motion.hover(at: point, viewSize: size) },
+        onHoverEnded: { motion.hoverEnded() }
+      ))
+      .onAppear {
+        isVisible = true
+        syncMotionConfiguration()
+        #if DEBUG
+        debugBridge?.attach(motion)
+        #endif
+      }
+      .onDisappear {
+        isVisible = false
+        motion.setPaused(true)
+        motion.release()
+        #if DEBUG
+        debugBridge?.detach(motion)
+        #endif
+      }
+      .onChange(of: scenePhase) { _, phase in
+        motion.setPaused(phase != .active || !isVisible)
+      }
+      .onChange(of: reduceMotion) { _, newValue in
+        motion.setReduceMotion(newValue)
+      }
+      .onChange(of: role) { _, newRole in
+        motion.setRole(newRole)
+      }
+      .onChange(of: mood) { _, newMood in
+        motion.setMood(newMood)
+      }
+      .onChange(of: attention) { _, newAttention in
+        motion.setAttention(newAttention)
+      }
+      .onChange(of: emote?.id) { _, _ in
+        if let trigger = emote {
+          motion.play(trigger.emote)
+        }
+      }
       .modifier(BirdSpinnerAccessibility(role: role))
   }
 
@@ -78,7 +175,11 @@ struct BirdSpinner: View {
     RealityView { content in
       content.camera = .virtual
       content.environment = .default
-      let greets = role == .companion
+      let shouldGreet = role == .companion && greetsOnAppear
+      syncMotionConfiguration()
+      #if DEBUG
+      debugBridge?.attach(motion)
+      #endif
       motion.onFirstFrame = {
         // The art fades on SwiftUI's clock, which at launch can start well
         // after the 3D scene's. The bird keeps still until the fade has
@@ -88,12 +189,12 @@ struct BirdSpinner: View {
         } completion: {
           motion.wake()
           onAwake?()
-          if greets { motion.greet() }
+          if shouldGreet { motion.greet() }
         }
       }
       await motion.install(in: &content)
     } update: { _ in
-      motion.reduceMotion = reduceMotion
+      motion.setReduceMotion(reduceMotion)
     } placeholder: {
       Color.clear
     }
@@ -103,12 +204,22 @@ struct BirdSpinner: View {
 
   private var dragGesture: some Gesture {
     DragGesture(minimumDistance: 2)
-      .onChanged { value in motion.look(at: value.location, viewSize: size) }
+      .onChanged { value in
+        motion.dragged(at: value.location, viewSize: size, allowPetting: size >= 64)
+      }
       .onEnded { _ in motion.release() }
+  }
+
+  private func syncMotionConfiguration() {
+    motion.setRole(role)
+    motion.setReduceMotion(reduceMotion)
+    motion.setMood(mood)
+    motion.setAttention(attention)
+    motion.setPaused(scenePhase != .active || !isVisible)
   }
 }
 
-// MARK: - Accessibility
+// MARK: - Accessibility & Platform Modifiers
 
 private struct BirdSpinnerAccessibility: ViewModifier {
   let role: BirdSpinner.Role
@@ -127,89 +238,80 @@ private struct BirdSpinnerAccessibility: ViewModifier {
   }
 }
 
-// MARK: - Motion
+/// Native macOS subtle pointer hover gaze bias, isolated in its own modifier so
+/// there is never an inline `#if` inside SwiftUI modifier chains.
+private struct BirdSpinnerHoverModifier: ViewModifier {
+  let isEnabled: Bool
+  let viewSize: CGFloat
+  let onHover: @MainActor (CGPoint) -> Void
+  let onHoverEnded: @MainActor () -> Void
 
-/// Per-instance motion state, advanced once per rendered frame. Deliberately
-/// not `@Observable`: the frame loop must not invalidate SwiftUI bodies.
+  func body(content: Content) -> some View {
+    #if os(macOS)
+    content.onContinuousHover { phase in
+      guard isEnabled else { return }
+      switch phase {
+      case .active(let location):
+        onHover(location)
+      case .ended:
+        onHoverEnded()
+      }
+    }
+    #else
+    content
+    #endif
+  }
+}
+
+// MARK: - Motion Host
+
+/// Per-instance motion host, advanced once per rendered frame. Deliberately
+/// not `@Observable`: the 60/120 Hz frame loop must never invalidate SwiftUI bodies.
 @MainActor
 final class BirdSpinnerMotion {
-  var reduceMotion = false
   /// Called once, on the first rendered frame after the model is in the scene.
   var onFirstFrame: (@MainActor () -> Void)?
-  /// False while the static art still covers him: he holds the rest pose and
-  /// his clock does not run.
-  private var isAwake = false
 
-  /// Starts the bird moving. Called once the static art has faded out.
-  func wake() {
-    isAwake = true
-  }
-
-  /// Which way the bird is looking, coarsely; a change while dragging ticks.
-  private enum Facing: Equatable {
-    case front, left, right, upward, downward
-  }
-
-  /// A damped spring's stiffness (1/s²) and damping ratio.
-  private struct Spring {
-    let stiffness: Float
-    let dampingRatio: Float
-    var damping: Float { 2 * stiffness.squareRoot() * dampingRatio }
-  }
-
-  // MARK: Tuning
-  /// Furthest the head turns left/right and up/down while following a finger.
-  private let maxYaw: Float = 55 * .pi / 180
-  private let maxPitch: Float = 38 * .pi / 180
-  /// Range of the idle glances, kept well inside the drag limits.
-  private let idleYaw: Float = 32 * .pi / 180
-  private let idlePitch: Float = 16 * .pi / 180
-  /// How long each idle glance is held, in seconds.
-  private let idleHold: ClosedRange<Float> = 1.1...2.6
-  /// Forward tilt (top toward the viewer) in radians.
-  private let forwardTilt: Float = 0.10
-  /// Rest pose: beak turned 30° toward the viewer's right. The pose of the
-  /// launch art, of the first frame, and of Reduce Motion.
-  private static let restYaw: Float = 30 * .pi / 180
-  /// How long he keeps perfectly still after waking, in seconds: a few
-  /// frames, so the first movement never lands on the art's last frame.
-  private static let stillness: Float = 0.1
-  private let bobAmplitude: Float = 0.025
-  private let bobPeriod: Float = 2.6
-  /// Snappy while a finger leads, softer for idle glances.
-  private let followSpring = Spring(stiffness: 140, dampingRatio: 0.8)
-  private let idleSpring = Spring(stiffness: 34, dampingRatio: 0.75)
-
-  // MARK: State
-  private var yaw: Float = BirdSpinnerMotion.restYaw
-  private var pitch: Float = 0
-  private var yawRate: Float = 0
-  private var pitchRate: Float = 0
-  private var targetYaw: Float = BirdSpinnerMotion.restYaw
-  private var targetPitch: Float = 0
-  /// Seconds until the next idle glance.
-  private var holdRemaining: Float = 1.2
-  private var clock: Float = 0
-  private var bounceAge: Float?
-  /// Seconds until a companion's hello hop, once the art has faded.
-  private var greetingIn: Float?
-  private var isDragging = false
-  private var facing: Facing = .front
-
+  private var core = BirdMotionCore()
   private var bird: Entity?
+  private var rig: BirdRig?
   private var subscription: EventSubscription?
+  private var hasAppliedRestPose = false
+  private var isConstrainedPower = false
+  private var powerThrottleAccumulator: Float = 0
+  private var powerMonitorTask: Task<Void, Never>?
 
   #if DEBUG
-  /// `-BirdSpinnerPinYaw <degrees> -BirdSpinnerPinPitch <degrees>` holds every
-  /// bird at one look, for screenshots of a known pose. The art capture screen
-  /// pins the rest pose.
-  private static let pinnedLook: SIMD2<Float>? = {
+  var onDiagnosticsReady: (@MainActor (BirdRigDiagnostics) -> Void)?
+
+  /// Launch-arg pinned pose for deterministic screenshots & `tools/bird-art/capture.sh`.
+  /// When `BirdSpinnerArtCapture` is active, locks strictly to `BirdPose.rest` so
+  /// white and black matte frames match pixel-for-pixel across the 6 s capture window.
+  private static let launchPinnedPose: BirdPose? = {
     let defaults = UserDefaults.standard
-    if defaults.string(forKey: BirdSpinnerArtCapture.argument) != nil { return SIMD2(restYaw, 0) }
-    guard defaults.object(forKey: "BirdSpinnerPinYaw") != nil
-      || defaults.object(forKey: "BirdSpinnerPinPitch") != nil else { return nil }
-    return SIMD2(defaults.float(forKey: "BirdSpinnerPinYaw"), defaults.float(forKey: "BirdSpinnerPinPitch")) * (.pi / 180)
+    if defaults.string(forKey: BirdSpinnerArtCapture.argument) != nil {
+      return .rest
+    }
+    let keys = [
+      "BirdSpinnerPinYaw", "BirdSpinnerPinPitch", "BirdSpinnerPinRoll",
+      "BirdSpinnerPinBlink", "BirdSpinnerPinDroop", "BirdSpinnerPinSquint",
+      "BirdSpinnerPinBeak",
+    ]
+    guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
+    let yawDeg = defaults.object(forKey: "BirdSpinnerPinYaw") != nil
+      ? defaults.float(forKey: "BirdSpinnerPinYaw")
+      : 30
+    return BirdPose.pinned(
+      yaw: yawDeg * .pi / 180,
+      pitch: defaults.float(forKey: "BirdSpinnerPinPitch") * .pi / 180,
+      roll: defaults.float(forKey: "BirdSpinnerPinRoll") * .pi / 180,
+      blink: defaults.float(forKey: "BirdSpinnerPinBlink"),
+      lidDroopDeg: defaults.float(forKey: "BirdSpinnerPinDroop"),
+      happySquint: defaults.float(forKey: "BirdSpinnerPinSquint"),
+      beakOpen: defaults.float(forKey: "BirdSpinnerPinBeak")
+    )
   }()
+
   private static let logger = Logger(subsystem: "blue.catbird", category: "BirdSpinner")
   private var statFrames = 0
   private var statTime: Float = 0
@@ -230,11 +332,9 @@ final class BirdSpinnerMotion {
   private static let cameraDistance: Float = 2.8
   /// Field of view across the view's own frame, in degrees: 1.5 units at the bird.
   private static let frameFieldOfView: Float = 30
-  /// How much wider the rendered stage is than the view's frame. The beak tip
-  /// is 0.87 units from the pivot; turned 55° it comes toward the camera and
-  /// lands 0.86 units off-centre, and a nod puts it 0.80 below. The frame
-  /// alone shows 0.75 either way; 1.4 shows 1.05, which also covers the
-  /// spring's overshoot and a bounce's squash.
+  /// How much wider the rendered stage is than the view's frame. Verified across
+  /// worst-case yaw ±55°, pitch ±38°, roll ±20°, double-hop, puff-squish, wake
+  /// ruffle, and open beak: max half-stage projection = 0.894 (10.6% margin).
   static let stageScale: CGFloat = 1.4
   /// The stage's field of view: wider than the frame's by `stageScale`, so
   /// the bird is drawn exactly as large as it would be in the frame alone.
@@ -245,6 +345,49 @@ final class BirdSpinnerMotion {
   /// Exposure of the studio environment, in stops.
   private static let lightExponent: Float = 0.4
 
+  init() {
+    #if DEBUG
+    core.pinnedPose = Self.launchPinnedPose
+    #endif
+  }
+
+  deinit {
+    powerMonitorTask?.cancel()
+  }
+
+  // MARK: Configuration
+
+  func setRole(_ role: BirdSpinner.Role) {
+    core.role = role
+  }
+
+  func setReduceMotion(_ reduceMotion: Bool) {
+    if core.reduceMotion != reduceMotion {
+      core.reduceMotion = reduceMotion
+      hasAppliedRestPose = false
+    }
+  }
+
+  func setPaused(_ paused: Bool) {
+    core.isPaused = paused
+  }
+
+  func setMood(_ mood: BirdMood) {
+    core.setMood(mood)
+  }
+
+  func setAttention(_ attention: BirdAttentionTarget?) {
+    core.setAttention(attention)
+  }
+
+  /// Starts the bird moving. Called once the static art has faded out.
+  func wake() {
+    core.wake()
+    hasAppliedRestPose = false
+  }
+
+  // MARK: RealityKit Installation
+
   func install(in content: inout RealityViewCameraContent) async {
     // The bird is on the launch screen, so his voice is warm before anything can use it.
     BirdVoice.prepare()
@@ -252,9 +395,15 @@ final class BirdSpinnerMotion {
     let environment = try? await BirdSpinnerAssets.studioEnvironment()
     let beakEnvironment = try? await BirdSpinnerAssets.beakEnvironment()
     self.bird = bird
+    let boundRig = BirdRig(bird: bird)
+    self.rig = boundRig
 
-    let rig = Entity()
-    rig.addChild(bird)
+    #if DEBUG
+    onDiagnosticsReady?(boundRig.diagnostics)
+    #endif
+
+    let rigRoot = Entity()
+    rigRoot.addChild(bird)
 
     // All light is image-based: the environment carries Blender's sky,
     // softbox, rim and soft sun (see BirdSpinnerLighting).
@@ -262,24 +411,34 @@ final class BirdSpinnerMotion {
       let studio = Entity()
       studio.components.set(ImageBasedLightComponent(
         source: .single(environment), intensityExponent: Self.lightExponent))
-      rig.addChild(studio)
+      rigRoot.addChild(studio)
       bird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
     }
+
     // The beak is lit by its own environment so the sky does not fog it.
-    if let beakEnvironment, let beak = bird.findEntity(named: BirdSpinnerAssets.beakName) {
+    // Attaching to the parent `Beak` Xform propagates hierarchically to
+    // `BeakUpper`, `BeakLower`, and `BeakThroat`; fall back to matching prefix
+    // if a custom asset places beak halves directly under `Catbird`.
+    if let beakEnvironment {
       let beakStudio = Entity()
       beakStudio.components.set(ImageBasedLightComponent(
         source: .single(beakEnvironment), intensityExponent: Self.lightExponent))
-      rig.addChild(beakStudio)
-      beak.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
+      rigRoot.addChild(beakStudio)
+      if let beakParent = bird.findEntity(named: BirdSpinnerAssets.beakName) {
+        beakParent.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
+      } else {
+        Self.attachBeakIBLByPrefix(in: bird, studio: beakStudio)
+      }
     }
 
     let camera = PerspectiveCamera()
     camera.camera.fieldOfViewInDegrees = Self.fieldOfView
     camera.position = [0, 0, Self.cameraDistance]
-    rig.addChild(camera)
+    rigRoot.addChild(camera)
 
-    content.add(rig)
+    content.add(rigRoot)
+    startPowerStateMonitoring()
+    hasAppliedRestPose = false
     apply(delta: 0)
     subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
       MainActor.assumeIsolated {
@@ -288,50 +447,152 @@ final class BirdSpinnerMotion {
     }
   }
 
-  // MARK: Gestures
+  private static func attachBeakIBLByPrefix(in entity: Entity, studio: Entity) {
+    if entity.name.hasPrefix(BirdSpinnerAssets.beakName) {
+      entity.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
+      return
+    }
+    for child in entity.children {
+      attachBeakIBLByPrefix(in: child, studio: studio)
+    }
+  }
 
-  /// Points the bird's gaze at a finger, given in the view's own coordinates.
-  /// The head turns further the further the finger is from the centre, easing
-  /// into its limits so a finger outside the view never snaps it around.
-  func look(at location: CGPoint, viewSize: CGFloat) {
-    if !isDragging {
-      isDragging = true
+  private func startPowerStateMonitoring() {
+    refreshPowerState()
+    powerMonitorTask?.cancel()
+    powerMonitorTask = Task { [weak self] in
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { [weak self] in
+          for await _ in NotificationCenter.default.notifications(
+            named: Notification.Name.NSProcessInfoPowerStateDidChange
+          ) {
+            await MainActor.run { self?.refreshPowerState() }
+          }
+        }
+        group.addTask { [weak self] in
+          for await _ in NotificationCenter.default.notifications(
+            named: ProcessInfo.thermalStateDidChangeNotification
+          ) {
+            await MainActor.run { self?.refreshPowerState() }
+          }
+        }
+      }
+    }
+  }
+
+  private func refreshPowerState() {
+    let info = ProcessInfo.processInfo
+    let thermal = info.thermalState
+    isConstrainedPower = info.isLowPowerModeEnabled
+      || thermal == .serious
+      || thermal == .critical
+  }
+
+  // MARK: Gestures & Emotes
+
+  /// Tracks drag-to-look and disambiguates gentle crown rubs into petting bliss.
+  func dragged(at location: CGPoint, viewSize: CGFloat, allowPetting: Bool) {
+    let effects = core.pointerDragged(
+      locationX: Float(location.x),
+      locationY: Float(location.y),
+      viewSize: Float(viewSize),
+      allowPetting: allowPetting
+    )
+    if effects.hapticLight {
       PlatformHaptics.light()
       PlatformHaptics.prepare(.soft)
     }
-    let half = Float(max(viewSize, 1)) / 2
-    let offsetX = (Float(location.x) - half) / half
-    let offsetY = (Float(location.y) - half) / half
-    // Positive yaw turns the beak (+Z) toward +X, the viewer's right; positive
-    // pitch about X tips it down, so a finger below the centre looks down.
-    targetYaw = maxYaw * tanh(offsetX * 1.2)
-    targetPitch = maxPitch * tanh(offsetY * 1.2)
-    tickIfFacingChanged()
+    if effects.hapticSoft {
+      PlatformHaptics.soft()
+    }
+    if effects.hapticPetPurr {
+      PlatformHaptics.softImpact(intensity: 0.40)
+    }
   }
 
-  /// Lets go: the bird holds the last look for a beat, then resumes glancing.
+  /// Releases an active drag or pet gesture.
   func release() {
-    isDragging = false
-    holdRemaining = 0.7
+    core.releaseDrag()
+  }
+
+  /// Native macOS subtle pointer hover gaze.
+  func hover(at location: CGPoint, viewSize: CGFloat) {
+    core.pointerHovered(
+      locationX: Float(location.x),
+      locationY: Float(location.y),
+      viewSize: Float(viewSize)
+    )
+  }
+
+  func hoverEnded() {
+    core.hoverEnded()
   }
 
   /// Says hello with a silent hop, once the launch art has finished fading.
   func greet() {
-    greetingIn = Self.stillness
+    core.triggerGreet()
   }
 
-  /// Looks at the viewer and bounces. A poke gets a peep and a tap back; a
-  /// bounce the bird starts himself (`feedback: false`) is silent.
-  func bounce(feedback: Bool = true) {
-    guard !reduceMotion else { return }
-    bounceAge = 0
-    targetYaw = 0
-    targetPitch = 0
-    holdRemaining = 1.4
-    if feedback { CatbirdFeedback.play(.birdPoke) }
+  /// Direct user poke: bounces, reflex-blinks, and syncs the beak jaw to the
+  /// exact `BirdVoice.Sound` take selected by `CatbirdFeedback`. Rapid 3rd taps
+  /// within 1.4 s escalate into a joyful double-hop flutter.
+  func poke(feedback: Bool = true, explicitSound: BirdVoice.Sound? = nil) {
+    guard !core.reduceMotion else { return }
+    let escalated = core.registerPokeTap()
+    let chirpSound: BirdVoice.Sound?
+    if let explicitSound {
+      if feedback {
+        PlatformHaptics.light()
+        BirdVoice.play(explicitSound)
+      }
+      chirpSound = explicitSound
+    } else if feedback {
+      chirpSound = CatbirdFeedback.play(.birdPoke, preferring: escalated ? .peep3 : nil)
+    } else {
+      chirpSound = nil
+    }
+    core.triggerPoke(escalatedToFlutter: escalated, chirpSound: chirpSound)
   }
 
-  // MARK: Frame loop
+  /// Plays an earned one-shot `BirdEmote` triggered from SwiftUI.
+  func play(_ emote: BirdEmote) {
+    guard !core.reduceMotion else { return }
+    switch emote {
+    case .greet:
+      greet()
+    case .happy(let feedback):
+      let sound = feedback.flatMap { CatbirdFeedback.play($0) }
+      core.triggerHappy(chirpSound: sound)
+    case .poke(let sound):
+      poke(feedback: true, explicitSound: sound)
+    }
+  }
+
+  // MARK: Debug Playground Controls
+
+  #if DEBUG
+  func debugTriggerBlink(double: Bool = false) { core.triggerBlink(double: double) }
+  func debugTriggerDoubleTake() { core.triggerDoubleTake() }
+  func debugTriggerFlutter() {
+    let sound = CatbirdFeedback.play(.birdPoke, preferring: .peep3)
+    core.triggerPoke(escalatedToFlutter: true, chirpSound: sound)
+  }
+  func debugTriggerSleepyLoaf() { core.triggerSleepyLoafNow() }
+  func debugTriggerWakeRuffle() { core.triggerWakeRuffle() }
+  func debugTriggerPet() { core.triggerSimulatedPet() }
+  func debugPlaySoundAndChirp(_ sound: BirdVoice.Sound) {
+    PlatformHaptics.light()
+    BirdVoice.play(sound)
+    core.startChirp(sound: sound)
+  }
+  func debugSetTimeScale(_ scale: Float) { core.timeScale = scale }
+  func debugSetManualPose(_ pose: BirdPose?) {
+    core.debugManualPose = pose
+    hasAppliedRestPose = false
+  }
+  #endif
+
+  // MARK: Frame Loop
 
   private func apply(delta rawDelta: Float) {
     guard let bird else { return }
@@ -342,158 +603,351 @@ final class BirdSpinnerMotion {
     #if DEBUG
     if rawDelta > 0 { recordFrame(delta: rawDelta) }
     #endif
-    let delta = min(rawDelta, 1 / 30)  // don't jump after a hitch or pause
 
-    if reduceMotion || !isAwake {
-      bird.transform = Transform(
-        scale: .one,
-        rotation: simd_quatf(angle: Self.restYaw, axis: [0, 1, 0])
-          * simd_quatf(angle: forwardTilt, axis: [1, 0, 0]),
-        translation: .zero)
+    if core.isPaused { return }
+
+    // Under Reduce Motion or before wake, apply exact rest pose once and stop writing.
+    if core.reduceMotion || !core.isAwake {
+      if !hasAppliedRestPose {
+        applyPose(.rest, to: bird)
+        hasAppliedRestPose = true
+      }
       return
     }
+    hasAppliedRestPose = false
 
-    clock += delta
-    #if DEBUG
-    if let pinned = Self.pinnedLook, !isDragging {
-      // Exactly the pinned look: no spring, no bob.
-      bird.transform = Transform(
-        scale: .one,
-        rotation: simd_quatf(angle: pinned.x, axis: [0, 1, 0])
-          * simd_quatf(angle: forwardTilt + pinned.y, axis: [1, 0, 0]),
-        translation: .zero)
-      return
-    }
-    #endif
-    if let wait = greetingIn {
-      greetingIn = wait > delta ? wait - delta : nil
-      if greetingIn == nil { bounce(feedback: false) }
-    }
-    if !isDragging {
-      holdRemaining -= delta
-      if holdRemaining <= 0 { pickIdleGlance() }
+    // Under Low Power Mode or .serious/.critical thermal state, throttle step rate to 30 Hz.
+    let stepDelta: Float
+    if isConstrainedPower && rawDelta > 0 && !core.isDragging {
+      powerThrottleAccumulator += rawDelta
+      guard powerThrottleAccumulator >= (1.0 / 30.0) else { return }
+      stepDelta = powerThrottleAccumulator
+      powerThrottleAccumulator = 0
+    } else {
+      powerThrottleAccumulator = 0
+      stepDelta = rawDelta
     }
 
-    let spring = isDragging ? followSpring : idleSpring
-    step(&yaw, rate: &yawRate, toward: targetYaw, spring: spring, delta: delta)
-    step(&pitch, rate: &pitchRate, toward: targetPitch, spring: spring, delta: delta)
-
-    var scale = SIMD3<Float>(repeating: 1)
-    var hop: Float = 0
-    if var age = bounceAge {
-      age += delta
-      bounceAge = age < 1.2 ? age : nil
-      // Squash first, then stretch, settling out; volume roughly preserved.
-      let stretch = 1 - 0.22 * exp(-5.5 * age) * sin(17 * age)
-      let squash = 1 / stretch.squareRoot()
-      scale = [squash, stretch, squash]
-      hop = 0.10 * exp(-6 * age) * max(0, sin(10 * age - 0.6))
+    let (pose, effects) = core.step(delta: stepDelta)
+    if let moment = effects.deferredFeedback {
+      if let sound = CatbirdFeedback.play(moment) {
+        core.startChirp(sound: sound)
+      }
     }
+    applyPose(pose, to: bird)
+  }
 
-    // The bob starts from rest, after the art has faded.
-    let bob = bobAmplitude * sin(max(0, clock - Self.stillness) * 2 * .pi / bobPeriod)
-    // Pitch in the head's own frame, then turn: a nod stays a nod at any yaw.
+  private func applyPose(_ pose: BirdPose, to bird: Entity) {
+    // Pitch and roll in the head's own frame after world-Y yaw so nods and
+    // curious head-cocks stay natural at any look angle.
     bird.transform = Transform(
-      scale: scale,
-      rotation: simd_quatf(angle: yaw, axis: [0, 1, 0])
-        * simd_quatf(angle: forwardTilt + pitch, axis: [1, 0, 0]),
-      translation: [0, bob + hop, 0])
-  }
-
-  /// Semi-implicit Euler step of a damped spring; stable at frame-rate steps.
-  private func step(_ value: inout Float, rate: inout Float, toward target: Float, spring: Spring, delta: Float) {
-    rate += (spring.stiffness * (target - value) - spring.damping * rate) * delta
-    value += rate * delta
-  }
-
-  /// Chooses the next idle glance: often back at the viewer, otherwise
-  /// somewhere new and clearly different from where it is looking now.
-  private func pickIdleGlance() {
-    holdRemaining = Float.random(in: idleHold)
-    if abs(targetYaw) + abs(targetPitch) > 0.05, Float.random(in: 0...1) < 0.35 {
-      targetYaw = 0
-      targetPitch = 0
-      return
-    }
-    var nextYaw: Float
-    repeat {
-      nextYaw = Float.random(in: -idleYaw...idleYaw)
-    } while abs(nextYaw - targetYaw) < idleYaw * 0.5
-    targetYaw = nextYaw
-    targetPitch = Float.random(in: -idlePitch...idlePitch)
-  }
-
-  // MARK: Haptic ticks
-
-  private func currentFacing() -> Facing {
-    let horizontal = targetYaw / maxYaw
-    let vertical = targetPitch / maxPitch
-    guard max(abs(horizontal), abs(vertical)) > 0.5 else { return .front }
-    if abs(horizontal) >= abs(vertical) { return horizontal > 0 ? .right : .left }
-    return vertical > 0 ? .downward : .upward
-  }
-
-  /// A soft tick each time the dragged gaze swings into a new direction.
-  private func tickIfFacingChanged() {
-    let next = currentFacing()
-    if next != facing {
-      facing = next
-      PlatformHaptics.soft()
-    }
+      scale: pose.scale,
+      rotation: simd_quatf(angle: pose.yaw, axis: [0, 1, 0])
+        * simd_quatf(angle: BirdPose.forwardTilt + pose.pitch, axis: [1, 0, 0])
+        * simd_quatf(angle: pose.roll, axis: [0, 0, 1]),
+      translation: [0, pose.offsetY, 0]
+    )
+    rig?.apply(pose)
   }
 }
 
-// MARK: - Playground
+// MARK: - Playground & Art Capture
 
 #if DEBUG
-/// Debug screen for trying the spinner at several sizes.
+/// Lightweight non-frame-loop bridge so `BirdSpinnerPlayground` can send debug
+/// triggers and read one-shot `BirdRigDiagnostics` without observing frame ticks.
+@MainActor
+@Observable
+private final class BirdSpinnerDebugBridge {
+  var diagnostics: BirdRigDiagnostics?
+  private weak var motion: BirdSpinnerMotion?
+
+  func attach(_ motion: BirdSpinnerMotion) {
+    self.motion = motion
+    motion.onDiagnosticsReady = { [weak self] diag in
+      self?.diagnostics = diag
+    }
+  }
+
+  func detach(_ motion: BirdSpinnerMotion) {
+    if self.motion === motion {
+      self.motion = nil
+    }
+  }
+
+  func triggerBlink(double: Bool = false) { motion?.debugTriggerBlink(double: double) }
+  func triggerDoubleTake() { motion?.debugTriggerDoubleTake() }
+  func triggerGreet() { motion?.play(.greet) }
+  func triggerHappy(withTipSound: Bool) {
+    motion?.play(.happy(feedback: withTipSound ? .supportThanks : nil))
+  }
+  func triggerPoke() { motion?.poke() }
+  func triggerFlutter() { motion?.debugTriggerFlutter() }
+  func triggerPet() { motion?.debugTriggerPet() }
+  func triggerSleepyLoaf() { motion?.debugTriggerSleepyLoaf() }
+  func triggerWakeRuffle() { motion?.debugTriggerWakeRuffle() }
+  func playSound(_ sound: BirdVoice.Sound) { motion?.debugPlaySoundAndChirp(sound) }
+  func setTimeScale(_ scale: Float) { motion?.debugSetTimeScale(scale) }
+  func setManualPose(_ pose: BirdPose?) { motion?.debugSetManualPose(pose) }
+}
+
+/// Debug screen for tuning the 3D bird's moods, emotes, lip-sync, and rig joints.
 struct BirdSpinnerPlayground: View {
+  @Environment(\.catbirdTheme) private var theme
+
   @State private var size: CGFloat = 220
+  @State private var mood: BirdMood = .neutral
+  @State private var slowMotion = false
+  @State private var showInspector = false
+  @State private var manualOverride = false
+  @State private var manualBlink: Float = 0
+  @State private var manualDroop: Float = 0
+  @State private var manualSquint: Float = 0
+  @State private var manualBeak: Float = 0
+  @State private var manualRollDeg: Float = 0
   /// `-BirdSpinnerPlaygroundSingle 1` shows only the main instance, for
   /// measuring the cost of one spinner.
   @State private var showsSizes = !UserDefaults.standard.bool(forKey: "BirdSpinnerPlaygroundSingle")
+  @State private var bridge = BirdSpinnerDebugBridge()
+
   private let art = UserDefaults.standard.string(forKey: "BirdSpinnerPlaygroundArt")
 
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(spacing: 32) {
-          BirdSpinner(size: size)
-            .opacity(art == "png" ? 0 : 1)
-            .overlay {
-              // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
-              // art over the live bird, to check the two line up.
-              if art != nil {
-                Image("LaunchIcon")
-                  .resizable()
-                  .scaledToFit()
-                  .opacity(art == "onion" ? 0.5 : 1)
-                  .allowsHitTesting(false)
-              }
-            }
-            .accessibilityIdentifier("birdSpinner.main")
-          Slider(value: $size, in: 60...320) {
-            Text(verbatim: "Size")
-          }
-          .padding(.horizontal, 32)
-          Toggle(isOn: $showsSizes) { Text(verbatim: "Show small sizes") }
-            .padding(.horizontal, 32)
-          if showsSizes {
-            HStack(spacing: 24) {
-              BirdSpinner(size: 44)
-              BirdSpinner(size: 80)
-              BirdSpinner(size: 120)
-            }
-          }
-          Text(verbatim: "Drag to look around · tap to bounce")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+        VStack(spacing: Space.x3l) {
+          stagePreview
+          moodSection
+          triggersSection
+          inspectorSection
+          sizingSection
+          Text(verbatim: "Drag to look · rub crown to pet · tap to poke")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, 24)
+        .padding(.vertical, Space.xxl)
+        .padding(.horizontal, Space.screenMargin)
         .frame(maxWidth: .infinity)
       }
       .navigationTitle(Text(verbatim: "Bird Spinner"))
     }
+    .onChange(of: slowMotion) { _, isSlow in
+      bridge.setTimeScale(isSlow ? 0.25 : 1.0)
+    }
+  }
+
+  private var stagePreview: some View {
+    BirdSpinner(
+      size: size,
+      role: .companion,
+      mood: mood,
+      greetsOnAppear: false,
+      debugBridge: bridge
+    )
+    .opacity(art == "png" ? 0 : 1)
+    .overlay {
+      // `-BirdSpinnerPlaygroundArt png|onion` lays the static launch
+      // art over the live bird, to check the two line up.
+      if art != nil {
+        Image("LaunchIcon")
+          .resizable()
+          .scaledToFit()
+          .opacity(art == "onion" ? 0.5 : 1)
+          .allowsHitTesting(false)
+      }
+    }
+    .accessibilityIdentifier("birdSpinner.main")
+  }
+
+  private var moodSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(title: Text(verbatim: "Mood"))
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: Space.sm) {
+          ForEach(BirdMood.allCases, id: \.self) { candidate in
+            CatbirdChip(
+              title: Text(verbatim: candidate.rawValue.capitalized),
+              isSelected: mood == candidate
+            ) {
+              manualOverride = false
+              bridge.setManualPose(nil)
+              mood = candidate
+            }
+          }
+        }
+      }
+    }
+    .padding(Space.lg)
+    .catbirdCard(.panel)
+  }
+
+  private var triggersSection: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack {
+        CatbirdSectionHeader(title: Text(verbatim: "Emotes & Audio Sync"))
+        Spacer()
+        Toggle(isOn: $slowMotion) {
+          Text(verbatim: "0.25× Slow-Mo")
+            .appFont(AppTextRole.caption)
+        }
+        .labelsHidden()
+        Text(verbatim: "0.25×")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 108), spacing: Space.sm)],
+        spacing: Space.sm
+      ) {
+        triggerButton("Blink") { bridge.triggerBlink(double: false) }
+        triggerButton("Double Blink") { bridge.triggerBlink(double: true) }
+        triggerButton("Double-Take") { bridge.triggerDoubleTake() }
+        triggerButton("Greet") { bridge.triggerGreet() }
+        triggerButton("Happy") { bridge.triggerHappy(withTipSound: false) }
+        triggerButton("Happy + Tip") { bridge.triggerHappy(withTipSound: true) }
+        triggerButton("Poke") { bridge.triggerPoke() }
+        triggerButton("Flutter") { bridge.triggerFlutter() }
+        triggerButton("Pet") { bridge.triggerPet() }
+        triggerButton("Sleepy Loaf") { bridge.triggerSleepyLoaf() }
+        triggerButton("Wake Ruffle") { bridge.triggerWakeRuffle() }
+        triggerButton("Peep 1") { bridge.playSound(.peep1) }
+        triggerButton("Peep 2") { bridge.playSound(.peep2) }
+        triggerButton("Peep 3") { bridge.playSound(.peep3) }
+        triggerButton("Mew") { bridge.playSound(.refresh) }
+      }
+    }
+    .padding(Space.lg)
+    .catbirdCard(.panel)
+  }
+
+  private func triggerButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button {
+      manualOverride = false
+      bridge.setManualPose(nil)
+      action()
+    } label: {
+      Text(verbatim: title)
+        .frame(maxWidth: .infinity)
+    }
+    .buttonStyle(.catbird(.tonal, size: .sm))
+  }
+
+  private var inspectorSection: some View {
+    DisclosureGroup(isExpanded: $showInspector) {
+      VStack(alignment: .leading, spacing: Space.md) {
+        if let diag = bridge.diagnostics {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text(verbatim: "Joints (\(diag.boundJointNames.count)): \(diag.boundJointNames.joined(separator: ", "))")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+            if !diag.missingJointNames.isEmpty {
+              Text(verbatim: "Missing: \(diag.missingJointNames.joined(separator: ", "))")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.semantic(.warning))
+            }
+            Text(verbatim: "Materials (\(diag.materialNames.count)): \(diag.materialNames.joined(separator: ", "))")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        }
+
+        Toggle(isOn: $manualOverride) {
+          Text(verbatim: "Manual Joint Override")
+            .appFont(AppTextRole.subheadline)
+        }
+        .onChange(of: manualOverride) { _, enabled in
+          applyManualSliders(enabled: enabled)
+        }
+
+        if manualOverride {
+          manualSlider("Blink", value: $manualBlink, range: 0...1)
+          manualSlider("Lid Droop (°)", value: $manualDroop, range: 0...53)
+          manualSlider("Happy Squint", value: $manualSquint, range: 0...1)
+          manualSlider("Beak Open", value: $manualBeak, range: 0...1)
+          manualSlider("Roll (°)", value: $manualRollDeg, range: -20...20)
+          Button {
+            manualBlink = 0
+            manualDroop = 0
+            manualSquint = 0
+            manualBeak = 0
+            manualRollDeg = 0
+            applyManualSliders(enabled: true)
+          } label: {
+            Text(verbatim: "Reset to Rest Pose")
+          }
+          .buttonStyle(.catbird(.outline, size: .sm))
+        }
+      }
+      .padding(.top, Space.sm)
+    } label: {
+      Text(verbatim: "Rig Inspector")
+        .appFont(AppTextRole.headline)
+        .foregroundStyle(theme.text(.primary))
+    }
+    .padding(Space.lg)
+    .catbirdCard(.panel)
+  }
+
+  private func manualSlider(
+    _ label: String,
+    value: Binding<Float>,
+    range: ClosedRange<Float>
+  ) -> some View {
+    VStack(alignment: .leading, spacing: Space.xs) {
+      HStack {
+        Text(verbatim: label).appFont(AppTextRole.caption)
+        Spacer()
+        Text(verbatim: String(format: "%.2f", value.wrappedValue))
+          .appFont(AppTextRole.caption.monospaced())
+          .foregroundStyle(theme.text(.secondary))
+      }
+      Slider(value: value, in: range) {
+        Text(verbatim: label)
+      }
+      .onChange(of: value.wrappedValue) { _, _ in
+        applyManualSliders(enabled: manualOverride)
+      }
+    }
+  }
+
+  private func applyManualSliders(enabled: Bool) {
+    guard enabled else {
+      bridge.setManualPose(nil)
+      return
+    }
+    bridge.setManualPose(
+      BirdPose.pinned(
+        yaw: BirdPose.restYaw,
+        pitch: 0,
+        roll: manualRollDeg * .pi / 180,
+        blink: manualBlink,
+        lidDroopDeg: manualDroop,
+        happySquint: manualSquint,
+        beakOpen: manualBeak
+      )
+    )
+  }
+
+  private var sizingSection: some View {
+    VStack(spacing: Space.md) {
+      Slider(value: $size, in: 60...320) {
+        Text(verbatim: "Size")
+      }
+      Toggle(isOn: $showsSizes) {
+        Text(verbatim: "Show small sizes")
+          .appFont(AppTextRole.subheadline)
+      }
+      if showsSizes {
+        HStack(spacing: Space.xxl) {
+          BirdSpinner(size: 48)
+          BirdSpinner(size: 80)
+          BirdSpinner(size: 120)
+        }
+      }
+    }
+    .padding(Space.lg)
+    .catbirdCard(.panel)
   }
 }
 

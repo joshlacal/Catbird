@@ -43,16 +43,28 @@ struct CatbirdFeedbackTests {
     #expect(CatbirdFeedback.Moment.unrepost.haptic == .light)
   }
 
-  @Test("no two moments share a sound")
+  @Test("supportThanks reuses follow's nest hello with a success haptic")
+  func supportThanks() {
+    #expect(CatbirdFeedback.Moment.supportThanks.sound == .follow)
+    #expect(CatbirdFeedback.Moment.supportThanks.haptic == .success)
+  }
+
+  @Test("no two moments share a sound (except intentional supportThanks -> follow reuse)")
   func soundsAreDistinct() {
-    let sounds = CatbirdFeedback.Moment.allCases.compactMap(\.sound)
+    let moments = CatbirdFeedback.Moment.allCases.filter { $0 != .supportThanks }
+    let sounds = moments.compactMap(\.sound)
     #expect(Set(sounds).count == sounds.count)
   }
 
-  @Test("the bird never repeats a peep back to back")
+  @Test("the bird never repeats a peep back to back and returns the chosen take")
   func peepsVary() {
     #expect(BirdVoice.Sound.peeps.count >= 2)
     #expect(Set(BirdVoice.Sound.peeps).count == BirdVoice.Sound.peeps.count)
+    let first = BirdVoice.peep()
+    let second = BirdVoice.peep()
+    #expect(BirdVoice.Sound.peeps.contains(first))
+    #expect(BirdVoice.Sound.peeps.contains(second))
+    #expect(first != second)
   }
 }
 

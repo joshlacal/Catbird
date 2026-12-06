@@ -241,7 +241,7 @@ public struct WelcomeOnboardingView: View {
       .padding(Space.screenMargin)
     } else {
       VStack(spacing: Space.md) {
-        BirdSpinner()
+        BirdSpinner(mood: .thinking)
         Text("Loading topics and groups…")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(catbirdTheme.text(.secondary))
