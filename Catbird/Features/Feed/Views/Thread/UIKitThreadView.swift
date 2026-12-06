@@ -1113,35 +1113,19 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   /// How far above the view's bottom edge the quick reply prompt should rest.
-  ///
-  /// - Parameters:
-  ///   - viewBounds: the thread view's bounds.
-  ///   - safeAreaBottom: the view's bottom safe-area inset, used when no tab bar
-  ///     covers the bottom of the view.
-  ///   - tabBarFrame: the visible tab bar's frame in the view's coordinates, if any.
-  ///   - minimumInset: the window's own bottom inset (home indicator), so the
-  ///     prompt never sits in the home indicator area.
-  /// - Returns: when a tab bar sits along the bottom of the view, the smaller of
-  ///   the safe area and the distance to the tab bar's top edge; otherwise the
-  ///   safe area. Never less than `minimumInset`.
+  /// See `TabBarClearance.bottomInset`.
   static func composePromptBottomInset(
     viewBounds: CGRect,
     safeAreaBottom: CGFloat,
     tabBarFrame: CGRect?,
     minimumInset: CGFloat
   ) -> CGFloat {
-    let fallback = max(0, safeAreaBottom)
-    guard let tabBarFrame, !tabBarFrame.isEmpty, !tabBarFrame.isNull,
-          !viewBounds.isEmpty else { return fallback }
-    // Only a bar along the bottom of the view counts. iPad shows its tab bar at
-    // the top, and a bar that has slid off screen covers nothing.
-    guard tabBarFrame.midY > viewBounds.midY,
-          tabBarFrame.minY < viewBounds.maxY,
-          tabBarFrame.intersects(viewBounds) else { return fallback }
-    // Whichever of the two sits lower is right: an inflated safe area and an
-    // inflated tab bar frame both only ever push the prompt up.
-    let occluded = viewBounds.maxY - tabBarFrame.minY
-    return max(min(occluded, fallback), max(0, minimumInset))
+    TabBarClearance.bottomInset(
+      viewBounds: viewBounds,
+      safeAreaBottom: safeAreaBottom,
+      tabBarFrame: tabBarFrame,
+      minimumInset: minimumInset
+    )
   }
 
   /// The tab bar covering the bottom of this view, in the view's coordinates.
