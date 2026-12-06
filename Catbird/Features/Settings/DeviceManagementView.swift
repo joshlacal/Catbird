@@ -195,13 +195,21 @@ struct DeviceManagementView: View {
         .sheet(isPresented: $isShowingRevocationReport) {
             if let receipt = viewModel.revocationReceipt {
                 DeviceRevocationReceiptSheet(receipt: receipt) {
-                    guard let generation = receipt.recoveryGeneration, generation > 0,
-                          let coordinator = await appState.getOrOpenMLSCoordinator() else {
-                        return false
+                    let coordinator: MLSClientCoordinator?
+                    if receipt.changedRecoveryMaterial {
+                        guard let opened = await appState.getOrOpenMLSCoordinator() else { return false }
+                        coordinator = opened
+                    } else {
+                        coordinator = nil
                     }
                     guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
                         expected: receipt, nativeAcknowledger: {
-                            _ = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+                            guard let coordinator else { return }
+                            _ = try await AppState.acknowledgeDeviceRevocationGeneration(
+                                for: receipt,
+                                acknowledge: { try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: $0) },
+                                currentStatus: { try await coordinator.labyrinthStatus() }
+                            )
                         }
                     ) else {
                         return false

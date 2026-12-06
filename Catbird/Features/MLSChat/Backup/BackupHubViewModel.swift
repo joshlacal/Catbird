@@ -1274,22 +1274,29 @@ final class BackupHubViewModel {
     _ receipt: AppState.PendingMLSDeviceRevocationReceipt,
     appState: AppState?
   ) async -> Bool {
-    guard let coordinator, let generation = receipt.recoveryGeneration, generation > 0 else {
+    guard let coordinator else {
       return false
     }
     var acknowledgedStatus: LabyrinthBackupStatus?
+    let confirmGeneration: @MainActor () async throws -> LabyrinthBackupStatus? = {
+      try await AppState.acknowledgeDeviceRevocationGeneration(
+        for: receipt,
+        acknowledge: { try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: $0) },
+        currentStatus: { try await coordinator.labyrinthStatus() }
+      )
+    }
     if let appState {
       guard await appState.acknowledgePendingMLSDeviceRevocationReceipt(
         expected: receipt,
         nativeAcknowledger: {
-          acknowledgedStatus = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+          acknowledgedStatus = try await confirmGeneration()
         }
       ) else {
         return false
       }
     } else {
       do {
-        acknowledgedStatus = try await coordinator.acknowledgeRecoveryGeneration(expectedGeneration: generation)
+        acknowledgedStatus = try await confirmGeneration()
         guard try AppState.loadPendingMLSDeviceRevocationReceipt(
           forDID: coordinator.accountDid,
           backend: keychainBackend,
@@ -1305,7 +1312,9 @@ final class BackupHubViewModel {
         return false
       }
     }
-    status = acknowledgedStatus
+    if let acknowledgedStatus {
+      status = acknowledgedStatus
+    }
     revocationReceipt = nil
     await refreshRecoveryMaterial(appState: appState)
     return true
