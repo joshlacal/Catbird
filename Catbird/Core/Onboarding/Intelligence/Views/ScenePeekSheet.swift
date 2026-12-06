@@ -19,6 +19,7 @@ struct ScenePeekSheet: View {
   let onClose: () -> Void
 
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var theme
   /// Profiles opened from account rows push here, so the sheet (and every selection in it)
   /// stays put underneath and Back returns to the preview.
@@ -67,11 +68,23 @@ struct ScenePeekSheet: View {
           destination,
           path: $path,
           appState: appState,
-          selectedTab: .constant(0)
+          selectedTab: tabRoutingBinding
         )
       }
     }
     .accessibilityIdentifier("intel.peek.sheet")
+  }
+
+  private var tabRoutingBinding: Binding<Int> {
+    let nav = sceneContext?.navigationManager ?? appState.navigationManager
+    return Binding(
+      get: { nav.currentTabIndex },
+      set: { newTab in
+        onClose()
+        nav.updateCurrentTab(newTab)
+        nav.tabSelection?(newTab)
+      }
+    )
   }
 
   private var headerCard: some View {

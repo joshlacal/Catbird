@@ -258,11 +258,9 @@ struct NavigationHandler {
         .id("listManager")
 
     case .listDiscovery:
-      ListDiscoveryView()
-        .navigationTitle(Text("Discover Lists", comment: "Navigation bar title for browsing community lists."))
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
+      ListsManagerView()
+        .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
+        .modifier(NavigationBarLargeTitleModifier())
         .id("listDiscovery")
 
     case .listFeed(let listURI):
@@ -551,5 +549,15 @@ public struct StarterPackShortResolverView: View {
       && context.accountDID == appState.userDID
       && appState.isAuthenticated
       && !Task.isCancelled
+  }
+}
+
+private struct NavigationBarLargeTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.large)
+    #else
+    content
+    #endif
   }
 }

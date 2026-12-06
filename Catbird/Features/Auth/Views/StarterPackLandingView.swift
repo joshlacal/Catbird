@@ -18,9 +18,34 @@ public struct StarterPackLandingView: View {
     @State private var totalMemberCount: Int = 0
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
-    @State private var showSignupSheet: Bool = false
-    @State private var showLoginSheet: Bool = false
+    @State private var activeSheet: LandingSheet?
+    @State private var pendingAuthAfterAgreement: PendingAuthSheet?
+    @AppStorage(CommunityStandards.acceptedAgreementVersionKey) private var acceptedAgreementVersion = 0
     private let logger = Logger(subsystem: "blue.catbird", category: "StarterPackLandingView")
+
+    private enum PendingAuthSheet: Hashable {
+        case signup
+        case login
+
+        var authMode: LoginView.AuthMode {
+            switch self {
+            case .signup: return .signup
+            case .login: return .login
+            }
+        }
+    }
+
+    private enum LandingSheet: Identifiable {
+        case communityStandards(next: PendingAuthSheet)
+        case login(PendingAuthSheet)
+
+        var id: String {
+            switch self {
+            case .communityStandards(let next): return "communityStandards-\(next)"
+            case .login(let target): return "login-\(target)"
+            }
+        }
+    }
     
     public init(flowID: UUID = UUID(), starterPackURI: ATProtocolURI, onDismiss: (() -> Void)? = nil) {
         self.flowID = flowID
@@ -49,9 +74,7 @@ public struct StarterPackLandingView: View {
                 }
             }
             .navigationTitle("Starter Pack")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .modifier(StarterPackLandingInlineTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") {
@@ -59,13 +82,29 @@ public struct StarterPackLandingView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showSignupSheet) {
-                LoginView(initialAuthMode: .signup, isPresentedModally: true)
-                    .environment(appStateManager)
-            }
-            .sheet(isPresented: $showLoginSheet) {
-                LoginView(initialAuthMode: .login, isPresentedModally: true)
-                    .environment(appStateManager)
+            .sheet(item: $activeSheet, onDismiss: {
+                if let next = pendingAuthAfterAgreement {
+                    pendingAuthAfterAgreement = nil
+                    activeSheet = .login(next)
+                }
+            }) { sheet in
+                switch sheet {
+                case .communityStandards(let next):
+                    CommunityStandardsAgreementView(
+                        onAgree: {
+                            CommunityStandards.recordAcceptanceBeforeSignIn()
+                            pendingAuthAfterAgreement = next
+                            activeSheet = nil
+                        },
+                        onCancel: {
+                            pendingAuthAfterAgreement = nil
+                            activeSheet = nil
+                        }
+                    )
+                case .login(let target):
+                    LoginView(initialAuthMode: target.authMode, isPresentedModally: true)
+                        .environment(appStateManager)
+                }
             }
             .onChange(of: appStateManager.lifecycle) { _, newLifecycle in
                 if newLifecycle.isAuthenticated {
@@ -77,6 +116,7 @@ public struct StarterPackLandingView: View {
                 await fetchStarterPack()
             }
         }
+        .modifier(StarterPackLandingSheetSizingModifier())
     }
     
     // MARK: - Main Content View
@@ -332,18 +372,26 @@ public struct StarterPackLandingView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
-            VStack(spacing: 12) {
-                Button(action: signupWithoutPackAction) {
-                    Text("Create an account without this starter pack")
-                        .appFont(AppTextRole.headline)
+            VStack(spacing: Space.md) {
+                Button {
+                    Task {
+                        await fetchStarterPack()
+                    }
+                } label: {
+                    Text("Try Again", comment: "Button retrying loading a starter pack that failed to load.")
                 }
                 .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+                .accessibilityIdentifier("starterPack.retry")
+
+                Button(action: signupWithoutPackAction) {
+                    Text("Create an account without this starter pack")
+                }
+                .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
                 
                 Button("Back") {
                     handleDismiss()
                 }
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
             }
             .padding(.horizontal, 32)
             .padding(.top, 12)
@@ -387,7 +435,7 @@ public struct StarterPackLandingView: View {
         )
         StarterPackOnboardingManager.shared.setPendingContext(pending)
         logger.info("Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
-        showSignupSheet = true
+        presentAuthFlow(.signup)
     }
     private func signinWithPackAction() {
         guard let pack = starterPack else { return }
@@ -411,13 +459,21 @@ public struct StarterPackLandingView: View {
         )
         StarterPackOnboardingManager.shared.setPendingContext(pending)
         logger.info("Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
-        showLoginSheet = true
+        presentAuthFlow(.login)
     }
 
     private func signupWithoutPackAction() {
         StarterPackOnboardingManager.shared.clearPendingContext()
         logger.info("Cleared pending starter pack context; proceeding to standard signup")
-        showSignupSheet = true
+        presentAuthFlow(.signup)
+    }
+
+    private func presentAuthFlow(_ target: PendingAuthSheet) {
+        if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
+            activeSheet = .login(target)
+        } else {
+            activeSheet = .communityStandards(next: target)
+        }
     }
     
     // MARK: - Data Fetching
@@ -472,5 +528,25 @@ public struct StarterPackLandingView: View {
                 StarterPackOnboardingManager.shared.clearPendingContext()
             }
         }
+    }
+}
+
+private struct StarterPackLandingInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.navigationBarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
+    }
+}
+
+private struct StarterPackLandingSheetSizingModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 620)
+        #else
+        content
+        #endif
     }
 }

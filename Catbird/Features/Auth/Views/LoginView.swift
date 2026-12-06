@@ -27,6 +27,7 @@ struct LoginView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.skyAnimationPaused) private var skyAnimationPaused
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var catbirdTheme
 
     /// Shared static fallback so text field shake animations do not allocate a new
     /// AppSettings model and observers on every keystroke when signed out.
@@ -67,6 +68,8 @@ struct LoginView: View {
     @State private var showDebugInfo = false
     @State private var biometricAuthAvailable = false
     @State private var showSavedAccounts = false
+    @State private var hasEnteredSignedOutAccountSwitcher = false
+    @State private var expiredSessionHandle: String?
     @State private var authModeAwaitingAgreement: AuthMode?
     @AppStorage(CommunityStandards.acceptedAgreementVersionKey) private var acceptedAgreementVersion = 0
     
@@ -95,6 +98,7 @@ struct LoginView: View {
         case login
         case signup
         case advanced
+        case expiredSession
     }
     
     enum Field: Hashable {
@@ -108,7 +112,44 @@ struct LoginView: View {
     // Logger
     private let logger = Logger(subsystem: "blue.catbird", category: "Auth")
     
+    private var shouldPresentEmbeddedAccountSwitcher: Bool {
+        guard !isAddingNewAccount,
+              !isPresentedModally,
+              StarterPackOnboardingManager.shared.pendingContext == nil,
+              authMode == .selection,
+              !isLoggingIn else {
+            return false
+        }
+        // Keep the signed-out account switcher mounted once entered while accounts exist
+        // so in-flight switches or re-authentication owned by the switcher aren't torn down.
+        if hasEnteredSignedOutAccountSwitcher {
+            return appStateManager.authentication.hasRegisteredAccounts
+        }
+        return appStateManager.authentication.hasRegisteredAccounts
+            && appStateManager.authentication.expiredAccountInfo == nil
+            && appStateManager.authentication.pendingAuthAlert == nil
+    }
+
     var body: some View {
+        Group {
+            if shouldPresentEmbeddedAccountSwitcher {
+                AccountSwitcherView(showsDismissButton: false)
+                    .environment(appStateManager)
+                    .onAppear {
+                        hasEnteredSignedOutAccountSwitcher = true
+                    }
+                    .onChange(of: appStateManager.authentication.hasRegisteredAccounts) { _, hasAccounts in
+                        if !hasAccounts {
+                            hasEnteredSignedOutAccountSwitcher = false
+                        }
+                    }
+            } else {
+                loginFlowBody
+            }
+        }
+    }
+
+    private var loginFlowBody: some View {
         GeometryReader { geometry in
             ZStack {
                 SkyView(animated: !reduceMotion && scenePhase == .active && !isLoggingIn && !showSavedAccounts && !skyAnimationPaused && (isPresentedModally || StarterPackOnboardingManager.shared.activeFlowID == nil))
@@ -181,6 +222,11 @@ struct LoginView: View {
                             authSelectionButtons
                                 .frame(maxWidth: min(geometry.size.width * 0.9, 400))
                         }
+
+                        // Expired Session Mode - Explicit status with cancel and switch escapes
+                        if authMode == .expiredSession {
+                            expiredSessionSection(geometry: geometry)
+                        }
                         
                         // Username field (for login mode)
                         if authMode == .login {
@@ -229,15 +275,15 @@ struct LoginView: View {
                         }
 
                         // Action button
-                        if authMode != .selection {
+                        if authMode != .selection && authMode != .expiredSession {
                             actionButtonView(geometry: geometry)
                         }
                     }
                     .padding(.horizontal)
                     .opacity(launchHandoffProgress)
                     
-                    // Error Display
-                    if let errorMessage = error {
+                    // Error Display (expiredSession renders errors inline inside its own card)
+                    if let errorMessage = error, authMode != .expiredSession {
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.3)) {
                             HStack {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -444,52 +490,197 @@ struct LoginView: View {
                 await appStateManager.authentication.refreshAvailableAccounts()
             }
 
-            // If there's an expired account, automatically start re-authentication
-            // BUT: Skip this if we're explicitly adding a new account (not re-authenticating)
-            // ALSO: Skip if already authenticating to prevent loops
-            if let expiredAccount = appStateManager.authentication.expiredAccountInfo,
-               !hasStartedReAuthentication,
-               !isLoggingIn,
-               !isAddingNewAccount,
-               !appStateManager.authentication.state.isAuthenticating {
-                guard let loginHandle = expiredAccount.loginHandle else {
-                    logger.warning("Expired account has no saved handle; waiting for manual username entry")
-                    focusedField = .username
-                    return
-                }
-                
-                logger.info("Expired account detected, automatically starting re-authentication")
-                handle = loginHandle
-                hasStartedReAuthentication = true
-                await startReAuthenticationForExpiredAccount(expiredAccount)
+            // If there's an expired account, switch out of `.selection` into an explicit
+            // expired-session view (or manual `.login` if no handle was cached).
+            if let expiredAccount = appStateManager.authentication.expiredAccountInfo {
+                await handleExpiredAccountIfNeeded(expiredAccount)
             }
         }
         .onChange(of: appStateManager.authentication.expiredAccountInfo?.did) { oldValue, newValue in
             // React to expiredAccountInfo changes - trigger re-authentication when it's newly set
             // This handles the case where the user is logged out due to session expiry while using the app
-            guard let newDID = newValue,
+            guard newValue != nil,
                   oldValue == nil, // Only trigger when newly set (nil -> value)
-                  let expiredAccount = appStateManager.authentication.expiredAccountInfo,
-                  !hasStartedReAuthentication,
-                  !isLoggingIn,
-                  !isAddingNewAccount,
-                  !appStateManager.authentication.state.isAuthenticating else {
+                  let expiredAccount = appStateManager.authentication.expiredAccountInfo else {
                 return
             }
-            
-            guard let loginHandle = expiredAccount.loginHandle else {
-                logger.warning("Expired account info changed for DID \(newDID), but no saved handle is available")
-                focusedField = .username
-                return
+
+            Task {
+                await handleExpiredAccountIfNeeded(expiredAccount)
             }
-            
-            logger.info("Expired account info changed (DID: \(newDID)), automatically starting re-authentication")
+        }
+    }
+
+    @MainActor
+    private func handleExpiredAccountIfNeeded(_ expiredAccount: AuthenticationManager.AccountInfo) async {
+        guard !hasStartedReAuthentication,
+              !isLoggingIn,
+              !isAddingNewAccount,
+              !appStateManager.authentication.state.isAuthenticating else {
+            return
+        }
+
+        if let loginHandle = expiredAccount.loginHandle, !loginHandle.isEmpty {
+            logger.info("Expired account detected, switching to expired-session recovery for @\(loginHandle)")
             handle = loginHandle
+            expiredSessionHandle = loginHandle
+            authMode = .expiredSession
+            hasStartedReAuthentication = true
+            await startReAuthenticationForExpiredAccount(expiredAccount)
+        } else {
+            logger.warning("Expired account has no saved handle; entering manual login and focusing handle field")
+            expiredSessionHandle = nil
+            authMode = .login
+            error = String(
+                localized: "Your session expired. Enter your handle to sign in again.",
+                comment: "Message shown on sign-in screen when an expired account has no saved handle."
+            )
+            focusedField = .username
+        }
+    }
+
+    private func expiredSessionSection(geometry: GeometryProxy) -> some View {
+        let displayHandle = expiredSessionHandle
+            ?? appStateManager.authentication.expiredAccountInfo?.loginHandle
+            ?? (handle.isEmpty ? nil : handle)
+
+        return VStack(alignment: .leading, spacing: Space.md) {
+            HStack(spacing: Space.sm) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .catbirdSymbol(.inline)
+                    .foregroundStyle(catbirdTheme.semantic(.warning))
+                Text(
+                    displayHandle.map {
+                        String(
+                            localized: "Session Expired for @\($0)",
+                            comment: "Heading shown when a saved account's session expired. Placeholder is the account handle."
+                        )
+                    } ?? String(
+                        localized: "Session Expired",
+                        comment: "Heading shown when a saved account's session expired and no handle is known."
+                    )
+                )
+                .appFont(AppTextRole.headline)
+                .foregroundStyle(catbirdTheme.text(.primary))
+            }
+
+            if isLoggingIn {
+                HStack(spacing: Space.sm) {
+                    ProgressView()
+                        .controlSize(.small)
+
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text(authModeActionText())
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(catbirdTheme.text(.primary))
+
+                        let progressText = loginProgressDescription()
+                        if !progressText.isEmpty {
+                            Text(progressText)
+                                .appFont(AppTextRole.caption)
+                                .foregroundStyle(catbirdTheme.text(.secondary))
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        cancelExpiredSessionReauthentication()
+                    } label: {
+                        Text("Cancel")
+                    }
+                    .buttonStyle(.catbird(.muted, size: .sm))
+                    .accessibilityIdentifier("login.expired.cancel")
+                }
+            } else {
+                Text(
+                    error ?? String(
+                        localized: "Sign in again to continue using this account, or switch to another saved account.",
+                        comment: "Subtitle on the expired session recovery card."
+                    )
+                )
+                .appFont(AppTextRole.callout)
+                .foregroundStyle(error != nil ? catbirdTheme.semantic(.danger) : catbirdTheme.text(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    retryExpiredSessionSignIn()
+                } label: {
+                    Text("Sign In Again")
+                }
+                .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
+                .accessibilityIdentifier("login.expired.signInAgain")
+            }
+
+            HStack(spacing: Space.sm) {
+                if !isAddingNewAccount && appStateManager.authentication.hasRegisteredAccounts {
+                    Button {
+                        if isLoggingIn {
+                            cancelExpiredSessionReauthentication()
+                        }
+                        showSavedAccounts = true
+                    } label: {
+                        Text("Switch Account")
+                    }
+                    .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+                    .accessibilityIdentifier("login.expired.switchAccount")
+                }
+
+                Button {
+                    exitExpiredSessionToSelection()
+                } label: {
+                    Text("Use Another Account")
+                }
+                .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
+                .accessibilityIdentifier("login.expired.useAnother")
+            }
+        }
+        .padding(Space.lg)
+        .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
+        .catbirdCard(.panel, radius: .lg)
+    }
+
+    private func cancelExpiredSessionReauthentication() {
+        cancelAuthenticationTaskAndPendingAttempt()
+        isLoggingIn = false
+        loginProgress = .idle
+        hasStartedReAuthentication = false
+        authenticationCancelled = true
+        appStateManager.authentication.resetError()
+    }
+
+    private func retryExpiredSessionSignIn() {
+        error = nil
+        authenticationCancelled = false
+        if let expiredAccount = appStateManager.authentication.expiredAccountInfo,
+           let loginHandle = expiredAccount.loginHandle,
+           !loginHandle.isEmpty {
+            handle = loginHandle
+            expiredSessionHandle = loginHandle
             hasStartedReAuthentication = true
             Task {
                 await startReAuthenticationForExpiredAccount(expiredAccount)
             }
+        } else if !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            authMode = .login
+            handleLogin()
+        } else {
+            authMode = .login
+            focusedField = .username
         }
+    }
+
+    private func exitExpiredSessionToSelection() {
+        if isLoggingIn {
+            cancelAuthenticationTaskAndPendingAttempt()
+            isLoggingIn = false
+            loginProgress = .idle
+        }
+        hasStartedReAuthentication = false
+        expiredSessionHandle = nil
+        appStateManager.authentication.clearExpiredAccountInfo()
+        appStateManager.authentication.resetError()
+        returnToSignInOptions()
     }
     
     // MARK: - Navigation
@@ -502,12 +693,18 @@ struct LoginView: View {
     private var loginToolbar: some ToolbarContent {
         if authMode != .selection {
             ToolbarItem(placement: .navigation) {
-                Button(action: returnToSignInOptions) {
+                Button(action: {
+                    if authMode == .expiredSession {
+                        exitExpiredSessionToSelection()
+                    } else {
+                        returnToSignInOptions()
+                    }
+                }) {
                     Label("Back", systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44)
                 }
-                .disabled(isLoggingIn)
+                .disabled(isLoggingIn && authMode != .expiredSession)
                 .accessibilityIdentifier("login.back")
             }
         }
@@ -1028,7 +1225,7 @@ struct LoginView: View {
             handleSignup()
         case .advanced:
             handleAdvancedSignup()
-        case .selection:
+        case .selection, .expiredSession:
             break // Should never happen
         }
     }
@@ -1090,7 +1287,7 @@ struct LoginView: View {
     
     private func authModeActionText() -> String {
         switch authMode {
-        case .login:
+        case .login, .expiredSession:
             return String(localized: "Signing in…", comment: "Status label shown while signing in to an account.")
         case .signup:
             return String(localized: "Creating account…", comment: "Status label shown while creating a new account.")
@@ -1129,7 +1326,7 @@ struct LoginView: View {
     
     private func authModeActionButtonText() -> String {
         switch authMode {
-        case .login:
+        case .login, .expiredSession:
             return String(localized: "Sign In", comment: "Action button to submit handle and sign in.")
         case .signup:
             let providerName = (providerChoice.provider ?? .bluesky).name
@@ -1143,7 +1340,7 @@ struct LoginView: View {
     
     private func authModeActionIcon() -> String {
         switch authMode {
-        case .login:
+        case .login, .expiredSession:
             return "bird.fill"
         case .signup:
             return "person.badge.plus.fill"
@@ -1162,7 +1359,7 @@ struct LoginView: View {
             return false // Always enabled for signup with default PDS
         case .advanced:
             return pdsURL.isEmpty || !isValidURL(pdsURL)
-        case .selection:
+        case .selection, .expiredSession:
             return false // Should never be used
         }
     }
@@ -1355,8 +1552,13 @@ struct LoginView: View {
     
     private func startReAuthenticationForExpiredAccount(_ expiredAccount: AuthenticationManager.AccountInfo) async {
         reauthenticationTargetDID = expiredAccount.did
-        guard expiredAccount.loginHandle != nil else {
+        guard let loginHandle = expiredAccount.loginHandle, !loginHandle.isEmpty else {
             logger.warning("Cannot automatically re-authenticate expired account without a saved handle")
+            authMode = .login
+            error = String(
+                localized: "Your session expired. Enter your handle to sign in again.",
+                comment: "Message shown on sign-in screen when an expired account has no saved handle."
+            )
             focusedField = .username
             hasStartedReAuthentication = false
             isLoggingIn = false
@@ -1364,7 +1566,10 @@ struct LoginView: View {
             return
         }
 
-        logger.info("Starting re-authentication for expired account: \(expiredAccount.loginHandle ?? expiredAccount.did)")
+        handle = loginHandle
+        expiredSessionHandle = loginHandle
+        authMode = .expiredSession
+        logger.info("Starting re-authentication for expired account: \(loginHandle)")
 
         // Cancel any existing authentication task
         authenticationTask?.cancel()

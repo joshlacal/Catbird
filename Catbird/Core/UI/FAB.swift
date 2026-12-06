@@ -57,12 +57,15 @@ struct FAB: View {
   let showDraftsAction: () -> Void
   let takePhotoAction: () -> Void
   let recordVideoAction: () -> Void
+  let isEditingSavedDraft: Bool
+  let revertDraftAction: (() -> Void)?
   let clearDraftAction: (() -> Void)?
 
   @Environment(\.colorScheme) var colorScheme
   @Environment(\.catbirdTheme) private var theme
-  // Namespace for matched zoom transitions to the composer (provided by ContentView)
+  // Namespace for matched zoom transitions to the composer (provided by SceneNavigationHost)
   @Environment(\.composerTransitionNamespace) private var composerNamespace
+  @State private var showingClearDraftConfirmation = false
 
   static let circleSize: CGFloat = 62
   static let edgeInset: CGFloat = Space.xl
@@ -78,6 +81,8 @@ struct FAB: View {
     showDraftsAction: @escaping () -> Void,
     takePhotoAction: @escaping () -> Void,
     recordVideoAction: @escaping () -> Void,
+    isEditingSavedDraft: Bool = false,
+    revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil
   ) {
     self.composeAction = composeAction
@@ -88,6 +93,8 @@ struct FAB: View {
     self.showDraftsAction = showDraftsAction
     self.takePhotoAction = takePhotoAction
     self.recordVideoAction = recordVideoAction
+    self.isEditingSavedDraft = isEditingSavedDraft
+    self.revertDraftAction = revertDraftAction
     self.clearDraftAction = clearDraftAction
   }
 
@@ -121,11 +128,29 @@ struct FAB: View {
       }
       .padding(buttonInsets)
     }
-    #if os(iOS)
-    // The button layer spans the tab content down to its bottom safe-area edge,
-    // which can settle a tab bar's height too high; rest it on the bar itself.
-    .restsOnTabBar()
-    #endif
+    .modifier(FABRestOnTabBarModifier())
+    .confirmationDialog(
+      clearDraftConfirmationTitle,
+      isPresented: $showingClearDraftConfirmation,
+      titleVisibility: .visible
+    ) {
+      if isEditingSavedDraft, let revertDraftAction {
+        Button("Revert Changes (Keep Saved Draft)") {
+          revertDraftAction()
+        }
+      }
+      if let clearDraftAction {
+        Button(
+          isEditingSavedDraft ? "Delete Saved Draft" : "Clear Draft",
+          role: .destructive
+        ) {
+          clearDraftAction()
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(clearDraftConfirmationMessage)
+    }
   }
 
   /// Shared with Messages: spacing inside the native tab-content boundary.
@@ -177,11 +202,11 @@ struct FAB: View {
     }
 
     // Only offered while a working draft exists. Destructive, so it sits
-    // below a divider, away from the creation actions.
-    if hasMinimizedComposer, let clearDraftAction {
+    // below a divider, away from the creation actions and confirms before deleting.
+    if hasMinimizedComposer, clearDraftAction != nil {
       Divider()
       Button(role: .destructive) {
-        clearDraftAction()
+        showingClearDraftConfirmation = true
       } label: {
         Label {
           Text("Clear Draft", comment: "Destructive floating action button menu item to discard current minimized post draft.")
@@ -274,15 +299,72 @@ struct FAB: View {
       : String(localized: "Compose post", comment: "Accessibility label on compose floating button.")
   }
 
+  private var clearDraftConfirmationTitle: String {
+    isEditingSavedDraft
+      ? String(localized: "Discard Draft Changes?", comment: "Confirmation dialog title when clearing a minimized draft backed by a saved draft.")
+      : String(localized: "Clear Draft?", comment: "Confirmation dialog title when clearing a minimized post draft.")
+  }
+
+  private var clearDraftConfirmationMessage: String {
+    if isEditingSavedDraft {
+      if ExperimentalSettings.shared.draftSyncEnabled {
+        return String(
+          localized: "You can revert your edits to keep the saved draft, or permanently delete it across your synced devices.",
+          comment: "Confirmation dialog message when clearing a synced saved draft from the floating action button."
+        )
+      }
+      return String(
+        localized: "You can revert your edits to keep the saved draft, or permanently delete it.",
+        comment: "Confirmation dialog message when clearing a saved draft from the floating action button."
+      )
+    }
+    return String(
+      localized: "Your unfinished post will be discarded.",
+      comment: "Confirmation dialog message when discarding an unsaved minimized draft."
+    )
+  }
+
   private var composeAccessibilityHint: String {
-    hasMinimizedComposer
-      ? String(localized: "Opens the post composer with your saved draft", comment: "Accessibility hint on compose floating button when a draft exists.")
-      : String(localized: "Opens the post composer", comment: "Accessibility hint on compose floating button.")
+    let hasCameraActions = availableQuickActions.contains(.takePhoto) || availableQuickActions.contains(.recordVideo)
+    if hasMinimizedComposer {
+      if hasCameraActions {
+        return String(
+          localized: "Opens your saved draft. Touch and hold for New Post, Drafts, Camera, or Clear Draft.",
+          comment: "Accessibility hint on compose floating button when a draft exists and camera actions are available."
+        )
+      }
+      return String(
+        localized: "Opens your saved draft. Touch and hold for New Post, Drafts, or Clear Draft.",
+        comment: "Accessibility hint on compose floating button when a draft exists."
+      )
+    }
+    if hasCameraActions {
+      return String(
+        localized: "Opens the post composer. Touch and hold for New Post, Drafts, or Camera.",
+        comment: "Accessibility hint on compose floating button when camera actions are available."
+      )
+    }
+    return String(
+      localized: "Opens the post composer. Touch and hold for New Post or Drafts.",
+      comment: "Accessibility hint on compose floating button."
+    )
   }
 
   private static func triggerTapHaptic() {
     #if os(iOS)
     PlatformHaptics.light()
+    #endif
+  }
+}
+
+private struct FABRestOnTabBarModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    // The button layer spans the tab content down to its bottom safe-area edge,
+    // which can settle a tab bar's height too high; rest it on the bar itself.
+    content.restsOnTabBar()
+    #else
+    content
     #endif
   }
 }

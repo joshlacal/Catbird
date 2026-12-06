@@ -166,6 +166,16 @@ public final class SceneOnboardingViewModel {
 
   // MARK: - Optional Taste Calibration & Rhythm Controls
 
+  private struct TasteTuneSnapshot {
+    let pace: BlueCatbirdOnboardingDefs.BundleControlsPace
+    let originalsOnlyForHeavyReposters: Bool
+    let swipeAnswers: [BlueCatbirdOnboardingDefs.CalibrationSwipeAnswer]
+    let activeDuelIndex: Int
+  }
+
+  @ObservationIgnored private var tasteTuneSnapshot: TasteTuneSnapshot?
+  public private(set) var didAutoSeedDefaultScenes: Bool = false
+
   public var isShowingTasteTuneSheet: Bool = false
   public private(set) var isLoadingSwipes: Bool = false
   public private(set) var calibrationCards: [BlueCatbirdOnboardingDefs.CalibrationSwipeCard] = []
@@ -717,9 +727,31 @@ public final class SceneOnboardingViewModel {
   private func seedDefaultScenesForQuickRerun(limit: Int) {
     guard orderedSelectedCommunityIds.isEmpty else { return }
     let candidates = warmStartCommunities.isEmpty ? featuredCommunities : warmStartCommunities
-    for community in candidates.prefix(limit) {
+    let seeded = Array(candidates.prefix(limit))
+    guard !seeded.isEmpty else { return }
+    for community in seeded {
       toggleCommunity(community)
     }
+    didAutoSeedDefaultScenes = !orderedSelectedCommunityIds.isEmpty
+  }
+
+  public func removeAutoSeededSceneAndRefresh(communityId: Int) async {
+    removeSelection(communityId: communityId)
+    if orderedSelectedCommunityIds.isEmpty {
+      didAutoSeedDefaultScenes = false
+      currentBeat = .explorer
+      return
+    }
+    if currentBeat == .calibration {
+      await loadCalibrationSwipes()
+    } else if currentBeat == .lineup {
+      await solveStartingLineup()
+    }
+  }
+
+  public func openTopicExplorerToAdjustSeededScenes() {
+    didAutoSeedDefaultScenes = false
+    currentBeat = .explorer
   }
 
   public func reloadInitialCatalog() async {
@@ -734,6 +766,8 @@ public final class SceneOnboardingViewModel {
     searchGeneration &+= 1
     currentBeat = .explorer
     visitedIntermediateBeat = false
+    didAutoSeedDefaultScenes = false
+    tasteTuneSnapshot = nil
     isShowingTasteTuneSheet = false
     errorBannerMessage = nil
     shouldFallbackToLegacySuggested = false
@@ -853,6 +887,9 @@ public final class SceneOnboardingViewModel {
 
   /// Toggles between 0 (unpicked) and 1 (picked). If boosted (2), tapping card body unpicks cleanly.
   public func toggleCommunity(_ community: BlueCatbirdIntelDefs.CommunitySummary) {
+    if currentBeat == .explorer {
+      didAutoSeedDefaultScenes = false
+    }
     rememberCommunity(community)
     let cid = community.communityId
     if selectionWeights[cid] != nil {
@@ -873,6 +910,9 @@ public final class SceneOnboardingViewModel {
 
   /// Cycles Heart-Boost: unpicked -> 2x boosted; 1x picked -> 2x boosted; 2x boosted -> 1x picked.
   public func toggleHeartBoost(for community: BlueCatbirdIntelDefs.CommunitySummary) {
+    if currentBeat == .explorer {
+      didAutoSeedDefaultScenes = false
+    }
     rememberCommunity(community)
     let cid = community.communityId
     let current = selectionWeights[cid] ?? 0
@@ -891,6 +931,9 @@ public final class SceneOnboardingViewModel {
   }
 
   public func removeSelection(communityId: Int) {
+    if currentBeat == .explorer {
+      didAutoSeedDefaultScenes = false
+    }
     selectionWeights.removeValue(forKey: communityId)
     orderedSelectedCommunityIds.removeAll { $0 == communityId }
     if errorBannerMessage == Self.maxScenesBannerMessage {
@@ -1176,13 +1219,31 @@ public final class SceneOnboardingViewModel {
   }
 
   public func openOptionalTasteTuneSheet() async {
+    tasteTuneSnapshot = TasteTuneSnapshot(
+      pace: pace,
+      originalsOnlyForHeavyReposters: originalsOnlyForHeavyReposters,
+      swipeAnswers: swipeAnswers,
+      activeDuelIndex: activeDuelIndex
+    )
     isShowingTasteTuneSheet = true
     if calibrationCards.isEmpty && !currentSelectionsPayload.isEmpty {
       await loadCalibrationSwipes()
     }
   }
 
+  public func cancelOptionalTasteTuneSheet() {
+    if let snapshot = tasteTuneSnapshot {
+      pace = snapshot.pace
+      originalsOnlyForHeavyReposters = snapshot.originalsOnlyForHeavyReposters
+      swipeAnswers = snapshot.swipeAnswers
+      activeDuelIndex = snapshot.activeDuelIndex
+    }
+    tasteTuneSnapshot = nil
+    isShowingTasteTuneSheet = false
+  }
+
   public func closeOptionalTasteTuneSheetAndRefresh() async {
+    tasteTuneSnapshot = nil
     isShowingTasteTuneSheet = false
     if currentBeat == .lineup && !currentSelectionsPayload.isEmpty {
       await solveStartingLineup()
@@ -1379,18 +1440,26 @@ public final class SceneOnboardingViewModel {
     await solveStartingLineup()
   }
 
-  public func goBackOneBeat() {
+  public var previousBeat: Beat? {
     switch currentBeat {
-    case .explorer:
-      break
+    case .explorer, .celebration:
+      nil
     case .calibration:
-      currentBeat = .explorer
+      .explorer
     case .preview:
-      currentBeat = .calibration
+      .calibration
     case .lineup:
-      currentBeat = visitedIntermediateBeat ? .preview : .explorer
-    case .celebration:
-      break
+      visitedIntermediateBeat ? .preview : .explorer
+    }
+  }
+
+  public var previousBeatTitle: String {
+    previousBeat?.title ?? Beat.explorer.title
+  }
+
+  public func goBackOneBeat() {
+    if let target = previousBeat {
+      currentBeat = target
     }
   }
 

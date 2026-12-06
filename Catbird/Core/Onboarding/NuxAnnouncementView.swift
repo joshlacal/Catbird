@@ -6,10 +6,8 @@ struct NuxAnnouncementView: View {
     let nuxID: NuxID
     let onDismiss: () -> Void
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
 
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-    @State private var pendingAction: CompletionAction?
     init(nuxID: NuxID, onDismiss: @escaping () -> Void) {
         self.nuxID = nuxID
         self.onDismiss = onDismiss
@@ -17,7 +15,7 @@ struct NuxAnnouncementView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
+            VStack(spacing: Space.xl) {
                 Spacer()
 
                 // Icon / Illustration
@@ -27,56 +25,34 @@ struct NuxAnnouncementView: View {
                         .frame(width: 100, height: 100)
 
                     Image(systemName: iconName)
-                        .font(.system(size: 48, weight: .regular))
+                        .appFont(size: 48, weight: .regular, relativeTo: .largeTitle)
                         .foregroundStyle(iconGradient)
                 }
 
                 // Title & Description
-                VStack(spacing: 10) {
+                VStack(spacing: Space.sm) {
                     Text(title)
-                        .appFont(AppTextRole.title2)
-                        .fontWeight(.bold)
+                        .appFont(AppTextRole.title2.weight(.bold))
+                        .foregroundStyle(theme.text(.primary))
                         .multilineTextAlignment(.center)
 
                     Text(description)
                         .appFont(AppTextRole.body)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(theme.text(.secondary))
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, Space.sm)
                 }
 
                 Spacer()
 
-                // Inline Error
-                if let errorMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(errorMessage)
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.red)
-                            .multilineTextAlignment(.leading)
-                        Spacer()
-                        Button {
-                            retryCompletion()
-                        } label: {
-                            Text("Try Again", comment: "Button retrying saving the feature announcement dismissal.")
-                        }
-                        .buttonStyle(.catbird(.tonal, size: .sm))
-                    }
-                    .padding(10)
-                    .catbirdCard(.notice(.error))
-                }
-
                 // Actions
-                VStack(spacing: 12) {
+                VStack(spacing: Space.md) {
                     Button {
                         completeAndPerformFeatureAction()
                     } label: {
                         Text(actionButtonTitle)
                     }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isSaving && pendingAction == .performFeature))
-                    .disabled(isSaving && pendingAction != .performFeature)
+                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
 
                     Button {
                         completeAndDismiss()
@@ -84,27 +60,23 @@ struct NuxAnnouncementView: View {
                         Text("Got It", comment: "Button acknowledging and dismissing a feature announcement sheet.")
                     }
                     .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
-                    .disabled(isSaving)
                 }
             }
-            .padding(24)
+            .padding(Space.xl)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
                         completeAndDismiss()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .appFont(size: 20, weight: .regular, relativeTo: .body)
-                            .foregroundColor(.secondary)
+                            .catbirdSymbol(.toolbar)
+                            .foregroundStyle(theme.text(.secondary))
                     }
                     .accessibilityLabel(Text("Close", comment: "Accessibility label for the button closing a feature announcement sheet."))
-                    .disabled(isSaving)
                 }
             }
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(isSaving)
+        .modifier(NuxAnnouncementSheetSizingModifier())
     }
 
     private enum CompletionAction {
@@ -170,10 +142,6 @@ struct NuxAnnouncementView: View {
         }
     }
 
-    private func retryCompletion() {
-        performCompletion(action: pendingAction ?? .dismiss)
-    }
-
     private func completeAndDismiss() {
         performCompletion(action: .dismiss)
     }
@@ -183,32 +151,18 @@ struct NuxAnnouncementView: View {
     }
 
     private func performCompletion(action: CompletionAction) {
-        guard !isSaving else { return }
-        isSaving = true
-        errorMessage = nil
-        pendingAction = action
+        // Dismiss immediately even offline so a flaky network never traps the user.
+        appState.nuxPresenter.markLocallyDismissed(nuxID)
+        onDismiss()
 
+        if action == .performFeature {
+            navigateToFeature()
+        }
+
+        let preferencesManager = appState.preferencesManager
+        let nuxRawValue = nuxID.rawValue
         Task { @MainActor in
-            do {
-                try await appState.preferencesManager.setNuxCompleted(nuxID.rawValue, completed: true)
-                isSaving = false
-                onDismiss()
-
-                if action == .performFeature {
-                    navigateToFeature()
-                }
-            } catch {
-                // Roll back local SwiftData state so failed sync does not falsely suppress NUX
-                if let prefs = try? await appState.preferencesManager.getPreferences() {
-                    prefs.setNuxCompleted(nuxID.rawValue, completed: false)
-                    try? await appState.preferencesManager.savePreferences(prefs)
-                }
-                errorMessage = UserFacingError.message(
-                    for: error,
-                    action: String(localized: "save this", comment: "Action phrase when saving a feature announcement state.")
-                )
-                isSaving = false
-            }
+            try? await preferencesManager.setNuxCompleted(nuxRawValue, completed: true)
         }
     }
 
@@ -224,14 +178,30 @@ struct NuxAnnouncementView: View {
                 context.presentPostComposer()
             }
         case .bookmarksAnnouncement:
-            sceneContext.navigationManager.navigate(to: .bookmarks)
+            sceneContext.navigationManager.updateCurrentTab(0)
+            sceneContext.navigationManager.tabSelection?(0)
+            sceneContext.navigationManager.navigate(to: .bookmarks, in: 0)
         case .groupChatsAnnouncement:
             // Select the Messages tab instead of pushing a second chat split view onto this stack.
             let chatTab = AppNavigationManager.chatTabIndex
             sceneContext.navigationManager.updateCurrentTab(chatTab)
             sceneContext.navigationManager.tabSelection?(chatTab)
         case .activitySubscriptions:
-            sceneContext.navigationManager.navigate(to: .activitySubscriptions)
+            sceneContext.navigationManager.updateCurrentTab(2)
+            sceneContext.navigationManager.tabSelection?(2)
+            sceneContext.navigationManager.navigate(to: .activitySubscriptions, in: 2)
         }
+    }
+}
+
+private struct NuxAnnouncementSheetSizingModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.frame(minWidth: 420, idealWidth: 460, minHeight: 380, idealHeight: 440)
+        #else
+        content
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        #endif
     }
 }

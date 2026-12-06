@@ -11,7 +11,7 @@ struct MacOSDetailRouter: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
 
-  let selection: SidebarItem?
+  @Binding var selection: SidebarItem?
 
   /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
   @Binding var navigationPaths: [SidebarItem: NavigationPath]
@@ -73,7 +73,7 @@ struct MacOSDetailRouter: View {
       FeedView(
         fetch: fetchType,
         path: pathBinding,
-        selectedTab: .constant(0)
+        selectedTab: selectedTabBinding
       )
       .navigationTitle(feedName(for: fetchType))
       .navigationDestination(for: NavigationDestination.self) { destination in
@@ -81,7 +81,7 @@ struct MacOSDetailRouter: View {
           destination,
           path: pathBinding,
           appState: appState,
-          selectedTab: .constant(0)
+          selectedTab: selectedTabBinding
         )
       }
     }
@@ -100,7 +100,7 @@ struct MacOSDetailRouter: View {
   private var searchDetail: some View {
     RefinedSearchView(
       appState: appState,
-      selectedTab: .constant(1),
+      selectedTab: selectedTabBinding,
       lastTappedTab: .constant(nil)
     )
   }
@@ -110,7 +110,7 @@ struct MacOSDetailRouter: View {
   private var notificationsDetail: some View {
     NotificationsView(
       appState: appState,
-      selectedTab: .constant(2),
+      selectedTab: selectedTabBinding,
       lastTappedTab: .constant(nil)
     )
   }
@@ -122,7 +122,7 @@ struct MacOSDetailRouter: View {
     return NavigationStack(path: pathBinding) {
       UnifiedProfileView(
         appState: appState,
-        selectedTab: .constant(3),
+        selectedTab: selectedTabBinding,
         lastTappedTab: .constant(nil),
         path: pathBinding
       )
@@ -132,7 +132,7 @@ struct MacOSDetailRouter: View {
           destination,
           path: pathBinding,
           appState: appState,
-          selectedTab: .constant(3)
+          selectedTab: selectedTabBinding
         )
       }
     }
@@ -149,7 +149,7 @@ struct MacOSDetailRouter: View {
             destination,
             path: pathBinding,
             appState: appState,
-            selectedTab: .constant(0)
+            selectedTab: selectedTabBinding
           )
         }
     }
@@ -162,7 +162,19 @@ struct MacOSDetailRouter: View {
       .id(appState.userDID)
   }
 
-  // MARK: - Path Management
+  // MARK: - Path & Tab Selection Management
+
+  private var selectedTabBinding: Binding<Int> {
+    Binding(
+      get: { selection?.tabIndex ?? sceneContext.navigationManager.currentTabIndex },
+      set: { newTab in
+        sceneContext.navigationManager.updateCurrentTab(newTab)
+        if let item = SidebarItem(tabIndex: newTab) {
+          selection = item
+        }
+      }
+    )
+  }
 
   private func localPathBinding(for item: SidebarItem) -> Binding<NavigationPath> {
     Binding(

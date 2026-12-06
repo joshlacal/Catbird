@@ -16,6 +16,7 @@ final class NuxAnnouncementPresenter {
     ]
 
     var activeAnnouncement: NuxID?
+    private(set) var locallyDismissedIDs: Set<NuxID> = []
     private weak var appState: AppState?
 
     init(appState: AppState? = nil) {
@@ -23,7 +24,18 @@ final class NuxAnnouncementPresenter {
     }
 
     func configure(with appState: AppState) {
+        if self.appState?.userDID != appState.userDID {
+            locallyDismissedIDs.removeAll()
+            activeAnnouncement = nil
+        }
         self.appState = appState
+    }
+
+    func markLocallyDismissed(_ id: NuxID) {
+        locallyDismissedIDs.insert(id)
+        if activeAnnouncement == id {
+            activeAnnouncement = nil
+        }
     }
 
     /// Evaluates the next eligible announcement in deterministic order
@@ -34,6 +46,7 @@ final class NuxAnnouncementPresenter {
         let now = Date()
 
         for candidate in Self.evaluationOrder {
+            if locallyDismissedIDs.contains(candidate) { continue }
             guard let state = nuxStates.first(where: { $0.id == candidate.rawValue }) else {
                 // If not present in server-provided nuxStates, the campaign is not assigned to this account
                 continue

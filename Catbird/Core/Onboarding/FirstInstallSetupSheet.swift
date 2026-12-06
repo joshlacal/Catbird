@@ -274,6 +274,7 @@ struct FirstInstallSetupActions {
   let persistShowCirclesEntry: @MainActor (Bool) -> Void
   let enableCircles: @MainActor () async throws -> CircleEnablement.Outcome
   let markSetupCompleted: @MainActor () -> Void
+  let markMLSIntroSeen: @MainActor () -> Void
   let isCurrentAccountStillActive: @MainActor () -> Bool
 
   init(
@@ -283,6 +284,7 @@ struct FirstInstallSetupActions {
     persistShowCirclesEntry: @escaping @MainActor (Bool) -> Void,
     enableCircles: @escaping @MainActor () async throws -> CircleEnablement.Outcome,
     markSetupCompleted: @escaping @MainActor () -> Void,
+    markMLSIntroSeen: @escaping @MainActor () -> Void = {},
     isCurrentAccountStillActive: @escaping @MainActor () -> Bool = { true }
   ) {
     self.enablePushNotifications = enablePushNotifications
@@ -291,6 +293,7 @@ struct FirstInstallSetupActions {
     self.persistShowCirclesEntry = persistShowCirclesEntry
     self.enableCircles = enableCircles
     self.markSetupCompleted = markSetupCompleted
+    self.markMLSIntroSeen = markMLSIntroSeen
     self.isCurrentAccountStillActive = isCurrentAccountStillActive
   }
 }
@@ -316,9 +319,11 @@ final class FirstInstallSetupExecutor {
   private var didApplyPush = false
   private var appliedMLSChoice: Bool?
 
-  /// Dismisses immediately with zero OS prompts, zero MLS calls, and zero Spaces OAuth calls.
+  /// Dismisses immediately with zero OS prompts, zero MLS network calls, and zero Spaces OAuth calls,
+  /// marking the MLS intro seen so Messages does not immediately re-prompt Encrypted Chat.
   func performNotNow(actions: FirstInstallSetupActions) -> FirstInstallSetupExecutionResult {
     if actions.isCurrentAccountStillActive() {
+      actions.markMLSIntroSeen()
       actions.markSetupCompleted()
     }
     return .finished
@@ -859,6 +864,11 @@ struct FirstInstallSetupSheetHost: View {
       },
       markSetupCompleted: {
         FirstInstallSetupPolicy.markCompleted(for: accountDID, accountHash: accountHash)
+      },
+      markMLSIntroSeen: {
+        if ExperimentalSettings.shared.shouldPresentMLSIntro(for: accountDID) {
+          ExperimentalSettings.shared.disableMLSChat(for: accountDID)
+        }
       },
       isCurrentAccountStillActive: {
         Self.isAccountActive(activeAppState, expectedDID: accountDID)

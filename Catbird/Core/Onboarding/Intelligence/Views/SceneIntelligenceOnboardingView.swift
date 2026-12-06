@@ -151,7 +151,7 @@ public struct SceneIntelligenceOnboardingView: View {
   private func compactBackBar(vm: SceneOnboardingViewModel) -> some View {
     HStack(spacing: Space.sm) {
       CatbirdChip(
-        title: Text("Choose Topics"),
+        title: Text(vm.previousBeatTitle),
         systemImage: "chevron.backward",
         size: .sm,
         action: { vm.goBackOneBeat() }

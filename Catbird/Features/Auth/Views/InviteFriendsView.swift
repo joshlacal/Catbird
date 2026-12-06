@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import CoreImage.CIFilterBuiltins
 import OSLog
 import Petrel
@@ -255,9 +258,7 @@ public struct InviteFriendsView: View {
             }
             .background(Color(platformColor: .platformSystemGroupedBackground))
             .navigationTitle("Invite Friends")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .modifier(InviteFriendsInlineTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
@@ -426,6 +427,9 @@ public struct InviteFriendsView: View {
     private func handleCopyLink() {
         #if os(iOS)
         UIPasteboard.general.string = inviteURL.absoluteString
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(inviteURL.absoluteString, forType: .string)
         #endif
         copiedToClipboard = true
         
@@ -444,5 +448,15 @@ public struct InviteFriendsView: View {
     
     private func saveTheme(_ theme: InviteTheme) {
         UserDefaults.standard.set(theme.rawValue, forKey: storageKey)
+    }
+}
+
+private struct InviteFriendsInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.navigationBarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }

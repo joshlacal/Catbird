@@ -21,6 +21,7 @@ public struct SignupQueuedView: View {
     @State private var pollingTask: Task<Void, Never>?
     @State private var hasStartedOnboarding: Bool = false
     @State private var isVisible: Bool = false
+    @State private var showingSignOutConfirmation: Bool = false
     
     private let logger = Logger(subsystem: "blue.catbird", category: "SignupQueuedView")
     
@@ -103,7 +104,7 @@ public struct SignupQueuedView: View {
                         .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isCheckingStatus))
                         
                         Button(role: .destructive) {
-                            handleSignOut()
+                            showingSignOutConfirmation = true
                         } label: {
                             Text("Sign Out")
                         }
@@ -115,15 +116,21 @@ public struct SignupQueuedView: View {
                 }
             }
             .navigationTitle("Waiting List")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Sign Out") {
-                        handleSignOut()
-                    }
+            .modifier(SignupQueuedInlineTitleModifier())
+            .confirmationDialog(
+                "Sign Out?",
+                isPresented: $showingSignOutConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Sign Out", role: .destructive) {
+                    handleSignOut()
                 }
+                Button("Stay in Line", role: .cancel) {}
+            } message: {
+                Text(
+                    "You’ll be signed out of this pending account. You can sign back in later to check your place in line.",
+                    comment: "Confirmation dialog message before signing out from the signup waiting list."
+                )
             }
             .task {
                 isVisible = true
@@ -373,5 +380,15 @@ public struct SignupQueuedView: View {
                 try? await AppStateManager.shared.authentication.removeAccount(did: did)
             }
         }
+    }
+}
+
+private struct SignupQueuedInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.navigationBarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }

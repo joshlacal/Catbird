@@ -31,6 +31,8 @@ struct StartingLineupBeatView: View {
       VStack(alignment: .leading, spacing: Space.xl) {
         summaryHeroCard
 
+        AutoSeededScenesBanner(viewModel: viewModel)
+
         if let starterPackBanner {
           starterPackBanner
         }

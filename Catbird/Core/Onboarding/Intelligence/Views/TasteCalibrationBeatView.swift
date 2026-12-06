@@ -16,6 +16,7 @@ struct TasteCalibrationBeatView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.xl) {
         heroHeader
+        AutoSeededScenesBanner(viewModel: viewModel)
         rhythmControlsCard
         duelArenaSection
       }
@@ -176,6 +177,7 @@ struct TasteCalibrationBeatView: View {
               badge: "A",
               side: duel.optionA,
               posts: hydratedDuelPosts(for: duel.optionA),
+              choiceAccessibilityIdentifier: "intel.duel.choiceA",
               onPickThis: {
                 Task { await viewModel.answerCurrentDuel(.value_a) }
               }
@@ -184,6 +186,7 @@ struct TasteCalibrationBeatView: View {
               badge: "B",
               side: duel.optionB,
               posts: hydratedDuelPosts(for: duel.optionB),
+              choiceAccessibilityIdentifier: "intel.duel.choiceB",
               onPickThis: {
                 Task { await viewModel.answerCurrentDuel(.value_b) }
               }
@@ -195,6 +198,7 @@ struct TasteCalibrationBeatView: View {
               badge: "A",
               side: duel.optionA,
               posts: hydratedDuelPosts(for: duel.optionA),
+              choiceAccessibilityIdentifier: "intel.duel.choiceA",
               onPickThis: {
                 Task { await viewModel.answerCurrentDuel(.value_a) }
               }
@@ -203,6 +207,7 @@ struct TasteCalibrationBeatView: View {
               badge: "B",
               side: duel.optionB,
               posts: hydratedDuelPosts(for: duel.optionB),
+              choiceAccessibilityIdentifier: "intel.duel.choiceB",
               onPickThis: {
                 Task { await viewModel.answerCurrentDuel(.value_b) }
               }
@@ -223,24 +228,6 @@ struct TasteCalibrationBeatView: View {
   private var bottomActionBar: some View {
     VStack(spacing: Space.sm) {
       if viewModel.activeDuelCard != nil {
-        HStack(spacing: Space.sm) {
-          DuelChoiceButton(
-            title: LocalizedStringResource("Option A", comment: "Comparison choice button preferring Option A."),
-            symbol: "a.circle.fill",
-            prominent: true,
-            action: { Task { await viewModel.answerCurrentDuel(.value_a) } }
-          )
-          .accessibilityIdentifier("intel.duel.choiceA")
-
-          DuelChoiceButton(
-            title: LocalizedStringResource("Option B", comment: "Comparison choice button preferring Option B."),
-            symbol: "b.circle.fill",
-            prominent: true,
-            action: { Task { await viewModel.answerCurrentDuel(.value_b) } }
-          )
-          .accessibilityIdentifier("intel.duel.choiceB")
-        }
-
         HStack(spacing: Space.sm) {
           DuelChoiceButton(
             title: LocalizedStringResource("Both", comment: "Comparison choice button selecting both Option A and Option B."),
@@ -350,6 +337,7 @@ private struct DuelOptionCardView: View {
   let badge: String
   let side: BlueCatbirdOnboardingDefs.CalibrationOption
   let posts: [HydratedSamplePost]
+  let choiceAccessibilityIdentifier: String
   let onPickThis: () -> Void
 
   var body: some View {
@@ -396,11 +384,83 @@ private struct DuelOptionCardView: View {
       Button(action: onPickThis) {
         Text("Choose Option \(badge)", comment: "Button to select option A or B in a comparison.")
       }
-      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+      .buttonStyle(.catbird(.primary, size: .md, fullWidth: true))
+      .accessibilityIdentifier(choiceAccessibilityIdentifier)
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.panel, radius: .lg)
+  }
+}
+
+/// Banner shown when a quick-rerun entry point automatically pre-seeded default scenes so the
+/// user can see what was seeded, remove any scene inline, or jump back to Choose Topics.
+struct AutoSeededScenesBanner: View {
+  @Bindable var viewModel: SceneOnboardingViewModel
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    if viewModel.didAutoSeedDefaultScenes && !viewModel.selectedCommunities.isEmpty {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+          Label {
+            Text(
+              "Starting from suggested groups",
+              comment: "Banner heading shown when quick-rerun pre-seeded default community groups."
+            )
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+          } icon: {
+            Image(systemName: "sparkles")
+              .catbirdSymbol(.inline)
+          }
+          .foregroundStyle(theme.text(.primary))
+
+          Spacer(minLength: Space.sm)
+
+          CatbirdChip(
+            title: Text("Change Topics", comment: "Chip button to jump back to Choose Topics and edit pre-seeded groups."),
+            systemImage: "slider.horizontal.3",
+            size: .sm,
+            action: { viewModel.openTopicExplorerToAdjustSeededScenes() }
+          )
+          .accessibilityIdentifier("intel.seeded.changeTopics")
+        }
+
+        Text(
+          "Tap any group to remove it, or open Choose Topics to pick your own.",
+          comment: "Subtitle explaining pre-seeded default groups in quick-rerun calibration or lineup."
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+
+        ScrollView(.horizontal) {
+          HStack(spacing: Space.xs) {
+            ForEach(viewModel.selectedCommunities, id: \.communityId) { community in
+              CatbirdChip(
+                title: Text(verbatim: community.title),
+                systemImage: "xmark.circle.fill",
+                isSelected: true,
+                size: .sm,
+                action: {
+                  Task { await viewModel.removeAutoSeededSceneAndRefresh(communityId: community.communityId) }
+                }
+              )
+              .accessibilityLabel(
+                Text(
+                  "Remove \(community.title)",
+                  comment: "Accessibility label for removing a pre-seeded community group chip."
+                )
+              )
+            }
+          }
+        }
+        .scrollIndicators(.hidden)
+      }
+      .padding(Space.md)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .catbirdCard(.notice(.info), radius: .lg)
+      .accessibilityIdentifier("intel.seeded.banner")
+    }
   }
 }
 
