@@ -255,7 +255,7 @@ struct MessageRequestsButton: View {
   }
   
   private var unreadRequestsCount: Int {
-    appState.chatManager.unreadMessageRequestsCount
+    appState.chatManager.unreadMessageRequestsCount + pendingCatbirdCount
   }
   
   var body: some View {
@@ -269,9 +269,8 @@ struct MessageRequestsButton: View {
         if requestsCount > 0 {
           // Badge for total requests count
           Text(requestsCount, format: .number)
-            .appFont(AppTextRole.caption2)
-            .fontWeight(.bold)
-            .foregroundStyle(unreadRequestsCount > 0 ? Color.white : theme.onAccent)
+            .appFont(AppTextRole.caption2.weight(.bold))
+            .foregroundStyle(theme.onAccent)
             .padding(.horizontal, Space.xs)
             .padding(.vertical, Space.hairline)
             .background(unreadRequestsCount > 0 ? theme.semantic(.danger) : theme.accentChrome)
@@ -328,6 +327,114 @@ struct MessageRequestsButton: View {
       }
     } catch {
       // Keep the last known badge; the Inbox shows actionable load failures.
+    }
+  }
+}
+
+/// Pinned inbox row surfacing pending Bluesky + encrypted message requests at the
+/// top of the conversation list whenever at least one request is waiting.
+struct MessageRequestsInboxRow: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @State private var isShowingRequests = false
+  @State private var pendingCatbirdCount = 0
+  @State private var countGeneration = UUID()
+
+  private var requestsCount: Int {
+    appState.chatManager.messageRequestsCount + pendingCatbirdCount
+  }
+
+  private var hasUnreadEmphasis: Bool {
+    appState.chatManager.unreadMessageRequestsCount + pendingCatbirdCount > 0
+  }
+
+  var body: some View {
+    Group {
+      if requestsCount > 0 {
+        Button {
+          isShowingRequests = true
+        } label: {
+          HStack(spacing: Space.md) {
+            ZStack {
+              Circle()
+                .fill((hasUnreadEmphasis ? theme.semantic(.danger) : theme.accentChrome).opacity(0.14))
+                .frame(width: AvatarSize.md, height: AvatarSize.md)
+              Image(systemName: "tray.full.fill")
+                .catbirdSymbol(.row, weight: .semibold)
+                .foregroundStyle(hasUnreadEmphasis ? theme.semantic(.danger) : theme.accentChrome)
+            }
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text("Message Requests (\(requestsCount))", comment: "Pinned row at top of Messages inbox showing total pending requests")
+                .appFont(AppTextRole.body.weight(.semibold))
+                .foregroundStyle(theme.text(.primary))
+              Text(
+                requestsCount == 1
+                  ? "1 pending request to review"
+                  : "\(requestsCount) pending requests to review",
+                comment: "Subtitle under pinned Message Requests row in inbox"
+              )
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+            }
+
+            Spacer(minLength: Space.sm)
+
+            CatbirdBadge(
+              "\(requestsCount)",
+              tone: hasUnreadEmphasis ? .danger : .accent
+            )
+
+            Image(systemName: "chevron.right")
+              .catbirdSymbol(.inline, weight: .semibold)
+              .foregroundStyle(theme.text(.tertiary))
+              .accessibilityHidden(true)
+          }
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .padding(.vertical, Space.xs)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("messageRequests.inboxRow")
+      }
+    }
+    .modifier(MessageRequestSheet(isPresented: $isShowingRequests, onDismiss: {
+      Task { await refreshCatbirdCount() }
+    }, sheetContent: {
+      UnifiedMessageRequestsView()
+    }))
+    .task(id: appState.userDID) {
+      isShowingRequests = false
+      pendingCatbirdCount = 0
+      await appState.stateInvalidationBus.withMLSConversationListChanges(bufferingPolicy: .unbounded) { changes in
+        await refreshCatbirdCount()
+        for await _ in changes {
+          guard !Task.isCancelled else { return }
+          await refreshCatbirdCount()
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private func refreshCatbirdCount() async {
+    let generation = UUID()
+    countGeneration = generation
+    let userDID = appState.userDID
+    guard appState.isMLSRuntimeAllowed,
+          let coordinator = await appState.getOrOpenMLSCoordinator(),
+          !coordinator.isClosedForSession else {
+      pendingCatbirdCount = 0
+      return
+    }
+    do {
+      let incoming = try await coordinator.listRequests(consentFilter: "incomingPending")
+      guard !Task.isCancelled, countGeneration == generation, appState.userDID == userDID,
+            appState.mlsCoordinator === coordinator, !coordinator.isClosedForSession else { return }
+      pendingCatbirdCount = incoming.count
+    } catch {
+      // Keep last known count on transient read error.
     }
   }
 }

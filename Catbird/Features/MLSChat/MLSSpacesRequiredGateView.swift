@@ -253,3 +253,162 @@ struct MLSSpacesRequiredGateView: View {
     }
   }
 }
+
+/// Compact, dismissible inline notice for the Messages inbox list when encrypted
+/// chat needs permissions or isn't supported by the account's server. Keeps
+/// Bluesky DMs front and center without a full-screen blocker inside the list.
+struct MLSSpacesNoticeCard: View {
+  let eligibility: SpacesEligibilityStatus
+  var onReauthorizeScopes: ((@escaping MLSSpacesRequiredGateView.AuthorizationPresenter) async -> EncryptedChatPermissionFailure?)?
+  var onTurnOffEncryptedChat: (() async -> String?)?
+  var onDismiss: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @State private var isWorking = false
+  @State private var errorMessage: String?
+
+  private var tone: CatbirdTone {
+    switch eligibility.reason {
+    case .missingOAuthScopes: return .warning
+    case .pdsDoesNotSupportSpaces, .available: return .info
+    }
+  }
+
+  private var titleText: LocalizedStringResource {
+    switch eligibility.reason {
+    case .missingOAuthScopes:
+      return LocalizedStringResource("Allow Encrypted Chat", comment: "Compact inbox notice title when Spaces OAuth scopes are missing")
+    case .pdsDoesNotSupportSpaces:
+      return LocalizedStringResource("Encrypted Chat Unavailable", comment: "Compact inbox notice title when the account server lacks Spaces")
+    case .available:
+      return LocalizedStringResource("Encrypted Chat Ready", comment: "Compact inbox notice title when encrypted chat is available")
+    }
+  }
+
+  private var bodyText: String {
+    switch eligibility.reason {
+    case .missingOAuthScopes:
+      return String(
+        localized: "Allow access on your server to use encrypted chats and backups. Bluesky messages still work as usual.",
+        comment: "Compact inbox notice body when Spaces OAuth scopes are missing"
+      )
+    case .pdsDoesNotSupportSpaces:
+      return String(
+        localized: "Your account’s server doesn’t support encrypted chat yet. Bluesky messages still work as usual.",
+        comment: "Compact inbox notice body when the account server lacks Spaces"
+      )
+    case .available:
+      return String(localized: "Encrypted chat is ready to use.", comment: "Compact inbox notice body when available")
+    }
+  }
+
+  var body: some View {
+    let toneColor = tone.color(in: theme)
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.md) {
+        Image(systemName: tone.systemImage)
+          .catbirdSymbol(.row, weight: .semibold)
+          .foregroundStyle(toneColor)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(titleText)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+          Text(bodyText)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        Spacer(minLength: Space.xs)
+
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: "Dismiss",
+          size: .sm,
+          style: .quiet,
+          action: onDismiss
+        )
+        .accessibilityIdentifier("mls-spaces-notice-dismiss")
+      }
+
+      HStack(spacing: Space.sm) {
+        if case .missingOAuthScopes = eligibility.reason, let onReauthorizeScopes {
+          Button {
+            requestPermissions(onReauthorizeScopes)
+          } label: {
+            if isWorking {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              Text("Allow Access")
+            }
+          }
+          .buttonStyle(.catbird(.primary, size: .sm))
+          .disabled(isWorking)
+          .accessibilityIdentifier("mls-spaces-allow-access")
+        } else if case .pdsDoesNotSupportSpaces = eligibility.reason, let onTurnOffEncryptedChat {
+          Button {
+            turnOffEncryptedChat(onTurnOffEncryptedChat)
+          } label: {
+            if isWorking {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              Text("Turn Off Encrypted Chat")
+            }
+          }
+          .buttonStyle(.catbird(.tonal, size: .sm))
+          .disabled(isWorking)
+          .accessibilityIdentifier("mls-spaces-turn-off")
+
+          Button("Dismiss", action: onDismiss)
+            .buttonStyle(.catbird(.quiet, size: .sm))
+            .disabled(isWorking)
+        }
+      }
+      .padding(.leading, Space.xxl)
+
+      if let errorMessage {
+        Text(verbatim: errorMessage)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.semantic(.danger))
+          .padding(.leading, Space.xxl)
+          .accessibilityIdentifier("mls-spaces-notice-error")
+      }
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.notice(tone))
+    .accessibilityIdentifier("mls-spaces-required-notice")
+  }
+
+  private func requestPermissions(
+    _ action: @escaping (@escaping MLSSpacesRequiredGateView.AuthorizationPresenter) async -> EncryptedChatPermissionFailure?
+  ) {
+    guard !isWorking else { return }
+    isWorking = true
+    errorMessage = nil
+    Task { @MainActor in
+      let failure = await action { authURL in
+        try await webAuthenticationSession.presentEncryptedChatConsent(authURL)
+      }
+      errorMessage = failure?.message
+      isWorking = false
+    }
+  }
+
+  private func turnOffEncryptedChat(_ action: @escaping () async -> String?) {
+    guard !isWorking else { return }
+    isWorking = true
+    errorMessage = nil
+    Task { @MainActor in
+      if let failure = await action() {
+        errorMessage = failure
+      }
+      isWorking = false
+    }
+  }
+}

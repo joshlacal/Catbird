@@ -58,7 +58,7 @@ final class ChatComposerStateBar: UIView {
       glassView.topAnchor.constraint(equalTo: topAnchor, constant: Space.xs),
       glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.md),
       glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.md),
-      glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.xs),
+      glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
       glassView.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlHeight.minHitTarget),
       stack.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),
       stack.leadingAnchor.constraint(greaterThanOrEqualTo: glassView.contentView.leadingAnchor, constant: Space.lg),

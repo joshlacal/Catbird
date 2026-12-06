@@ -25,6 +25,7 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   var onReportMessage: ((DataSource.Message) -> Void)? = nil
   var onReply: ((DataSource.Message) -> Void)? = nil
   var onDeleteMessage: ((DataSource.Message) -> Void)? = nil
+  var onRestoreFromBackup: (() -> Void)? = nil
 
   private enum UnsendStatus {
     case unsent
@@ -47,18 +48,18 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
     }
   }
 
+  @Environment(\.catbirdTheme) private var theme
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
   @State private var unsendStatus: UnsendStatus?
+  @State private var unsendDismissTask: Task<Void, Never>?
 
   var body: some View {
     chatContent
       .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
       .chatConversationHeaderOverhang(isActive: headerAvatar != nil, onTap: onHeaderTap)
       .navigationTitle(title)
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .modifier(UnifiedChatInlineTitleDisplayMode())
       .toolbar {
         if let headerAvatar {
           ToolbarItem(placement: .principal) {
@@ -68,10 +69,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
           }
         } else if kind.showsLock {
           ToolbarItem(placement: .principal) {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.xs) {
               Image(systemName: "lock.fill")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(theme.semantic(.encryptionShield))
                 .accessibilityHidden(true)
               Text(title)
                 .appFont(AppTextRole.headline)
@@ -90,19 +91,40 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       }
       .overlay(alignment: .top) {
         if let unsendStatus {
-          Label {
-            Text(unsendStatus.message)
-          } icon: {
-            Image(systemName: unsendStatus.systemImage)
+          HStack(spacing: Space.sm) {
+            Label {
+              Text(unsendStatus.message)
+            } icon: {
+              Image(systemName: unsendStatus.systemImage)
+                .foregroundStyle(unsendStatus == .failed ? theme.semantic(.danger) : theme.semantic(.success))
+            }
+            .appFont(AppTextRole.footnote)
+
+            Button {
+              dismissUnsendStatus()
+            } label: {
+              Image(systemName: "xmark")
+                .appFont(AppTextRole.caption2.weight(.semibold))
+                .foregroundStyle(theme.text(.secondary))
+                .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Dismiss status", comment: "Accessibility label for dismissing the unsend confirmation pill"))
           }
-          .appFont(AppTextRole.footnote)
-          .padding(.horizontal, Space.md)
-          .padding(.vertical, Space.sm)
+          .padding(.leading, Space.md)
+          .padding(.trailing, Space.xs)
           .catbirdGlass(.regular, in: Capsule())
           .padding(.top, headerAvatar == nil ? Space.sm : ChatConversationHeaderMetrics.overhang + Space.sm)
           .accessibilityLabel(Text(unsendStatus.message))
           .accessibilityIdentifier("mls-unsend-status")
+          .transition(.opacity)
         }
+      }
+      .catbirdAnimation(Motion.exit, value: unsendStatus)
+      .onDisappear {
+        unsendDismissTask?.cancel()
+        unsendDismissTask = nil
       }
       .customEmojiPicker(isPresented: $showingEmojiPicker) { emoji in
         guard let messageID = emojiPickerMessageID else { return }
@@ -135,13 +157,14 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
         Task {
           let messageID = message.id
           await dataSource.deleteMessage(messageID: messageID)
-          unsendStatus = dataSource.message(for: messageID) == nil ? .unsent : .failed
+          showUnsendStatus(dataSource.message(for: messageID) == nil ? .unsent : .failed)
         }
       },
       onReply: onReply,
       composerConfig: composerConfig,
       onDeleteMessage: onDeleteMessage,
-      onReportMessage: onReportMessage
+      onReportMessage: onReportMessage,
+      onRestoreFromBackup: onRestoreFromBackup
     )
     #else
     ChatListView(
@@ -150,8 +173,35 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       onRequestEmojiPicker: { messageID in
         emojiPickerMessageID = messageID
         showingEmojiPicker = true
-      }
+      },
+      onRestoreFromBackup: onRestoreFromBackup
     )
+    #endif
+  }
+
+  private func showUnsendStatus(_ status: UnsendStatus) {
+    unsendDismissTask?.cancel()
+    unsendStatus = status
+    unsendDismissTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(3.5))
+      guard !Task.isCancelled else { return }
+      unsendStatus = nil
+    }
+  }
+
+  private func dismissUnsendStatus() {
+    unsendDismissTask?.cancel()
+    unsendDismissTask = nil
+    unsendStatus = nil
+  }
+}
+
+private struct UnifiedChatInlineTitleDisplayMode: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
     #endif
   }
 }

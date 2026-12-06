@@ -73,7 +73,7 @@ struct ChatTabView: View {
   @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
   @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
   @State private var showingNewMessageSheet = false
-  @State private var showingSettings = false
+  @State private var dismissedSpacesNoticeKey: String?
   @State private var coordinator = UnifiedChatCoordinator()
   @State private var mlsSummaryCache = MLSConversationSummaryCache()
   @State private var inFlightMLSListTask: Task<Void, Never>?
@@ -102,7 +102,7 @@ struct ChatTabView: View {
       case .bluesky:
         return String(localized: "Bluesky DMs", comment: "Chat mode label for Bluesky direct messages")
       case .mls:
-        return String(localized: "Catbird Groups", comment: "Chat mode label for Catbird encrypted groups")
+        return String(localized: "Encrypted Chat", comment: "Chat mode label for Catbird encrypted conversations")
       }
     }
 
@@ -131,9 +131,6 @@ struct ChatTabView: View {
       unifiedDetailContent
     }
     .navigationSplitViewStyle(.automatic)
-    #if !targetEnvironment(macCatalyst)
-    .toolbar(selectedConvoId != nil && !shouldUseSplitView ? .hidden : .visible, for: .tabBar)
-    #endif
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .background(MLSIntroSheetHost(isActive: selectedTab == AppNavigationManager.chatTabIndex))
     .onAppear(perform: handleOnAppear)
@@ -250,11 +247,6 @@ struct ChatTabView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
-    .sheet(isPresented: $showingSettings) {
-      SettingsView()
-        .applyAppStateEnvironment(appState)
-        .environment(appState)
-    }
     #if !targetEnvironment(macCatalyst)
     .overlay(alignment: .bottomTrailing) {
       if shouldShowChatFAB {
@@ -283,18 +275,27 @@ struct ChatTabView: View {
       } else {
         if mlsChatEnabledForCurrentAccount,
            let eligibility = appState.spacesEligibility,
-           !eligibility.eligible {
+           !eligibility.eligible,
+           !isSpacesNoticeDismissed(for: eligibility) {
           Section {
-            MLSSpacesRequiredGateView(
+            MLSSpacesNoticeCard(
               eligibility: eligibility,
               onReauthorizeScopes: { present in
                 await appState.reauthorizeSpacesForMLS(present: present)
               },
-              onRefreshCheck: {
-                try? await appState.initializeMLS()
+              onTurnOffEncryptedChat: {
+                do {
+                  try await appState.optOutOfMLSChat()
+                  return nil
+                } catch {
+                  return ChatFailureMessage.text(for: error, context: .turnOffEncryptedChat)
+                }
+              },
+              onDismiss: {
+                dismissSpacesNotice(for: eligibility)
               }
             )
-            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+            .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
             .listRowSeparator(.hidden)
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
@@ -303,13 +304,16 @@ struct ChatTabView: View {
         if mlsChatEnabledForCurrentAccount, deviceApproval.copy != nil {
           Section {
             DeviceApprovalCard(model: deviceApproval)
-              .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+              .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
               .listRowSeparator(.hidden)
               .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
         }
 
         Section {
+          MessageRequestsInboxRow()
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+
           ForEach(coordinator.conversations) { item in
             unifiedRow(for: item)
               .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
@@ -378,7 +382,7 @@ struct ChatTabView: View {
       }
       ToolbarItem(placement: .primaryAction) {
         SettingsAvatarToolbarButton {
-          showingSettings = true
+          sceneContext.presentSettings(.home)
         }
       }
     }
@@ -391,7 +395,7 @@ struct ChatTabView: View {
   private var listOverlay: some View {
     let chatManager = appState.chatManager
     if !searchText.isEmpty {
-      if chatManager.filteredProfiles.isEmpty && chatManager.filteredConversations.isEmpty {
+      if chatManager.filteredProfiles.isEmpty && filteredUnifiedConversations.isEmpty {
         ContentUnavailableView.search(text: searchText)
       }
     } else if coordinator.conversations.isEmpty {
@@ -466,6 +470,46 @@ struct ChatTabView: View {
         }
         .tint(convo.isMuted ? Color.accentColor : .orange)
       }
+      .contextMenu {
+        Button {
+          markMLSConversationAsRead(convo)
+        } label: {
+          Label("Mark as Read", systemImage: "envelope.open")
+        }
+        .disabled(unreadCount == 0)
+
+        Button {
+          toggleMLSMute(convo)
+        } label: {
+          if convo.isMuted {
+            Label("Unmute", systemImage: "bell")
+          } else {
+            Label("Mute", systemImage: "bell.slash")
+          }
+        }
+
+        Divider()
+
+        Button {
+          openMLSConversationInfo(convo.conversationID)
+        } label: {
+          Label("Chat Info", systemImage: "info.circle")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+          mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
+        } label: {
+          Label("Delete for Me", systemImage: "trash")
+        }
+
+        Button(role: .destructive) {
+          mlsConversationPrompt = .leave(convo)
+        } label: {
+          Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+      }
     }
   }
 
@@ -528,6 +572,12 @@ struct ChatTabView: View {
 
   // MARK: - Search Results
 
+  private var filteredUnifiedConversations: [UnifiedConversation] {
+    coordinator.conversations.filter {
+      $0.matchesSearch(searchText, currentUserDID: appState.userDID)
+    }
+  }
+
   @ViewBuilder
   private var searchResultsContent: some View {
     if !appState.chatManager.filteredProfiles.isEmpty {
@@ -538,14 +588,10 @@ struct ChatTabView: View {
       }
     }
 
-    if !appState.chatManager.filteredConversations.isEmpty {
+    if !filteredUnifiedConversations.isEmpty {
       Section("Conversations") {
-        ForEach(appState.chatManager.filteredConversations) { convo in
-          ConversationRow(convo: convo, currentUserDID: appState.userDID)
-            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-            .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
-            .modifier(ConversationContextMenu(conversation: convo))
-            .tag(convo.id)
+        ForEach(filteredUnifiedConversations) { item in
+          unifiedRow(for: item)
         }
       }
     }
@@ -803,16 +849,106 @@ struct ChatTabView: View {
   }
 
   private func startConversation(with profile: ChatBskyActorDefs.ProfileViewBasic) {
-    Task {
-      logger.debug("Starting conversation with user: \(profile.handle.description)")
+    let targetDID = profile.did.didString()
+    let viewerDID = appState.userDID
+    let recipient = NewConversationRecipient(
+      did: targetDID,
+      handle: profile.handle.description,
+      displayName: profile.displayName,
+      avatarURL: profile.finalAvatarURL()
+    )
+    Task { @MainActor in
+      logger.debug("Routing inbox search tap for user: \(profile.handle.description)")
+      let existingBluesky = await appState.chatManager.existingProfileConversation(
+        with: targetDID,
+        expectedViewerDID: viewerDID
+      )
+      let existingEncrypted = await ExistingConversationFinder.encryptedDirect(
+        with: targetDID,
+        appState: appState
+      )
+      guard appState.userDID == viewerDID else { return }
 
-      if let convoId = await appState.chatManager.startConversationWith(userDID: profile.did.didString()) {
-        logger.debug("Successfully started conversation with ID: \(convoId)")
-        await MainActor.run {
-          selectedConvoId = convoId
+      let destination = ChatEntryRouter.destination(
+        for: recipient,
+        bluesky: ExistingConversationFinder.blueskyDirect(existingBluesky),
+        encrypted: existingEncrypted
+      )
+      searchText = ""
+      switch destination {
+      case .bluesky(let convoID):
+        showConversation(convoID)
+      case .encrypted(let convoID):
+        ExistingConversationFinder.revealIfHidden(convoID, accountDID: viewerDID)
+        showConversation(convoID)
+      case .newConversation(let newRecipient):
+        MLSDirectDraftRoute.rememberRecipient(newRecipient, accountDID: viewerDID)
+        showConversation(MLSDirectDraftRoute.selectionID(recipientDID: newRecipient.did))
+      }
+    }
+  }
+
+  // MARK: - Spaces Notice Dismissal
+
+  private func spacesNoticeKey(for eligibility: SpacesEligibilityStatus) -> String {
+    let reason: String
+    switch eligibility.reason {
+    case .pdsDoesNotSupportSpaces: reason = "unsupportedPDS"
+    case .missingOAuthScopes: reason = "missingScopes"
+    case .available: reason = "available"
+    }
+    return "mls.spacesNoticeDismissed.\(appState.userDID.lowercased()).\(reason)"
+  }
+
+  private func isSpacesNoticeDismissed(for eligibility: SpacesEligibilityStatus) -> Bool {
+    let key = spacesNoticeKey(for: eligibility)
+    return dismissedSpacesNoticeKey == key || UserDefaults.standard.bool(forKey: key)
+  }
+
+  private func dismissSpacesNotice(for eligibility: SpacesEligibilityStatus) {
+    let key = spacesNoticeKey(for: eligibility)
+    dismissedSpacesNoticeKey = key
+    UserDefaults.standard.set(true, forKey: key)
+  }
+
+  private func openMLSConversationInfo(_ convoID: String) {
+    showConversation(convoID)
+    NotificationCenter.default.post(
+      name: Notification.Name("MLSOpenConversationInfo"),
+      object: convoID
+    )
+  }
+
+  private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
+    let convoID = conversation.conversationID
+    let expectedUserDID = appState.userDID
+    Task {
+      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
+      do {
+        var targetSeq: Int64 = 0
+        if let row = try await mlsCoordinator.listConversations(limit: 200)
+          .first(where: { $0.conversationId == convoID }) {
+          targetSeq = row.lastSeq
         }
-      } else {
-        logger.error("Failed to start conversation with user: \(profile.handle.description)")
+        if targetSeq <= 0,
+           let latest = try? await mlsCoordinator.listMessages(
+             conversationId: convoID,
+             beforeSeq: nil,
+             limit: 1
+           ).first {
+          targetSeq = latest.seq
+        }
+        guard targetSeq > 0 else { return }
+        try await mlsCoordinator.markConversationRead(conversationId: convoID, readThroughSeq: targetSeq)
+        try await mlsCoordinator.acknowledgeEntriesUpTo(conversationId: convoID, upToSeq: targetSeq)
+        _ = try? await mlsCoordinator.advanceReadState(conversationId: convoID, candidateSeq: UInt64(targetSeq))
+        await MainActor.run {
+          guard appState.userDID == expectedUserDID else { return }
+          appState.updateMLSUnreadCount()
+        }
+        await loadMLSConversations()
+      } catch {
+        logger.error("Failed to mark MLS conversation read: \(error.localizedDescription)")
       }
     }
   }

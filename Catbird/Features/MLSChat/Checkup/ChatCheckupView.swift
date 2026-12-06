@@ -60,23 +60,34 @@ struct ChatCheckupView: View {
     .sheet(item: $presentedSheet, onDismiss: {
       Task { @MainActor in await model.run(appState: appState) }
     }) { sheet in
-      NavigationStack {
+      Group {
         switch sheet {
         case .restore:
-          LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID(),
-            initialPresentation: .restore
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-        case .backup:
-          LabyrinthSettingsAndRestoreView(
+          CheckupRestoreBackupHost(
             coordinator: appState.mlsCoordinator,
             currentDeviceId: appState.resolvedMLSDeviceID()
           )
           .id(appState.mlsCoordinator?.accountDidHash)
+        case .backup:
+          NavigationStack {
+            LabyrinthSettingsAndRestoreView(
+              coordinator: appState.mlsCoordinator,
+              currentDeviceId: appState.resolvedMLSDeviceID()
+            )
+            .id(appState.mlsCoordinator?.accountDidHash)
+            .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+              presentedSheet = nil
+            })
+          }
+          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         case .devices:
-          DeviceManagementView()
+          NavigationStack {
+            DeviceManagementView()
+              .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+                presentedSheet = nil
+              })
+          }
+          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         }
       }
       .environment(appState)
@@ -321,6 +332,33 @@ private struct ChatCheckupRow: View {
     case .couldntCheck: String(localized: "Couldn’t check", comment: "Chat Checkup row status")
     case .notChecked: String(localized: "Not checked yet", comment: "Chat Checkup row status")
     }
+  }
+}
+
+// MARK: - Direct Restore Sheet Host
+
+/// Hosts `RestoreBackupSheet` directly from Chat Checkup without stacking a
+/// second sheet on top of the Backups hub, so finishing or cancelling restore
+/// returns straight to Chat Checkup and triggers a fresh checkup run.
+@MainActor
+private struct CheckupRestoreBackupHost: View {
+  @Environment(AppState.self) private var appState: AppState?
+  @State private var viewModel: BackupHubViewModel
+
+  init(coordinator: MLSClientCoordinator?, currentDeviceId: String?) {
+    _viewModel = State(
+      initialValue: BackupHubViewModel(
+        coordinator: coordinator,
+        currentDeviceId: currentDeviceId
+      )
+    )
+  }
+
+  var body: some View {
+    RestoreBackupSheet(viewModel: viewModel)
+      .task(id: viewModel.coordinator?.accountDidHash) {
+        await viewModel.refreshStatus(appState: appState)
+      }
   }
 }
 

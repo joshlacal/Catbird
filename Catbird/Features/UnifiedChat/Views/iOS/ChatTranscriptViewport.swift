@@ -36,7 +36,18 @@ private struct ChatTranscriptViewport<Footer: View>: ViewModifier {
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             footerHeight = max(0, height)
           }
+          .modifier(TranscriptFooterTabBarClearance())
       }
+  }
+}
+
+private struct TranscriptFooterTabBarClearance: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.restsOnTabBar()
+    #else
+    content
+    #endif
   }
 }
 

@@ -116,6 +116,23 @@ struct MacOSChatContentView: View {
         selectedConvoId = nil
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
+      guard let convoID = note.object as? String else { return }
+      if let noteDID = note.userInfo?["userDID"] as? String, noteDID != appState.userDID {
+        return
+      }
+      mlsSummaryCache.invalidate(conversationID: convoID)
+      var updatedState = coordinator.mlsState
+      updatedState.conversations.removeAll { $0.conversationID == convoID }
+      updatedState.participants.removeValue(forKey: convoID)
+      updatedState.unreadCounts.removeValue(forKey: convoID)
+      updatedState.lastMessages.removeValue(forKey: convoID)
+      updatedState.memberChanges.removeValue(forKey: convoID)
+      coordinator.mlsState = updatedState
+      if convoID == selectedConvoId {
+        selectedConvoId = nil
+      }
+    }
     .alert("Chat Error", isPresented: $isShowingErrorAlert) {
       Button("OK", role: .cancel) {
         appState.chatManager.errorState = nil
@@ -380,7 +397,11 @@ struct MacOSChatContentView: View {
       newState.isLoading = false
       coordinator.mlsState = newState
 
+      // Only deselect if the active selection is an MLS conversation that no longer
+      // exists; never clear an active Bluesky DM during an MLS refresh/poll.
       if let selectedConvoId,
+         !coordinator.blueskyConversations.contains(where: { $0.id == selectedConvoId }),
+         UnifiedConversation.idLooksLikeMLSConversation(selectedConvoId),
          !canonicalIDs.contains(selectedConvoId) {
         self.selectedConvoId = nil
       }

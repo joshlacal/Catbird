@@ -9,10 +9,13 @@ import SwiftUI
 @available(macOS 13.0, *)
 struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Bindable var dataSource: DataSource
   @Binding var navigationPath: NavigationPath
   var onRequestEmojiPicker: ((String) -> Void)?
+  var onRestoreFromBackup: (() -> Void)? = nil
   var isOtherMemberDeleted: Bool = false
+  var unavailableComposerReason: String? = nil
 
   private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatListView")
 
@@ -78,6 +81,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
   @State private var lastScrollToBottomTrigger: Int = 0
   @State private var isLoadingOlderMessages = false
   @State private var unsendStatus: UnsendStatus?
+  @State private var unsendDismissTask: Task<Void, Never>?
 
   // MARK: - Body
 
@@ -132,31 +136,53 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
     }
     .overlay(alignment: .top) {
       if let unsendStatus {
-        Label {
-          Text(unsendStatus.message)
-        } icon: {
-          Image(systemName: unsendStatus.systemImage)
+        HStack(spacing: Space.sm) {
+          Label {
+            Text(unsendStatus.message)
+          } icon: {
+            Image(systemName: unsendStatus.systemImage)
+              .foregroundStyle(unsendStatus == .failed ? theme.semantic(.danger) : theme.semantic(.success))
+          }
+          .appFont(AppTextRole.footnote)
+
+          Button {
+            dismissUnsendStatus()
+          } label: {
+            Image(systemName: "xmark")
+              .appFont(AppTextRole.caption2.weight(.semibold))
+              .foregroundStyle(theme.text(.secondary))
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(Text("Dismiss status", comment: "Accessibility label for dismissing the unsend confirmation pill"))
         }
-        .appFont(AppTextRole.footnote)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
+        .padding(.leading, Space.md)
+        .padding(.trailing, Space.xs)
+        .catbirdGlass(.regular, in: Capsule())
+        .padding(.top, Space.sm)
         .accessibilityLabel(Text(unsendStatus.message))
         .accessibilityIdentifier("mls-unsend-status")
+        .transition(.opacity)
       }
     }
+    .catbirdAnimation(Motion.exit, value: unsendStatus)
+    .onDisappear {
+      unsendDismissTask?.cancel()
+      unsendDismissTask = nil
+    }
     .safeAreaInset(edge: .bottom) {
-      if isOtherMemberDeleted {
-        HStack(spacing: 8) {
-          Image(systemName: "person.slash")
-            .foregroundStyle(.secondary)
-          Text("This account has been deleted")
+      if let unavailableReason = resolvedUnavailableComposerReason {
+        HStack(spacing: Space.sm) {
+          Image(systemName: isOtherMemberDeleted ? "person.slash" : "lock.fill")
+            .foregroundStyle(theme.text(.secondary))
+          Text(unavailableReason)
             .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.vertical, Space.lg)
+        .background(theme.surface(.canvas))
       } else {
         UnifiedInputBar(
           text: Binding(
@@ -283,7 +309,7 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
             Button("Unsend", role: .destructive) {
               Task {
                 await dataSource.deleteMessage(messageID: id)
-                unsendStatus = dataSource.message(for: id) == nil ? .unsent : .failed
+                showUnsendStatus(dataSource.message(for: id) == nil ? .unsent : .failed)
               }
             }
           }
@@ -305,8 +331,34 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
         .id("typing-indicator")
 
     case .historyBoundary(_, let text):
-      HistoryBoundaryView(text: text)
+      HistoryBoundaryView(text: text, onRestoreFromBackup: onRestoreFromBackup)
     }
+  }
+
+  private var resolvedUnavailableComposerReason: String? {
+    if let unavailableComposerReason, !unavailableComposerReason.isEmpty {
+      return unavailableComposerReason
+    }
+    if isOtherMemberDeleted {
+      return String(localized: "This account has been deleted", comment: "Banner shown when messaging a deleted account on macOS")
+    }
+    return nil
+  }
+
+  private func showUnsendStatus(_ status: UnsendStatus) {
+    unsendDismissTask?.cancel()
+    unsendStatus = status
+    unsendDismissTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(3.5))
+      guard !Task.isCancelled else { return }
+      unsendStatus = nil
+    }
+  }
+
+  private func dismissUnsendStatus() {
+    unsendDismissTask?.cancel()
+    unsendDismissTask = nil
+    unsendStatus = nil
   }
 
   // MARK: - Reaction Overlay

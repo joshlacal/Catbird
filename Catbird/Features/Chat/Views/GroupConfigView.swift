@@ -44,8 +44,22 @@ struct GroupConfigView: View {
 
   private var participantsFooter: LocalizedStringKey {
     switch kind {
-    case .bluesky: return "Everyone listed will be added when this group chat is created. Group chats on Bluesky aren’t end-to-end encrypted."
-    case .mls: return "Everyone listed receives a separate group invitation when the group is created."
+    case .bluesky:
+      return "Everyone listed will be added when this group chat is created. Group chats on Bluesky aren’t end-to-end encrypted."
+    case .mls:
+      if participants.isEmpty {
+        return "Share the invite link after creating the group so people can join."
+      }
+      if let smartSplit {
+        let hasDirect = !smartSplit.directNativeInvite.isEmpty
+        let hasPrivateLink = !smartSplit.scopedInviteLink.isEmpty
+        if hasDirect && hasPrivateLink {
+          return "Direct contacts receive an encrypted invitation automatically. You’ll get a private invite link on the next step for everyone else."
+        } else if hasPrivateLink {
+          return "You’ll get a private invite link on the next step that only the people listed can use to join."
+        }
+      }
+      return "Everyone listed receives an encrypted group invitation when the group is created."
     }
   }
 
@@ -115,11 +129,7 @@ struct GroupConfigView: View {
         securitySection
       }
     }
-    #if os(iOS)
-    .listStyle(.insetGrouped)
-    #else
-    .listStyle(.inset)
-    #endif
+    .modifier(GroupConfigListStyle())
   }
 
   @ViewBuilder
@@ -204,8 +214,8 @@ struct GroupConfigView: View {
         }
         if !split.scopedInviteLink.isEmpty {
           bucketList(
-            title: String(localized: "Invite via Scoped Link (\(split.scopedInviteLink.count))", comment: "Smart Split bucket title for contacts routed to a scoped invite link"),
-            badge: ("Scoped Link", .accent),
+            title: String(localized: "Invite via Private Link (\(split.scopedInviteLink.count))", comment: "Smart Split bucket title for contacts routed to a private invite link"),
+            badge: (String(localized: "Private Link", comment: "Badge for contacts invited via a private invite link"), .accent),
             dids: split.scopedInviteLink,
             byID: byID,
             mutedSubtitle: nil
@@ -279,27 +289,54 @@ struct GroupConfigView: View {
 
   private var securitySection: some View {
     Section {
-      detailRow(icon: "lock.shield.fill", title: "MLS Protocol", detail: "RFC 9420 standard", iconColor: .green)
-      detailRow(icon: "key.fill", title: "Forward Secrecy", detail: "Unique keys per message", iconColor: .green)
-      detailRow(icon: "checkmark.seal.fill", title: "Verified Identity", detail: "AT Protocol DIDs", iconColor: .green)
+      detailRow(
+        icon: "lock.shield.fill",
+        title: "End-to-End Encrypted",
+        detail: "Only members of this group can read messages"
+      )
+      detailRow(
+        icon: "key.fill",
+        title: "Forward Secrecy",
+        detail: "Encryption keys update automatically"
+      )
+      detailRow(
+        icon: "checkmark.seal.fill",
+        title: "Verified Accounts",
+        detail: "Linked to each member’s Bluesky identity"
+      )
     } header: {
       Label("Security", systemImage: "checkmark.shield")
-        .designCaption()
+        .appFont(AppTextRole.caption)
     }
   }
 
   @ViewBuilder
-  private func detailRow(icon: String, title: LocalizedStringKey, detail: LocalizedStringKey, iconColor: Color) -> some View {
-    HStack(spacing: DesignTokens.Spacing.sm) {
+  private func detailRow(icon: String, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
+    HStack(spacing: Space.sm) {
       Image(systemName: icon)
-        .font(.system(size: DesignTokens.Size.iconMD))
-        .foregroundColor(iconColor)
-        .frame(width: 24)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title).designCallout()
-        Text(detail).designCaption().foregroundColor(.secondary)
+        .catbirdSymbol(.row, weight: .semibold)
+        .foregroundStyle(theme.semantic(.encryptionShield))
+        .frame(width: Space.xxl)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(title)
+          .appFont(AppTextRole.callout)
+          .foregroundStyle(theme.text(.primary))
+        Text(detail)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
       }
       Spacer()
     }
+  }
+}
+
+private struct GroupConfigListStyle: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.listStyle(.insetGrouped)
+    #else
+    content.listStyle(.inset)
+    #endif
   }
 }

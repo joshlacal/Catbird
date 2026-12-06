@@ -37,6 +37,7 @@ struct NewConversationView: View {
     let scopedMembers: [MLSParticipantViewModel]
     let excludedAllowIncomingNone: [MLSParticipantViewModel]
     let excludedBlocked: [MLSParticipantViewModel]
+    let initialNote: String?
   }
 
   // MARK: - State
@@ -185,7 +186,7 @@ struct NewConversationView: View {
         Button("Open Chat Settings") { showingChatSettings = true }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("Turn on encrypted chat in Settings > Chat to start an encrypted chat.")
+        Text("Turn on encrypted chat in Settings > Messages to start an encrypted chat.")
       }
       .task {
         guard !didApplyPreselection else { return }
@@ -210,6 +211,7 @@ struct NewConversationView: View {
             recipients: payload.scopedMembers,
             excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
             excludedBlocked: payload.excludedBlocked,
+            initialNote: payload.initialNote,
             onOpenGroup: { showingInviteRouting = false }
           )
           .applyAppStateEnvironment(appState)
@@ -537,28 +539,13 @@ struct NewConversationView: View {
   @ViewBuilder
   private var confirmationButton: some View {
     switch (mode, step) {
-    case (.blueskyGroup, .selectContacts):
-      Button("Next") {
-        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-          step = .configureGroup
-        }
-      }
-      .disabled(selectedDIDs.isEmpty)
-      .appFont(AppTextRole.body.weight(.semibold))
+    // Contact selection steps expose a dedicated bottom action bar (`selectionActionBar`),
+    // so omit a duplicate top-right "Next" button to avoid competing CTAs.
     case (.blueskyGroup, .configureGroup):
       Button("Create") {
         Task { await createBlueskyGroup() }
       }
       .disabled(isCreating || groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      .appFont(AppTextRole.body.weight(.semibold))
-    case (.catbirdGroup, .selectContacts) where mlsEnabled:
-      Button("Next") {
-        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-          step = .configureGroup
-        }
-        scheduleSmartSplitResolution()
-      }
-      .disabled(!canContinueSelection || isCheckingExisting)
       .appFont(AppTextRole.body.weight(.semibold))
     case (.catbirdGroup, .configureGroup):
       Button("Create") {
@@ -1057,9 +1044,9 @@ struct NewConversationView: View {
         return
       }
 
-      // Mixed / Scoped Invite Link branch: mint allowedDids-scoped link and launch MLSInviteRoutingSheet.
+      // Mixed / Private Invite Link branch: mint allowedDids-scoped link and launch MLSInviteRoutingSheet.
       if !resolvedSplit.scopedInviteLink.isEmpty {
-        creationProgress = String(localized: "Creating scoped invite link…", comment: "Progress message while minting allowedDids-scoped invite link")
+        creationProgress = String(localized: "Creating private invite link…", comment: "Progress message while minting private invite link for selected contacts")
         let sortedScoped = resolvedSplit.scopedInviteLink.sorted()
         let scopedLink = try? await mlsCoordinator.createInviteLink(
           CreateInviteLinkInput(
@@ -1088,7 +1075,8 @@ struct NewConversationView: View {
             directMembers: resolvedSplit.directNativeInvite.map(resolveProfile),
             scopedMembers: resolvedSplit.scopedInviteLink.map(resolveProfile),
             excludedAllowIncomingNone: resolvedSplit.excludedAllowIncomingNone.map(resolveProfile),
-            excludedBlocked: resolvedSplit.excludedBlocked.map(resolveProfile)
+            excludedBlocked: resolvedSplit.excludedBlocked.map(resolveProfile),
+            initialNote: noteSnapshot
           )
           showingInviteRouting = true
           return

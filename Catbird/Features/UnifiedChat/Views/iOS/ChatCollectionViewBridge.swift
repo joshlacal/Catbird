@@ -77,6 +77,7 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   var composerConfig: InlineComposerConfig?
   var onDeleteMessage: ((DataSource.Message) -> Void)?
   var onReportMessage: ((DataSource.Message) -> Void)?
+  var onRestoreFromBackup: (() -> Void)?
 
   var body: some View {
     ChatCollectionViewRepresentable(
@@ -90,7 +91,8 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
       onReply: onReply,
       composerConfig: composerConfig,
       onDeleteMessage: onDeleteMessage,
-      onReportMessage: onReportMessage
+      onReportMessage: onReportMessage,
+      onRestoreFromBackup: onRestoreFromBackup
     )
     // Extend the transcript behind the navigation bar and bottom home indicator.
     // ChatCollectionViewController folds view.safeAreaInsets + header overhang +
@@ -126,6 +128,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
   var composerConfig: InlineComposerConfig?
   var onDeleteMessage: ((DataSource.Message) -> Void)?
   var onReportMessage: ((DataSource.Message) -> Void)?
+  var onRestoreFromBackup: (() -> Void)?
 
   func makeUIViewController(context: Context) -> ChatCollectionViewController<DataSource> {
     let controller = ChatCollectionViewController(
@@ -148,6 +151,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
     controller.updateComposer(config: composerConfig)
     controller.onDeleteMessage = onDeleteMessage
     controller.onReportMessage = onReportMessage
+    controller.onRestoreFromBackup = onRestoreFromBackup
     controller.updatePrefetchSceneActivity(isActive: scenePhase == .active)
     return controller
   }
@@ -174,6 +178,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
     controller.updateComposer(config: composerConfig)
     controller.onDeleteMessage = onDeleteMessage
     controller.onReportMessage = onReportMessage
+    controller.onRestoreFromBackup = onRestoreFromBackup
   }
 
   static func dismantleUIViewController(
