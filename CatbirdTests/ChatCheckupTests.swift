@@ -1,3 +1,5 @@
+import CatbirdMLS
+import CatbirdMLSCore
 import Foundation
 import Testing
 @testable import Catbird
@@ -212,5 +214,54 @@ struct ChatCheckupTests {
     #expect(!report.isAllClear)
     #expect(report.problemCount == 0)
     #expect(report.headline == "Some checks couldn’t run")
+  }
+
+  @Test("A chat server that refuses this device's sign-in says so instead of calling it unreachable")
+  func deviceRefused() {
+    var snapshot = healthy
+    snapshot.connection = .deviceRefused
+    let report = evaluate(snapshot)
+    #expect(report.firstProblem?.item == .connection)
+    #expect(report.firstProblem?.problem.title == "The chat server didn’t accept this device")
+    #expect(report.firstProblem?.problem.actions == [.openDevices, .checkAgain])
+    #expect(isNotChecked(report.result(for: .permissions)))
+  }
+
+  @Test("A device with no chat identity yet is not reported as a server outage")
+  func deviceNotSetUp() {
+    var snapshot = healthy
+    snapshot.connection = .deviceNotSetUp
+    let report = evaluate(snapshot)
+    #expect(report.firstProblem?.problem.title == "This device isn’t set up for encrypted chat yet")
+    #expect(report.firstProblem?.problem.actions == [.checkAgain])
+  }
+
+  @Test("The signed device list keeps the rows the chat server reported")
+  func signedDeviceRows() {
+    func registered(_ id: String, status: String) -> RegisteredDeviceInfo {
+      RegisteredDeviceInfo(
+        deviceId: id,
+        deviceName: "Phone",
+        signaturePublicKey: Data(repeating: 0x11, count: 32),
+        keyId: "key",
+        authGeneration: 1,
+        status: status,
+        createdAt: "2026-11-12T10:00:00Z",
+        lastActiveAt: "2026-12-01T15:58:00Z",
+        dormantAt: nil,
+        labyrinthDeviceKeyHex: nil,
+        isCurrentDevice: id == me,
+        unrecognized: false
+      )
+    }
+    let rows = [
+      registered(me, status: "pending_approval"),
+      registered(mac, status: "active"),
+      registered(ipad, status: "pds_only"),
+      registered("44444444-4444-4444-8444-444444444444", status: "ds_unavailable"),
+    ].compactMap(OwnDeviceApprovalRow.init(registered:))
+    #expect(rows.map(\.deviceId) == [me, mac])
+    #expect(rows.first?.status == .pendingApproval)
+    #expect(rows.first?.createdAt != nil)
   }
 }

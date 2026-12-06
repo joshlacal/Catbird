@@ -78,36 +78,58 @@ final class ChatCheckupModel {
     }
     guard snapshot.permissions == .granted else { return snapshot }
 
-    // This device's key and where it stands on the account's device list.
+    // This device's key and where it stands on the account's device list. The signed list
+    // from the chat library is the one to trust: the chat server refuses unsigned reads of
+    // it. The unsigned read still gives this device's key count where it is answered.
     currentItem = .identity
     let accountDID = appState.userDID
-    let deviceId = AppState.existingMLSDeviceID(for: accountDID)
-    var devices = await readOwnDevices(appState: appState, deviceId: deviceId)
-    var approval = devices.flatMap { loaded in
-      deviceId.flatMap { DeviceApprovalState.evaluate(currentDeviceId: $0, rows: loaded.rows) }
+    guard let deviceId = AppState.existingMLSDeviceID(for: accountDID) else {
+      snapshot.connection = .deviceNotSetUp
+      return snapshot
     }
+    var signedRows: [OwnDeviceApprovalRow]?
+    var signedError: Error?
     do {
-      _ = try await coordinator.listDevices()
+      signedRows = try await appState.signedOwnDeviceApprovalRows(coordinator: coordinator)
       if appState.mlsDeviceIdentityMismatch {
         appState.mlsDeviceIdentityMismatch = false
       }
     } catch {
-      // A refused signed read alone is not a mismatch: an expired session, a replayed
-      // request and a device awaiting approval are all refused the same way. It is one
-      // only when the server's list holds this device.
-      if AppState.isDeviceIdentityMismatchError(error)
-        || (AppState.isUnenrolledSignerError(error) && approval != nil)
+      signedError = error
+      logger.error("Chat Checkup: signed device list failed: \(String(describing: error), privacy: .public)")
+    }
+    let unsigned = await readUnsignedDevices(appState: appState, deviceId: deviceId)
+    if let signedError {
+      // A refused signed read alone is not a mismatch: an expired session and a replayed
+      // request are refused the same way. It is one only when the SDK proves it, or the
+      // server's list holds this device while refusing its signature.
+      let listsThisDevice = unsigned?.rows.contains { $0.deviceId.lowercased() == deviceId.lowercased() } == true
+      if AppState.isDeviceIdentityMismatchError(signedError)
+        || (AppState.isUnenrolledSignerError(signedError) && listsThisDevice)
       {
-        logger.error("Chat Checkup: signed device check found an identity mismatch: \(error.localizedDescription, privacy: .public)")
         appState.mlsDeviceIdentityMismatch = true
       }
     }
     snapshot.identityMismatch = appState.mlsDeviceIdentityMismatch
     if snapshot.identityMismatch { return snapshot }
-    guard let deviceId, devices != nil else {
-      snapshot.connection = .chatServerUnreachable
+    if let signedError, Self.isRevokedDeviceError(signedError) {
+      snapshot.approval = .revoked
       return snapshot
     }
+    var devices: OwnDevices
+    if let signedRows {
+      devices = OwnDevices(rows: signedRows, keyPackages: unsigned?.keyPackages)
+    } else if let unsigned {
+      devices = unsigned
+    } else {
+      if let signedError, AppState.isSignedDeviceReadAuthError(signedError) {
+        snapshot.connection = .deviceRefused
+      } else {
+        snapshot.connection = .chatServerUnreachable
+      }
+      return snapshot
+    }
+    var approval = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: devices.rows)
 
     // Approval. A restore waiting to publish is what approves a pending device; publish it
     // again now, which goes through once the server's wait is over or at once when the
@@ -121,8 +143,8 @@ final class ChatCheckupModel {
       } catch {
         logger.error("Chat Checkup: publishing the queued restore failed: \(error.localizedDescription, privacy: .public)")
       }
-      devices = await readOwnDevices(appState: appState, deviceId: deviceId) ?? devices
-      approval = devices.flatMap { DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: $0.rows) }
+      devices = await readDevicesAgain(appState: appState, coordinator: coordinator, deviceId: deviceId) ?? devices
+      approval = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: devices.rows)
       if let approval, !approval.isPending, approval != .revoked {
         snapshot.fixes[.approval] = String(localized: "Your restored backup finished approving this device.", comment: "Chat Checkup fix")
       }
@@ -138,7 +160,7 @@ final class ChatCheckupModel {
     currentItem = .devices
     snapshot.staleDevices = ChatCheckup.staleDevices(
       currentDeviceId: deviceId,
-      rows: devices?.rows ?? [],
+      rows: devices.rows,
       now: Date()
     )
 
@@ -167,14 +189,14 @@ final class ChatCheckupModel {
     // Keys for new chats. Coming back from the background is what makes the chat library
     // check its supply and make more.
     currentItem = .keyPackages
-    var keyPackages = devices?.keyPackages
+    var keyPackages = devices.keyPackages
     if let before = keyPackages, before < ChatCheckup.lowKeyPackageCount {
       do {
         try await coordinator.resumeFromBackground()
       } catch {
         logger.error("Chat Checkup: refreshing keys failed: \(error.localizedDescription, privacy: .public)")
       }
-      if let after = await readOwnDevices(appState: appState, deviceId: deviceId)?.keyPackages {
+      if let after = await readUnsignedDevices(appState: appState, deviceId: deviceId)?.keyPackages {
         keyPackages = after
         if after > before {
           snapshot.fixes[.keyPackages] = String(localized: "Catbird made more keys for new chats. \(after) are ready.", comment: "Chat Checkup fix")
@@ -205,22 +227,33 @@ final class ChatCheckupModel {
     let keyPackages: Int?
   }
 
-  /// Reads the account's devices from the chat server, or nil when it didn't answer.
-  private func readOwnDevices(appState: AppState, deviceId: String?) async -> OwnDevices? {
-    guard let deviceId,
-          let mlsClient = await appState.getMLSAPIClient(),
-          let output = try? await mlsClient.getOwnDevices(actorDeviceId: deviceId)
-    else {
+  /// The unsigned `getOwnDevices` read, or nil when the chat server didn't answer it.
+  private func readUnsignedDevices(appState: AppState, deviceId: String) async -> OwnDevices? {
+    do {
+      guard let read = try await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) else { return nil }
+      return OwnDevices(rows: read.rows, keyPackages: read.keyPackages)
+    } catch {
+      logger.error("Chat Checkup: unsigned device list failed: \(String(describing: error), privacy: .public)")
       return nil
     }
-    let encoder = JSONEncoder()
-    let rows = output.items.compactMap { item -> OwnDeviceApprovalRow? in
-      guard let data = try? encoder.encode(item.device) else { return nil }
-      return OwnDeviceApprovalRow(wireDeviceJSON: data)
+  }
+
+  /// Reads the device list again after a fix, signed first.
+  private func readDevicesAgain(
+    appState: AppState,
+    coordinator: MLSClientCoordinator,
+    deviceId: String
+  ) async -> OwnDevices? {
+    let unsigned = await readUnsignedDevices(appState: appState, deviceId: deviceId)
+    if let rows = try? await appState.signedOwnDeviceApprovalRows(coordinator: coordinator) {
+      return OwnDevices(rows: rows, keyPackages: unsigned?.keyPackages)
     }
-    let key = deviceId.lowercased()
-    let current = output.items.first { $0.device.deviceId.lowercased() == key }
-    return OwnDevices(rows: rows, keyPackages: current.map { $0.device.availablePackageCount })
+    return unsigned
+  }
+
+  /// The chat server said this device was removed from the account.
+  nonisolated static func isRevokedDeviceError(_ error: Error) -> Bool {
+    "\(String(describing: error)) \(error.localizedDescription)".contains("DeviceRevoked")
   }
 
   // MARK: Actions

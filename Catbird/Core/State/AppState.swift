@@ -247,6 +247,12 @@ final class AppState {
                 && (replacementRecoveryCode != nil || !status.recoveryNeedsAttention)
         }
 
+        /// A removal that re-secured nothing (a device that never held the backup key) starts no
+        /// recovery generation, so there is no native recovery marker for the report to confirm.
+        var changedRecoveryMaterial: Bool {
+            labyrinthRotated || replacementRecoveryCode != nil || rekeyedPasskeyCount > 0
+        }
+
         init(
             report: DeviceRevocationReport,
             accountDidHash: String,
@@ -2955,6 +2961,14 @@ final class AppState {
         return sanitized
     }
 
+    enum MLSDeviceRevocationAcknowledgementError: LocalizedError {
+        case missingRecoveryGeneration
+
+        var errorDescription: String? {
+            "The device removal report changed your backup but has no recovery generation to confirm."
+        }
+    }
+
     private struct MLSDeviceRevocationReceiptStoreError: LocalizedError {
         let operation: String
         let status: OSStatus
@@ -3344,6 +3358,31 @@ final class AppState {
     ) async throws {
         try await nativeAcknowledger()
         try receiptClearer()
+    }
+
+    /// Confirms a removal report's recovery generation in the chat library. Returns nil when the
+    /// removal changed no recovery material, because that report has no generation of its own to
+    /// confirm. A report whose generation a later rotation already replaced is treated as confirmed
+    /// unless it carries a replacement recovery code, which must be acknowledged at its own generation.
+    @MainActor
+    static func acknowledgeDeviceRevocationGeneration(
+        for receipt: PendingMLSDeviceRevocationReceipt,
+        acknowledge: @MainActor (UInt64) async throws -> LabyrinthBackupStatus,
+        currentStatus: @MainActor () async throws -> LabyrinthBackupStatus
+    ) async throws -> LabyrinthBackupStatus? {
+        guard receipt.changedRecoveryMaterial else { return nil }
+        guard let generation = receipt.recoveryGeneration, generation > 0 else {
+            throw MLSDeviceRevocationAcknowledgementError.missingRecoveryGeneration
+        }
+        do {
+            return try await acknowledge(generation)
+        } catch {
+            guard receipt.replacementRecoveryCode == nil,
+                  let latest = try? await currentStatus(),
+                  latest.recoveryGeneration > generation
+            else { throw error }
+            return latest
+        }
     }
 
     /// Clears the durable report only after the user explicitly says it was saved and the native

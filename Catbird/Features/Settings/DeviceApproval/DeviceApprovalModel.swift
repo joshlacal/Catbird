@@ -6,17 +6,38 @@ import PetrelCatbird
 
 // MARK: - Loading
 
+extension OwnDeviceApprovalRow {
+  /// A row from the chat library's signed device list, or nil for a row the chat server
+  /// didn't report (`pds_only`, `ds_unavailable`) or a status this screen doesn't know.
+  init?(registered: RegisteredDeviceInfo) {
+    guard let status = Status(rawValue: registered.status) else { return nil }
+    self.init(
+      deviceId: registered.deviceId,
+      deviceName: registered.deviceName,
+      status: status,
+      createdAt: DeviceRowModel.parseISO8601(registered.createdAt),
+      lastActiveAt: DeviceRowModel.parseISO8601(registered.lastActiveAt)
+    )
+  }
+}
+
 extension AppState {
-  /// Reads the account's own devices and works out where this device stands.
-  ///
-  /// Uses the stored device id only: an account with no stored id has no server row to
-  /// read, and reading must never mint a new id.
+  /// The account's own devices as the chat server lists them, read with this device's
+  /// signature through the chat library. The chat server refuses an unsigned read of this
+  /// list, so this is the list to trust. Nil when the list couldn't be read or held no row
+  /// the chat server reported.
   @MainActor
-  func loadDeviceApprovalState(now: Date = Date()) async -> DeviceApprovalState? {
-    guard isMLSRuntimeAllowed,
-          let deviceId = Self.existingMLSDeviceID(for: userDID),
-          let mlsClient = await getMLSAPIClient(),
-          let output = try? await mlsClient.getOwnDevices(actorDeviceId: deviceId)
+  func signedOwnDeviceApprovalRows(coordinator: MLSClientCoordinator) async throws -> [OwnDeviceApprovalRow]? {
+    let rows = try await coordinator.listDevices().compactMap(OwnDeviceApprovalRow.init(registered:))
+    return rows.isEmpty ? nil : rows
+  }
+
+  /// The account's own devices from the unsigned `getOwnDevices` read, with this device's
+  /// key count. Nil when the chat server didn't answer it.
+  @MainActor
+  func unsignedOwnDeviceApprovalRows(deviceId: String) async throws -> (rows: [OwnDeviceApprovalRow], keyPackages: Int?)? {
+    guard let mlsClient = await getMLSAPIClient(),
+          let output = try await mlsClient.getOwnDevices(actorDeviceId: deviceId)
     else {
       return nil
     }
@@ -25,7 +46,32 @@ extension AppState {
       guard let data = try? encoder.encode(item.device) else { return nil }
       return OwnDeviceApprovalRow(wireDeviceJSON: data)
     }
-    return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+    let key = deviceId.lowercased()
+    let current = output.items.first { $0.device.deviceId.lowercased() == key }
+    return (rows, current.map { $0.device.availablePackageCount })
+  }
+
+  /// Reads the account's own devices and works out where this device stands.
+  ///
+  /// Uses the stored device id only: an account with no stored id has no server row to
+  /// read, and reading must never mint a new id. Prefers the signed list from an open chat
+  /// library and falls back to the unsigned read.
+  @MainActor
+  func loadDeviceApprovalState(now: Date = Date()) async -> DeviceApprovalState? {
+    guard isMLSRuntimeAllowed,
+          let deviceId = Self.existingMLSDeviceID(for: userDID)
+    else {
+      return nil
+    }
+    if let coordinator = mlsCoordinator,
+       let rows = try? await signedOwnDeviceApprovalRows(coordinator: coordinator)
+    {
+      return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+    }
+    guard let unsigned = try? await unsignedOwnDeviceApprovalRows(deviceId: deviceId) else {
+      return nil
+    }
+    return DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
   }
 }
 
