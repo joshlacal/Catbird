@@ -11,6 +11,9 @@ import unittest
 import wave
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "generate.py")
+COMMITTED_SOUNDS_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Catbird", "Resources", "Sounds")
+)
 
 EXPECTED_IN_APP = {
     "bird-peep-1.wav",
@@ -91,6 +94,22 @@ class BirdVoiceGeneratorTests(unittest.TestCase):
                 self.assertEqual(params.sampwidth, 2)
                 self.assertEqual(params.framerate, 44_100)
                 self.assertGreater(len(samples), 0)
+
+    def test_committed_sounds_match_generator(self):
+        committed_dir = COMMITTED_SOUNDS_DIR
+        committed_wavs = {f for f in os.listdir(committed_dir) if f.endswith(".wav")}
+        self.assertEqual(committed_wavs, EXPECTED_ALL)
+        for name in sorted(EXPECTED_ALL):
+            with self.subTest(name=name):
+                with (
+                    open(os.path.join(committed_dir, name), "rb") as committed,
+                    open(os.path.join(self.out_dir, name), "rb") as generated,
+                ):
+                    self.assertEqual(
+                        committed.read(),
+                        generated.read(),
+                        f"{name} on disk is out of sync with tools/bird-voice/generate.py",
+                    )
 
     def test_deterministic_output(self):
         with tempfile.TemporaryDirectory() as dir_a, tempfile.TemporaryDirectory() as dir_b:
