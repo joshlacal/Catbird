@@ -1710,6 +1710,17 @@ struct MLSPendingGroupCreationBanner: View {
     }
   }
 
+  /// The chat server's last refusal of this setup, recorded by the chat library
+  /// (`"<status> <code>"`, or `"transport"` when the request never got an answer).
+  private var serverAnswer: String? {
+    guard let refusal = status.lastServerRefusal?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !refusal.isEmpty else { return nil }
+    if refusal == "transport" {
+      return String(localized: "no answer (couldn't connect)", comment: "Shown when the chat server never answered a group setup request")
+    }
+    return refusal
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       Label("Pending Encrypted Group Creation", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
@@ -1723,6 +1734,13 @@ struct MLSPendingGroupCreationBanner: View {
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
           .textSelection(.enabled)
+      }
+      if let answer = serverAnswer {
+        Text("Chat server's last answer: \(answer)", comment: "Last refusal from the chat server for a stuck group setup. %@ is a status such as 403 Forbidden.")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+          .accessibilityIdentifier("mls-pending-group-server-answer")
       }
       HStack(spacing: Space.md) {
         Button {
