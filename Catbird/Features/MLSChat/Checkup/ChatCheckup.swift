@@ -215,6 +215,10 @@ struct ChatCheckupSnapshot: Equatable, Sendable {
     case accountServerUnreachable
     /// The account's server answered but the chat server didn't.
     case chatServerUnreachable
+    /// The chat server answered but refused this device's signed requests.
+    case deviceRefused
+    /// This device has no chat identity yet.
+    case deviceNotSetUp
   }
 
   enum Permissions: Equatable, Sendable {
@@ -347,6 +351,20 @@ enum ChatCheckup {
       return .needsYou(ChatCheckupProblem(
         title: String(localized: "Couldn’t reach the chat server", comment: "Chat Checkup problem"),
         message: String(localized: "Check your connection and try again. If it keeps happening, the chat server may be down for a while.", comment: "Chat Checkup problem"),
+        actions: [.checkAgain],
+        blocksLaterChecks: true
+      ))
+    case .deviceRefused:
+      return .needsYou(ChatCheckupProblem(
+        title: String(localized: "The chat server didn’t accept this device", comment: "Chat Checkup problem"),
+        message: String(localized: "It answered, but refused this device’s sign-in. Check that this device is still listed in Devices, then check again.", comment: "Chat Checkup problem"),
+        actions: [.openDevices, .checkAgain],
+        blocksLaterChecks: true
+      ))
+    case .deviceNotSetUp:
+      return .needsYou(ChatCheckupProblem(
+        title: String(localized: "This device isn’t set up for encrypted chat yet", comment: "Chat Checkup problem"),
+        message: String(localized: "Close Catbird, open it again, then check again. Catbird sets this device up when it starts.", comment: "Chat Checkup problem"),
         actions: [.checkAgain],
         blocksLaterChecks: true
       ))
