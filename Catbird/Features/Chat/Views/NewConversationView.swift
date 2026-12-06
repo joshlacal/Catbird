@@ -1046,7 +1046,7 @@ struct NewConversationView: View {
             inviterHandle: inviterHandle
           )
         )
-        await appState.reloadMLSConversations()
+        await appState.loadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
         if let link, link.inviteUrl != nil {
           MLSSoloGroupInviteBannerStore.shared.store(link, for: created.conversationId)
@@ -1074,7 +1074,7 @@ struct NewConversationView: View {
             inviterHandle: inviterHandle
           )
         )
-        await appState.reloadMLSConversations()
+        await appState.loadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
         if let scopedLink, let inviteLink = MLSInviteRoutingLink(scopedLink) {
           let resolveProfile: (String) -> MLSParticipantViewModel = { did in
@@ -1112,7 +1112,7 @@ struct NewConversationView: View {
       }
 
       creationProgress = String(localized: "Finalizing…", comment: "Progress message while finalizing encrypted group creation")
-      await appState.reloadMLSConversations()
+      await appState.loadMLSConversations()
 
       guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
       logger.info("Successfully created MLS conversation \(created.conversationId)")
@@ -1147,7 +1147,7 @@ struct NewConversationView: View {
     do {
       if let created = try await mlsCoordinator.retryPendingGroupCreation(conversationId: pending.conversationId) {
         pendingGroupCreation = nil
-        await appState.reloadMLSConversations()
+        await appState.loadMLSConversations()
         logger.info("Recovered pending MLS group creation \(created.conversationId)")
         dismiss()
       } else {

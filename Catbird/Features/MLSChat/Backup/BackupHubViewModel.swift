@@ -286,6 +286,8 @@ enum BackupHealthState: Equatable, Sendable {
   case off
   /// The backup status could not be read, so nothing below it can be claimed.
   case statusUnavailable
+  /// The account's server / DID document lacks `#atproto_kem` or Spaces backup capability.
+  case backupUnsupportedOnServer
   case settingUp
   case needsProtection
   case refreshRecommended
@@ -301,7 +303,8 @@ enum BackupHealthState: Equatable, Sendable {
     recoveryCodeReceiptPresent: Bool,
     passkeyRekeyReceiptPresent: Bool,
     hasUnversionedReceipt: Bool,
-    hasStaleActiveMethod: Bool
+    hasStaleActiveMethod: Bool,
+    backupUnavailableReason: String? = nil
   ) -> BackupHealthState {
     // 1. Encrypted Chat unavailable
     guard hasCoordinator else { return .unavailable }
@@ -346,6 +349,15 @@ enum BackupHealthState: Equatable, Sendable {
       return .statusUnavailable
     }
 
+    // 6a. Account's DID document / PDS lacks `#atproto_kem` or Spaces backup capability.
+    // Never claim "Ready to Back Up" when backup storage cannot be opened for this account.
+    if !status.archiveEstablished,
+       let unavailable = backupUnavailableReason?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !unavailable.isEmpty
+    {
+      return .backupUnsupportedOnServer
+    }
+
     // 6. Read-only defensive fallback when account backup flag is off
     if !status.backupEnabled {
       return .off
@@ -376,7 +388,7 @@ enum BackupHealthState: Equatable, Sendable {
       return .neutral
     case .deviceIdentityMismatch:
       return .danger
-    case .needsRestore, .needsProtection, .refreshRecommended, .statusUnavailable:
+    case .needsRestore, .needsProtection, .refreshRecommended, .statusUnavailable, .backupUnsupportedOnServer:
       return .warning
     case .awaitingApprovalUnlock, .settingUp:
       return .info
@@ -406,6 +418,8 @@ enum BackupHealthState: Equatable, Sendable {
       return "exclamationmark.triangle.fill"
     case .statusUnavailable:
       return "exclamationmark.icloud.fill"
+    case .backupUnsupportedOnServer:
+      return "icloud.slash"
     case .settingUp:
       return "lock.shield"
     case .needsProtection:
@@ -438,6 +452,8 @@ enum BackupHealthState: Equatable, Sendable {
       return String(localized: "Backups Are Off")
     case .statusUnavailable:
       return String(localized: "Couldn’t Check Backup Status")
+    case .backupUnsupportedOnServer:
+      return String(localized: "Backups Unavailable for This Account")
     case .settingUp:
       return String(localized: "Ready to Back Up")
     case .needsProtection:
@@ -503,6 +519,7 @@ final class BackupHubViewModel {
   var confirmedRevokedDeviceSecured: Bool = false
   var confirmedPasskeyRekeyDeviceSecured: Bool = false
   var lastFlushOutcome: MLSBackupFlushOutcome?
+  var backupUnavailableReason: String?
   var pendingQueueCount: Int = 0
   var isWorking: Bool = false
   var workingMessage: String = String(localized: "Working… this can take up to a minute.")
@@ -548,6 +565,7 @@ final class BackupHubViewModel {
     recoveryCodeReceipt: AppState.PendingMLSRecoveryCodeReceipt? = nil,
     passkeyRekeyReceipt: AppState.PendingMLSPasskeyRekeyReceipt? = nil,
     lastFlushOutcome: MLSBackupFlushOutcome? = nil,
+    backupUnavailableReason: String? = nil,
     pendingQueueCount: Int = 0,
     keychainBackend: any KeychainBackend = SystemKeychainBackend(),
     purgeDefaults: UserDefaults = .standard
@@ -572,6 +590,7 @@ final class BackupHubViewModel {
     self.recoveryCodeReceipt = recoveryCodeReceipt
     self.passkeyRekeyReceipt = passkeyRekeyReceipt
     self.lastFlushOutcome = lastFlushOutcome
+    self.backupUnavailableReason = backupUnavailableReason
     self.pendingQueueCount = pendingQueueCount
     if recoveryMethods.contains(where: { $0.mechanism == "passkey" && !$0.revoked }) {
       self.serverHasPasskey = true
@@ -639,6 +658,24 @@ final class BackupHubViewModel {
       || status?.recoveryNeedsAttention == true
   }
 
+  var effectiveBackupUnavailableReason: String? {
+    if let reason = backupUnavailableReason?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !reason.isEmpty
+    {
+      return reason
+    }
+    if let failure = lastFlushOutcome?.failure,
+       BackupDiagnosticErrorFormatter.isMissingAtprotoKem(failure)
+    {
+      return failure
+    }
+    return nil
+  }
+
+  var isBackupUnsupportedOnServer: Bool {
+    status?.archiveEstablished != true && effectiveBackupUnavailableReason != nil
+  }
+
   var healthState: BackupHealthState {
     BackupHealthState.evaluate(
       hasCoordinator: hasActiveCoordinator,
@@ -650,7 +687,8 @@ final class BackupHubViewModel {
       recoveryCodeReceiptPresent: recoveryCodeReceipt != nil,
       passkeyRekeyReceiptPresent: passkeyRekeyReceipt != nil,
       hasUnversionedReceipt: hasUnversionedReceipt,
-      hasStaleActiveMethod: hasStaleActiveMethod
+      hasStaleActiveMethod: hasStaleActiveMethod,
+      backupUnavailableReason: effectiveBackupUnavailableReason
     )
   }
 
@@ -720,6 +758,10 @@ final class BackupHubViewModel {
       return String(
         localized: "Catbird couldn’t read this device’s backup status, so it can’t tell whether your chats are backed up. Nothing was changed. Try again."
       )
+    case .backupUnsupportedOnServer:
+      return String(
+        localized: "Your account’s server doesn’t publish an encryption key (#atproto_kem) yet, so encrypted chat backups can’t be enabled right now. Your encrypted chats still work normally on this device."
+      )
     case .settingUp:
       return String(
         localized: "Backups start with your first encrypted chat, or as soon as you add a passkey or recovery code."
@@ -749,6 +791,12 @@ final class BackupHubViewModel {
 
   /// Honest last backup timestamp label — never fabricates "Completed" before a genuine flush.
   var lastBackupAttemptLabel: String {
+    if isBackupUnsupportedOnServer {
+      return String(
+        localized: "Unavailable for this account",
+        comment: "Last backup status label when the account's server does not support encrypted backups"
+      )
+    }
     guard let outcome = lastFlushOutcome else {
       return String(localized: "Not backed up yet")
     }
@@ -824,6 +872,7 @@ final class BackupHubViewModel {
       "Mailbox Space: \(status.mailboxSpaceUri)",
       "Directory Sync: \(directorySync)",
       "Directory Error: \(status.directoryPublicationError ?? "none")",
+      "Backup Availability: \(effectiveBackupUnavailableReason.map { "Unavailable (\($0))" } ?? "available")",
       "Identity Mismatch: \(isDeviceIdentityMismatch)",
     ].joined(separator: "\n")
   }
@@ -862,7 +911,9 @@ final class BackupHubViewModel {
     isDeviceIdentityMismatch = appState?.mlsDeviceIdentityMismatch ?? isDeviceIdentityMismatch
     do {
       let latest = try await coordinator.labyrinthStatus()
+      let unavailableReason = try? await coordinator.labyrinthBackupUnavailableReason()
       guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+      backupUnavailableReason = unavailableReason
       applyRecoveryStatus(
         latest,
         accountDid: coordinator.accountDid,
@@ -881,7 +932,11 @@ final class BackupHubViewModel {
       revocationReceipt = nil
       passkeyRekeyReceipt = nil
       hasLoadedInitialStatus = true
-      errorMessage = error.localizedDescription
+      errorMessage = BackupDiagnosticErrorFormatter.format(
+        error: error,
+        approvalState: approvalState,
+        isPendingDeviceApproval: isPendingDeviceApproval
+      ).summary
     }
   }
 
@@ -906,16 +961,15 @@ final class BackupHubViewModel {
       do { return .success(try await coordinator.isDevicePendingApproval()) }
       catch { return .failure(error) }
     }()
-    async let approvalTask: DeviceApprovalState? = await appState?.loadDeviceApprovalState()
+    async let unavailableResult: String? = try? await coordinator.labyrinthBackupUnavailableReason()
 
-    let (statusOutcome, pendingOutcome, loadedApproval) = await (
+    let (statusOutcome, pendingOutcome, unavailableReason) = await (
       statusResult,
       pendingResult,
-      approvalTask
+      unavailableResult
     )
     guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
-
-    approvalState = loadedApproval
+    backupUnavailableReason = unavailableReason
 
     switch pendingOutcome {
     case .success(let pending):
@@ -924,11 +978,25 @@ final class BackupHubViewModel {
       _ = handlePotentialMismatchError(error, appState: appState)
     }
 
+    // Fetch the device list once and derive approvalState from it instead of issuing
+    // a duplicate `getOwnDevices` call (which consumes shared mls-ds inventory slots).
     await refreshDeviceListDetectingMismatch(
       appState: appState,
       expectedRefreshRevision: refreshRevision
     )
     guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+
+    if let deviceId = resolvedCurrentDeviceId(appState: appState),
+       !registeredDevices.isEmpty
+    {
+      let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
+      approvalState = rows.isEmpty
+        ? nil
+        : DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows)
+    } else if !isDeviceIdentityMismatch {
+      approvalState = await appState?.loadDeviceApprovalState()
+      guard !Task.isCancelled, refreshRevision == statusRefreshRevision else { return }
+    }
 
     switch statusOutcome {
     case .success(let latest):
@@ -950,7 +1018,11 @@ final class BackupHubViewModel {
       hasLoadedInitialStatus = true
       if !handlePotentialMismatchError(error, appState: appState) {
         logger.error("Failed to fetch backup status: \(error.localizedDescription, privacy: .public)")
-        errorMessage = error.localizedDescription
+        errorMessage = BackupDiagnosticErrorFormatter.format(
+          error: error,
+          approvalState: approvalState,
+          isPendingDeviceApproval: isPendingDeviceApproval
+        ).summary
       }
     }
   }
@@ -1749,14 +1821,14 @@ final class BackupHubViewModel {
     )
   }
 
-  /// The message to show for a failed backup step: plain refusal copy when the server refused,
-  /// otherwise the error's own description.
+  /// The message to show for a failed backup step: clean, human-readable copy without raw
+  /// Rust FFI enum debug output.
   func backupErrorMessage(for error: Error) -> String {
-    Self.backupRefusalMessage(
-      for: error,
+    BackupDiagnosticErrorFormatter.format(
+      error: error,
       approvalState: approvalState,
       isPendingDeviceApproval: isPendingDeviceApproval
-    ) ?? error.localizedDescription
+    ).summary
   }
 
   nonisolated static func startFreshErrorMessage(

@@ -12,6 +12,7 @@ enum ChatFailureContext: Sendable {
   case removeMember
   case updateHistoryBackup
   case loadMessages
+  case sendMessage
   /// Any other action from a chat's info screen.
   case chatAction
 }
@@ -109,6 +110,11 @@ enum ChatFailureMessage {
       return String(
         localized: "Couldn’t load messages. Try again.",
         comment: "Generic error when loading a chat's messages fails"
+      )
+    case .sendMessage:
+      return String(
+        localized: "Couldn’t send message. Try again.",
+        comment: "Generic error when sending an encrypted chat message fails"
       )
     case .chatAction:
       return String(
@@ -672,6 +678,21 @@ enum ChatFailureMessage {
       return String(
         localized: "Encrypted chat requests aren’t available right now. Update Catbird or try again later.",
         comment: "Error when the encrypted chat service is not accepting new chat requests or needs a newer app"
+      )
+    case "StaleCoordinates":
+      return String(
+        localized: "This conversation’s membership or encryption state changed. Please wait a moment and try again.",
+        comment: "Error when a chat action fails because local conversation coordinates are behind the server"
+      )
+    case "NotAMember", "MemberRemoved":
+      return String(
+        localized: "You’re no longer a member of this group.",
+        comment: "Error when a chat action fails because the user was removed from the group"
+      )
+    case "ConversationClosed":
+      return String(
+        localized: "This conversation is closed.",
+        comment: "Error when a chat action fails because the conversation has been closed"
       )
     default:
       return nil

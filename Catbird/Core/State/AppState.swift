@@ -723,6 +723,8 @@ final class AppState {
     @MainActor @ObservationIgnored private var accountRetirementTask: Task<Void, Error>?
     @MainActor @ObservationIgnored private var accountPollerSuspension: AccountServiceDrainReceipt?
     @MainActor @ObservationIgnored private var mlsStartupTask: Task<Void, Never>?
+    @MainActor @ObservationIgnored private var inFlightMLSInitTask: Task<Void, Error>?
+    @MainActor @ObservationIgnored private var lastMLSSyncCompletedAt: ContinuousClock.Instant?
 
     // MARK: - Initialization
 
@@ -2442,6 +2444,9 @@ final class AppState {
         if let coordinator = mlsCoordinator {
             do {
                 try await coordinator.resumeFromBackground()
+                if isMLSRuntimeAllowed {
+                    coordinator.startRealtimeStream()
+                }
             } catch {
                 logger.error("MLS: resumeFromBackground failed: \(error.localizedDescription)")
             }
@@ -4869,7 +4874,20 @@ final class AppState {
             logger.debug("MLS: Skipping initializeMLS because MLS is disabled for this account")
             return
         }
+        if let existing = inFlightMLSInitTask {
+            try await existing.value
+            return
+        }
+        let task = Task { @MainActor in
+            try await performInitializeMLS()
+        }
+        inFlightMLSInitTask = task
+        defer { inFlightMLSInitTask = nil }
+        try await task.value
+    }
 
+    @MainActor
+    private func performInitializeMLS() async throws {
         guard let coordinator = await getOrOpenMLSCoordinator() else {
             logger.warning("MLS: Coordinator unavailable during initializeMLS")
             throw MLSInitializationError.noConversationManager
@@ -4915,6 +4933,9 @@ final class AppState {
         }
 
         await reloadMLSConversations()
+        if status.eligible {
+            coordinator.startRealtimeStream()
+        }
         scheduleBlockReconcileIfNeeded()
         logger.info("MLS: Initialized via MLSClientCoordinator")
     }
@@ -5085,6 +5106,19 @@ final class AppState {
         await loadMLSConversations()
     }
 
+    /// Background/automatic MLS refresh that skips burning a full `getConversations` inventory
+    /// session when a full sync completed within `minimumInterval`. Explicit user refreshes
+    /// and E2E syncs call `reloadMLSConversations()` directly.
+    @MainActor
+    func reloadMLSConversationsIfStale(minimumInterval: Duration) async {
+        guard isMLSRuntimeAllowed else { return }
+        if let lastSync = lastMLSSyncCompletedAt, ContinuousClock.now - lastSync < minimumInterval {
+            await loadMLSConversations()
+            return
+        }
+        await reloadMLSConversations()
+    }
+
     /// One MLS sync pass. A `SyncIncomplete` still applied every conversation it does not name, so
     /// callers go on to refresh; only the named conversations are marked.
     ///
@@ -5096,6 +5130,7 @@ final class AppState {
         do {
             try await coordinator.sync()
             mlsSyncIncompleteConversationIDs = []
+            lastMLSSyncCompletedAt = .now
         } catch {
             if Self.isDeviceNotRegisteredError(error) {
                 let outcome = await attemptUnregisteredMLSDeviceReenrollment(using: coordinator)
@@ -5103,6 +5138,40 @@ final class AppState {
                     do {
                         try await coordinator.sync()
                         mlsSyncIncompleteConversationIDs = []
+                        lastMLSSyncCompletedAt = .now
+                        return
+                    } catch {
+                        recordMLSSyncFailure(error)
+                        return
+                    }
+                }
+            }
+            recordMLSSyncFailure(error)
+        }
+    }
+
+    /// Reconciles one conversation via 1-RTT `getEntries?includeState=true` (zero inventory sessions).
+    /// Handles `DeviceNotRegistered` re-enrollment and clears `SyncIncomplete` marks on success.
+    @MainActor
+    func syncMLSConversation(_ conversationID: String, using coordinator: MLSClientCoordinator) async {
+        do {
+            _ = try await coordinator.syncConversation(conversationId: conversationID)
+            if mlsConversations.isEmpty {
+                mlsSyncIncompleteConversationIDs = []
+            } else {
+                mlsSyncIncompleteConversationIDs.remove(conversationID)
+            }
+        } catch {
+            if Self.isDeviceNotRegisteredError(error) {
+                let outcome = await attemptUnregisteredMLSDeviceReenrollment(using: coordinator)
+                if outcome == .reenrolled {
+                    do {
+                        _ = try await coordinator.syncConversation(conversationId: conversationID)
+                        if mlsConversations.isEmpty {
+                            mlsSyncIncompleteConversationIDs = []
+                        } else {
+                            mlsSyncIncompleteConversationIDs.remove(conversationID)
+                        }
                         return
                     } catch {
                         recordMLSSyncFailure(error)
@@ -5146,9 +5215,11 @@ final class AppState {
                 guard let self, !self.accountServiceWork.isSuspended,
                       case .authenticated = self.authState else { return }
                 self.updateChatUnreadCount()
-                if self.isMLSRuntimeAllowed {
+                if self.isMLSRuntimeAllowed,
+                   self.mlsCoordinator?.isRealtimeStreamConnected != true
+                {
                     self.accountServiceWork.start { [weak self] in
-                        await self?.reloadMLSConversations()
+                        await self?.reloadMLSConversationsIfStale(minimumInterval: .seconds(60))
                     }
                 }
             }
@@ -5160,10 +5231,11 @@ final class AppState {
             updateChatUnreadCount()
         }
 
-        // Load MLS conversations initially only if MLS is enabled for this account
+        // Seed cached MLS conversations from local SQLite immediately; `startMLSIfEnabled()`
+        // performs the single startup network sync so launch never burns two inventory sessions.
         if isMLSRuntimeAllowed {
             accountServiceWork.start { [self] in
-                await reloadMLSConversations()
+                await loadMLSConversations()
             }
         }
 
@@ -5185,9 +5257,10 @@ final class AppState {
                     await self.chatManager.loadConversations(refresh: true)
                     self.updateChatUnreadCount()
 
-                    // Reload MLS conversations only if MLS is enabled for this account
+                    // Reload MLS conversations only if MLS is enabled and stale so rapid
+                    // startup/foreground transitions don't exhaust server inventory sessions.
                     if self.isMLSRuntimeAllowed {
-                        await self.reloadMLSConversations()
+                        await self.reloadMLSConversationsIfStale(minimumInterval: .seconds(15))
                     }
                 }
             }

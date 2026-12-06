@@ -796,8 +796,7 @@ struct ChatTabView: View {
     if let convoId = navigation.consumeTargetConversation() {
       showConversation(convoId)
     }
-    if let convoId = navigation.targetMLSConversationId {
-      navigation.targetMLSConversationId = nil
+    if let convoId = navigation.consumeTargetMLSConversation() {
       showConversation(convoId)
     }
   }
@@ -822,6 +821,7 @@ struct ChatTabView: View {
   private func returnToConversationList() {
     selectedConvoId = nil
     sceneContext.navigationManager.targetConversationId = nil
+    sceneContext.navigationManager.targetMLSConversationId = nil
     chatNavigationPath.wrappedValue = NavigationPath()
     if shouldUseSplitView {
       columnVisibility = .doubleColumn

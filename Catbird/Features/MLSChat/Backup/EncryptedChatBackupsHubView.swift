@@ -487,6 +487,18 @@ struct EncryptedChatBackupsHubView: View {
       .disabled(viewModel.isWorking)
       .accessibilityIdentifier("labyrinth-status-unavailable-retry")
 
+    case .backupUnsupportedOnServer:
+      Button {
+        Task { @MainActor in
+          await viewModel.refreshStatus(appState: appState)
+        }
+      } label: {
+        Label(String(localized: "Check Again"), systemImage: "arrow.clockwise")
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
+      .disabled(viewModel.isWorking)
+      .accessibilityIdentifier("labyrinth-backup-unsupported-recheck")
+
     case .settingUp, .needsProtection:
       Button {
         activeSheet = .protect

@@ -112,16 +112,35 @@ final class DeviceApprovalModel {
     return "\(accountDID)|\(restoreQueued)|\(due)"
   }
 
-  func refresh(appState: AppState) async {
-    let loaded = await appState.loadDeviceApprovalState()
+  func refresh(appState: AppState, now: Date = Date()) async {
+    guard appState.isMLSRuntimeAllowed,
+          let deviceId = AppState.existingMLSDeviceID(for: appState.userDID)
+    else {
+      state = nil
+      restoreQueued = false
+      return
+    }
+
+    var loaded: DeviceApprovalState?
     var queued = false
     if let coordinator = await appState.getOrOpenMLSCoordinator() {
       do {
-        _ = try await coordinator.listDevices()
+        // Single signed `listDevices()` pass computes approval state AND verifies signer identity,
+        // avoiding the redundant back-to-back `getOwnDevices` request pair.
+        let registeredDevices = try await coordinator.listDevices()
         if appState.mlsDeviceIdentityMismatch {
           appState.mlsDeviceIdentityMismatch = false
         }
+        let rows = registeredDevices.compactMap(OwnDeviceApprovalRow.init(registered:))
+        if !rows.isEmpty {
+          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: rows, now: now)
+        } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
+          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+        }
       } catch {
+        if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
+          loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
+        }
         // `loaded` is non-nil only when the server's device list holds this device.
         let currentDeviceKnownOnServer = loaded != nil
         // A refused signed read alone is not a mismatch: an expired session, a replayed
@@ -137,6 +156,8 @@ final class DeviceApprovalModel {
          let status = try? await coordinator.labyrinthStatus() {
         queued = status.pendingDirectoryEpoch != nil
       }
+    } else if let unsigned = try? await appState.unsignedOwnDeviceApprovalRows(deviceId: deviceId) {
+      loaded = DeviceApprovalState.evaluate(currentDeviceId: deviceId, rows: unsigned.rows, now: now)
     }
     // Set both together, so the view never sees a brief "nothing queued" that would restart
     // the self-approval task and publish again in a loop.

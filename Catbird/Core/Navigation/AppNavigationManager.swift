@@ -71,6 +71,7 @@ private final class TabReselectionSlot {
     /// A Messages root request must reset the split view's selection as well as its detail path.
     func requestChatRoot() {
         targetConversationId = nil
+        targetMLSConversationId = nil
         clearPath(for: Self.chatTabIndex)
         chatRootRequestID = UUID()
     }
@@ -88,7 +89,17 @@ private final class TabReselectionSlot {
     }
     
     // Target MLS conversation for deep-link navigation (Chat tab specific)
-    var targetMLSConversationId: String?
+    var targetMLSConversationId: String? {
+        didSet {
+            if targetMLSConversationId != nil { chatRootRequestID = nil }
+        }
+    }
+
+    func consumeTargetMLSConversation() -> String? {
+        let target = targetMLSConversationId
+        targetMLSConversationId = nil
+        return target
+    }
 
     // A person to start a new conversation with; the root view presents the new
     // conversation screen with them picked and clears this.

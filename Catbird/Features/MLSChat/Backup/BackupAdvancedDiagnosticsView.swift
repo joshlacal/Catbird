@@ -26,6 +26,7 @@ struct BackupAdvancedDiagnosticsView: View {
   @State private var showManualConversationInput = false
   @State private var manualConversationId: String = ""
   @State private var copiedSupportDetails = false
+  @State private var showFailureTechnicalDetails = false
   @State private var startFreshPrompt: StartFreshBackupPrompt?
   @State private var startFreshFeedback: String?
 
@@ -75,7 +76,14 @@ struct BackupAdvancedDiagnosticsView: View {
 
   private var syncAndQueueSection: some View {
     Section(String(localized: "Sync & Outbox Queue")) {
-      if let status = viewModel.status {
+      if viewModel.isBackupUnsupportedOnServer {
+        LabeledContent(String(localized: "Status")) {
+          Text(String(localized: "Unavailable", comment: "Labyrinth encrypted backup status when the account's server does not support backups yet"))
+            .appFont(AppTextRole.body)
+            .foregroundStyle(catbirdTheme.semantic(.warning))
+        }
+        .accessibilityIdentifier("labyrinth-backup-status")
+      } else if let status = viewModel.status {
         let statusText = LabyrinthSettingsAndRestoreView.backupStatusLabel(
           enabled: status.backupEnabled,
           established: status.archiveEstablished
@@ -92,6 +100,20 @@ struct BackupAdvancedDiagnosticsView: View {
         .accessibilityIdentifier("labyrinth-backup-status")
       }
 
+      if viewModel.isBackupUnsupportedOnServer {
+        CatbirdNotice(
+          tone: .warning,
+          message: Text(
+            String(
+              localized: "This account’s server doesn’t publish an encryption key (#atproto_kem) yet, so encrypted chat backups are paused. Your encrypted chats still work on this device."
+            )
+          )
+        )
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .accessibilityIdentifier("labyrinth-backup-unsupported-notice")
+      }
+
       LabeledContent(String(localized: "Last Backup")) {
         Text(viewModel.lastBackupAttemptLabel)
           .appFont(AppTextRole.body)
@@ -100,11 +122,30 @@ struct BackupAdvancedDiagnosticsView: View {
       .accessibilityIdentifier("labyrinth-last-backup-attempt")
 
       if let failure = viewModel.lastFlushOutcome?.failure {
-        Text(verbatim: failure)
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(catbirdTheme.semantic(.danger))
-          .textSelection(.enabled)
-          .accessibilityIdentifier("labyrinth-last-backup-failure")
+        let formatted = BackupDiagnosticErrorFormatter.format(rawMessage: failure)
+        VStack(alignment: .leading, spacing: Space.sm) {
+          Text(formatted.summary)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.semantic(.danger))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("labyrinth-last-backup-failure")
+
+          if let technicalDetail = formatted.technicalDetail {
+            DisclosureGroup(
+              String(localized: "Technical Details"),
+              isExpanded: $showFailureTechnicalDetails
+            ) {
+              Text(verbatim: technicalDetail)
+                .appFont(AppTextRole.caption2.monospaced())
+                .foregroundStyle(catbirdTheme.text(.secondary))
+                .textSelection(.enabled)
+                .padding(.top, Space.xs)
+                .accessibilityIdentifier("labyrinth-last-backup-failure-technical")
+            }
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+          }
+        }
       }
 
       LabeledContent(String(localized: "Pending Queue")) {
@@ -148,7 +189,12 @@ struct BackupAdvancedDiagnosticsView: View {
         Label(String(localized: "Back Up Now"), systemImage: "icloud.and.arrow.up")
       }
       .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: viewModel.isWorking))
-      .disabled(viewModel.isWorking || viewModel.isDeviceIdentityMismatch || viewModel.coordinator == nil)
+      .disabled(
+        viewModel.isWorking
+          || viewModel.isDeviceIdentityMismatch
+          || viewModel.isBackupUnsupportedOnServer
+          || viewModel.coordinator == nil
+      )
       .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
       .listRowBackground(Color.clear)
     }
@@ -517,7 +563,7 @@ struct BackupAdvancedDiagnosticsView: View {
       } catch {
         guard self.selectedConversationId == targetConversationId else { return }
         self.historyBackupSetting = (targetConversationId, previous)
-        self.historyActionError = error.localizedDescription
+        self.historyActionError = BackupDiagnosticErrorFormatter.format(error: error).summary
       }
     }
   }
@@ -535,7 +581,7 @@ struct BackupAdvancedDiagnosticsView: View {
       )
       historyActionFeedback = String(localized: "Restored \(Int(restored)) messages from backup.")
     } catch {
-      historyActionError = error.localizedDescription
+      historyActionError = BackupDiagnosticErrorFormatter.format(error: error).summary
     }
   }
 
@@ -553,7 +599,7 @@ struct BackupAdvancedDiagnosticsView: View {
       )
       historyActionFeedback = String(localized: "Verified \(Int(verified)) archived messages.")
     } catch {
-      historyActionError = error.localizedDescription
+      historyActionError = BackupDiagnosticErrorFormatter.format(error: error).summary
     }
   }
 
@@ -585,7 +631,7 @@ struct BackupAdvancedDiagnosticsView: View {
       restoreAllFeedback = parts.joined(separator: " ")
       await loadConversations()
     } catch {
-      historyActionError = error.localizedDescription
+      historyActionError = BackupDiagnosticErrorFormatter.format(error: error).summary
     }
   }
 }

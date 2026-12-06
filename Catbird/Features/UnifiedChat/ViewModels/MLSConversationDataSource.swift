@@ -161,17 +161,25 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   private(set) var conversationRecoveryState: ConversationRecoveryState = .healthy
   private(set) var leavePresentation: MLSConversationLeavePresentation = .none
+  private(set) var isRemovedFromGroup = false
   private(set) var isPendingRequest = false
   private(set) var hasResolvedConsent = false
   private(set) var directRequestCapabilities: RequestCapabilities?
 
   var composerPlaceholder: String {
-    SendBlockedNotice.composerPlaceholder(for: conversationRecoveryState, leave: leavePresentation)
+    if isRemovedFromGroup {
+      return String(
+        localized: "You’re no longer in this group",
+        comment: "Composer state bar copy when the local user has been removed from an encrypted group"
+      )
+    }
+    return SendBlockedNotice.composerPlaceholder(for: conversationRecoveryState, leave: leavePresentation)
   }
 
   var isSendBlockedByRecovery: Bool {
     !hasResolvedConsent
       || isPendingRequest
+      || isRemovedFromGroup
       || directRequestCapabilities?.canSend == false
       || conversationRecoveryState.blocksSending
   }
@@ -224,6 +232,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var arrivalFeedback = ChatArrivalFeedbackGate()
   @ObservationIgnored private var inFlightLoadTask: Task<Void, Never>?
   @ObservationIgnored private var inFlightLoadID: UUID?
+  @ObservationIgnored private var activeConversationSyncTask: Task<Void, Never>?
+  @ObservationIgnored private var isForegroundActive = true
   @ObservationIgnored private var lastSendAuthWarmAttemptAt: ContinuousClock.Instant?
 
   var enrichedProfilesSnapshot: [String: MLSProfileEnricher.ProfileData] {
@@ -269,8 +279,39 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       .first { $0.id == conversationId }?.isGroupChat ?? false
   }
 
+  /// Returns `true` when an authoritative, non-empty member roster excludes the local account.
+  /// An empty or unavailable roster never proves removal.
+  nonisolated static func isLocalAccountRemoved(members: [String]?, currentUserDID: String) -> Bool {
+    guard let members, !members.isEmpty else { return false }
+    let selfRoot = MLSCredentialBinding.credentialRootDID(currentUserDID)
+    let target = selfRoot.isEmpty ? currentUserDID : selfRoot
+    guard !target.isEmpty else { return false }
+    return !members.contains { memberDID in
+      let root = MLSCredentialBinding.credentialRootDID(memberDID)
+      let candidate = root.isEmpty ? memberDID : root
+      return candidate.caseInsensitiveCompare(target) == .orderedSame
+        || MLSCredentialBinding.isSameAccount(memberDID, as: currentUserDID)
+    }
+  }
+
+  /// Identifies send failures that indicate our local coordinates or membership may have shifted
+  /// on the delivery service (such as `StaleCoordinates` after an admin removal or epoch advance).
+  nonisolated static func isStaleCoordinatesOrRemovalError(_ error: Error) -> Bool {
+    if case let MlsError.InvalidState(message) = error {
+      if let code = ChatFailureMessage.serviceRefusalCode(in: message),
+         code == "StaleCoordinates" || code == "NotAMember" || code == "MemberRemoved" || code == "DeviceRemoved"
+      {
+        return true
+      }
+      let lower = message.lowercased()
+      return lower.contains("stalecoordinates") || lower.contains("not a member") || lower.contains("memberremoved")
+    }
+    let desc = String(describing: error).lowercased()
+    return desc.contains("stalecoordinates") || desc.contains("memberremoved")
+  }
+
   /// Records the conversation's members (any DID form, this account included),
-  /// which decides whether message runs show sender names and avatars.
+  /// which decides whether message runs show sender names/avatars and detects live removal.
   func updateMembers(_ memberDIDs: [String]) {
     var others = Set<String>()
     for did in memberDIDs {
@@ -281,6 +322,20 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     let isGroup = others.count > 1
     if isGroupConversation != isGroup { isGroupConversation = isGroup }
+
+    if hasResolvedConsent, !isPendingRequest, !memberDIDs.isEmpty {
+      let removed = Self.isLocalAccountRemoved(members: memberDIDs, currentUserDID: currentUserDID)
+      if isRemovedFromGroup != removed {
+        isRemovedFromGroup = removed
+      }
+      if removed {
+        if conversationRecoveryState != .closed {
+          conversationRecoveryState = .deviceRemoved
+        }
+      } else if conversationRecoveryState == .deviceRemoved, leavePresentation != .left {
+        conversationRecoveryState = .healthy
+      }
+    }
   }
 
   private var activeCoordinator: MLSClientCoordinator? {
@@ -297,6 +352,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     return coordinator
   }
 
+  func setForegroundActive(_ active: Bool) {
+    isForegroundActive = active
+  }
+
   func stopObserving() {
     if queuedRemoteReadAck != nil {
       Task { @MainActor [self] in await self.flushQueuedRemoteReadAck(force: true) }
@@ -304,6 +363,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     observationID = UUID()
     arrivalFeedback.reset()
     isObservingCoordinator = false
+    activeConversationSyncTask?.cancel()
+    activeConversationSyncTask = nil
     inFlightLoadTask?.cancel()
     inFlightLoadTask = nil
     inFlightLoadID = nil
@@ -715,13 +776,17 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     let revBeforeSync = coordinator.changeRevision
     let darwinBeforeSync = coordinator.darwinWakeupCount
 
+    // Use 1-RTT per-conversation `getEntries?includeState=true` (zero `inventory_sessions`)
+    // instead of burning a full `getConversations` inventory session on every thread open.
+    // Rust automatically falls back to `sync()` only if this conversation isn't locally tracked yet.
     if let appState {
-      await appState.syncMLS(using: coordinator)
+      coordinator.startRealtimeStream()
+      await appState.syncMLSConversation(conversationId, using: coordinator)
     } else {
       do {
-        try await coordinator.sync()
+        _ = try await coordinator.syncConversation(conversationId: conversationId)
       } catch {
-        logger.error("MLS sync did not complete: \(error.localizedDescription)")
+        logger.error("MLS conversation sync did not complete: \(error.localizedDescription)")
       }
     }
 
@@ -787,6 +852,46 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     lastObservedChangeRevision = coordinator.changeRevision
     lastObservedDarwinWakeupCount = coordinator.darwinWakeupCount
     observeNextCoordinatorChange(coordinator, observationID: observationID)
+    startActiveConversationLiveSyncIfNeeded(coordinator, observationID: observationID)
+  }
+
+  /// Keeps an open thread up to date while in the foreground without minting inventory sessions.
+  /// When the `subscribeEvents` WebSocket is connected, frames arrive immediately and this runs a
+  /// light 20s safety-net `getEntries`; if the stream is disconnected/reconnecting, it polls
+  /// `syncConversation` (`getEntries`, 0 inventory sessions) every 4s until the stream recovers.
+  private func startActiveConversationLiveSyncIfNeeded(
+    _ coordinator: MLSClientCoordinator,
+    observationID: UUID
+  ) {
+    guard appState != nil else { return }
+    activeConversationSyncTask?.cancel()
+    activeConversationSyncTask = Task { @MainActor [weak self, weak coordinator] in
+      while !Task.isCancelled {
+        guard let self, let coordinator,
+              self.observationID == observationID,
+              !coordinator.isHandleClosed
+        else {
+          break
+        }
+        let interval: Duration = coordinator.isRealtimeStreamConnected ? .seconds(20) : .seconds(4)
+        do {
+          try await Task.sleep(for: interval)
+        } catch {
+          break
+        }
+        guard !Task.isCancelled,
+              self.observationID == observationID,
+              !coordinator.isHandleClosed
+        else {
+          break
+        }
+        guard self.isForegroundActive else { continue }
+        if !coordinator.isRealtimeStreamConnected {
+          coordinator.startRealtimeStream()
+        }
+        _ = try? await coordinator.syncConversation(conversationId: self.conversationId)
+      }
+    }
   }
 
   private func observeNextCoordinatorChange(
@@ -858,6 +963,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if needsConsentCheck || !hasResolvedConsent {
       await resolveConsentAndRecovery(using: coordinator, request: request)
       guard self.observationID == observationID, refreshRequest == request else { return }
+    } else if hasResolvedConsent, !isPendingRequest {
+      // Cheap local SQLite roster check so a live removal commit arriving via `.messagesUpdated`
+      // immediately disables the composer and displays the removal banner.
+      if let members = try? await coordinator.listMembers(conversationId: conversationId),
+         self.observationID == observationID, refreshRequest == request
+      {
+        updateMembers(members)
+      }
     }
     do {
       let window = try await Self.readMessageWindow(minimumCount: requestedRowCount, through: oldestLoadedSeq) { cursor, limit in
@@ -1191,8 +1304,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func resolveConsentAndRecovery(using coordinator: MLSClientCoordinator, request: UUID? = nil) async {
     async let conversationsTask = coordinator.listConversations(limit: 200)
     async let requestsTask = coordinator.listRequests()
+    async let membersTask = coordinator.listMembers(conversationId: conversationId)
     let conversations = (try? await conversationsTask) ?? []
     let loadedRequests = try? await requestsTask
+    let loadedMembers = try? await membersTask
     let requests = loadedRequests ?? []
     guard !coordinator.isHandleClosed, request == nil || refreshRequest == request else { return }
     let matchingRequest = requests.first {
@@ -1209,6 +1324,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       } else {
         MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
       }
+      isRemovedFromGroup = false
       isPendingRequest = pending
       hasResolvedConsent = !pending
       directRequestCapabilities = RequestCapabilities(
@@ -1231,11 +1347,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       ) {
         MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationId, accountDID: currentUserDID)
       }
+      let removed = Self.isLocalAccountRemoved(members: loadedMembers, currentUserDID: currentUserDID)
       isPendingRequest = false
       hasResolvedConsent = true
+      isRemovedFromGroup = removed
       directRequestCapabilities = nil
-      conversationRecoveryState = .healthy
+      conversationRecoveryState = removed ? .deviceRemoved : .healthy
     } else {
+      isRemovedFromGroup = false
       isPendingRequest = false
       hasResolvedConsent = false
       directRequestCapabilities = nil
@@ -1586,13 +1705,16 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         embed: embed,
         clientMessageID: clientMessageID
       )
-      failPendingSend(
-        id: pendingID,
-        reason: String(
+      let blockedReason: String = isRemovedFromGroup
+        ? String(
+          localized: "You were removed from this group and can no longer send messages.",
+          comment: "Failed message status when attempting to send after being removed from a group"
+        )
+        : String(
           localized: "Sending is paused while this conversation's secure session is restored.",
           comment: "Error status when sending an encrypted message is paused during MLS session recovery"
         )
-      )
+      failPendingSend(id: pendingID, reason: blockedReason)
       return
     }
 
@@ -1677,9 +1799,26 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       rebuildVisibleMessages()
     } catch {
       self.error = error
-      failPendingSend(id: pendingID, reason: error.localizedDescription)
+      var reason = ChatFailureMessage.text(for: error, context: .sendMessage)
+      if Self.isStaleCoordinatesOrRemovalError(error) {
+        await syncCurrentConversationAfterSendFailure(using: coordinator)
+      }
       await refreshRecoveryState()
+      if isRemovedFromGroup {
+        reason = String(
+          localized: "You were removed from this group and can no longer send messages.",
+          comment: "Failed message status when a send fails because the user was removed from the group"
+        )
+      }
+      failPendingSend(id: pendingID, reason: reason)
     }
+  }
+
+  /// Pulls the latest server entries for this conversation after a `StaleCoordinates` or
+  /// membership-change send failure so local removal commits are merged before re-checking roster.
+  private func syncCurrentConversationAfterSendFailure(using coordinator: MLSClientCoordinator) async {
+    guard !coordinator.isHandleClosed else { return }
+    _ = try? await coordinator.syncConversation(conversationId: conversationId)
   }
 
   func toggleReaction(messageID: String, emoji: String) {

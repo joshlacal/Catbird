@@ -2238,7 +2238,13 @@ private extension CatbirdApp {
     #else
     let skipProactiveRefresh = false
     #endif
-    if !skipProactiveRefresh, let appState = manager.lifecycle.appState, command != "dump-state", command != "request-notification-permission" {
+    let skipRefreshCommands: Set<String> = [
+      "dump-state",
+      "request-notification-permission",
+      "open-conversation",
+      "open-request"
+    ]
+    if !skipProactiveRefresh, let appState = manager.lifecycle.appState, !skipRefreshCommands.contains(command) {
       do {
         e2eLogger.info("[E2E] Proactively refreshing token before command...")
         let refreshed = try await appState.client.refreshToken()
@@ -2359,7 +2365,12 @@ private extension CatbirdApp {
       await handleDeclineConversation(params: params, manager: manager, logger: e2eLogger)
 
     case "open-conversation", "open-request":
-      await handleOpenConversation(params: params, manager: manager, logger: e2eLogger)
+      await handleOpenConversation(
+        params: params,
+        manager: manager,
+        sceneContext: sceneContext,
+        logger: e2eLogger
+      )
 
     default:
       e2eLogger.warning("[E2E] Unknown command: \(command)")
@@ -2578,7 +2589,7 @@ private extension CatbirdApp {
         title: (title?.isEmpty ?? true) ? nil : title,
         description: nil
       )
-      await appState.reloadMLSConversations()
+      await appState.loadMLSConversations()
       await writeE2EResult(command: command, success: true, data: [
         "conversationId": created.conversationId,
         "memberCount": "\(members.count + 1)"
@@ -2633,7 +2644,12 @@ private extension CatbirdApp {
     }
   }
 
-  private func handleOpenConversation(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
+  private func handleOpenConversation(
+    params: [String: String],
+    manager: AppStateManager,
+    sceneContext: SceneNavigationContext?,
+    logger e2eLogger: Logger
+  ) async {
     guard let conversationId = params["conversationId"],
           MLSConversationIdentityBoundary.isCanonicalStableID(conversationId) else {
       await writeE2EResult(command: "open-conversation", success: false, error: "Missing or invalid conversationId")
@@ -2643,10 +2659,37 @@ private extension CatbirdApp {
       await writeE2EResult(command: "open-conversation", success: false, error: "Not authenticated")
       return
     }
-    await MainActor.run {
-      appState.navigateToMLSConversation(conversationId)
+    let delivery = await MainActor.run { () -> String in
+      let preferredSceneID = sceneContext?.sceneID
+        ?? SceneRouteCoordinator.shared.preferredSceneIDForExternalEvent()
+      let result = appState.navigateToMLSConversation(
+        conversationId,
+        preferredSceneID: preferredSceneID
+      )
+      switch result {
+      case .delivered:
+        return "delivered"
+      case .queued, .dropped, .duplicate:
+        // If SceneRouteCoordinator has not yet marked the URL-receiving scene active
+        // (common during simulator `xcrun simctl openurl` wakeups), drive its navigation
+        // manager directly so switching to Messages and pushing the thread take effect.
+        if let sceneContext, !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID {
+          let nav = sceneContext.navigationManager
+          let chatTab = AppNavigationManager.chatTabIndex
+          nav.updateCurrentTab(chatTab)
+          nav.tabSelection?(chatTab)
+          nav.navigate(to: .mlsConversation(conversationId), in: chatTab)
+          return "direct_fallback"
+        }
+        return "\(result)"
+      }
     }
-    await writeE2EResult(command: "open-conversation", success: true, data: ["conversationId": conversationId])
+    e2eLogger.info("[E2E] open-conversation \(conversationId, privacy: .public) delivery=\(delivery, privacy: .public)")
+    await writeE2EResult(
+      command: "open-conversation",
+      success: true,
+      data: ["conversationId": conversationId, "delivery": delivery]
+    )
   }
 
   private func handleDirectRequest(params: [String: String], manager: AppStateManager, inspect: Bool) async {

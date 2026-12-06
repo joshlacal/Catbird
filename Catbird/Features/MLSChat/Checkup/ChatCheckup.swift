@@ -495,7 +495,7 @@ enum ChatCheckup {
         actions: [.restoreBackup],
         blocksLaterChecks: false
       ))
-    case .refreshRecommended, .needsProtection, .attentionRequired, .off, .statusUnavailable, .awaitingApprovalUnlock:
+    case .refreshRecommended, .needsProtection, .attentionRequired, .off, .statusUnavailable, .awaitingApprovalUnlock, .backupUnsupportedOnServer:
       return .needsYou(ChatCheckupProblem(
         title: state.headline,
         message: message,

@@ -103,7 +103,8 @@ struct MLSOrdinaryConversationDetailView: View {
   private var showsComposer: Bool {
     guard let dataSource,
           dataSource.hasResolvedConsent,
-          !dataSource.isPendingRequest else {
+          !dataSource.isPendingRequest,
+          !dataSource.isRemovedFromGroup else {
       return false
     }
     return !SendBlockedNotice.hidesComposer(
@@ -208,6 +209,28 @@ struct MLSOrdinaryConversationDetailView: View {
         }
         .overlay(alignment: .top) {
           VStack(spacing: Space.sm) {
+            if dataSource.isRemovedFromGroup {
+              CatbirdNotice(
+                tone: .warning,
+                title: "You Were Removed From This Group",
+                message: "You can still read your saved messages here, but you can no longer send messages or receive new ones."
+              )
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
+              .accessibilityIdentifier("mls-removed-from-group-banner")
+            } else if let blockedNotice = SendBlockedNotice.notice(
+              for: dataSource.conversationRecoveryState,
+              leave: dataSource.leavePresentation
+            ) {
+              CatbirdNotice(
+                tone: blockedNotice.offersReset ? .error : .warning,
+                title: Text(blockedNotice.title),
+                message: Text(blockedNotice.detail)
+              )
+              .padding(.horizontal, Space.md)
+              .padding(.top, Space.sm)
+              .accessibilityIdentifier("mls-send-blocked-banner")
+            }
             if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
                let inviteURL = soloLink.inviteUrl {
               MLSSoloGroupInviteHeroBanner(
@@ -556,6 +579,7 @@ struct MLSOrdinaryConversationDetailView: View {
       editSession.cancel()
     }
     .onChange(of: scenePhase) { _, phase in
+      dataSource?.setForegroundActive(phase == .active)
       if phase == .active {
         if isChatTabActive {
           MLSActiveConversationTracker.shared.setActive(conversationId)
