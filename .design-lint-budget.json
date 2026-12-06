@@ -1152,7 +1152,7 @@
     "Catbird/Features/MLSChat/Models/MLSCleanSlateModels.swift" : {
       "legacy_design_tokens" : 13,
       "raw_animation" : 1,
-      "raw_color" : 10,
+      "raw_color" : 9,
       "raw_font" : 5,
       "raw_spacing" : 8,
       "swiftlint.no_legacy_design_tokens" : 6,
@@ -1787,8 +1787,8 @@
     "legacy_material" : 40,
     "off_grid_spacing" : 237,
     "raw_animation" : 190,
-    "raw_color" : 945,
-    "raw_corner_radius" : 241,
+    "raw_color" : 944,
+    "raw_corner_radius" : 240,
     "raw_font" : 428,
     "raw_spacing" : 1673,
     "small_tap_target" : 1,
@@ -1803,5 +1803,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4784
+  "totalViolations" : 4782
 }

@@ -953,6 +953,13 @@ struct NewConversationView: View {
       return
     }
 
+    if await MLSDirectChatStart.isAwaitingApproval(mlsCoordinator) {
+      guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+      errorMessage = ChatFailureMessage.pendingDeviceText
+      showingError = true
+      return
+    }
+
     guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
     step = .creating
 
@@ -989,13 +996,37 @@ struct NewConversationView: View {
     let conversationID = UUID().uuidString.lowercased()
     do {
       creationProgress = String(localized: "Setting up secure group…", comment: "Progress message while creating an encrypted group")
-      let created = try await mlsCoordinator.createGroup(
-        conversationId: conversationID,
-        sequencerDid: appState.defaultMLSSequencerDID,
-        memberDids: resolvedSplit.directNativeInvite,
-        title: effectiveTitle,
-        description: nil
-      )
+      let created: CatbirdMLSCore.ConversationRow
+      do {
+        created = try await mlsCoordinator.createGroup(
+          conversationId: conversationID,
+          sequencerDid: appState.defaultMLSSequencerDID,
+          memberDids: resolvedSplit.directNativeInvite,
+          title: effectiveTitle,
+          description: nil
+        )
+      } catch {
+        let hasPending = (try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: conversationID)) != nil
+        if !hasPending,
+           AppState.isDeviceNotRegisteredError(error),
+           await appState.attemptUnregisteredMLSDeviceReenrollment(using: mlsCoordinator, force: true) == .reenrolled
+        {
+          guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+          creationProgress = String(
+            localized: "Reconnected device. Setting up secure group…",
+            comment: "Progress message when retrying group creation after automatic device reconnection"
+          )
+          created = try await mlsCoordinator.createGroup(
+            conversationId: conversationID,
+            sequencerDid: appState.defaultMLSSequencerDID,
+            memberDids: resolvedSplit.directNativeInvite,
+            title: effectiveTitle,
+            description: nil
+          )
+        } else {
+          throw error
+        }
+      }
       guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
       pendingGroupCreation = nil
 
@@ -1088,11 +1119,16 @@ struct NewConversationView: View {
       openEncryptedConversation(created.conversationId)
     } catch {
       guard !Task.isCancelled, !(error is CancellationError), AppStateManager.shared.lifecycle.userDID == accountDID else { return }
-      logger.error("Failed to create MLS conversation")
-      if let pending = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: conversationID) {
+      logger.error("Failed to create MLS conversation: \(String(describing: error), privacy: .public)")
+      let pending = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: conversationID)
+      if let pending {
         pendingGroupCreation = pending
       }
-      errorMessage = ChatFailureMessage.text(for: error, context: .createEncryptedGroup)
+      errorMessage = ChatFailureMessage.text(
+        for: error,
+        context: .createEncryptedGroup,
+        pendingStatus: pending
+      )
       showingError = true
       step = selectedOrderSnapshot.isEmpty ? .selectContacts : .configureGroup
     }
@@ -1103,6 +1139,11 @@ struct NewConversationView: View {
     guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
     isMutatingPendingGroup = true
     defer { isMutatingPendingGroup = false }
+    if pending.lastErrorCode == "DeviceNotRegistered"
+      || ChatFailureMessage.serverRefusalCode(in: pending.lastServerRefusal) == "DeviceNotRegistered"
+    {
+      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: mlsCoordinator, force: true)
+    }
     do {
       if let created = try await mlsCoordinator.retryPendingGroupCreation(conversationId: pending.conversationId) {
         pendingGroupCreation = nil
@@ -1113,8 +1154,13 @@ struct NewConversationView: View {
         pendingGroupCreation = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: pending.conversationId)
       }
     } catch {
-      pendingGroupCreation = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: pending.conversationId)
-      errorMessage = ChatFailureMessage.text(for: error, context: .retryEncryptedGroup)
+      let updatedPending = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: pending.conversationId)
+      pendingGroupCreation = updatedPending
+      errorMessage = ChatFailureMessage.text(
+        for: error,
+        context: .retryEncryptedGroup,
+        pendingStatus: updatedPending
+      )
       showingError = true
     }
   }
@@ -1128,7 +1174,11 @@ struct NewConversationView: View {
       _ = try await mlsCoordinator.cancelPendingGroupCreation(conversationId: pending.conversationId)
       pendingGroupCreation = nil
     } catch {
-      errorMessage = ChatFailureMessage.text(for: error, context: .cancelEncryptedGroup)
+      errorMessage = ChatFailureMessage.text(
+        for: error,
+        context: .cancelEncryptedGroup,
+        pendingStatus: pending
+      )
       showingError = true
     }
   }

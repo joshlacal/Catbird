@@ -317,12 +317,42 @@ struct MLSDeviceIdentityLifecycleTests {
       CatbirdMLS.MlsError.InvalidState(message: "AuthRequired"),
       CatbirdMLS.MlsError.InvalidState(message: "InvalidSignature"),
       CatbirdMLS.MlsError.InvalidState(message: "DeviceKeyMismatch"),
+      CatbirdMLS.MlsError.InvalidState(message: "DeviceNotRegistered"),
+      CatbirdMLS.MlsError.InvalidState(message: "DeviceRevoked"),
       CatbirdMLS.MlsError.Internal(message: "blue.catbird.chat.getOwnDevices failed: HTTP 401"),
     ]
     for err in authErrors {
       #expect(AppState.isSignedDeviceReadAuthError(err))
       #expect(!AppState.isDeviceIdentityMismatchError(err))
     }
+
+    let unregisteredErrors: [Error] = [
+      CatbirdMLS.MlsError.InvalidState(message: "DeviceNotRegistered"),
+      CatbirdMLS.MlsError.InvalidState(message: "Invalid state: DeviceNotRegistered"),
+      CatbirdMLS.MlsError.SyncIncomplete(
+        message: "sync incomplete (0 applied): <conversation-inventory>: Invalid state: DeviceNotRegistered"
+      ),
+    ]
+    for err in unregisteredErrors {
+      #expect(AppState.isDeviceNotRegisteredError(err))
+      #expect(!AppState.isDeviceIdentityMismatchError(err))
+    }
+
+    let nonUnregisteredErrors: [Error] = [
+      CatbirdMLS.MlsError.InvalidState(message: "DeviceRevoked"),
+      CatbirdMLS.MlsError.InvalidState(message: "NotAuthorized"),
+      CatbirdMLS.MlsError.InvalidState(message: "EnrollmentDeviceIdentityMismatch"),
+      CatbirdMLS.MlsError.Internal(message: "HTTP 503 ServiceUnavailable"),
+      URLError(.notConnectedToInternet),
+    ]
+    for err in nonUnregisteredErrors {
+      #expect(!AppState.isDeviceNotRegisteredError(err))
+    }
+
+    var claimedLaunch: Set<String> = []
+    #expect(AppState.claimUnregisteredAutoReenrollment(accountDid: "did:plc:alice", claimedThisLaunch: &claimedLaunch))
+    #expect(!AppState.claimUnregisteredAutoReenrollment(accountDid: "did:plc:alice", claimedThisLaunch: &claimedLaunch))
+    #expect(AppState.claimUnregisteredAutoReenrollment(accountDid: "did:plc:bob", claimedThisLaunch: &claimedLaunch))
 
     let unenrolled = CatbirdMLS.MlsError.InvalidState(message: "MLS device signer is not enrolled")
     #expect(AppState.isUnenrolledSignerError(unenrolled))

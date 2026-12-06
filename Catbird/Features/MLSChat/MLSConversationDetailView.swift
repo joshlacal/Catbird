@@ -982,6 +982,12 @@ struct MLSOrdinaryConversationDetailView: View {
     guard let coordinator = appState.mlsCoordinator else { return }
     isMutatingPendingCreation = true
     defer { isMutatingPendingCreation = false }
+    if let status = pendingCreationStatus,
+       status.lastErrorCode == "DeviceNotRegistered"
+       || ChatFailureMessage.serverRefusalCode(in: status.lastServerRefusal) == "DeviceNotRegistered"
+    {
+      _ = await appState.attemptUnregisteredMLSDeviceReenrollment(using: coordinator, force: true)
+    }
     do {
       _ = try await coordinator.retryPendingGroupCreation(conversationId: conversationId)
       pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
@@ -989,8 +995,13 @@ struct MLSOrdinaryConversationDetailView: View {
       await refreshMetadata()
       await appState.loadMLSConversations()
     } catch {
-      pendingCreationStatus = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
-      groupInfoError = ChatFailureMessage.text(for: error, context: .retryEncryptedGroup)
+      let updatedPending = try? await coordinator.pendingGroupCreationStatus(conversationId: conversationId)
+      pendingCreationStatus = updatedPending
+      groupInfoError = ChatFailureMessage.text(
+        for: error,
+        context: .retryEncryptedGroup,
+        pendingStatus: updatedPending
+      )
     }
   }
 
@@ -999,13 +1010,18 @@ struct MLSOrdinaryConversationDetailView: View {
     guard let coordinator = appState.mlsCoordinator else { return }
     isMutatingPendingCreation = true
     defer { isMutatingPendingCreation = false }
+    let currentPending = pendingCreationStatus
     do {
       _ = try await coordinator.cancelPendingGroupCreation(conversationId: conversationId)
       pendingCreationStatus = nil
       await appState.loadMLSConversations()
       dismiss()
     } catch {
-      groupInfoError = ChatFailureMessage.text(for: error, context: .cancelEncryptedGroup)
+      groupInfoError = ChatFailureMessage.text(
+        for: error,
+        context: .cancelEncryptedGroup,
+        pendingStatus: currentPending
+      )
     }
   }
 

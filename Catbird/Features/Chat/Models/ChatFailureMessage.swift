@@ -16,12 +16,24 @@ enum ChatFailureContext: Sendable {
   case chatAction
 }
 
+/// Plain-language copy for a pending encrypted group creation banner or alert.
+struct GroupSetupCopy: Equatable, Sendable {
+  let title: String
+  let message: String
+  /// Allowlisted diagnostic code for collapsed support details, never arbitrary engine text.
+  let technicalDetail: String?
+}
+
 /// The one place a chat failure becomes text for the user. Error descriptions from the
 /// encrypted chat engine are never shown; each failure maps to a plain sentence.
 enum ChatFailureMessage {
-  static func text(for error: Error, context: ChatFailureContext) -> String {
+  static func text(
+    for error: Error,
+    context: ChatFailureContext,
+    pendingStatus: PendingGroupCreationStatus? = nil
+  ) -> String {
     if let mlsError = error as? MlsError {
-      return text(for: mlsError) ?? generic(for: context)
+      return text(for: mlsError, pendingStatus: pendingStatus) ?? generic(for: context)
     }
     // Bluesky chat errors already carry curated, plain-language descriptions.
     if let chatError = error as? ChatManager.ChatError, let description = chatError.errorDescription {
@@ -106,7 +118,10 @@ enum ChatFailureMessage {
     }
   }
 
-  private static func text(for error: MlsError) -> String? {
+  private static func text(
+    for error: MlsError,
+    pendingStatus: PendingGroupCreationStatus?
+  ) -> String? {
     switch error {
     case .InsufficientPermissions, .RosterUnverified:
       return String(
@@ -114,20 +129,33 @@ enum ChatFailureMessage {
         comment: "Error when one or more participants lack verified encrypted chat capability"
       )
     case .GroupCreationPending:
+      if let pendingStatus {
+        return groupSetupCopy(for: pendingStatus).message
+      }
       return String(
-        localized: "This chat is still being set up. Catbird will keep trying.",
+        localized: "This group is still being set up. You can retry or cancel from the setup banner.",
         comment: "Status message when encrypted group setup is still in progress"
       )
     case .GroupCreationNeedsUserAction:
+      if let pendingStatus {
+        return groupSetupCopy(for: pendingStatus).message
+      }
       return String(
-        localized: "This chat needs your attention before it can be set up. Check Settings > Chat.",
-        comment: "Error when encrypted group setup requires user action in Chat settings"
+        localized: "This group needs your attention before it can finish setting up. Tap Retry Setup or cancel.",
+        comment: "Error when encrypted group setup requires user action"
       )
-    case .GroupCreationRejected:
+    case .GroupCreationRejected(let message):
+      if let code = trailingErrorCode(in: message),
+         let specific = text(forGroupRejectionCode: code)
+      {
+        return specific
+      }
       return String(
-        localized: "This chat couldn’t be set up.",
+        localized: "This group couldn’t be created on the chat server. Try again.",
         comment: "Error when encrypted group setup is rejected"
       )
+    case .GroupCreationCancellationUnproven(let message):
+      return text(forCancellationUnprovenReason: trailingErrorCode(in: message))
     case .ContextNotInitialized, .ContextClosed, .InvalidContext:
       return String(
         localized: "Encrypted chat isn’t ready on this device yet. Try again in a moment.",
@@ -170,6 +198,373 @@ enum ChatFailureMessage {
     }
   }
 
+  /// Extracts a strictly validated refusal token from `PendingGroupCreationStatus.lastServerRefusal`
+  /// (e.g. `"401 DeviceNotRegistered"` -> `"DeviceNotRegistered"`, or `"transport"` -> `"transport"`).
+  static func serverRefusalCode(in refusal: String?) -> String? {
+    guard let raw = refusal?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    if raw == "transport" {
+      return "transport"
+    }
+    let parts = raw.split(separator: " ", omittingEmptySubsequences: true)
+    if parts.count == 2,
+       parts[0].count == 3,
+       parts[0].allSatisfy(\.isASCII),
+       parts[0].allSatisfy(\.isNumber),
+       let token = validatedPascalCaseCode(String(parts[1]))
+    {
+      return token
+    }
+    if parts.count == 1 {
+      return validatedPascalCaseCode(String(parts[0]))
+    }
+    return nil
+  }
+
+  /// Translates a pending encrypted group creation status into plain-English copy for the banner
+  /// and alert, keeping any allowlisted technical detail tucked behind a disclosure control.
+  static func groupSetupCopy(for status: PendingGroupCreationStatus) -> GroupSetupCopy {
+    let refusalCode = serverRefusalCode(in: status.lastServerRefusal)
+    let errorCode = status.lastErrorCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let detail = groupSetupTechnicalDetail(for: status)
+
+    // Own-device registration loss: the delivery service refused even checking group state.
+    if errorCode == "DeviceNotRegistered" {
+      return GroupSetupCopy(
+        title: String(
+          localized: "This Device Needs to Reconnect",
+          comment: "Pending group banner title when this device is not registered with the chat server"
+        ),
+        message: String(
+          localized: "The chat server doesn’t recognize this device right now. Tap Retry Setup to reconnect automatically, or cancel this group.",
+          comment: "Pending group banner message when this device is not registered with the chat server"
+        ),
+        technicalDetail: detail
+      )
+    }
+
+    if errorCode == "DeviceRevoked" || refusalCode == "DeviceRevoked" || refusalCode == "DeviceTombstoned" {
+      return GroupSetupCopy(
+        title: String(
+          localized: "This Device Was Removed",
+          comment: "Pending group banner title when this device was revoked"
+        ),
+        message: String(
+          localized: "This device was removed from your encrypted chats, so it can’t create groups. Cancel this setup and open Settings > Chat Checkup to set it up again.",
+          comment: "Pending group banner message when this device was revoked"
+        ),
+        technicalDetail: detail
+      )
+    }
+
+    switch refusalCode {
+    case "DevicePendingApproval":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Waiting for Device Approval",
+          comment: "Pending group banner title when this device awaits approval"
+        ),
+        message: String(
+          localized: "Approve this device from another one of your devices in Settings > Devices, then tap Retry Setup.",
+          comment: "Pending group banner message when this device awaits approval"
+        ),
+        technicalDetail: detail
+      )
+    case "DeviceNotRegistered":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Someone Isn’t Ready for Encrypted Chat",
+          comment: "Pending group banner title when server reports an unregistered participant or device"
+        ),
+        message: String(
+          localized: "The chat server couldn’t confirm this device or one of the people you invited. Tap Retry Setup to try again, or cancel this group.",
+          comment: "Pending group banner message when server reports an unregistered participant or device"
+        ),
+        technicalDetail: detail
+      )
+    case "NotAuthorized":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Device Not Allowed Yet",
+          comment: "Pending group banner title when this device is not authorized to create groups"
+        ),
+        message: String(
+          localized: "This device isn’t allowed to start encrypted groups yet. Check Settings > Devices, then tap Retry Setup or cancel.",
+          comment: "Pending group banner message when this device is not authorized to create groups"
+        ),
+        technicalDetail: detail
+      )
+    case "AccountSessionExpired":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Sign In Again to Continue",
+          comment: "Pending group banner title when the account session expired"
+        ),
+        message: String(
+          localized: "Your session expired before the group finished setting up. Sign in again, then tap Retry Setup.",
+          comment: "Pending group banner message when the account session expired"
+        ),
+        technicalDetail: detail
+      )
+    case "BlockedRelationship":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Couldn’t Invite Someone in This Group",
+          comment: "Pending group banner title when a block prevents group creation"
+        ),
+        message: String(
+          localized: "Someone you selected can’t be added because of a block setting. Cancel this group and adjust who’s included.",
+          comment: "Pending group banner message when a block prevents group creation"
+        ),
+        technicalDetail: detail
+      )
+    case "GroupInvitesDisabled", "RequestPolicyDenied":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Someone Isn’t Accepting Group Invites",
+          comment: "Pending group banner title when an invitee disabled group invites"
+        ),
+        message: String(
+          localized: "One of the people you selected has encrypted group invites turned off. Cancel this group and adjust who’s included.",
+          comment: "Pending group banner message when an invitee disabled group invites"
+        ),
+        technicalDetail: detail
+      )
+    case "NotFollowedByRecipient":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Invite Restricted by Privacy Settings",
+          comment: "Pending group banner title when an invitee only accepts invites from people they follow"
+        ),
+        message: String(
+          localized: "One of the people you selected only accepts group invites from people they follow. Cancel this group and adjust who’s included.",
+          comment: "Pending group banner message when an invitee only accepts invites from people they follow"
+        ),
+        technicalDetail: detail
+      )
+    case "RecipientKeysUnavailable":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Someone Isn’t Reachable Right Now",
+          comment: "Pending group banner title when a recipient has no active encrypted chat keys"
+        ),
+        message: String(
+          localized: "One of the people you invited doesn’t have a device ready for encrypted chat right now. Try again later or cancel this group.",
+          comment: "Pending group banner message when a recipient has no active encrypted chat keys"
+        ),
+        technicalDetail: detail
+      )
+    case "CapacityUnavailable", "RateLimited":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Chat Server Is Busy",
+          comment: "Pending group banner title when the chat server is busy or rate-limiting"
+        ),
+        message: String(
+          localized: "The encrypted chat server is busy right now. Wait a moment and tap Retry Setup, or cancel.",
+          comment: "Pending group banner message when the chat server is busy or rate-limiting"
+        ),
+        technicalDetail: detail
+      )
+    case "transport":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Couldn’t Reach the Chat Server",
+          comment: "Pending group banner title on network failure"
+        ),
+        message: String(
+          localized: "Check your connection, then tap Retry Setup to finish creating this group or cancel it.",
+          comment: "Pending group banner message on network failure"
+        ),
+        technicalDetail: detail
+      )
+    default:
+      break
+    }
+
+    switch errorCode {
+    case "GroupCreationTransportUnavailable":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Couldn’t Reach the Chat Server",
+          comment: "Pending group banner title when transport is unavailable"
+        ),
+        message: String(
+          localized: "Check your connection, then tap Retry Setup to finish creating this group or cancel it.",
+          comment: "Pending group banner message when transport is unavailable"
+        ),
+        technicalDetail: detail
+      )
+    case "CreationStateUnverified":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Couldn’t Confirm Group Setup",
+          comment: "Pending group banner title when group setup state could not be verified"
+        ),
+        message: String(
+          localized: "Catbird couldn’t confirm with the chat server whether this group was created. Check your connection and tap Retry Setup, or cancel.",
+          comment: "Pending group banner message when group setup state could not be verified"
+        ),
+        technicalDetail: detail
+      )
+    case "CreationAttemptsMayStillCommit":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Still Waiting on the Chat Server",
+          comment: "Pending group banner title when an earlier group creation attempt may still commit"
+        ),
+        message: String(
+          localized: "Your group request may still be finishing on the server. Tap Retry Setup to check again, or wait a few minutes before canceling.",
+          comment: "Pending group banner message when an earlier group creation attempt may still commit"
+        ),
+        technicalDetail: detail
+      )
+    case "ConversationExistsUnresolved", "CreationEntryUnverified", "UnverifiableGroupCreationAnswer":
+      return GroupSetupCopy(
+        title: String(
+          localized: "Verifying Group Setup",
+          comment: "Pending group banner title while verifying server group creation state"
+        ),
+        message: String(
+          localized: "Catbird is checking the server’s response to make sure this group is set up safely. Tap Retry Setup to check again, or cancel.",
+          comment: "Pending group banner message while verifying server group creation state"
+        ),
+        technicalDetail: detail
+      )
+    default:
+      break
+    }
+
+    switch status.state {
+    case .pendingRetry:
+      return GroupSetupCopy(
+        title: String(
+          localized: "Finishing Group Setup",
+          comment: "Pending group banner title when group creation is still retrying"
+        ),
+        message: String(
+          localized: "This encrypted group is still being set up. You can tap Retry Setup now or cancel.",
+          comment: "Pending group banner message when group creation is still retrying"
+        ),
+        technicalDetail: detail
+      )
+    case .needsUserAction:
+      return GroupSetupCopy(
+        title: String(
+          localized: "Group Setup Needs Attention",
+          comment: "Pending group banner title when group setup requires user confirmation"
+        ),
+        message: String(
+          localized: "Catbird couldn’t finish creating this encrypted group automatically. Tap Retry Setup to try again, or cancel.",
+          comment: "Pending group banner message when group setup requires user confirmation"
+        ),
+        technicalDetail: detail
+      )
+    }
+  }
+
+  /// Allowlisted technical summary for collapsed "Details for Support", never raw engine detail.
+  private static func groupSetupTechnicalDetail(for status: PendingGroupCreationStatus) -> String? {
+    let allowlistedError: String? = {
+      guard let raw = status.lastErrorCode?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        return nil
+      }
+      if let code = groupSetupSupportCode(raw) {
+        return code
+      }
+      return isAllowlistedServiceCode(raw) ? raw : nil
+    }()
+
+    let allowlistedRefusal: String? = {
+      guard let raw = status.lastServerRefusal?.trimmingCharacters(in: .whitespacesAndNewlines),
+            let code = serverRefusalCode(in: raw)
+      else {
+        return nil
+      }
+      if code == "transport" {
+        return "transport"
+      }
+      guard isAllowlistedServiceCode(code) else { return nil }
+      let parts = raw.split(separator: " ", omittingEmptySubsequences: true)
+      if parts.count == 2, parts[0].count == 3, parts[0].allSatisfy(\.isNumber) {
+        return "\(parts[0]) \(code)"
+      }
+      return code
+    }()
+
+    switch (allowlistedError, allowlistedRefusal) {
+    case let (err?, refusal?):
+      return refusal.contains(err) ? refusal : "\(err) (\(refusal))"
+    case let (err?, nil):
+      return err
+    case let (nil, refusal?):
+      return refusal
+    case (nil, nil):
+      return nil
+    }
+  }
+
+  private static func isAllowlistedServiceCode(_ code: String) -> Bool {
+    text(forServiceCode: code) != nil
+  }
+
+  private static func validatedPascalCaseCode(_ raw: String) -> String? {
+    guard let first = raw.first, first.isUppercase,
+          raw.allSatisfy({ $0.isLetter || $0.isNumber })
+    else {
+      return nil
+    }
+    return raw
+  }
+
+  /// Extracts the trailing PascalCase code from structured engine errors such as
+  /// `"group creation <id> rejected: <code>"` or `"cannot cancel group creation <id>: <reason>"`.
+  private static func trailingErrorCode(in message: String) -> String? {
+    guard let colonRange = message.range(of: ":", options: .backwards) else {
+      return nil
+    }
+    let tail = String(message[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    return validatedPascalCaseCode(tail)
+  }
+
+  private static func text(forGroupRejectionCode code: String) -> String? {
+    switch code {
+    case "DeviceNotRegistered":
+      return String(
+        localized: "This device or someone you invited isn’t registered for encrypted chat right now. Try again in a moment, or run Settings > Chat Checkup.",
+        comment: "Error when group creation is permanently rejected because a device or invitee is not registered"
+      )
+    default:
+      return text(forServiceCode: code)
+    }
+  }
+
+  private static func text(forCancellationUnprovenReason reason: String?) -> String {
+    switch reason {
+    case "CreationAttemptsMayStillCommit":
+      return String(
+        localized: "Catbird can’t cancel this group yet because the server may still be finishing it. Try canceling again in a few minutes.",
+        comment: "Error when canceling group setup is blocked until earlier server attempts expire"
+      )
+    case "CreationStateUnverified", "UnverifiableGroupCreationAnswer":
+      return String(
+        localized: "Catbird couldn’t confirm with the server that this group wasn’t created. Check your connection and try canceling again.",
+        comment: "Error when canceling group setup could not verify state with the chat server"
+      )
+    case "DeviceNotRegistered":
+      return String(
+        localized: "Catbird couldn’t confirm cancellation because the chat server doesn’t recognize this device. Open Settings > Chat Checkup to reconnect, or try canceling again in a few minutes.",
+        comment: "Error when canceling group setup failed because this device is not registered"
+      )
+    default:
+      return String(
+        localized: "Catbird couldn’t confirm with the server that this group was canceled yet. Check your connection and try again in a moment.",
+        comment: "Generic error when canceling pending group creation could not be proven"
+      )
+    }
+  }
+
   /// The delivery service's refusal code inside an engine `InvalidState` message.
   ///
   /// The engine passes the service's error name through as the whole message, for example
@@ -180,11 +575,7 @@ enum ChatFailureMessage {
     if let range = code.range(of: "Invalid state:") {
       code = String(code[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    guard let first = code.first, first.isUppercase,
-          code.allSatisfy({ $0.isLetter || $0.isNumber }) else {
-      return nil
-    }
-    return code
+    return validatedPascalCaseCode(code)
   }
 
   /// Text for a delivery service refusal code, or nil for one the user can do nothing about.
@@ -199,13 +590,23 @@ enum ChatFailureMessage {
       )
     case "DeviceRevoked":
       return String(
-        localized: "This device was removed from your encrypted chats.",
+        localized: "This device was removed from your encrypted chats. Open Settings > Chat Checkup to set it up again.",
         comment: "Error when the current device was revoked from the account's encrypted chat devices"
+      )
+    case "DeviceTombstoned":
+      return String(
+        localized: "This device was permanently removed from encrypted chat. Open Settings > Chat Checkup to set up a fresh device identity.",
+        comment: "Error when the current device ID was permanently tombstoned"
       )
     case "DeviceNotRegistered":
       return String(
-        localized: "This device isn’t set up for encrypted chat yet. Try again in a moment.",
+        localized: "This device isn’t connected to the encrypted chat server right now. Try again in a moment, or open Settings > Chat Checkup.",
         comment: "Error when the current device is not registered with the encrypted chat service"
+      )
+    case "DeviceLimitReached":
+      return String(
+        localized: "You’ve reached the maximum number of encrypted chat devices on this account. Remove an old device in Settings > Devices and try again.",
+        comment: "Error when the account has hit the encrypted chat device limit"
       )
     case "AccountSessionExpired":
       return String(
@@ -216,6 +617,31 @@ enum ChatFailureMessage {
       return String(
         localized: "This account can’t use encrypted chat.",
         comment: "Error when the account was taken down by moderators and cannot use encrypted chat"
+      )
+    case "BlockedRelationship":
+      return String(
+        localized: "This chat couldn’t be started because of a block setting with someone you selected.",
+        comment: "Error when a block relationship prevents starting an encrypted chat or group"
+      )
+    case "GroupInvitesDisabled":
+      return String(
+        localized: "Someone you selected has encrypted group invites turned off.",
+        comment: "Error when an invitee disabled encrypted group invitations"
+      )
+    case "NotFollowedByRecipient":
+      return String(
+        localized: "Someone you selected only accepts invites from people they follow.",
+        comment: "Error when an invitee restricts encrypted invites to people they follow"
+      )
+    case "InvitationLimitReached":
+      return String(
+        localized: "You’ve reached the limit for pending group invitations. Try again later.",
+        comment: "Error when the account has too many pending group invitations"
+      )
+    case "ForeignConversationCreation":
+      return String(
+        localized: "That group setup ID was already used on the server. Try creating the group again.",
+        comment: "Error when a group creation UUID collides with an existing server conversation"
       )
     case "RecipientKeysUnavailable":
       return String(
