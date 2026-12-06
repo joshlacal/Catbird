@@ -102,6 +102,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
     /// The failure of the most recent page request, shown in the feed's footer.
     private(set) var paginationError: Error?
+
+    /// Count of raw posts returned by the server (or retained in `feedModel`) before local/synced filtering.
+    /// Used to distinguish a genuinely empty feed from one where active filters hid every fetched post.
+    private(set) var rawFetchedCount: Int = 0
     
     /// Shared full-screen presentation for UIKit and SwiftUI feeds.
     var contentState: FeedContentState {
@@ -109,7 +113,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
             hasPosts: !posts.isEmpty,
             hasLoadedInitialResponse: feedModel.hasLoadedInitialResponse,
             isLoading: isLoading || feedModel.isLoading || feedModel.isLoadingMore || feedModel.isBackgroundRefreshing,
-            hasError: feedLoadError != nil
+            hasError: feedLoadError != nil,
+            hasFilteredOutPosts: (feedModel.lastRawFetchedCount > 0 || rawFetchedCount > 0) && posts.isEmpty
         )
     }
 
@@ -522,6 +527,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         loadingState = .loading
         errorMessage = nil
+        rawFetchedCount = 0
         hasReachedEnd = false  // Reset when loading fresh data
         
         // Wait for account to be ready
@@ -549,6 +555,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         await updatePostsFromModel()
+        refreshRawFetchedCount()
 
         // Check if feed has more data after initial load
         if !feedModel.hasMore {
@@ -575,6 +582,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         loadingState = .loading
         errorMessage = nil
+        rawFetchedCount = 0
         hasReachedEnd = false  // Reset when loading fresh data
         
         // Wait for account to be ready
@@ -603,6 +611,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         await updatePostsFromModel()
+        refreshRawFetchedCount()
 
         // Check if feed has more data after initial load
         if !feedModel.hasMore {
@@ -636,6 +645,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             postsBeforeRefresh = postsBeforeWait
             isTrackingNewPosts = false
             await updatePostsFromModel(immediate: true)
+            refreshRawFetchedCount()
             hasReachedEnd = !feedModel.hasMore
             if case .error = loadingState {
                 errorMessage = nil
@@ -730,6 +740,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             loadingState = .refreshing
             errorMessage = nil
             paginationError = nil
+            rawFetchedCount = 0
             hasReachedEnd = false
 
             await feedModel.loadFeed(fetch: feedType, forceRefresh: true)
@@ -749,6 +760,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
             }
 
             await updatePostsFromModel(immediate: true)
+            refreshRawFetchedCount()
 
             guard !Task.isCancelled && !isAppInBackground else { return }
 
@@ -1233,6 +1245,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         guard lastSyncedModelRevision != modelRev else { return }
         let modelPosts = feedModel.posts
         lastSyncedModelRevision = modelRev
+        refreshRawFetchedCount()
         guard !Self.samePosts(posts, modelPosts) else { return }
         let oldCount = posts.count
         posts = modelPosts
@@ -1265,6 +1278,32 @@ final class FeedStateManager: StateInvalidationSubscriber {
         try? await updateTask?.value
     }
 
+    @MainActor
+    func refreshRawFetchedCount() {
+        rawFetchedCount = max(feedModel.lastRawFetchedCount, feedModel.posts.count)
+    }
+
+    @MainActor
+    func clearQuickFiltersAndReload() async {
+        let hadQuickFilters = QuickFilterSheet.hasActiveQuickFilters(in: appState.feedFilterSettings)
+        QuickFilterSheet.clearQuickFilters(in: appState.feedFilterSettings)
+        await reapplyFilters()
+        if posts.isEmpty {
+            await refresh()
+        }
+        if !hadQuickFilters && posts.isEmpty {
+            appState.toastManager.show(
+                ToastItem(
+                    message: String(
+                        localized: "No quick filters are active. Check Feed Filtering in Settings.",
+                        comment: "Toast shown when user taps Clear Quick Filters but posts are hidden by synced or Settings filters"
+                    ),
+                    icon: "slider.horizontal.3"
+                )
+            )
+        }
+    }
+
     /// Re-applies current filter settings to existing posts
     /// This allows filters to take effect immediately without needing to refresh from server
     @MainActor
@@ -1273,6 +1312,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Trigger FeedModel to re-process its posts with current filter settings
         let filteredPosts = feedModel.applyFilters(withSettings: appState.feedFilterSettings)
+        refreshRawFetchedCount()
         guard !Self.samePosts(posts, filteredPosts) else { return }
 
         lastSyncedModelRevision = nil
@@ -1818,6 +1858,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         updateTask = nil
 
         viewModelCache.removeAll()
+        rawFetchedCount = 0
         
         // Unsubscribe from state invalidation events
         appState.stateInvalidationBus.unsubscribe(self)
@@ -1941,6 +1982,7 @@ extension FeedStateManager {
             logger.debug("Account switched, clearing and reloading feed")
             posts.removeAll()
             viewModelCache.removeAll()
+            rawFetchedCount = 0
             hasReachedEnd = false
             loadingState = .idle // Reset loading state
             errorMessage = nil // Clear any errors

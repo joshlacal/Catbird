@@ -180,6 +180,15 @@ struct FeedCollectionViewWrapper: View {
                 LoadingStateView(
                     message: String(localized: "Loading feed…", comment: "Status message shown while loading a feed")
                 )
+            } else if stateManager.contentState == .filteredEmpty {
+                FilteredEmptyFeedStateView(
+                    onEditFilters: {
+                        sceneContext.presentSettings(.followingFeed)
+                    },
+                    onClearQuickFilters: {
+                        Task { await stateManager.clearQuickFiltersAndReload() }
+                    }
+                )
             } else if stateManager.contentState == .empty {
                 // A successful request established an empty feed.
                 if stateManager.currentFeedType == .timeline {

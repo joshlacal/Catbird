@@ -36,6 +36,7 @@ public struct VideoFeedView: View {
   @State private var initialLoadRequestID: UUID?
   @State private var hasMore: Bool = true
   @State private var errorMessage: String?
+  @State private var resolvedFeedTitle: String?
   /// Explicit Show taps, each for the cause set shown at the time. A player
   /// that appears because nothing covers the item is not a reveal, so a policy
   /// that starts covering a playing video covers it (`ModerationRevealState`).
@@ -98,6 +99,13 @@ public struct VideoFeedView: View {
               },
               onPostTap: { uri in
                 path.append(NavigationDestination.post(uri))
+              },
+              onPostHidden: { hiddenURI in
+                items.removeAll { $0.post.uri.uriString() == hiddenURI }
+                if !items.contains(where: { $0.id == activeItemID }) {
+                  activeItemID = items.first?.id
+                }
+                updatePlaybackForActiveIndex(activeIndex)
               }
             )
           }
@@ -132,6 +140,9 @@ public struct VideoFeedView: View {
       }
     }
     .modifier(VideoFeedNavigationModifier())
+    .task(id: feedURI) {
+      await loadFeedTitle()
+    }
     .task(id: initialLoadAttempt) {
       if !didLoadInitialFeed {
         let requestID = UUID()
@@ -180,12 +191,48 @@ public struct VideoFeedView: View {
     items.firstIndex(where: { $0.id == activeItemID }) ?? 0
   }
 
+  private var displayFeedTitle: String {
+    if let title = resolvedFeedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+      return title
+    }
+    if let cached = appState.feedGeneratorInfoCache.generator(for: feedURI)?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+       !cached.isEmpty {
+      return cached
+    }
+    if feedURI == Self.thevidsURI {
+      return String(localized: "The Vids", comment: "Default display title for Bluesky's canonical video feed")
+    }
+    return String(localized: "Videos", comment: "Fallback display title for a custom video feed")
+  }
+
   private var navigationControls: some View {
     VideoFeedNavigationControls(
+      title: displayFeedTitle,
       isMuted: playerPool.isMuted,
       onBack: { dismiss() },
       onMute: { playerPool.toggleMute() }
     )
+  }
+
+  private func loadFeedTitle() async {
+    if let cached = appState.feedGeneratorInfoCache.generator(for: feedURI)?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+       !cached.isEmpty {
+      resolvedFeedTitle = cached
+      return
+    }
+    guard let client = appState.atProtoClient,
+          let uri = try? ATProtocolURI(uriString: feedURI) else { return }
+    do {
+      let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
+      guard response.responseCode == 200, let generator = response.data?.view else { return }
+      appState.feedGeneratorInfoCache.store(generator, forFeedURI: feedURI)
+      let name = generator.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !name.isEmpty {
+        resolvedFeedTitle = name
+      }
+    } catch {
+      // Fallback title remains shown
+    }
   }
 
   private func loadInitialFeed(requestID: UUID) async {
@@ -488,8 +535,14 @@ private struct VideoFeedItemView: View {
   let moderation: VideoFeedItemModeration
   let onProfileTap: (String) -> Void
   let onPostTap: (ATProtocolURI) -> Void
+  var onPostHidden: ((String) -> Void)? = nil
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @State private var actions: VideoFeedPostActions?
+  @State private var contextMenuViewModel: PostContextMenuViewModel?
+  @State private var shareDestination: PostShareDestination?
+  @State private var showingReportSheet = false
+  @State private var showingMuteUserConfirmation = false
 
   private var postText: String {
     if case .knownType(let record) = item.post.record,
@@ -566,6 +619,7 @@ private struct VideoFeedItemView: View {
     .task(id: appState.userDID) {
       let model = VideoFeedPostActions(post: item.post, appState: appState)
       actions = model
+      contextMenuViewModel = PostContextMenuViewModel(appState: appState, post: item.post)
       defer { model.invalidate() }
       await model.observe()
     }
@@ -575,6 +629,26 @@ private struct VideoFeedItemView: View {
     .onDisappear {
       actions?.cancel()
       actions = nil
+      contextMenuViewModel = nil
+    }
+    .postShareSheet(destination: $shareDestination, post: EquatableBox(item.post), appState: appState)
+    .sheet(isPresented: $showingReportSheet) {
+      if let client = appState.atProtoClient, let menuVM = contextMenuViewModel {
+        let reportingService = ReportingService(client: client)
+        ReportFormView(
+          reportingService: reportingService,
+          subject: menuVM.createReportSubject(),
+          contentDescription: menuVM.getReportDescription()
+        )
+      }
+    }
+    .alert("Mute User", isPresented: $showingMuteUserConfirmation) {
+      Button("Cancel", role: .cancel) {}
+      Button("Mute", role: .destructive) {
+        Task { await contextMenuViewModel?.muteUser() }
+      }
+    } message: {
+      Text("Mute @\(item.post.author.handle)? You won’t see their posts and replies in your feeds.")
     }
     .alert("Action unsuccessful", isPresented: Binding(
       get: { actions?.errorMessage != nil },
@@ -653,18 +727,78 @@ private struct VideoFeedItemView: View {
     .accessibilityHint("Opens the thread")
   }
 
+  private var isOwnPost: Bool {
+    item.post.author.did.didString() == appState.userDID
+  }
+
+  private var isValidShareOrigin: Bool {
+    !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
+  }
+
   private func actionControls(horizontal: Bool) -> some View {
-    VideoFeedReactionControls(
+    let canAct = isActive && actions?.accountDID == appState.userDID && actions?.canAct == true
+    let shareURL = ActionButtonViewModel.shareURL(for: item.post)
+    let isBookmarked = actions?.state.isBookmarked ?? (item.post.viewer?.bookmarked ?? false)
+    let isPostHidden = contextMenuViewModel?.isPostHidden ?? false
+    return VideoFeedReactionControls(
       horizontal: horizontal,
       isLiked: actions?.state.isLiked ?? (item.post.viewer?.like != nil),
       isReposted: actions?.state.isReposted ?? (item.post.viewer?.repost != nil),
       replyCount: actions?.state.replyCount ?? item.post.replyCount ?? 0,
       likeCount: actions?.state.likeCount ?? item.post.likeCount ?? 0,
       repostCount: actions?.state.repostCount ?? item.post.repostCount ?? 0,
-      canAct: isActive && actions?.accountDID == appState.userDID && actions?.canAct == true,
+      canAct: canAct,
       onComments: { onPostTap(item.post.uri) },
       onLike: { actions?.toggle(.like) },
-      onRepost: { actions?.toggle(.repost) }
+      onRepost: { actions?.toggle(.repost) },
+      secondaryActions: VideoFeedSecondaryActions(
+        isBookmarked: isBookmarked,
+        isOwnPost: isOwnPost,
+        isPostHidden: isPostHidden,
+        canQuote: !(item.post.viewer?.embeddingDisabled ?? false) && isValidShareOrigin,
+        canSendViaChat: appState.isAuthenticated && isValidShareOrigin,
+        shareURL: shareURL,
+        onSendViaChat: {
+          guard isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
+        },
+        onCopyLink: {
+          guard isValidShareOrigin, let url = shareURL else { return }
+          PostShareDestination.copyLink(url, appState: appState)
+        },
+        onNativeShare: {
+          guard isValidShareOrigin else { return }
+          shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
+        },
+        onToggleBookmark: {
+          actions?.toggle(.bookmark)
+        },
+        onQuotePost: {
+          guard isValidShareOrigin else { return }
+          sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: item.post)
+        },
+        onMuteUser: {
+          if DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions) {
+            showingMuteUserConfirmation = true
+          } else {
+            Task { await contextMenuViewModel?.muteUser() }
+          }
+        },
+        onToggleHidePost: {
+          let uriString = item.post.uri.uriString()
+          Task {
+            if isPostHidden {
+              await contextMenuViewModel?.unhidePost()
+            } else {
+              await contextMenuViewModel?.hidePost()
+              onPostHidden?(uriString)
+            }
+          }
+        },
+        onReportPost: {
+          showingReportSheet = true
+        }
+      )
     )
   }
 }
@@ -829,9 +963,22 @@ struct VideoFeedPlaybackStatus: View {
 // MARK: - Video controls presentation
 
 struct VideoFeedNavigationControls: View {
+  let title: String
   let isMuted: Bool
   let onBack: () -> Void
   let onMute: () -> Void
+
+  init(
+    title: String = String(localized: "The Vids", comment: "Default display title for Bluesky's canonical video feed"),
+    isMuted: Bool,
+    onBack: @escaping () -> Void,
+    onMute: @escaping () -> Void
+  ) {
+    self.title = title
+    self.isMuted = isMuted
+    self.onBack = onBack
+    self.onMute = onMute
+  }
 
   var body: some View {
     HStack(spacing: Space.md) {
@@ -844,7 +991,7 @@ struct VideoFeedNavigationControls: View {
       )
 
       Spacer(minLength: 0)
-      Text("The Vids")
+      Text(title)
         .appFont(AppTextRole.headline.weight(.bold))
         .lineLimit(1)
       Spacer(minLength: 0)
@@ -921,6 +1068,23 @@ struct VideoFeedOverlayControls<Author: View, Caption: View, Actions: View, Prog
   }
 }
 
+struct VideoFeedSecondaryActions {
+  let isBookmarked: Bool
+  let isOwnPost: Bool
+  let isPostHidden: Bool
+  let canQuote: Bool
+  let canSendViaChat: Bool
+  let shareURL: URL?
+  let onSendViaChat: () -> Void
+  let onCopyLink: () -> Void
+  let onNativeShare: () -> Void
+  let onToggleBookmark: () -> Void
+  let onQuotePost: () -> Void
+  let onMuteUser: () -> Void
+  let onToggleHidePost: () -> Void
+  let onReportPost: () -> Void
+}
+
 struct VideoFeedReactionControls: View {
   let horizontal: Bool
   let isLiked: Bool
@@ -932,6 +1096,7 @@ struct VideoFeedReactionControls: View {
   let onComments: () -> Void
   let onLike: () -> Void
   let onRepost: () -> Void
+  var secondaryActions: VideoFeedSecondaryActions? = nil
 
   var body: some View {
     let safeReplyCount = max(0, replyCount)
@@ -988,7 +1153,109 @@ struct VideoFeedReactionControls: View {
       )
       .disabled(!canAct)
       .opacity(canAct ? 1 : 0.45)
+
+      if let secondaryActions {
+        VideoFeedShareMenuButton(actions: secondaryActions)
+        VideoFeedMoreMenuButton(actions: secondaryActions, canAct: canAct)
+      }
     }
+  }
+}
+
+private struct VideoFeedShareMenuButton: View {
+  let actions: VideoFeedSecondaryActions
+
+  var body: some View {
+    Menu {
+      #if os(iOS)
+      Button(action: actions.onSendViaChat) {
+        Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
+      }
+      .disabled(!actions.canSendViaChat)
+      #endif
+
+      Button(action: actions.onCopyLink) {
+        Label("Copy Link", systemImage: "link")
+      }
+      .disabled(actions.shareURL == nil)
+
+      #if os(iOS)
+      Button(action: actions.onNativeShare) {
+        Label("More…", systemImage: "square.and.arrow.up")
+      }
+      #else
+      if let url = actions.shareURL {
+        ShareLink(item: url) {
+          Label("More…", systemImage: "square.and.arrow.up")
+        }
+      }
+      #endif
+    } label: {
+      Image(systemName: "square.and.arrow.up")
+        .appFont(AppTextRole.title3.weight(.semibold))
+        .foregroundStyle(Color.primary)
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .catbirdForcedDarkTheme()
+    .accessibilityLabel(Text("Share video", comment: "Accessibility label for the Share button in the video feed"))
+    .accessibilityIdentifier("videoShare")
+  }
+}
+
+private struct VideoFeedMoreMenuButton: View {
+  let actions: VideoFeedSecondaryActions
+  let canAct: Bool
+
+  var body: some View {
+    Menu {
+      Button(action: actions.onToggleBookmark) {
+        Label(
+          actions.isBookmarked
+            ? String(localized: "Remove Bookmark", comment: "Menu action to remove a bookmark in the video feed")
+            : String(localized: "Bookmark", comment: "Menu action to bookmark a video post"),
+          systemImage: actions.isBookmarked ? "bookmark.fill" : "bookmark"
+        )
+      }
+      .disabled(!canAct)
+
+      Button(action: actions.onQuotePost) {
+        Label("Quote Post", systemImage: "quote.bubble")
+      }
+      .disabled(!actions.canQuote)
+
+      if !actions.isOwnPost {
+        Divider()
+
+        Button(action: actions.onMuteUser) {
+          Label("Mute User", systemImage: "speaker.slash")
+        }
+
+        Button(action: actions.onToggleHidePost) {
+          Label(
+            actions.isPostHidden
+              ? String(localized: "Unhide Post", comment: "Menu action to unhide a post in the video feed")
+              : String(localized: "Hide Post", comment: "Menu action to hide a post in the video feed"),
+            systemImage: actions.isPostHidden ? "eye" : "eye.slash"
+          )
+        }
+
+        Button(role: .destructive, action: actions.onReportPost) {
+          Label("Report Post", systemImage: "flag")
+        }
+      }
+    } label: {
+      Image(systemName: "ellipsis")
+        .appFont(AppTextRole.title3.weight(.semibold))
+        .foregroundStyle(Color.primary)
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .catbirdForcedDarkTheme()
+    .accessibilityLabel(Text("More options", comment: "Accessibility label for the overflow menu button in the video feed"))
+    .accessibilityIdentifier("videoMore")
   }
 }
 
@@ -1076,7 +1343,7 @@ private struct VideoFeedReactionButton: View {
 /// Keeps Vids on the same optimistic/shadow-state path as ordinary feed rows.
 @MainActor @Observable
 private final class VideoFeedPostActions {
-  enum Action { case like, repost }
+  enum Action { case like, repost, bookmark }
 
   let state: PostInteractionState
   let accountDID: String
@@ -1126,6 +1393,7 @@ private final class VideoFeedPostActions {
         switch action {
         case .like: try await self.actions.toggleLike()
         case .repost: try await self.actions.toggleRepost()
+        case .bookmark: _ = try await self.postViewModel.toggleBookmark()
         }
       } catch {
         await self.refresh()

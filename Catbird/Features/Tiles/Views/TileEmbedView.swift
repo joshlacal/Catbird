@@ -246,12 +246,36 @@ struct TileEmbedView: View {
     case .error(let message):
       retryableErrorCard(message: message)
     case .webViewDisabledNotice:
+      webViewDisabledCard
+    }
+  }
+
+  private var webViewDisabledCard: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
       CatbirdNotice(
         tone: .info,
         title: Text("Web Tiles disabled"),
         message: Text("Enable in-app WebView embeds in Settings to run interactive Web Tiles.")
       )
+      HStack(spacing: Space.sm) {
+        if let sceneContext {
+          Button("Open Media Settings") {
+            sceneContext.presentSettings(.contentAndMedia)
+          }
+          .buttonStyle(.catbird(.primary, size: .sm))
+          .accessibilityIdentifier("tile.webViewDisabled.openSettings")
+        }
+        Button("Back") {
+          setPhase(.idle, intent: .exit)
+          invalidateFeedRowHeight?()
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+        .accessibilityIdentifier("tile.webViewDisabled.back")
+      }
+      .padding(.horizontal, Space.md)
+      .padding(.bottom, Space.md)
     }
+    .catbirdCard(.embed, radius: embedCornerRadius)
   }
 
   @ViewBuilder

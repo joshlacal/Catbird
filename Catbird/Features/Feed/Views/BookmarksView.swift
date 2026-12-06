@@ -14,6 +14,7 @@ struct BookmarksView: View {
   // MARK: - Properties
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Binding var path: NavigationPath
   
   // State
@@ -56,10 +57,19 @@ struct BookmarksView: View {
     #endif
     .task {
       // `.task` restarts each time the screen reappears, such as on the way back
-      // from a bookmarked post; keep the loaded pages and scroll position.
-      // Pull to refresh reloads.
+      // from a bookmarked post; keep the loaded pages and scroll position,
+      // while pruning any posts unbookmarked elsewhere. Pull to refresh reloads.
+      pruneRemovedBookmarks()
       guard !hasLoaded, bookmarks.isEmpty else { return }
       await loadInitialBookmarks()
+    }
+    .task(id: appState.userDID) {
+      for await (uri, shadow) in await appState.postShadowManager.allShadowUpdates() {
+        guard !Task.isCancelled else { break }
+        if shadow?.bookmarked == false {
+          removeUnbookmarkedItem(uri: uri)
+        }
+      }
     }
     .refreshable {
       await refreshBookmarks()
@@ -281,6 +291,27 @@ struct BookmarksView: View {
       showFailureToast(for: error, action: "remove this bookmark")
       logger.error("Failed to remove bookmark: \(error)")
       return false
+    }
+  }
+
+  private func pruneRemovedBookmarks() {
+    guard !bookmarks.isEmpty else { return }
+    let removedURIs = Set(
+      bookmarks.compactMap { bookmark -> String? in
+        let uri = bookmark.subject.uri.uriString()
+        return appState.postShadowManager.getShadow(forUri: uri)?.bookmarked == false ? uri : nil
+      }
+    )
+    guard !removedURIs.isEmpty else { return }
+    Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+      bookmarks.removeAll { removedURIs.contains($0.subject.uri.uriString()) }
+    }
+  }
+
+  private func removeUnbookmarkedItem(uri: String) {
+    guard bookmarks.contains(where: { $0.subject.uri.uriString() == uri }) else { return }
+    Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+      bookmarks.removeAll { $0.subject.uri.uriString() == uri }
     }
   }
 

@@ -186,7 +186,8 @@ struct AddFeedSheet: View {
     if let onOpen {
       onOpen(feed)
     } else {
-      sceneContext.navigationManager.navigate(to: .feed(feed.uri))
+      sceneContext.navigationManager.tabSelection?(0)
+      sceneContext.navigationManager.navigate(to: .feed(feed.uri), in: 0)
     }
     dismiss()
   }

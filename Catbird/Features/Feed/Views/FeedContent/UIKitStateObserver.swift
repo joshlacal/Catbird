@@ -60,6 +60,7 @@ final class UIKitStateObserver<T: Observable> {
                 _ = stateManager.hasReachedEnd
                 _ = stateManager.paginationError
                 _ = stateManager.isEmpty
+                _ = stateManager.contentState
             } else if let themeManager = self.observedObject as? ThemeManager {
                 _ = themeManager.colorSchemeOverride
                 _ = themeManager.darkThemeMode

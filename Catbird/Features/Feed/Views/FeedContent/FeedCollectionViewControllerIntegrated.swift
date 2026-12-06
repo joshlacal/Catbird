@@ -311,6 +311,8 @@ import os
 
     /// Theme manager observation
     var themeObserver: UIKitStateObserver<ThemeManager>?
+    /// Live event banner & 5-second service-owned undo observation
+    var liveEventObserver: UIKitStateObserver<LiveEventService>?
     /// AppState observation for account switch boundaries
     var appStateObserver: UIKitStateObserver<AppState>?
     var feedbackObserver: UIKitStateObserver<FeedStateManager>?
@@ -791,6 +793,7 @@ import os
       prefetchTasks.removeAll()
       updateScheduler.cancel()
       themeObserver?.stopObserving()
+      liveEventObserver?.stopObserving()
       initialLoadTask?.cancel()
       firstUsePreparationTask?.cancel()
 
@@ -1081,7 +1084,7 @@ import os
         // Remove cell state handler to reduce memory overhead
         cell.configurationUpdateHandler = nil
       }
-      // Registration for live event cell
+      // Registration for live event cell (banner or 5-second service-owned undo card)
       let liveEventRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
         [weak self] cell, indexPath, eventId in
         guard let self = self else {
@@ -1089,23 +1092,30 @@ import os
           return
         }
         let appState = self.stateManager.appState
-        guard let event = appState.liveEventService.activeEvents.first(where: { $0.id == eventId }) else {
-          cell.contentConfiguration = nil
-          return
-        }
         cell.layoutMargins = .zero
         cell.directionalLayoutMargins = NSDirectionalEdgeInsets.zero
         cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
         cell.selectedBackgroundView = nil
 
-        cell.contentConfiguration = UIHostingConfiguration {
-          LiveEventBanner(event: event, style: .wide)
-            .applyAppStateEnvironment(appState)
-            .environment(self.sceneContext)
-            .padding(.horizontal)
-            .padding(.vertical, 4)
+        if eventId.hasPrefix("undo:"), let undo = appState.liveEventService.pendingUndo {
+          cell.contentConfiguration = UIHostingConfiguration {
+            LiveEventUndoBanner(undo: undo, style: .wide)
+              .applyAppStateEnvironment(appState)
+              .environment(self.sceneContext)
+              .padding(.vertical, Space.xs)
+          }
+          .margins(.all, 0)
+        } else if let event = appState.liveEventService.activeEvents.first(where: { $0.id == eventId }) {
+          cell.contentConfiguration = UIHostingConfiguration {
+            LiveEventBanner(event: event, style: .wide)
+              .applyAppStateEnvironment(appState)
+              .environment(self.sceneContext)
+              .padding(.vertical, Space.xs)
+          }
+          .margins(.all, 0)
+        } else {
+          cell.contentConfiguration = nil
         }
-        .margins(.all, 0)
       }
 
       // The header, native feed post, trending interstitial and pagination footer are registered by
@@ -1335,8 +1345,12 @@ import os
         items.append(.header)
       }
       let isDiscoverFeed = feedID.contains("whats-hot") || feedID.contains("discover")
-      if isDiscoverFeed, let liveEvent = manager.appState.liveEventService.activeEvents.first {
-        items.append(.liveEvent(id: liveEvent.id))
+      if isDiscoverFeed {
+        if let undo = manager.appState.liveEventService.pendingUndo {
+          items.append(.liveEvent(id: "undo:\(undo.id.uuidString)"))
+        } else if let liveEvent = manager.appState.liveEventService.activeEvents.first {
+          items.append(.liveEvent(id: liveEvent.id))
+        }
       }
       for (index, post) in capturedPosts.enumerated() {
         // Trending content is only loaded for the default feed (TrendingFeedEligibility).
@@ -1518,6 +1532,18 @@ import os
         }
         self?.updateBackgroundState()
       }
+      liveEventObserver = UIKitStateObserver(
+        observing: stateManager.appState.liveEventService,
+        tracking: { service in
+          _ = service.activeEvents
+          _ = service.pendingUndo
+        },
+        onChange: { [weak self] _ in
+          Task { @MainActor [weak self] in
+            await self?.performUpdate()
+          }
+        }
+      )
     }
 
     private func setupScrollToTopCallback() {
@@ -1890,6 +1916,7 @@ import os
       initialLoadTask = nil
       stateObserver?.stopObserving()
       themeObserver?.stopObserving()
+      liveEventObserver?.stopObserving()
       feedbackObserver?.stopObserving()
       appStateObserver?.stopObserving()
       tabTapObserver?.stopObserving()
@@ -2257,6 +2284,7 @@ import os
     case error(message: String, retry: () -> Void)
     case emptyTimeline(action: () -> Void)
     case emptyFeed(action: () -> Void)
+    case filteredEmpty(editFilters: () -> Void, clearQuickFilters: () -> Void)
 
     var isContent: Bool {
       if case .content = self {
@@ -2299,6 +2327,18 @@ import os
             }
           }
         }
+      case .filteredEmpty:
+        return .filteredEmpty(
+          editFilters: { [weak self] in
+            self?.sceneContext.presentSettings(.followingFeed)
+          },
+          clearQuickFilters: { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+              await self.stateManager.clearQuickFiltersAndReload()
+            }
+          }
+        )
       case .content:
         return .content
       }
@@ -2331,6 +2371,12 @@ import os
           systemImage: "tray",
           actionTitle: String(localized: "Refresh", comment: "Button to refresh an empty feed"),
           action: action
+        )
+        .background(Color.clear)
+      case .filteredEmpty(let editFilters, let clearQuickFilters):
+        FilteredEmptyFeedStateView(
+          onEditFilters: editFilters,
+          onClearQuickFilters: clearQuickFilters
         )
         .background(Color.clear)
       }

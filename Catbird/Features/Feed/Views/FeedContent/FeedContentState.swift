@@ -4,8 +4,15 @@ enum FeedContentState: Equatable {
   case loading
   case error
   case empty
+  case filteredEmpty
 
-  init(hasPosts: Bool, hasLoadedInitialResponse: Bool, isLoading: Bool, hasError: Bool) {
+  init(
+    hasPosts: Bool,
+    hasLoadedInitialResponse: Bool,
+    isLoading: Bool,
+    hasError: Bool,
+    hasFilteredOutPosts: Bool = false
+  ) {
     if hasPosts {
       self = .content
     } else if isLoading {
@@ -13,7 +20,7 @@ enum FeedContentState: Equatable {
     } else if hasError {
       self = .error
     } else if hasLoadedInitialResponse {
-      self = .empty
+      self = hasFilteredOutPosts ? .filteredEmpty : .empty
     } else {
       self = .loading
     }

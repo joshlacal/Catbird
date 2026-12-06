@@ -76,14 +76,22 @@ final class LiveEventService {
 
     static let shared = LiveEventService()
 
+    struct PendingUndo: Equatable, Sendable, Identifiable {
+        let id: UUID
+        let hidAll: Bool
+        let message: String
+    }
+
     private(set) var rawFeeds: [LiveEventFeed] = []
     private(set) var hiddenFeedIds: Set<String> = []
     private(set) var hideAllFeeds: Bool = false
     private(set) var isLoading: Bool = false
     private(set) var lastFetchDate: Date?
+    private(set) var pendingUndo: PendingUndo?
 
     private var previousHiddenFeedIds: Set<String>?
     private var previousHideAllFeeds: Bool?
+    @ObservationIgnored private var pendingUndoTask: Task<Void, Never>?
     nonisolated(unsafe) private var foregroundObserver: (any NSObjectProtocol)?
 
     private let endpointURL: URL
@@ -105,6 +113,7 @@ final class LiveEventService {
     }
 
     deinit {
+        pendingUndoTask?.cancel()
         if let observer = foregroundObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -219,6 +228,7 @@ final class LiveEventService {
             self.hideAllFeeds = false
             self.previousHiddenFeedIds = nil
             self.previousHideAllFeeds = nil
+            self.clearPendingUndo(notify: false)
             return
         }
         let previousActiveEventIds = activeEvents.map(\.id)
@@ -239,6 +249,7 @@ final class LiveEventService {
             self.hideAllFeeds = loadedHideAll
             self.previousHiddenFeedIds = nil
             self.previousHideAllFeeds = nil
+            self.clearPendingUndo(notify: false)
             let newActiveEventIds = activeEvents.map(\.id)
             if previousActiveEventIds != newActiveEventIds {
                 notifyActiveEventsChanged()
@@ -250,14 +261,31 @@ final class LiveEventService {
 
     func hideEvent(id: String) async throws {
         try await applyPreferences { hiddenFeedIds.insert(id) }
+        schedulePendingUndo(hidAll: false)
     }
 
     func hideAllEvents() async throws {
         try await applyPreferences { hideAllFeeds = true }
+        schedulePendingUndo(hidAll: true)
+    }
+
+    func setHideAllEvents(_ hidden: Bool) async throws {
+        guard hideAllFeeds != hidden else { return }
+        if hidden {
+            try await hideAllEvents()
+        } else {
+            clearPendingUndo(notify: false)
+            try await applyPreferences { hideAllFeeds = false }
+        }
+    }
+
+    func dismissPendingUndo() {
+        clearPendingUndo(notify: true)
     }
 
     func undoLastHide() async throws {
         guard previousHiddenFeedIds != nil || previousHideAllFeeds != nil else { return }
+        clearPendingUndo(notify: false)
         let previous = (hiddenFeedIds, hideAllFeeds)
         let target = (
             previousHiddenFeedIds ?? hiddenFeedIds,
@@ -277,6 +305,37 @@ final class LiveEventService {
             previousHiddenFeedIds = target.0
             previousHideAllFeeds = target.1
             throw error
+        }
+    }
+
+    private func schedulePendingUndo(hidAll: Bool) {
+        pendingUndoTask?.cancel()
+        let message = hidAll
+            ? String(localized: "All live events hidden", comment: "Undo banner text after hiding all live event banners")
+            : String(localized: "Live event hidden", comment: "Undo banner text after hiding a single live event banner")
+        let undo = PendingUndo(id: UUID(), hidAll: hidAll, message: message)
+        pendingUndo = undo
+        notifyActiveEventsChanged()
+        pendingUndoTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(5))
+            } catch {
+                return
+            }
+            guard let self, self.pendingUndo?.id == undo.id else { return }
+            self.pendingUndo = nil
+            self.pendingUndoTask = nil
+            self.notifyActiveEventsChanged()
+        }
+    }
+
+    private func clearPendingUndo(notify: Bool) {
+        pendingUndoTask?.cancel()
+        pendingUndoTask = nil
+        let hadUndo = pendingUndo != nil
+        pendingUndo = nil
+        if notify && hadUndo {
+            notifyActiveEventsChanged()
         }
     }
 

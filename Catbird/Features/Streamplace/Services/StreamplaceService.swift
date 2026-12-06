@@ -14,6 +14,7 @@ final class StreamplaceService {
   private(set) var videos: [VideoRecord] = []
   private(set) var isLoading = false
   private(set) var hasMore = true
+  private(set) var errorMessage: String?
   private var cursor: String?
 
   // Thumbnail cache — lives in the service, not the view
@@ -63,6 +64,7 @@ final class StreamplaceService {
   func loadVideos(forDID did: String) async {
     guard !isLoading else { return }
     isLoading = true
+    errorMessage = nil
     defer { isLoading = false }
 
     do {
@@ -75,7 +77,13 @@ final class StreamplaceService {
         reverse: true
       )
       let (_, output) = try await client.com.atproto.repo.listRecords(input: params)
-      guard let output else { return }
+      guard let output else {
+        errorMessage = String(
+          localized: "Couldn’t load videos. Try again.",
+          comment: "Error message when loading Streamplace videos returns an empty response"
+        )
+        return
+      }
 
       let newVideos = output.records.compactMap { record -> VideoRecord? in
         guard case .knownType(let value) = record.value,
@@ -98,6 +106,13 @@ final class StreamplaceService {
         requestThumbnail(for: video)
       }
     } catch {
+      if !Task.isCancelled && !error.isCancellation {
+        errorMessage = UserFacingError.message(for: error, action: "load videos")
+          ?? String(
+            localized: "Couldn’t load videos. Try again.",
+            comment: "Fallback error message when loading Streamplace videos fails"
+          )
+      }
       Self.logger.error("Failed to load videos for \(did): \(error.localizedDescription)")
     }
   }
@@ -138,6 +153,7 @@ final class StreamplaceService {
     cursor = nil
     hasMore = true
     isLoading = false
+    errorMessage = nil
     pdsClient = nil
     for task in thumbnailTasks.values { task.cancel() }
     thumbnailTasks.removeAll()

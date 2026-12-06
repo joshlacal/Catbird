@@ -18,6 +18,7 @@ import AppKit
 @Observable class PostInteractionState {
   var isLiked: Bool
   var isReposted: Bool
+  var isBookmarked: Bool
   var likeCount: Int
   var repostCount: Int
   var replyCount: Int
@@ -26,6 +27,7 @@ import AppKit
   init(post: AppBskyFeedDefs.PostView) {
     self.isLiked = post.viewer?.like != nil
     self.isReposted = post.viewer?.repost != nil
+    self.isBookmarked = post.viewer?.bookmarked ?? false
     self.likeCount = post.likeCount ?? 0
     self.repostCount = post.repostCount ?? 0
     self.replyCount = post.replyCount ?? 0
@@ -35,12 +37,14 @@ import AppKit
   func update(from post: AppBskyFeedDefs.PostView) {
     let newIsLiked = post.viewer?.like != nil
     let newIsReposted = post.viewer?.repost != nil
+    let newIsBookmarked = post.viewer?.bookmarked ?? false
     let newLikeCount = post.likeCount ?? 0
     let newRepostCount = post.repostCount ?? 0
     let newReplyCount = post.replyCount ?? 0
 
     if self.isLiked != newIsLiked { self.isLiked = newIsLiked }
     if self.isReposted != newIsReposted { self.isReposted = newIsReposted }
+    if self.isBookmarked != newIsBookmarked { self.isBookmarked = newIsBookmarked }
     if self.likeCount != newLikeCount { self.likeCount = newLikeCount }
     if self.repostCount != newRepostCount { self.repostCount = newRepostCount }
     if self.replyCount != newReplyCount { self.replyCount = newReplyCount }
@@ -255,7 +259,9 @@ struct ActionButtonsView: View {
       reduceMotion: appState.appSettings.effectiveReduceMotion,
       fonts: .resolved(
         fontManager: fontManager,
-        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText)
+        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText),
+      isBookmarked: interactionState.isBookmarked,
+      showsBookmark: appState.isAuthenticated && postViewModel.visibilityContext == .public
     )
   }
 
@@ -277,7 +283,8 @@ struct ActionButtonsView: View {
       moreSharing: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-      }
+      },
+      toggleBookmark: { handleBookmarkTap() }
     )
   }
 
@@ -329,6 +336,23 @@ struct ActionButtonsView: View {
       .accessibilityIdentifier("likeButton")
       .accessibilityLabel(likeAccessibilityLabel)
       .frame(maxWidth: .infinity, alignment: .leading)
+
+      if appState.isAuthenticated && postViewModel.visibilityContext == .public {
+        InteractionButton(
+          iconName: interactionState.isBookmarked ? "bookmark.fill" : "bookmark",
+          count: nil,
+          isActive: interactionState.isBookmarked,
+          animateScale: initialLoadComplete,
+          isFirstAppear: isFirstAppear,
+          color: interactionState.isBookmarked ? Color.accentColor : .secondary,
+          isBig: isBig
+        ) {
+          handleBookmarkTap()
+        }
+        .accessibilityIdentifier("bookmarkButton")
+        .accessibilityLabel(bookmarkAccessibilityLabel)
+        .frame(maxWidth: isBig ? .infinity : nil, alignment: isBig ? .leading : .trailing)
+      }
 
       if viewModel.capabilities.canPublicShare {
         PostShareMenu(post: postBox, appState: appState, isBig: isBig)
@@ -434,6 +458,12 @@ struct ActionButtonsView: View {
     )
   }
 
+  private var bookmarkAccessibilityLabel: String {
+    interactionState.isBookmarked
+      ? String(localized: "Remove Bookmark", comment: "Accessibility label for the Bookmark button when the post is already bookmarked")
+      : String(localized: "Bookmark", comment: "Accessibility label for the Bookmark button")
+  }
+
   private func showFailureToast(for error: Error, action: String) {
     guard let message = UserFacingError.message(for: error, action: action) else { return }
     appState.toastManager.show(
@@ -503,6 +533,23 @@ struct ActionButtonsView: View {
           viewModel.capabilities.canQuote else { return }
     appState.feedFeedbackManager.trackQuote(postURI: postBox.value.uri, target: feedInteractionTarget)
     sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: postBox.value)
+  }
+
+  private func handleBookmarkTap() {
+    guard appState.isAuthenticated, postViewModel.visibilityContext == .public else { return }
+    let wasBookmarked = interactionState.isBookmarked
+    PlatformHaptics.light()
+    Task {
+      do {
+        _ = try await postViewModel.toggleBookmark()
+      } catch {
+        logger.error("Error toggling bookmark: \(error)")
+        showFailureToast(
+          for: error,
+          action: wasBookmarked ? "remove this bookmark" : "bookmark this post"
+        )
+      }
+    }
   }
   
   // MARK: - State Management

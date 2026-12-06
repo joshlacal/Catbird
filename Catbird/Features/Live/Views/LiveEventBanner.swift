@@ -1,6 +1,109 @@
 import SwiftUI
 import Petrel
 
+/// Service-owned slot that renders either the active live event banner or the 5-second Undo card
+/// so hiding an event never destroys the Undo affordance when the event leaves `activeEvents`.
+struct LiveEventBannerSlot: View {
+    let style: LiveEventBanner.Style
+    @Environment(AppState.self) private var appState
+
+    init(style: LiveEventBanner.Style = .wide) {
+        self.style = style
+    }
+
+    var body: some View {
+        if let undo = appState.liveEventService.pendingUndo {
+            LiveEventUndoBanner(undo: undo, style: style)
+        } else if let event = appState.liveEventService.activeEvents.first {
+            LiveEventBanner(event: event, style: style)
+        }
+    }
+}
+
+/// Service-backed 5-second Undo card shown after hiding one or all live event banners.
+struct LiveEventUndoBanner: View {
+    let undo: LiveEventService.PendingUndo
+    let style: LiveEventBanner.Style
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
+    @State private var isUndoing = false
+    @State private var showErrorAlert = false
+    @State private var errorMessage: String?
+
+    init(undo: LiveEventService.PendingUndo, style: LiveEventBanner.Style = .wide) {
+        self.undo = undo
+        self.style = style
+    }
+
+    var body: some View {
+        HStack(spacing: Space.md) {
+            Image(systemName: "eye.slash")
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(theme.text(.secondary))
+                .accessibilityHidden(true)
+
+            Text(undo.message)
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(2)
+
+            Spacer(minLength: Space.sm)
+
+            Button {
+                Task { await undoHide() }
+            } label: {
+                if isUndoing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Text("Undo", comment: "Action button to undo hiding a live event banner")
+                }
+            }
+            .buttonStyle(.catbird(.quiet, size: .sm))
+            .disabled(isUndoing)
+            .accessibilityIdentifier("liveEvent.undo")
+        }
+        .padding(.horizontal, Space.lg)
+        .frame(minHeight: style == .wide ? 60 : ControlHeight.minHitTarget)
+        .catbirdCard(.panel, radius: .md)
+        .padding(.horizontal, Space.screenMargin)
+        .alert("Error", isPresented: $showErrorAlert) {
+            Button("Retry") {
+                Task { await undoHide() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? String(localized: "Failed to restore live event.", comment: "Fallback error message when undoing a live event hide fails"))
+        }
+    }
+
+    private func undoHide() async {
+        guard !isUndoing else { return }
+        isUndoing = true
+        defer { isUndoing = false }
+        do {
+            try await appState.liveEventService.undoLastHide()
+            appState.toastManager.show(
+                ToastItem(
+                    message: String(localized: "Live event restored", comment: "Toast confirming hidden live event was restored"),
+                    icon: "arrow.uturn.backward.circle.fill",
+                    duration: 3.0
+                )
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            showErrorAlert = true
+            appState.toastManager.show(
+                ToastItem(
+                    message: String(localized: "Failed to undo: \(error.localizedDescription)", comment: "Toast shown when undoing live event hide fails"),
+                    icon: "exclamationmark.triangle.fill"
+                )
+            )
+        }
+    }
+}
+
 struct LiveEventBanner: View {
     enum Style {
         case wide
@@ -12,7 +115,6 @@ struct LiveEventBanner: View {
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
-    @State private var showingUndo = false
     @State private var showErrorAlert = false
     @State private var errorMessage: String? = nil
     @State private var retryHideAll = false
@@ -27,32 +129,7 @@ struct LiveEventBanner: View {
     }
 
     var body: some View {
-        if showingUndo {
-            undoView
-        } else {
-            bannerContent
-        }
-    }
-
-    private var undoView: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "eye.slash")
-                .foregroundColor(.secondary)
-            Text(retryHideAll ? "All live events hidden" : "Live event hidden")
-                .appFont(AppTextRole.subheadline)
-                .foregroundColor(.primary)
-            Spacer()
-            Button {
-                Task { await undoHide() }
-            } label: {
-                Text("Undo")
-            }
-            .buttonStyle(.catbird(.quiet, size: .sm))
-        }
-        .padding(.horizontal, 16)
-        .frame(height: style == .wide ? 60 : 44)
-        .catbirdClip(.md)
-        .padding(.horizontal)
+        bannerContent
     }
 
     private var bannerContent: some View {
@@ -85,24 +162,23 @@ struct LiveEventBanner: View {
 
                 // Content
                 HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        HStack(spacing: Space.xs) {
                             Circle()
-                                .fill(Color.red)
-                                .frame(width: 8, height: 8)
+                                .fill(theme.semantic(.danger))
+                                .frame(width: Space.sm, height: Space.sm)
                             Text("LIVE", comment: "Badge indicating an active live event")
-                                .appFont(AppTextRole.caption2).fontWeight(.bold)
-                                .foregroundColor(.white)
+                                .appFont(AppTextRole.caption2.weight(.bold))
+                                .foregroundStyle(.white)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, Space.hairline)
                         .background(Color.black.opacity(0.6))
                         .clipShape(Capsule())
 
                         Text(layout?.title ?? event.title)
-                            .appFont(style == .wide ? AppTextRole.headline : AppTextRole.subheadline)
-                            .fontWeight(.bold)
-                            .foregroundColor(.white)
+                            .appFont((style == .wide ? AppTextRole.headline : AppTextRole.subheadline).weight(.bold))
+                            .foregroundStyle(.white)
                             .lineLimit(2)
                     }
 
@@ -132,13 +208,13 @@ struct LiveEventBanner: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss live event")
                 }
-                .padding(style == .wide ? 14 : 10)
+                .padding(style == .wide ? Space.md : Space.sm)
             }
             .frame(height: style == .wide ? 120 : 80)
             .catbirdClip(.md)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal)
+        .padding(.horizontal, Space.screenMargin)
         .alert("Error", isPresented: $showErrorAlert) {
             Button("Retry") {
                 Task {
@@ -174,24 +250,6 @@ struct LiveEventBanner: View {
         errorMessage = nil
         do {
             try await appState.liveEventService.hideEvent(id: event.id)
-            withAnimation {
-                showingUndo = true
-            }
-            appState.toastManager.show(
-                ToastItem(
-                    message: String(localized: "Live event hidden", comment: "Toast confirming a single live event banner was hidden"),
-                    icon: "eye.slash",
-                    duration: 3.0
-                )
-            )
-            Task {
-                try? await Task.sleep(for: .seconds(5))
-                if showingUndo {
-                    withAnimation {
-                        showingUndo = false
-                    }
-                }
-            }
         } catch {
             errorMessage = error.localizedDescription
             showErrorAlert = true
@@ -209,55 +267,12 @@ struct LiveEventBanner: View {
         errorMessage = nil
         do {
             try await appState.liveEventService.hideAllEvents()
-            withAnimation {
-                showingUndo = true
-            }
-            appState.toastManager.show(
-                ToastItem(
-                    message: String(localized: "All live events hidden", comment: "Toast confirming all live event banners were hidden"),
-                    icon: "xmark.circle",
-                    duration: 3.0
-                )
-            )
-            Task {
-                try? await Task.sleep(for: .seconds(5))
-                if showingUndo {
-                    withAnimation {
-                        showingUndo = false
-                    }
-                }
-            }
         } catch {
             errorMessage = error.localizedDescription
             showErrorAlert = true
             appState.toastManager.show(
                 ToastItem(
                     message: String(localized: "Failed to hide live events: \(error.localizedDescription)", comment: "Toast shown when hiding all live events fails"),
-                    icon: "exclamationmark.triangle.fill"
-                )
-            )
-        }
-    }
-
-    private func undoHide() async {
-        do {
-            try await appState.liveEventService.undoLastHide()
-            withAnimation {
-                showingUndo = false
-            }
-            appState.toastManager.show(
-                ToastItem(
-                    message: String(localized: "Live event restored", comment: "Toast confirming hidden live event was restored"),
-                    icon: "arrow.uturn.backward.circle.fill",
-                    duration: 3.0
-                )
-            )
-        } catch {
-            errorMessage = error.localizedDescription
-            showErrorAlert = true
-            appState.toastManager.show(
-                ToastItem(
-                    message: String(localized: "Failed to undo: \(error.localizedDescription)", comment: "Toast shown when undoing live event hide fails"),
                     icon: "exclamationmark.triangle.fill"
                 )
             )
