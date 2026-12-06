@@ -121,6 +121,11 @@ struct FAB: View {
       }
       .padding(buttonInsets)
     }
+    #if os(iOS)
+    // The button layer spans the tab content down to its bottom safe-area edge,
+    // which can settle a tab bar's height too high; rest it on the bar itself.
+    .restsOnTabBar()
+    #endif
   }
 
   /// Shared with Messages: spacing inside the native tab-content boundary.
