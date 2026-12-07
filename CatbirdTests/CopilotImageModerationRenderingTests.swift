@@ -57,6 +57,7 @@ final class CopilotImageModerationRenderingTests: XCTestCase {
     let measurement = NoticeMeasurement()
     let controller = UIHostingController(rootView: NoticeFixture(snapshot: snapshot,
       reveal: reveal, measurement: measurement)
+      .environment(\.catbirdTheme, CatbirdThemeColors.resolve(colorScheme: dark ? .dark : .light))
       .environment(\.dynamicTypeSize, largeText ? .accessibility3 : .large)
       .preferredColorScheme(dark ? .dark : .light))
     controller.overrideUserInterfaceStyle = dark ? .dark : .light

@@ -43,7 +43,7 @@ struct AskCatbirdRoutePicker: View {
   }
 }
 
-/// Shown above the composer when Private Cloud Compute usage is near or at its limit.
+/// Floating Liquid Glass notice shown above the composer when Private Cloud Compute usage is near or at its limit.
 struct AskCatbirdQuotaNotice: View {
   @Environment(\.catbirdTheme) private var theme
   let quota: CopilotCloudStatus.Quota
@@ -73,8 +73,8 @@ struct AskCatbirdQuotaNotice: View {
         }
       }
     )
-    .padding(.horizontal, Space.lg)
-    .padding(.vertical, Space.xs)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.hairline)
     .catbirdMeasure(.prose)
     .accessibilityIdentifier("ask-catbird-quota-notice")
   }
@@ -101,15 +101,42 @@ struct AskCatbirdQuotaNotice: View {
   }
 }
 
-/// Small caption under each answer naming the model that wrote it.
+/// Quiet compact route badge in the assistant turn footer.
 struct AskCatbirdRouteBadge: View {
+  @Environment(\.catbirdTheme) private var theme
   let route: CopilotModelRoute
+  var fallbackReason: CopilotRouteFallbackReason? = nil
+
+  private var visibleLabel: String {
+    if route == .onDevice, fallbackReason == .pccSafetyFilter {
+      return String(
+        localized: "On-Device · PCC filter",
+        comment: "Compact route badge when Ask Catbird automatically retried on device after a Private Cloud Compute safety filter block."
+      )
+    }
+    return route.compactDisplayName
+  }
+
+  private var spokenLabel: String {
+    if route == .onDevice, fallbackReason == .pccSafetyFilter {
+      return String(
+        localized: "Answered on device after Private Cloud Compute safety filter",
+        comment: "Accessibility label for on-device turn that retried after a Private Cloud Compute safety filter."
+      )
+    }
+    return String(
+      localized: "Answered with \(route.displayName)",
+      comment: "Accessibility label for Ask Catbird route badge."
+    )
+  }
 
   var body: some View {
-    Label(route.displayName, systemImage: route.systemImage)
+    Label(visibleLabel, systemImage: route.systemImage)
       .appFont(AppTextRole.caption2)
-      .foregroundStyle(.secondary)
-      .accessibilityLabel("Answered with \(route.displayName)")
+      .foregroundStyle(theme.text(.tertiary))
+      .lineLimit(1)
+      .accessibilityLabel(spokenLabel)
+      .accessibilityIdentifier("ask-catbird-route-badge")
   }
 }
 
@@ -120,6 +147,15 @@ extension CopilotModelRoute {
       String(localized: "On Device", comment: "Ask Catbird model route name.")
     case .privateCloudCompute:
       String(localized: "Private Cloud Compute", comment: "Ask Catbird model route name.")
+    }
+  }
+
+  var compactDisplayName: String {
+    switch self {
+    case .onDevice:
+      String(localized: "On Device", comment: "Compact Ask Catbird model route label.")
+    case .privateCloudCompute:
+      String(localized: "PCC", comment: "Compact Ask Catbird label for Private Cloud Compute.")
     }
   }
 
@@ -139,6 +175,7 @@ extension CopilotModelRoute {
       canRequestMore: true, onSwitchToDevice: {}, onRequestMore: {}
     )
     AskCatbirdRouteBadge(route: .onDevice)
+    AskCatbirdRouteBadge(route: .onDevice, fallbackReason: .pccSafetyFilter)
     AskCatbirdRouteBadge(route: .privateCloudCompute)
   }
   .padding()

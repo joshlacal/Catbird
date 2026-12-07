@@ -77,12 +77,15 @@ enum PostOptionsMenuBuilder {
       } else {
         rootURI = post.uri.uriString()
       }
+      let anchorEvidence = rootURI == post.uri.uriString()
+        ? CopilotPostEvidenceBuilder.build(post)
+        : nil
       sections.append([
         UIAction.postOption(
           String(localized: "Ask Catbird About Thread", comment: "Post options menu item to ask Catbird intelligence about the thread"),
           systemImage: "sparkles"
         ) {
-          postState.copilotContextToPresent = .thread(anchorURI: rootURI)
+          postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
           postState.isShowingCopilot = true
         }
       ])

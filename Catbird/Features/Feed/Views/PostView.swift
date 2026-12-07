@@ -908,7 +908,10 @@ private struct PostContentLayout: View {
           } else {
             rootURI = displayed.value.uri.uriString()
           }
-          postState.copilotContextToPresent = .thread(anchorURI: rootURI)
+          let anchorEvidence = rootURI == displayed.value.uri.uriString()
+            ? CopilotPostEvidenceBuilder.build(displayed.value)
+            : nil
+          postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
           postState.isShowingCopilot = true
         }) {
           Label("Ask Catbird About Thread", systemImage: "sparkles")

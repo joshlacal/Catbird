@@ -169,54 +169,68 @@ struct CatalogComposerSurface: View {
 // MARK: - Ask Catbird Surface
 
 struct CatalogAskCatbirdSurface: View {
+  @Environment(\.catbirdTheme) private var theme
   @State private var prompt = ""
-  @State private var selectedImageID: String? = CatalogAskCatbirdData.candidates.first?.id
+  @State private var removedImageIDs: Set<String> = []
   @State private var showNotice = true
+
+  private var attachedCandidates: [CopilotImageCandidate] {
+    CatalogAskCatbirdData.candidates.filter { !removedImageIDs.contains($0.id) }
+  }
+
+  private var reattachableCandidates: [CopilotImageCandidate] {
+    CatalogAskCatbirdData.candidates.filter { removedImageIDs.contains($0.id) }
+  }
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        AskCatbirdTranscript(
-          context: CatalogAskCatbirdData.context,
-          turns: CatalogAskCatbirdData.turns,
-          streamingTurnID: nil,
-          unavailableMessage: nil,
-          onRetry: {},
-          onSuggestion: { suggestion in prompt = suggestion },
-          onSource: { _ in },
-          proposalContent: { turn in
-            if turn.proposal != nil {
-              AskCatbirdProposalCard(
-                confirmation: "Open a reply draft for this post? You can edit it before posting.",
-                isDedicatedFlow: true,
-                isDisabled: false,
-                onConfirm: {},
-                onCancel: {}
-              )
-            }
+      AskCatbirdTranscript(
+        context: CatalogAskCatbirdData.context,
+        turns: CatalogAskCatbirdData.turns,
+        permittedImageCandidates: CatalogAskCatbirdData.candidates,
+        streamingTurnID: nil,
+        unavailableMessage: nil,
+        onRetry: {},
+        onSuggestion: { suggestion in prompt = suggestion },
+        onSource: { _ in },
+        proposalContent: { turn in
+          if turn.proposal != nil {
+            AskCatbirdProposalCard(
+              confirmation: "Open a reply draft for this post? You can edit it before posting.",
+              isDedicatedFlow: true,
+              isDisabled: false,
+              onConfirm: {},
+              onCancel: {}
+            )
           }
-        )
+        }
+      )
+      .background(theme.surface(.canvas))
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: Space.xs) {
+          if showNotice {
+            AskCatbirdNotice(
+              text: "Earlier context was summarized to stay within model limits.",
+              icon: "info.circle",
+              tone: .info,
+              onDismiss: { showNotice = false }
+            )
+          }
 
-        if showNotice {
-          AskCatbirdNotice(
-            text: "Earlier context was summarized to stay within on-device model limits.",
-            icon: "info.circle",
-            tone: .info,
-            onDismiss: { showNotice = false }
+          AskCatbirdComposer(
+            text: $prompt,
+            attachedCandidates: attachedCandidates,
+            reattachableCandidates: reattachableCandidates,
+            isResponding: false,
+            isDisabled: false,
+            hasUnresolvedProposal: true,
+            onRemoveCandidate: { removedImageIDs.insert($0) },
+            onReattachCandidate: { removedImageIDs.remove($0) },
+            onPickPhotos: {},
+            onSend: {},
+            onStop: {}
           )
         }
-
-        AskCatbirdComposer(
-          text: $prompt,
-          selectedImageID: $selectedImageID,
-          candidates: CatalogAskCatbirdData.candidates,
-          imageUnavailableReason: nil,
-          isResponding: false,
-          isDisabled: false,
-          hasUnresolvedProposal: true,
-          onSend: {},
-          onStop: {}
-        )
       }
       .navigationTitle(Text(verbatim: "Ask Catbird"))
       .toolbar {
@@ -269,13 +283,16 @@ private enum CatalogAskCatbirdData {
       id: UUID(uuidString: "11111111-1111-1111-1111-111111111111") ?? UUID(),
       role: .user,
       text: "Summarize this post and draft a brief reply.",
-      createdAt: fixedDate
+      createdAt: fixedDate,
+      selectedImageID: candidates.first?.id,
+      selectedImageIDs: candidates.map(\.id)
     ),
     CopilotStoredTurn(
       id: UUID(uuidString: "22222222-2222-2222-2222-222222222222") ?? UUID(),
       role: .assistant,
       text: "Maya is sharing the first bloom of native wildflowers in her community garden and noting the return of pollinators.",
       createdAt: fixedDate,
+      route: .privateCloudCompute,
       proposal: .prepareReply(
         uri: postURI,
         cid: "catalog-fixture-cid",

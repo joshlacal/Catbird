@@ -11,15 +11,18 @@ struct ThreadViewControllerRepresentable: UIViewControllerRepresentable {
   let postURI: ATProtocolURI
   @Binding var path: NavigationPath
   let visibilityContext: PostVisibilityContext
+  let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
 
   init(
     postURI: ATProtocolURI,
     path: Binding<NavigationPath>,
-    visibilityContext: PostVisibilityContext = .public
+    visibilityContext: PostVisibilityContext = .public,
+    onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)? = nil
   ) {
     self.postURI = postURI
     self._path = path
     self.visibilityContext = visibilityContext
+    self.onAnchorPostChanged = onAnchorPostChanged
   }
 
   func makeUIViewController(context: Context) -> ThreadViewController {
@@ -30,11 +33,13 @@ struct ThreadViewControllerRepresentable: UIViewControllerRepresentable {
       path: $path,
       visibilityContext: visibilityContext
     )
+    controller.onAnchorPostChanged = onAnchorPostChanged
     context.coordinator.lastSortOrder = appState.appSettings.threadSortOrder
     context.coordinator.lastThreadedReplies = appState.appSettings.threadedReplies
     return controller
   }
   func updateUIViewController(_ uiViewController: ThreadViewController, context: Context) {
+    uiViewController.onAnchorPostChanged = onAnchorPostChanged
     uiViewController.updateSceneContext(sceneContext)
     let currentSort = appState.appSettings.threadSortOrder
     let currentThreaded = appState.appSettings.threadedReplies

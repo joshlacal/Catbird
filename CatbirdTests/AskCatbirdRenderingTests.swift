@@ -26,11 +26,10 @@ final class AskCatbirdRenderingTests: XCTestCase {
 
   func testImageSelectedAndUnavailable() async throws {
     let state = FixtureState()
-    state.selectedImageID = FixtureData.candidates[0].id
+    state.attachedCandidates = FixtureData.candidates
     state.prompt = "What stands out in this image?"
     try await capture(state: state, name: "candidate-image-selected")
-    state.selectedImageID = nil
-    state.imageUnavailableReason = "Image inspection requires iOS 27 or macOS 27."
+    state.attachedCandidates = []
     try await capture(state: state, name: "candidate-image-unavailable")
   }
 
@@ -40,7 +39,7 @@ final class AskCatbirdRenderingTests: XCTestCase {
     try await capture(state: state, name: "candidate-answer-dark", dark: true)
     try await captureSourcesAtBottom(state: state, name: "candidate-sources-visible-dark", dark: true)
     state.turns = []
-    state.imageUnavailableReason = "The on-device model does not support image inspection."
+    state.attachedCandidates = FixtureData.candidates
     try await capture(state: state, name: "candidate-accessibility-text", largeText: true)
   }
 
@@ -145,7 +144,15 @@ final class AskCatbirdRenderingTests: XCTestCase {
     XCTAssertGreaterThan(transcript.height, 80, "Conversation must retain a scrollable viewport")
     XCTAssertGreaterThanOrEqual(composer.minX, 0)
     XCTAssertLessThanOrEqual(composer.maxX, host.window.bounds.width + 1)
-    XCTAssertLessThanOrEqual(transcript.maxY, composer.minY + 1, "Transcript and input must not overlap")
+    if baseline {
+      XCTAssertLessThanOrEqual(transcript.maxY, composer.minY + 1, "Baseline transcript and input must not overlap")
+    } else if let scroll = descendants(host.controller.view).compactMap({ $0 as? UIScrollView })
+      .filter({ !($0 is UITextView) && $0.bounds.height > 80 })
+      .max(by: { $0.bounds.height < $1.bounds.height }) {
+      let effectiveViewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: host.window)
+      XCTAssertGreaterThan(effectiveViewport.height, 80, "Effective scroll viewport above floating glass composer must remain scrollable")
+      XCTAssertLessThanOrEqual(effectiveViewport.maxY, composer.minY + 2, "Floating glass composer safeAreaInset must clear effective scroll viewport")
+    }
     try attach(host: host, state: state, name: name,
       extra: "baselineReconstruction=\(baseline); requestedLargeText=\(largeText); dark=\(dark)")
   }
@@ -192,6 +199,7 @@ final class AskCatbirdRenderingTests: XCTestCase {
     let previous = scene.windows.first(where: \.isKeyWindow)
     let window = UIWindow(windowScene: scene)
     let controller = UIHostingController(rootView: FixtureScreen(state: state, baseline: baseline)
+      .environment(\.catbirdTheme, CatbirdThemeColors.resolve(colorScheme: dark ? .dark : .light))
       .environment(\.dynamicTypeSize, largeText ? .accessibility3 : .large)
       .preferredColorScheme(dark ? .dark : .light))
     controller.overrideUserInterfaceStyle = dark ? .dark : .light
@@ -288,8 +296,7 @@ final class AskCatbirdRenderingTests: XCTestCase {
 @Observable
 private final class FixtureState {
   var prompt = ""
-  var selectedImageID: String?
-  var imageUnavailableReason: String?
+  var attachedCandidates: [CopilotImageCandidate] = []
   var turns: [CopilotStoredTurn] = []
   var streamingTurnID: UUID?
   var notice: String?
@@ -299,37 +306,62 @@ private final class FixtureState {
 }
 
 private struct FixtureScreen: View {
+  @Environment(\.catbirdTheme) private var theme
   @Bindable var state: FixtureState
   let baseline: Bool
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
+      Group {
         if baseline {
-          LegacyEmptyPresentation()
-            .modifier(FrameProbe(name: "transcript", state: state))
-          LegacyInputPresentation(text: $state.prompt)
-            .modifier(FrameProbe(name: "composer", state: state))
-        } else {
-          AskCatbirdTranscript(context: FixtureData.context, turns: state.turns,
-            streamingTurnID: state.streamingTurnID, unavailableMessage: nil, onRetry: {},
-            onSuggestion: { state.prompt = $0 }, onSource: { state.callbacks.append("source:\($0.uri ?? "")") }) { turn in
-              if turn.proposal != nil {
-                AskCatbirdProposalCard(confirmation: "Open a reply draft for this post? You can edit it before posting.",
-                  isDedicatedFlow: true, isDisabled: false,
-                  onConfirm: { state.callbacks.append("confirm") }, onCancel: { state.callbacks.append("dismiss") })
-              }
-            }
-            .modifier(FrameProbe(name: "transcript", state: state))
-          if let notice = state.notice {
-            AskCatbirdNotice(text: notice, icon: "info.circle", tone: .info) { state.notice = nil }
+          VStack(spacing: 0) {
+            LegacyEmptyPresentation()
+              .modifier(FrameProbe(name: "transcript", state: state))
+            LegacyInputPresentation(text: $state.prompt)
+              .modifier(FrameProbe(name: "composer", state: state))
           }
-          AskCatbirdComposer(text: $state.prompt, selectedImageID: $state.selectedImageID,
-            candidates: FixtureData.candidates, imageUnavailableReason: state.imageUnavailableReason,
-            isResponding: state.streamingTurnID != nil, isDisabled: state.turns.contains { $0.proposal != nil },
-            hasUnresolvedProposal: state.turns.contains { $0.proposal != nil },
-            onSend: { state.callbacks.append("send") }, onStop: { state.callbacks.append("stop") })
-            .modifier(FrameProbe(name: "composer", state: state))
+        } else {
+          AskCatbirdTranscript(
+            context: FixtureData.context,
+            turns: state.turns,
+            permittedImageCandidates: state.attachedCandidates,
+            streamingTurnID: state.streamingTurnID,
+            unavailableMessage: nil,
+            onRetry: {},
+            onSuggestion: { state.prompt = $0 },
+            onSource: { state.callbacks.append("source:\($0.uri ?? "")") }
+          ) { turn in
+            if turn.proposal != nil {
+              AskCatbirdProposalCard(
+                confirmation: "Open a reply draft for this post? You can edit it before posting.",
+                isDedicatedFlow: true,
+                isDisabled: false,
+                onConfirm: { state.callbacks.append("confirm") },
+                onCancel: { state.callbacks.append("dismiss") }
+              )
+            }
+          }
+          .modifier(FrameProbe(name: "transcript", state: state))
+          .background(theme.surface(.canvas))
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: Space.xs) {
+              if let notice = state.notice {
+                AskCatbirdNotice(text: notice, icon: "info.circle", tone: .info) { state.notice = nil }
+              }
+              AskCatbirdComposer(
+                text: $state.prompt,
+                attachedCandidates: state.attachedCandidates,
+                isResponding: state.streamingTurnID != nil,
+                isDisabled: state.turns.contains { $0.proposal != nil },
+                hasUnresolvedProposal: state.turns.contains { $0.proposal != nil },
+                onRemoveCandidate: { id in state.attachedCandidates.removeAll { $0.id == id } },
+                onPickPhotos: {},
+                onSend: { state.callbacks.append("send") },
+                onStop: { state.callbacks.append("stop") }
+              )
+              .modifier(FrameProbe(name: "composer", state: state))
+            }
+          }
         }
       }
       .background {
@@ -444,6 +476,7 @@ private enum FixtureData {
     CopilotStoredTurn(role: .user, text: "What is this post about?"),
     CopilotStoredTurn(role: .assistant,
       text: "**Maya** is celebrating the community garden’s first season of native flowers.\n\n### What she shares\n- Bees are returning after last spring’s planting.\n- The image description mentions *purple coneflowers* beside a garden path.\n\n> I have the image description, but haven’t inspected the image itself.",
+      route: .privateCloudCompute,
       sources: [CopilotSource(label: "Maya Chen · Community garden in bloom", uri: postURI)])
   ]
 }

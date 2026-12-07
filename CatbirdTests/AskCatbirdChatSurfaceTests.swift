@@ -225,4 +225,72 @@ struct AskCatbirdChatSurfaceTests {
       ) == nil
     )
   }
+
+  @Test("Thread context with anchor evidence populates rich author, avatar, and excerpt without preview")
+  func threadContextWithEvidencePopulatesRichHeader() {
+    let anchorURI = "at://did:plc:alice/app.bsky.feed.post/thread1"
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/did:plc:alice/cid@jpeg")
+    let evidence = CopilotPostEvidence(
+      selectedPost: CopilotPostEvidence.Post(
+        uri: anchorURI,
+        cid: "cid-thread-1",
+        authorDID: "did:plc:alice",
+        authorHandle: "alice.bsky.social",
+        authorName: "Alice",
+        text: "Why Liquid Glass works best when chrome stays light.",
+        media: [.init(kind: .image, altText: "Screenshot of floating bar")],
+        authorAvatarURL: avatarURL
+      ),
+      quotedPosts: [],
+      coverage: []
+    )
+
+    let presentation = AskCatbirdContextPresentation(
+      context: .thread(anchorURI: anchorURI, evidence: evidence)
+    )
+    #expect(presentation.title == "Thread")
+    #expect(presentation.author == "Alice")
+    #expect(presentation.subtitle == "@alice.bsky.social")
+    #expect(presentation.avatarURL == avatarURL)
+    #expect(presentation.excerpt.contains("Liquid Glass"))
+    #expect(presentation.attachmentSummary == "1 image")
+  }
+
+  @Test("PCC Vision First keeps PCC route when images are attached and omits duplicate on-device retry after guardrail fallback")
+  func pccVisionFirstAndSafetyFallbackRecoveryState() {
+    let suite = UserDefaults(suiteName: "AskCatbirdChatSurfaceTests.Vision.\(UUID())")!
+    let preference = CopilotRoutePreference(defaults: suite)
+    let selectable = CopilotCloudStatus(unavailableReason: nil, quota: .available, canRequestMoreQuota: false)
+
+    // Auto-attached images must NOT silently hijack a PCC turn to on-device.
+    let routeWithImage = CopilotTurnRecoveryHelper.effectiveRouteForTurn(
+      accountDID: "did:plc:alice",
+      preference: preference,
+      cloudStatus: selectable,
+      routeOverride: nil,
+      selectedImageID: "image-1"
+    )
+    #expect(routeWithImage == .privateCloudCompute)
+
+    // Normal PCC failure with images still offers Retry On Device.
+    let pccImageFailure = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "Describe these photos",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.networkFailure,
+      selectedImageIDs: ["image-1", "image-2"]
+    )
+    #expect(pccImageFailure.canRetry)
+    #expect(pccImageFailure.canRetryOnDevice)
+    #expect(pccImageFailure.selectedImageIDs == ["image-1", "image-2"])
+
+    // Guardrail auto-retry failure already ran on-device, so Retry On Device must be omitted.
+    let guardrailExhausted = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "Explain this post",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceSafetyBlocked),
+      selectedImageIDs: []
+    )
+    #expect(guardrailExhausted.canRetry)
+    #expect(!guardrailExhausted.canRetryOnDevice)
+  }
 }

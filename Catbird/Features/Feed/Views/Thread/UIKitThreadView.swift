@@ -46,8 +46,14 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
 
   private var scrollPositionTracker = ThreadScrollPositionTracker()
 
+  var onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
+
   private var parentPosts: [ParentPost] = []
-  private var mainPost: AppBskyFeedDefs.PostView?
+  private var mainPost: AppBskyFeedDefs.PostView? {
+    didSet {
+      onAnchorPostChanged?(mainPost)
+    }
+  }
   private var mainPostIndex: Int?
   private var mainPostCount: Int?
   /// Every loaded thread item (server, hidden and optimistic) by URI string.

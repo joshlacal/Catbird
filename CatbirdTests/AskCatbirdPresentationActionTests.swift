@@ -9,9 +9,15 @@ struct AskCatbirdPresentationActionTests {
     var sends = 0
     var stops = 0
     func composer(text: String, responding: Bool = false, disabled: Bool = false) -> AskCatbirdComposer {
-      AskCatbirdComposer(text: .constant(text), selectedImageID: .constant(nil), candidates: [],
-        imageUnavailableReason: nil, isResponding: responding, isDisabled: disabled,
-        hasUnresolvedProposal: false, onSend: { sends += 1 }, onStop: { stops += 1 })
+      AskCatbirdComposer(
+        text: .constant(text),
+        attachedCandidates: [],
+        isResponding: responding,
+        isDisabled: disabled,
+        hasUnresolvedProposal: false,
+        onSend: { sends += 1 },
+        onStop: { stops += 1 }
+      )
     }
     composer(text: " \n ").performPrimaryAction()
     composer(text: "Hello", disabled: true).performPrimaryAction()

@@ -1018,9 +1018,6 @@
       "raw_spacing" : 2,
       "swiftlint.no_raw_text_style_font" : 3
     },
-    "Catbird/Features/Intelligence/Views/AskCatbirdComponents.swift" : {
-      "raw_color" : 1
-    },
     "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
       "raw_color" : 2
     },
@@ -1659,7 +1656,7 @@
     "legacy_material" : 36,
     "off_grid_spacing" : 213,
     "raw_animation" : 181,
-    "raw_color" : 911,
+    "raw_color" : 910,
     "raw_corner_radius" : 225,
     "raw_font" : 398,
     "raw_spacing" : 1464,
@@ -1675,5 +1672,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4364
+  "totalViolations" : 4363
 }

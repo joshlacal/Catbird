@@ -806,9 +806,33 @@ private struct ThreadMainPostOptionsMenu: View {
             excerpt: postText.isEmpty ? nil : postText,
             countLabel: post.value.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
           )
+          let capturedAppState = appState
+          let capturedPost = post.value
+          let ageRevision = capturedAppState.ageAccess.revision
+          let moderationSource = CopilotImageModerationSource { context, accountDID in
+            let manager = AppStateManager.shared
+            guard manager.lifecycle.appState === capturedAppState,
+                  !capturedAppState.isTransitioningAccounts,
+                  accountDID == capturedAppState.userDID,
+                  capturedAppState.ageAccess.revision == ageRevision,
+                  capturedAppState.ageAccess.allows(.generalContent) else { return nil }
+            return CopilotImageModerationSnapshot.make(
+              context: context,
+              accountDID: accountDID,
+              accountRevision: manager.settingsAccountContextRevision,
+              clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
+              post: capturedPost,
+              policy: capturedAppState.moderationPolicy,
+              revealedFilter: nil
+            )
+          }
           sceneContext?.presentCopilot(
-            context: .thread(anchorURI: post.value.uri.uriString()),
-            contextPreview: preview
+            context: .thread(
+              anchorURI: post.value.uri.uriString(),
+              evidence: CopilotPostEvidenceBuilder.build(post.value)
+            ),
+            contextPreview: preview,
+            imageModerationSource: moderationSource
           )
         } label: {
           Label("Ask Catbird", systemImage: "sparkles")

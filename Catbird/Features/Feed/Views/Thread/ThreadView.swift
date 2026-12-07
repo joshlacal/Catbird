@@ -17,6 +17,7 @@ struct ThreadView: View {
     @Binding var path: NavigationPath
     let visibilityContext: PostVisibilityContext
     @State private var circleUnavailable = false
+    @State private var anchorPost: AppBskyFeedDefs.PostView?
     private let logger = Logger(subsystem: "blue.catbird", category: "ThreadView")
     
     init(
@@ -35,9 +36,26 @@ struct ThreadView: View {
                 ContentUnavailableView("Circle unavailable", systemImage: "lock.fill")
             } else {
             #if os(iOS)
-            UIKitThreadViewWrapper(postURI: postURI, path: $path, appState: appState, visibilityContext: visibilityContext)
+            UIKitThreadViewWrapper(
+                postURI: postURI,
+                path: $path,
+                appState: appState,
+                visibilityContext: visibilityContext,
+                onAnchorPostChanged: { loaded in
+                    anchorPost = loaded
+                    updateInspectorOffer()
+                }
+            )
             #elseif os(macOS)
-            SwiftUIThreadView(postURI: postURI, path: $path, visibilityContext: visibilityContext)
+            SwiftUIThreadView(
+                postURI: postURI,
+                path: $path,
+                visibilityContext: visibilityContext,
+                onAnchorPostChanged: { loaded in
+                    anchorPost = loaded
+                    updateInspectorOffer()
+                }
+            )
             #endif
             }
         }
@@ -56,7 +74,7 @@ struct ThreadView: View {
             updateInspectorOffer()
         }
         .onDisappear {
-            if sceneContext?.inspectorOfferedContext?.context == .thread(anchorURI: postURI.uriString()) {
+            if sceneContext?.inspectorOfferedContext?.context.matchesHistoryContext(.thread(anchorURI: postURI.uriString())) == true {
                 sceneContext?.inspectorOfferedContext = nil
             }
         }
@@ -67,7 +85,11 @@ struct ThreadView: View {
             if canUseAskCatbird {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        sceneContext?.presentCopilot(context: .thread(anchorURI: postURI.uriString()))
+                        sceneContext?.presentCopilot(
+                            context: threadCopilotContext,
+                            contextPreview: threadCopilotPreview,
+                            imageModerationSource: threadImageModerationSource
+                        )
                     } label: {
                         Image(systemName: "sparkles")
                             .accessibilityLabel("Ask Catbird about thread")
@@ -110,9 +132,59 @@ struct ThreadView: View {
             && appState.ageAccess.allows(.generalContent)
     }
 
+    private var threadCopilotContext: CopilotContext {
+        let evidence = anchorPost.flatMap { post in
+            post.uri.uriString() == postURI.uriString()
+                ? CopilotPostEvidenceBuilder.build(post)
+                : nil
+        }
+        return .thread(anchorURI: postURI.uriString(), evidence: evidence)
+    }
+
+    private var threadCopilotPreview: AskCatbirdContextPreview? {
+        guard let post = anchorPost, post.uri.uriString() == postURI.uriString() else { return nil }
+        let postText: String = {
+            if case .knownType(let record) = post.record,
+               let feedPost = record as? AppBskyFeedPost {
+                return feedPost.text
+            }
+            return ""
+        }()
+        return AskCatbirdContextPreview(
+            avatarURL: post.author.finalAvatarURL(),
+            subtitle: "@\(post.author.handle.description)",
+            excerpt: postText.isEmpty ? nil : postText,
+            countLabel: post.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
+        )
+    }
+
+    @MainActor
+    private var threadImageModerationSource: CopilotImageModerationSource? {
+        guard let post = anchorPost, post.uri.uriString() == postURI.uriString() else { return nil }
+        let capturedAppState = appState
+        let ageRevision = capturedAppState.ageAccess.revision
+        return CopilotImageModerationSource { context, accountDID in
+            let manager = AppStateManager.shared
+            guard manager.lifecycle.appState === capturedAppState,
+                  !capturedAppState.isTransitioningAccounts,
+                  accountDID == capturedAppState.userDID,
+                  capturedAppState.ageAccess.revision == ageRevision,
+                  capturedAppState.ageAccess.allows(.generalContent) else { return nil }
+            return CopilotImageModerationSnapshot.make(
+                context: context,
+                accountDID: accountDID,
+                accountRevision: manager.settingsAccountContextRevision,
+                clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
+                post: post,
+                policy: capturedAppState.moderationPolicy,
+                revealedFilter: nil
+            )
+        }
+    }
+
     private func updateInspectorOffer() {
         if visibilityContext == .public && !circleUnavailable {
-            sceneContext?.inspectorOfferedContext = (.thread(anchorURI: postURI.uriString()), nil)
+            sceneContext?.inspectorOfferedContext = (threadCopilotContext, threadCopilotPreview)
         } else {
             sceneContext?.inspectorOfferedContext = nil
         }
@@ -164,9 +236,15 @@ private struct UIKitThreadViewWrapper: View {
     @Binding var path: NavigationPath
     let appState: AppState
     let visibilityContext: PostVisibilityContext
+    let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
     
     var body: some View {
-        ThreadViewControllerRepresentable(postURI: postURI, path: $path, visibilityContext: visibilityContext)
+        ThreadViewControllerRepresentable(
+            postURI: postURI,
+            path: $path,
+            visibilityContext: visibilityContext,
+            onAnchorPostChanged: onAnchorPostChanged
+        )
           .ignoresSafeArea()
             .applyAppStateEnvironment(appState)
     }
@@ -184,6 +262,7 @@ private struct SwiftUIThreadView: View {
     let postURI: ATProtocolURI
     @Binding var path: NavigationPath
     let visibilityContext: PostVisibilityContext
+    let onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
     @State private var threadManager: ThreadManager?
     @State private var isLoading = true
     @State private var hasInitialized = false
@@ -284,6 +363,9 @@ private struct SwiftUIThreadView: View {
         }
         .onChange(of: appState.appSettings.threadSortOrder) { _, _ in
             Task { await loadInitialThread() }
+        }
+        .onChange(of: mainPost) { _, newPost in
+            onAnchorPostChanged?(newPost)
         }
     }
 
