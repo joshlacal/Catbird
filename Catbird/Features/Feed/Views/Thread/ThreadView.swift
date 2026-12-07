@@ -150,8 +150,14 @@ struct ThreadView: View {
             }
             return ""
         }()
+        let permittedAvatar = AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+            authorDID: post.author.did.didString(),
+            authorLabels: post.author.labels,
+            candidateURL: post.author.finalAvatarURL(),
+            policy: appState.moderationPolicy
+        )
         return AskCatbirdContextPreview(
-            avatarURL: post.author.finalAvatarURL(),
+            avatarURL: permittedAvatar,
             subtitle: "@\(post.author.handle.description)",
             excerpt: postText.isEmpty ? nil : postText,
             countLabel: post.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }

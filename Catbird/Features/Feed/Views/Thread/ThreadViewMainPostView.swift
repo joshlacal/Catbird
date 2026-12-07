@@ -800,8 +800,14 @@ private struct ThreadMainPostOptionsMenu: View {
             }
             return ""
           }()
+          let permittedAvatar = AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+            authorDID: post.value.author.did.didString(),
+            authorLabels: post.value.author.labels,
+            candidateURL: post.value.author.finalAvatarURL(),
+            policy: appState.moderationPolicy
+          )
           let preview = AskCatbirdContextPreview(
-            avatarURL: post.value.author.finalAvatarURL(),
+            avatarURL: permittedAvatar,
             subtitle: "@\(post.value.author.handle.description)",
             excerpt: postText.isEmpty ? nil : postText,
             countLabel: post.value.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }

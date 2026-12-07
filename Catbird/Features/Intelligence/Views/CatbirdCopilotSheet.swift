@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-import ImageIO
 import Petrel
 import CatbirdMLSCore
 #if os(iOS)
@@ -52,6 +51,7 @@ struct CatbirdCopilotSheet: View {
     @State private var cloudStatus: CopilotCloudStatus?
     @State private var cloudStatusTask: Task<CopilotCloudStatus, Never>?
     @State private var threadHydrationTask: Task<Void, Never>?
+    @State private var photoLoadTask: Task<Void, Never>?
     @State private var hydratedThreadPost: AppBskyFeedDefs.PostView?
     @State private var showingHistorySheet: Bool = false
     @State private var addToListTarget: AddToListTarget?
@@ -209,6 +209,8 @@ struct CatbirdCopilotSheet: View {
             AskCatbirdTranscript(
                 context: activeContext,
                 contextPreview: activeContextPreview,
+                concealsContextAvatar: concealsContextAvatar,
+                allowsUnverifiedEvidenceAvatar: allowsUnverifiedEvidenceAvatar,
                 expectedAccountDID: conversationAccountDID,
                 turns: turns,
                 permittedImageCandidates: permittedImageCandidates,
@@ -326,7 +328,7 @@ struct CatbirdCopilotSheet: View {
             .onChange(of: photoPickerItems) { _, newItems in
                 guard !newItems.isEmpty else { return }
                 photoPickerItems = []
-                Task { await loadPickedPhotos(newItems) }
+                startLoadingPickedPhotos(newItems)
             }
             .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
                 requestID: requestID,
@@ -341,6 +343,8 @@ struct CatbirdCopilotSheet: View {
                     stopGeneration(restorePrompt: false, preservePartial: false)
                     threadHydrationTask?.cancel()
                     threadHydrationTask = nil
+                    photoLoadTask?.cancel()
+                    photoLoadTask = nil
                     hydratedThreadPost = nil
                     prompt = ""
                     manuallyRemovedImageIDs = []
@@ -411,6 +415,8 @@ struct CatbirdCopilotSheet: View {
                 cloudStatusTask = nil
                 threadHydrationTask?.cancel()
                 threadHydrationTask = nil
+                photoLoadTask?.cancel()
+                photoLoadTask = nil
                 localImages = []
                 imageRevealSession.hide()
                 historySession.invalidate()
@@ -562,7 +568,7 @@ struct CatbirdCopilotSheet: View {
                 text: $prompt,
                 attachedCandidates: attachedCandidates,
                 reattachableCandidates: reattachableCandidates,
-                localImages: localImages,
+                localImages: displayedLocalImages,
                 maxImages: maxImagesForCurrentRoute,
                 focusRequestID: composerFocusRequestID,
                 isResponding: isResponding,
@@ -588,40 +594,55 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
+    private var hydratedThreadModerationSource: CopilotImageModerationSource? {
+        guard case .thread(let anchorURI, _) = activeContext,
+              let post = hydratedThreadPost,
+              post.uri.uriString() == anchorURI else { return nil }
+        let capturedAppState = appState
+        let ageRevision = capturedAppState.ageAccess.revision
+        return CopilotImageModerationSource { context, accountDID in
+            let manager = AppStateManager.shared
+            guard manager.lifecycle.appState === capturedAppState,
+                  !capturedAppState.isTransitioningAccounts,
+                  accountDID == capturedAppState.userDID,
+                  capturedAppState.ageAccess.revision == ageRevision,
+                  capturedAppState.ageAccess.allows(.generalContent) else { return nil }
+            return CopilotImageModerationSnapshot.make(
+                context: context,
+                accountDID: accountDID,
+                accountRevision: manager.settingsAccountContextRevision,
+                clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
+                post: post,
+                policy: capturedAppState.moderationPolicy,
+                revealedFilter: nil
+            )
+        }
+    }
+
+    @MainActor
     private var effectiveImageModerationSource: CopilotImageModerationSource? {
-        if let imageModerationSource,
-           AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) {
-            return imageModerationSource
-        }
-        if case .thread(let anchorURI, _) = activeContext,
-           let post = hydratedThreadPost,
-           post.uri.uriString() == anchorURI {
-            let capturedAppState = appState
-            let ageRevision = capturedAppState.ageAccess.revision
-            return CopilotImageModerationSource { context, accountDID in
-                let manager = AppStateManager.shared
-                guard manager.lifecycle.appState === capturedAppState,
-                      !capturedAppState.isTransitioningAccounts,
-                      accountDID == capturedAppState.userDID,
-                      capturedAppState.ageAccess.revision == ageRevision,
-                      capturedAppState.ageAccess.allows(.generalContent) else { return nil }
-                return CopilotImageModerationSnapshot.make(
-                    context: context,
-                    accountDID: accountDID,
-                    accountRevision: manager.settingsAccountContextRevision,
-                    clientID: capturedAppState.atProtoClient.map(ObjectIdentifier.init),
-                    post: post,
-                    policy: capturedAppState.moderationPolicy,
-                    revealedFilter: nil
-                )
-            }
-        }
-        return nil
+        AskCatbirdImageModerationResolution.compose(
+            hostSource: imageModerationSource,
+            permitsHostSource: AskCatbirdHostCallbackPolicy.permitsHostCallback(
+                initialContext: context,
+                activeContext: activeContext
+            ),
+            fallbackSource: hydratedThreadModerationSource
+        )
     }
 
     @MainActor
     private var imageModerationSnapshot: CopilotImageModerationSnapshot? {
         effectiveImageModerationSource?.read(activeContext, appState.userDID)
+    }
+
+    private var concealsContextAvatar: Bool {
+        guard let snapshot = imageModerationSnapshot else { return false }
+        return snapshot.presentation.concealsAvatar || !snapshot.rowVisible
+    }
+
+    private var allowsUnverifiedEvidenceAvatar: Bool {
+        imageModerationSnapshot != nil
     }
 
     private var effectiveImageReveal: ModerationRevealState {
@@ -630,6 +651,10 @@ struct CatbirdCopilotSheet: View {
 
     private var maxImagesForCurrentRoute: Int {
         CopilotImageSupport.maxImages(for: effectiveRoute)
+    }
+
+    private var displayedLocalImages: [AskCatbirdLocalImage] {
+        Array(localImages.prefix(maxImagesForCurrentRoute))
     }
 
     private var permittedImageCandidates: [CopilotImageCandidate] {
@@ -643,7 +668,7 @@ struct CatbirdCopilotSheet: View {
             revealSession: imageRevealSession,
             route: effectiveRoute,
             manuallyRemovedIDs: manuallyRemovedImageIDs,
-            localImageCount: localImages.count
+            localImageCount: displayedLocalImages.count
         )
     }
 
@@ -657,7 +682,7 @@ struct CatbirdCopilotSheet: View {
     }
 
     private var remainingPhotoPickerSlots: Int {
-        max(1, maxImagesForCurrentRoute - attachedCandidateIDs.count - localImages.count)
+        max(1, maxImagesForCurrentRoute - attachedCandidateIDs.count - displayedLocalImages.count)
     }
 
     private func revealImages() {
@@ -674,30 +699,52 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
+    private func startLoadingPickedPhotos(_ items: [PhotosPickerItem]) {
+        photoLoadTask?.cancel()
         let expectedDID = conversationAccountDID
-        let availableSlots = max(0, maxImagesForCurrentRoute - attachedCandidateIDs.count - localImages.count)
-        guard availableSlots > 0, !expectedDID.isEmpty else { return }
+        let expectedConversationID = conversationID
+        let expectedContext = activeContext
+        let availableSlots = max(0, maxImagesForCurrentRoute - attachedCandidateIDs.count - displayedLocalImages.count)
+        guard availableSlots > 0,
+              !expectedDID.isEmpty,
+              appState.userDID == expectedDID,
+              !appState.isTransitioningAccounts,
+              appState.ageAccess.allows(.generalContent) else { return }
+
         let itemsToLoad = Array(items.prefix(availableSlots))
-        var loaded: [AskCatbirdLocalImage] = []
-        for (offset, item) in itemsToLoad.enumerated() {
-            guard !Task.isCancelled, appState.userDID == expectedDID else { return }
-            guard let data = try? await item.loadTransferable(type: Data.self),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let rawImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                  let resized = try? CopilotImageSupport.resizeLocalImage(rawImage) else {
-                continue
-            }
-            let index = localImages.count + offset + 1
-            loaded.append(
-                AskCatbirdLocalImage(
-                    cgImage: resized,
-                    label: String(localized: "Photo \(index)", comment: "Label for a user-picked photo attached in Ask Catbird.")
+        let startIndex = localImages.count
+        photoLoadTask = Task { @MainActor in
+            var loaded: [AskCatbirdLocalImage] = []
+            for (offset, item) in itemsToLoad.enumerated() {
+                guard !Task.isCancelled,
+                      appState.userDID == expectedDID,
+                      !appState.isTransitioningAccounts,
+                      appState.ageAccess.allows(.generalContent),
+                      conversationID == expectedConversationID,
+                      activeContext.matchesHistoryContext(expectedContext) else { return }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
+                    AskCatbirdLocalImageLoader.decodeThumbnail(from: data)
+                }.value
+                guard let resized = decoded else { continue }
+                let index = startIndex + offset + 1
+                loaded.append(
+                    AskCatbirdLocalImage(
+                        cgImage: resized,
+                        label: String(localized: "Photo \(index)", comment: "Label for a user-picked photo attached in Ask Catbird.")
+                    )
                 )
-            )
+            }
+            guard !Task.isCancelled,
+                  appState.userDID == expectedDID,
+                  !appState.isTransitioningAccounts,
+                  appState.ageAccess.allows(.generalContent),
+                  conversationID == expectedConversationID,
+                  activeContext.matchesHistoryContext(expectedContext) else { return }
+            let remaining = max(0, maxImagesForCurrentRoute - attachedCandidateIDs.count - displayedLocalImages.count)
+            guard remaining > 0 else { return }
+            localImages.append(contentsOf: loaded.prefix(remaining))
         }
-        guard !Task.isCancelled, appState.userDID == expectedDID else { return }
-        localImages.append(contentsOf: loaded)
     }
 
     @MainActor
@@ -707,15 +754,22 @@ struct CatbirdCopilotSheet: View {
         guard case .thread(let anchorURI, let existingEvidence) = targetContext else { return }
         if let existingEvidence {
             if activeContextPreview == nil {
-                activeContextPreview = Self.makeThreadPreview(from: existingEvidence.selectedPost)
+                activeContextPreview = Self.makeThreadPreview(
+                    from: existingEvidence.selectedPost,
+                    allowsUnverifiedAvatar: allowsUnverifiedEvidenceAvatar && !concealsContextAvatar
+                )
             }
-            return
+            if imageModerationSnapshot != nil {
+                return
+            }
         }
         guard !accountDID.isEmpty,
               appState.userDID == accountDID,
+              !appState.isTransitioningAccounts,
               appState.ageAccess.allows(.generalContent),
               let client = appState.atProtoClient,
               let atURI = try? ATProtocolURI(uriString: anchorURI) else { return }
+        let expectedClientID = ObjectIdentifier(client)
 
         threadHydrationTask = Task { @MainActor in
             guard let (code, output) = try? await client.app.bsky.feed.getPosts(input: .init(uris: [atURI])),
@@ -723,14 +777,20 @@ struct CatbirdCopilotSheet: View {
                   (200...299).contains(code),
                   let post = output?.posts.first(where: { $0.uri.uriString() == anchorURI }),
                   appState.userDID == accountDID,
+                  !appState.isTransitioningAccounts,
+                  appState.atProtoClient.map(ObjectIdentifier.init) == expectedClientID,
                   appState.ageAccess.allows(.generalContent),
                   activeContext.matchesHistoryContext(.thread(anchorURI: anchorURI)) else {
                 return
             }
 
             let builtEvidence = CopilotPostEvidenceBuilder.build(post)
-            let preview = Self.makeThreadPreview(from: builtEvidence.selectedPost, replyCount: post.replyCount)
-            if activeContextPreview == nil {
+            let preview = Self.makeThreadPreview(
+                from: post,
+                evidencePost: builtEvidence.selectedPost,
+                policy: appState.moderationPolicy
+            )
+            if activeContextPreview == nil || activeContextPreview?.avatarURL != preview.avatarURL {
                 activeContextPreview = preview
             }
             hydratedThreadPost = post
@@ -738,7 +798,7 @@ struct CatbirdCopilotSheet: View {
             if !isResponding,
                case .thread(let currentAnchor, let currentEvidence) = activeContext,
                currentAnchor == anchorURI,
-               currentEvidence == nil {
+               currentEvidence != builtEvidence {
                 let upgraded = CopilotContext.thread(anchorURI: anchorURI, evidence: builtEvidence)
                 activeContext = upgraded
                 historySession.activate(
@@ -751,11 +811,33 @@ struct CatbirdCopilotSheet: View {
     }
 
     private static func makeThreadPreview(
+        from post: AppBskyFeedDefs.PostView,
+        evidencePost: CopilotPostEvidence.Post,
+        policy: ModerationPolicy
+    ) -> AskCatbirdContextPreview {
+        let permittedAvatar = AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+            authorDID: post.author.did.didString(),
+            authorLabels: post.author.labels,
+            candidateURL: post.author.finalAvatarURL(),
+            policy: policy
+        )
+        return AskCatbirdContextPreview(
+            avatarURL: permittedAvatar,
+            subtitle: evidencePost.authorHandle.map { "@\($0)" } ?? evidencePost.authorName,
+            excerpt: evidencePost.text.flatMap { $0.isEmpty ? nil : $0 },
+            countLabel: post.replyCount.flatMap { count in
+                count > 0 ? String(localized: "\(count) replies", comment: "Reply count in Ask Catbird thread context header.") : nil
+            }
+        )
+    }
+
+    private static func makeThreadPreview(
         from post: CopilotPostEvidence.Post,
+        allowsUnverifiedAvatar: Bool = false,
         replyCount: Int? = nil
     ) -> AskCatbirdContextPreview {
         AskCatbirdContextPreview(
-            avatarURL: post.authorAvatarURL,
+            avatarURL: allowsUnverifiedAvatar ? post.authorAvatarURL : nil,
             subtitle: post.authorHandle.map { "@\($0)" } ?? post.authorName,
             excerpt: post.text.flatMap { $0.isEmpty ? nil : $0 },
             countLabel: replyCount.flatMap { count in
@@ -920,10 +1002,13 @@ struct CatbirdCopilotSheet: View {
         guard case .post(let postURI, _, _, let text, let evidence) = activeContext,
               let targetURI = AskCatbirdHostCallbackPolicy.threadAnchorURI(for: activeContext) else { return }
         let matchingEvidence = targetURI == postURI ? evidence : nil
-        let preview = matchingEvidence.map { Self.makeThreadPreview(from: $0.selectedPost) }
+        let allowAvatar = allowsUnverifiedEvidenceAvatar && !concealsContextAvatar
+        let preview = matchingEvidence.map {
+            Self.makeThreadPreview(from: $0.selectedPost, allowsUnverifiedAvatar: allowAvatar)
+        }
             ?? (targetURI == postURI
                 ? AskCatbirdContextPreview(
-                    avatarURL: evidence?.selectedPost.authorAvatarURL,
+                    avatarURL: allowAvatar ? evidence?.selectedPost.authorAvatarURL : nil,
                     subtitle: evidence?.selectedPost.authorHandle.map { "@\($0)" },
                     excerpt: evidence?.selectedPost.text ?? text
                 )
@@ -935,6 +1020,8 @@ struct CatbirdCopilotSheet: View {
         stopGeneration(restorePrompt: false, preservePartial: false)
         threadHydrationTask?.cancel()
         threadHydrationTask = nil
+        photoLoadTask?.cancel()
+        photoLoadTask = nil
         hydratedThreadPost = nil
         activeContext = newContext
         activeContextPreview = preview
@@ -1062,11 +1149,12 @@ struct CatbirdCopilotSheet: View {
             routeOverride: routeOverride
         )
 
-        let chosenLocalImages = includeLocalImages ? localImages : []
+        let maxForRoute = CopilotImageSupport.maxImages(for: chosenRoute)
+        let chosenLocalImages = includeLocalImages ? Array(localImages.prefix(maxForRoute)) : []
         let chosenImageIDs: [String]
         if let overrideImageIDs {
             let permittedSet = Set(permittedImageCandidates.map(\.id))
-            let remoteLimit = max(0, CopilotImageSupport.maxImages(for: chosenRoute) - chosenLocalImages.count)
+            let remoteLimit = max(0, maxForRoute - chosenLocalImages.count)
             chosenImageIDs = Array(
                 overrideImageIDs.filter { permittedSet.contains($0) }
                     .prefix(remoteLimit)
@@ -1712,6 +1800,8 @@ struct CatbirdCopilotSheet: View {
 
     private func startNewChat() {
         stopGeneration(restorePrompt: false, preservePartial: false)
+        photoLoadTask?.cancel()
+        photoLoadTask = nil
         prompt = ""
         manuallyRemovedImageIDs = []
         localImages = []
@@ -1747,6 +1837,8 @@ struct CatbirdCopilotSheet: View {
             return
         }
         stopGeneration(restorePrompt: false, preservePartial: false)
+        photoLoadTask?.cancel()
+        photoLoadTask = nil
         if allowContextSwitch && !conversation.context.matchesHistoryContext(activeContext) {
             hydratedThreadPost = nil
         }

@@ -1,5 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import Petrel
 import Testing
+import UniformTypeIdentifiers
 @testable import Catbird
 
 @Suite("Ask Catbird Chat Surface Tests")
@@ -292,5 +296,179 @@ struct AskCatbirdChatSurfaceTests {
     )
     #expect(guardrailExhausted.canRetry)
     #expect(!guardrailExhausted.canRetryOnDevice)
+  }
+
+  @Test("Composite moderation source falls back from mismatched reply host source to hydrated thread root source")
+  func compositeModerationSourceFallsBackToHydratedThreadRoot() throws {
+    let viewerDID = RenderingFixtures.viewerDID
+    let policy = RenderingFixtures.policy()
+    let rootURI = "at://\(RenderingFixtures.authorDID)/app.bsky.feed.post/root1"
+    let replyURI = "at://\(RenderingFixtures.authorDID)/app.bsky.feed.post/reply1"
+
+    let rootPost = try RenderingFixtures.post(uri: rootURI, embed: RenderingFixtures.imageEmbed)
+    let replyPost = try RenderingFixtures.post(uri: replyURI, embed: RenderingFixtures.imageEmbed)
+    let rootContext = CopilotContext.thread(
+      anchorURI: rootURI,
+      evidence: CopilotPostEvidenceBuilder.build(rootPost)
+    )
+
+    let replyHostSource = CopilotImageModerationSource { context, accountDID in
+      CopilotImageModerationSnapshot.make(
+        context: context,
+        accountDID: accountDID,
+        accountRevision: 1,
+        clientID: nil,
+        post: replyPost,
+        policy: policy,
+        revealedFilter: nil
+      )
+    }
+    let hydratedRootSource = CopilotImageModerationSource { context, accountDID in
+      CopilotImageModerationSnapshot.make(
+        context: context,
+        accountDID: accountDID,
+        accountRevision: 1,
+        clientID: nil,
+        post: rootPost,
+        policy: policy,
+        revealedFilter: nil
+      )
+    }
+
+    // Reply-bound host source returns nil for rootContext; composed source must fall through to hydrated root.
+    #expect(replyHostSource.read(rootContext, viewerDID) == nil)
+    let composed = try #require(
+      AskCatbirdImageModerationResolution.compose(
+        hostSource: replyHostSource,
+        permitsHostSource: true,
+        fallbackSource: hydratedRootSource
+      )
+    )
+    let resolved = try #require(composed.read(rootContext, viewerDID))
+    #expect(resolved.context == rootContext)
+    #expect(resolved.allows(ModerationRevealState()))
+
+    // When permitsHostSource is false, host source is bypassed even when it matches.
+    var hostCalled = false
+    let countingHost = CopilotImageModerationSource { context, accountDID in
+      hostCalled = true
+      return hydratedRootSource.read(context, accountDID)
+    }
+    let fallbackOnly = try #require(
+      AskCatbirdImageModerationResolution.compose(
+        hostSource: countingHost,
+        permitsHostSource: false,
+        fallbackSource: hydratedRootSource
+      )
+    )
+    #expect(fallbackOnly.read(rootContext, viewerDID) != nil)
+    #expect(!hostCalled)
+  }
+
+  @Test("Context presentation suppresses concealed avatars and refuses unverified evidence avatars")
+  func contextPresentationSuppressesConcealedAndUnverifiedAvatars() {
+    let postURI = "at://did:plc:alice/app.bsky.feed.post/mod1"
+    let rawAvatar = URL(string: "https://cdn.bsky.app/img/avatar/plain/did:plc:alice/raw@jpeg")!
+    let vettedAvatar = URL(string: "https://cdn.bsky.app/img/avatar/plain/did:plc:alice/vetted@jpeg")!
+    let evidence = CopilotPostEvidence(
+      selectedPost: CopilotPostEvidence.Post(
+        uri: postURI,
+        cid: "cid-mod-1",
+        authorDID: "did:plc:alice",
+        authorHandle: "alice.bsky.social",
+        authorName: "Alice",
+        text: "Post body",
+        authorAvatarURL: rawAvatar
+      ),
+      quotedPosts: [],
+      coverage: []
+    )
+    let threadContext = CopilotContext.thread(anchorURI: postURI, evidence: evidence)
+    let postContext = CopilotContext.post(
+      uri: postURI,
+      cid: "cid-mod-1",
+      authorDID: "did:plc:alice",
+      text: "Post body",
+      evidence: evidence
+    )
+
+    // Concealed avatar strips both raw evidence avatar and preview avatar.
+    let concealedThread = AskCatbirdContextPresentation(
+      context: threadContext,
+      preview: AskCatbirdContextPreview(avatarURL: vettedAvatar, subtitle: "@alice.bsky.social"),
+      concealsAvatar: true,
+      allowsUnverifiedEvidenceAvatar: true
+    )
+    let concealedPost = AskCatbirdContextPresentation(
+      context: postContext,
+      preview: AskCatbirdContextPreview(avatarURL: vettedAvatar, subtitle: "@alice.bsky.social"),
+      concealsAvatar: true,
+      allowsUnverifiedEvidenceAvatar: true
+    )
+    #expect(concealedThread.avatarURL == nil)
+    #expect(concealedPost.avatarURL == nil)
+
+    // Fail-closed when moderation snapshot is nil: stripped preview avatar stays nil (no fallback to raw evidence avatar).
+    let strippedPreviewThread = AskCatbirdContextPresentation(
+      context: threadContext,
+      preview: AskCatbirdContextPreview(avatarURL: nil, subtitle: "@alice.bsky.social"),
+      concealsAvatar: false,
+      allowsUnverifiedEvidenceAvatar: false
+    )
+    let strippedPreviewPost = AskCatbirdContextPresentation(
+      context: postContext,
+      preview: nil,
+      concealsAvatar: false,
+      allowsUnverifiedEvidenceAvatar: false
+    )
+    #expect(strippedPreviewThread.avatarURL == nil)
+    #expect(strippedPreviewPost.avatarURL == nil)
+
+    // Explicitly vetted preview avatar still displays when unverified evidence avatars are disallowed.
+    let vettedPreviewThread = AskCatbirdContextPresentation(
+      context: threadContext,
+      preview: AskCatbirdContextPreview(avatarURL: vettedAvatar, subtitle: "@alice.bsky.social"),
+      concealsAvatar: false,
+      allowsUnverifiedEvidenceAvatar: false
+    )
+    #expect(vettedPreviewThread.avatarURL == vettedAvatar)
+  }
+
+  @Test("Local photo loader applies EXIF orientation transform and caps thumbnail dimensions")
+  func localImageLoaderAppliesEXIFOrientationTransform() throws {
+    let rawWidth = 120
+    let rawHeight = 80
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapContext = try #require(
+      CGContext(
+        data: nil,
+        width: rawWidth,
+        height: rawHeight,
+        bitsPerComponent: 8,
+        bytesPerRow: rawWidth * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    )
+    let cgImage = try #require(bitmapContext.makeImage())
+
+    let mutableData = NSMutableData()
+    let destination = try #require(
+      CGImageDestinationCreateWithData(mutableData, UTType.jpeg.identifier as CFString, 1, nil)
+    )
+    // EXIF orientation 6 (90° CW): a 120x80 landscape sensor frame represents an 80x120 portrait photo.
+    let properties: [CFString: Any] = [kCGImagePropertyOrientation: 6]
+    CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+    #expect(CGImageDestinationFinalize(destination))
+
+    let decoded = try #require(AskCatbirdLocalImageLoader.decodeThumbnail(from: mutableData as Data))
+    #expect(decoded.width == rawHeight)
+    #expect(decoded.height == rawWidth)
+
+    let capped = try #require(
+      AskCatbirdLocalImageLoader.decodeThumbnail(from: mutableData as Data, maxPixelSize: 60)
+    )
+    #expect(max(capped.width, capped.height) <= 60)
+    #expect(capped.height > capped.width)
   }
 }

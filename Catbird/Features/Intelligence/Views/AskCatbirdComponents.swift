@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageIO
 import NukeUI
 import Petrel
 import SwiftUI
@@ -16,6 +17,60 @@ struct AskCatbirdLocalImage: Identifiable {
     self.id = id
     self.cgImage = cgImage
     self.label = label
+  }
+}
+
+enum AskCatbirdLocalImageLoader {
+  /// Decodes picked image data off the main actor, applying EXIF orientation transforms
+  /// (`kCGImageSourceCreateThumbnailWithTransform`) and downsampling directly to `maxPixelSize`
+  /// so portrait iPhone photos stay upright without decoding full 12–48MP bitmaps on `@MainActor`.
+  nonisolated static func decodeThumbnail(
+    from data: Data,
+    maxPixelSize: Int = CopilotImageSupport.maximumImageDimension
+  ) -> CGImage? {
+    guard !data.isEmpty, maxPixelSize > 0 else { return nil }
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+       let width = properties[kCGImagePropertyPixelWidth] as? Int,
+       let height = properties[kCGImagePropertyPixelHeight] as? Int,
+       width > 0, height > 0 {
+      guard width <= CopilotImageSupport.maximumSourcePixels / height else { return nil }
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+    ]
+    guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+      return nil
+    }
+    guard thumbnail.width > 0, thumbnail.height > 0,
+          thumbnail.width <= CopilotImageSupport.maximumSourcePixels / thumbnail.height else {
+      return nil
+    }
+    return thumbnail
+  }
+}
+
+enum AskCatbirdImageModerationResolution {
+  /// Composes an optional host-provided moderation source with a fallback source
+  /// (for example, from a lazily-hydrated thread anchor post). If the host source is
+  /// disallowed or returns `nil` (such as a reply-bound host source after opening
+  /// the full thread), falls through cleanly to the fallback source.
+  static func compose(
+    hostSource: CopilotImageModerationSource?,
+    permitsHostSource: Bool,
+    fallbackSource: CopilotImageModerationSource?
+  ) -> CopilotImageModerationSource? {
+    let activeHost = permitsHostSource ? hostSource : nil
+    guard activeHost != nil || fallbackSource != nil else { return nil }
+    return CopilotImageModerationSource { context, accountDID in
+      if let snapshot = activeHost?.read(context, accountDID) {
+        return snapshot
+      }
+      return fallbackSource?.read(context, accountDID)
+    }
   }
 }
 
@@ -324,6 +379,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let context: CopilotContext
   let contextPreview: AskCatbirdContextPreview?
+  let concealsContextAvatar: Bool
+  let allowsUnverifiedEvidenceAvatar: Bool
   let expectedAccountDID: String
   let turns: [CopilotStoredTurn]
   let permittedImageCandidates: [CopilotImageCandidate]
@@ -353,6 +410,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   init(
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    concealsContextAvatar: Bool = false,
+    allowsUnverifiedEvidenceAvatar: Bool = true,
     expectedAccountDID: String = "",
     turns: [CopilotStoredTurn],
     permittedImageCandidates: [CopilotImageCandidate] = [],
@@ -381,6 +440,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   ) {
     self.context = context
     self.contextPreview = contextPreview
+    self.concealsContextAvatar = concealsContextAvatar
+    self.allowsUnverifiedEvidenceAvatar = allowsUnverifiedEvidenceAvatar
     self.expectedAccountDID = expectedAccountDID
     self.turns = turns
     self.permittedImageCandidates = permittedImageCandidates
@@ -420,6 +481,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
             AskCatbirdContextCard(
               context: context,
               preview: contextPreview,
+              concealsAvatar: concealsContextAvatar,
+              allowsUnverifiedEvidenceAvatar: allowsUnverifiedEvidenceAvatar,
               permittedImageCandidates: permittedImageCandidates,
               onExpandToThread: onExpandToThread
             )
@@ -491,23 +554,34 @@ struct AskCatbirdContextCard: View {
   @State private var isExpanded = false
   let context: CopilotContext
   let preview: AskCatbirdContextPreview?
+  let concealsAvatar: Bool
+  let allowsUnverifiedEvidenceAvatar: Bool
   let permittedImageCandidates: [CopilotImageCandidate]
   let onExpandToThread: (() -> Void)?
 
   init(
     context: CopilotContext,
     preview: AskCatbirdContextPreview? = nil,
+    concealsAvatar: Bool = false,
+    allowsUnverifiedEvidenceAvatar: Bool = true,
     permittedImageCandidates: [CopilotImageCandidate] = [],
     onExpandToThread: (() -> Void)? = nil
   ) {
     self.context = context
     self.preview = preview
+    self.concealsAvatar = concealsAvatar
+    self.allowsUnverifiedEvidenceAvatar = allowsUnverifiedEvidenceAvatar
     self.permittedImageCandidates = permittedImageCandidates
     self.onExpandToThread = onExpandToThread
   }
 
   private var presentation: AskCatbirdContextPresentation {
-    AskCatbirdContextPresentation(context: context, preview: preview)
+    AskCatbirdContextPresentation(
+      context: context,
+      preview: preview,
+      concealsAvatar: concealsAvatar,
+      allowsUnverifiedEvidenceAvatar: allowsUnverifiedEvidenceAvatar
+    )
   }
 
   private var isTextExpanded: Bool {
@@ -699,7 +773,12 @@ struct AskCatbirdContextPresentation {
   let countLabel: String?
   let did: String?
 
-  init(context: CopilotContext, preview: AskCatbirdContextPreview? = nil) {
+  init(
+    context: CopilotContext,
+    preview: AskCatbirdContextPreview? = nil,
+    concealsAvatar: Bool = false,
+    allowsUnverifiedEvidenceAvatar: Bool = true
+  ) {
     badgeText = preview?.badgeText
     countLabel = preview?.countLabel
     switch context {
@@ -708,7 +787,13 @@ struct AskCatbirdContextPresentation {
       symbol = "text.bubble"
       did = authorDID
       avatarShape = .circle
-      avatarURL = evidence?.selectedPost.authorAvatarURL ?? preview?.avatarURL
+      if concealsAvatar {
+        avatarURL = nil
+      } else if allowsUnverifiedEvidenceAvatar {
+        avatarURL = preview?.avatarURL ?? evidence?.selectedPost.authorAvatarURL
+      } else {
+        avatarURL = preview?.avatarURL
+      }
       let name = evidence?.selectedPost.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
       let handle = evidence?.selectedPost.authorHandle
       if let name, !name.isEmpty, let handle {
@@ -730,7 +815,13 @@ struct AskCatbirdContextPresentation {
       symbol = "bubble.left.and.bubble.right"
       did = evidence?.selectedPost.authorDID
       avatarShape = .circle
-      avatarURL = evidence?.selectedPost.authorAvatarURL ?? preview?.avatarURL
+      if concealsAvatar {
+        avatarURL = nil
+      } else if allowsUnverifiedEvidenceAvatar {
+        avatarURL = preview?.avatarURL ?? evidence?.selectedPost.authorAvatarURL
+      } else {
+        avatarURL = preview?.avatarURL
+      }
       if let post = evidence?.selectedPost {
         let name = post.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let handle = post.authorHandle
@@ -1938,7 +2029,7 @@ struct AskCatbirdComposer: View {
         CatbirdIconCircleLabel(systemImage: "plus", kind: .muted, size: .sm)
       }
       .buttonStyle(.plain)
-      .disabled(isDisabled || isResponding || (!canAttachMoreImages && reattachableCandidates.isEmpty))
+      .disabled(isDisabled || isResponding || !canAttachMoreImages)
       .accessibilityLabel("Attach image")
       .accessibilityIdentifier("ask-catbird-attach-image")
     } else if let onPickPhotos {
