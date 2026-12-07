@@ -8,11 +8,13 @@ import SwiftUI
 /// fixes it.
 struct ChatCheckupView: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var model = ChatCheckupModel()
   @State private var presentedSheet: Sheet?
   @State private var resetPrompt: ResetLocalChatIdentityPrompt?
+  @State private var signOutPreflight = SignOutPreflightCoordinator()
 
   /// A screen a problem's button opens. Checkup runs again when it closes.
   enum Sheet: String, Identifiable {
@@ -98,6 +100,7 @@ struct ChatCheckupView: View {
         discardingUnsavedRecoveryMaterial: discardingUnsavedRecoveryMaterial
       )
     }
+    .signOutPreflight(coordinator: signOutPreflight)
     .accessibilityIdentifier("chat-checkup")
   }
 
@@ -209,6 +212,10 @@ struct ChatCheckupView: View {
       Task { @MainActor in await model.approve(peer, appState: appState) }
     case .checkAgain:
       Task { @MainActor in await model.run(appState: appState) }
+    case .signOut:
+      signOutPreflight.beginSignOut(using: appState)
+    case .openAccountSettings:
+      sceneContext?.navigationManager.navigate(to: .settings(.account))
     }
   }
 }

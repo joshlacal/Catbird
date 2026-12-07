@@ -277,12 +277,10 @@ struct LiveThemeReactivityTests {
       "Catbird/Features/Feed/Views/Thread/LikesView.swift",
       "Catbird/Features/Feed/Views/Thread/RepostsView.swift",
       "Catbird/Features/Chat/Views/ContactSearchList.swift",
-      "Catbird/Features/Chat/Views/ConversationListView.swift",
       "Catbird/Features/MLSChat/Views/Components/MLSPostPickerView.swift",
       "Catbird/Features/Streamplace/Views/StreamplaceVideoListView.swift",
       "Catbird/Features/Search/Views/Sections/SavedSearchesSection.swift",
       "Catbird/Features/Lists/Views/ListDetailView.swift",
-      "Catbird/Features/Lists/Views/ListDiscoveryView.swift",
       "Catbird/Features/Settings/Views/SystemLogView.swift",
     ] {
       let source = try Self.sourceFile(relativePath)

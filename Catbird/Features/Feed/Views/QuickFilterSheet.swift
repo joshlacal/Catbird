@@ -60,7 +60,7 @@ struct QuickFilterSheet: View {
       return true
     }
     let synced = syncedFeedViewPref ?? syncedFeedViewPreference(for: appState)
-    if let synced, synced.hideReplies || synced.hideReposts || synced.hideQuotePosts {
+    if let synced, (synced.hideReplies ?? false) || (synced.hideReposts ?? false) || (synced.hideQuotePosts ?? false) {
       return true
     }
     return false
@@ -158,9 +158,9 @@ struct QuickFilterSheet: View {
   private func syncedState(for filterName: String) -> Bool {
     guard let pref = syncedFeedViewPref else { return false }
     switch filterName {
-    case "Hide Reposts": return pref.hideReposts
-    case "Hide Replies": return pref.hideReplies
-    case "Hide Quote Posts": return pref.hideQuotePosts
+    case "Hide Reposts": return pref.hideReposts ?? false
+    case "Hide Replies": return pref.hideReplies ?? false
+    case "Hide Quote Posts": return pref.hideQuotePosts ?? false
     default: return false
     }
   }

@@ -76,13 +76,12 @@ struct ScenePeekSheet: View {
   }
 
   private var tabRoutingBinding: Binding<Int> {
-    let nav = sceneContext?.navigationManager ?? appState.navigationManager
-    return Binding(
-      get: { nav.currentTabIndex },
+    Binding(
+      get: { sceneContext?.navigationManager.currentTabIndex ?? 0 },
       set: { newTab in
         onClose()
-        nav.updateCurrentTab(newTab)
-        nav.tabSelection?(newTab)
+        sceneContext?.navigationManager.updateCurrentTab(newTab)
+        sceneContext?.navigationManager.tabSelection?(newTab)
       }
     )
   }
