@@ -268,6 +268,8 @@ enum CopilotProposalCoordinator {
             }
         case .preparePostDraft:
             break
+        case .addMutedWord, .addActorToSpecificList:
+            break
         }
     }
 
@@ -363,7 +365,8 @@ enum CopilotProposalCoordinator {
         case .likePost, .unlikePost,
              .repostPost, .unrepostPost,
              .bookmarkPost, .unbookmarkPost,
-             .hidePost, .unhidePost:
+             .hidePost, .unhidePost,
+             .addMutedWord, .addActorToSpecificList:
             throw CopilotProposalError.unsupported
         case .blockActor, .unblockActor,
              .reportActor, .addActorToList,
@@ -409,6 +412,10 @@ enum CopilotProposalCoordinator {
             smartFilterConfirmationText(id: id, enabled: enabled, context: context)
         case .preparePostDraft:
             String(localized: "Prepare this text as a draft?", comment: "Ask Catbird action confirmation prompt.")
+        case .addMutedWord(let value, _, _, _):
+            String(localized: "Add muted word '\(value)'?", comment: "Ask Catbird action confirmation prompt.")
+        case .addActorToSpecificList:
+            String(localized: "Add this account to the list?", comment: "Ask Catbird action confirmation prompt.")
         }
     }
 

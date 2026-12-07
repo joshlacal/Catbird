@@ -261,6 +261,8 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
     case createSmartFilter(FeedFilterRule)
     case setSmartFilterEnabled(id: UUID, enabled: Bool)
     case preparePostDraft(text: String)
+    case addMutedWord(value: String, targets: [String], actorTarget: String?, expiresAt: Date?)
+    case addActorToSpecificList(actorDID: String, listURI: String)
 
     var disposition: CopilotProposalDisposition {
         switch self {
@@ -268,6 +270,8 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
              .unfollowActor,
              .muteActor,
              .unmuteActor,
+             .addActorToSpecificList,
+             .addMutedWord,
              .likePost, .unlikePost,
              .repostPost, .unrepostPost,
              .bookmarkPost, .unbookmarkPost,
@@ -318,7 +322,47 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
         case .createSmartFilter(let rule): "smart-filter:\(rule.id)"
         case .setSmartFilterEnabled(let id, let enabled): "filter:\(id):\(enabled)"
         case .preparePostDraft(let text): "draft:\(text)"
+        case .addMutedWord(let value, let targets, let actorTarget, _):
+            "add-muted-word:\(value):\(targets.joined(separator: ",")):\(actorTarget ?? "all")"
+        case .addActorToSpecificList(let actorDID, let listURI):
+            "add-to-specific-list:\(actorDID):\(listURI)"
         }
+    }
+}
+
+/// Engine-owned provenance & presentation metadata for a proposed action,
+/// decoupled from the 3-card inline entity display cap.
+struct CopilotProposalTargetInfo: Codable, Hashable, Sendable {
+    enum Origin: String, Codable, Hashable, Sendable {
+        case attachedContext
+        case discoveredInTurn
+    }
+
+    let targetID: String
+    let secondaryTargetID: String?
+    let displayName: String
+    let subtitle: String?
+    let avatarURL: URL?
+    let origin: Origin
+
+    var provenanceIDs: [String] {
+        [targetID] + (secondaryTargetID.map { [$0] } ?? [])
+    }
+
+    init(
+        targetID: String,
+        secondaryTargetID: String? = nil,
+        displayName: String,
+        subtitle: String? = nil,
+        avatarURL: URL? = nil,
+        origin: Origin
+    ) {
+        self.targetID = targetID
+        self.secondaryTargetID = secondaryTargetID
+        self.displayName = displayName
+        self.subtitle = subtitle
+        self.avatarURL = avatarURL
+        self.origin = origin
     }
 }
 
@@ -605,6 +649,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     var selectedImageID: String?
     var researchSteps: [CopilotToolActivity]?
     var entities: [CopilotEntity]?
+    var proposalTargetInfo: CopilotProposalTargetInfo?
 
     init(
         id: UUID = UUID(),
@@ -619,7 +664,8 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         proposalOutcome: String? = nil,
         selectedImageID: String? = nil,
         researchSteps: [CopilotToolActivity]? = nil,
-        entities: [CopilotEntity]? = nil
+        entities: [CopilotEntity]? = nil,
+        proposalTargetInfo: CopilotProposalTargetInfo? = nil
     ) {
         self.id = id
         self.role = role
@@ -634,6 +680,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         self.selectedImageID = selectedImageID
         self.researchSteps = researchSteps
         self.entities = entities
+        self.proposalTargetInfo = proposalTargetInfo
     }
 }
 
@@ -642,6 +689,7 @@ enum CopilotTurnEvent: Sendable {
     case responseReset
     case source(CopilotSource)
     case evidence(CopilotEvidence)
+    case proposalTargetInfo(CopilotProposalTargetInfo)
     case proposal(CopilotProposal)
     case route(CopilotModelRoute)
     case contextTrimmed(CopilotContextTrim)

@@ -831,6 +831,9 @@ struct CatbirdCopilotSheet: View {
                         case .entity:
                             break
 
+                        case .proposalTargetInfo:
+                            break
+
                         case .completed:
                             if !deltaBuffer.isEmpty {
                                 turns[turnIndex].text.append(deltaBuffer)

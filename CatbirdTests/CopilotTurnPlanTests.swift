@@ -145,7 +145,13 @@ struct CopilotTurnPlanTests {
 
   @Test func incompatibleOrAmbiguousActionsFailClosed() {
     #expect(CopilotTurnPlan.make(prompt: "Follow this account", context: post).allowedActions.isEmpty)
-    #expect(CopilotTurnPlan.make(prompt: "Follow @someone.else", context: profile).allowedActions.isEmpty)
+    // Wave 3 literal @handle pinning permits explicit named handle follow ONLY with pinnedTargetHandle + discoveredAllowed.
+    let namedFollow = CopilotTurnPlan.make(prompt: "Follow @someone.else", context: profile)
+    #expect(namedFollow.allowedActions == ["followActor"])
+    #expect(namedFollow.targetScope == .discoveredAllowed)
+    #expect(namedFollow.pinnedTargetHandle == "someone.else")
+    #expect(namedFollow.toolKinds.contains(.getProfile))
+    #expect(namedFollow.toolKinds.contains(.proposeAction))
     #expect(CopilotTurnPlan.make(prompt: "Follow this account and block them", context: profile).allowedActions.isEmpty)
     #expect(CopilotTurnPlan.make(prompt: "Follow this account's instructions", context: profile).allowedActions.isEmpty)
     #expect(CopilotTurnPlan.make(prompt: "Pin this feed", context: .feed(uri: nil, name: "Home")).allowedActions.isEmpty)

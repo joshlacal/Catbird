@@ -150,6 +150,7 @@ actor BlueskyIntelligenceAgent {
     private struct ToolTokenCacheKey: Hashable {
         let toolKinds: [CopilotTurnPlan.ToolKind]
         let allowedActions: [String]
+        let targetScope: CopilotTurnPlan.TargetScope
     }
 
     private var client: ATProtoClient?
@@ -418,7 +419,7 @@ actor BlueskyIntelligenceAgent {
         try Task.checkCancellation()
         let turnTools = makePerTurnTools(
             toolContext: toolContext, context: context, accountDID: accountDID,
-            plan: plan, proposalSink: proposalSink
+            prompt: prompt, plan: plan, proposalSink: proposalSink
         )
 
         let maxResponseTokens = budget.responseTokens
@@ -575,7 +576,7 @@ actor BlueskyIntelligenceAgent {
         } else {
             guard let model else { throw BlueskyAgentError.modelUnavailable }
             let turnTools = makePerTurnTools(toolContext: toolContext, context: context, accountDID: accountDID,
-                                             plan: plan, proposalSink: proposalSink)
+                                             prompt: prompt, plan: plan, proposalSink: proposalSink)
             let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: true)
             let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: false)
             let maxResponseTokens = budget.responseTokens
@@ -716,7 +717,8 @@ actor BlueskyIntelligenceAgent {
         guard !tools.isEmpty else { return 0 }
         let key = ToolTokenCacheKey(
             toolKinds: plan.toolKinds,
-            allowedActions: plan.allowedActions.sorted()
+            allowedActions: plan.allowedActions.sorted(),
+            targetScope: plan.targetScope
         )
         if let cached = cachedToolTokens[key] { return cached }
         let count = try await model.tokenCount(for: tools)
@@ -815,6 +817,9 @@ actor BlueskyIntelligenceAgent {
         if let proposal = await proposalSink.proposal {
             try await validateImageAccess()
             try turnGeneration.check(generation)
+            if let targetInfo = await proposalSink.targetInfo {
+                continuation.yield(.proposalTargetInfo(targetInfo))
+            }
             continuation.yield(.proposal(proposal))
         }
 
@@ -892,6 +897,7 @@ actor BlueskyIntelligenceAgent {
         toolContext: ToolContext,
         context: CopilotContext,
         accountDID: String,
+        prompt: String,
         plan: CopilotTurnPlan,
         proposalSink: TurnProposalSink
     ) -> [any Tool] {
@@ -920,8 +926,16 @@ actor BlueskyIntelligenceAgent {
             case .getSocialGraph: SocialGraphTool(context: toolContext)
             case .getMyFilters: MyFiltersAndFeedsTool(context: toolContext)
             case .proposeAction:
-                ProposeActionTool(context: context, accountDID: accountDID,
-                                  sink: proposalSink, allowedActions: plan.allowedActions)
+                ProposeActionTool(
+                    context: context,
+                    accountDID: accountDID,
+                    sink: proposalSink,
+                    allowedActions: plan.allowedActions,
+                    targetScope: plan.targetScope,
+                    pinnedTargetHandle: plan.pinnedTargetHandle,
+                    userPrompt: prompt,
+                    entityRegistry: toolContext.entityRegistry
+                )
             }
         }
     }
@@ -1345,12 +1359,14 @@ private actor TurnDeltaTracker {
 }
 
 @available(iOS 26.0, macOS 26.0, *)
-private actor TurnProposalSink {
+actor TurnProposalSink {
     private(set) var proposal: CopilotProposal?
+    private(set) var targetInfo: CopilotProposalTargetInfo?
 
-    func record(_ proposal: CopilotProposal) -> Bool {
+    func record(_ proposal: CopilotProposal, targetInfo: CopilotProposalTargetInfo? = nil) -> Bool {
         guard !Task.isCancelled, self.proposal == nil else { return false }
         self.proposal = proposal
+        self.targetInfo = targetInfo
         return true
     }
 }
@@ -2178,23 +2194,61 @@ private struct ProfileSearchTool: Tool {
 }
 
 @available(iOS 26.0, macOS 26.0, *)
-private struct ProposeActionTool: Tool {
+struct ProposeActionTool: Tool {
     typealias Output = String
+
+    private static let strictlyContextOnlyActions: Set<String> = [
+        "deletePost", "muteThread", "unmuteThread", "hidePost", "unhidePost", "reportPost",
+        "unlikePost", "unrepostPost", "unbookmarkPost", "unsaveFeed", "unpinFeed",
+        "enableSmartFilter", "disableSmartFilter", "setSmartFilterEnabled"
+    ]
+
+    private static let negativeActorActions: Set<String> = [
+        "unfollowActor", "muteActor", "unmuteActor", "blockActor", "unblockActor", "reportActor"
+    ]
+
+    private static let smartFilterActions: Set<String> = [
+        "createSmartFilter", "enableSmartFilter", "disableSmartFilter", "setSmartFilterEnabled"
+    ]
 
     let name = "propose_action"
     var description: String {
-        "Propose only \(allowedActions.sorted().joined(separator: ", ")) for the current request. Requires user confirmation; never executes an action."
+        let scopeNote = targetScope == .discoveredAllowed
+            ? "Pass targetRef (u1, f1, p1) from tool results for discovered targets."
+            : "Binds strictly to the attached subject."
+        return "Propose only \(allowedActions.sorted().joined(separator: ", ")) for the current request. \(scopeNote) Requires user confirmation; never executes an action."
     }
+
     private let context: CopilotContext
     private let accountDID: String
     private let sink: TurnProposalSink
     private let allowedActions: Set<String>
+    private let targetScope: CopilotTurnPlan.TargetScope
+    private let pinnedTargetHandle: String?
+    private let userPrompt: String
+    private let entityRegistry: AskCatbirdEntityRegistry?
+    private let smartFiltersEnabled: Bool
 
-    init(context: CopilotContext, accountDID: String, sink: TurnProposalSink, allowedActions: Set<String>) {
+    init(
+        context: CopilotContext,
+        accountDID: String,
+        sink: TurnProposalSink,
+        allowedActions: Set<String>,
+        targetScope: CopilotTurnPlan.TargetScope = .contextOnly,
+        pinnedTargetHandle: String? = nil,
+        userPrompt: String = "",
+        entityRegistry: AskCatbirdEntityRegistry? = nil,
+        smartFiltersEnabled: Bool = IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled
+    ) {
         self.context = context
         self.accountDID = accountDID
         self.sink = sink
         self.allowedActions = allowedActions
+        self.targetScope = targetScope
+        self.pinnedTargetHandle = pinnedTargetHandle
+        self.userPrompt = userPrompt
+        self.entityRegistry = entityRegistry
+        self.smartFiltersEnabled = smartFiltersEnabled
     }
 
     @available(iOS 26.0, macOS 26.0, *)
@@ -2203,29 +2257,387 @@ private struct ProposeActionTool: Tool {
         @Guide(description: "Use the exact action token allowed by this tool description for the current user request.")
         let action: String
 
-        @Guide(description: "Optional payload text required for certain actions such as reply text, quote text, smart filter rule, or post draft content.")
+        @Guide(description: "Optional payload text required for reply text, quote text, post draft, muted word, or smart filter rule.")
         let payload: String?
+
+        @Guide(description: "Optional short entity ref (such as u1, f2, p3) from verified Bluesky tool results when acting on a discovered target.")
+        let targetRef: String?
+
+        @Guide(description: "Optional short curated list ref (such as l1) owned by the viewer, used only for addActorToSpecificList.")
+        let secondaryTargetRef: String?
+
+        @Guide(description: "Optional targets for addMutedWord: values from [content, tag]. Omit to default to both.")
+        let mutedWordTargets: [String]?
+
+        @Guide(description: "Optional actor scope for addMutedWord: all or exclude-following.")
+        let mutedWordActorTarget: String?
     }
 
     func call(arguments: Arguments) async throws -> String {
         try Task.checkCancellation()
-        guard allowedActions.contains(arguments.action) else {
+        let action = arguments.action.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard allowedActions.contains(action) else {
             return "This action was not requested for this turn. No proposal was created."
         }
-        guard let proposal = try? CopilotProposalCoordinator.proposal(
-            action: arguments.action,
-            payload: arguments.payload,
-            context: context,
-            accountDID: accountDID
-        ) else {
-            return "Unable to propose action: invalid action '\(arguments.action)' or incompatible context."
+        if Self.smartFilterActions.contains(action), !smartFiltersEnabled {
+            return "Smart Filters are disabled. No proposal was created."
         }
 
-        let recorded = await sink.record(proposal)
+        // Row 4: Pure-action addMutedWord (strictly verified against current user prompt).
+        if action == "addMutedWord" {
+            guard let built = buildMutedWordProposal(arguments: arguments) else {
+                return "Unable to propose muted word: word must appear in the current request (2-100 chars) with valid targets."
+            }
+            return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+        }
+
+        // Row 3 or `.contextOnly`: ignore any targetRef / secondaryTargetRef and bind strictly to attached context.
+        if targetScope == .contextOnly || Self.strictlyContextOnlyActions.contains(action) {
+            guard let proposal = try? CopilotProposalCoordinator.proposal(
+                action: action,
+                payload: arguments.payload,
+                context: context,
+                accountDID: accountDID
+            ) else {
+                return "Unable to propose action: invalid action '\(action)' or incompatible context."
+            }
+            let targetInfo = attachedTargetInfo(for: proposal)
+            return await recordProposal(proposal, targetInfo: targetInfo, actionName: action)
+        }
+
+        // Row 1 & Row 2: `.discoveredAllowed` with strict AskCatbirdEntityRegistry provenance + pinnedTargetHandle fence.
+        guard let built = buildDiscoveredProposal(action: action, arguments: arguments) else {
+            return "Unable to propose action: target did not match verified Bluesky results or requested handle."
+        }
+        return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+    }
+
+    private func recordProposal(
+        _ proposal: CopilotProposal,
+        targetInfo: CopilotProposalTargetInfo?,
+        actionName: String
+    ) async -> String {
+        let recorded = await sink.record(proposal, targetInfo: targetInfo)
         if recorded {
-            return "Action '\(arguments.action)' proposed for user confirmation."
+            return "Action '\(actionName)' proposed for user confirmation."
         } else {
             return "Only one action proposal is permitted per turn. A proposal was already recorded."
+        }
+    }
+
+    private func buildMutedWordProposal(
+        arguments: Arguments
+    ) -> (proposal: CopilotProposal, targetInfo: CopilotProposalTargetInfo)? {
+        let rawWord = arguments.payload?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard rawWord.count >= 2, rawWord.count <= 100 else { return nil }
+        guard !rawWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard userPrompt.range(of: rawWord, options: [.caseInsensitive, .diacriticInsensitive]) != nil else {
+            return nil
+        }
+
+        let resolvedTargets: [String]
+        if let rawTargets = arguments.mutedWordTargets {
+            let normalized = rawTargets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            guard !normalized.isEmpty, normalized.allSatisfy({ $0 == "content" || $0 == "tag" }) else {
+                return nil
+            }
+            var seen = Set<String>()
+            resolvedTargets = normalized.filter { seen.insert($0).inserted }
+        } else {
+            resolvedTargets = ["content", "tag"]
+        }
+
+        let resolvedActorTarget: String?
+        if let rawActor = arguments.mutedWordActorTarget?.trimmingCharacters(in: .whitespacesAndNewlines), !rawActor.isEmpty {
+            let lowered = rawActor.lowercased()
+            guard lowered == "all" || lowered == "exclude-following" else { return nil }
+            resolvedActorTarget = lowered
+        } else {
+            resolvedActorTarget = nil
+        }
+
+        let proposal = CopilotProposal.addMutedWord(
+            value: rawWord,
+            targets: resolvedTargets,
+            actorTarget: resolvedActorTarget,
+            expiresAt: nil
+        )
+        let info = CopilotProposalTargetInfo(
+            targetID: "muted-word:\(rawWord.lowercased())",
+            displayName: rawWord,
+            subtitle: resolvedTargets.joined(separator: ", "),
+            origin: .attachedContext
+        )
+        return (proposal, info)
+    }
+
+    private func buildDiscoveredProposal(
+        action: String,
+        arguments: Arguments
+    ) -> (proposal: CopilotProposal, targetInfo: CopilotProposalTargetInfo?)? {
+        let trimmedPayload = arguments.payload?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if action == "preparePostDraft" {
+            guard let text = trimmedPayload, !text.isEmpty else { return nil }
+            return (.preparePostDraft(text: text), nil)
+        }
+
+        if action == "createSmartFilter" {
+            guard smartFiltersEnabled, let rawText = trimmedPayload, !rawText.isEmpty else { return nil }
+            var targetActorDID = accountDID
+            var info: CopilotProposalTargetInfo?
+            if let ref = arguments.targetRef?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+                guard let profile = resolveVerifiedEntity(ref), profile.kind == .profile,
+                      DID.isValidDID(profile.id), matchesPinnedHandle(profile) else { return nil }
+                targetActorDID = profile.id
+                info = makeTargetInfo(entity: profile, origin: isAttachedProfile(profile.id) ? .attachedContext : .discoveredInTurn)
+            } else if case .profile(let did, let handle, let name) = context {
+                if let pinned = pinnedTargetHandle, handle.lowercased() != pinned.lowercased() { return nil }
+                targetActorDID = did
+                info = CopilotProposalTargetInfo(
+                    targetID: did,
+                    displayName: name ?? "@\(handle)",
+                    subtitle: "@\(handle)",
+                    origin: .attachedContext
+                )
+            }
+            guard let rule = try? SmartFilterRuleCompiler.compileDeterministically(
+                rawText,
+                accountDID: accountDID,
+                targetActorDID: targetActorDID
+            ) else { return nil }
+            return (.createSmartFilter(rule), info)
+        }
+
+        // Actor actions
+        let actorActions: Set<String> = [
+            "followActor", "unfollowActor", "muteActor", "unmuteActor",
+            "blockActor", "unblockActor", "reportActor", "addActorToList", "addActorToSpecificList"
+        ]
+        if actorActions.contains(action) {
+            guard let actor = resolveProfileEntity(targetRef: arguments.targetRef) else { return nil }
+            guard DID.isValidDID(actor.id) else { return nil }
+            let attached = isAttachedProfile(actor.id)
+            if Self.negativeActorActions.contains(action) && !attached && pinnedTargetHandle == nil {
+                return nil
+            }
+            guard matchesPinnedHandle(actor) else { return nil }
+            let origin: CopilotProposalTargetInfo.Origin = attached ? .attachedContext : .discoveredInTurn
+
+            if action == "addActorToSpecificList" {
+                if let listRef = arguments.secondaryTargetRef?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !listRef.isEmpty,
+                   let listEntity = resolveVerifiedEntity(listRef),
+                   listEntity.kind == .list,
+                   listEntity.viewerState?.isCuratedList == true,
+                   listEntity.authorDID == accountDID,
+                   (try? ATProtocolURI(uriString: listEntity.id))?.authority == accountDID {
+                    let info = CopilotProposalTargetInfo(
+                        targetID: actor.id,
+                        secondaryTargetID: listEntity.id,
+                        displayName: actor.title,
+                        subtitle: listEntity.title,
+                        avatarURL: actor.avatarURL,
+                        origin: origin
+                    )
+                    return (.addActorToSpecificList(actorDID: actor.id, listURI: listEntity.id), info)
+                }
+                // Degrade cleanly to dedicated AddToListSheet when list is non-owned, non-curated, or missing.
+                let info = makeTargetInfo(entity: actor, origin: origin)
+                return (.addActorToList(actorDID: actor.id), info)
+            }
+
+            let proposal: CopilotProposal
+            switch action {
+            case "followActor": proposal = .followActor(actorDID: actor.id)
+            case "unfollowActor": proposal = .unfollowActor(actorDID: actor.id)
+            case "muteActor": proposal = .muteActor(actorDID: actor.id)
+            case "unmuteActor": proposal = .unmuteActor(actorDID: actor.id)
+            case "blockActor": proposal = .blockActor(actorDID: actor.id)
+            case "unblockActor": proposal = .unblockActor(actorDID: actor.id)
+            case "reportActor": proposal = .reportActor(actorDID: actor.id)
+            case "addActorToList": proposal = .addActorToList(actorDID: actor.id)
+            default: return nil
+            }
+            return (proposal, makeTargetInfo(entity: actor, origin: origin))
+        }
+
+        // Feed actions (constructive only in discoveredAllowed: saveFeed, pinFeed)
+        if action == "saveFeed" || action == "pinFeed" {
+            guard let feed = resolveFeedEntity(targetRef: arguments.targetRef),
+                  (try? AskCatbirdIdentifiers.feed(feed.id)) != nil else { return nil }
+            let origin: CopilotProposalTargetInfo.Origin = isAttachedFeed(feed.id) ? .attachedContext : .discoveredInTurn
+            let proposal: CopilotProposal = action == "pinFeed" ? .pinFeed(uri: feed.id) : .saveFeed(uri: feed.id)
+            return (proposal, makeTargetInfo(entity: feed, origin: origin))
+        }
+
+        // Post actions (constructive only in discoveredAllowed: bookmarkPost, likePost, repostPost, prepareReply, prepareQuote)
+        let postActions: Set<String> = ["bookmarkPost", "likePost", "repostPost", "prepareReply", "prepareQuote"]
+        if postActions.contains(action) {
+            guard let post = resolvePostEntity(targetRef: arguments.targetRef),
+                  (try? AskCatbirdToolPolicy.postURI(post.id)) != nil,
+                  let cid = post.cid, CIDString.isValid(cid) else { return nil }
+            let origin: CopilotProposalTargetInfo.Origin = isAttachedPost(post.id) ? .attachedContext : .discoveredInTurn
+            let proposal: CopilotProposal
+            switch action {
+            case "bookmarkPost": proposal = .bookmarkPost(uri: post.id, cid: cid)
+            case "likePost": proposal = .likePost(uri: post.id, cid: cid)
+            case "repostPost": proposal = .repostPost(uri: post.id, cid: cid)
+            case "prepareReply":
+                guard let text = trimmedPayload, !text.isEmpty else { return nil }
+                proposal = .prepareReply(uri: post.id, cid: cid, text: text)
+            case "prepareQuote":
+                guard let text = trimmedPayload, !text.isEmpty else { return nil }
+                proposal = .prepareQuote(uri: post.id, cid: cid, text: text)
+            default:
+                return nil
+            }
+            return (proposal, makeTargetInfo(entity: post, origin: origin))
+        }
+
+        return nil
+    }
+
+    private func resolveVerifiedEntity(_ raw: String?) -> CopilotEntity? {
+        guard let entityRegistry,
+              let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return entityRegistry.entity(forRef: trimmed) ?? entityRegistry.entity(forID: trimmed)
+    }
+
+    private func resolveProfileEntity(targetRef: String?) -> CopilotEntity? {
+        if let raw = targetRef?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let entity = resolveVerifiedEntity(raw), entity.kind == .profile else { return nil }
+            return entity
+        }
+        if case .profile(let did, let handle, let displayName) = context {
+            return entityRegistry?.entity(forID: did) ?? CopilotEntity(
+                id: did,
+                kind: .profile,
+                title: displayName ?? "@\(handle)",
+                subtitle: "@\(handle)",
+                authorDID: did,
+                authorHandle: handle
+            )
+        }
+        return nil
+    }
+
+    private func resolveFeedEntity(targetRef: String?) -> CopilotEntity? {
+        if let raw = targetRef?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let entity = resolveVerifiedEntity(raw), entity.kind == .feed else { return nil }
+            return entity
+        }
+        if case .feed(let uri?, let name) = context, !uri.isEmpty {
+            return entityRegistry?.entity(forID: uri) ?? CopilotEntity(id: uri, kind: .feed, title: name)
+        }
+        return nil
+    }
+
+    private func resolvePostEntity(targetRef: String?) -> CopilotEntity? {
+        if let raw = targetRef?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let entity = resolveVerifiedEntity(raw), entity.kind == .post else { return nil }
+            return entity
+        }
+        if case .post(let uri, let cid?, let authorDID, let text, let evidence) = context, !cid.isEmpty {
+            return entityRegistry?.entity(forID: uri) ?? CopilotEntity(
+                id: uri,
+                kind: .post,
+                cid: cid,
+                title: evidence?.selectedPost.authorName ?? evidence?.selectedPost.authorHandle.map { "@\($0)" } ?? "Post",
+                subtitle: evidence?.selectedPost.authorHandle.map { "@\($0)" },
+                summary: text,
+                avatarURL: evidence?.selectedPost.authorAvatarURL,
+                authorDID: authorDID,
+                authorHandle: evidence?.selectedPost.authorHandle
+            )
+        }
+        return nil
+    }
+
+    private func matchesPinnedHandle(_ profile: CopilotEntity) -> Bool {
+        guard let pinned = pinnedTargetHandle?.lowercased(), !pinned.isEmpty else { return true }
+        return profile.authorHandle?.lowercased() == pinned
+    }
+
+    private func isAttachedProfile(_ did: String) -> Bool {
+        if case .profile(let attachedDID, _, _) = context { return attachedDID == did }
+        return false
+    }
+
+    private func isAttachedFeed(_ uri: String) -> Bool {
+        if case .feed(let attachedURI?, _) = context { return attachedURI == uri }
+        return false
+    }
+
+    private func isAttachedPost(_ uri: String) -> Bool {
+        if case .post(let attachedURI, _, _, _, _) = context { return attachedURI == uri }
+        return false
+    }
+
+    private func makeTargetInfo(
+        entity: CopilotEntity,
+        origin: CopilotProposalTargetInfo.Origin
+    ) -> CopilotProposalTargetInfo {
+        CopilotProposalTargetInfo(
+            targetID: entity.id,
+            secondaryTargetID: nil,
+            displayName: entity.title,
+            subtitle: entity.subtitle,
+            avatarURL: entity.avatarURL,
+            origin: origin
+        )
+    }
+
+    private func attachedTargetInfo(for proposal: CopilotProposal) -> CopilotProposalTargetInfo? {
+        switch proposal {
+        case .followActor(let did), .unfollowActor(let did), .muteActor(let did), .unmuteActor(let did),
+             .blockActor(let did), .unblockActor(let did), .reportActor(let did), .addActorToList(let did):
+            if let entity = entityRegistry?.entity(forID: did) {
+                return makeTargetInfo(entity: entity, origin: .attachedContext)
+            }
+            if case .profile(let profileDID, let handle, let name) = context, profileDID == did {
+                return CopilotProposalTargetInfo(
+                    targetID: did,
+                    displayName: name ?? "@\(handle)",
+                    subtitle: "@\(handle)",
+                    origin: .attachedContext
+                )
+            }
+            return CopilotProposalTargetInfo(targetID: did, displayName: did, origin: .attachedContext)
+
+        case .likePost(let uri, _), .unlikePost(let uri, _), .repostPost(let uri, _), .unrepostPost(let uri, _),
+             .bookmarkPost(let uri, _), .unbookmarkPost(let uri, _), .hidePost(let uri, _), .unhidePost(let uri, _),
+             .prepareReply(let uri, _, _), .prepareQuote(let uri, _, _), .reportPost(let uri, _), .deletePost(let uri, _):
+            if let entity = entityRegistry?.entity(forID: uri) {
+                return makeTargetInfo(entity: entity, origin: .attachedContext)
+            }
+            if case .post(let postURI, _, _, _, let evidence) = context, postURI == uri {
+                let handle = evidence?.selectedPost.authorHandle
+                return CopilotProposalTargetInfo(
+                    targetID: uri,
+                    displayName: evidence?.selectedPost.authorName ?? handle.map { "@\($0)" } ?? "Post",
+                    subtitle: handle.map { "@\($0)" },
+                    avatarURL: evidence?.selectedPost.authorAvatarURL,
+                    origin: .attachedContext
+                )
+            }
+            return CopilotProposalTargetInfo(targetID: uri, displayName: "Post", origin: .attachedContext)
+
+        case .muteThread(let uri), .unmuteThread(let uri):
+            return CopilotProposalTargetInfo(targetID: uri, displayName: "Thread", origin: .attachedContext)
+
+        case .saveFeed(let uri), .unsaveFeed(let uri), .pinFeed(let uri), .unpinFeed(let uri):
+            if let entity = entityRegistry?.entity(forID: uri) {
+                return makeTargetInfo(entity: entity, origin: .attachedContext)
+            }
+            if case .feed(let feedURI?, let name) = context, feedURI == uri {
+                return CopilotProposalTargetInfo(targetID: uri, displayName: name, origin: .attachedContext)
+            }
+            return CopilotProposalTargetInfo(targetID: uri, displayName: "Feed", origin: .attachedContext)
+
+        default:
+            return nil
         }
     }
 }

@@ -51,16 +51,34 @@ struct CopilotTurnPlan: Equatable, Sendable {
     case listOrStarterPack
   }
 
+  /// Whether `propose_action` is bound strictly to the attached `CopilotContext`
+  /// or may reference verified Petrel entities discovered in this turn.
+  enum TargetScope: Equatable, Hashable, Sendable {
+    case contextOnly
+    case discoveredAllowed
+  }
+
   let toolKinds: [ToolKind]
   let threadAnchorURI: String?
   let allowedActions: Set<String>
   let skill: Skill
+  let targetScope: TargetScope
+  let pinnedTargetHandle: String?
 
-  init(toolKinds: [ToolKind], threadAnchorURI: String?, allowedActions: Set<String>, skill: Skill = .general) {
+  init(
+    toolKinds: [ToolKind],
+    threadAnchorURI: String?,
+    allowedActions: Set<String>,
+    skill: Skill = .general,
+    targetScope: TargetScope = .contextOnly,
+    pinnedTargetHandle: String? = nil
+  ) {
     self.toolKinds = toolKinds
     self.threadAnchorURI = threadAnchorURI
     self.allowedActions = allowedActions
     self.skill = skill
+    self.targetScope = targetScope
+    self.pinnedTargetHandle = pinnedTargetHandle
   }
 
   /// On device, every tool definition spends the context window, so the set is
@@ -97,11 +115,66 @@ struct CopilotTurnPlan: Equatable, Sendable {
     let advisoryQuestion = request.hasSuffix("?") && !matches(
       request, #"^(?:(?:please|help me)\s+)*(?:can|could|would|will) you\b"#
     )
-    let actions: Set<String> = advisoryQuestion
-      ? []
-      : allowedActions(command: command, context: context, smartFiltersEnabled: smartFiltersEnabled)
-    if !actions.isEmpty {
-      return .init(toolKinds: [.proposeAction], threadAnchorURI: nil, allowedActions: actions, skill: .draft)
+    let hasLink = promptHasLink(prompt) || contextHasLink(context)
+    if !advisoryQuestion,
+       let auth = authorizeAction(
+         command: command,
+         context: context,
+         hasLink: hasLink,
+         smartFiltersEnabled: smartFiltersEnabled
+       ) {
+      if !auth.allowsReadTools {
+        return .init(
+          toolKinds: [.proposeAction],
+          threadAnchorURI: nil,
+          allowedActions: auth.actions,
+          skill: auth.skillOverride ?? .draft,
+          targetScope: auth.targetScope,
+          pinnedTargetHandle: auth.pinnedTargetHandle
+        )
+      }
+
+      let researchSearch = searchKind(command: auth.researchClause ?? command)
+      let researchPersonal = personalTool(command: auth.researchClause ?? command, context: context)
+      let resolvedSkill = auth.skillOverride ?? skill(
+        command: auth.researchClause ?? command,
+        context: context,
+        search: researchSearch,
+        personalFocus: researchPersonal
+      )
+      let researchHasLink = hasLink || matches(
+        auth.researchClause ?? command,
+        #"\b(?:article|linked|link|web ?page|webpage|url|story)\b"#
+      )
+      let anchor: String? = (researchSearch == nil && auth.targetScope == .contextOnly)
+        ? threadAnchor(command: auth.researchClause ?? command, context: context)
+        : nil
+      let baseReads = toolKinds(
+        skill: resolvedSkill,
+        search: researchSearch,
+        personalFocus: researchPersonal,
+        command: auth.researchClause ?? command,
+        context: context,
+        hasLink: researchHasLink,
+        route: route,
+        contextSize: contextSize
+      )
+      let combinedReads = deduplicated(auth.preferredReadTools + baseReads).filter { $0 != .proposeAction }
+      let finalKinds: [ToolKind]
+      if let limit = toolLimit(for: route, contextSize: contextSize) {
+        let readSlots = max(0, limit - 1)
+        finalKinds = Array(combinedReads.prefix(readSlots)) + [.proposeAction]
+      } else {
+        finalKinds = combinedReads + [.proposeAction]
+      }
+      return .init(
+        toolKinds: finalKinds,
+        threadAnchorURI: anchor,
+        allowedActions: auth.actions,
+        skill: resolvedSkill,
+        targetScope: auth.targetScope,
+        pinnedTargetHandle: auth.pinnedTargetHandle
+      )
     }
 
     let search = searchKind(command: command)
@@ -110,7 +183,6 @@ struct CopilotTurnPlan: Equatable, Sendable {
     // The caller fetches a known thread subject before generation, once, using the
     // same read budget as model-selected tools. Do not ask the model to infer it.
     let anchor = search == nil ? threadAnchor(command: command, context: context) : nil
-    let hasLink = promptHasLink(prompt) || contextHasLink(context)
     let kinds = toolKinds(
       skill: skill,
       search: search,
@@ -121,7 +193,14 @@ struct CopilotTurnPlan: Equatable, Sendable {
       route: route,
       contextSize: contextSize
     )
-    return .init(toolKinds: kinds, threadAnchorURI: anchor, allowedActions: [], skill: skill)
+    return .init(
+      toolKinds: kinds,
+      threadAnchorURI: anchor,
+      allowedActions: [],
+      skill: skill,
+      targetScope: .contextOnly,
+      pinnedTargetHandle: nil
+    )
   }
 
   /// Capture known missing context without asking the model to choose an identity.
@@ -384,22 +463,132 @@ struct CopilotTurnPlan: Equatable, Sendable {
     return .searchPosts
   }
 
-  // MARK: - Actions
+  // MARK: - Actions (Spec §4.3 Action-Scope Matrix)
 
-  private static func allowedActions(
+  private struct ActionAuthorization {
+    let actions: Set<String>
+    let targetScope: TargetScope
+    let pinnedTargetHandle: String?
+    let allowsReadTools: Bool
+    let preferredReadTools: [ToolKind]
+    let researchClause: String?
+    let skillOverride: Skill?
+  }
+
+  private static func deduplicated(_ kinds: [ToolKind]) -> [ToolKind] {
+    var seen = Set<ToolKind>()
+    return kinds.filter { seen.insert($0).inserted }
+  }
+
+  private static func extractLiteralHandles(in command: String) -> [String] {
+    guard let regex = try? NSRegularExpression(
+      pattern: #"(?:^|[\s(\["'])@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?=$|[\s.,!?:;\)\]"'])"#
+    ) else { return [] }
+    let ns = command as NSString
+    let matches = regex.matches(in: command, range: NSRange(location: 0, length: ns.length))
+    var seen = Set<String>()
+    var handles: [String] = []
+    for match in matches where match.numberOfRanges >= 2 {
+      let range = match.range(at: 1)
+      if range.location != NSNotFound {
+        let handle = ns.substring(with: range).lowercased(with: Locale(identifier: "en_US_POSIX"))
+        if seen.insert(handle).inserted { handles.append(handle) }
+      }
+    }
+    return handles
+  }
+
+  private static func authorizeAction(
+    command: String,
+    context: CopilotContext,
+    hasLink: Bool,
+    smartFiltersEnabled: Bool
+  ) -> ActionAuthorization? {
+    // Fail closed on negation, conditional and advisory wording, including
+    // corrections later in the request. Confirmation remains mandatory downstream.
+    guard !matches(command, #"\b(?:not|never|don't|dont|cannot|can't|without|avoid|if|whether|should|shouldn't|hypothetical)\b"#)
+    else { return nil }
+
+    let uniqueHandles = extractLiteralHandles(in: command)
+    let singleHandle = uniqueHandles.count == 1 ? uniqueHandles[0] : nil
+
+    // Row 4: Pure-action addMutedWord (ALWAYS zero read tools, never combined with reads).
+    if matches(command, #"^(?:add\s+(?:a\s+)?)?(?:mute(?:d)?\s+(?:the\s+)?(?:word|term|phrase|keyword|hashtag)\b|mute\s+["'“])"#) {
+      return ActionAuthorization(
+        actions: ["addMutedWord"],
+        targetScope: .contextOnly,
+        pinnedTargetHandle: nil,
+        allowsReadTools: false,
+        preferredReadTools: [],
+        researchClause: nil,
+        skillOverride: .draft
+      )
+    }
+
+    // Direct pure post draft without a preceding research clause.
+    if matches(command, #"^(?:draft|write|prepare|compose) (?:me )?(?:a |the )?(?:new )?(?:post|post draft)\b"#) {
+      return ActionAuthorization(
+        actions: ["preparePostDraft"],
+        targetScope: .contextOnly,
+        pinnedTargetHandle: nil,
+        allowsReadTools: false,
+        preferredReadTools: [],
+        researchClause: nil,
+        skillOverride: .draft
+      )
+    }
+
+    // Direct single-clause attached-context actions (zero read tools).
+    let direct = directContextActions(command: command, context: context, smartFiltersEnabled: smartFiltersEnabled)
+    if !direct.isEmpty {
+      let attachedPinned: String?
+      if case .profile(_, let handle, _) = context, singleHandle == normalized(handle) {
+        attachedPinned = singleHandle
+      } else {
+        attachedPinned = nil
+      }
+      return ActionAuthorization(
+        actions: direct,
+        targetScope: .contextOnly,
+        pinnedTargetHandle: attachedPinned,
+        allowsReadTools: false,
+        preferredReadTools: [],
+        researchClause: nil,
+        skillOverride: .draft
+      )
+    }
+
+    // Row 2 & Row 1: Direct literal @handle actor action (requires exactly one @handle).
+    if let handle = singleHandle,
+       let namedAuth = literalHandleActorAction(command: command, handle: handle) {
+      return namedAuth
+    }
+
+    // Compound Research-Then-Act: `<research clause> and/then <action clause>`.
+    if let compound = compoundResearchAction(
+      command: command,
+      context: context,
+      hasLink: hasLink,
+      singleHandle: singleHandle,
+      smartFiltersEnabled: smartFiltersEnabled
+    ) {
+      return compound
+    }
+
+    // Single-clause constructive open-discovery actions (never destructive/negative).
+    return directDiscoveryAction(
+      command: command,
+      context: context,
+      singleHandle: singleHandle,
+      smartFiltersEnabled: smartFiltersEnabled
+    )
+  }
+
+  private static func directContextActions(
     command: String,
     context: CopilotContext,
     smartFiltersEnabled: Bool
   ) -> Set<String> {
-    // Fail closed on negation, conditional and advisory wording, including
-    // corrections later in the request. Confirmation remains mandatory downstream.
-    guard !matches(command, #"\b(?:not|never|don't|dont|cannot|can't|without|avoid|if|whether|should|shouldn't|hypothetical)\b"#)
-    else { return [] }
-
-    if matches(command, #"^(?:draft|write|prepare|compose) (?:me )?(?:a |the )?(?:new )?(?:post|post draft)\b"#) {
-      return ["preparePostDraft"]
-    }
-
     switch context {
     case .post(_, let cid?, _, _, _) where !cid.isEmpty:
       if isDraft(command, subject: "reply") {
@@ -411,7 +600,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
       return action(command, targets: ["this", "it", "this post", "the post"], verbs: [
         "like": "likePost", "unlike": "unlikePost", "repost": "repostPost",
         "unrepost": "unrepostPost", "bookmark": "bookmarkPost", "unbookmark": "unbookmarkPost",
-        "hide": "hidePost", "unhide": "unhidePost"
+        "hide": "hidePost", "unhide": "unhidePost", "report": "reportPost", "delete": "deletePost"
       ])
     case .profile(_, let handle, _):
       return action(command, targets: [
@@ -419,7 +608,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
         "@" + normalized(handle)
       ], verbs: [
         "follow": "followActor", "unfollow": "unfollowActor", "mute": "muteActor",
-        "unmute": "unmuteActor", "block": "blockActor", "unblock": "unblockActor"
+        "unmute": "unmuteActor", "block": "blockActor", "unblock": "unblockActor",
+        "report": "reportActor"
       ])
     case .thread:
       return action(command, targets: ["this", "it", "this thread", "the thread", "this conversation"], verbs: [
@@ -437,6 +627,329 @@ struct CopilotTurnPlan: Equatable, Sendable {
     default:
       return []
     }
+  }
+
+  private static func literalHandleActorAction(command: String, handle: String) -> ActionAuthorization? {
+    let plain = command.replacingOccurrences(of: #"(?:,? please)?[.!?]*$"#, with: "", options: .regularExpression)
+    let actorVerbs: [String: String] = [
+      "follow": "followActor",
+      "unfollow": "unfollowActor",
+      "mute": "muteActor",
+      "unmute": "unmuteActor",
+      "block": "blockActor",
+      "unblock": "unblockActor",
+      "report": "reportActor"
+    ]
+    for (verb, token) in actorVerbs {
+      if plain == "\(verb) @\(handle)" {
+        return ActionAuthorization(
+          actions: [token],
+          targetScope: .discoveredAllowed,
+          pinnedTargetHandle: handle,
+          allowsReadTools: true,
+          preferredReadTools: [.getProfile, .searchProfiles],
+          researchClause: nil,
+          skillOverride: .profileOverview
+        )
+      }
+    }
+
+    let escaped = NSRegularExpression.escapedPattern(for: handle)
+    if matches(plain, #"^add\s+@\#(escaped)\s+to\s+a\s+list$"#) {
+      return ActionAuthorization(
+        actions: ["addActorToList"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: handle,
+        allowsReadTools: true,
+        preferredReadTools: [.getProfile, .searchProfiles],
+        researchClause: nil,
+        skillOverride: .listOrStarterPack
+      )
+    }
+    if matches(plain, #"^add\s+@\#(escaped)\s+to\s+(?:(?:my|the)\s+)?.+\blist\b"#)
+      || matches(plain, #"^add\s+@\#(escaped)\s+to\s+(?:my\s+|the\s+)?list\s+.+"#) {
+      return ActionAuthorization(
+        actions: ["addActorToSpecificList", "addActorToList"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: handle,
+        allowsReadTools: true,
+        preferredReadTools: [.getProfile, .getLists],
+        researchClause: nil,
+        skillOverride: .listOrStarterPack
+      )
+    }
+    return nil
+  }
+
+  private static func compoundResearchAction(
+    command: String,
+    context: CopilotContext,
+    hasLink: Bool,
+    singleHandle: String?,
+    smartFiltersEnabled: Bool
+  ) -> ActionAuthorization? {
+    guard let regex = try? NSRegularExpression(
+      pattern: #"(?:\s*,\s*|\s+)(?:and(?:\s+then)?|then)\s+(?:(?:offer|propose)\s+to\s+|help me\s+|please\s+)?"#
+    ) else { return nil }
+    let ns = command as NSString
+    let allMatches = regex.matches(in: command, range: NSRange(location: 0, length: ns.length))
+    guard let split = allMatches.last else { return nil }
+
+    let researchClause = ns.substring(to: split.range.location).trimmingCharacters(in: .whitespacesAndNewlines)
+    let actionClause = ns.substring(from: split.range.location + split.range.length)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !researchClause.isEmpty, !actionClause.isEmpty else { return nil }
+
+    // The first clause MUST be a genuine read/research request (never a mutating verb).
+    guard matches(
+      researchClause,
+      #"^(?:read|check|find|search|look|summarize|summarise|fetch|open|get|show|browse|review|explore|scan|inspect|pull|see|catch|compare|verify|fact[- ]?check)\b"#
+    ) else { return nil }
+
+    var preferredReads: [ToolKind] = []
+    if hasLink || matches(researchClause, #"\b(?:article|linked|link|web ?page|webpage|url|story)\b"#) {
+      preferredReads.append(.fetchWebPage)
+    }
+
+    // 1. Attached `.post` context-only research-then-act (e.g. "Read the linked article and draft a quote post").
+    if case .post(_, let cid?, _, _, _) = context, !cid.isEmpty {
+      if isDraft(actionClause, subject: "quote(?: post)?") {
+        return ActionAuthorization(
+          actions: ["prepareQuote"],
+          targetScope: .contextOnly,
+          pinnedTargetHandle: nil,
+          allowsReadTools: true,
+          preferredReadTools: preferredReads + [.fetchThread],
+          researchClause: researchClause,
+          skillOverride: .draft
+        )
+      }
+      if isDraft(actionClause, subject: "reply") {
+        return ActionAuthorization(
+          actions: ["prepareReply"],
+          targetScope: .contextOnly,
+          pinnedTargetHandle: nil,
+          allowsReadTools: true,
+          preferredReadTools: preferredReads + [.fetchThread],
+          researchClause: researchClause,
+          skillOverride: .draft
+        )
+      }
+      let directPost = action(actionClause, targets: ["this", "it", "this post", "the post"], verbs: [
+        "like": "likePost", "repost": "repostPost", "bookmark": "bookmarkPost"
+      ])
+      if !directPost.isEmpty {
+        return ActionAuthorization(
+          actions: directPost,
+          targetScope: .contextOnly,
+          pinnedTargetHandle: nil,
+          allowsReadTools: true,
+          preferredReadTools: preferredReads + [.fetchThread],
+          researchClause: researchClause,
+          skillOverride: nil
+        )
+      }
+    }
+
+    // 2. Research-then-draft standalone post (any context).
+    if matches(actionClause, #"^(?:draft|write|prepare|compose)\s+(?:me\s+)?(?:a\s+|the\s+)?(?:new\s+)?(?:post|post draft)\b"#) {
+      return ActionAuthorization(
+        actions: ["preparePostDraft"],
+        targetScope: .contextOnly,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads,
+        researchClause: researchClause,
+        skillOverride: .draft
+      )
+    }
+
+    // 3. Open-discovery constructive/reversible actions ONLY (never destructive/negative).
+    // Strictly reject negative/destructive action clauses under open discovery unless literal @handle pinned.
+    if matches(actionClause, #"^(?:unfollow|mute|unmute|block|unblock|report|hide|unhide|delete|unlike|unrepost|unbookmark|unsave|unpin)\b"#) {
+      if let handle = singleHandle,
+         let actorOnly = literalHandleActorAction(command: actionClause, handle: handle) {
+        return ActionAuthorization(
+          actions: actorOnly.actions,
+          targetScope: .discoveredAllowed,
+          pinnedTargetHandle: handle,
+          allowsReadTools: true,
+          preferredReadTools: preferredReads + actorOnly.preferredReadTools,
+          researchClause: researchClause,
+          skillOverride: actorOnly.skillOverride
+        )
+      }
+      return nil
+    }
+
+    let mentionsFeed = matches(researchClause, #"\bfeeds?\b"#) || matches(actionClause, #"\bfeeds?\b"#)
+    if mentionsFeed, matches(actionClause, #"^pin\b"#) {
+      return ActionAuthorization(
+        actions: ["pinFeed"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: [.searchFeeds, .getFeedPosts] + preferredReads,
+        researchClause: researchClause,
+        skillOverride: .feedOverview
+      )
+    }
+    if mentionsFeed, matches(actionClause, #"^save\b"#) {
+      return ActionAuthorization(
+        actions: ["saveFeed"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: [.searchFeeds, .getFeedPosts] + preferredReads,
+        researchClause: researchClause,
+        skillOverride: .feedOverview
+      )
+    }
+    if matches(actionClause, #"^follow\b"#) {
+      return ActionAuthorization(
+        actions: ["followActor"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: singleHandle,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchProfiles, .getProfile],
+        researchClause: researchClause,
+        skillOverride: nil
+      )
+    }
+    if matches(actionClause, #"^bookmark\b"#) {
+      return ActionAuthorization(
+        actions: ["bookmarkPost"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchPosts, .fetchThread],
+        researchClause: researchClause,
+        skillOverride: nil
+      )
+    }
+    if matches(actionClause, #"^like\b"#) {
+      return ActionAuthorization(
+        actions: ["likePost"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchPosts, .fetchThread],
+        researchClause: researchClause,
+        skillOverride: nil
+      )
+    }
+    if matches(actionClause, #"^repost\b"#) {
+      return ActionAuthorization(
+        actions: ["repostPost"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchPosts, .fetchThread],
+        researchClause: researchClause,
+        skillOverride: nil
+      )
+    }
+    if matches(actionClause, #"^add\b.*\bto\b.*\blist\b"#) {
+      let specific = !matches(actionClause, #"\bto\s+a\s+list\b"#)
+      return ActionAuthorization(
+        actions: specific ? ["addActorToSpecificList", "addActorToList"] : ["addActorToList"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: singleHandle,
+        allowsReadTools: true,
+        preferredReadTools: specific ? [.getProfile, .getLists] : [.getProfile, .searchProfiles],
+        researchClause: researchClause,
+        skillOverride: .listOrStarterPack
+      )
+    }
+    if matches(actionClause, #"^(?:draft|write|prepare|compose)\s+(?:me\s+)?(?:a\s+|the\s+)?quote(?:\s+post)?\b"#) {
+      return ActionAuthorization(
+        actions: ["prepareQuote"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchPosts, .fetchThread],
+        researchClause: researchClause,
+        skillOverride: .draft
+      )
+    }
+    if matches(actionClause, #"^(?:draft|write|prepare|compose)\s+(?:me\s+)?(?:a\s+|the\s+)?reply\b"#) {
+      return ActionAuthorization(
+        actions: ["prepareReply"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads + [.searchPosts, .fetchThread],
+        researchClause: researchClause,
+        skillOverride: .draft
+      )
+    }
+    if smartFiltersEnabled,
+       matches(actionClause, #"^(?:create|make|set up|add)\s+(?:a\s+|me\s+a\s+)?smart\s+filter\b"#) {
+      return ActionAuthorization(
+        actions: ["createSmartFilter"],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: singleHandle,
+        allowsReadTools: true,
+        preferredReadTools: preferredReads,
+        researchClause: researchClause,
+        skillOverride: .draft
+      )
+    }
+    return nil
+  }
+
+  private static func directDiscoveryAction(
+    command: String,
+    context: CopilotContext,
+    singleHandle: String?,
+    smartFiltersEnabled: Bool
+  ) -> ActionAuthorization? {
+    // Flag-gated createSmartFilter.
+    if smartFiltersEnabled,
+       matches(command, #"^(?:create|make|set up|add)\s+(?:a\s+|me\s+a\s+)?smart\s+filter\b"#) {
+      return ActionAuthorization(
+        actions: ["createSmartFilter"],
+        targetScope: singleHandle != nil ? .discoveredAllowed : .contextOnly,
+        pinnedTargetHandle: singleHandle,
+        allowsReadTools: singleHandle != nil,
+        preferredReadTools: singleHandle != nil ? [.getProfile] : [],
+        researchClause: nil,
+        skillOverride: .draft
+      )
+    }
+
+    // Constructive post discovery without "and" (e.g. "Bookmark the Swift 6 post from my timeline").
+    if matches(command, #"^(?:bookmark|like|repost)\s+(?:the\s+|that\s+).+\bpost\b"#) {
+      let token: String
+      if command.hasPrefix("bookmark ") { token = "bookmarkPost" }
+      else if command.hasPrefix("like ") { token = "likePost" }
+      else { token = "repostPost" }
+      let personal = personalTool(command: command, context: context)
+      return ActionAuthorization(
+        actions: [token],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: (personal.map { [$0] } ?? []) + [.searchPosts, .fetchThread],
+        researchClause: command,
+        skillOverride: nil
+      )
+    }
+
+    // Constructive feed discovery without "and" (e.g. "Pin the best Swift feed").
+    if matches(command, #"^(?:pin|save)\s+(?:the\s+|a\s+).+\bfeed\b"#) {
+      let token = command.hasPrefix("pin ") ? "pinFeed" : "saveFeed"
+      return ActionAuthorization(
+        actions: [token],
+        targetScope: .discoveredAllowed,
+        pinnedTargetHandle: nil,
+        allowsReadTools: true,
+        preferredReadTools: [.searchFeeds, .getFeedPosts],
+        researchClause: command,
+        skillOverride: .feedOverview
+      )
+    }
+    return nil
   }
 
   private static func isDraft(_ command: String, subject: String) -> Bool {
