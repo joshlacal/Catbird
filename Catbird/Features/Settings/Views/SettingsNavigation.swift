@@ -32,6 +32,7 @@ struct SettingsDestinationView: View {
         case .originalsOnlyAccounts: OriginalsOnlyAccountsView()
         case .feedLibrary: FeedLibrarySettingsView()
         case .verification: VerificationSettingsView()
+        case .askCatbird: AskCatbirdSettingsView(initialFocus: target.control)
         case .moderation: ModerationSettingsView(initialFocus: target.control)
         case .moderationInbox: ModerationInboxView()
         case .labelers: LabelerSettingsView(initialFocus: target.control)

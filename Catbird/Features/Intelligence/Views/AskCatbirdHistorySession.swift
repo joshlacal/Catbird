@@ -16,13 +16,33 @@ final class AskCatbirdHistorySession {
     var save: (CopilotConversation) async throws -> Void
     var delete: (UUID, String) async throws -> Void
     var clear: (String) async -> Void
+    var summaries: (String, CopilotHistoryFilter) async throws -> [CopilotConversationSummary]
+    var conversation: (UUID, String) async throws -> CopilotConversation?
+
+    init(
+      conversations: @escaping (String) async throws -> [CopilotConversation],
+      save: @escaping (CopilotConversation) async throws -> Void,
+      delete: @escaping (UUID, String) async throws -> Void,
+      clear: @escaping (String) async -> Void,
+      summaries: @escaping (String, CopilotHistoryFilter) async throws -> [CopilotConversationSummary] = { _, _ in [] },
+      conversation: @escaping (UUID, String) async throws -> CopilotConversation? = { _, _ in nil }
+    ) {
+      self.conversations = conversations
+      self.save = save
+      self.delete = delete
+      self.clear = clear
+      self.summaries = summaries
+      self.conversation = conversation
+    }
 
     static var live: Self {
       Self(
         conversations: { try await CopilotHistoryStore.shared.conversations(for: $0) },
         save: { try await CopilotHistoryStore.shared.save($0) },
         delete: { try await CopilotHistoryStore.shared.delete(conversationID: $0, accountDID: $1) },
-        clear: { await CopilotHistoryStore.shared.clear(accountDID: $0) }
+        clear: { await CopilotHistoryStore.shared.clear(accountDID: $0) },
+        summaries: { try await CopilotHistoryStore.shared.summaries(for: $0, filter: $1) },
+        conversation: { try await CopilotHistoryStore.shared.conversation(id: $0, accountDID: $1) }
       )
     }
   }
@@ -31,20 +51,27 @@ final class AskCatbirdHistorySession {
     case load
     case save(CopilotConversation, isMigration: Bool)
     case delete
+    case deleteConversation(UUID)
     case clear
+    case loadSummaries(CopilotHistoryFilter)
+    case openConversation(UUID)
 
     var failurePrefix: String {
       switch self {
       case .load: "Failed to load history"
       case .save(_, let migration): migration ? "Failed to migrate conversation" : "Failed to save conversation"
-      case .delete: "Failed to delete conversation"
+      case .delete, .deleteConversation: "Failed to delete conversation"
       case .clear: "Failed to clear history"
+      case .loadSummaries: "Failed to load conversations"
+      case .openConversation: "Failed to open conversation"
       }
     }
   }
 
   enum Outcome {
     case loaded([CopilotConversation], resetConversation: Bool)
+    case summaries([CopilotConversationSummary])
+    case opened(CopilotConversation?)
     case failed(String)
   }
 
@@ -74,8 +101,26 @@ final class AskCatbirdHistorySession {
         try await store.save(conversation)
       case .delete:
         try await store.delete(identity.conversationID, identity.accountDID)
+      case .deleteConversation(let targetID):
+        try await store.delete(targetID, identity.accountDID)
       case .clear:
         await store.clear(identity.accountDID)
+      case .loadSummaries(let filter):
+        let fetched = try await store.summaries(identity.accountDID, filter)
+        guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }
+        return .summaries(fetched.filter { $0.accountDID == identity.accountDID })
+      case .openConversation(let targetID):
+        let fetched = try await store.conversation(targetID, identity.accountDID)
+        guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }
+        if let fetched, fetched.accountDID != identity.accountDID {
+          return .failed(
+            String(
+              localized: "Cannot load conversation from a different account.",
+              comment: "Error when loading an Ask Catbird conversation belonging to another account."
+            )
+          )
+        }
+        return .opened(fetched)
       }
       guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }
       if case .clear = operation { return .loaded([], resetConversation: true) }
@@ -85,7 +130,14 @@ final class AskCatbirdHistorySession {
         $0.accountDID == identity.accountDID && $0.context.matchesHistoryContext(identity.context)
       }
       let shouldReset: Bool
-      if case .delete = operation { shouldReset = true } else { shouldReset = false }
+      switch operation {
+      case .delete:
+        shouldReset = true
+      case .deleteConversation(let targetID):
+        shouldReset = targetID == identity.conversationID
+      default:
+        shouldReset = false
+      }
       return .loaded(matching, resetConversation: shouldReset)
     } catch {
       guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }

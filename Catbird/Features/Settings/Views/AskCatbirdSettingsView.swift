@@ -1,0 +1,205 @@
+import SwiftUI
+
+struct AskCatbirdSettingsView: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+
+  var initialFocus: SettingsControlID? = nil
+
+  @State private var cloudStatus: CopilotCloudStatus?
+  @State private var routeRevision: Int = 0
+  @State private var showingHistorySheet: Bool = false
+  @State private var openedConversation: CopilotConversation?
+  @State private var confirmingClearAll: Bool = false
+  @State private var errorMessage: String?
+
+  private var settings: AskCatbirdSettings { AskCatbirdSettings.shared }
+
+  private var effectiveRoute: CopilotModelRoute {
+    _ = routeRevision
+    return CopilotRoutePreference().resolvedRoute(for: appState.userDID, cloudStatus: cloudStatus)
+  }
+
+  private var routeBinding: Binding<CopilotModelRoute> {
+    Binding(
+      get: { effectiveRoute },
+      set: { newRoute in
+        guard newRoute == .onDevice || cloudStatus?.isSelectable == true else { return }
+        CopilotRoutePreference().setRoute(newRoute, for: appState.userDID)
+        routeRevision &+= 1
+      }
+    )
+  }
+
+  private var threadSummaryBinding: Binding<Bool> {
+    Binding(
+      get: { settings.showThreadSummarizePill },
+      set: { settings.showThreadSummarizePill = $0 }
+    )
+  }
+
+  private var composerWritingToolsBinding: Binding<Bool> {
+    Binding(
+      get: { settings.showComposerWritingTools },
+      set: { settings.showComposerWritingTools = $0 }
+    )
+  }
+
+  private var catchUpBinding: Binding<Bool> {
+    Binding(
+      get: { settings.offerCatchUpAfterTimeAway },
+      set: { settings.offerCatchUpAfterTimeAway = $0 }
+    )
+  }
+
+  private var modelFootnote: String {
+    if let reason = cloudStatus?.unavailableReason {
+      return reason
+    }
+    guard cloudStatus != nil else {
+      return String(localized: "Checking Private Cloud Compute availability…", comment: "Settings footer while probing Apple Private Cloud Compute.")
+    }
+    return String(
+      localized: "Private Cloud Compute is the default when available and uses larger Apple models for deeper research; Apple states requests are not stored or accessible to Apple. On Device runs privately on this device and works offline.",
+      comment: "Settings footer explaining Ask Catbird model routing and Apple privacy guarantees."
+    )
+  }
+
+  var body: some View {
+    SettingsFocusedForm(initialFocus: initialFocus) {
+      SettingsScopeSection(scope: "Current account on this device")
+
+      if let errorMessage {
+        Section {
+          AskCatbirdNotice(
+            text: errorMessage,
+            icon: "exclamationmark.triangle.fill",
+            tone: .danger,
+            onDismiss: { self.errorMessage = nil }
+          )
+        }
+      }
+
+      Section {
+        Picker("Default Model", selection: routeBinding) {
+          Label("Private Cloud Compute", systemImage: "lock.icloud")
+            .tag(CopilotModelRoute.privateCloudCompute)
+            .selectionDisabled(cloudStatus?.isSelectable != true)
+          Label("On Device", systemImage: "iphone")
+            .tag(CopilotModelRoute.onDevice)
+        }
+        .settingsControl(.init(rawValue: "askCatbird.modelRoute"))
+      } header: {
+        Text("Model")
+      } footer: {
+        Text(modelFootnote)
+      }
+
+      Section {
+        Toggle("Long-Thread Summary Pill", isOn: threadSummaryBinding)
+          .settingsControl(.init(rawValue: "askCatbird.threadSummarizePill"))
+
+        Toggle("Composer Writing Tools", isOn: composerWritingToolsBinding)
+          .settingsControl(.init(rawValue: "askCatbird.composerWritingTools"))
+
+        Toggle("Catch-Up Prompt After Time Away", isOn: catchUpBinding)
+          .settingsControl(.init(rawValue: "askCatbird.catchUpPrompt"))
+      } header: {
+        Text("Quiet Assists")
+      } footer: {
+        Text("Optional prompts stay out of the way until you ask. Ask Catbird only reads public Bluesky content and your saved lists or bookmarks when you ask—never private messages, Circles, or moderation lists.")
+      }
+
+      Section {
+        Button {
+          showingHistorySheet = true
+        } label: {
+          HStack(spacing: Space.md) {
+            Label("Browse All Conversations", systemImage: "clock.arrow.circlepath")
+              .foregroundStyle(theme.text(.primary))
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.forward")
+              .appFont(AppTextRole.footnote.weight(.semibold))
+              .foregroundStyle(theme.text(.tertiary))
+              .accessibilityHidden(true)
+          }
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsControl(.init(rawValue: "askCatbird.history"))
+
+        Button(role: .destructive) {
+          confirmingClearAll = true
+        } label: {
+          Label("Clear All History", systemImage: "trash")
+            .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+        }
+        .settingsControl(.init(rawValue: "askCatbird.clearHistory"))
+      } header: {
+        Text("History")
+      } footer: {
+        Text("Saved conversations stay on this device and are kept separate for each account.")
+      }
+    }
+    .navigationTitle("Ask Catbird")
+    .platformInlineNavigationTitle()
+    .task(id: appState.userDID) {
+      routeRevision &+= 1
+      cloudStatus = await CopilotCloudStatus.current()
+    }
+    .sheet(isPresented: $showingHistorySheet) {
+      AskCatbirdHistorySheet(
+        accountDID: appState.userDID,
+        onSelect: { conversationID in
+          Task { await openConversation(id: conversationID) }
+        },
+        onDelete: { conversationID in
+          try? await CopilotHistoryStore.shared.delete(
+            conversationID: conversationID,
+            accountDID: appState.userDID
+          )
+        },
+        onClearAll: {
+          await CopilotHistoryStore.shared.clear(accountDID: appState.userDID)
+        }
+      )
+    }
+    .sheet(item: $openedConversation) { conversation in
+      CatbirdCopilotSheet(
+        context: conversation.context,
+        initialConversation: conversation
+      )
+      .catbirdSheetChrome(detents: [.medium, .large])
+    }
+    .confirmationDialog(
+      "Clear All Ask Catbird History?",
+      isPresented: $confirmingClearAll,
+      titleVisibility: .visible
+    ) {
+      Button("Clear All History", role: .destructive) {
+        Task {
+          await CopilotHistoryStore.shared.clear(accountDID: appState.userDID)
+          appState.toastManager.show(ToastItem(message: "Cleared Ask Catbird history", icon: "trash"))
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This deletes every saved Ask Catbird conversation for this account.")
+    }
+  }
+
+  @MainActor
+  private func openConversation(id: UUID) async {
+    let did = appState.userDID
+    guard !did.isEmpty else { return }
+    do {
+      if let conversation = try await CopilotHistoryStore.shared.conversation(id: id, accountDID: did),
+         conversation.accountDID == appState.userDID {
+        openedConversation = conversation
+      }
+    } catch {
+      errorMessage = error.localizedDescription
+    }
+  }
+}

@@ -9,6 +9,7 @@ struct CatbirdCopilotSheet: View {
 
     let context: CopilotContext
     let contextPreview: AskCatbirdContextPreview?
+    let initialConversation: CopilotConversation?
     let imageModerationSource: CopilotImageModerationSource?
     var onConfirmedAction: ((CopilotProposal) async throws -> Void)?
     var onDedicatedAction: ((CopilotProposal) -> Void)?
@@ -34,7 +35,7 @@ struct CatbirdCopilotSheet: View {
     @State private var routePreferenceRevision: Int = 0
     @State private var cloudStatus: CopilotCloudStatus?
     @State private var cloudStatusTask: Task<CopilotCloudStatus, Never>?
-    @State private var confirmingClearAll: Bool = false
+    @State private var showingHistorySheet: Bool = false
     @State private var exactContextConversations: [CopilotConversation] = []
     @State private var navigationPath = NavigationPath()
     @State private var selectedTab: Int = 0
@@ -49,17 +50,19 @@ struct CatbirdCopilotSheet: View {
     init(
         context: CopilotContext,
         contextPreview: AskCatbirdContextPreview? = nil,
+        initialConversation: CopilotConversation? = nil,
         imageModerationSource: CopilotImageModerationSource? = nil,
         onConfirmedAction: ((CopilotProposal) async throws -> Void)? = nil,
         onDedicatedAction: ((CopilotProposal) -> Void)? = nil
     ) {
         self.context = context
         self.contextPreview = contextPreview
+        self.initialConversation = initialConversation
         self.imageModerationSource = imageModerationSource
         self.onConfirmedAction = onConfirmedAction
         self.onDedicatedAction = onDedicatedAction
-        self._activeContext = State(initialValue: context)
-        self._activeContextPreview = State(initialValue: contextPreview)
+        self._activeContext = State(initialValue: initialConversation?.context ?? context)
+        self._activeContextPreview = State(initialValue: initialConversation == nil ? contextPreview : nil)
     }
 
     private var hasUnresolvedProposal: Bool {
@@ -282,32 +285,60 @@ struct CatbirdCopilotSheet: View {
                     AskCatbirdRoutePicker(route: routeSelection, cloudStatus: cloudStatus, isDisabled: isResponding)
                 }
 
+                if !turns.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            startNewChat()
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel("New Chat")
+                        .accessibilityIdentifier("ask-catbird-new-chat")
+                    }
+                }
+
                 ToolbarItem(placement: .primaryAction) {
-                    historyMenu
+                    Button {
+                        showingHistorySheet = true
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    .accessibilityLabel("Conversation History")
+                    .accessibilityIdentifier("ask-catbird-history")
                 }
             }
             .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
                 clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
                 refreshAvailability()
                 stopGeneration(restorePrompt: false)
-                activeContext = context
-                activeContextPreview = contextPreview
                 prompt = ""
                 selectedImageID = nil
                 lastRecoveryState = nil
                 let did = appState.userDID
-                conversationID = UUID()
                 conversationAccountDID = did
                 routePreferenceRevision &+= 1
                 startCloudStatusRefresh()
-                historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                turns = []
                 isExecutingProposal = false
                 exactContextConversations = []
                 errorMessage = nil
                 successMessage = nil
                 contextTrimmedNotice = nil
-                await loadInitialConversation(for: did)
+
+                if let initialConversation, initialConversation.accountDID == did {
+                    activeContext = initialConversation.context
+                    activeContextPreview = initialConversation.context == context ? contextPreview : nil
+                    conversationID = initialConversation.id
+                    turns = initialConversation.turns
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                } else {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = []
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    await loadInitialConversation(for: did)
+                }
+
                 if #available(iOS 26.0, macOS 26.0, *) {
                     await appState.blueskyAgent.prewarm(client: appState.atProtoClient)
                 }
@@ -322,17 +353,23 @@ struct CatbirdCopilotSheet: View {
                 historySession.invalidate()
                 stopGeneration(restorePrompt: false)
             }
-            .confirmationDialog(
-                "Clear All Ask Catbird History?",
-                isPresented: $confirmingClearAll,
-                titleVisibility: .visible
-            ) {
-                Button("Clear All History", role: .destructive) {
-                    Task { await clearAllHistory() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This deletes every saved Ask Catbird conversation for this account.")
+            .sheet(isPresented: $showingHistorySheet) {
+                AskCatbirdHistorySheet(
+                    accountDID: conversationAccountDID,
+                    activeConversationID: turns.isEmpty ? nil : conversationID,
+                    loadSummaries: { filter in
+                        try await fetchHistorySummaries(filter: filter)
+                    },
+                    onSelect: { selectedID in
+                        Task { await openHistoryConversation(id: selectedID) }
+                    },
+                    onDelete: { deletedID in
+                        await deleteHistoryConversation(id: deletedID)
+                    },
+                    onClearAll: {
+                        await clearAllHistory()
+                    }
+                )
             }
         }
     }
@@ -374,53 +411,6 @@ struct CatbirdCopilotSheet: View {
     private func refreshAvailability() {
         CopilotAvailability.refresh()
         imageUnavailableReason = CopilotImageSupport.unavailableReason()
-    }
-
-    // MARK: - Menus
-
-    private var historyMenu: some View {
-        Menu {
-            Button {
-                startNewChat()
-            } label: {
-                Label("New Chat", systemImage: "square.and.pencil")
-            }
-
-            if !exactContextConversations.isEmpty {
-                Section("Conversations for this context") {
-                    ForEach(exactContextConversations) { conv in
-                        Button {
-                            Task { await loadConversation(conv) }
-                        } label: {
-                            HStack {
-                                Text(conversationTitle(for: conv))
-                                if conv.id == conversationID {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Button(role: .destructive) {
-                    Task { await deleteCurrentConversation() }
-                } label: {
-                    Label("Delete Conversation", systemImage: "trash")
-                }
-                .disabled(turns.isEmpty)
-
-                Button(role: .destructive) {
-                    confirmingClearAll = true
-                } label: {
-                    Label("Clear All History", systemImage: "trash.fill")
-                }
-            }
-        } label: {
-            Image(systemName: "clock.arrow.circlepath")
-        }
-        .accessibilityLabel("Conversation History")
     }
 
     // MARK: - Sources & Proposals
@@ -945,10 +935,21 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func loadConversation(_ conversation: CopilotConversation) async {
+    private func loadConversation(_ conversation: CopilotConversation, allowContextSwitch: Bool = false) async {
         guard !Task.isCancelled, activeHistoryIdentity != nil else { return }
-        guard conversation.accountDID == appState.userDID, conversation.accountDID == conversationAccountDID,
-            conversation.context.matchesHistoryContext(activeContext) else {
+        guard conversation.accountDID == appState.userDID, conversation.accountDID == conversationAccountDID else {
+            errorMessage = String(localized: "Cannot load conversation from a different account.", comment: "Error when loading an Ask Catbird conversation belonging to another account.")
+            return
+        }
+        let targetContext: CopilotContext
+        let needsMigration: Bool
+        if conversation.context.matchesHistoryContext(activeContext) {
+            targetContext = activeContext
+            needsMigration = conversation.context != activeContext
+        } else if allowContextSwitch {
+            targetContext = conversation.context
+            needsMigration = false
+        } else {
             errorMessage = String(localized: "Cannot load conversation from a different account.", comment: "Error when loading an Ask Catbird conversation belonging to another account.")
             return
         }
@@ -956,26 +957,71 @@ struct CatbirdCopilotSheet: View {
         prompt = ""
         selectedImageID = nil
         lastRecoveryState = nil
+        activeContext = targetContext
+        activeContextPreview = targetContext == context ? contextPreview : nil
         conversationID = conversation.id
         conversationAccountDID = conversation.accountDID
-        historySession.activate(accountDID: conversation.accountDID, context: activeContext, conversationID: conversation.id)
+        historySession.activate(accountDID: conversation.accountDID, context: targetContext, conversationID: conversation.id)
         turns = conversation.turns
         isExecutingProposal = false
         errorMessage = nil
         successMessage = nil
         contextTrimmedNotice = nil
 
-        if conversation.context != activeContext && conversation.context.matchesHistoryContext(activeContext) {
+        if needsMigration {
             let migrated = CopilotConversation(
                 id: conversation.id,
                 accountDID: conversation.accountDID,
-                context: activeContext,
+                context: targetContext,
                 turns: conversation.turns,
                 updatedAt: conversation.updatedAt
             )
             guard let identity = activeHistoryIdentity else { return }
             await performHistory(.save(migrated, isMigration: true), identity: identity)
         }
+    }
+
+    @MainActor
+    private func fetchHistorySummaries(filter: CopilotHistoryFilter) async throws -> [CopilotConversationSummary]? {
+        guard let identity = activeHistoryIdentity else { return nil }
+        let outcome = await historySession.perform(.loadSummaries(filter), identity: identity, store: .live,
+            activeAccountDID: { appState.userDID })
+        guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return nil }
+        switch outcome {
+        case .summaries(let summaries):
+            return summaries
+        case .failed(let message):
+            throw NSError(domain: "AskCatbirdHistory", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        case .loaded, .opened, nil:
+            return nil
+        }
+    }
+
+    @MainActor
+    private func openHistoryConversation(id: UUID) async {
+        guard let identity = activeHistoryIdentity else { return }
+        let outcome = await historySession.perform(.openConversation(id), identity: identity, store: .live,
+            activeAccountDID: { appState.userDID })
+        guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+        switch outcome {
+        case .opened(let conversation?):
+            await loadConversation(conversation, allowContextSwitch: true)
+        case .opened(nil):
+            errorMessage = String(localized: "This conversation could not be found.", comment: "Error when a selected Ask Catbird conversation no longer exists.")
+        case .failed(let message):
+            errorMessage = message
+        case .loaded, .summaries, nil:
+            break
+        }
+    }
+
+    @MainActor
+    private func deleteHistoryConversation(id: UUID) async {
+        guard let identity = activeHistoryIdentity else { return }
+        if id == conversationID {
+            stopGeneration(restorePrompt: false)
+        }
+        await performHistory(.deleteConversation(id), identity: identity)
     }
 
     private var activeHistoryIdentity: AskCatbirdHistorySession.Identity? {
@@ -999,15 +1045,8 @@ struct CatbirdCopilotSheet: View {
             exactContextConversations = conversations
             if reset { startNewChat() }
         case .failed(let message): errorMessage = message
-        case nil: break
+        case .summaries, .opened, nil: break
         }
-    }
-
-    @MainActor
-    private func deleteCurrentConversation() async {
-        guard let identity = activeHistoryIdentity else { return }
-        stopGeneration(restorePrompt: false)
-        await performHistory(.delete, identity: identity)
     }
 
     @MainActor
@@ -1029,7 +1068,7 @@ struct CatbirdCopilotSheet: View {
             exactContextConversations = conversations
             if turns.isEmpty, let latest = conversations.first { await loadConversation(latest) }
         case .failed(let message): errorMessage = message
-        case nil: break
+        case .summaries, .opened, nil: break
         }
     }
 
