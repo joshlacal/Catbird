@@ -1,5 +1,20 @@
 import Foundation
 
+enum CopilotContextKind: String, Codable, Hashable, CaseIterable, Sendable {
+    case general
+    case post
+    case thread
+    case profile
+    case feed
+    case topic
+    case search
+    case list
+    case starterPack
+    case bookmarks
+    case notifications
+    case smartFilter
+}
+
 enum CopilotContext: Codable, Hashable, Sendable {
     case topic(name: String, description: String?, link: String)
     case post(uri: String, cid: String?, authorDID: String, text: String, evidence: CopilotPostEvidence? = nil)
@@ -55,6 +70,89 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return self == other
         }
     }
+
+    var kind: CopilotContextKind {
+        switch self {
+        case .topic: .topic
+        case .post: .post
+        case .thread: .thread
+        case .profile: .profile
+        case .feed: .feed
+        case .search: .search
+        case .smartFilter: .smartFilter
+        }
+    }
+
+    /// Stable identity key used to index conversations by context. Legacy `.post(cid: nil)`
+    /// and live `.post(cid: ...)` intentionally share the same key so `matchesHistoryContext`
+    /// can reconcile them cleanly.
+    var contextKey: String {
+        switch self {
+        case .topic(let name, _, let link):
+            return "topic:\(link)|\(name)"
+        case .post(let uri, _, let authorDID, _, _):
+            return "post:\(uri)|\(authorDID)"
+        case .thread(let anchorURI):
+            return "thread:\(anchorURI)"
+        case .profile(let did, _, _):
+            return "profile:\(did)"
+        case .feed(let uri, let name):
+            return "feed:\(uri ?? "home:\(name)")"
+        case .search(let query):
+            return "search:\(query)"
+        case .smartFilter(let id, _):
+            return "smartFilter:\(id.uuidString)"
+        }
+    }
+
+    var contextTitle: String {
+        switch self {
+        case .topic(let name, _, _):
+            return name
+        case .post(_, _, _, let text, let evidence):
+            if let handle = evidence?.selectedPost.authorHandle, !handle.isEmpty {
+                return "Post by @\(handle)"
+            }
+            let cleaned = text
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.isEmpty { return "Post" }
+            return cleaned.count <= 48 ? cleaned : String(cleaned.prefix(48)) + "…"
+        case .thread:
+            return "Thread"
+        case .profile(_, let handle, let displayName):
+            if let displayName, !displayName.isEmpty {
+                return "\(displayName) (@\(handle))"
+            }
+            return "@\(handle)"
+        case .feed(_, let name):
+            return name
+        case .search(let query):
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Search" : "Search: \(trimmed)"
+        case .smartFilter(_, let name):
+            return name
+        }
+    }
+}
+
+struct CopilotConversationSummary: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let accountDID: String
+    let contextKind: CopilotContextKind
+    let contextTitle: String
+    let title: String
+    let snippet: String
+    let turnCount: Int
+    let lastRoute: CopilotModelRoute?
+    let updatedAt: Date
+}
+
+enum CopilotHistoryFilter: Equatable, Sendable {
+    case all
+    case matchingContext(CopilotContext)
+    case kind(CopilotContextKind)
+    case search(query: String, kind: CopilotContextKind?)
 }
 
 struct CopilotImageCandidate: Codable, Hashable, Identifiable, Sendable {
