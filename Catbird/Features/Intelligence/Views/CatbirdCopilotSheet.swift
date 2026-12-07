@@ -2020,33 +2020,33 @@ enum AskCatbirdHostCallbackPolicy {
     }
 }
 
-/// Presentation only: stored and streamed model text retains its original identity and offsets.
 /// Pins chrome to the top or bottom edge of the transcript. On iOS 26 and macOS
 /// 26 it is a safe-area bar, so the scroll edge effect softens the answer text
 /// that scrolls beneath the glass context chip and composer instead of showing it
 /// through them at full contrast.
 struct AskCatbirdEdgeBar<Bar: View>: ViewModifier {
     let edge: VerticalEdge
-    let bar: Bar
+    let chrome: Bar
 
     init(edge: VerticalEdge, @ViewBuilder bar: () -> Bar) {
         self.edge = edge
-        self.bar = bar()
+        chrome = bar()
     }
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, macOS 26.0, *) {
-            content.safeAreaBar(edge: edge, spacing: 0) { bar }
+            content.safeAreaBar(edge: edge, spacing: 0) { chrome }
         } else {
-            content.safeAreaInset(edge: edge, spacing: 0) { bar }
+            content.safeAreaInset(edge: edge, spacing: 0) { chrome }
         }
         #else
-        content.safeAreaInset(edge: edge, spacing: 0) { bar }
+        content.safeAreaInset(edge: edge, spacing: 0) { chrome }
         #endif
     }
 }
 
+/// Presentation only: stored and streamed model text retains its original identity and offsets.
 enum CopilotReferencePresentation {
     /// Older conversations can contain machine identifiers as source labels.
     /// Keep the URI for navigation, but never use it as the visible fallback.
