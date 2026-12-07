@@ -55,6 +55,11 @@ struct ThreadView: View {
         .onAppear {
             updateInspectorOffer()
         }
+        .onDisappear {
+            if sceneContext?.inspectorOfferedContext?.context == .thread(anchorURI: postURI.uriString()) {
+                sceneContext?.inspectorOfferedContext = nil
+            }
+        }
         .onChange(of: circleUnavailable) { _, _ in
             updateInspectorOffer()
         }

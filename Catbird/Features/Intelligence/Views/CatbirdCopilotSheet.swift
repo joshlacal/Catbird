@@ -23,6 +23,7 @@ struct CatbirdCopilotSheet: View {
     @State private var activeContext: CopilotContext
     @State private var activeContextPreview: AskCatbirdContextPreview?
     @State private var dismissedOfferContext: CopilotContext?
+    @State private var loadedSessionKey: LoadedSessionKey?
     @State private var conversationID: UUID = UUID()
     @State private var conversationAccountDID: String = ""
     @State private var turns: [CopilotStoredTurn] = []
@@ -85,10 +86,7 @@ struct CatbirdCopilotSheet: View {
     }
 
     private var canExpandPostToThread: Bool {
-        if case .post(_, _, _, _, let evidence) = activeContext {
-            return evidence?.selectedPost.replyToURI != nil
-        }
-        return false
+        AskCatbirdHostCallbackPolicy.threadAnchorURI(for: activeContext) != nil
     }
 
     private var visibleInspectorOffer: (context: CopilotContext, preview: AskCatbirdContextPreview?)? {
@@ -383,57 +381,63 @@ struct CatbirdCopilotSheet: View {
                 requestID: requestID,
                 clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
                 refreshAvailability()
-                stopGeneration(restorePrompt: false)
-                prompt = ""
-                selectedImageID = nil
-                lastRecoveryState = nil
-                dismissedOfferContext = nil
                 let did = appState.userDID
-                conversationAccountDID = did
-                routePreferenceRevision &+= 1
-                startCloudStatusRefresh()
-                isExecutingProposal = false
-                exactContextConversations = []
-                errorMessage = nil
-                successMessage = nil
-                contextTrimmedNotice = nil
+                let sessionKey = LoadedSessionKey(accountDID: did, context: context, requestID: requestID)
+                let isSameSession = loadedSessionKey == sessionKey && conversationAccountDID == did
 
-                let trimmedInitialPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !seedTurns.isEmpty {
-                    activeContext = context
-                    activeContextPreview = contextPreview
-                    conversationID = UUID()
-                    turns = seedTurns
-                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                    await persistCurrentConversation()
-                    composerFocusRequestID &+= 1
-                } else if let initialConversation, initialConversation.accountDID == did {
-                    activeContext = initialConversation.context
-                    activeContextPreview = initialConversation.context == context ? contextPreview : nil
-                    conversationID = initialConversation.id
-                    turns = initialConversation.turns
-                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                } else if !trimmedInitialPrompt.isEmpty {
-                    activeContext = context
-                    activeContextPreview = contextPreview
-                    conversationID = UUID()
-                    turns = []
-                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                    if autoSend {
-                        await send(promptText: trimmedInitialPrompt)
-                    } else {
-                        await loadInitialConversation(for: did)
-                        prompt = trimmedInitialPrompt
+                if !isSameSession {
+                    loadedSessionKey = sessionKey
+                    stopGeneration(restorePrompt: false)
+                    prompt = ""
+                    selectedImageID = nil
+                    lastRecoveryState = nil
+                    dismissedOfferContext = nil
+                    conversationAccountDID = did
+                    routePreferenceRevision &+= 1
+                    startCloudStatusRefresh()
+                    isExecutingProposal = false
+                    exactContextConversations = []
+                    errorMessage = nil
+                    successMessage = nil
+                    contextTrimmedNotice = nil
+
+                    let trimmedInitialPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !seedTurns.isEmpty {
+                        activeContext = context
+                        activeContextPreview = contextPreview
+                        conversationID = UUID()
+                        turns = seedTurns
+                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                        await persistCurrentConversation()
                         composerFocusRequestID &+= 1
-                    }
-                } else {
-                    activeContext = context
-                    activeContextPreview = contextPreview
-                    conversationID = UUID()
-                    turns = []
-                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                    if activeContext != .general {
-                        await loadInitialConversation(for: did)
+                    } else if let initialConversation, initialConversation.accountDID == did {
+                        activeContext = initialConversation.context
+                        activeContextPreview = initialConversation.context == context ? contextPreview : nil
+                        conversationID = initialConversation.id
+                        turns = initialConversation.turns
+                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    } else if !trimmedInitialPrompt.isEmpty {
+                        activeContext = context
+                        activeContextPreview = contextPreview
+                        conversationID = UUID()
+                        turns = []
+                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                        if autoSend {
+                            await send(promptText: trimmedInitialPrompt)
+                        } else {
+                            await loadInitialConversation(for: did)
+                            prompt = trimmedInitialPrompt
+                            composerFocusRequestID &+= 1
+                        }
+                    } else {
+                        activeContext = context
+                        activeContextPreview = contextPreview
+                        conversationID = UUID()
+                        turns = []
+                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                        if activeContext != .general {
+                            await loadInitialConversation(for: did)
+                        }
                     }
                 }
 
@@ -510,6 +514,12 @@ struct CatbirdCopilotSheet: View {
         let clientID: ObjectIdentifier?
     }
 
+    private struct LoadedSessionKey: Equatable {
+        let accountDID: String
+        let context: CopilotContext
+        let requestID: UUID?
+    }
+
     private func refreshAvailability() {
         CopilotAvailability.refresh()
         imageUnavailableReason = CopilotImageSupport.unavailableReason()
@@ -560,13 +570,14 @@ struct CatbirdCopilotSheet: View {
     }
 
     private func expandActivePostToThread() {
-        guard case .post(let uri, _, _, let text, let evidence) = activeContext else { return }
+        guard case .post(_, _, _, let text, let evidence) = activeContext,
+              let targetURI = AskCatbirdHostCallbackPolicy.threadAnchorURI(for: activeContext) else { return }
         let preview = AskCatbirdContextPreview(
             avatarURL: evidence?.selectedPost.authorAvatarURL,
             subtitle: evidence?.selectedPost.authorHandle.map { "@\($0)" },
             excerpt: evidence?.selectedPost.text ?? text
         )
-        switchContext(to: .thread(anchorURI: uri), preview: preview)
+        switchContext(to: .thread(anchorURI: targetURI), preview: preview)
     }
 
     private func switchContext(to newContext: CopilotContext, preview: AskCatbirdContextPreview?) {
@@ -1264,6 +1275,16 @@ struct CatbirdCopilotSheet: View {
 enum AskCatbirdHostCallbackPolicy {
     static func permitsHostCallback(initialContext: CopilotContext, activeContext: CopilotContext) -> Bool {
         activeContext.matchesHistoryContext(initialContext)
+    }
+
+    /// Resolves the canonical thread root URI when expanding a reply post context to its full thread.
+    static func threadAnchorURI(for context: CopilotContext) -> String? {
+        guard case .post(let uri, _, _, _, let evidence) = context,
+              let selected = evidence?.selectedPost,
+              selected.replyToURI != nil || selected.rootURI != nil else {
+            return nil
+        }
+        return selected.rootURI ?? uri
     }
 }
 

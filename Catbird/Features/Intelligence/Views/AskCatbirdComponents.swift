@@ -369,25 +369,35 @@ struct AskCatbirdContextCard: View {
         did: post.authorDID,
         lineLimit: isTextExpanded ? 1000 : 3,
         footer: {
-          VStack(alignment: .leading, spacing: Space.xs) {
-            attachmentLabel
-            HStack(spacing: Space.sm) {
-              expandButton
-              if let onExpandToThread {
-                Button {
-                  onExpandToThread()
-                } label: {
-                  Label("Expand to full thread", systemImage: "bubble.left.and.bubble.right")
-                }
-                .buttonStyle(.catbird(.tonal, size: .sm))
-                .accessibilityIdentifier("ask-catbird-expand-thread")
-              }
-            }
-          }
+          attachmentLabel
         }
       )
+      if (!presentation.excerpt.isEmpty && !dynamicTypeSize.isAccessibilitySize) || onExpandToThread != nil {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Space.sm) {
+            postCardActionButtons
+          }
+          VStack(alignment: .leading, spacing: Space.xs) {
+            postCardActionButtons
+          }
+        }
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder
+  private var postCardActionButtons: some View {
+    expandButton
+    if let onExpandToThread {
+      Button {
+        onExpandToThread()
+      } label: {
+        Label("Expand to full thread", systemImage: "bubble.left.and.bubble.right")
+      }
+      .buttonStyle(.catbird(.tonal, size: .sm))
+      .accessibilityIdentifier("ask-catbird-expand-thread")
+    }
   }
 
   private var panelBody: some View {

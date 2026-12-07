@@ -184,4 +184,42 @@ struct AskCatbirdChatSurfaceTests {
     #expect(generalStarters.contains { !$0.sendsImmediately })
     #expect(generalStarters.contains { $0.sendsImmediately })
   }
+
+  @Test("Expanding a reply post resolves canonical rootURI instead of reply URI")
+  func expandPostToThreadUsesRootURI() {
+    let replyURI = "at://did:plc:bob/app.bsky.feed.post/reply1"
+    let rootURI = "at://did:plc:alice/app.bsky.feed.post/root1"
+
+    let replyWithRoot = CopilotPostEvidence(
+      selectedPost: CopilotPostEvidence.Post(
+        uri: replyURI,
+        authorDID: "did:plc:bob",
+        text: "Replying",
+        replyToURI: rootURI,
+        rootURI: rootURI
+      ),
+      quotedPosts: [],
+      coverage: []
+    )
+    let standalonePost = CopilotPostEvidence(
+      selectedPost: CopilotPostEvidence.Post(
+        uri: rootURI,
+        authorDID: "did:plc:alice",
+        text: "Root"
+      ),
+      quotedPosts: [],
+      coverage: []
+    )
+
+    #expect(
+      AskCatbirdHostCallbackPolicy.threadAnchorURI(
+        for: .post(uri: replyURI, cid: nil, authorDID: "did:plc:bob", text: "Replying", evidence: replyWithRoot)
+      ) == rootURI
+    )
+    #expect(
+      AskCatbirdHostCallbackPolicy.threadAnchorURI(
+        for: .post(uri: rootURI, cid: nil, authorDID: "did:plc:alice", text: "Root", evidence: standalonePost)
+      ) == nil
+    )
+  }
 }
