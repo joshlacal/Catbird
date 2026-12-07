@@ -70,6 +70,8 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification:
       return .screen(.feedsDiscovery)
+    case .askCatbird:
+      return .screen(.askCatbird)
     case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
@@ -106,6 +108,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
 
   static func symbol(for screen: SettingsScreenID) -> String {
     if screen == .messages { return "bubble.left.and.bubble.right" }
+    if screen == .askCatbird { return "sparkles" }
     switch family(for: screen) {
     case .account: return "person.fill"
     case .privacy: return "hand.raised.fill"
@@ -127,7 +130,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: return .privacy
     case .notifications, .activitySubscriptions: return .notifications
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: return .feeds
+         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
     case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language

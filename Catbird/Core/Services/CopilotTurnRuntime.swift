@@ -136,5 +136,18 @@ struct CopilotTurnHooks: Sendable {
   let runtime: CopilotTurnRuntime
   let read: @Sendable (ATProtoClient, CopilotContext) async throws -> Material
   let loadImage: @Sendable (URL) async throws -> CGImage
+  let onToolContext: (@Sendable (ToolContext) async throws -> Void)?
+
+  init(
+    runtime: CopilotTurnRuntime,
+    read: @escaping @Sendable (ATProtoClient, CopilotContext) async throws -> Material,
+    loadImage: @escaping @Sendable (URL) async throws -> CGImage,
+    onToolContext: (@Sendable (ToolContext) async throws -> Void)? = nil
+  ) {
+    self.runtime = runtime
+    self.read = read
+    self.loadImage = loadImage
+    self.onToolContext = onToolContext
+  }
 }
 #endif

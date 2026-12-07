@@ -313,6 +313,7 @@ struct SettingsView: View {
         case .notifications: String(localized: "Push alerts and what you hear about", comment: "Settings home row summary.")
         case .messages: String(localized: "Encrypted chat, backup, and who can message you", comment: "Settings home row summary.")
         case .feedsDiscovery: String(localized: "Your feeds, filters, threads, and discovery", comment: "Settings home row summary.")
+        case .askCatbird: String(localized: "Model preference, writing tools, and chat history", comment: "Settings home row summary.")
         case .moderation: String(localized: "Inbox, muted and blocked, sensitive content", comment: "Settings home row summary.")
         case .mediaLinks: String(localized: "Autoplay, in-app links, embedded players", comment: "Settings home row summary.")
         case .language: String(localized: "App language and languages you read", comment: "Settings home row summary.")
@@ -326,6 +327,7 @@ struct SettingsView: View {
 
     private func symbol(for screen: SettingsScreenID) -> String {
         if screen == .messages { return "bubble.left.and.bubble.right" }
+        if screen == .askCatbird { return "sparkles" }
         return switch family(for: screen) {
         case .account: "person.fill"
         case .privacy: "hand.raised.fill"
@@ -345,7 +347,7 @@ struct SettingsView: View {
         case .accountSecurity, .accountDetails, .automationLabel: .account
         case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
         case .notifications, .activitySubscriptions: .notifications
-        case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: .feeds
+        case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: .feeds
         case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: .moderation
         case .mediaLinks, .externalMedia: .media
         case .language: .language

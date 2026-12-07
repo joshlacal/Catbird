@@ -471,15 +471,24 @@ struct ThreadAnchorPostView: View {
   }
 
   var body: some View {
-    ThreadViewMainPostView(
-      post: post,
-      showLine: false,
-      path: $path,
-      appState: appState,
-      visibilityContext: visibilityContext,
-      opThreadPostIndex: opThreadPostIndex,
-      opThreadPostCount: opThreadPostCount
-    )
+    VStack(alignment: .leading, spacing: 0) {
+      ThreadViewMainPostView(
+        post: post,
+        showLine: false,
+        path: $path,
+        appState: appState,
+        visibilityContext: visibilityContext,
+        opThreadPostIndex: opThreadPostIndex,
+        opThreadPostCount: opThreadPostCount
+      )
+
+      AskCatbirdThreadDigestCard(
+        post: post.value,
+        visibilityContext: visibilityContext,
+        opThreadPostCount: opThreadPostCount,
+        path: $path
+      )
+    }
     .padding(.horizontal, ThreadReplyGeometry.rowInset - ThreadReplyGeometry.postAvatarLeadingInset)
     .padding(.top, ThreadReplyGeometry.anchorAvatarTop)
     .padding(.bottom, ThreadReplyGeometry.postAvatarLeadingInset)

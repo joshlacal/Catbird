@@ -104,6 +104,15 @@ struct AdaptiveDetailLayout: Equatable {
 
   var fitsTwoPanes: Bool { width >= Self.minimumSplitWidth }
 
+  /// Wide iPadOS scenes (`regular` horizontal size class and at least `minimumSplitWidth`)
+  /// host Ask Catbird in a native trailing `.inspector`; narrower scenes use a modal `.sheet`.
+  static func usesCopilotInspector(
+    horizontalSizeClass: UserInterfaceSizeClass?,
+    width: CGFloat
+  ) -> Bool {
+    horizontalSizeClass == .regular && width.isFinite && width >= Self.minimumSplitWidth
+  }
+
   private var centredFold: CGRect? {
     guard let fold, Self.isCentredFold(fold, in: width) else { return nil }
     return fold

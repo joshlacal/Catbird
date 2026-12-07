@@ -18,6 +18,7 @@ struct CompactPostCard<Footer: View>: View {
   let text: String
   var imageURL: URL?
   var did: String?
+  var avatarLabels: [ComAtprotoLabelDefs.Label]?
   var lineLimit = 3
   /// Draw `catbirdCard(.embed)` chrome. Turn off when the host supplies its own.
   var showsChrome = true
@@ -33,7 +34,8 @@ struct CompactPostCard<Footer: View>: View {
         displayName: displayName,
         handle: handle,
         size: AvatarSize.sm,
-        did: did
+        did: did,
+        labels: avatarLabels
       )
       VStack(alignment: .leading, spacing: Space.xs) {
         HStack(spacing: Space.xs) {
@@ -85,12 +87,13 @@ struct CompactPostCard<Footer: View>: View {
 extension CompactPostCard where Footer == EmptyView {
   init(
     avatarURL: URL?, displayName: String, handle: String, text: String, imageURL: URL? = nil,
-    did: String? = nil, lineLimit: Int = 3, showsChrome: Bool = true
+    did: String? = nil, avatarLabels: [ComAtprotoLabelDefs.Label]? = nil, lineLimit: Int = 3,
+    showsChrome: Bool = true
   ) {
     self.init(
       avatarURL: avatarURL, displayName: displayName, handle: handle, text: text,
-      imageURL: imageURL, did: did, lineLimit: lineLimit, showsChrome: showsChrome,
-      footer: { EmptyView() })
+      imageURL: imageURL, did: did, avatarLabels: avatarLabels, lineLimit: lineLimit,
+      showsChrome: showsChrome, footer: { EmptyView() })
   }
 }
 
@@ -109,7 +112,8 @@ extension CompactPostCard where Footer == EmptyView {
       avatarURL: post.author.avatar.flatMap { URL(string: $0.uriString()) },
       displayName: post.author.displayName ?? post.author.handle.description,
       handle: post.author.handle.description, text: body, imageURL: thumb,
-      did: post.author.did.didString(), lineLimit: lineLimit, showsChrome: showsChrome)
+      did: post.author.did.didString(), avatarLabels: post.author.labels,
+      lineLimit: lineLimit, showsChrome: showsChrome)
   }
 }
 

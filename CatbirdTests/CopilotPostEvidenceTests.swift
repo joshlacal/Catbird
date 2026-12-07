@@ -206,6 +206,25 @@ struct CopilotPostEvidenceTests {
     #expect(decoded.selectedPost.text == text)
   }
 
+  @Test
+  func populatesAuthorAvatarURLFromProfileViewBasic() throws {
+    let avatarAuthor = try AppBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: "did:plc:example"),
+      handle: Handle(handleString: "alice.bsky.social"),
+      displayName: "Alice",
+      avatar: URI(uriString: "https://cdn.bsky.app/img/avatar/plain/did:plc:example/bafk@jpeg")
+    )
+    let view = try AppBskyFeedDefs.PostView(
+      uri: uri("avatar"),
+      cid: CIDString(cid()),
+      author: avatarAuthor,
+      record: .knownType(AppBskyFeedPost(text: "With avatar", createdAt: timestamp)),
+      indexedAt: timestamp
+    )
+    let evidence = CopilotPostEvidenceBuilder.build(view)
+    #expect(evidence.selectedPost.authorAvatarURL?.absoluteString == "https://cdn.bsky.app/img/avatar/plain/did:plc:example/bafk@jpeg")
+  }
+
   private func cid() throws -> CID {
     try CID.parse("bafyreie5cvw4ly5exbmswkevvohgmc4uh5u5axhmxj3apcgu5wmlmj7x7i")
   }

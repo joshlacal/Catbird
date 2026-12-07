@@ -11,6 +11,7 @@ struct HomeView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.scenePhase) private var scenePhase
 
   // Navigation and state bindings
   @Binding var selectedFeed: FetchType
@@ -22,6 +23,8 @@ struct HomeView: View {
   @State private var showsAdjacentDetail = false
   @State private var showingQuickFilter = false
   @State private var feedContext = HomeFeedContextModel()
+  @State private var homePostDates: [Date] = []
+  @State private var catchUpRefreshTick = 0
 
   // For logging
   private let id = "home"
@@ -78,6 +81,17 @@ struct HomeView: View {
         }
       }
     }
+    .onChange(of: scenePhase) { oldPhase, newPhase in
+      if oldPhase != .background && newPhase == .background {
+        AskCatbirdSettings.shared.recordFeedVisit(for: appState.userDID)
+      } else if newPhase == .active {
+        catchUpRefreshTick &+= 1
+      }
+    }
+    .onChange(of: appState.userDID) { _, _ in
+      homePostDates = []
+      catchUpRefreshTick &+= 1
+    }
   }
 
   @ViewBuilder
@@ -92,7 +106,11 @@ struct HomeView: View {
         .platformIgnoresSafeArea()
         // Let the navigation content own bar clearance from the first layout.
         .overlay(alignment: .bottomTrailing) {
-          HomeComposeOverlayHost(isRootView: $isRootView)
+          HomeComposeOverlayHost(
+            isRootView: $isRootView,
+            selectedFeed: selectedFeed,
+            currentFeedName: currentFeedName
+          )
         }
         .navigationTitle(currentFeedName)
         .ensureNavigationFonts()
@@ -127,7 +145,77 @@ struct HomeView: View {
   private func nativeFeedView(navigationPath: Binding<NavigationPath>) -> some View {
     FeedView(
       fetch: selectedFeed,
-      path: navigationPath
+      path: navigationPath,
+      onPostsUpdated: { posts in
+        homePostDates = posts.map(\.createdAt)
+      }
+    )
+    .environment(\.feedHeaderView, homeCatchUpHeader)
+  }
+
+  private var isPublicCatchUpFeed: Bool {
+    switch selectedFeed {
+    case .timeline, .feed:
+      return true
+    case .list, .author, .likes:
+      return false
+    }
+  }
+
+  private var homeCatchUpHeader: AnyView? {
+    _ = catchUpRefreshTick
+    let unreadCount = AskCatbirdCatchUpPolicy.recentPostCount(
+      in: homePostDates,
+      since: AskCatbirdSettings.shared.lastFeedVisitDate(for: appState.userDID)
+    )
+    guard isPublicCatchUpFeed,
+          AskCatbirdCatchUpPolicy.isEligible(
+            isCopilotAvailable: CopilotAvailability.isAvailable,
+            accountDID: appState.userDID,
+            isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+            allowsGeneralContent: appState.ageAccess.allows(.generalContent),
+            unreadCount: unreadCount
+          ) else {
+      return nil
+    }
+    let accountDID = appState.userDID
+    let count = unreadCount
+    let feed = selectedFeed
+    let feedName = currentFeedName
+    return AnyView(
+      AskCatbirdCatchUpPill(
+        title: AskCatbirdCatchUpPolicy.homeTitle(unreadCount: count),
+        onCatchUp: {
+          guard appState.userDID == accountDID,
+                !appState.isAccountSwitchSuspended,
+                appState.ageAccess.allows(.generalContent) else { return }
+          AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
+          catchUpRefreshTick &+= 1
+          let copilotContext: CopilotContext
+          switch feed {
+          case .feed(let uri):
+            copilotContext = .feed(uri: uri.uriString(), name: feedName)
+          default:
+            copilotContext = .general
+          }
+          sceneContext.presentCopilot(
+            context: copilotContext,
+            initialPrompt: String(
+              localized: "Catch me up on what I missed",
+              comment: "Auto-sent prompt when tapping the opt-in Home Catch-Up pill."
+            ),
+            autoSend: true
+          )
+        },
+        onDismiss: {
+          guard appState.userDID == accountDID, !appState.isAccountSwitchSuspended else { return }
+          AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
+          catchUpRefreshTick &+= 1
+        }
+      )
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.sm)
+      .catbirdMeasure(.feed)
     )
   }
 
@@ -940,10 +1028,15 @@ private struct HomeFeedInfoSheet: View {
 private struct HomeComposeOverlayHost: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Binding var isRootView: Bool
+  let selectedFeed: FetchType
+  let currentFeedName: String
 
   var body: some View {
     if isRootView && sceneContext.navigationManager.currentTabIndex == 0 {
-      MainComposeOverlayView()
+      MainComposeOverlayView(
+        selectedFeed: selectedFeed,
+        currentFeedName: currentFeedName
+      )
     }
   }
 }

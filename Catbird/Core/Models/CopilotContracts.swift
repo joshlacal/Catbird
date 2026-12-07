@@ -1,6 +1,22 @@
 import Foundation
 
+enum CopilotContextKind: String, Codable, Hashable, CaseIterable, Sendable {
+    case general
+    case post
+    case thread
+    case profile
+    case feed
+    case topic
+    case search
+    case list
+    case starterPack
+    case bookmarks
+    case notifications
+    case smartFilter
+}
+
 enum CopilotContext: Codable, Hashable, Sendable {
+    case general
     case topic(name: String, description: String?, link: String)
     case post(uri: String, cid: String?, authorDID: String, text: String, evidence: CopilotPostEvidence? = nil)
     case thread(anchorURI: String)
@@ -8,6 +24,10 @@ enum CopilotContext: Codable, Hashable, Sendable {
     case feed(uri: String?, name: String)
     case search(query: String)
     case smartFilter(id: UUID, name: String)
+    case notifications(filter: String? = nil)
+    case bookmarks
+    case list(uri: String, name: String, description: String? = nil)
+    case starterPack(uri: String, name: String, creatorHandle: String? = nil)
 
     var imageCandidates: [CopilotImageCandidate] {
         guard case .post(let uri, let cid, let authorDID, _, let evidence?) = self,
@@ -25,6 +45,8 @@ enum CopilotContext: Codable, Hashable, Sendable {
 
     var promptDescription: String {
         switch self {
+        case .general:
+            return "General Bluesky conversation (no specific post or profile attached)."
         case .topic(let name, let description, let link):
             return "Trending topic: \(name)\nService description: \(description ?? "Unavailable")\nLink: \(link)"
         case .post(let uri, let cid, let authorDID, let text, let evidence):
@@ -40,6 +62,18 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return "Search query: \(query)"
         case .smartFilter(let id, let name):
             return "Smart filter: \(name)\nFilter ID: \(id.uuidString)"
+        case .notifications(let filter):
+            return "Account notifications (filter: \(filter ?? "all"))"
+        case .bookmarks:
+            return "Account bookmarks (saved posts)"
+        case .list(let uri, let name, let description):
+            var lines = ["Curated list: \(name)", "URI: \(uri)"]
+            if let description, !description.isEmpty { lines.append("Description: \(description)") }
+            return lines.joined(separator: "\n")
+        case .starterPack(let uri, let name, let creatorHandle):
+            var lines = ["Starter pack: \(name)", "URI: \(uri)"]
+            if let creatorHandle, !creatorHandle.isEmpty { lines.append("Creator: @\(creatorHandle)") }
+            return lines.joined(separator: "\n")
         }
     }
 
@@ -51,10 +85,124 @@ enum CopilotContext: Codable, Hashable, Sendable {
                 return cid1 == cid2
             }
             return true
+        case (.list(let uri1, _, _), .list(let uri2, _, _)):
+            return uri1 == uri2
+        case (.starterPack(let uri1, _, _), .starterPack(let uri2, _, _)):
+            return uri1 == uri2
         default:
             return self == other
         }
     }
+
+    var kind: CopilotContextKind {
+        switch self {
+        case .general: .general
+        case .topic: .topic
+        case .post: .post
+        case .thread: .thread
+        case .profile: .profile
+        case .feed: .feed
+        case .search: .search
+        case .smartFilter: .smartFilter
+        case .notifications: .notifications
+        case .bookmarks: .bookmarks
+        case .list: .list
+        case .starterPack: .starterPack
+        }
+    }
+
+    /// Stable identity key used to index conversations by context. Legacy `.post(cid: nil)`
+    /// and live `.post(cid: ...)` intentionally share the same key so `matchesHistoryContext`
+    /// can reconcile them cleanly.
+    var contextKey: String {
+        switch self {
+        case .general:
+            return "general"
+        case .topic(let name, _, let link):
+            return "topic:\(link)|\(name)"
+        case .post(let uri, _, let authorDID, _, _):
+            return "post:\(uri)|\(authorDID)"
+        case .thread(let anchorURI):
+            return "thread:\(anchorURI)"
+        case .profile(let did, _, _):
+            return "profile:\(did)"
+        case .feed(let uri, let name):
+            return "feed:\(uri ?? "home:\(name)")"
+        case .search(let query):
+            return "search:\(query)"
+        case .smartFilter(let id, _):
+            return "smartFilter:\(id.uuidString)"
+        case .notifications(let filter):
+            return "notifications:\(filter ?? "all")"
+        case .bookmarks:
+            return "bookmarks"
+        case .list(let uri, _, _):
+            return "list:\(uri)"
+        case .starterPack(let uri, _, _):
+            return "starterPack:\(uri)"
+        }
+    }
+
+    var contextTitle: String {
+        switch self {
+        case .general:
+            return "General"
+        case .topic(let name, _, _):
+            return name
+        case .post(_, _, _, let text, let evidence):
+            if let handle = evidence?.selectedPost.authorHandle, !handle.isEmpty {
+                return "Post by @\(handle)"
+            }
+            let cleaned = text
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.isEmpty { return "Post" }
+            return cleaned.count <= 48 ? cleaned : String(cleaned.prefix(48)) + "…"
+        case .thread:
+            return "Thread"
+        case .profile(_, let handle, let displayName):
+            if let displayName, !displayName.isEmpty {
+                return "\(displayName) (@\(handle))"
+            }
+            return "@\(handle)"
+        case .feed(_, let name):
+            return name
+        case .search(let query):
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Search" : "Search: \(trimmed)"
+        case .smartFilter(_, let name):
+            return name
+        case .notifications(let filter):
+            return filter == "mentions" ? "Mentions" : "Notifications"
+        case .bookmarks:
+            return "Bookmarks"
+        case .list(_, let name, _):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "List" : trimmed
+        case .starterPack(_, let name, _):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Starter Pack" : trimmed
+        }
+    }
+}
+
+struct CopilotConversationSummary: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let accountDID: String
+    let contextKind: CopilotContextKind
+    let contextTitle: String
+    let title: String
+    let snippet: String
+    let turnCount: Int
+    let lastRoute: CopilotModelRoute?
+    let updatedAt: Date
+}
+
+enum CopilotHistoryFilter: Equatable, Sendable {
+    case all
+    case matchingContext(CopilotContext)
+    case kind(CopilotContextKind)
+    case search(query: String, kind: CopilotContextKind?)
 }
 
 struct CopilotImageCandidate: Codable, Hashable, Identifiable, Sendable {
@@ -113,6 +261,8 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
     case createSmartFilter(FeedFilterRule)
     case setSmartFilterEnabled(id: UUID, enabled: Bool)
     case preparePostDraft(text: String)
+    case addMutedWord(value: String, targets: [String], actorTarget: String?, expiresAt: Date?)
+    case addActorToSpecificList(actorDID: String, listURI: String)
 
     var disposition: CopilotProposalDisposition {
         switch self {
@@ -120,6 +270,8 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
              .unfollowActor,
              .muteActor,
              .unmuteActor,
+             .addActorToSpecificList,
+             .addMutedWord,
              .likePost, .unlikePost,
              .repostPost, .unrepostPost,
              .bookmarkPost, .unbookmarkPost,
@@ -170,7 +322,53 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
         case .createSmartFilter(let rule): "smart-filter:\(rule.id)"
         case .setSmartFilterEnabled(let id, let enabled): "filter:\(id):\(enabled)"
         case .preparePostDraft(let text): "draft:\(text)"
+        case .addMutedWord(let value, let targets, let actorTarget, _):
+            "add-muted-word:\(value):\(targets.joined(separator: ",")):\(actorTarget ?? "all")"
+        case .addActorToSpecificList(let actorDID, let listURI):
+            "add-to-specific-list:\(actorDID):\(listURI)"
         }
+    }
+}
+
+/// Engine-owned provenance & presentation metadata for a proposed action,
+/// decoupled from the 3-card inline entity display cap.
+struct CopilotProposalTargetInfo: Codable, Hashable, Sendable {
+    enum Origin: String, Codable, Hashable, Sendable {
+        case attachedContext
+        case discoveredInTurn
+    }
+
+    let targetID: String
+    let secondaryTargetID: String?
+    let displayName: String
+    let subtitle: String?
+    let avatarURL: URL?
+    let authorDID: String?
+    let moderationLabels: [CopilotModerationLabel]?
+    let origin: Origin
+
+    var provenanceIDs: [String] {
+        [targetID] + (secondaryTargetID.map { [$0] } ?? [])
+    }
+
+    init(
+        targetID: String,
+        secondaryTargetID: String? = nil,
+        displayName: String,
+        subtitle: String? = nil,
+        avatarURL: URL? = nil,
+        authorDID: String? = nil,
+        moderationLabels: [CopilotModerationLabel]? = nil,
+        origin: Origin
+    ) {
+        self.targetID = targetID
+        self.secondaryTargetID = secondaryTargetID
+        self.displayName = displayName
+        self.subtitle = subtitle
+        self.avatarURL = avatarURL
+        self.authorDID = authorDID
+        self.moderationLabels = moderationLabels
+        self.origin = origin
     }
 }
 
@@ -206,6 +404,242 @@ struct CopilotSource: Codable, Hashable, Sendable {
     }
 }
 
+struct CopilotToolActivity: Identifiable, Codable, Hashable, Sendable {
+    enum Phase: String, Codable, Hashable, Sendable {
+        case started
+        case completed
+        case unavailable
+    }
+
+    let id: UUID
+    let toolName: String
+    let phase: Phase
+    /// Sanitized human-readable label (never raw AT URIs, DIDs, CIDs, URL queries, or untrusted text).
+    let label: String
+    let itemCount: Int?
+
+    init(
+        id: UUID = UUID(),
+        toolName: String,
+        phase: Phase,
+        label: String,
+        itemCount: Int? = nil
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.phase = phase
+        self.label = label
+        self.itemCount = itemCount
+    }
+
+    /// Extracts only the normalized host from a URL string (never path, query, fragment, or credentials).
+    static func sanitizedHost(for rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              let rawHost = components.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawHost.isEmpty else {
+            return nil
+        }
+        let cleaned = rawHost
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+        guard !cleaned.isEmpty, cleaned.count <= 48, cleaned.contains(".") else { return nil }
+        return cleaned
+    }
+
+    static func webPageStartLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Reading \(host)…"
+        }
+        return "Reading web page…"
+    }
+
+    static func webPageCompletedLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Read \(host)"
+        }
+        return "Read web page"
+    }
+
+    static func webPageUnavailableLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Couldn't read \(host)"
+        }
+        return "Couldn't read web page"
+    }
+
+    /// Returns a sanitized `@handle` (<= 32 chars excluding `@`), or nil for DIDs, invalid, or overly long actors.
+    static func sanitizedHandle(_ rawActor: String) -> String? {
+        var value = rawActor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let components = URLComponents(string: value),
+           components.scheme?.lowercased() == "https",
+           components.host?.lowercased() == "bsky.app" {
+            let parts = components.path.split(separator: "/")
+            guard parts.count >= 2, parts[0] == "profile" else { return nil }
+            value = String(parts[1])
+        }
+        if value.hasPrefix("@") { value.removeFirst() }
+        let lowered = value.lowercased(with: Locale(identifier: "en_US_POSIX"))
+        guard !lowered.isEmpty,
+              !lowered.hasPrefix("did:"),
+              !lowered.hasPrefix("at://"),
+              lowered.contains("."),
+              lowered.count <= 32,
+              lowered.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+            return nil
+        }
+        return "@\(lowered)"
+    }
+
+    static func profileStartLabel(for rawActor: String) -> String {
+        if let handle = sanitizedHandle(rawActor) {
+            return "Loading \(handle)…"
+        }
+        return "Loading profile…"
+    }
+
+    static func profileCompletedLabel(for rawActor: String) -> String {
+        if let handle = sanitizedHandle(rawActor) {
+            return "Loaded \(handle)"
+        }
+        return "Loaded profile"
+    }
+}
+
+/// Lightweight transient display metadata for rich context cards, kept outside
+/// `CopilotContext`'s identity fields so v1 Codable decoding and equality remain stable.
+struct AskCatbirdContextPreview: Equatable, Sendable {
+    var avatarURL: URL?
+    var subtitle: String?
+    var excerpt: String?
+    var badgeText: String?
+    var countLabel: String?
+
+    init(
+        avatarURL: URL? = nil,
+        subtitle: String? = nil,
+        excerpt: String? = nil,
+        badgeText: String? = nil,
+        countLabel: String? = nil
+    ) {
+        self.avatarURL = avatarURL
+        self.subtitle = subtitle
+        self.excerpt = excerpt
+        self.badgeText = badgeText
+        self.countLabel = countLabel
+    }
+}
+
+/// Preserved non-negated `(src, val)` moderation label tuple used to conceal
+/// avatars pre-fetch (`CatbirdAvatar(..., labels:)`) and re-evaluate thumbnails.
+struct CopilotModerationLabel: Codable, Hashable, Sendable {
+    let src: String
+    let val: String
+}
+
+/// Verified Bluesky entity snapshot populated strictly from Petrel read-tool outputs
+/// or attached `CopilotContext` — never from model prose or `WebPageFetchTool`.
+struct CopilotEntity: Codable, Hashable, Identifiable, Sendable {
+    enum Kind: String, Codable, Hashable, Sendable {
+        case post
+        case profile
+        case feed
+        case list
+        case starterPack
+    }
+
+    struct Metrics: Codable, Hashable, Sendable {
+        var followersCount: Int?
+        var likeCount: Int?
+        var replyCount: Int?
+        var repostCount: Int?
+        var memberCount: Int?
+
+        init(
+            followersCount: Int? = nil,
+            likeCount: Int? = nil,
+            replyCount: Int? = nil,
+            repostCount: Int? = nil,
+            memberCount: Int? = nil
+        ) {
+            self.followersCount = followersCount
+            self.likeCount = likeCount
+            self.replyCount = replyCount
+            self.repostCount = repostCount
+            self.memberCount = memberCount
+        }
+    }
+
+    struct ViewerState: Codable, Hashable, Sendable {
+        var following: Bool?
+        var bookmarked: Bool?
+        var liked: Bool?
+        var isCuratedList: Bool?
+
+        init(
+            following: Bool? = nil,
+            bookmarked: Bool? = nil,
+            liked: Bool? = nil,
+            isCuratedList: Bool? = nil
+        ) {
+            self.following = following
+            self.bookmarked = bookmarked
+            self.liked = liked
+            self.isCuratedList = isCuratedList
+        }
+    }
+
+    let id: String
+    let kind: Kind
+    var ref: String?
+    var cid: String?
+    var title: String
+    var subtitle: String?
+    var summary: String?
+    var avatarURL: URL?
+    var thumbnailURL: URL?
+    var authorDID: String?
+    var authorHandle: String?
+    var createdAt: Date?
+    var metrics: Metrics?
+    var viewerState: ViewerState?
+    var moderationLabels: [CopilotModerationLabel]?
+
+    init(
+        id: String,
+        kind: Kind,
+        ref: String? = nil,
+        cid: String? = nil,
+        title: String,
+        subtitle: String? = nil,
+        summary: String? = nil,
+        avatarURL: URL? = nil,
+        thumbnailURL: URL? = nil,
+        authorDID: String? = nil,
+        authorHandle: String? = nil,
+        createdAt: Date? = nil,
+        metrics: Metrics? = nil,
+        viewerState: ViewerState? = nil,
+        moderationLabels: [CopilotModerationLabel]? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.ref = ref
+        self.cid = cid
+        self.title = title
+        self.subtitle = subtitle
+        self.summary = summary
+        self.avatarURL = avatarURL
+        self.thumbnailURL = thumbnailURL
+        self.authorDID = authorDID
+        self.authorHandle = authorHandle
+        self.createdAt = createdAt
+        self.metrics = metrics
+        self.viewerState = viewerState
+        self.moderationLabels = moderationLabels
+    }
+}
+
 struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     enum Role: String, Codable, Sendable { case user, assistant }
     let id: UUID
@@ -219,6 +653,9 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     var evidence: [CopilotEvidence]?
     var proposalOutcome: String?
     var selectedImageID: String?
+    var researchSteps: [CopilotToolActivity]?
+    var entities: [CopilotEntity]?
+    var proposalTargetInfo: CopilotProposalTargetInfo?
 
     init(
         id: UUID = UUID(),
@@ -231,7 +668,10 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         sources: [CopilotSource]? = nil,
         evidence: [CopilotEvidence]? = nil,
         proposalOutcome: String? = nil,
-        selectedImageID: String? = nil
+        selectedImageID: String? = nil,
+        researchSteps: [CopilotToolActivity]? = nil,
+        entities: [CopilotEntity]? = nil,
+        proposalTargetInfo: CopilotProposalTargetInfo? = nil
     ) {
         self.id = id
         self.role = role
@@ -244,6 +684,9 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         self.evidence = evidence
         self.proposalOutcome = proposalOutcome
         self.selectedImageID = selectedImageID
+        self.researchSteps = researchSteps
+        self.entities = entities
+        self.proposalTargetInfo = proposalTargetInfo
     }
 }
 
@@ -252,9 +695,12 @@ enum CopilotTurnEvent: Sendable {
     case responseReset
     case source(CopilotSource)
     case evidence(CopilotEvidence)
+    case proposalTargetInfo(CopilotProposalTargetInfo)
     case proposal(CopilotProposal)
     case route(CopilotModelRoute)
     case contextTrimmed(CopilotContextTrim)
+    case toolActivity(CopilotToolActivity)
+    case entity(CopilotEntity)
     case completed
     case failed(String)
 }

@@ -122,6 +122,162 @@ struct AskCatbirdHistorySessionTests {
     #expect(reset)
   }
 
+  @Test("loadSummaries returns account-scoped search matches and suppresses stale completions")
+  func loadSummariesSearchAndStaleSuppression() async throws {
+    let session = makeSession()
+    let identity = try #require(session.current)
+    let mine = CopilotConversationSummary(
+      id: UUID(),
+      accountDID: account,
+      contextKind: .thread,
+      contextTitle: "Thread",
+      title: "Swift concurrency question",
+      snippet: "Actors isolate mutable state",
+      turnCount: 2,
+      lastRoute: .privateCloudCompute,
+      updatedAt: Date()
+    )
+    let foreign = CopilotConversationSummary(
+      id: UUID(),
+      accountDID: "did:plc:other",
+      contextKind: .thread,
+      contextTitle: "Thread",
+      title: "Foreign Swift thread",
+      snippet: "Should never leak",
+      turnCount: 2,
+      lastRoute: .onDevice,
+      updatedAt: Date()
+    )
+
+    var recordedFilters: [CopilotHistoryFilter] = []
+    let store = AskCatbirdHistorySession.Store(
+      conversations: { _ in [] },
+      save: { _ in },
+      delete: { _, _ in },
+      clear: { _ in },
+      summaries: { _, filter in
+        recordedFilters.append(filter)
+        return [mine, foreign]
+      }
+    )
+
+    let filter = CopilotHistoryFilter.search(query: "Swift", kind: .thread)
+    let outcome = await session.perform(.loadSummaries(filter), identity: identity, store: store, activeAccountDID: { account })
+    guard case .summaries(let results) = outcome else {
+      Issue.record("Expected .summaries outcome"); return
+    }
+    #expect(recordedFilters == [filter])
+    #expect(results.map(\.id) == [mine.id])
+
+    // Verify stale suppression on invalidate() and account switch.
+    let gate = Suspension()
+    var activeAccount = account
+    let slowStore = AskCatbirdHistorySession.Store(
+      conversations: { _ in [] },
+      save: { _ in },
+      delete: { _, _ in },
+      clear: { _ in },
+      summaries: { _, _ in
+        try await gate.wait()
+        return [mine]
+      }
+    )
+    let task = Task {
+      await session.perform(.loadSummaries(.all), identity: identity, store: slowStore, activeAccountDID: { activeAccount })
+    }
+    await gate.waitUntilSuspended()
+    activeAccount = "did:plc:switched"
+    session.invalidate()
+    gate.resume()
+    expectSuppressed(await task.value)
+  }
+
+  @Test("openConversation returns full conversation and rejects mismatched accountDID")
+  func openConversationAccountFence() async throws {
+    let session = makeSession()
+    let identity = try #require(session.current)
+    let ownedID = UUID()
+    let owned = CopilotConversation(
+      id: ownedID,
+      accountDID: account,
+      context: .search(query: "atproto"),
+      turns: [
+        CopilotStoredTurn(id: UUID(), role: .user, text: "What is ATProto?", createdAt: Date()),
+        CopilotStoredTurn(id: UUID(), role: .assistant, text: "An open social protocol.", createdAt: Date(), route: .privateCloudCompute)
+      ]
+    )
+    let foreignID = UUID()
+    let foreign = CopilotConversation(id: foreignID, accountDID: "did:plc:other", context: context)
+
+    let store = AskCatbirdHistorySession.Store(
+      conversations: { _ in [] },
+      save: { _ in },
+      delete: { _, _ in },
+      clear: { _ in },
+      conversation: { id, _ in
+        if id == ownedID { return owned }
+        if id == foreignID { return foreign }
+        return nil
+      }
+    )
+
+    let okOutcome = await session.perform(.openConversation(ownedID), identity: identity, store: store, activeAccountDID: { account })
+    guard case .opened(let loaded?) = okOutcome else {
+      Issue.record("Expected .opened with owned conversation"); return
+    }
+    #expect(loaded.id == ownedID)
+    #expect(loaded.turns.count == 2)
+
+    let rejectedOutcome = await session.perform(.openConversation(foreignID), identity: identity, store: store, activeAccountDID: { account })
+    guard case .failed(let message) = rejectedOutcome else {
+      Issue.record("Expected .failed when stored conversation belongs to another account"); return
+    }
+    #expect(message.localizedCaseInsensitiveContains("different account"))
+  }
+
+  @Test("History browser category filter visibility, recency sections, and general row icon")
+  func historyBrowserPresentationRules() {
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+    func summary(_ kind: CopilotContextKind, offsetDays: Int = 0) -> CopilotConversationSummary {
+      CopilotConversationSummary(
+        id: UUID(),
+        accountDID: account,
+        contextKind: kind,
+        contextTitle: kind.rawValue,
+        title: "Title",
+        snippet: "Snippet",
+        turnCount: 2,
+        lastRoute: .privateCloudCompute,
+        updatedAt: now.addingTimeInterval(TimeInterval(-offsetDays * 86_400))
+      )
+    }
+
+    // Fewer than 6 chats -> filter chips hidden even across multiple categories.
+    let fiveMixed = [summary(.general), summary(.thread), summary(.profile), summary(.feed), summary(.post)]
+    #expect(!AskCatbirdHistoryCategory.shouldShowFilterRow(for: fiveMixed))
+
+    // 6+ chats in a single category -> filter chips hidden.
+    let sixSameCategory = (0..<6).map { _ in summary(.post) }
+    #expect(!AskCatbirdHistoryCategory.shouldShowFilterRow(for: sixSameCategory))
+
+    // 6+ chats spanning >1 category -> filter chips shown.
+    let sixMixed = (0..<5).map { _ in summary(.post) } + [summary(.profile)]
+    #expect(AskCatbirdHistoryCategory.shouldShowFilterRow(for: sixMixed))
+
+    // General rows use text.bubble, never sparkles.
+    #expect(AskCatbirdHistoryRowPresentation.symbol(for: .general) == "text.bubble")
+    #expect(AskCatbirdHistoryRowPresentation.symbol(for: .general) != "sparkles")
+
+    // Recency bucketing.
+    #expect(AskCatbirdHistoryRecencySection.section(for: now, relativeTo: now, calendar: calendar) == .today)
+    #expect(AskCatbirdHistoryRecencySection.section(for: now.addingTimeInterval(-86_400), relativeTo: now, calendar: calendar) == .yesterday)
+    #expect(AskCatbirdHistoryRecencySection.section(for: now.addingTimeInterval(-4 * 86_400), relativeTo: now, calendar: calendar) == .previous7Days)
+    #expect(AskCatbirdHistoryRecencySection.section(for: now.addingTimeInterval(-14 * 86_400), relativeTo: now, calendar: calendar) == .earlier)
+  }
+
   private func makeSession() -> AskCatbirdHistorySession {
     let session = AskCatbirdHistorySession()
     session.activate(accountDID: account, context: context, conversationID: UUID())

@@ -33,11 +33,13 @@ struct MacOSMainView: View {
       .modifier(MacOSDeepLinkHandlers(selectedItem: $selectedItem, appState: appState))
       .onAppear {
         registerNavigationCallbacks()
+        updateInspectorContextOffer(for: selectedItem)
       }
       .onChange(of: selectedItem) { _, newValue in
         if let tabIndex = newValue?.tabIndex {
           sceneContext.navigationManager.updateCurrentTab(tabIndex)
         }
+        updateInspectorContextOffer(for: newValue)
       }
       .onChange(of: sceneContext.navigationManager.pendingNewConversationRecipient) { _, recipient in
         guard let recipient else { return }
@@ -84,7 +86,74 @@ struct MacOSMainView: View {
     .toolbar {
       refreshToolbarItem
       composeToolbarItem
+      askCatbirdToolbarItem
       settingsToolbarItem
+    }
+    .inspector(isPresented: copilotInspectorPresented) {
+      Group {
+        if let request = sceneContext.copilotRequest {
+          PlatformAgeProtectedContent(operation: .generalContent) {
+            CatbirdCopilotSheet(
+              requestID: request.id,
+              context: request.context,
+              contextPreview: request.contextPreview,
+              initialPrompt: request.initialPrompt,
+              autoSend: request.autoSend,
+              seedTurns: request.seedTurns,
+              isInspector: true,
+              onCloseInspector: { sceneContext.copilotRequest = nil },
+              imageModerationSource: request.imageModerationSource,
+              onConfirmedAction: request.onConfirmedAction,
+              onDedicatedAction: request.onDedicatedAction
+            )
+          }
+          .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
+          .environment(sceneContext)
+          .toastContainer(using: appState.toastManager)
+        }
+      }
+      .inspectorColumnWidth(min: 340, ideal: 380, max: 480)
+    }
+  }
+
+  private var canUseAskCatbird: Bool {
+    CopilotAvailability.isAvailable
+      && !appState.userDID.isEmpty
+      && appState.ageAccess.allows(.generalContent)
+  }
+
+  private var copilotInspectorPresented: Binding<Bool> {
+    Binding(
+      get: { sceneContext.copilotRequest != nil },
+      set: { isPresented in
+        if !isPresented {
+          sceneContext.copilotRequest = nil
+        }
+      }
+    )
+  }
+
+  private func toggleAskCatbirdInspector() {
+    guard canUseAskCatbird else { return }
+    if sceneContext.copilotRequest != nil {
+      sceneContext.copilotRequest = nil
+    } else {
+      sceneContext.presentCopilot(context: .general)
+    }
+  }
+
+  private func updateInspectorContextOffer(for item: SidebarItem?) {
+    switch item {
+    case .feed(.feed(let uri)):
+      let name = cachedTitle(for: .feed(uri)) ?? String(localized: "Feed", comment: "Fallback feed title for Ask Catbird context offer.")
+      sceneContext.inspectorOfferedContext = (.feed(uri: uri.uriString(), name: name), nil)
+    case .bookmarks:
+      sceneContext.inspectorOfferedContext = (.bookmarks, nil)
+    case .notifications:
+      sceneContext.inspectorOfferedContext = (.notifications(filter: nil), nil)
+    case .feed(.timeline), .feed(.list), .search, .profile, .chat, nil:
+      sceneContext.inspectorOfferedContext = nil
     }
   }
 
@@ -112,7 +181,11 @@ struct MacOSMainView: View {
       },
       openAccountSwitcher: {
         showingAccountSwitcher = true
-      }
+      },
+      toggleAskCatbird: {
+        toggleAskCatbirdInspector()
+      },
+      canUseAskCatbird: canUseAskCatbird
     )
   }
 
@@ -153,6 +226,21 @@ struct MacOSMainView: View {
         Label("New Post", systemImage: "square.and.pencil")
       }
       .help(Text("New Post (⌥⌘N)", comment: "Tooltip for the macOS toolbar compose button."))
+    }
+  }
+
+  @ToolbarContentBuilder
+  private var askCatbirdToolbarItem: some ToolbarContent {
+    if canUseAskCatbird {
+      ToolbarItem(placement: .primaryAction) {
+        Button {
+          toggleAskCatbirdInspector()
+        } label: {
+          Label("Ask Catbird", systemImage: "sparkles")
+        }
+        .help(Text("Ask Catbird (⌘K)", comment: "Tooltip for the macOS toolbar Ask Catbird button."))
+        .accessibilityIdentifier("macos.toolbar.askCatbird")
+      }
     }
   }
 
@@ -245,7 +333,14 @@ struct MacOSMainView: View {
   }
 
   private func handleEscape() -> KeyPress.Result {
-    popActiveStack() ? .handled : .ignored
+    if popActiveStack() {
+      return .handled
+    }
+    if sceneContext.copilotRequest != nil {
+      sceneContext.copilotRequest = nil
+      return .handled
+    }
+    return .ignored
   }
 }
 

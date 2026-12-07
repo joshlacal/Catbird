@@ -747,6 +747,7 @@ private struct ThreadMainPostOptionsMenu: View {
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -787,10 +788,28 @@ private struct ThreadMainPostOptionsMenu: View {
   #else
   private var macOSOptionsMenu: some View {
     Menu {
-      if CopilotAvailability.isAvailable {
+      if visibilityContext == .public,
+         CopilotAvailability.isAvailable,
+         !appState.userDID.isEmpty,
+         appState.ageAccess.allows(.generalContent) {
         Button {
-          postState.copilotContextToPresent = postState.copilotContext
-          postState.isShowingCopilot = true
+          let postText: String = {
+            if case .knownType(let record) = post.value.record,
+               let feedPost = record as? AppBskyFeedPost {
+              return feedPost.text
+            }
+            return ""
+          }()
+          let preview = AskCatbirdContextPreview(
+            avatarURL: post.value.author.finalAvatarURL(),
+            subtitle: "@\(post.value.author.handle.description)",
+            excerpt: postText.isEmpty ? nil : postText,
+            countLabel: post.value.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
+          )
+          sceneContext?.presentCopilot(
+            context: .thread(anchorURI: post.value.uri.uriString()),
+            contextPreview: preview
+          )
         } label: {
           Label("Ask Catbird", systemImage: "sparkles")
         }
@@ -809,20 +828,20 @@ private struct ThreadMainPostOptionsMenu: View {
       }
 
       #if canImport(FoundationModels)
-      if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary, CopilotAvailability.isAvailable {
+      if #available(iOS 26.0, macOS 26.0, *),
+         visibilityContext == .public,
+         contextMenuViewModel.allowsThreadSummary,
+         CopilotAvailability.isAvailable,
+         !appState.userDID.isEmpty,
+         appState.ageAccess.allows(.generalContent),
+         case .knownType(let record) = post.value.record,
+         let feedPost = record as? AppBskyFeedPost,
+         let replyRootUri = feedPost.reply?.root.uri.uriString(),
+         replyRootUri != post.value.uri.uriString() {
         Button {
-          let rootURI: String
-          if case .knownType(let record) = post.value.record,
-             let feedPost = record as? AppBskyFeedPost,
-             let replyRootUri = feedPost.reply?.root.uri.uriString() {
-            rootURI = replyRootUri
-          } else {
-            rootURI = post.value.uri.uriString()
-          }
-          postState.copilotContextToPresent = .thread(anchorURI: rootURI)
-          postState.isShowingCopilot = true
+          sceneContext?.presentCopilot(context: .thread(anchorURI: replyRootUri))
         } label: {
-          Label("Ask Catbird About Thread", systemImage: "sparkles")
+          Label("Ask Catbird About Full Thread", systemImage: "sparkles")
         }
 
         Divider()

@@ -51,6 +51,8 @@ struct MacOSWindowActions {
   let refreshActiveView: @MainActor () -> Void
   let newConversation: @MainActor () -> Void
   let openAccountSwitcher: @MainActor () -> Void
+  let toggleAskCatbird: @MainActor () -> Void
+  let canUseAskCatbird: Bool
 }
 
 private struct MacOSWindowActionsKey: FocusedValueKey {
@@ -203,6 +205,14 @@ struct MacOSAppCommands: Commands {
       }
       .keyboardShortcut("f", modifiers: .command)
       .disabled(windowActions == nil)
+
+      Button {
+        windowActions?.toggleAskCatbird()
+      } label: {
+        Text("Ask Catbird", comment: "macOS Navigate menu shortcut for Cmd+K Ask Catbird inspector.")
+      }
+      .keyboardShortcut("k", modifiers: .command)
+      .disabled(!isAuthenticated || windowActions?.canUseAskCatbird != true)
 
       Button {
         windowActions?.navigateBack()

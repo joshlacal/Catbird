@@ -9,7 +9,7 @@ public struct SettingsControlID: RawRepresentable, Hashable, Sendable {
 public enum SettingsScreenID: String, CaseIterable, Sendable {
     case home, accountSecurity, accountDetails, automationLabel, privacyInteractions, visibility
     case notifications, activitySubscriptions, activityPrivacy, messages, defaultPostInteractions
-    case feedsDiscovery, feedFiltering, smartFilters, threads, discovery, interests, intelligenceOnboarding, originalsOnlyAccounts, feedLibrary, verification
+    case feedsDiscovery, feedFiltering, smartFilters, threads, discovery, interests, intelligenceOnboarding, originalsOnlyAccounts, feedLibrary, verification, askCatbird
     case moderation, moderationInbox, moderationInboxNotifications, labelers, mutedAccounts, blockedAccounts
     case mediaLinks, externalMedia, language, appearance, appIcon, accessibility, textReadability
     case helpAbout, help, blueskyHelpCenter, about, licenses, advanced, providers, troubleshooting, systemLogs, cache
@@ -37,6 +37,7 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
         case .originalsOnlyAccounts: String(localized: "Hidden Reposts", comment: "Settings screen title.")
         case .feedLibrary: String(localized: "Feed Library", comment: "Settings screen title.")
         case .verification: String(localized: "Verification Badges", comment: "Settings screen title.")
+        case .askCatbird: String(localized: "Ask Catbird", comment: "Settings screen title.")
         case .moderation: String(localized: "Moderation", comment: "Settings category title.")
         case .moderationInbox: String(localized: "Moderation Inbox", comment: "Settings screen title for moderation notices, appeals, and account standing.")
         case .moderationInboxNotifications: String(localized: "Moderation Inbox Notifications", comment: "Settings screen title for Moderation Inbox notification preferences.")
@@ -87,7 +88,7 @@ enum SettingsCatalog {
     static var homeGroups: [(String, [SettingsScreenID])] {
         [
             (String(localized: "Your Account", comment: "Settings home section header."), [.accountSecurity, .privacyInteractions, .notifications, .messages]),
-            (String(localized: "Your Feeds & Safety", comment: "Settings home section header."), [.feedsDiscovery, .moderation, .mediaLinks]),
+            (String(localized: "Your Feeds & Safety", comment: "Settings home section header."), [.feedsDiscovery, .askCatbird, .moderation, .mediaLinks]),
             (String(localized: "Look & Feel", comment: "Settings home section header."), [.appearance, .accessibility, .language]),
             (String(localized: "Help", comment: "Settings home section header."), [.helpAbout, .advanced])
         ]
@@ -122,6 +123,7 @@ enum SettingsCatalog {
                 case .language: scope = hasAppLanguageControl ? String(localized: "App language on this device; reading for current account", comment: "Settings search scope label for Language.") : currentAccountScope
                 case .appearance: scope = String(localized: "Account preferences; app icon on this device", comment: "Settings search scope label.")
                 case .accessibility: scope = String(localized: "Account preferences and system accommodations", comment: "Settings search scope label.")
+                case .askCatbird: scope = String(localized: "Current account on this device", comment: "Settings search scope label.")
                 default: scope = currentAccountScope
                 }
                 let aliases: [String]
@@ -131,6 +133,7 @@ enum SettingsCatalog {
                 case .notifications: aliases = ["push", "badge", "alerts"]
                 case .messages: aliases = ["Direct Messages & Group Invitations", "Encrypted Chat", "DM", "chat", "invites"]
                 case .feedsDiscovery: aliases = ["Feeds & Discovery", "timeline", "threads", "discovery"]
+                case .askCatbird: aliases = ["Ask Catbird", "AI", "assistant", "copilot", "Private Cloud Compute", "On Device", "writing tools", "history"]
                 case .helpAbout: aliases = ["support", "contact", "about", "get help", "About & Support"]
                 case .advanced: aliases = ["servers", "cache", "storage", "troubleshooting"]
                 case .language: aliases = ["app language", "interface language", "UI language", "reading languages"]
@@ -214,6 +217,12 @@ enum SettingsCatalog {
         add(SettingsScreenID.smartFilters.title, .smartFilters, "feed.smartFilters", SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Smart Filters", "AI filters", "feed filter rules", "natural language filters"])
         add(SettingsScreenID.feedLibrary.title, .feedLibrary, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Feed Library", "saved feeds", "pin", "reorder"])
         add(SettingsScreenID.verification.title, .verification, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Verification Badges"])
+        add(String(localized: "Default Model", comment: "Settings search entry."), .askCatbird, "askCatbird.modelRoute", SettingsScreenID.askCatbird.title, String(localized: "Current account on this device", comment: "Settings search scope label."), ["Default Model", "Private Cloud Compute", "On Device", "Ask Catbird", "AI"])
+        add(String(localized: "Long-Thread Summary Pill", comment: "Settings search entry."), .askCatbird, "askCatbird.threadSummarizePill", SettingsScreenID.askCatbird.title, thisDeviceScope, ["Long-Thread Summary Pill", "summarize", "thread summary", "TL;DR", "Ask Catbird"])
+        add(String(localized: "Composer Writing Tools", comment: "Settings search entry."), .askCatbird, "askCatbird.composerWritingTools", SettingsScreenID.askCatbird.title, thisDeviceScope, ["Composer Writing Tools", "writing tools", "draft", "split thread", "Ask Catbird"])
+        add(String(localized: "Catch-Up Prompt After Time Away", comment: "Settings search entry."), .askCatbird, "askCatbird.catchUpPrompt", SettingsScreenID.askCatbird.title, thisDeviceScope, ["Catch-Up Prompt After Time Away", "catch up", "digest", "unread", "Ask Catbird"])
+        add(String(localized: "Browse All Conversations", comment: "Settings search entry."), .askCatbird, "askCatbird.history", SettingsScreenID.askCatbird.title, String(localized: "Current account on this device", comment: "Settings search scope label."), ["Browse All Conversations", "history", "past chats", "Ask Catbird"])
+        add(String(localized: "Clear All History", comment: "Settings search entry."), .askCatbird, "askCatbird.clearHistory", SettingsScreenID.askCatbird.title, String(localized: "Current account on this device", comment: "Settings search scope label."), ["Clear All History", "delete history", "clear chats", "Ask Catbird"])
         for (title, id, aliases) in [
             (String(localized: "Autoplay Videos", comment: "Settings search entry."), "autoplayVideos", ["Autoplay Videos", "playback"]),
             (String(localized: "Open Links In-App", comment: "Settings search entry."), "openLinks", ["Open Links In-App", "browser", "Safari"]),

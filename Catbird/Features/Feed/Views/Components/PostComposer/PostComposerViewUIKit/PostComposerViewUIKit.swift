@@ -25,6 +25,7 @@ struct PostComposerViewUIKit: View {
 
   @Environment(\.dismiss) var dismiss
   @Environment(\.locale) var locale
+  @Environment(\.undoManager) var undoManager
   @Environment(\.horizontalSizeClass) private var hSize
   @Environment(\.verticalSizeClass) private var vSize
   @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -73,6 +74,7 @@ struct PostComposerViewUIKit: View {
   @State var showingLabelSelector = false
   @State var showingOutlineTagsEditor = false
   @State var showingPlusMenu = false
+  @State var activeWritingToolsRequest: ComposerWritingToolsRequest?
   @State var suppressAutoSaveOnDismiss = false
   @State var activeEditorFocusID = UUID()
   @State var didSetInitialFocusID = false
@@ -516,6 +518,8 @@ struct PostComposerViewUIKit: View {
                   }
                   submitValidationMessageView(vm: vm)
                     .padding(.horizontal, 16)
+                  composerOverflowWritingChips(vm: vm)
+                    .padding(.horizontal, Space.lg)
                 }
                 threadEntriesSection(vm: vm)
               }
@@ -707,6 +711,8 @@ struct PostComposerViewUIKit: View {
         allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
         isAddToThreadDisabled: hasPendingMediaIntent,
         languageValue: languageSummary(vm: vm),
+        writingToolsEnabled: writingToolsEnabled(for: vm),
+        onWritingTools: { mode in presentWritingTools(mode, vm: vm) },
         actions: ComposerBarActions(
           onPhotos: { presentPhotoPicker(vm: vm) },
           onTakePhoto: isCameraAvailable ? { presentCameraCapture(.photo, vm: vm) } : nil,
@@ -765,7 +771,38 @@ struct PostComposerViewUIKit: View {
       || showingAudioRecorder || showingLinkCreation || showingThreadgate
       || showingLanguagePicker || showingOutlineTagsEditor
       || showingLabelSelector || showingDrafts || showingAccountSwitcher
-      || showingDismissAlert || pendingMediaReplacement != nil
+      || showingDismissAlert || pendingMediaReplacement != nil || activeWritingToolsRequest != nil
+  }
+
+  func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
+    ComposerWritingToolsEligibility.canUseWritingTools(
+      isCopilotAvailable: CopilotAvailability.isAvailable,
+      isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools,
+      destination: vm.destination,
+      accountDID: appState.userDID,
+      isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+      allowsGeneralContent: appState.ageAccess.allows(.generalContent)
+    )
+  }
+
+  func presentWritingTools(_ mode: ComposerWritingMode, vm: PostComposerViewModel) {
+    guard writingToolsEnabled(for: vm) else { return }
+    closePlusMenu()
+    activeWritingToolsRequest = ComposerWritingToolsRequest(
+      mode: mode,
+      originalDraft: vm.postText,
+      isPublicDestination: vm.destination == .public,
+      expectedAccountDID: appState.userDID
+    )
+  }
+
+  @ViewBuilder
+  func composerOverflowWritingChips(vm: PostComposerViewModel) -> some View {
+    ComposerOverflowWritingChipsLeaf(
+      vm: vm,
+      writingToolsEnabled: writingToolsEnabled(for: vm),
+      onWritingTools: { mode in presentWritingTools(mode, vm: vm) }
+    )
   }
 
   var hasPendingMediaIntent: Bool {
@@ -1070,12 +1107,40 @@ private struct ComposerChipsStripLeaf: View {
   }
 }
 
+private struct ComposerOverflowWritingChipsLeaf: View {
+  let vm: PostComposerViewModel
+  let writingToolsEnabled: Bool
+  let onWritingTools: (ComposerWritingMode) -> Void
+
+  var body: some View {
+    if ComposerWritingToolsEligibility.showsOverflowRescueChips(
+      canUseTools: writingToolsEnabled,
+      characterCount: vm.postText.count
+    ) {
+      FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
+        CatbirdChip(title: "Tighten to 300", size: .sm) {
+          onWritingTools(.tightenTo300)
+        }
+        if vm.allowsThreads {
+          CatbirdChip(title: "Split into thread", size: .sm) {
+            onWritingTools(.splitIntoThread)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityIdentifier("composer-writing-tools-overflow-chips")
+    }
+  }
+}
+
 private struct ComposerAccessoryBarLeaf: View {
   let vm: PostComposerViewModel
   @Binding var isPlusMenuOpen: Bool
   let allowTenor: Bool
   let isAddToThreadDisabled: Bool
   let languageValue: String
+  let writingToolsEnabled: Bool
+  let onWritingTools: (ComposerWritingMode) -> Void
   let actions: ComposerBarActions
 
   private var interactionSummaryValue: String {
@@ -1087,6 +1152,27 @@ private struct ComposerAccessoryBarLeaf: View {
     return vm.interactionSettings.summary
   }
 
+  private var resolvedActions: ComposerBarActions {
+    var enriched = actions
+    guard writingToolsEnabled else { return enriched }
+    let count = vm.postText.count
+    if ComposerWritingToolsEligibility.canTighten(characterCount: count) {
+      enriched.onTightenDraft = { onWritingTools(.tightenTo300) }
+    }
+    if ComposerWritingToolsEligibility.canSplitIntoThread(
+      characterCount: count,
+      allowsThreads: vm.allowsThreads
+    ) {
+      enriched.onSplitIntoThread = { onWritingTools(.splitIntoThread) }
+    }
+    if let selectedURL = vm.selectedEmbedURL,
+       vm.urlCards[selectedURL] != nil,
+       let parsed = URL(string: selectedURL),
+       let validated = try? WebFetchURLPolicy.validate(parsed) {
+      enriched.onSummarizeLink = { onWritingTools(.summarizeURL(validated)) }
+    }
+    return enriched
+  }
   var body: some View {
     ComposerAccessoryBar(
       isPlusMenuOpen: $isPlusMenuOpen,
@@ -1112,7 +1198,7 @@ private struct ComposerAccessoryBarLeaf: View {
         ),
       threadgateValue: interactionSummaryValue,
       languageValue: languageValue,
-      actions: actions
+      actions: resolvedActions
     )
   }
 }

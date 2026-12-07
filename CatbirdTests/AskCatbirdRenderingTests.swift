@@ -322,7 +322,7 @@ private struct FixtureScreen: View {
             }
             .modifier(FrameProbe(name: "transcript", state: state))
           if let notice = state.notice {
-            AskCatbirdNotice(text: notice, icon: "info.circle", color: .secondary) { state.notice = nil }
+            AskCatbirdNotice(text: notice, icon: "info.circle", tone: .info) { state.notice = nil }
           }
           AskCatbirdComposer(text: $state.prompt, selectedImageID: $state.selectedImageID,
             candidates: FixtureData.candidates, imageUnavailableReason: state.imageUnavailableReason,

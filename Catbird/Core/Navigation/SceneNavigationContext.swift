@@ -34,6 +34,56 @@ struct SceneSettingsRequest: Identifiable {
   let route: SettingsRoute
 }
 
+/// A unified request to present Ask Catbird inside the active scene's sheet (compact)
+/// or trailing inspector (macOS / wide iPadOS).
+struct SceneCopilotRequest: Identifiable {
+  let id: UUID
+  let context: CopilotContext
+  let contextPreview: AskCatbirdContextPreview?
+  let initialPrompt: String?
+  let autoSend: Bool
+  let seedTurns: [CopilotStoredTurn]
+  let imageModerationSource: CopilotImageModerationSource?
+  let onConfirmedAction: ((CopilotProposal) async throws -> Void)?
+  let onDedicatedAction: ((CopilotProposal) -> Void)?
+
+  init(
+    id: UUID = UUID(),
+    context: CopilotContext,
+    contextPreview: AskCatbirdContextPreview? = nil,
+    initialPrompt: String? = nil,
+    autoSend: Bool = false,
+    seedTurns: [CopilotStoredTurn] = [],
+    imageModerationSource: CopilotImageModerationSource? = nil,
+    onConfirmedAction: ((CopilotProposal) async throws -> Void)? = nil,
+    onDedicatedAction: ((CopilotProposal) -> Void)? = nil
+  ) {
+    self.id = id
+    self.context = context
+    self.contextPreview = contextPreview
+    self.initialPrompt = initialPrompt
+    self.autoSend = autoSend
+    self.seedTurns = seedTurns
+    self.imageModerationSource = imageModerationSource
+    self.onConfirmedAction = onConfirmedAction
+    self.onDedicatedAction = onDedicatedAction
+  }
+}
+
+/// A pending OS-initiated route (AppIntent / Shortcut / Spotlight) asking the active
+/// scene to open Ask Catbird once `SceneWindowHost` checks signed-in & age-access gates.
+struct ScenePendingCopilotRoute: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let prompt: String?
+  let attachedURL: URL?
+
+  init(id: UUID = UUID(), prompt: String? = nil, attachedURL: URL? = nil) {
+    self.id = id
+    self.prompt = prompt
+    self.attachedURL = attachedURL
+  }
+}
+
 /// Navigation and presentation state for one authenticated account in one scene.
 @MainActor
 @Observable
@@ -52,6 +102,11 @@ final class SceneNavigationContext {
   var tabTappedAgain: Int?
   var postComposerRequest: ScenePostComposerRequest?
   var settingsRequest: SceneSettingsRequest?
+  var copilotRequest: SceneCopilotRequest?
+  var pendingCopilotRoute: ScenePendingCopilotRoute?
+  /// Non-destructive context offer published by the main pane when Ask Catbird is open
+  /// in a trailing inspector on macOS or wide iPadOS.
+  var inspectorOfferedContext: (context: CopilotContext, preview: AskCatbirdContextPreview?)?
   private(set) var isInvalidated = false
 
   @ObservationIgnored private weak var appState: AppState?
@@ -99,6 +154,41 @@ final class SceneNavigationContext {
     )
   }
 
+  func presentCopilot(
+    context: CopilotContext,
+    contextPreview: AskCatbirdContextPreview? = nil,
+    initialPrompt: String? = nil,
+    autoSend: Bool = false,
+    seedTurns: [CopilotStoredTurn] = [],
+    imageModerationSource: CopilotImageModerationSource? = nil,
+    onConfirmedAction: ((CopilotProposal) async throws -> Void)? = nil,
+    onDedicatedAction: ((CopilotProposal) -> Void)? = nil
+  ) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    copilotRequest = SceneCopilotRequest(
+      context: context,
+      contextPreview: contextPreview,
+      initialPrompt: initialPrompt,
+      autoSend: autoSend,
+      seedTurns: seedTurns,
+      imageModerationSource: imageModerationSource,
+      onConfirmedAction: onConfirmedAction,
+      onDedicatedAction: onDedicatedAction
+    )
+  }
+
+  func enqueueCopilotRoute(id: UUID = UUID(), prompt: String?, attachedURL: URL?) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingCopilotRoute = ScenePendingCopilotRoute(id: id, prompt: prompt, attachedURL: attachedURL)
+  }
+
+  @discardableResult
+  func consumePendingCopilotRoute() -> ScenePendingCopilotRoute? {
+    let current = pendingCopilotRoute
+    pendingCopilotRoute = nil
+    return current
+  }
+
   /// Retire an account's scene context before replacing or disconnecting it.
   func invalidate() {
     guard !isInvalidated else { return }
@@ -111,6 +201,9 @@ final class SceneNavigationContext {
     navigationManager.tabSelection = nil
     navigationManager.settingsPresenter = nil
     settingsRequest = nil
+    copilotRequest = nil
+    pendingCopilotRoute = nil
+    inspectorOfferedContext = nil
     pendingSearchRequest = nil
     tabTappedAgain = nil
     postComposerRequest = nil

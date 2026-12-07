@@ -288,4 +288,220 @@ final class CopilotHistoryStoreTests: XCTestCase {
         XCTAssertEqual(updatedConv.id, convID)
         XCTAssertEqual(updatedConv.context, liveContext)
     }
+
+    func testGRDBSaveSearchFTS5ExcludesEvidenceJSONAndStripsEntityMarkers() async throws {
+        let suiteName = "CopilotHistoryStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CopilotHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+
+        let evidence = CopilotEvidence(
+            origin: "fetch_thread",
+            text: #"{"raw":"UNIQUE_EVIDENCE_ONLY_TOKEN_9941"}"#,
+            sources: [],
+            wasTruncated: false
+        )
+        let conv = CopilotConversation(
+            id: UUID(),
+            accountDID: accountOne,
+            context: .search(query: "Swift concurrency"),
+            turns: [
+                CopilotStoredTurn(role: .user, text: "Tell me about structured concurrency"),
+                CopilotStoredTurn(
+                    role: .assistant,
+                    text: "Structured concurrency uses **TaskGroup** cleanly.\n\n[[catbird-entity:did:plc:abc123]]",
+                    route: .privateCloudCompute,
+                    evidence: [evidence]
+                )
+            ],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_200)
+        )
+        try await store.save(conv)
+
+        // Matches indexed assistant prose
+        let matches = try await store.summaries(for: accountOne, filter: .search(query: "TaskGroup", kind: nil))
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertEqual(matches.first?.id, conv.id)
+        XCTAssertEqual(matches.first?.lastRoute, .privateCloudCompute)
+        XCTAssertFalse(matches.first?.snippet.contains("catbird-entity") == true)
+
+        // Must NOT match raw evidence-only tokens
+        let evidenceMatches = try await store.summaries(
+            for: accountOne,
+            filter: .search(query: "UNIQUE_EVIDENCE_ONLY_TOKEN_9941", kind: nil)
+        )
+        XCTAssertTrue(evidenceMatches.isEmpty)
+
+        // Must NOT index internal entity marker syntax
+        let markerMatches = try await store.summaries(
+            for: accountOne,
+            filter: .search(query: "catbird-entity", kind: nil)
+        )
+        XCTAssertTrue(markerMatches.isEmpty)
+
+        // Verify direct fetch by ID is account-scoped
+        let loaded = try await store.conversation(id: conv.id, accountDID: accountOne)
+        XCTAssertEqual(loaded?.id, conv.id)
+        let wrongAccount = try await store.conversation(id: conv.id, accountDID: accountTwo)
+        XCTAssertNil(wrongAccount)
+    }
+
+    func testLRUCapPrunesOldestBeyond200Conversations() async throws {
+        let suiteName = "CopilotHistoryStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CopilotHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+
+        var ids: [UUID] = []
+        for idx in 0..<205 {
+            let id = UUID()
+            ids.append(id)
+            let conv = CopilotConversation(
+                id: id,
+                accountDID: accountOne,
+                context: .search(query: "topic-\(idx)"),
+                turns: [CopilotStoredTurn(role: .user, text: "Question \(idx)")],
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(idx))
+            )
+            try await store.save(conv)
+        }
+
+        let summaries = try await store.summaries(for: accountOne, filter: .all, limit: 250)
+        XCTAssertEqual(summaries.count, 200)
+        XCTAssertEqual(summaries.first?.id, ids.last)
+        XCTAssertEqual(summaries.last?.id, ids[5])
+        for evictedID in ids.prefix(5) {
+            let loaded = try await store.conversation(id: evictedID, accountDID: accountOne)
+            XCTAssertNil(loaded)
+        }
+    }
+
+    func testSavePrunesEvidenceFromNonLatestTurnPairsOnly() async throws {
+        let suiteName = "CopilotHistoryStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CopilotHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+
+        let ev1 = CopilotEvidence(origin: "read1", text: "Older evidence", sources: [], wasTruncated: false)
+        let ev2 = CopilotEvidence(origin: "read2", text: "Latest evidence", sources: [], wasTruncated: false)
+        let src1 = CopilotSource(label: "Source 1", uri: "https://example.com/1")
+        let step1 = CopilotToolActivity(toolName: "search_posts", phase: .completed, label: "Found 4 posts", itemCount: 4)
+
+        let conv = CopilotConversation(
+            id: UUID(),
+            accountDID: accountOne,
+            context: .search(query: "pruning"),
+            turns: [
+                CopilotStoredTurn(role: .user, text: "First question", createdAt: Date(timeIntervalSince1970: 10)),
+                CopilotStoredTurn(
+                    role: .assistant,
+                    text: "First answer",
+                    createdAt: Date(timeIntervalSince1970: 20),
+                    sources: [src1],
+                    evidence: [ev1],
+                    proposalOutcome: "Dismissed",
+                    researchSteps: [step1]
+                ),
+                CopilotStoredTurn(role: .user, text: "Follow-up question", createdAt: Date(timeIntervalSince1970: 30)),
+                CopilotStoredTurn(
+                    role: .assistant,
+                    text: "Follow-up answer",
+                    createdAt: Date(timeIntervalSince1970: 40),
+                    evidence: [ev2]
+                )
+            ],
+            updatedAt: Date(timeIntervalSince1970: 40)
+        )
+        try await store.save(conv)
+
+        let reloadedOpt = try await store.conversation(id: conv.id, accountDID: accountOne)
+        let reloaded = try XCTUnwrap(reloadedOpt)
+        XCTAssertEqual(reloaded.turns.count, 4)
+        XCTAssertNil(reloaded.turns[1].evidence)
+        XCTAssertEqual(reloaded.turns[1].sources, [src1])
+        XCTAssertEqual(reloaded.turns[1].proposalOutcome, "Dismissed")
+        XCTAssertEqual(reloaded.turns[1].researchSteps, [step1])
+        XCTAssertEqual(reloaded.turns[3].evidence, [ev2])
+    }
+
+    func testAtomicV1ToV2MigrationPreservesLegacyPostWithoutCIDAndRemovesV1OnlyOnSuccess() async throws {
+        let suiteName = "CopilotHistoryStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CopilotHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let legacyContext = CopilotContext.post(
+            uri: "at://did:plc:alice/app.bsky.feed.post/legacy99",
+            cid: nil,
+            authorDID: "did:plc:alice",
+            text: "Legacy post"
+        )
+        let liveContext = CopilotContext.post(
+            uri: "at://did:plc:alice/app.bsky.feed.post/legacy99",
+            cid: "bafylive99",
+            authorDID: "did:plc:alice",
+            text: "Legacy post updated"
+        )
+        let legacyConv = CopilotConversation(
+            id: UUID(),
+            accountDID: accountOne,
+            context: legacyContext,
+            turns: [
+                CopilotStoredTurn(role: .user, text: "Explain legacy post"),
+                CopilotStoredTurn(role: .assistant, text: "Migrated cleanly into GRDB")
+            ],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        )
+        let encoded = try JSONEncoder().encode([legacyConv])
+        defaults.set(encoded, forKey: "copilotHistory.v1.\(accountOne)")
+
+        let store = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+        let matching = try await store.summaries(for: accountOne, filter: .matchingContext(liveContext))
+        XCTAssertEqual(matching.count, 1)
+        XCTAssertEqual(matching.first?.id, legacyConv.id)
+        XCTAssertTrue(defaults.bool(forKey: "copilotHistory.v2.migrated.\(accountOne)"))
+        XCTAssertNil(defaults.data(forKey: "copilotHistory.v1.\(accountOne)"))
+
+        // Second store instance pointing at same directory reads directly from GRDB
+        let reopened = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+        let loaded = try await reopened.conversations(for: accountOne)
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.id, legacyConv.id)
+    }
+
+    func testCorruptV1MigrationThrowsAndLeavesV1KeyIntactWithoutSettingSentinel() async throws {
+        let suiteName = "CopilotHistoryStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CopilotHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let corruptData = Data("{not-valid-json".utf8)
+        let v1Key = "copilotHistory.v1.\(accountOne)"
+        let sentinelKey = "copilotHistory.v2.migrated.\(accountOne)"
+        defaults.set(corruptData, forKey: v1Key)
+
+        let store = CopilotHistoryStore(baseDirectory: tempDir, defaults: defaults)
+        do {
+            _ = try await store.summaries(for: accountOne, filter: .all)
+            XCTFail("Expected corrupt v1 data to throw during migration")
+        } catch {
+            // Expected decoding failure
+        }
+
+        XCTAssertEqual(defaults.data(forKey: v1Key), corruptData)
+        XCTAssertFalse(defaults.bool(forKey: sentinelKey))
+    }
 }

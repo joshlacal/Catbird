@@ -1,4 +1,6 @@
 import Foundation
+import Petrel
+import PetrelCatbird
 import Testing
 @testable import Catbird
 
@@ -70,4 +72,30 @@ struct CopilotReferencePresentationTests {
       did: "did:plc:alice", handle: "alice.test", displayName: "Alice"
     )) == "Profile: Alice")
   }
+
+  @Test
+  func starterPackATURIRendersCanonicalStarterPackWebURLWithoutProfileSegment() {
+    let uri = "at://did:plc:creator123/app.bsky.graph.starterpack/packrkey"
+    let rendered = CopilotReferencePresentation.render("[Starter](\(uri))", sources: [])
+    let link = rendered.runs.compactMap(\.link).first
+    #expect(link?.absoluteString == "https://bsky.app/starter-pack/did:plc:creator123/packrkey")
+    #expect(CopilotReferencePresentation.label(for: CopilotSource(label: uri, uri: uri)) == "Starter Pack")
+  }
+
+  #if os(iOS)
+  @Test
+  func askCatbirdPostMenuExcludesCirclePosts() throws {
+    let circle = BlueCatbirdCircleDefs.CircleSummary(
+      uri: try SpaceRef(uriString: "at:space/did:plc:alice/blue.catbird.circle.encrypted/3enc"),
+      circleId: try TID(tidString: "3l7familycirc"),
+      name: "Close",
+      owner: try DID(didString: "did:plc:alice"),
+      memberCount: 2,
+      muted: nil
+    )
+    #expect(PostOptionsMenuBuilder.allowsAskCatbird(visibilityContext: .public, isAvailable: true))
+    #expect(!PostOptionsMenuBuilder.allowsAskCatbird(visibilityContext: .public, isAvailable: false))
+    #expect(!PostOptionsMenuBuilder.allowsAskCatbird(visibilityContext: .circle(circle), isAvailable: true))
+  }
+  #endif
 }

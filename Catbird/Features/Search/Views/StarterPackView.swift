@@ -26,6 +26,7 @@ struct StarterPackView: View {
     @Binding var path: NavigationPath
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
+    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.dismiss) private var dismiss
     
     // Tabs state
@@ -83,6 +84,40 @@ struct StarterPackView: View {
 
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        if CopilotAvailability.isAvailable,
+                           !appState.userDID.isEmpty,
+                           appState.ageAccess.allows(.generalContent) {
+                            Button {
+                                let name = starterPackName(pack)
+                                let description: String? = {
+                                    if case .knownType(let recordValue) = pack.record,
+                                       let record = recordValue as? AppBskyGraphStarterpack {
+                                        return record.description
+                                    }
+                                    return nil
+                                }()
+                                let preview = AskCatbirdContextPreview(
+                                    avatarURL: pack.creator.finalAvatarURL(),
+                                    subtitle: "by @\(pack.creator.handle.description)",
+                                    excerpt: description,
+                                    countLabel: pack.list?.listItemCount.flatMap { count in
+                                        count > 0 ? String(localized: "\(count) people", comment: "Member count in Ask Catbird starter pack header.") : nil
+                                    }
+                                )
+                                sceneContext?.presentCopilot(
+                                    context: .starterPack(
+                                        uri: pack.uri.uriString(),
+                                        name: name,
+                                        creatorHandle: pack.creator.handle.description
+                                    ),
+                                    contextPreview: preview
+                                )
+                            } label: {
+                                Label("Ask Catbird", systemImage: "sparkles")
+                            }
+
+                            Divider()
+                        }
                         if pack.list?.uri != nil {
                             Button {
                                 showingCreateListAlert = true

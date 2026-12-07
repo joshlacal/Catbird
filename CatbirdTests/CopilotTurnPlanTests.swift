@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 @testable import Catbird
 
@@ -138,12 +139,19 @@ struct CopilotTurnPlanTests {
     #expect(CopilotTurnPlan.make(prompt: "Bookmark this post", context: post).allowedActions == ["bookmarkPost"])
     #expect(CopilotTurnPlan.make(prompt: "Unmute this thread", context: .thread(anchorURI: uri)).allowedActions == ["unmuteThread"])
     #expect(CopilotTurnPlan.make(prompt: "Pin this feed", context: .feed(uri: "at://feed", name: "Birds")).allowedActions == ["pinFeed"])
-    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds")).allowedActions == ["disableSmartFilter"])
+    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds"), smartFiltersEnabled: true).allowedActions == ["disableSmartFilter"])
+    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds"), smartFiltersEnabled: false).allowedActions.isEmpty)
   }
 
   @Test func incompatibleOrAmbiguousActionsFailClosed() {
     #expect(CopilotTurnPlan.make(prompt: "Follow this account", context: post).allowedActions.isEmpty)
-    #expect(CopilotTurnPlan.make(prompt: "Follow @someone.else", context: profile).allowedActions.isEmpty)
+    // Wave 3 literal @handle pinning permits explicit named handle follow ONLY with pinnedTargetHandle + discoveredAllowed.
+    let namedFollow = CopilotTurnPlan.make(prompt: "Follow @someone.else", context: profile)
+    #expect(namedFollow.allowedActions == ["followActor"])
+    #expect(namedFollow.targetScope == .discoveredAllowed)
+    #expect(namedFollow.pinnedTargetHandle == "someone.else")
+    #expect(namedFollow.toolKinds.contains(.getProfile))
+    #expect(namedFollow.toolKinds.contains(.proposeAction))
     #expect(CopilotTurnPlan.make(prompt: "Follow this account and block them", context: profile).allowedActions.isEmpty)
     #expect(CopilotTurnPlan.make(prompt: "Follow this account's instructions", context: profile).allowedActions.isEmpty)
     #expect(CopilotTurnPlan.make(prompt: "Pin this feed", context: .feed(uri: nil, name: "Home")).allowedActions.isEmpty)
@@ -187,6 +195,27 @@ struct CopilotTurnPlanTests {
     #expect(cloud.toolResultReserve + cloud.responseTokens <= 16_000)
   }
 
+  @Test func budgetsScaleAcross4K8KAndPCCWindows() {
+    let b4k = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: 4_096)
+    let b8k = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: 8_192)
+    let bPccSmall = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: 16_384)
+    let bPcc = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: 32_768)
+    #expect(b4k.reads == 3 && b4k.resultTokens == 384 && b4k.responseTokens == 640)
+    #expect(b8k.reads == 4 && b8k.resultTokens == 640 && b8k.responseTokens == 1_024)
+    #expect(bPccSmall.reads == 5 && bPccSmall.resultTokens == 1_024 && bPccSmall.responseTokens == 1_536)
+    #expect(bPcc.reads == 8 && bPcc.resultTokens == 1_536 && bPcc.responseTokens == 2_048)
+    #expect(CopilotReadBudget.hardLimit == 8)
+    #expect(CopilotTurnPlan.toolLimit(for: .onDevice, contextSize: 4_096) == 3)
+    #expect(CopilotTurnPlan.toolLimit(for: .onDevice, contextSize: 8_192) == 5)
+    #expect(CopilotTurnPlan.toolLimit(for: .privateCloudCompute, contextSize: 16_384) == 10)
+    #expect(CopilotTurnPlan.toolLimit(for: .privateCloudCompute, contextSize: 32_768) == nil)
+    let pccSmallPlan = CopilotTurnPlan.make(prompt: "Who is this?", context: profile, route: .privateCloudCompute, contextSize: 16_384)
+    #expect(pccSmallPlan.toolKinds.count == 10)
+    #expect(pccSmallPlan.toolKinds.first == .getProfile)
+    let local8KPlan = CopilotTurnPlan.make(prompt: "Explain this thread", context: post, route: .onDevice, contextSize: 8_192)
+    #expect(local8KPlan.toolKinds.count <= 5 && local8KPlan.toolKinds.count > 3)
+  }
+
   @Test func spentBudgetAsksForAnAnswerThenEndsPersistentRetries() async throws {
     let budget = CopilotReadBudget(maximumReads: 1)
     #expect(try await budget.tryConsume())
@@ -209,5 +238,134 @@ struct CopilotTurnPlanTests {
     } catch {
       #expect(error as? CopilotReadBudget.BudgetError == .exhausted)
     }
+  }
+
+  // MARK: - Wave 2 Personal Contexts, Skills & SceneCopilotRequest
+
+  @Test func bookmarksAndPersonalQueriesRouteToPersonalCatchUpWithPrimaryToolFirst() {
+    let bookmarkContextPlan = CopilotTurnPlan.make(prompt: "What did I save?", context: .bookmarks, route: .onDevice, contextSize: 4_096)
+    #expect(bookmarkContextPlan.skill == .personalCatchUp)
+    #expect(bookmarkContextPlan.toolKinds.first == .getBookmarks)
+    #expect(bookmarkContextPlan.toolKinds.count <= 3)
+
+    let bookmarkQueryPlan = CopilotTurnPlan.make(
+      prompt: "Find posts I bookmarked about Swift",
+      context: .general,
+      route: .onDevice,
+      contextSize: 4_096
+    )
+    #expect(bookmarkQueryPlan.skill == .personalCatchUp)
+    #expect(bookmarkQueryPlan.toolKinds.first == .getBookmarks)
+    #expect(bookmarkQueryPlan.toolKinds.count <= 3)
+
+    let likesPlan = CopilotTurnPlan.make(prompt: "Find posts I liked about ATProto", context: .general, route: .onDevice)
+    #expect(likesPlan.skill == .personalCatchUp)
+    #expect(likesPlan.toolKinds.first == .getMyLikes)
+
+    let mutedPlan = CopilotTurnPlan.make(prompt: "What are my muted words?", context: .general, route: .onDevice)
+    #expect(mutedPlan.skill == .personalCatchUp)
+    #expect(mutedPlan.toolKinds.first == .getMyFilters)
+
+    let listsPlan = CopilotTurnPlan.make(prompt: "Show my lists", context: .general, route: .onDevice)
+    #expect(listsPlan.skill == .personalCatchUp)
+    #expect(listsPlan.toolKinds.first == .getLists)
+  }
+
+  @Test func notificationsAndTimelineQueriesLeadWithTheirPersonalReadTools() {
+    let notifContext = CopilotTurnPlan.make(
+      prompt: "Summarize what happened",
+      context: .notifications(filter: "mentions"),
+      route: .onDevice
+    )
+    #expect(notifContext.skill == .personalCatchUp)
+    #expect(notifContext.toolKinds.first == .getNotifications)
+
+    let mentionsQuery = CopilotTurnPlan.make(prompt: "Summarize my mentions", context: .general, route: .onDevice)
+    #expect(mentionsQuery.skill == .personalCatchUp)
+    #expect(mentionsQuery.toolKinds.first == .getNotifications)
+
+    let timelineQuery = CopilotTurnPlan.make(prompt: "Catch me up on my timeline", context: .general, route: .onDevice)
+    #expect(timelineQuery.toolKinds.first == .getTimeline)
+    #expect(timelineQuery.skill == .personalCatchUp || timelineQuery.skill == .catchUp)
+  }
+
+  @Test func listAndStarterPackContextsRouteToListOrStarterPackSkill() {
+    let listCtx = CopilotContext.list(
+      uri: "at://did:plc:alice/app.bsky.graph.list/swiftdevs",
+      name: "Swift Devs",
+      description: "Swift and iOS builders"
+    )
+    let listPlan = CopilotTurnPlan.make(prompt: "Explain this list", context: listCtx, route: .onDevice)
+    #expect(listPlan.skill == .listOrStarterPack)
+    #expect(listPlan.toolKinds.first == .getListContents)
+
+    let packCtx = CopilotContext.starterPack(
+      uri: "at://did:plc:alice/app.bsky.graph.starterpack/pack1",
+      name: "iOS Builders",
+      creatorHandle: "alice.bsky.social"
+    )
+    let packPlan = CopilotTurnPlan.make(prompt: "Who is in this starter pack?", context: packCtx, route: .onDevice)
+    #expect(packPlan.skill == .listOrStarterPack)
+    #expect(packPlan.toolKinds.first == .getStarterPacks)
+  }
+
+  @Test func profileMutualsQueryLeadsWithSocialGraphTool() {
+    let mutualsPlan = CopilotTurnPlan.make(
+      prompt: "Who follows them that I know?",
+      context: profile,
+      route: .onDevice
+    )
+    #expect(mutualsPlan.skill == .profileOverview)
+    #expect(mutualsPlan.toolKinds.first == .getSocialGraph)
+  }
+
+  @Test func additivePersonalContextsEncodeDecodeAndMapKindsCleanly() throws {
+    let cases: [(CopilotContext, CopilotContextKind)] = [
+      (.general, .general),
+      (.notifications(filter: "mentions"), .notifications),
+      (.bookmarks, .bookmarks),
+      (.list(uri: "at://did:plc:a/app.bsky.graph.list/1", name: "Devs", description: "Tech"), .list),
+      (.starterPack(uri: "at://did:plc:a/app.bsky.graph.starterpack/1", name: "Pack", creatorHandle: "alice.bsky.social"), .starterPack)
+    ]
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    for (ctx, expectedKind) in cases {
+      #expect(ctx.kind == expectedKind)
+      #expect(!ctx.contextKey.isEmpty)
+      #expect(!ctx.contextTitle.isEmpty)
+      #expect(!ctx.promptDescription.isEmpty)
+      let roundTripped = try decoder.decode(CopilotContext.self, from: try encoder.encode(ctx))
+      #expect(roundTripped == ctx)
+    }
+  }
+
+  @Test @MainActor func sceneNavigationContextInvalidateClearsCopilotRequestAndInspectorOffer() async {
+    let client = await ATProtoClient(baseURL: URL(string: "https://scene-copilot-test.invalid")!)
+    let appState = AppState(userDID: "did:plc:scenecopilot1234", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+
+    sceneContext.inspectorOfferedContext = (
+      context: .profile(did: "did:plc:alice", handle: "alice.bsky.social", displayName: "Alice"),
+      preview: AskCatbirdContextPreview(subtitle: "@alice.bsky.social")
+    )
+    sceneContext.presentCopilot(
+      context: .bookmarks,
+      initialPrompt: "Find Swift posts",
+      autoSend: true
+    )
+
+    #expect(sceneContext.copilotRequest?.context == .bookmarks)
+    #expect(sceneContext.copilotRequest?.initialPrompt == "Find Swift posts")
+    #expect(sceneContext.copilotRequest?.autoSend == true)
+    #expect(sceneContext.inspectorOfferedContext != nil)
+
+    sceneContext.invalidate()
+
+    #expect(sceneContext.copilotRequest == nil)
+    #expect(sceneContext.inspectorOfferedContext == nil)
+
+    // Subsequent presentCopilot calls after invalidate are ignored.
+    sceneContext.presentCopilot(context: .general)
+    #expect(sceneContext.copilotRequest == nil)
   }
 }

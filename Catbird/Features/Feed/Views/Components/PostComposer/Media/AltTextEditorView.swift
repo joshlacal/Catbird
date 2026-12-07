@@ -103,7 +103,6 @@ struct AltTextEditorView: View {
                                       }
                                     }
                                     #endif
-
                                     Button(action: {
                                         isTextEditorFocused = false
                                         showingOCRSelection = true
@@ -164,7 +163,6 @@ struct AltTextEditorView: View {
                     }
                     .disabled(isGeneratingAltText)
                 }
-
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         onSave(editedText, imageId)

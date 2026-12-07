@@ -13,7 +13,10 @@ enum AskCatbirdMarkdown {
     case quote(String)
     case code(String)
     case divider
+    case entityCard(id: String)
   }
+
+  static let maxRenderedEntityCards = 3
 
   private final class BlocksBox {
     let value: [Block]
@@ -81,7 +84,10 @@ enum AskCatbirdMarkdown {
     }
 
     private mutating func consumeText(_ line: String, trimmed: String) {
-      if let block = AskCatbirdMarkdown.heading(trimmed) ?? (AskCatbirdMarkdown.isDivider(trimmed) ? .divider : nil)
+      if let entityID = AskCatbirdMarkdown.entityCardID(trimmed) {
+        flushParagraph()
+        blocks.append(.entityCard(id: entityID))
+      } else if let block = AskCatbirdMarkdown.heading(trimmed) ?? (AskCatbirdMarkdown.isDivider(trimmed) ? .divider : nil)
         ?? AskCatbirdMarkdown.listItem(line) {
         flushParagraph()
         blocks.append(block)
@@ -105,6 +111,23 @@ enum AskCatbirdMarkdown {
       blocks.append(.quote(quote.joined(separator: "\n")))
       quote = []
     }
+  }
+
+  private static func entityCardID(_ trimmedLine: String) -> String? {
+    let prefix = "[[catbird-entity:"
+    let suffix = "]]"
+    guard trimmedLine.hasPrefix(prefix), trimmedLine.hasSuffix(suffix) else { return nil }
+    let idStart = trimmedLine.index(trimmedLine.startIndex, offsetBy: prefix.count)
+    let idEnd = trimmedLine.index(trimmedLine.endIndex, offsetBy: -suffix.count)
+    guard idStart < idEnd else { return nil }
+    let id = String(trimmedLine[idStart..<idEnd])
+    guard !id.isEmpty,
+          !id.contains("["),
+          !id.contains("]"),
+          !id.contains(where: \.isWhitespace) else {
+      return nil
+    }
+    return id
   }
 
   private static func heading(_ line: String) -> Block? {
@@ -181,16 +204,112 @@ enum AskCatbirdMarkdown {
 
   private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-  /// The answer as plain text, for accessibility and history titles.
+  /// Removes stray inline `[[catbird-entity:...]]` tokens so internal entity markers
+  /// never leak into copied text, VoiceOver, or prose blocks.
+  static func stripEntityMarkers(_ text: String) -> String {
+    guard text.contains("[[catbird-entity:") else { return text }
+    return text.replacingOccurrences(
+      of: #"\[\[catbird-entity:[^\]]*\]\]"#,
+      with: "",
+      options: .regularExpression
+    )
+  }
+
+  /// Defense-in-depth rendering pass: resolves `.entityCard(id:)` against verified turn entities,
+  /// enforces `maxEntityCards` (3), degrades overflow to a Markdown link, and drops unverified tokens.
+  static func renderedBlocks(
+    from text: String,
+    entities: [CopilotEntity],
+    maxEntityCards: Int = maxRenderedEntityCards
+  ) -> [Block] {
+    var byID: [String: CopilotEntity] = [:]
+    for entity in entities where byID[entity.id] == nil {
+      byID[entity.id] = entity
+    }
+    var result: [Block] = []
+    var renderedIDs = Set<String>()
+    var renderedCount = 0
+    for block in blocks(text) {
+      switch block {
+      case .entityCard(let id):
+        guard let entity = byID[id] else { continue }
+        if renderedIDs.contains(id) {
+          continue
+        }
+        if renderedCount < maxEntityCards {
+          result.append(.entityCard(id: id))
+          renderedIDs.insert(id)
+          renderedCount += 1
+        } else {
+          result.append(.paragraph("[\(entity.title)](\(entity.id))"))
+        }
+      case .heading(let level, let content):
+        let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespaces)
+        if !cleaned.isEmpty { result.append(.heading(level: level, text: cleaned)) }
+      case .paragraph(let content):
+        let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty { result.append(.paragraph(cleaned)) }
+      case .bullet(let indent, let content):
+        let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespaces)
+        if !cleaned.isEmpty { result.append(.bullet(indent: indent, text: cleaned)) }
+      case .numbered(let indent, let number, let content):
+        let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespaces)
+        if !cleaned.isEmpty { result.append(.numbered(indent: indent, number: number, text: cleaned)) }
+      case .quote(let content):
+        let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespaces)
+        if !cleaned.isEmpty { result.append(.quote(cleaned)) }
+      case .code, .divider:
+        result.append(block)
+      }
+    }
+    return result
+  }
+
+  /// Returns verified turn entities that were not already rendered inline, capped so
+  /// inline + fallback cards never exceed `maxTotalCards` (3). Powers the 4K fallback strip.
+  static func fallbackEntities(
+    for text: String,
+    entities: [CopilotEntity],
+    maxTotalCards: Int = maxRenderedEntityCards
+  ) -> [CopilotEntity] {
+    guard !entities.isEmpty else { return [] }
+    let resolved = renderedBlocks(from: text, entities: entities, maxEntityCards: maxTotalCards)
+    var inlineIDs = Set<String>()
+    for block in resolved {
+      if case .entityCard(let id) = block {
+        inlineIDs.insert(id)
+      }
+    }
+    let remainingBudget = max(0, maxTotalCards - inlineIDs.count)
+    guard remainingBudget > 0 else { return [] }
+    var seen = inlineIDs
+    var extras: [CopilotEntity] = []
+    for entity in entities where seen.insert(entity.id).inserted {
+      extras.append(entity)
+      if extras.count >= remainingBudget { break }
+    }
+    return extras
+  }
+
+  /// The answer as plain text, for accessibility, copy/share, and history titles.
   static func plainText(_ text: String) -> String {
     blocks(text).map { block -> String in
       switch block {
       case .heading(_, let text), .paragraph(let text), .quote(let text):
-        return String(inline(text).characters)
-      case .bullet(_, let text): return "• " + String(inline(text).characters)
-      case .numbered(_, let number, let text): return number + ". " + String(inline(text).characters)
-      case .code(let text): return text
-      case .divider: return ""
+        return String(inline(stripEntityMarkers(text)).characters)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+      case .bullet(_, let text):
+        let cleaned = String(inline(stripEntityMarkers(text)).characters)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "" : "• " + cleaned
+      case .numbered(_, let number, let text):
+        let cleaned = String(inline(stripEntityMarkers(text)).characters)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "" : number + ". " + cleaned
+      case .code(let text):
+        return text
+      case .divider, .entityCard:
+        return ""
       }
     }.filter { !$0.isEmpty }.joined(separator: "\n")
   }
@@ -199,15 +318,40 @@ enum AskCatbirdMarkdown {
 // MARK: - View
 
 /// Renders an Ask Catbird answer as Markdown blocks, linking post, profile and
-/// web references through `CopilotReferencePresentation`.
-struct AskCatbirdMarkdownText: View {
+/// web references through `CopilotReferencePresentation` and rendering verified
+/// inline entity cards capped at 3 per turn.
+struct AskCatbirdMarkdownText<EntityCard: View>: View {
   let text: String
   let sources: [CopilotSource]
+  let entities: [CopilotEntity]
+  @ViewBuilder let entityCard: (CopilotEntity) -> EntityCard
+
+  init(
+    text: String,
+    sources: [CopilotSource],
+    entities: [CopilotEntity] = [],
+    @ViewBuilder entityCard: @escaping (CopilotEntity) -> EntityCard
+  ) {
+    self.text = text
+    self.sources = sources
+    self.entities = entities
+    self.entityCard = entityCard
+  }
+
+  private var entityLookup: [String: CopilotEntity] {
+    var map: [String: CopilotEntity] = [:]
+    for entity in entities where map[entity.id] == nil {
+      map[entity.id] = entity
+    }
+    return map
+  }
 
   var body: some View {
+    let lookup = entityLookup
+    let blocks = AskCatbirdMarkdown.renderedBlocks(from: text, entities: entities)
     VStack(alignment: .leading, spacing: Space.md) {
-      ForEach(Array(AskCatbirdMarkdown.blocks(text).enumerated()), id: \.offset) { _, block in
-        blockView(block)
+      ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        blockView(block, entityLookup: lookup)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -218,12 +362,18 @@ struct AskCatbirdMarkdownText: View {
   }
 
   @ViewBuilder
-  private func blockView(_ block: AskCatbirdMarkdown.Block) -> some View {
+  private func blockView(
+    _ block: AskCatbirdMarkdown.Block,
+    entityLookup: [String: CopilotEntity]
+  ) -> some View {
     switch block {
+    case .entityCard(let id):
+      if let entity = entityLookup[id] {
+        entityCard(entity)
+      }
     case .heading(let level, let text):
       Text(inline(text))
-        .appFont(level <= 2 ? AppTextRole.headline : AppTextRole.subheadline)
-        .fontWeight(.semibold)
+        .appFont((level <= 2 ? AppTextRole.headline : AppTextRole.subheadline).weight(.semibold))
         .padding(.top, Space.xs)
         .accessibilityAddTraits(.isHeader)
         .modifier(AnswerTextModifier())
@@ -251,13 +401,13 @@ struct AskCatbirdMarkdownText: View {
     case .code(let text):
       ScrollView(.horizontal, showsIndicators: false) {
         Text(verbatim: text)
-          .font(.system(.callout, design: .monospaced))
+          .appFont(AppTextRole.callout.monospaced())
           .textSelection(.enabled)
           .padding(Space.md)
       }
       .background(Color.secondary.opacity(0.1), in: Radius.sm.shape)
     case .divider:
-      Divider().accessibilityHidden(true)
+      CatbirdHairline(extent: .fullWidth)
     }
   }
 
@@ -274,6 +424,14 @@ struct AskCatbirdMarkdownText: View {
         .modifier(AnswerTextModifier())
     }
     .padding(.leading, CGFloat(indent) * Space.lg)
+  }
+}
+
+extension AskCatbirdMarkdownText where EntityCard == EmptyView {
+  init(text: String, sources: [CopilotSource]) {
+    self.init(text: text, sources: sources, entities: []) { _ in
+      EmptyView()
+    }
   }
 }
 

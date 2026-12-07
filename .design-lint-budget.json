@@ -917,12 +917,10 @@
       "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/PostView.swift" : {
-      "legacy_design_tokens" : 15,
+      "legacy_design_tokens" : 4,
       "off_grid_spacing" : 1,
-      "raw_color" : 5,
-      "raw_font" : 7,
-      "swiftlint.no_legacy_design_tokens" : 15,
-      "swiftlint.no_raw_text_style_font" : 7
+      "raw_color" : 4,
+      "swiftlint.no_legacy_design_tokens" : 4
     },
     "Catbird/Features/Feed/Views/ReplyHeaderView.swift" : {
       "raw_color" : 3
@@ -1024,12 +1022,7 @@
       "raw_color" : 1
     },
     "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
-      "raw_color" : 2,
-      "raw_font" : 1,
-      "swiftlint.no_raw_system_text_style_font" : 1
-    },
-    "Catbird/Features/Intelligence/Views/AskCatbirdRouteControls.swift" : {
-      "raw_color" : 1
+      "raw_color" : 2
     },
     "Catbird/Features/Lists/Views/AddToListSheet.swift" : {
       "raw_spacing" : 1
@@ -1662,25 +1655,25 @@
     }
   },
   "ruleTotals" : {
-    "legacy_design_tokens" : 276,
+    "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 213,
     "raw_animation" : 181,
-    "raw_color" : 913,
+    "raw_color" : 911,
     "raw_corner_radius" : 225,
-    "raw_font" : 406,
+    "raw_font" : 398,
     "raw_spacing" : 1464,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 51,
     "swiftlint.no_hardcoded_blue" : 10,
-    "swiftlint.no_legacy_design_tokens" : 182,
+    "swiftlint.no_legacy_design_tokens" : 171,
     "swiftlint.no_legacy_material" : 34,
     "swiftlint.no_raw_corner_radius" : 142,
     "swiftlint.no_raw_system_font_size" : 97,
-    "swiftlint.no_raw_system_text_style_font" : 10,
-    "swiftlint.no_raw_text_style_font" : 162,
+    "swiftlint.no_raw_system_text_style_font" : 9,
+    "swiftlint.no_raw_text_style_font" : 155,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4404
+  "totalViolations" : 4364
 }

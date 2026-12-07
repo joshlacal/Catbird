@@ -13,6 +13,7 @@ import OSLog
 struct BookmarksView: View {
   // MARK: - Properties
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Binding var path: NavigationPath
@@ -55,6 +56,30 @@ struct BookmarksView: View {
     #if os(iOS)
     .navigationBarTitleDisplayMode(.large)
     #endif
+    .toolbar {
+      if !bookmarks.isEmpty,
+         CopilotAvailability.isAvailable,
+         !appState.userDID.isEmpty,
+         appState.ageAccess.allows(.generalContent) {
+        ToolbarItem(placement: .primaryAction) {
+          Button {
+            sceneContext?.presentCopilot(
+              context: .bookmarks,
+              contextPreview: AskCatbirdContextPreview(
+                countLabel: String(
+                  localized: "\(bookmarks.count) saved",
+                  comment: "Bookmark count shown in Ask Catbird context header."
+                )
+              )
+            )
+          } label: {
+            Image(systemName: "sparkles")
+              .accessibilityLabel("Ask Catbird about bookmarks")
+          }
+          .accessibilityIdentifier("bookmarks.toolbar.askCatbird")
+        }
+      }
+    }
     .task {
       // `.task` restarts each time the screen reappears, such as on the way back
       // from a bookmarked post; keep the loaded pages and scroll position,

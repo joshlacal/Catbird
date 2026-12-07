@@ -540,6 +540,37 @@ struct ListDetailView: View {
 
   @ViewBuilder
   private func listToolbarMenu(viewModel: ListDetailViewModel) -> some View {
+    if viewModel.hasPostsFeed,
+       !usesLocalNavigation,
+       let listDetails = viewModel.listDetails,
+       listDetails.purpose == .appbskygraphdefscuratelist,
+       CopilotAvailability.isAvailable,
+       !appState.userDID.isEmpty,
+       appState.ageAccess.allows(.generalContent) {
+      Button {
+        let preview = AskCatbirdContextPreview(
+          avatarURL: listDetails.avatar.flatMap { URL(string: $0.uriString()) },
+          subtitle: "by @\(listDetails.creator.handle.description)",
+          excerpt: listDetails.description,
+          countLabel: listDetails.listItemCount.flatMap { count in
+            count > 0 ? String(localized: "\(count) people", comment: "Member count in Ask Catbird curated list header.") : nil
+          }
+        )
+        sceneContext.presentCopilot(
+          context: .list(
+            uri: viewModel.listURI.uriString(),
+            name: listDetails.name,
+            description: listDetails.description
+          ),
+          contextPreview: preview
+        )
+      } label: {
+        Label("Ask Catbird", systemImage: "sparkles")
+      }
+
+      Divider()
+    }
+
     if viewModel.isOwnList {
       Button {
         navigate(to: .edit(viewModel.listURI))

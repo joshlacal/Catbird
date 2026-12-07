@@ -201,7 +201,7 @@ struct CatalogAskCatbirdSurface: View {
           AskCatbirdNotice(
             text: "Earlier context was summarized to stay within on-device model limits.",
             icon: "info.circle",
-            color: .secondary,
+            tone: .info,
             onDismiss: { showNotice = false }
           )
         }

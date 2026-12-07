@@ -24,6 +24,8 @@ struct NotificationsView: View {
   @State private var expandedFollowGroupIDs: Set<String> = []
   /// Grouped notification whose full actor list sheet is open.
   @State private var inspectingActorsGroup: GroupedNotification?
+  @State private var capturedCatchUpUnreadCount = 0
+  @State private var catchUpRefreshTick = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
@@ -65,6 +67,15 @@ struct NotificationsView: View {
       // The list the view model paginates is the policy-filtered one.
       viewModel.moderationPolicy = policy
     }
+    .onChange(of: appState.notificationManager.unreadCount, initial: true) { _, newCount in
+      if newCount > capturedCatchUpUnreadCount {
+        capturedCatchUpUnreadCount = newCount
+      }
+    }
+    .onChange(of: appState.userDID) { _, _ in
+      capturedCatchUpUnreadCount = appState.notificationManager.unreadCount
+      catchUpRefreshTick &+= 1
+    }
     .onAppear {
       handleTabAppear()
     }
@@ -84,10 +95,13 @@ struct NotificationsView: View {
     .onChange(of: scenePhase) { _, newPhase in
       if newPhase == .background {
         wasBackgrounded = true
+        capturedCatchUpUnreadCount = 0
         return
       }
       guard newPhase == .active, wasBackgrounded else { return }
       wasBackgrounded = false
+      capturedCatchUpUnreadCount = max(capturedCatchUpUnreadCount, appState.notificationManager.unreadCount)
+      catchUpRefreshTick &+= 1
       // Returning to the app on this tab: show what's new and clear the badge.
       if isTabVisible {
         Task {
@@ -232,6 +246,17 @@ struct NotificationsView: View {
         Button("Activity Alerts", systemImage: "bell.badge") {
           navigationPath.wrappedValue.append(NavigationDestination.activitySubscriptions)
         }
+        if CopilotAvailability.isAvailable,
+           !appState.userDID.isEmpty,
+           appState.ageAccess.allows(.generalContent) {
+          Divider()
+          Button("Ask Catbird", systemImage: "sparkles") {
+            let filterValue = selectedFilter == .mentions ? "mentions" : nil
+            sceneContext.presentCopilot(
+              context: .notifications(filter: filterValue)
+            )
+          }
+        }
       } label: {
         Image(systemName: "gearshape")
           .imageScale(.medium)
@@ -341,6 +366,21 @@ struct NotificationsView: View {
     }
   }
 
+  private var eligibleCatchUpUnreadCount: Int? {
+    _ = catchUpRefreshTick
+    let effectiveCount = max(capturedCatchUpUnreadCount, appState.notificationManager.unreadCount)
+    guard AskCatbirdCatchUpPolicy.isEligible(
+      isCopilotAvailable: CopilotAvailability.isAvailable,
+      accountDID: appState.userDID,
+      isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+      allowsGeneralContent: appState.ageAccess.allows(.generalContent),
+      unreadCount: effectiveCount
+    ) else {
+      return nil
+    }
+    return effectiveCount
+  }
+
   private var loadMoreFilteredNotificationsButton: some View {
     Button {
       Task { await viewModel.loadMoreNotifications() }
@@ -398,6 +438,42 @@ struct NotificationsView: View {
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         }
         Section {
+          if let catchUpUnreadCount = eligibleCatchUpUnreadCount {
+            AskCatbirdCatchUpPill(
+              title: AskCatbirdCatchUpPolicy.notificationsTitle(unreadCount: catchUpUnreadCount),
+              onCatchUp: {
+                let accountDID = appState.userDID
+                guard !accountDID.isEmpty,
+                      !appState.isAccountSwitchSuspended,
+                      appState.ageAccess.allows(.generalContent) else { return }
+                AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
+                capturedCatchUpUnreadCount = 0
+                catchUpRefreshTick &+= 1
+                let filterValue = selectedFilter == .mentions ? "mentions" : nil
+                sceneContext.presentCopilot(
+                  context: .notifications(filter: filterValue),
+                  initialPrompt: String(
+                    localized: "Catch me up on my recent notifications",
+                    comment: "Auto-sent prompt when tapping the opt-in Notifications Catch-Up pill."
+                  ),
+                  autoSend: true
+                )
+              },
+              onDismiss: {
+                guard !appState.userDID.isEmpty, !appState.isAccountSwitchSuspended else { return }
+                AskCatbirdSettings.shared.dismissCatchUp(for: appState.userDID)
+                capturedCatchUpUnreadCount = 0
+                catchUpRefreshTick &+= 1
+              }
+            )
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.vertical, Space.sm)
+            .catbirdMeasure(.feed)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+          }
+
           ForEach(indexedGroups) { item in
             let index = item.index
             let group = item.group

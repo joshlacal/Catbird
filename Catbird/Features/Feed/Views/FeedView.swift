@@ -19,6 +19,7 @@ struct FeedView: View {
   @Binding var path: NavigationPath
 
   let fetch: FetchType
+  var onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
 
   // Use the singleton FeedStateStore (computed property to avoid retain cycles)
   private var feedStateStore: FeedStateStore { FeedStateStore.shared }
@@ -35,14 +36,24 @@ struct FeedView: View {
   
   // MARK: - Initialization
   
-  init(fetch: FetchType, path: Binding<NavigationPath>) {
+  init(
+    fetch: FetchType,
+    path: Binding<NavigationPath>,
+    onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
+  ) {
     self.fetch = fetch
     self._path = path
+    self.onPostsUpdated = onPostsUpdated
   }
 
-  init(fetch: FetchType, path: Binding<NavigationPath>, selectedTab: Binding<Int>) {
+  init(
+    fetch: FetchType,
+    path: Binding<NavigationPath>,
+    selectedTab: Binding<Int>,
+    onPostsUpdated: (([CachedFeedViewPost]) -> Void)? = nil
+  ) {
     let _ = selectedTab
-    self.init(fetch: fetch, path: path)
+    self.init(fetch: fetch, path: path, onPostsUpdated: onPostsUpdated)
   }
   
   // MARK: - Body
@@ -163,6 +174,16 @@ struct FeedView: View {
       Task { @MainActor in
         logger.debug("Retrying initial load on scene activation for feed: \(fetch.identifier)")
         await performInitialLoad(with: manager)
+      }
+    }
+    .onChange(of: stateManager?.posts.count ?? 0, initial: true) { _, _ in
+      if let onPostsUpdated, let manager = stateManager {
+        onPostsUpdated(manager.posts)
+      }
+    }
+    .onChange(of: stateManager?.posts.first?.id) { _, _ in
+      if let onPostsUpdated, let manager = stateManager {
+        onPostsUpdated(manager.posts)
       }
     }
     .id((appState.userDID ?? "") + fetch.identifier) // Reset view when user or feed changes
