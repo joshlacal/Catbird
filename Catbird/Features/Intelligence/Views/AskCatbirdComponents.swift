@@ -99,16 +99,14 @@ struct AskCatbirdContextCard: View {
 
   private var headerLabel: some View {
     Label(presentation.title, systemImage: presentation.symbol)
-      .appFont(AppTextRole.caption)
-      .fontWeight(.semibold)
+      .appFont(AppTextRole.caption.weight(.semibold))
       .foregroundStyle(.secondary)
   }
 
   @ViewBuilder private var expandButton: some View {
     if !presentation.excerpt.isEmpty && !dynamicTypeSize.isAccessibilitySize {
       Button(isExpanded ? "Show less" : "Show full context") { isExpanded.toggle() }
-        .appFont(AppTextRole.caption)
-        .fontWeight(.semibold)
+        .appFont(AppTextRole.caption.weight(.semibold))
         .frame(minHeight: ControlHeight.minHitTarget)
         .accessibilityHint("Expands or collapses the selected context")
     }
@@ -147,7 +145,7 @@ struct AskCatbirdContextCard: View {
     VStack(alignment: .leading, spacing: Space.md) {
       headerLabel
       if let author = presentation.author {
-        Text(author).appFont(AppTextRole.subheadline).fontWeight(.semibold)
+        Text(author).appFont(AppTextRole.subheadline.weight(.semibold))
       }
       if !presentation.excerpt.isEmpty {
         Text(presentation.excerpt)
@@ -252,8 +250,7 @@ struct AskCatbirdEmptyState: View {
             .accessibilityHidden(true)
         }
         Text(unavailableMessage == nil ? "What would you like to know?" : "Ask Catbird is unavailable")
-          .appFont(AppTextRole.title2)
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.title2.weight(.semibold))
           .accessibilityAddTraits(.isHeader)
         Text(unavailableMessage ?? "Ask a question, explore the context, or draft a reply. You review any suggested action before it happens.")
           .appFont(AppTextRole.subheadline)
@@ -278,7 +275,7 @@ struct AskCatbirdEmptyState: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Adds this question to the message field for you to review")
-            if suggestion != suggestions.last { Divider() }
+            if suggestion != suggestions.last { CatbirdHairline(extent: .fullWidth) }
           }
         }
         .padding(.horizontal, Space.lg)
@@ -332,7 +329,7 @@ struct AskCatbirdTurnView: View {
   var body: some View {
     if turn.role == .user {
       VStack(alignment: .leading, spacing: Space.sm) {
-        Text("You").appFont(AppTextRole.caption).fontWeight(.semibold).foregroundStyle(.secondary)
+        Text("You").appFont(AppTextRole.caption.weight(.semibold)).foregroundStyle(.secondary)
         Text(ChatTextRenderer.attributedString(for: turn.text)).appFont(AppTextRole.body).textSelection(.enabled)
         if turn.selectedImageID != nil {
           Label("Image inspection requested", systemImage: "photo")
@@ -347,8 +344,7 @@ struct AskCatbirdTurnView: View {
     } else {
       VStack(alignment: .leading, spacing: Space.md) {
         Label("Catbird", systemImage: "sparkles")
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
           .foregroundStyle(Color.accentColor)
           .accessibilityAddTraits(.isHeader)
         if isStreaming && turn.text.isEmpty {
@@ -412,11 +408,11 @@ struct AskCatbirdSourcesView: View {
           .disabled(source.uri?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
           .accessibilityLabel("Source: \(CopilotReferencePresentation.label(for: source))")
           .accessibilityHint(source.uri?.isEmpty == false ? "Opens source details" : "No source link available")
-          if source != sources.last { Divider() }
+          if source != sources.last { CatbirdHairline(extent: .fullWidth) }
         }
       }
     } label: {
-      Text("Sources · \(sources.count)").appFont(AppTextRole.caption).fontWeight(.semibold).foregroundStyle(Color.primary)
+      Text("Sources · \(sources.count)").appFont(AppTextRole.caption.weight(.semibold)).foregroundStyle(Color.primary)
         .padding(.vertical, Space.sm)
     }
     .padding(.horizontal, Space.md)
@@ -524,8 +520,7 @@ struct AskCatbirdComposer: View {
         }
       } label: {
         Label(selectedCandidate.map { "\($0.label) selected" } ?? "Include an image", systemImage: "photo.badge.plus")
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.subheadline.weight(.medium))
           .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
       }
       .disabled(isResponding || isDisabled)
@@ -562,8 +557,7 @@ struct AskCatbirdProposalCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
       Label("Review suggested action", systemImage: "checkmark.circle")
-        .appFont(AppTextRole.subheadline)
-        .fontWeight(.semibold)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
       Text(confirmation).appFont(AppTextRole.subheadline).fixedSize(horizontal: false, vertical: true)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Space.md) { buttons(fullWidth: false) }
@@ -613,16 +607,8 @@ struct AskCatbirdURLRouting: ViewModifier {
 struct AskCatbirdNotice: View {
   let text: String
   let icon: String
-  let color: Color
+  let tone: CatbirdNoticeTone
   let onDismiss: () -> Void
-
-  /// Maps the caller's colour onto the kit tone (callers pass `.green`, `.red` or a neutral colour).
-  private var tone: CatbirdNoticeTone {
-    if color == .green { return .success }
-    if color == .red { return .error }
-    if color == .orange { return .warning }
-    return .info
-  }
 
   var body: some View {
     AskCatbirdNoticeCard(

@@ -876,7 +876,7 @@ private struct PostContentLayout: View {
 
   private var swiftUIPostOptionsMenu: some View {
     Menu {
-      if CopilotAvailability.isAvailable {
+      if visibilityContext == .public, CopilotAvailability.isAvailable {
         Button {
           postState.copilotContextToPresent = postState.copilotContext
           postState.isShowingCopilot = true
@@ -899,7 +899,10 @@ private struct PostContentLayout: View {
       }
       
 #if canImport(FoundationModels)
-      if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary, CopilotAvailability.isAvailable {
+      if #available(iOS 26.0, macOS 26.0, *),
+         visibilityContext == .public,
+         contextMenuViewModel.allowsThreadSummary,
+         CopilotAvailability.isAvailable {
         Button(action: {
           let rootURI: String
           if case .knownType(let record) = displayed.value.record,

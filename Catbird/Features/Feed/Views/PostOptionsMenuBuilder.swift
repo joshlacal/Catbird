@@ -26,6 +26,10 @@ struct PostOptionsMenuContext {
 
 @MainActor
 enum PostOptionsMenuBuilder {
+  static func allowsAskCatbird(visibilityContext: PostVisibilityContext, isAvailable: Bool) -> Bool {
+    visibilityContext == .public && isAvailable
+  }
+
   /// The options menu for `post`, in the same sections and order as the SwiftUI menu
   /// (`PostContentLayout.swiftUIPostOptionsMenu`). Built each time the menu opens, so items
   /// reflect the post's current state.
@@ -38,7 +42,7 @@ enum PostOptionsMenuBuilder {
     let visibilityContext = context.visibilityContext
     var sections: [[UIMenuElement]] = []
 
-    if CopilotAvailability.isAvailable {
+    if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
       sections.append([
         UIAction.postOption(
           String(localized: "Ask Catbird", comment: "Post options menu item to ask Catbird intelligence about this post"),
@@ -62,7 +66,9 @@ enum PostOptionsMenuBuilder {
     }
 
 #if canImport(FoundationModels)
-    if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary, CopilotAvailability.isAvailable {
+    if #available(iOS 26.0, macOS 26.0, *),
+       contextMenuViewModel.allowsThreadSummary,
+       Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
       let rootURI: String
       if case .knownType(let record) = post.record,
          let feedPost = record as? AppBskyFeedPost,

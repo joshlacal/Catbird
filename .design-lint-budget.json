@@ -1086,12 +1086,7 @@
       "raw_color" : 1
     },
     "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
-      "raw_color" : 2,
-      "raw_font" : 1,
-      "swiftlint.no_raw_system_text_style_font" : 1
-    },
-    "Catbird/Features/Intelligence/Views/AskCatbirdRouteControls.swift" : {
-      "raw_color" : 1
+      "raw_color" : 2
     },
     "Catbird/Features/Lists/Views/AddToListSheet.swift" : {
       "legacy_material" : 1,
@@ -1784,9 +1779,9 @@
     "legacy_material" : 40,
     "off_grid_spacing" : 237,
     "raw_animation" : 190,
-    "raw_color" : 942,
+    "raw_color" : 941,
     "raw_corner_radius" : 240,
-    "raw_font" : 426,
+    "raw_font" : 425,
     "raw_spacing" : 1672,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 54,
@@ -1795,10 +1790,10 @@
     "swiftlint.no_legacy_material" : 38,
     "swiftlint.no_raw_corner_radius" : 154,
     "swiftlint.no_raw_system_font_size" : 102,
-    "swiftlint.no_raw_system_text_style_font" : 10,
+    "swiftlint.no_raw_system_text_style_font" : 9,
     "swiftlint.no_raw_text_style_font" : 170,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4774
+  "totalViolations" : 4771
 }

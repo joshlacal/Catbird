@@ -222,8 +222,7 @@ struct AskCatbirdMarkdownText: View {
     switch block {
     case .heading(let level, let text):
       Text(inline(text))
-        .appFont(level <= 2 ? AppTextRole.headline : AppTextRole.subheadline)
-        .fontWeight(.semibold)
+        .appFont((level <= 2 ? AppTextRole.headline : AppTextRole.subheadline).weight(.semibold))
         .padding(.top, Space.xs)
         .accessibilityAddTraits(.isHeader)
         .modifier(AnswerTextModifier())
@@ -251,13 +250,13 @@ struct AskCatbirdMarkdownText: View {
     case .code(let text):
       ScrollView(.horizontal, showsIndicators: false) {
         Text(verbatim: text)
-          .font(.system(.callout, design: .monospaced))
+          .appFont(AppTextRole.callout.monospaced())
           .textSelection(.enabled)
           .padding(Space.md)
       }
       .background(Color.secondary.opacity(0.1), in: Radius.sm.shape)
     case .divider:
-      Divider().accessibilityHidden(true)
+      CatbirdHairline(extent: .fullWidth)
     }
   }
 

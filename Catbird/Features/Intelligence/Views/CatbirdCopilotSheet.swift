@@ -94,19 +94,19 @@ struct CatbirdCopilotSheet: View {
                 }
 
                 if let contextTrimmedNotice {
-                    noticeBanner(text: contextTrimmedNotice, icon: "info.circle", color: .secondary) {
+                    noticeBanner(text: contextTrimmedNotice, icon: "info.circle", tone: .info) {
                         self.contextTrimmedNotice = nil
                     }
                 }
 
                 if let successMessage {
-                    noticeBanner(text: successMessage, icon: "checkmark.circle.fill", color: .green) {
+                    noticeBanner(text: successMessage, icon: "checkmark.circle.fill", tone: .success) {
                         self.successMessage = nil
                     }
                 }
 
                 if let errorMessage {
-                    noticeBanner(text: errorMessage, icon: "exclamationmark.triangle.fill", color: .red) {
+                    noticeBanner(text: errorMessage, icon: "exclamationmark.triangle.fill", tone: .danger) {
                         self.errorMessage = nil
                     }
                 }
@@ -315,8 +315,8 @@ struct CatbirdCopilotSheet: View {
         )
     }
 
-    private func noticeBanner(text: String, icon: String, color: Color, onDismiss: @escaping () -> Void) -> some View {
-        AskCatbirdNotice(text: text, icon: icon, color: color, onDismiss: onDismiss)
+    private func noticeBanner(text: String, icon: String, tone: CatbirdNoticeTone, onDismiss: @escaping () -> Void) -> some View {
+        AskCatbirdNotice(text: text, icon: icon, tone: tone, onDismiss: onDismiss)
     }
 
     // MARK: - Actions
@@ -647,6 +647,8 @@ struct CatbirdCopilotSheet: View {
                 navigationPath.append(NavigationDestination.feed(atURI))
             case "app.bsky.graph.list":
                 navigationPath.append(NavigationDestination.list(atURI))
+            case "app.bsky.graph.starterpack":
+                navigationPath.append(NavigationDestination.starterPack(atURI))
             default:
                 errorMessage = String(localized: "This type of source cannot be opened yet.", comment: "Error when an Ask Catbird citation points to an unsupported ATProto collection.")
             }
@@ -816,6 +818,7 @@ enum CopilotReferencePresentation {
             case "app.bsky.feed.post": return "Post"
             case "app.bsky.feed.generator": return "Feed"
             case "app.bsky.graph.list": return "List"
+            case "app.bsky.graph.starterpack": return "Starter Pack"
             case "app.bsky.actor.profile": return "Profile"
             default: break
             }
@@ -894,15 +897,19 @@ enum CopilotReferencePresentation {
             } else if raw.hasPrefix("at://") {
                 let components = raw.dropFirst(5).split(separator: "/", omittingEmptySubsequences: false)
                 if components.count == 3 {
-                    let route: String?
-                    switch components[1] {
-                    case "app.bsky.feed.post": route = "post"
-                    case "app.bsky.feed.generator": route = "feed"
-                    case "app.bsky.graph.list": route = "lists"
-                    default: route = nil
-                    }
-                    if let route {
-                        reference.link = URL(string: "https://bsky.app/profile/\(components[0])/\(route)/\(components[2])")
+                    if components[1] == "app.bsky.graph.starterpack" {
+                        reference.link = URL(string: "https://bsky.app/starter-pack/\(components[0])/\(components[2])")
+                    } else {
+                        let route: String?
+                        switch components[1] {
+                        case "app.bsky.feed.post": route = "post"
+                        case "app.bsky.feed.generator": route = "feed"
+                        case "app.bsky.graph.list": route = "lists"
+                        default: route = nil
+                        }
+                        if let route {
+                            reference.link = URL(string: "https://bsky.app/profile/\(components[0])/\(route)/\(components[2])")
+                        }
                     }
                 }
             } else if raw.hasPrefix("did:") {

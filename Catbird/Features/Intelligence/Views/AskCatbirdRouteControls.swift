@@ -45,6 +45,7 @@ struct AskCatbirdRoutePicker: View {
 
 /// Shown above the composer when Private Cloud Compute usage is near or at its limit.
 struct AskCatbirdQuotaNotice: View {
+  @Environment(\.catbirdTheme) private var theme
   let quota: CopilotCloudStatus.Quota
   let canRequestMore: Bool
   let onSwitchToDevice: () -> Void
@@ -68,7 +69,7 @@ struct AskCatbirdQuotaNotice: View {
                 .buttonStyle(.catbird(.quiet, size: .sm))
             }
           }
-          .tint(isLimitReached ? Color.orange : Color.accentColor)
+          .tint(isLimitReached ? theme.semantic(.warning) : theme.accentChrome)
         }
       }
     )
