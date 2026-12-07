@@ -237,7 +237,8 @@ actor BlueskyIntelligenceAgent {
         route: CopilotModelRoute,
         selectedImageID: String? = nil,
         currentClient: ATProtoClient?,
-        imageAuthorization: CopilotImageAuthorization = .denied
+        imageAuthorization: CopilotImageAuthorization = .denied,
+        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)? = nil
     ) -> AsyncThrowingStream<CopilotTurnEvent, Error> {
         // Client replacement and generation invalidation happen atomically on this
         // actor before any turn work can suspend or reuse the previous client.
@@ -271,7 +272,8 @@ actor BlueskyIntelligenceAgent {
                         }
                         try await runCloudTurn(
                             client: client, accountDID: accountDID, prompt: prompt, context: context,
-                            history: history, continuation: continuation, generation: generation
+                            history: history, filtersSnapshot: filtersSnapshot,
+                            continuation: continuation, generation: generation
                         )
                     } else {
                         try turnGeneration.check(generation)
@@ -293,6 +295,7 @@ actor BlueskyIntelligenceAgent {
                             history: history,
                             selectedImageID: selectedImageID,
                             imageAuthorization: imageAuthorization,
+                            filtersSnapshot: filtersSnapshot,
                             continuation: continuation,
                             generation: generation
                         )
@@ -322,6 +325,7 @@ actor BlueskyIntelligenceAgent {
         prompt: String,
         context: CopilotContext,
         history: [CopilotStoredTurn],
+        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         generation: UInt64
     ) async throws {
@@ -344,6 +348,7 @@ actor BlueskyIntelligenceAgent {
                 prompt: prompt,
                 context: context,
                 history: history,
+                filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
                 deltaTracker: TurnDeltaTracker(),
                 generation: generation
@@ -363,6 +368,7 @@ actor BlueskyIntelligenceAgent {
         prompt: String,
         context: CopilotContext,
         history: [CopilotStoredTurn],
+        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
         generation: UInt64
@@ -389,12 +395,14 @@ actor BlueskyIntelligenceAgent {
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
         let toolContext = ToolContext(
-            client: client, logger: logger, sourceCollector: sourceCollector,
+            client: client, logger: logger, accountDID: accountDID,
+            sourceCollector: sourceCollector,
             readBudget: readBudget,
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
             onActivity: activityEmitter,
+            filtersSnapshot: filtersSnapshot,
             tokenCounter: { text in
                 if #available(iOS 26.4, macOS 26.4, *) {
                     return try await tokenizerModel.tokenCount(for: Prompt(text))
@@ -402,7 +410,7 @@ actor BlueskyIntelligenceAgent {
                 return text.utf8.count
             }
         )
-        let evidence = try await prepareTurnEvidence(context: context, plan: plan, tools: toolContext)
+        let evidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
         try Task.checkCancellation()
         let turnTools = makePerTurnTools(
             toolContext: toolContext, context: context, accountDID: accountDID,
@@ -497,6 +505,7 @@ actor BlueskyIntelligenceAgent {
         model: SystemLanguageModel?, client: ATProtoClient, accountDID: String,
         prompt: String, context: CopilotContext, history: [CopilotStoredTurn],
         selectedImageID: String?, imageAuthorization: CopilotImageAuthorization,
+        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         generation: UInt64
     ) async throws {
@@ -518,12 +527,14 @@ actor BlueskyIntelligenceAgent {
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
         let toolContext = ToolContext(
-            client: client, logger: logger, sourceCollector: sourceCollector,
+            client: client, logger: logger, accountDID: accountDID,
+            sourceCollector: sourceCollector,
             readBudget: readBudget,
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
             onActivity: activityEmitter,
+            filtersSnapshot: filtersSnapshot,
             tokenCounter: { text in
                 if #available(iOS 26.4, macOS 26.4, *), let model {
                     return try await model.tokenCount(for: Prompt(text))
@@ -546,7 +557,7 @@ actor BlueskyIntelligenceAgent {
             }
             if let proposal = material.proposal { _ = await proposalSink.record(proposal) }
         } else {
-            retrievedEvidence = try await prepareTurnEvidence(context: context, plan: plan, tools: toolContext)
+            retrievedEvidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
         }
         try turnGeneration.check(generation)
         let runtime: CopilotTurnRuntime
@@ -784,10 +795,11 @@ actor BlueskyIntelligenceAgent {
     }
 
     private func prepareTurnEvidence(
-        context: CopilotContext, plan: CopilotTurnPlan, tools: ToolContext
+        context: CopilotContext, plan: CopilotTurnPlan, prompt: String, tools: ToolContext
     ) async throws -> [CopilotEvidence] {
         try Task.checkCancellation()
         let isSearch = plan.toolKinds.contains { [.searchPosts, .searchProfiles, .searchFeeds].contains($0) }
+            && plan.skill != .listOrStarterPack
         let anchor = plan.threadAnchorURI ?? (isSearch ? nil : CopilotTurnPlan.contextAnchor(for: context))
         if case .post(let uri, _, _, _, let snapshot) = context {
             for source in snapshot?.sources ?? [CopilotSource(label: "Selected post", uri: uri)] {
@@ -809,9 +821,34 @@ actor BlueskyIntelligenceAgent {
                     itemCount: count
                 )
             }
+        } else if !isSearch, Self.requestsExplainOrSummary(prompt) {
+            switch context {
+            case .list(let uri, _, _):
+                _ = try await tools.read("selected_list", startLabel: "Loading curated list…") {
+                    try await ListContentsTool(context: tools).fetchOutcome(
+                        arguments: .init(list: uri, mode: "posts", limit: nil)
+                    )
+                }
+            case .starterPack(let uri, _, _):
+                _ = try await tools.read("selected_starter_pack", startLabel: "Loading starter pack…") {
+                    try await StarterPacksTool(context: tools).fetchOutcome(
+                        arguments: .init(uri: uri, actor: nil, limit: nil)
+                    )
+                }
+            default:
+                break
+            }
         }
         try Task.checkCancellation()
         return await tools.sourceCollector?.allEvidence() ?? []
+    }
+
+    private static func requestsExplainOrSummary(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.range(
+            of: #"^(?:please\s+)?(?:summarize|summarise|explain|what|who|describe|overview)\b"#,
+            options: .regularExpression
+        ) != nil
     }
 
     private func makePerTurnTools(
@@ -821,7 +858,7 @@ actor BlueskyIntelligenceAgent {
         plan: CopilotTurnPlan,
         proposalSink: TurnProposalSink
     ) -> [any Tool] {
-        plan.toolKinds.compactMap { kind -> (any Tool)? in
+        plan.toolKinds.map { kind -> any Tool in
             switch kind {
             case .fetchThread: ThreadFetchTool(context: toolContext)
             case .searchPosts: PostSearchTool(context: toolContext)
@@ -836,9 +873,15 @@ actor BlueskyIntelligenceAgent {
             case .getTrends: TrendingTopicsTool(context: toolContext)
             case .findGroups: CatbirdGroupsTool(context: toolContext)
             case .fetchWebPage: WebPageFetchTool(context: toolContext)
-            case .getTimeline, .getNotifications, .getBookmarks, .getMyLikes,
-                 .getLists, .getListContents, .getStarterPacks, .getSocialGraph, .getMyFilters:
-                nil
+            case .getTimeline: FollowingTimelineTool(context: toolContext)
+            case .getNotifications: NotificationsTool(context: toolContext)
+            case .getBookmarks: BookmarksTool(context: toolContext)
+            case .getMyLikes: MyLikesTool(context: toolContext)
+            case .getLists: ListsTool(context: toolContext)
+            case .getListContents: ListContentsTool(context: toolContext)
+            case .getStarterPacks: StarterPacksTool(context: toolContext)
+            case .getSocialGraph: SocialGraphTool(context: toolContext)
+            case .getMyFilters: MyFiltersAndFeedsTool(context: toolContext)
             case .proposeAction:
                 ProposeActionTool(context: context, accountDID: accountDID,
                                   sink: proposalSink, allowedActions: plan.allowedActions)
@@ -1330,6 +1373,7 @@ struct ToolContext: @unchecked Sendable {
 
     let client: ATProtoClient
     let logger: Logger
+    let accountDID: String
     let sourceCollector: TurnSourceCollector?
     let readBudget: CopilotReadBudget?
     let maximumResultTokens: Int
@@ -1337,23 +1381,28 @@ struct ToolContext: @unchecked Sendable {
     /// Short post ids for this turn; nil shows full AT URIs.
     let postRefs: AskCatbirdPostRefs?
     let onActivity: (@Sendable (CopilotToolActivity) async -> Void)?
+    let filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?
     let tokenCounter: @Sendable (String) async throws -> Int
 
-    init(client: ATProtoClient, logger: Logger, sourceCollector: TurnSourceCollector? = nil,
+    init(client: ATProtoClient, logger: Logger, accountDID: String = "",
+         sourceCollector: TurnSourceCollector? = nil,
          readBudget: CopilotReadBudget? = nil,
          maximumResultTokens: Int = CopilotToolResult.maximumTokens,
          linkRegistry: AskCatbirdLinkRegistry? = nil,
          postRefs: AskCatbirdPostRefs? = nil,
          onActivity: (@Sendable (CopilotToolActivity) async -> Void)? = nil,
+         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)? = nil,
          tokenCounter: @escaping @Sendable (String) async throws -> Int = { $0.utf8.count }) {
         self.client = client
         self.logger = logger
+        self.accountDID = accountDID
         self.sourceCollector = sourceCollector
         self.readBudget = readBudget
         self.maximumResultTokens = maximumResultTokens
         self.linkRegistry = linkRegistry
         self.postRefs = postRefs
         self.onActivity = onActivity
+        self.filtersSnapshot = filtersSnapshot
         self.tokenCounter = tokenCounter
     }
 
@@ -1412,9 +1461,34 @@ struct ToolContext: @unchecked Sendable {
             failed = true
             logger.error("Ask Catbird read tool \(name, privacy: .public) failed: \(String(describing: error), privacy: .private)")
             if let agentError = error as? BlueskyAgentError {
-                result = "Data unavailable: \(agentError.localizedDescription) Do not infer missing contents."
+                result = CopilotPrompt.sourceJSON([
+                    "status": "unavailable",
+                    "tool": name,
+                    "reason": agentError.localizedDescription,
+                    "guidance": "Do not infer missing contents; state plainly what could not be checked."
+                ])
+            } else if let personalError = error as? AskCatbirdPersonalToolError {
+                result = CopilotPrompt.sourceJSON([
+                    "status": "unavailable",
+                    "tool": name,
+                    "reason": personalError.localizedDescription,
+                    "guidance": "Do not infer missing contents; state plainly what could not be checked."
+                ])
+            } else if let urlError = error as? URLError,
+                      [.timedOut, .notConnectedToInternet, .networkConnectionLost].contains(urlError.code) {
+                result = CopilotPrompt.sourceJSON([
+                    "status": "unavailable",
+                    "tool": name,
+                    "reason": "Bluesky could not be reached right now.",
+                    "guidance": "Do not infer missing contents; state plainly what could not be checked."
+                ])
             } else {
-                result = "Data unavailable: Bluesky could not complete this request. Do not infer missing contents."
+                result = CopilotPrompt.sourceJSON([
+                    "status": "unavailable",
+                    "tool": name,
+                    "reason": "Bluesky could not complete this request.",
+                    "guidance": "Do not infer missing contents; state plainly what could not be checked."
+                ])
             }
         }
         let output = bounded && readBudget != nil
@@ -1466,6 +1540,15 @@ struct ToolContext: @unchecked Sendable {
         case "get_trending_topics": "Checking trending topics…"
         case "find_catbird_groups": "Finding communities…"
         case "fetch_web_page": "Reading web page…"
+        case "get_following_timeline": "Reading your timeline…"
+        case "get_notifications": "Checking your notifications…"
+        case "get_bookmarks": "Searching your bookmarks…"
+        case "get_my_likes": "Checking your liked posts…"
+        case "get_lists": "Loading curated lists…"
+        case "get_list_contents", "selected_list": "Loading curated list…"
+        case "get_starter_packs", "selected_starter_pack": "Loading starter pack…"
+        case "get_social_graph": "Checking social graph…"
+        case "get_my_filters_and_feeds": "Checking your filters and feeds…"
         default: "Checking Bluesky…"
         }
     }
@@ -1485,6 +1568,15 @@ struct ToolContext: @unchecked Sendable {
         case "get_trending_topics": "Checked trending topics"
         case "find_catbird_groups": "Checked communities"
         case "fetch_web_page": "Read web page"
+        case "get_following_timeline": "Read your timeline"
+        case "get_notifications": "Checked notifications"
+        case "get_bookmarks": "Checked your bookmarks"
+        case "get_my_likes": "Checked your liked posts"
+        case "get_lists": "Loaded curated lists"
+        case "get_list_contents", "selected_list": "Loaded curated list"
+        case "get_starter_packs", "selected_starter_pack": "Loaded starter pack"
+        case "get_social_graph": "Checked social graph"
+        case "get_my_filters_and_feeds": "Checked your filters and feeds"
         default: "Checked Bluesky"
         }
     }
