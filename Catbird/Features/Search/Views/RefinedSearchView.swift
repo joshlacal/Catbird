@@ -165,6 +165,7 @@ struct RefinedSearchView: View {
     // MARK: - Properties
     
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.locale) private var locale
@@ -186,8 +187,6 @@ struct RefinedSearchView: View {
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
     @State private var showingSettings = false
-    @State private var isShowingCopilot = false
-    @State private var pendingDedicatedProposal: CopilotProposal?
 
     private let logger = Logger(subsystem: "blue.catbird", category: "RefinedSearchView")
     
@@ -512,15 +511,6 @@ struct RefinedSearchView: View {
                 .applyAppStateEnvironment(appState)
                 .environment(appState)
         }
-        .sheet(isPresented: $isShowingCopilot) {
-            let query = activeSearchQuery
-            CatbirdCopilotSheet(
-                context: .search(query: query),
-                onDedicatedAction: { proposal in
-                    pendingDedicatedProposal = proposal
-                }
-            )
-        }
         .sheet(isPresented: $isShowingSuggestedProfiles) {
             SuggestedProfilesSheet(
                 profiles: viewModel.suggestedProfiles,
@@ -536,14 +526,6 @@ struct RefinedSearchView: View {
                     }
                 }
             )
-        }
-        .onChange(of: isShowingCopilot) { wasShowing, isShowing in
-            if wasShowing && !isShowing, let proposal = pendingDedicatedProposal {
-                pendingDedicatedProposal = nil
-                if case .preparePostDraft(let text) = proposal {
-                    sceneContext.presentPostComposer(initialText: text)
-                }
-            }
         }
     }
     
@@ -629,11 +611,33 @@ struct RefinedSearchView: View {
         return viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var canUseAskCatbird: Bool {
+        CopilotAvailability.isAvailable
+            && !appState.userDID.isEmpty
+            && appState.ageAccess.allows(.generalContent)
+    }
+
+    private func presentAskCatbirdFromSearch(prompt: String? = nil, autoSend: Bool = false) {
+        guard canUseAskCatbird else { return }
+        let query = activeSearchQuery
+        let targetContext: CopilotContext = (prompt != nil || query.isEmpty) ? .general : .search(query: query)
+        sceneContext.presentCopilot(
+            context: targetContext,
+            initialPrompt: prompt,
+            autoSend: autoSend,
+            onDedicatedAction: { proposal in
+                if case .preparePostDraft(let text) = proposal {
+                    sceneContext.presentPostComposer(initialText: text)
+                }
+            }
+        )
+    }
+
     private var searchMenuButton: some View {
         Menu {
-            if !activeSearchQuery.isEmpty && CopilotAvailability.isAvailable {
+            if canUseAskCatbird {
                 Button {
-                    isShowingCopilot = true
+                    presentAskCatbirdFromSearch()
                 } label: {
                     Label("Ask Catbird", systemImage: "sparkles")
                 }
@@ -741,6 +745,28 @@ struct RefinedSearchView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("search.suggestion.submit")
+
+            if canUseAskCatbird {
+                CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+
+                Button {
+                    let query = trimmed
+                    isSearchFieldFocused = false
+                    presentAskCatbirdFromSearch(prompt: query, autoSend: true)
+                } label: {
+                    SearchSuggestionRow(systemImage: "sparkles", tint: theme.accentText) {
+                        Text(
+                            "Ask Catbird “\(trimmed)”",
+                            comment: "Search suggestion row to ask Catbird directly about the typed query"
+                        )
+                        .appFont(AppTextRole.subheadline.weight(.medium))
+                        .foregroundStyle(theme.accentText)
+                    }
+                    .frame(minHeight: ControlHeight.minHitTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search.suggestion.askCatbird")
+            }
 
             if !matchingRecent.isEmpty || !profiles.isEmpty {
                 Rectangle()

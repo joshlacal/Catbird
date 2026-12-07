@@ -112,7 +112,11 @@ struct HomeView: View {
         .platformIgnoresSafeArea()
         // Let the navigation content own bar clearance from the first layout.
         .overlay(alignment: .bottomTrailing) {
-          HomeComposeOverlayHost(isRootView: $isRootView)
+          HomeComposeOverlayHost(
+            isRootView: $isRootView,
+            selectedFeed: selectedFeed,
+            currentFeedName: currentFeedName
+          )
         }
         .navigationTitle(currentFeedName)
         .ensureNavigationFonts()
@@ -233,10 +237,15 @@ struct HomeView: View {
 private struct HomeComposeOverlayHost: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Binding var isRootView: Bool
+  let selectedFeed: FetchType
+  let currentFeedName: String
 
   var body: some View {
     if isRootView && sceneContext.navigationManager.currentTabIndex == 0 {
-      MainComposeOverlayView()
+      MainComposeOverlayView(
+        selectedFeed: selectedFeed,
+        currentFeedName: currentFeedName
+      )
     }
   }
 }

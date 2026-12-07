@@ -32,12 +32,6 @@ import SwiftUI
   /// loaded. Not observed for the same reason as `isAvatarLoaded`.
   @ObservationIgnored var initialLoadComplete = false
   var postError: PostViewError?  // Error state tracking
-  var isShowingThreadSummary = false
-  var isThreadSummaryLoading = false
-  var threadSummaryText: String?
-  var threadSummaryError: String?
-  var canRetryThreadSummary = false
-  @ObservationIgnored var threadSummaryTask: Task<Void, Never>?
   var showDeleteConfirmation = false
   var showBlockConfirmation = false
   var showMuteUserConfirmation = false
@@ -62,18 +56,11 @@ import SwiftUI
 
   /// Synchronously resets transient per-post state when a cell is reused for a different post.
   func reset(for newBox: EquatableBox<AppBskyFeedDefs.PostView>, currentUserDid: String?) {
-    threadSummaryTask?.cancel()
-    threadSummaryTask = nil
     self.currentUserDid = currentUserDid
     self.currentPostBox = newBox
     self.isAvatarLoaded = false
     self.initialLoadComplete = false
     self.postError = nil
-    self.isShowingThreadSummary = false
-    self.isThreadSummaryLoading = false
-    self.threadSummaryText = nil
-    self.threadSummaryError = nil
-    self.canRetryThreadSummary = false
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
     self.revealedMutedPreview = nil
@@ -83,7 +70,7 @@ import SwiftUI
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    showingReportView || showingAddToListSheet || isShowingThreadSummary
+    showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
       || showMuteThreadConfirmation
@@ -360,10 +347,6 @@ struct PostView: View, Identifiable {
         }
       }
     }
-    .onDisappear {
-      postState.threadSummaryTask?.cancel()
-      postState.threadSummaryTask = nil
-    }
     .modifier(PostPresentationsModifier(
       postState: postState,
       contextMenuViewModel: contextMenuViewModel,
@@ -429,12 +412,6 @@ struct PostView: View, Identifiable {
       }
     }
 
-#if canImport(FoundationModels)
-    menuVm.onSummarizeThread = {
-      PostThreadSummarizer.summarize(state: state, appState: appState)
-    }
-#endif
-    
     // Fetch user data
     fetchCurrentUserDid()
 
@@ -1265,104 +1242,6 @@ enum PostReadingTime {
 
 enum DestructiveActionConfirmation {
   static func shouldConfirm(isEnabled: Bool) -> Bool { isEnabled }
-}
-
-struct ThreadSummarySheet: View {
-  /// Read directly so the summary streams into the open sheet.
-  let state: PostState
-  let onRetry: () -> Void
-
-  @Environment(\.dismiss) private var dismiss
-
-  private var authorDisplayName: String {
-    state.currentPostBox.value.author.displayName ?? state.currentPostBox.value.author.handle.description
-  }
-
-  var body: some View {
-    NavigationStack {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-        header
-
-        content
-
-        Spacer()
-
-        if state.canRetryThreadSummary && !state.isThreadSummaryLoading {
-          Button("Try Again", action: onRetry)
-            .buttonStyle(.catbird(.primary, size: .md))
-        }
-
-        Text("Summaries run on-device with Apple Intelligence.")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .padding(DesignTokens.Spacing.lg)
-      .navigationTitle("Thread Summary")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close") { dismiss() }
-        }
-      }
-    }
-  }
-
-  private var header: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-      Text(authorDisplayName)
-        .font(.headline)
-
-      Text(verbatim: "@\(state.currentPostBox.value.author.handle.description)")
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-    }
-  }
-
-  @ViewBuilder
-  private var content: some View {
-    if let summaryText = state.threadSummaryText {
-      ScrollView {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-          Text(summaryText)
-            .font(.body)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-          if state.isThreadSummaryLoading {
-            ProgressView()
-              .padding(.top, DesignTokens.Spacing.xs)
-          }
-        }
-        .padding(.vertical, DesignTokens.Spacing.sm)
-      }
-    } else if state.isThreadSummaryLoading {
-      VStack(alignment: .center, spacing: DesignTokens.Spacing.md) {
-        ProgressView()
-        Text("Summarizing thread…")
-          .font(.body)
-          .foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, DesignTokens.Spacing.lg)
-    } else if let errorText = state.threadSummaryError {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-        Image(systemName: "exclamationmark.triangle")
-          .foregroundStyle(.orange)
-        Text(errorText)
-          .font(.body)
-          .foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.vertical, DesignTokens.Spacing.lg)
-    } else {
-      Text("No summary is available right now.")
-        .font(.body)
-        .foregroundStyle(.secondary)
-        .padding(.vertical, DesignTokens.Spacing.lg)
-    }
-  }
 }
 
 // MARK: - Extracted AuthorAvatarColumn View

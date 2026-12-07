@@ -560,6 +560,7 @@ private struct ThreadMainPostOptionsMenu: View {
   let contextMenuViewModel: PostContextMenuViewModel
   let currentUserDid: String?
   @Binding var prompts: ThreadMainPostPrompts
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
 
   /// Whether the signed-in account wrote this post; own posts get no mute, block, hide or report actions.
@@ -569,6 +570,35 @@ private struct ThreadMainPostOptionsMenu: View {
 
   var body: some View {
     Menu {
+      if visibilityContext == .public,
+         CopilotAvailability.isAvailable,
+         !appState.userDID.isEmpty,
+         appState.ageAccess.allows(.generalContent) {
+        Button {
+          let postText: String = {
+            if case .knownType(let record) = post.value.record,
+               let feedPost = record as? AppBskyFeedPost {
+              return feedPost.text
+            }
+            return ""
+          }()
+          let preview = AskCatbirdContextPreview(
+            avatarURL: post.value.author.finalAvatarURL(),
+            subtitle: "@\(post.value.author.handle.description)",
+            excerpt: postText.isEmpty ? nil : postText,
+            countLabel: post.value.replyCount.flatMap { $0 > 0 ? "\($0) replies" : nil }
+          )
+          sceneContext?.presentCopilot(
+            context: .thread(anchorURI: post.value.uri.uriString()),
+            contextPreview: preview
+          )
+        } label: {
+          Label("Ask Catbird", systemImage: "sparkles")
+        }
+
+        Divider()
+      }
+
       // Only show "Add to List" for other users' posts
       if post.value.author.did.didString() != currentUserDid {
         Button(action: {

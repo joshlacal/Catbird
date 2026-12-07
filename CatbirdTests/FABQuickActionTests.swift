@@ -19,4 +19,25 @@ struct FABQuickActionTests {
   func cameraModeIdentity() {
     #expect(CameraCaptureMode.photo.id != CameraCaptureMode.video.id)
   }
+
+  @Test("FAB Ask Catbird menu hooks default to nil and gate on availability, account, and age")
+  @MainActor
+  func askCatbirdFABGatingAndDefaultInit() {
+    let defaultFAB = FAB(
+      composeAction: {},
+      feedsAction: {},
+      showFeedsButton: false,
+      newPostAction: {},
+      showDraftsAction: {},
+      takePhotoAction: {},
+      recordVideoAction: {}
+    )
+    #expect(defaultFAB.askCatbirdAction == nil)
+    #expect(defaultFAB.askCatbirdFeedAction == nil)
+
+    #expect(FAB.allowsAskCatbird(isAvailable: true, userDID: "did:plc:alice", allowsGeneralContent: true))
+    #expect(!FAB.allowsAskCatbird(isAvailable: false, userDID: "did:plc:alice", allowsGeneralContent: true))
+    #expect(!FAB.allowsAskCatbird(isAvailable: true, userDID: "", allowsGeneralContent: true))
+    #expect(!FAB.allowsAskCatbird(isAvailable: true, userDID: "did:plc:alice", allowsGeneralContent: false))
+  }
 }

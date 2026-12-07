@@ -1152,8 +1152,11 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
 /// Renders the floating compose FAB using actions injected via environment so
 /// tab descriptors and tab root views do not carry closure or AnyView properties.
 struct MainComposeOverlayView: View {
+  @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.mainComposeOverlayActions) private var actions
+  var selectedFeed: FetchType? = nil
+  var currentFeedName: String? = nil
 
   var body: some View {
     #if !targetEnvironment(macCatalyst)
@@ -1172,6 +1175,48 @@ struct MainComposeOverlayView: View {
     #endif
   }
 
+  private var canShowFABAskCatbird: Bool {
+    FAB.allowsAskCatbird(
+      isAvailable: CopilotAvailability.isAvailable,
+      userDID: appState.userDID,
+      allowsGeneralContent: appState.ageAccess.allows(.generalContent)
+    )
+  }
+
+  private var fabAskCatbirdAction: (() -> Void)? {
+    guard canShowFABAskCatbird else { return nil }
+    return {
+      sceneContext.presentCopilot(context: .general)
+    }
+  }
+
+  private var fabAskCatbirdFeedAction: (name: String, action: () -> Void)? {
+    guard canShowFABAskCatbird,
+          let selectedFeed,
+          let currentFeedName
+    else { return nil }
+    let trimmedName = currentFeedName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedName.isEmpty else { return nil }
+    switch selectedFeed {
+    case .feed(let uri):
+      return (
+        name: trimmedName,
+        action: {
+          sceneContext.presentCopilot(context: .feed(uri: uri.uriString(), name: trimmedName))
+        }
+      )
+    case .list(let uri):
+      return (
+        name: trimmedName,
+        action: {
+          sceneContext.presentCopilot(context: .list(uri: uri.uriString(), name: trimmedName, description: nil))
+        }
+      )
+    default:
+      return nil
+    }
+  }
+
   private func fab(actions: MainComposeOverlayActions) -> some View {
     FAB(
       composeAction: { actions.compose() },
@@ -1182,7 +1227,9 @@ struct MainComposeOverlayView: View {
       showDraftsAction: { actions.showDrafts() },
       takePhotoAction: { actions.takePhoto() },
       recordVideoAction: { actions.recordVideo() },
-      clearDraftAction: { actions.clearDraft() }
+      clearDraftAction: { actions.clearDraft() },
+      askCatbirdAction: fabAskCatbirdAction,
+      askCatbirdFeedAction: fabAskCatbirdFeedAction
     )
   }
 }

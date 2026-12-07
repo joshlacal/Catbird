@@ -58,6 +58,8 @@ struct FAB: View {
   let takePhotoAction: () -> Void
   let recordVideoAction: () -> Void
   let clearDraftAction: (() -> Void)?
+  let askCatbirdAction: (() -> Void)?
+  let askCatbirdFeedAction: (name: String, action: () -> Void)?
 
   @Environment(\.colorScheme) var colorScheme
   @Environment(\.catbirdTheme) private var theme
@@ -78,7 +80,9 @@ struct FAB: View {
     showDraftsAction: @escaping () -> Void,
     takePhotoAction: @escaping () -> Void,
     recordVideoAction: @escaping () -> Void,
-    clearDraftAction: (() -> Void)? = nil
+    clearDraftAction: (() -> Void)? = nil,
+    askCatbirdAction: (() -> Void)? = nil,
+    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil
   ) {
     self.composeAction = composeAction
     self.feedsAction = feedsAction
@@ -89,6 +93,16 @@ struct FAB: View {
     self.takePhotoAction = takePhotoAction
     self.recordVideoAction = recordVideoAction
     self.clearDraftAction = clearDraftAction
+    self.askCatbirdAction = askCatbirdAction
+    self.askCatbirdFeedAction = askCatbirdFeedAction
+  }
+
+  static func allowsAskCatbird(
+    isAvailable: Bool,
+    userDID: String,
+    allowsGeneralContent: Bool
+  ) -> Bool {
+    isAvailable && !userDID.isEmpty && allowsGeneralContent
   }
 
   var body: some View {
@@ -173,6 +187,30 @@ struct FAB: View {
         self.perform(quickAction)
       } label: {
         Label(quickAction.localizedTitle, systemImage: quickAction.systemImage)
+      }
+    }
+
+    if askCatbirdAction != nil || askCatbirdFeedAction != nil {
+      Divider()
+      if let askCatbirdAction {
+        Button {
+          askCatbirdAction()
+        } label: {
+          Label("Ask Catbird", systemImage: "sparkles")
+        }
+      }
+      if let feedAction = askCatbirdFeedAction {
+        Button {
+          feedAction.action()
+        } label: {
+          Label(
+            String(
+              localized: "Ask about \(feedAction.name)",
+              comment: "Compose FAB long-press menu item to open Ask Catbird for the active custom feed or list."
+            ),
+            systemImage: "sparkles"
+          )
+        }
       }
     }
 

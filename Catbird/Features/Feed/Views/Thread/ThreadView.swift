@@ -12,6 +12,7 @@ import OSLog
 /// - macOS: Pure SwiftUI implementation for native experience
 struct ThreadView: View {
     @Environment(AppState.self) private var appState: AppState
+    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     let postURI: ATProtocolURI
     @Binding var path: NavigationPath
     let visibilityContext: PostVisibilityContext
@@ -51,7 +52,25 @@ struct ThreadView: View {
                   notification.userInfo?["accountDID"] as? String == appState.userDID else { return }
             circleUnavailable = true
         }
+        .onAppear {
+            updateInspectorOffer()
+        }
+        .onChange(of: circleUnavailable) { _, _ in
+            updateInspectorOffer()
+        }
         .toolbar {
+            if canUseAskCatbird {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        sceneContext?.presentCopilot(context: .thread(anchorURI: postURI.uriString()))
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .accessibilityLabel("Ask Catbird about thread")
+                    }
+                    .accessibilityIdentifier("thread.toolbar.askCatbird")
+                }
+            }
+
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker(selection: sortSelection) {
@@ -75,6 +94,22 @@ struct ThreadView: View {
                         .accessibilityLabel("Thread options")
                 }
             }
+        }
+    }
+
+    private var canUseAskCatbird: Bool {
+        visibilityContext == .public
+            && !circleUnavailable
+            && CopilotAvailability.isAvailable
+            && !appState.userDID.isEmpty
+            && appState.ageAccess.allows(.generalContent)
+    }
+
+    private func updateInspectorOffer() {
+        if visibilityContext == .public && !circleUnavailable {
+            sceneContext?.inspectorOfferedContext = (.thread(anchorURI: postURI.uriString()), nil)
+        } else {
+            sceneContext?.inspectorOfferedContext = nil
         }
     }
 

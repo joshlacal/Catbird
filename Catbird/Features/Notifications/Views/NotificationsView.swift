@@ -218,6 +218,17 @@ struct NotificationsView: View {
               Button("Activity Alerts", systemImage: "bell.badge") {
                 navigationPath.wrappedValue.append(NavigationDestination.activitySubscriptions)
               }
+              if CopilotAvailability.isAvailable,
+                 !appState.userDID.isEmpty,
+                 appState.ageAccess.allows(.generalContent) {
+                Divider()
+                Button("Ask Catbird", systemImage: "sparkles") {
+                  let filterValue = selectedFilter == .mentions ? "mentions" : nil
+                  sceneContext.presentCopilot(
+                    context: .notifications(filter: filterValue)
+                  )
+                }
+              }
             } label: {
               Image(systemName: "gearshape")
                 .imageScale(.medium)

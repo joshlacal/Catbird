@@ -75,11 +75,6 @@ final class NativeRowPostModels {
         }
       }
     }
-#if canImport(FoundationModels)
-    menuViewModel.onSummarizeThread = {
-      PostThreadSummarizer.summarize(state: state, appState: appState)
-    }
-#endif
     refresh(post: post, displayed: displayed, appState: appState)
   }
 
@@ -142,12 +137,10 @@ final class NativeRowPostModels {
     }
   }
 
-  /// Stops the reconciliation and any thread summary still streaming.
+  /// Stops the reconciliation.
   func cancel() {
     isCancelled = true
     reconciliation?.cancel()
-    postState.threadSummaryTask?.cancel()
-    postState.threadSummaryTask = nil
   }
 }
 
