@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
+  @Environment(\.scenePhase) private var scenePhase
 
   // Navigation and state bindings
   @Binding var selectedFeed: FetchType
@@ -20,6 +21,8 @@ struct HomeView: View {
   @State private var showsAdjacentDetail = false
   
   @State private var showingQuickFilter = false
+  @State private var homeRecentPostCount = 0
+  @State private var catchUpRefreshTick = 0
 
   // For logging
   private let id = "home"
@@ -70,6 +73,17 @@ struct HomeView: View {
             logger.debug("[\(id)] Restored isRootView to true after drawer close")
           }
         }
+      }
+      .onChange(of: scenePhase) { oldPhase, newPhase in
+        if oldPhase != .background && newPhase == .background {
+          AskCatbirdSettings.shared.recordFeedVisit(for: appState.userDID)
+        } else if newPhase == .active {
+          catchUpRefreshTick &+= 1
+        }
+      }
+      .onChange(of: appState.userDID) { _, _ in
+        homeRecentPostCount = 0
+        catchUpRefreshTick &+= 1
       }
   }
   
@@ -150,7 +164,75 @@ struct HomeView: View {
   private func nativeFeedView(navigationPath: Binding<NavigationPath>) -> some View {
     FeedView(
       fetch: selectedFeed,
-      path: navigationPath
+      path: navigationPath,
+      onPostsUpdated: { posts in
+        homeRecentPostCount = AskCatbirdCatchUpPolicy.recentPostCount(
+          in: posts.map(\.createdAt)
+        )
+      }
+    )
+    .environment(\.feedHeaderView, homeCatchUpHeader)
+  }
+
+  private var isPublicCatchUpFeed: Bool {
+    switch selectedFeed {
+    case .timeline, .feed:
+      return true
+    case .list, .author, .likes:
+      return false
+    }
+  }
+
+  private var homeCatchUpHeader: AnyView? {
+    _ = catchUpRefreshTick
+    guard isPublicCatchUpFeed,
+          AskCatbirdCatchUpPolicy.isEligible(
+            isCopilotAvailable: CopilotAvailability.isAvailable,
+            accountDID: appState.userDID,
+            isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+            allowsGeneralContent: appState.ageAccess.allows(.generalContent),
+            unreadCount: homeRecentPostCount
+          ) else {
+      return nil
+    }
+    let accountDID = appState.userDID
+    let count = homeRecentPostCount
+    let feed = selectedFeed
+    let feedName = currentFeedName
+    return AnyView(
+      AskCatbirdCatchUpPill(
+        title: AskCatbirdCatchUpPolicy.homeTitle(unreadCount: count),
+        onCatchUp: {
+          guard appState.userDID == accountDID,
+                !appState.isAccountSwitchSuspended,
+                appState.ageAccess.allows(.generalContent) else { return }
+          AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
+          catchUpRefreshTick &+= 1
+          let copilotContext: CopilotContext
+          switch feed {
+          case .feed(let uri):
+            copilotContext = .feed(uri: uri.uriString(), name: feedName)
+          default:
+            copilotContext = .general
+          }
+          sceneContext.presentCopilot(
+            context: copilotContext,
+            initialPrompt: String(
+              localized: "Catch me up on what I missed",
+              comment: "Auto-sent prompt when tapping the opt-in Home Catch-Up pill."
+            ),
+            autoSend: true
+          )
+        },
+        onDismiss: {
+          guard appState.userDID == accountDID, !appState.isAccountSwitchSuspended else { return }
+          AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
+          catchUpRefreshTick &+= 1
+        }
+      )
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.sm)
+      .catbirdMeasure(.feed)
     )
   }
   

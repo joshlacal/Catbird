@@ -20,6 +20,7 @@ import FoundationModels
 /// A view for editing the alt text of an image or video
 struct AltTextEditorView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var theme
 
     let image: Image
     let imageId: UUID
@@ -45,17 +46,17 @@ struct AltTextEditorView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            VStack(spacing: Space.lg) {
                 // Image preview
                 image
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxHeight: 220)
-                    .cornerRadius(12)
+                    .catbirdClip(.md)
                     .padding(.horizontal)
 
                 // Alt text guidance and actions
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.sm) {
                     Text("Add a description for people who can't see this content")
                         .appFont(AppTextRole.headline)
                         .foregroundStyle(.primary)
@@ -67,7 +68,7 @@ struct AltTextEditorView: View {
                     // Action buttons (only show if we have image data)
                     if imageData != nil {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: Space.sm) {
                                 #if canImport(FoundationModels)
                                 if #available(iOS 26.0, macOS 26.0, *) {
                                   if isAltTextModelAvailable {
@@ -98,7 +99,7 @@ struct AltTextEditorView: View {
                                 .accessibilityLabel("Select text from image using OCR")
                             }
                         }
-                        .padding(.top, 4)
+                        .padding(.top, Space.xs)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,8 +109,8 @@ struct AltTextEditorView: View {
                 VStack(alignment: .trailing) {
                     TextField("Describe this content…", text: $editedText, axis: .vertical)
                         .padding()
-                        .background(Color(platformColor: PlatformColor.platformSystemGray6))
-                        .cornerRadius(12)
+                        .background(theme.surface(.card))
+                        .catbirdClip(.md)
                         .frame(minHeight: 100, maxHeight: 150)
                         .onChange(of: editedText) { _, newValue in
                             remainingChars = maxLength - newValue.count
@@ -123,8 +124,8 @@ struct AltTextEditorView: View {
                     // Character count
                     Text("\(remainingChars) characters remaining", comment: "Remaining character count in media alt text editor")
                         .appFont(AppTextRole.caption)
-                        .foregroundStyle(remainingChars < 50 ? .orange : .secondary)
-                        .padding(.trailing, 4)
+                        .foregroundStyle(remainingChars < 50 ? theme.semantic(.warning) : theme.text(.secondary))
+                        .padding(.trailing, Space.xs)
                 }
                 .padding(.horizontal)
 
@@ -142,27 +143,6 @@ struct AltTextEditorView: View {
                     }
                     .disabled(isGeneratingAltText)
                 }
-
-                #if canImport(FoundationModels)
-                if #available(iOS 26.0, macOS 26.0, *) {
-                    if imageData != nil && isAltTextModelAvailable {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                generateAltTextAction()
-                            } label: {
-                                if isGeneratingAltText {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Label("Generate Alt Text", systemImage: "sparkles")
-                                }
-                            }
-                            .disabled(isGeneratingAltText)
-                            .accessibilityLabel("Generate Alt Text with Apple Intelligence")
-                        }
-                    }
-                }
-                #endif
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {

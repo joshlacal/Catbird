@@ -204,6 +204,18 @@ extension PostComposerViewUIKit {
       }
 
     let linkSheetContent = draftsSheetContent
+      .sheet(item: $activeWritingToolsRequest) { request in
+        ComposerWritingToolsPreviewSheet(request: request) { result in
+          guard viewModel === vm,
+                vm.ownsEditingDraft,
+                vm.destination == .public,
+                appState.userDID == request.expectedAccountDID,
+                !appState.isAccountSwitchSuspended else { return }
+          ComposerWritingToolsApplier.apply(result, to: vm, undoManager: undoManager)
+          activeEditorFocusID = UUID()
+        }
+        .applyAppStateEnvironment(appState)
+      }
       .sheet(isPresented: $showingLinkCreation) {
         LinkCreationDialog(
           selectedText: linkSelection?.selectedText ?? "",

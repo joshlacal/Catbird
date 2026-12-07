@@ -283,8 +283,12 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
       .onChange(of: appStateManager.pendingComposerReopenRevision, initial: true) { _, _ in
         scene.reopenTransferredComposer(using: appStateManager)
       }
-      .onChange(of: scenePhase, initial: true) { _, phase in
+      .onChange(of: scenePhase, initial: true) { oldPhase, phase in
         scene.updatePhase(phase)
+        if oldPhase != .background && phase == .background,
+           let accountDID = scene.context?.accountDID, !accountDID.isEmpty {
+          AskCatbirdSettings.shared.recordFeedVisit(for: accountDID)
+        }
         if phase == .active {
           scene.reopenTransferredComposer(using: appStateManager)
           // Drafts handed over by the share extension while Catbird was in the background.
@@ -348,7 +352,88 @@ struct SceneNavigationHost<Content: View>: View {
           context: context
         )
       )
+      .task(id: context.pendingCopilotRoute?.id) {
+        guard context.pendingCopilotRoute != nil else { return }
+        guard let pending = context.consumePendingCopilotRoute() else { return }
+        guard AskCatbirdSceneRoutePolicy.canDeliverCopilotRoute(
+          isCopilotAvailable: CopilotAvailability.isAvailable,
+          appStateUserDID: appState.userDID,
+          sceneAccountDID: context.accountDID,
+          isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+          allowsGeneralContent: appState.ageAccess.allows(.generalContent)
+        ) else { return }
+        switch AskCatbirdSceneRoutePolicy.deliveryPlan(
+          prompt: pending.prompt,
+          attachedURL: pending.attachedURL
+        ) {
+        case .present(let initialPrompt, let autoSend):
+          context.presentCopilot(
+            context: .general,
+            initialPrompt: initialPrompt,
+            autoSend: autoSend
+          )
+        case .reject:
+          break
+        }
+      }
       .platformAgePresentation(appState: appState, manager: appStateManager, context: context)
+  }
+}
+
+/// Pure policy for delivering OS-initiated Ask Catbird routes (`AskCatbirdIntent`,
+/// `AskCatbirdAboutURLIntent`) inside an authenticated scene.
+enum AskCatbirdSceneRoutePolicy {
+  enum DeliveryPlan: Equatable, Sendable {
+    case present(initialPrompt: String?, autoSend: Bool)
+    case reject
+  }
+
+  static func canDeliverCopilotRoute(
+    isCopilotAvailable: Bool,
+    appStateUserDID: String,
+    sceneAccountDID: String,
+    isAccountSwitchSuspended: Bool,
+    allowsGeneralContent: Bool
+  ) -> Bool {
+    isCopilotAvailable
+      && !appStateUserDID.isEmpty
+      && appStateUserDID == sceneAccountDID
+      && !isAccountSwitchSuspended
+      && allowsGeneralContent
+  }
+
+  static func deliveryPlan(prompt: String?, attachedURL: URL?) -> DeliveryPlan {
+    let trimmedPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedPrompt = trimmedPrompt?.isEmpty == false ? trimmedPrompt : nil
+
+    let validatedURL: URL?
+    if let attachedURL {
+      guard let safeURL = try? WebFetchURLPolicy.validate(attachedURL) else {
+        return .reject
+      }
+      validatedURL = safeURL
+    } else {
+      validatedURL = nil
+    }
+
+    if let validatedURL {
+      let composed: String
+      if let normalizedPrompt {
+        composed = "\(normalizedPrompt)\n\n\(validatedURL.absoluteString)"
+      } else {
+        composed = String(
+          localized: "Tell me about \(validatedURL.absoluteString)",
+          comment: "Initial Ask Catbird prompt when opened with a link from Shortcuts or Siri."
+        )
+      }
+      return .present(initialPrompt: composed, autoSend: true)
+    }
+
+    if let normalizedPrompt {
+      return .present(initialPrompt: normalizedPrompt, autoSend: true)
+    }
+
+    return .present(initialPrompt: nil, autoSend: false)
   }
 }
 

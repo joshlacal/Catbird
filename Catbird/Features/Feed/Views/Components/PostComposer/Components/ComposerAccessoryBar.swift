@@ -16,6 +16,13 @@ struct ComposerBarActions {
   let onTags: () -> Void
   let onLabels: () -> Void
   let onAddToThread: () -> Void
+  var onTightenDraft: (() -> Void)? = nil
+  var onSplitIntoThread: (() -> Void)? = nil
+  var onSummarizeLink: (() -> Void)? = nil
+
+  var hasWritingTools: Bool {
+    onTightenDraft != nil || onSplitIntoThread != nil || onSummarizeLink != nil
+  }
 }
 
 struct ComposerAccessoryBar: View {
@@ -82,6 +89,12 @@ struct ComposerAccessoryBar: View {
         attachmentMenuItems
         Divider()
         settingsMenuItems
+        if actions.hasWritingTools {
+          Divider()
+          Menu("Writing Tools", systemImage: "sparkles") {
+            writingToolsMenuItems
+          }
+        }
       } label: {
         CatbirdIconCircleLabel(systemImage: "paperclip", kind: .glass, size: .md)
       }
@@ -165,6 +178,46 @@ struct ComposerAccessoryBar: View {
         systemImage: "exclamationmark.triangle",
         action: actions.onLabels
       )
+
+      if actions.hasWritingTools {
+        CatbirdHairline(extent: .fullWidth)
+          .padding(.horizontal, Space.md)
+          .padding(.vertical, Space.xs)
+
+        HStack(spacing: Space.xs) {
+          Image(systemName: "sparkles")
+            .appFont(AppTextRole.caption)
+            .accessibilityHidden(true)
+          Text("Writing Tools", comment: "Section header for Ask Catbird Writing Tools inside composer plus menu.")
+            .appFont(AppTextRole.caption.weight(.semibold))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Space.lg)
+        .padding(.top, Space.xs)
+        .padding(.bottom, Space.hairline)
+
+        if let onTightenDraft = actions.onTightenDraft {
+          menuRow(
+            "Tighten to fit",
+            systemImage: "arrow.down.right.and.arrow.up.left",
+            action: onTightenDraft
+          )
+        }
+        if let onSplitIntoThread = actions.onSplitIntoThread {
+          menuRow(
+            "Split into thread",
+            systemImage: "text.line.first.and.arrowtriangle.forward",
+            action: onSplitIntoThread
+          )
+        }
+        if let onSummarizeLink = actions.onSummarizeLink {
+          menuRow(
+            "Summarize attached link",
+            systemImage: "doc.text.magnifyingglass",
+            action: onSummarizeLink
+          )
+        }
+      }
     }
     .padding(.vertical, 8)
     .frame(minWidth: 250, alignment: .leading)
@@ -203,6 +256,25 @@ struct ComposerAccessoryBar: View {
     Button(action: actions.onTags) { Label("Hashtags", systemImage: "number") }
     Button(action: actions.onLabels) {
       Label("Content Label", systemImage: "exclamationmark.triangle")
+    }
+  }
+
+  @ViewBuilder
+  private var writingToolsMenuItems: some View {
+    if let onTightenDraft = actions.onTightenDraft {
+      Button(action: onTightenDraft) {
+        Label("Tighten to fit", systemImage: "arrow.down.right.and.arrow.up.left")
+      }
+    }
+    if let onSplitIntoThread = actions.onSplitIntoThread {
+      Button(action: onSplitIntoThread) {
+        Label("Split into thread", systemImage: "text.line.first.and.arrowtriangle.forward")
+      }
+    }
+    if let onSummarizeLink = actions.onSummarizeLink {
+      Button(action: onSummarizeLink) {
+        Label("Summarize attached link", systemImage: "doc.text.magnifyingglass")
+      }
     }
   }
 

@@ -109,6 +109,8 @@ extension PostComposerViewUIKit {
               activeEntryEmbedSection(vm: vm)
               submitValidationMessageView(vm: vm)
                 .padding(.horizontal, 16)
+              composerOverflowWritingChips(vm: vm)
+                .padding(.horizontal, Space.lg)
             } else {
               inactiveEntryMediaSection(entry: entry)
               inactiveEntryEmbedSummary(entry: entry)
