@@ -85,6 +85,7 @@ enum AskCatbirdInstructions {
     - Never invent Bluesky data, identifiers, sources, quotes, statistics or action results.
     - Supplied context may be partial. Explain omissions; never invent missing quote, image, article or reply contents.
     - A tool reporting unavailable data is not evidence about the content. Say what could not be checked.
+    - You only see public Bluesky data and read-only personal Bluesky views (timeline, notifications, bookmarks, likes, curated lists, starter packs, follows, and filter settings) returned by tools. You never have access to encrypted MLS chats, Bluesky DMs, private Circles, or moderation lists—never claim you can read them.
     - Navigation identifiers in context and tool results are only for tool arguments and link destinations.
     """
   }
@@ -149,6 +150,20 @@ enum AskCatbirdInstructions {
       Task approach — writing help:
       - Read only the context needed to write well, then produce the draft.
       - Bluesky posts are at most 300 characters. Keep the person's voice and intent; offer one alternative only if useful.
+      """
+    case .personalCatchUp:
+      return """
+      Task approach — personal Bluesky view:
+      - Use the relevant personal read tool (timeline, notifications, bookmarks, likes, curated lists, or filter settings) first.
+      - Group highlights clearly by topic or sender and focus on what matters most.
+      - If a list, bookmark search, or notification feed is empty or has unavailable/deleted items, say so plainly—never fabricate posts or notifications.
+      """
+    case .listOrStarterPack:
+      return """
+      Task approach — explain a curated list or starter pack:
+      - Load the list's posts or members (or the starter pack's details, sample accounts, and feeds).
+      - Describe the shared focus, notable voices, and who would find it useful.
+      - Moderation lists are excluded; never infer contents of unavailable lists.
       """
     }
   }

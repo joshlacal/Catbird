@@ -487,7 +487,8 @@ actor BlueskyIntelligenceAgent {
             return .light
         case .general:
             return plan.toolKinds.isEmpty ? .light : .moderate
-        case .explainThread, .profileOverview, .factCheck, .catchUp, .compareViewpoints, .feedOverview:
+        case .explainThread, .profileOverview, .factCheck, .catchUp, .compareViewpoints, .feedOverview,
+             .personalCatchUp, .listOrStarterPack:
             return .moderate
         }
     }
@@ -820,7 +821,7 @@ actor BlueskyIntelligenceAgent {
         plan: CopilotTurnPlan,
         proposalSink: TurnProposalSink
     ) -> [any Tool] {
-        plan.toolKinds.map { kind -> any Tool in
+        plan.toolKinds.compactMap { kind -> (any Tool)? in
             switch kind {
             case .fetchThread: ThreadFetchTool(context: toolContext)
             case .searchPosts: PostSearchTool(context: toolContext)
@@ -835,6 +836,9 @@ actor BlueskyIntelligenceAgent {
             case .getTrends: TrendingTopicsTool(context: toolContext)
             case .findGroups: CatbirdGroupsTool(context: toolContext)
             case .fetchWebPage: WebPageFetchTool(context: toolContext)
+            case .getTimeline, .getNotifications, .getBookmarks, .getMyLikes,
+                 .getLists, .getListContents, .getStarterPacks, .getSocialGraph, .getMyFilters:
+                nil
             case .proposeAction:
                 ProposeActionTool(context: context, accountDID: accountDID,
                                   sink: proposalSink, allowedActions: plan.allowedActions)

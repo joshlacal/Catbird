@@ -16,6 +16,7 @@ enum CopilotContextKind: String, Codable, Hashable, CaseIterable, Sendable {
 }
 
 enum CopilotContext: Codable, Hashable, Sendable {
+    case general
     case topic(name: String, description: String?, link: String)
     case post(uri: String, cid: String?, authorDID: String, text: String, evidence: CopilotPostEvidence? = nil)
     case thread(anchorURI: String)
@@ -23,6 +24,10 @@ enum CopilotContext: Codable, Hashable, Sendable {
     case feed(uri: String?, name: String)
     case search(query: String)
     case smartFilter(id: UUID, name: String)
+    case notifications(filter: String? = nil)
+    case bookmarks
+    case list(uri: String, name: String, description: String? = nil)
+    case starterPack(uri: String, name: String, creatorHandle: String? = nil)
 
     var imageCandidates: [CopilotImageCandidate] {
         guard case .post(let uri, let cid, let authorDID, _, let evidence?) = self,
@@ -40,6 +45,8 @@ enum CopilotContext: Codable, Hashable, Sendable {
 
     var promptDescription: String {
         switch self {
+        case .general:
+            return "General Bluesky conversation (no specific post or profile attached)."
         case .topic(let name, let description, let link):
             return "Trending topic: \(name)\nService description: \(description ?? "Unavailable")\nLink: \(link)"
         case .post(let uri, let cid, let authorDID, let text, let evidence):
@@ -55,6 +62,18 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return "Search query: \(query)"
         case .smartFilter(let id, let name):
             return "Smart filter: \(name)\nFilter ID: \(id.uuidString)"
+        case .notifications(let filter):
+            return "Account notifications (filter: \(filter ?? "all"))"
+        case .bookmarks:
+            return "Account bookmarks (saved posts)"
+        case .list(let uri, let name, let description):
+            var lines = ["Curated list: \(name)", "URI: \(uri)"]
+            if let description, !description.isEmpty { lines.append("Description: \(description)") }
+            return lines.joined(separator: "\n")
+        case .starterPack(let uri, let name, let creatorHandle):
+            var lines = ["Starter pack: \(name)", "URI: \(uri)"]
+            if let creatorHandle, !creatorHandle.isEmpty { lines.append("Creator: @\(creatorHandle)") }
+            return lines.joined(separator: "\n")
         }
     }
 
@@ -66,6 +85,10 @@ enum CopilotContext: Codable, Hashable, Sendable {
                 return cid1 == cid2
             }
             return true
+        case (.list(let uri1, _, _), .list(let uri2, _, _)):
+            return uri1 == uri2
+        case (.starterPack(let uri1, _, _), .starterPack(let uri2, _, _)):
+            return uri1 == uri2
         default:
             return self == other
         }
@@ -73,6 +96,7 @@ enum CopilotContext: Codable, Hashable, Sendable {
 
     var kind: CopilotContextKind {
         switch self {
+        case .general: .general
         case .topic: .topic
         case .post: .post
         case .thread: .thread
@@ -80,6 +104,10 @@ enum CopilotContext: Codable, Hashable, Sendable {
         case .feed: .feed
         case .search: .search
         case .smartFilter: .smartFilter
+        case .notifications: .notifications
+        case .bookmarks: .bookmarks
+        case .list: .list
+        case .starterPack: .starterPack
         }
     }
 
@@ -88,6 +116,8 @@ enum CopilotContext: Codable, Hashable, Sendable {
     /// can reconcile them cleanly.
     var contextKey: String {
         switch self {
+        case .general:
+            return "general"
         case .topic(let name, _, let link):
             return "topic:\(link)|\(name)"
         case .post(let uri, _, let authorDID, _, _):
@@ -102,11 +132,21 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return "search:\(query)"
         case .smartFilter(let id, _):
             return "smartFilter:\(id.uuidString)"
+        case .notifications(let filter):
+            return "notifications:\(filter ?? "all")"
+        case .bookmarks:
+            return "bookmarks"
+        case .list(let uri, _, _):
+            return "list:\(uri)"
+        case .starterPack(let uri, _, _):
+            return "starterPack:\(uri)"
         }
     }
 
     var contextTitle: String {
         switch self {
+        case .general:
+            return "General"
         case .topic(let name, _, _):
             return name
         case .post(_, _, _, let text, let evidence):
@@ -132,6 +172,16 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return trimmed.isEmpty ? "Search" : "Search: \(trimmed)"
         case .smartFilter(_, let name):
             return name
+        case .notifications(let filter):
+            return filter == "mentions" ? "Mentions" : "Notifications"
+        case .bookmarks:
+            return "Bookmarks"
+        case .list(_, let name, _):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "List" : trimmed
+        case .starterPack(_, let name, _):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Starter Pack" : trimmed
         }
     }
 }

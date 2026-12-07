@@ -44,6 +44,32 @@ struct AskCatbirdStarterPrompt: Hashable, Sendable {
         .init(String(localized: "Explain this filter", comment: "Suggested Ask Catbird prompt.")),
         .init(String(localized: "Help me refine this filter…", comment: "Suggested Ask Catbird fill-in prompt."), sendsImmediately: false)
       ]
+    case .general:
+      [
+        .init(String(localized: "Catch me up on my timeline", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Summarize my recent mentions", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Find posts I bookmarked about…", comment: "Suggested Ask Catbird fill-in prompt."), sendsImmediately: false)
+      ]
+    case .notifications:
+      [
+        .init(String(localized: "Summarize my recent mentions", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "What replies need a response?", comment: "Suggested Ask Catbird prompt."))
+      ]
+    case .bookmarks:
+      [
+        .init(String(localized: "Group my recent bookmarks by topic", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Find posts I bookmarked about…", comment: "Suggested Ask Catbird fill-in prompt."), sendsImmediately: false)
+      ]
+    case .list:
+      [
+        .init(String(localized: "What is happening in this list?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Who posts most in this list?", comment: "Suggested Ask Catbird prompt."))
+      ]
+    case .starterPack:
+      [
+        .init(String(localized: "Who is in this starter pack?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "What topics do these accounts cover?", comment: "Suggested Ask Catbird prompt."))
+      ]
     }
   }
 }
@@ -501,6 +527,63 @@ struct AskCatbirdContextPresentation {
       subtitle = preview?.subtitle
       excerpt = preview?.excerpt ?? ""
       attachmentSummary = nil
+
+    case .general:
+      title = String(localized: "Ask Catbird", comment: "Context card header for general Ask Catbird context.")
+      symbol = "text.bubble"
+      did = nil
+      avatarShape = .circle
+      avatarURL = nil
+      author = nil
+      subtitle = nil
+      excerpt = ""
+      attachmentSummary = nil
+
+    case .notifications(let filter):
+      title = String(localized: "Notifications", comment: "Context card header for notifications in Ask Catbird.")
+      symbol = "bell"
+      did = nil
+      avatarShape = .circle
+      avatarURL = nil
+      author = filter == "mentions"
+        ? String(localized: "Recent mentions", comment: "Subtitle for mentions notification context.")
+        : String(localized: "Recent activity", comment: "Subtitle for all notifications context.")
+      subtitle = preview?.countLabel ?? preview?.subtitle
+      excerpt = preview?.excerpt ?? ""
+      attachmentSummary = nil
+
+    case .bookmarks:
+      title = String(localized: "Bookmarks", comment: "Context card header for bookmarks in Ask Catbird.")
+      symbol = "bookmark"
+      did = nil
+      avatarShape = .circle
+      avatarURL = nil
+      author = String(localized: "Your saved posts", comment: "Subtitle for bookmarks context.")
+      subtitle = preview?.countLabel ?? preview?.subtitle
+      excerpt = preview?.excerpt ?? ""
+      attachmentSummary = nil
+
+    case .list(_, let name, let description):
+      title = String(localized: "List", comment: "Context card header for curated list in Ask Catbird.")
+      symbol = "list.bullet.rectangle"
+      did = nil
+      avatarShape = .squircle(.sm)
+      avatarURL = preview?.avatarURL
+      author = name
+      subtitle = preview?.subtitle
+      excerpt = description ?? preview?.excerpt ?? ""
+      attachmentSummary = nil
+
+    case .starterPack(_, let name, let creatorHandle):
+      title = String(localized: "Starter pack", comment: "Context card header for starter pack in Ask Catbird.")
+      symbol = "person.3"
+      did = nil
+      avatarShape = .squircle(.sm)
+      avatarURL = preview?.avatarURL
+      author = name
+      subtitle = creatorHandle.map { "by @\($0)" } ?? preview?.subtitle
+      excerpt = preview?.excerpt ?? ""
+      attachmentSummary = nil
     }
   }
 }
@@ -636,6 +719,11 @@ struct AskCatbirdEmptyState: View {
     case .topic: String(localized: "Ask about this topic", comment: "Ask Catbird ready heading for topic context.")
     case .search: String(localized: "Ask about this search", comment: "Ask Catbird ready heading for search context.")
     case .smartFilter: String(localized: "Ask about this filter", comment: "Ask Catbird ready heading for filter context.")
+    case .general: String(localized: "Ask Catbird", comment: "Ask Catbird ready heading for general context.")
+    case .notifications: String(localized: "Ask about your notifications", comment: "Ask Catbird ready heading for notifications context.")
+    case .bookmarks: String(localized: "Ask about your bookmarks", comment: "Ask Catbird ready heading for bookmarks context.")
+    case .list: String(localized: "Ask about this list", comment: "Ask Catbird ready heading for list context.")
+    case .starterPack: String(localized: "Ask about this starter pack", comment: "Ask Catbird ready heading for starter pack context.")
     }
   }
 

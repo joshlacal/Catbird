@@ -1161,6 +1161,11 @@ enum CopilotReferencePresentation {
         case .feed(_, let name): description = "Feed: \(name)"
         case .search(let query): description = "Search: \(query)"
         case .smartFilter(_, let name): description = "Smart filter: \(name)"
+        case .general: description = "General"
+        case .notifications(let filter): description = filter == "mentions" ? "Mentions" : "Notifications"
+        case .bookmarks: description = "Bookmarks"
+        case .list(_, let name, _): description = "List: \(name)"
+        case .starterPack(_, let name, _): description = "Starter pack: \(name)"
         }
         return String(render(description, sources: [], markdown: false).characters)
             .components(separatedBy: .newlines).joined(separator: " ")

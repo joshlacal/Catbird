@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 @testable import Catbird
 
@@ -231,5 +232,134 @@ struct CopilotTurnPlanTests {
     } catch {
       #expect(error as? CopilotReadBudget.BudgetError == .exhausted)
     }
+  }
+
+  // MARK: - Wave 2 Personal Contexts, Skills & SceneCopilotRequest
+
+  @Test func bookmarksAndPersonalQueriesRouteToPersonalCatchUpWithPrimaryToolFirst() {
+    let bookmarkContextPlan = CopilotTurnPlan.make(prompt: "What did I save?", context: .bookmarks, route: .onDevice, contextSize: 4_096)
+    #expect(bookmarkContextPlan.skill == .personalCatchUp)
+    #expect(bookmarkContextPlan.toolKinds.first == .getBookmarks)
+    #expect(bookmarkContextPlan.toolKinds.count <= 3)
+
+    let bookmarkQueryPlan = CopilotTurnPlan.make(
+      prompt: "Find posts I bookmarked about Swift",
+      context: .general,
+      route: .onDevice,
+      contextSize: 4_096
+    )
+    #expect(bookmarkQueryPlan.skill == .personalCatchUp)
+    #expect(bookmarkQueryPlan.toolKinds.first == .getBookmarks)
+    #expect(bookmarkQueryPlan.toolKinds.count <= 3)
+
+    let likesPlan = CopilotTurnPlan.make(prompt: "Find posts I liked about ATProto", context: .general, route: .onDevice)
+    #expect(likesPlan.skill == .personalCatchUp)
+    #expect(likesPlan.toolKinds.first == .getMyLikes)
+
+    let mutedPlan = CopilotTurnPlan.make(prompt: "What are my muted words?", context: .general, route: .onDevice)
+    #expect(mutedPlan.skill == .personalCatchUp)
+    #expect(mutedPlan.toolKinds.first == .getMyFilters)
+
+    let listsPlan = CopilotTurnPlan.make(prompt: "Show my lists", context: .general, route: .onDevice)
+    #expect(listsPlan.skill == .personalCatchUp)
+    #expect(listsPlan.toolKinds.first == .getLists)
+  }
+
+  @Test func notificationsAndTimelineQueriesLeadWithTheirPersonalReadTools() {
+    let notifContext = CopilotTurnPlan.make(
+      prompt: "Summarize what happened",
+      context: .notifications(filter: "mentions"),
+      route: .onDevice
+    )
+    #expect(notifContext.skill == .personalCatchUp)
+    #expect(notifContext.toolKinds.first == .getNotifications)
+
+    let mentionsQuery = CopilotTurnPlan.make(prompt: "Summarize my mentions", context: .general, route: .onDevice)
+    #expect(mentionsQuery.skill == .personalCatchUp)
+    #expect(mentionsQuery.toolKinds.first == .getNotifications)
+
+    let timelineQuery = CopilotTurnPlan.make(prompt: "Catch me up on my timeline", context: .general, route: .onDevice)
+    #expect(timelineQuery.toolKinds.first == .getTimeline)
+    #expect(timelineQuery.skill == .personalCatchUp || timelineQuery.skill == .catchUp)
+  }
+
+  @Test func listAndStarterPackContextsRouteToListOrStarterPackSkill() {
+    let listCtx = CopilotContext.list(
+      uri: "at://did:plc:alice/app.bsky.graph.list/swiftdevs",
+      name: "Swift Devs",
+      description: "Swift and iOS builders"
+    )
+    let listPlan = CopilotTurnPlan.make(prompt: "Explain this list", context: listCtx, route: .onDevice)
+    #expect(listPlan.skill == .listOrStarterPack)
+    #expect(listPlan.toolKinds.first == .getListContents)
+
+    let packCtx = CopilotContext.starterPack(
+      uri: "at://did:plc:alice/app.bsky.graph.starterpack/pack1",
+      name: "iOS Builders",
+      creatorHandle: "alice.bsky.social"
+    )
+    let packPlan = CopilotTurnPlan.make(prompt: "Who is in this starter pack?", context: packCtx, route: .onDevice)
+    #expect(packPlan.skill == .listOrStarterPack)
+    #expect(packPlan.toolKinds.first == .getStarterPacks)
+  }
+
+  @Test func profileMutualsQueryLeadsWithSocialGraphTool() {
+    let mutualsPlan = CopilotTurnPlan.make(
+      prompt: "Who follows them that I know?",
+      context: profile,
+      route: .onDevice
+    )
+    #expect(mutualsPlan.skill == .profileOverview)
+    #expect(mutualsPlan.toolKinds.first == .getSocialGraph)
+  }
+
+  @Test func additivePersonalContextsEncodeDecodeAndMapKindsCleanly() throws {
+    let cases: [(CopilotContext, CopilotContextKind)] = [
+      (.general, .general),
+      (.notifications(filter: "mentions"), .notifications),
+      (.bookmarks, .bookmarks),
+      (.list(uri: "at://did:plc:a/app.bsky.graph.list/1", name: "Devs", description: "Tech"), .list),
+      (.starterPack(uri: "at://did:plc:a/app.bsky.graph.starterpack/1", name: "Pack", creatorHandle: "alice.bsky.social"), .starterPack)
+    ]
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    for (ctx, expectedKind) in cases {
+      #expect(ctx.kind == expectedKind)
+      #expect(!ctx.contextKey.isEmpty)
+      #expect(!ctx.contextTitle.isEmpty)
+      #expect(!ctx.promptDescription.isEmpty)
+      let roundTripped = try decoder.decode(CopilotContext.self, from: try encoder.encode(ctx))
+      #expect(roundTripped == ctx)
+    }
+  }
+
+  @Test @MainActor func sceneNavigationContextInvalidateClearsCopilotRequestAndInspectorOffer() async {
+    let client = await ATProtoClient(baseURL: URL(string: "https://scene-copilot-test.invalid")!)
+    let appState = AppState(userDID: "did:plc:scenecopilot1234", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+
+    sceneContext.inspectorOfferedContext = (
+      context: .profile(did: "did:plc:alice", handle: "alice.bsky.social", displayName: "Alice"),
+      preview: AskCatbirdContextPreview(subtitle: "@alice.bsky.social")
+    )
+    sceneContext.presentCopilot(
+      context: .bookmarks,
+      initialPrompt: "Find Swift posts",
+      autoSend: true
+    )
+
+    #expect(sceneContext.copilotRequest?.context == .bookmarks)
+    #expect(sceneContext.copilotRequest?.initialPrompt == "Find Swift posts")
+    #expect(sceneContext.copilotRequest?.autoSend == true)
+    #expect(sceneContext.inspectorOfferedContext != nil)
+
+    sceneContext.invalidate()
+
+    #expect(sceneContext.copilotRequest == nil)
+    #expect(sceneContext.inspectorOfferedContext == nil)
+
+    // Subsequent presentCopilot calls after invalidate are ignored.
+    sceneContext.presentCopilot(context: .general)
+    #expect(sceneContext.copilotRequest == nil)
   }
 }

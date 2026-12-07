@@ -106,6 +106,41 @@ enum AskCatbirdFollowUpPlanner {
         "Explain what this filters",
         "Suggest refinements"
       ]
+
+    case .general:
+      candidates = [
+        "Catch me up on my timeline",
+        "Summarize my mentions",
+        "What's trending on Bluesky?"
+      ]
+
+    case .notifications:
+      candidates = [
+        "Show only unread mentions",
+        "Check quote posts",
+        "Catch me up on my timeline"
+      ]
+
+    case .bookmarks:
+      candidates = [
+        "Group my bookmarks by topic",
+        "Find recent saved links",
+        "Summarize the top saved post"
+      ]
+
+    case .list:
+      candidates = [
+        "Who posts most in this list?",
+        "Summarize recent list posts",
+        "Find similar feeds"
+      ]
+
+    case .starterPack:
+      candidates = [
+        "Who are the key accounts here?",
+        "What feeds are included?",
+        "Find similar accounts"
+      ]
     }
 
     var seen = Set<String>()

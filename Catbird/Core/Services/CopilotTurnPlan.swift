@@ -25,6 +25,15 @@ struct CopilotTurnPlan: Equatable, Sendable {
     case getTrends
     case findGroups
     case fetchWebPage
+    case getTimeline
+    case getNotifications
+    case getBookmarks
+    case getMyLikes
+    case getLists
+    case getListContents
+    case getStarterPacks
+    case getSocialGraph
+    case getMyFilters
     case proposeAction
   }
 
@@ -38,6 +47,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     case compareViewpoints
     case feedOverview
     case draft
+    case personalCatchUp
+    case listOrStarterPack
   }
 
   let toolKinds: [ToolKind]
@@ -94,7 +105,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     }
 
     let search = searchKind(command: command)
-    let skill = skill(command: command, context: context, search: search)
+    let personalFocus = personalTool(command: command, context: context)
+    let skill = skill(command: command, context: context, search: search, personalFocus: personalFocus)
     // The caller fetches a known thread subject before generation, once, using the
     // same read budget as model-selected tools. Do not ask the model to infer it.
     let anchor = search == nil ? threadAnchor(command: command, context: context) : nil
@@ -102,6 +114,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     let kinds = toolKinds(
       skill: skill,
       search: search,
+      personalFocus: personalFocus,
+      command: command,
       context: context,
       hasLink: hasLink,
       route: route,
@@ -124,7 +138,63 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
   // MARK: - Task approach
 
-  private static func skill(command: String, context: CopilotContext, search: ToolKind?) -> Skill {
+  private static func personalTool(command: String, context: CopilotContext) -> ToolKind? {
+    if matches(command, #"\b(?:my )?bookmarks?\b|\bposts? i (?:saved|bookmarked)\b|\b(?:what|which|find|search|show).*\b(?:bookmarked|saved posts?)\b"#) {
+      return .getBookmarks
+    }
+    if matches(command, #"\b(?:my )?(?:notifications?|mentions?|unread)\b|\bwho (?:mentioned|replied to) me\b"#) {
+      return .getNotifications
+    }
+    if matches(command, #"\b(?:my )?likes?\b|\bposts? i liked\b|\bwhat (?:did i|have i) like\b"#) {
+      return .getMyLikes
+    }
+    if matches(command, #"\b(?:my )?(?:muted words?|mutes?|smart filters?|pinned feeds?|saved feeds?)\b|\bwhat (?:words?|terms?) (?:did i|do i|have i) mute\b"#) {
+      return .getMyFilters
+    }
+    if matches(command, #"\b(?:my )?lists?\b|\bwhich lists?\b"#) {
+      if case .list = context { return nil }
+      return .getLists
+    }
+    if matches(command, #"\b(?:mutuals?|known followers?|followers? (?:i|we) know|who follows? (?:them|this|this account|this person|@[^\s]+) that i know|who do we both)\b"#) {
+      return .getSocialGraph
+    }
+    if matches(command, #"\bwho do i follow\b|\bmy follows?\b|\baccounts? i follow\b"#) {
+      return .getSocialGraph
+    }
+    if matches(command, #"\bmy (?:timeline|following(?: feed)?|home(?: feed)?|feed)\b"#) {
+      return .getTimeline
+    }
+    switch context {
+    case .bookmarks:
+      return .getBookmarks
+    case .notifications:
+      return .getNotifications
+    case .feed(let uri, _) where uri == nil:
+      if matches(command, #"\b(?:catch me up|what did i miss|what'?s new|happening)\b"#) {
+        return .getTimeline
+      }
+      return nil
+    default:
+      return nil
+    }
+  }
+
+  private static func skill(
+    command: String,
+    context: CopilotContext,
+    search: ToolKind?,
+    personalFocus: ToolKind?
+  ) -> Skill {
+    if case .list = context { return .listOrStarterPack }
+    if case .starterPack = context { return .listOrStarterPack }
+    if matches(command, #"\b(?:starter ?packs?|this list)\b"#) { return .listOrStarterPack }
+
+    if let personalFocus {
+      if case .profile = context, personalFocus == .getSocialGraph {
+        return .profileOverview
+      }
+      return .personalCatchUp
+    }
     if matches(command, #"\b(?:fact[- ]?check|is (?:this|it|that) (?:true|accurate|real|correct|legit|misleading)|verify|debunk|true or false|sources? (?:for|on)|evidence (?:for|that))\b"#) {
       return .factCheck
     }
@@ -155,6 +225,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
       return .feedOverview
     case .topic:
       return .catchUp
+    case .notifications, .bookmarks:
+      return .personalCatchUp
     default:
       break
     }
@@ -164,28 +236,37 @@ struct CopilotTurnPlan: Equatable, Sendable {
   private static func toolKinds(
     skill: Skill,
     search: ToolKind?,
+    personalFocus: ToolKind?,
+    command: String,
     context: CopilotContext,
     hasLink: Bool,
     route: CopilotModelRoute,
     contextSize: Int?
   ) -> [ToolKind] {
     var preferred: [ToolKind] = []
-    if let search { preferred.append(search) }
-    if search == .searchPosts { preferred.append(.fetchThread) }
-    if search == .findGroups { preferred.append(.searchProfiles) }
-    if search == .searchProfiles { preferred.append(.findGroups) }
+    if let personalFocus { preferred.append(personalFocus) }
+    if let search, personalFocus == nil { preferred.append(search) }
+    if search == .searchPosts, personalFocus == nil { preferred.append(.fetchThread) }
+    if search == .findGroups, personalFocus == nil { preferred.append(.searchProfiles) }
+    if search == .searchProfiles, personalFocus == nil { preferred.append(.findGroups) }
     switch skill {
     case .explainThread:
       preferred += [.fetchThread, .getQuotes]
       if hasLink { preferred.append(.fetchWebPage) }
       preferred += [.getProfile, .searchPosts]
     case .profileOverview:
-      preferred += [.getProfile, .getAuthorPosts, .getSimilarAccounts, .searchProfiles]
+      preferred += [.getProfile, .getAuthorPosts, .getSimilarAccounts, .getSocialGraph, .getStarterPacks, .getLists, .searchProfiles]
     case .factCheck:
       if hasLink { preferred.append(.fetchWebPage) }
       preferred += [.searchPosts, .fetchThread, .getQuotes]
     case .catchUp:
-      preferred += [.getTrends, .searchPosts, .fetchThread]
+      if case .general = context {
+        preferred += [.getTimeline, .getTrends, .searchPosts, .fetchThread]
+      } else if case .feed(let uri, _) = context, uri == nil {
+        preferred += [.getTimeline, .getTrends, .searchPosts, .fetchThread]
+      } else {
+        preferred += [.getTrends, .searchPosts, .fetchThread]
+      }
       if hasLink { preferred.append(.fetchWebPage) }
     case .compareViewpoints:
       preferred += [.searchPosts, .getQuotes, .fetchThread, .getProfile]
@@ -198,12 +279,29 @@ struct CopilotTurnPlan: Equatable, Sendable {
       case .profile: preferred.append(.getAuthorPosts)
       default: break
       }
+    case .personalCatchUp:
+      preferred += [.getTimeline, .getNotifications, .getBookmarks, .getMyLikes, .getLists, .getMyFilters, .getSocialGraph]
+      if hasLink { preferred.append(.fetchWebPage) }
+      preferred += [.fetchThread, .searchPosts]
+    case .listOrStarterPack:
+      let prefersStarterPack: Bool
+      if case .starterPack = context {
+        prefersStarterPack = true
+      } else {
+        prefersStarterPack = matches(command, #"\bstarter ?packs?\b"#)
+      }
+      if prefersStarterPack {
+        preferred += [.getStarterPacks, .getListContents, .getLists, .getProfile]
+      } else {
+        preferred += [.getListContents, .getLists, .getStarterPacks, .getProfile]
+      }
     case .general:
       if hasLink { preferred.append(.fetchWebPage) }
       switch context {
       case .post, .thread: preferred += [.fetchThread, .getQuotes, .getProfile]
       case .profile: preferred += [.getProfile, .getAuthorPosts]
       case .feed: preferred += [.getFeedPosts, .searchFeeds]
+      case .general: preferred += [.getTimeline, .searchPosts, .getTrends, .getNotifications, .getBookmarks, .searchProfiles]
       default: preferred += [.searchPosts, .searchProfiles, .findGroups, .getTrends]
       }
     }
