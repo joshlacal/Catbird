@@ -110,6 +110,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.chatTranscriptTopInset) private var topOverhangInset
+  @Environment(\.chatTranscriptTopBannerInset) private var topBannerInset
   @Environment(\.chatTranscriptBottomInset) private var bottomInset
   #if DEBUG
   @Environment(\.chatPresentationFixtureRecords) private var fixtureRecords
@@ -137,7 +138,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
     #if DEBUG
     controller.updateFixtureRecords(fixtureRecords)
     #endif
-    controller.updateTranscriptTopInset(topOverhangInset)
+    controller.updateTranscriptTopInset(max(topOverhangInset, topBannerInset))
     controller.updateTranscriptBottomInset(bottomInset)
     controller.onMessageLongPress = onMessageLongPress
     controller.onRequestEmojiPicker = onRequestEmojiPicker
@@ -156,7 +157,7 @@ private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource
     _ controller: ChatCollectionViewController<DataSource>,
     context: Context
   ) {
-    controller.updateTranscriptTopInset(topOverhangInset)
+    controller.updateTranscriptTopInset(max(topOverhangInset, topBannerInset))
     controller.updateTranscriptBottomInset(bottomInset)
     controller.updateNavigationBinding($navigationPath)
     controller.updateAppState(appState)

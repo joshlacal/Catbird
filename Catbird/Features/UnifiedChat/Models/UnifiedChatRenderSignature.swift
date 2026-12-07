@@ -65,15 +65,17 @@ enum UnifiedChatRenderSignature {
     position: UnifiedMessageGroupPosition,
     ownsStatusLine: Bool,
     isGroupConversation: Bool,
-    isTimeExpanded: Bool
+    isTimeExpanded: Bool,
+    canRetryFailedSends: Bool = true
   ) -> String {
-    [
+    let base = [
       messageSignature,
       String(describing: position),
       ownsStatusLine ? "status" : "",
       isGroupConversation ? "group" : "direct",
       isTimeExpanded ? "time" : "",
     ].joined(separator: "|")
+    return canRetryFailedSends ? base : "\(base)|noRetry"
   }
 
   static func reactionsSignature(for reactions: [UnifiedReaction]) -> String {

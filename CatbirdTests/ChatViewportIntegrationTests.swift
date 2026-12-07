@@ -250,7 +250,9 @@ final class ChatViewportIntegrationTests: XCTestCase {
     var footerHeight: CGFloat = 56
     var keyboardHeight: CGFloat = 0
     var inlineComposerEnabled = false
+    var topBannerHeight: CGFloat = 0
     @ObservationIgnored var footerFrame = CGRect.zero
+    @ObservationIgnored var topBannerFrame = CGRect.zero
     @ObservationIgnored var observedTopInset: CGFloat = -1
   }
 
@@ -290,6 +292,15 @@ final class ChatViewportIntegrationTests: XCTestCase {
                 Circle().fill(Color.secondary)
               }
             }
+          }
+        }
+        .chatTranscriptTopBanner {
+          if state.topBannerHeight > 0 {
+            Color.clear
+              .frame(height: state.topBannerHeight)
+              .padding(.top, ChatConversationHeaderMetrics.overhang)
+              .padding(.bottom, Space.xs)
+              .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.topBannerFrame = $0 }
           }
         }
       }
@@ -493,6 +504,72 @@ final class ChatViewportIntegrationTests: XCTestCase {
       host.view.layoutIfNeeded()
     }
     XCTAssertEqual(collection.contentInset.bottom, controller.view.safeAreaInsets.bottom, accuracy: 2)
+  }
+
+  func testTopSafeAreaBannerShiftsShortTranscriptBelowBanner() async throws {
+    let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    let appState = AppState(userDID: "did:plc:viewportbannertest", client: client)
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let state = HeaderToggleState()
+    state.inlineComposerEnabled = true
+    let dataSource = TestChatDataSource(count: 2)
+
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let host = UIHostingController(
+      rootView: HeaderOverhangScreen(
+        state: state,
+        dataSource: dataSource,
+        appState: appState,
+        sceneContext: sceneContext
+      )
+    )
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+
+    for _ in 0..<12 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+
+    let collection = try XCTUnwrap(findDescendants(of: window, as: ChatTranscriptCollectionView.self).first)
+    let controller = try XCTUnwrap(findController(in: host, as: ChatCollectionViewController<TestChatDataSource>.self))
+    let baselineTopInset = collection.contentInset.top
+    XCTAssertEqual(collection.contentOffset.y, -baselineTopInset, accuracy: 2)
+
+    // Mounting a top banner live (e.g. removed-from-group notice) expands safeAreaInsets.top
+    // and shifts the resting short transcript below the banner so zero cells overlap it.
+    state.topBannerHeight = 96
+    for _ in 0..<12 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+
+    XCTAssertGreaterThanOrEqual(collection.contentInset.top, baselineTopInset + 96)
+    XCTAssertEqual(collection.contentOffset.y, -collection.contentInset.top, accuracy: 2)
+    XCTAssertGreaterThan(state.topBannerFrame.maxY, 0)
+    let visibleCells = collection.visibleCells
+    XCTAssertFalse(visibleCells.isEmpty)
+    for cell in visibleCells {
+      let cellFrameInWindow = cell.convert(cell.bounds, to: window)
+      XCTAssertGreaterThanOrEqual(
+        cellFrameInWindow.minY,
+        state.topBannerFrame.maxY - 1,
+        "Cell overlapped top banner: cell.minY=\(cellFrameInWindow.minY), banner.maxY=\(state.topBannerFrame.maxY)"
+      )
+    }
+
+    // Dismissing the banner restores the original top inset and offset cleanly.
+    state.topBannerHeight = 0
+    for _ in 0..<12 {
+      try await Task.sleep(for: .milliseconds(25))
+      host.view.layoutIfNeeded()
+    }
+    XCTAssertEqual(collection.contentInset.top, baselineTopInset, accuracy: 2)
+    XCTAssertEqual(collection.contentOffset.y, -baselineTopInset, accuracy: 2)
+    _ = controller
   }
 
 }

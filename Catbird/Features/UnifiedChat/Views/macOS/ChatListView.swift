@@ -240,12 +240,13 @@ struct ChatListView<DataSource: UnifiedChatDataSource>: View {
             reactionOverlay = (id, bubbleGlobalFrame, message.isFromCurrentUser)
           },
           onReactionLongPress: nil,
-          // A failed send keeps its row with a Retry button; the iOS transcript
-          // retries by the row's item identity, so this does the same.
-          onRetry: {
-            let pendingID = message.diffableID
-            Task { await dataSource.retryFailedSend(pendingID: pendingID) }
-          },
+          // A failed send keeps its row with a Retry button unless the account can no longer send.
+          onRetry: dataSource.canRetryFailedSends
+            ? {
+              let pendingID = message.diffableID
+              Task { await dataSource.retryFailedSend(pendingID: pendingID) }
+            }
+            : nil,
           showSenderInfo: dataSource.isGroupConversation,
           showSenderName: dataSource.isGroupConversation,
           groupPosition: groupPosition,

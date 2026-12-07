@@ -184,6 +184,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       || conversationRecoveryState.blocksSending
   }
 
+  var canRetryFailedSends: Bool {
+    !isRemovedFromGroup
+      && leavePresentation != .left
+      && conversationRecoveryState != .closed
+  }
+
   private(set) var isLoading = false
   private(set) var hasMoreMessages = false
   private(set) var error: Error?
@@ -1686,6 +1692,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func retryFailedSend(pendingID: String) async {
+    guard canRetryFailedSends else { return }
     guard let pending = takeFailedPendingSend(id: pendingID) else { return }
     await submitMessage(
       text: pending.text,

@@ -151,7 +151,7 @@ struct MLSSyncUXFixesTests {
 
   @Test("MLSConversationDataSource blocks sending and updates composer placeholder when removed, and restores on re-add")
   @MainActor
-  func dataSourceRemovalAndRejoinTransitions() {
+  func dataSourceRemovalAndRejoinTransitions() async {
     let selfDID = "did:plc:selfuser1234567890abcd"
     let peerA = "did:plc:peera1234567890abcdefg"
     let peerB = "did:plc:peerb1234567890abcdefg"
@@ -169,17 +169,42 @@ struct MLSSyncUXFixesTests {
     #expect(!ds.isSendBlockedByRecovery)
     #expect(ds.isGroupConversation)
 
-    // Admin removes local account -> composer disabled and placeholder explains why.
+    // Admin removes local account -> composer disabled, failed-send Retry hidden, and placeholder explains why.
     ds.updateMembers([peerA, peerB])
     #expect(ds.isRemovedFromGroup)
     #expect(ds.isSendBlockedByRecovery)
+    #expect(!ds.canRetryFailedSends)
     #expect(ds.conversationRecoveryState == .deviceRemoved)
     #expect(ds.composerPlaceholder == "You’re no longer in this group")
 
-    // Re-added to the group -> composer re-enabled cleanly.
+    // Retry is a no-op while removed and render signature invalidates so cells hide Retry.
+    let pendingID = ds.beginPendingSend(text: "Message after removal", embed: nil)
+    ds.failPendingSend(id: pendingID, reason: "You were removed from this group.")
+    await ds.retryFailedSend(pendingID: pendingID)
+    #expect(ds.pendingSends.count == 1)
+    let retrySig = UnifiedChatRenderSignature.rowSignature(
+      messageSignature: "m",
+      position: .single,
+      ownsStatusLine: true,
+      isGroupConversation: true,
+      isTimeExpanded: false,
+      canRetryFailedSends: true
+    )
+    let noRetrySig = UnifiedChatRenderSignature.rowSignature(
+      messageSignature: "m",
+      position: .single,
+      ownsStatusLine: true,
+      isGroupConversation: true,
+      isTimeExpanded: false,
+      canRetryFailedSends: false
+    )
+    #expect(retrySig != noRetrySig)
+
+    // Re-added to the group -> composer and Retry re-enabled cleanly.
     ds.updateMembers([selfDID, peerA, peerB])
     #expect(!ds.isRemovedFromGroup)
     #expect(!ds.isSendBlockedByRecovery)
+    #expect(ds.canRetryFailedSends)
     #expect(ds.conversationRecoveryState == .healthy)
   }
 

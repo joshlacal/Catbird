@@ -207,100 +207,8 @@ struct MLSOrdinaryConversationDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
           }
         }
-        .overlay(alignment: .top) {
-          VStack(spacing: Space.sm) {
-            if dataSource.isRemovedFromGroup {
-              CatbirdNotice(
-                tone: .warning,
-                title: "You Were Removed From This Group",
-                message: "You can still read your saved messages here, but you can no longer send messages or receive new ones."
-              )
-              .padding(.horizontal, Space.md)
-              .padding(.top, Space.sm)
-              .accessibilityIdentifier("mls-removed-from-group-banner")
-            } else if let blockedNotice = SendBlockedNotice.notice(
-              for: dataSource.conversationRecoveryState,
-              leave: dataSource.leavePresentation
-            ) {
-              CatbirdNotice(
-                tone: blockedNotice.offersReset ? .error : .warning,
-                title: Text(blockedNotice.title),
-                message: Text(blockedNotice.detail)
-              )
-              .padding(.horizontal, Space.md)
-              .padding(.top, Space.sm)
-              .accessibilityIdentifier("mls-send-blocked-banner")
-            }
-            if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
-               let inviteURL = soloLink.inviteUrl {
-              MLSSoloGroupInviteHeroBanner(
-                groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
-                inviteURLString: inviteURL,
-                mode: soloLink.mode,
-                onSendViaBlueskyDM: {
-                  showingSoloDMSharePicker = true
-                },
-                onDismiss: {
-                  MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
-                }
-              )
-              .padding(.horizontal, Space.md)
-              .padding(.top, Space.sm)
-            }
-            if MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
-                || (!hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent) {
-              MLSAwaitingWelcomeBanner(
-                groupName: groupTitle
-                  ?? MLSAwaitingWelcomeBannerStore.shared.awaitingTitle(for: conversationId)
-                  ?? String(localized: "this group", comment: "Fallback group name in waiting-for-Welcome banner")
-              )
-              .padding(.horizontal, Space.md)
-              .padding(.top, Space.sm)
-            }
-            let pendingCount = joinRequests.filter { $0.status == "pending" }.count
-            if isInviteLinkAdmin, pendingCount > 0 {
-              MLSPendingJoinRequestsPill(pendingCount: pendingCount) {
-                showingJoinRequestsSheet = true
-              }
-              .padding(.top, Space.xs)
-            }
-            if let pendingCreationStatus {
-              MLSPendingGroupCreationBanner(
-                status: pendingCreationStatus,
-                isBusy: isMutatingPendingCreation,
-                onRetry: { Task { await retryPendingCreation() } },
-                onCancel: { Task { await cancelPendingCreation() } }
-              )
-              .padding(.horizontal, Space.md)
-              .padding(.top, Space.sm)
-            }
-            if imageSender?.isUploading == true {
-              HStack(spacing: Space.xs) {
-                ProgressView()
-                  .controlSize(.small)
-                Text("Encrypting & uploading image…")
-                  .appFont(AppTextRole.footnote)
-              }
-              .padding(.horizontal, Space.sm)
-              .padding(.vertical, Space.xs)
-              .catbirdGlass(in: Capsule())
-              .accessibilityIdentifier("mls-image-uploading-status")
-            }
-            if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
-              Button {
-                showingChatCheckup = true
-              } label: {
-                Label(
-                  "Couldn't update this conversation. Tap to check chat.",
-                  systemImage: "exclamationmark.arrow.triangle.2.circlepath"
-                )
-                .appFont(AppTextRole.footnote)
-              }
-              .buttonStyle(.catbird(.tonal, size: .sm))
-              .accessibilityHint(Text("Opens Chat Checkup, which tries again and shows what's wrong."))
-              .accessibilityIdentifier("mls-sync-incomplete-status")
-            }
-          }
+        .chatTranscriptTopBanner {
+          topBannersInset(for: dataSource)
         }
       } else {
         // The stored transcript appears as soon as the data source exists; a progress mark
@@ -625,6 +533,119 @@ struct MLSOrdinaryConversationDetailView: View {
       MLSActiveConversationTracker.shared.setInactive(conversationId)
       voiceSender.cancelOrDiscard()
       dataSource?.stopObserving()
+    }
+  }
+
+  /// Renders active status/removal/invite banners via `.chatTranscriptTopBanner` so
+  /// their measured height shifts `ChatCollectionViewController`'s top content inset
+  /// below the banner instead of drawing messages underneath an `.overlay`. Returns empty
+  /// when no banner is visible so ordinary threads add zero top inset.
+  @ViewBuilder
+  private func topBannersInset(for dataSource: MLSConversationDataSource) -> some View {
+    let blockedNotice = dataSource.isRemovedFromGroup
+      ? nil
+      : SendBlockedNotice.notice(
+        for: dataSource.conversationRecoveryState,
+        leave: dataSource.leavePresentation
+      )
+    let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId)
+    let hasSoloInvite = soloLink?.inviteUrl != nil
+    let showsAwaitingWelcome = MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
+      || (!hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent)
+    let pendingJoinCount = joinRequests.filter { $0.status == "pending" }.count
+    let showsPendingJoinRequests = isInviteLinkAdmin && pendingJoinCount > 0
+    let showsUploading = imageSender?.isUploading == true
+    let showsSyncIncomplete = appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+
+    let hasAnyBanner = dataSource.isRemovedFromGroup
+      || blockedNotice != nil
+      || hasSoloInvite
+      || showsAwaitingWelcome
+      || showsPendingJoinRequests
+      || pendingCreationStatus != nil
+      || showsUploading
+      || showsSyncIncomplete
+
+    if hasAnyBanner {
+      VStack(spacing: Space.sm) {
+        if dataSource.isRemovedFromGroup {
+          CatbirdNotice(
+            tone: .warning,
+            title: "You Were Removed From This Group",
+            message: "You can still read your saved messages here, but you can no longer send messages or receive new ones."
+          )
+          .accessibilityIdentifier("mls-removed-from-group-banner")
+        } else if let blockedNotice {
+          CatbirdNotice(
+            tone: blockedNotice.offersReset ? .error : .warning,
+            title: Text(blockedNotice.title),
+            message: Text(blockedNotice.detail)
+          )
+          .accessibilityIdentifier("mls-send-blocked-banner")
+        }
+        if let soloLink, let inviteURL = soloLink.inviteUrl {
+          MLSSoloGroupInviteHeroBanner(
+            groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
+            inviteURLString: inviteURL,
+            mode: soloLink.mode,
+            onSendViaBlueskyDM: {
+              showingSoloDMSharePicker = true
+            },
+            onDismiss: {
+              MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
+            }
+          )
+        }
+        if showsAwaitingWelcome {
+          MLSAwaitingWelcomeBanner(
+            groupName: groupTitle
+              ?? MLSAwaitingWelcomeBannerStore.shared.awaitingTitle(for: conversationId)
+              ?? String(localized: "this group", comment: "Fallback group name in waiting-for-Welcome banner")
+          )
+        }
+        if showsPendingJoinRequests {
+          MLSPendingJoinRequestsPill(pendingCount: pendingJoinCount) {
+            showingJoinRequestsSheet = true
+          }
+        }
+        if let pendingCreationStatus {
+          MLSPendingGroupCreationBanner(
+            status: pendingCreationStatus,
+            isBusy: isMutatingPendingCreation,
+            onRetry: { Task { await retryPendingCreation() } },
+            onCancel: { Task { await cancelPendingCreation() } }
+          )
+        }
+        if showsUploading {
+          HStack(spacing: Space.xs) {
+            ProgressView()
+              .controlSize(.small)
+            Text("Encrypting & uploading image…")
+              .appFont(AppTextRole.footnote)
+          }
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .catbirdGlass(in: Capsule())
+          .accessibilityIdentifier("mls-image-uploading-status")
+        }
+        if showsSyncIncomplete {
+          Button {
+            showingChatCheckup = true
+          } label: {
+            Label(
+              "Couldn't update this conversation. Tap to check chat.",
+              systemImage: "exclamationmark.arrow.triangle.2.circlepath"
+            )
+            .appFont(AppTextRole.footnote)
+          }
+          .buttonStyle(.catbird(.tonal, size: .sm))
+          .accessibilityHint(Text("Opens Chat Checkup, which tries again and shows what's wrong."))
+          .accessibilityIdentifier("mls-sync-incomplete-status")
+        }
+      }
+      .padding(.top, ChatConversationHeaderMetrics.overhang)
+      .padding(.horizontal, Space.md)
+      .padding(.bottom, Space.xs)
     }
   }
 

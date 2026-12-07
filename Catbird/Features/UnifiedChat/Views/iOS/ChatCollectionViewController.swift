@@ -548,9 +548,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
               onToggleGroup: { [weak self] in
                 (self?.dataSource as? BlueskyConversationDataSource)?.toggleSystemGroup(groupID: messageID)
               },
-              onRetry: { [weak self] in
-                self?.onRetryMessage?(messageID)
-              },
+              onRetry: self.dataSource.canRetryFailedSends
+                ? { [weak self] in
+                  self?.onRetryMessage?(messageID)
+                }
+                : nil,
               // Names and avatars label runs only in group chats; a 1:1 chat
               // already names the other person in its title.
               showSenderInfo: self.dataSource.isGroupConversation,
@@ -721,6 +723,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
           _ = dataSource.typingParticipantAvatarURL
           _ = dataSource.scrollToBottomTrigger
           _ = dataSource.isGroupConversation
+          _ = dataSource.canRetryFailedSends
         } onChange: {
           wakeup.fire()
         }
@@ -1004,19 +1007,31 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let top = view.safeAreaInsets.top + transcriptTopOverhangInset
     let bottom = composerOccupiedHeight() + transcriptBottomInset
     var insets = collectionView.contentInset
-    var changed = false
-    if abs(insets.top - top) > 0.5 {
+    let previousTop = insets.top
+    let topChanged = abs(previousTop - top) > 0.5
+    var changed = topChanged
+    if topChanged {
       insets.top = top
-      changed = true
     }
     if abs(insets.bottom - bottom) > 0.5 {
       insets.bottom = bottom
       changed = true
     }
     if changed {
+      let wasAtTop = collectionView.contentOffset.y <= -previousTop + 1.0
       collectionView.contentInset = insets
       collectionView.verticalScrollIndicatorInsets.top = top
       collectionView.verticalScrollIndicatorInsets.bottom = bottom
+      // Keep transcripts resting at the top edge (including short threads whose
+      // content fits in the viewport) pinned below newly inserted top safe-area
+      // banners instead of letting the banner overlap the first messages.
+      if topChanged,
+         wasAtTop,
+         !collectionView.isTracking,
+         !collectionView.isDragging,
+         !collectionView.isDecelerating {
+        collectionView.contentOffset.y = -top
+      }
     }
     pillBottomConstraint?.constant = composerTopAnchor == nil ? -12 - transcriptBottomInset : -12
   }
@@ -1113,6 +1128,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     var signatures: [String: String] = [:]
     let messages = dataSource.messages
     let isGroup = dataSource.isGroupConversation
+    let canRetry = dataSource.canRetryFailedSends
     signatures.reserveCapacity(messages.count)
     for message in messages {
       // A row's look depends on its neighbours too: appending a message moves
@@ -1124,7 +1140,8 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         position: transcriptPlan.position(for: id),
         ownsStatusLine: transcriptPlan.ownsStatusLine(id),
         isGroupConversation: isGroup,
-        isTimeExpanded: timeReveal.isExpanded(id)
+        isTimeExpanded: timeReveal.isExpanded(id),
+        canRetryFailedSends: canRetry
       )
     }
     return signatures

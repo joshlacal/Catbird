@@ -19,6 +19,9 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   /// True for chats with more than one other person. Only group chats label
   /// message runs with the sender's name and avatar.
   var isGroupConversation: Bool { get }
+  /// Whether failed outgoing messages may offer a Retry action.
+  /// False when the local account is no longer a member (removed, left, or closed).
+  var canRetryFailedSends: Bool { get }
 
   func message(for id: String) -> Message?
   func loadMessages() async
@@ -50,6 +53,7 @@ extension UnifiedChatDataSource {
   var showsTypingIndicator: Bool { false }
   var typingParticipantAvatarURL: URL? { nil }
   var scrollToBottomTrigger: Int { 0 }
+  var canRetryFailedSends: Bool { true }
   func retryFailedSend(pendingID: String) async {}
   func warmSendServiceAuthIfNeeded() {}
   func deleteMessageForMe(messageID: String) async {
