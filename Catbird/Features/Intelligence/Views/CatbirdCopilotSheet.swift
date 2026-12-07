@@ -457,6 +457,9 @@ struct CatbirdCopilotSheet: View {
                         case .contextTrimmed(let trim):
                             contextTrimmedNotice = trim.notice
 
+                        case .toolActivity:
+                            break
+
                         case .completed:
                             if !deltaBuffer.isEmpty {
                                 turns[turnIndex].text.append(deltaBuffer)

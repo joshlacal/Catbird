@@ -162,6 +162,62 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(statuses.first?.text.contains("Image not inspected") == true)
   }
 
+  @Test(.enabled(if: supported))
+  func toolActivitySanitizesWebURLToHostOnlyAndDropsStaleTurnEvents() async throws {
+    guard #available(iOS 26.0, macOS 26.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://activity-client.invalid")!)
+    let secretURL = "https://theverge.com/secret?token=abc"
+    let fixture = Fixture(toolActivityAction: { toolContext in
+      _ = try await toolContext.read(
+        "fetch_web_page",
+        startLabel: CopilotToolActivity.webPageStartLabel(for: secretURL),
+        completedLabel: CopilotToolActivity.webPageCompletedLabel(for: secretURL),
+        operation: { .init("Safe article text") }
+      )
+    })
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
+    let events = try await collect(await agent.streamTurn(
+      conversationID: UUID(), accountDID: "did:plc:a", prompt: "Summarize article",
+      context: .search(query: "verge"), history: [], route: .onDevice,
+      currentClient: client, imageAuthorization: .init { _, _ in true }
+    ))
+    let activities = events.compactMap { event -> CopilotToolActivity? in
+      if case .toolActivity(let activity) = event { return activity }
+      return nil
+    }
+    #expect(activities.count == 2)
+    #expect(activities.first?.phase == .started)
+    #expect(activities.first?.label == "Reading theverge.com…")
+    #expect(activities.last?.phase == .completed)
+    #expect(activities.last?.label == "Read theverge.com")
+    #expect(activities.allSatisfy { !$0.label.contains("secret") && !$0.label.contains("token") })
+
+    // Verify stale-turn suppression: once turnGeneration advances via updateClient,
+    // any activity emitted by the superseded turn's ToolContext is dropped.
+    let staleGate = Gate()
+    let staleFixture = Fixture(toolActivityAction: { toolContext in
+      await staleGate.pause()
+      _ = try await toolContext.read(
+        "fetch_web_page",
+        startLabel: CopilotToolActivity.webPageStartLabel(for: secretURL),
+        completedLabel: CopilotToolActivity.webPageCompletedLabel(for: secretURL),
+        operation: { .init("Should never emit") }
+      )
+    })
+    let staleAgent = BlueskyIntelligenceAgent(client: client, turnHooks: staleFixture.hooks())
+    let stream = await staleAgent.streamTurn(
+      conversationID: UUID(), accountDID: "did:plc:a", prompt: "Summarize article",
+      context: .search(query: "verge"), history: [], route: .onDevice,
+      currentClient: client, imageAuthorization: .init { _, _ in true }
+    )
+    let consumer = Task { try await self.collect(stream) }
+    await staleGate.waitForEntry()
+    await staleAgent.updateClient(nil)
+    await staleGate.release()
+    let staleEvents = try await consumer.value
+    #expect(staleEvents.allSatisfy { if case .route = $0 { return true }; return false })
+  }
+
   enum Stage: String, CaseIterable, Sendable { case read, load, count, stream }
   enum Invalidation: String, CaseIterable, Sendable { case client, context, conversation }
 
@@ -208,14 +264,21 @@ struct CopilotAgentTurnIntegrationTests {
     nonisolated let pausedStage: Stage?
     nonisolated let imageCannotFit: Bool
     nonisolated let failAfterPause: Bool
+    nonisolated let toolActivityAction: (@Sendable (ToolContext) async throws -> Void)?
     private(set) var readClients: [ObjectIdentifier] = []
     private(set) var loadedURLs: [URL] = []
     private(set) var counted: [CopilotTurnInput] = []
     private(set) var submitted: [CopilotTurnInput] = []
-    init(pausedStage: Stage? = nil, imageCannotFit: Bool = false, failAfterPause: Bool = false) {
+    init(
+      pausedStage: Stage? = nil,
+      imageCannotFit: Bool = false,
+      failAfterPause: Bool = false,
+      toolActivityAction: (@Sendable (ToolContext) async throws -> Void)? = nil
+    ) {
       self.pausedStage = pausedStage
       self.imageCannotFit = imageCannotFit
       self.failAfterPause = failAfterPause
+      self.toolActivityAction = toolActivityAction
     }
     nonisolated func hooks() -> CopilotTurnHooks {
       .init(runtime: .init(contextSize: 4_096, reservedTokenCount: 1_000, countsFullPrompt: true,
@@ -230,7 +293,8 @@ struct CopilotAgentTurnIntegrationTests {
             }
             continuation.onTermination = { @Sendable _ in task.cancel() }
           }
-        }), read: { try await self.read($0, context: $1) }, loadImage: { try await self.load($0) })
+        }), read: { try await self.read($0, context: $1) }, loadImage: { try await self.load($0) },
+        onToolContext: toolActivityAction)
     }
     private func pause(_ stage: Stage) async throws {
       if pausedStage == stage {

@@ -82,10 +82,19 @@ struct ProfileFetchTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(
+      name,
+      startLabel: CopilotToolActivity.profileStartLabel(for: arguments.actor)
+    ) {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
     let (code, output) = try await context.client.app.bsky.actor.getProfile(input: .init(actor: actor))
     guard (200...299).contains(code), let profile = output else {
@@ -138,7 +147,11 @@ struct ProfileFetchTool: Tool {
       lines.append("Pinned post id (tool arguments only): \(pinnedID)")
     }
     lines.append("Navigation identifier (tool arguments only): \(profile.did.description)")
-    return lines.joined(separator: "\n")
+    return ToolContext.ToolReadOutcome(
+      lines.joined(separator: "\n"),
+      completedLabel: CopilotToolActivity.profileCompletedLabel(for: handle),
+      itemCount: 1
+    )
   }
 }
 
@@ -166,10 +179,16 @@ struct AuthorFeedTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Loading recent posts…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
     let filter = switch arguments.include {
     case "posts_and_replies": "posts_with_replies"
@@ -183,9 +202,15 @@ struct AuthorFeedTool: Tool {
     guard (200...299).contains(code), let feed = output?.feed, !feed.isEmpty else {
       throw BlueskyAgentError.emptyResult("author posts")
     }
-    let reposts = feed.prefix(limit).filter { $0.reason != nil }.count
+    let slice = Array(feed.prefix(limit))
+    let reposts = slice.filter { $0.reason != nil }.count
     let header = reposts > 0 ? "\(reposts) of these are reposts of other accounts' posts." : nil
-    return await context.postResult(Array(feed.prefix(limit).map(\.post)), header: header)
+    let count = slice.count
+    return ToolContext.ToolReadOutcome(
+      await context.postResult(slice.map(\.post), header: header),
+      completedLabel: "Loaded \(count) \(count == 1 ? "post" : "posts")",
+      itemCount: count
+    )
   }
 }
 
@@ -207,23 +232,35 @@ struct SimilarAccountsTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Finding similar accounts…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
     let (code, output) = try await context.client.app.bsky.graph.getSuggestedFollowsByActor(input: .init(actor: actor))
     guard (200...299).contains(code), let suggestions = output?.suggestions, !suggestions.isEmpty else {
       throw BlueskyAgentError.emptyResult("similar accounts")
     }
     let limit = context.itemLimit(nil, compact: 5, extended: 8)
+    let slice = Array(suggestions.prefix(limit))
     var lines = ["Accounts suggested alongside \(arguments.actor):"]
-    for profile in suggestions.prefix(limit) {
+    for profile in slice {
       await context.recordSource(label: "Profile: @\(profile.handle.description)", uri: profile.did.description)
       lines.append(ToolFormatter.summarize(profile: profile, limit: 140))
       lines.append("Navigation identifier (tool arguments only): \(profile.did.description)")
     }
-    return lines.joined(separator: "\n")
+    let count = slice.count
+    return ToolContext.ToolReadOutcome(
+      lines.joined(separator: "\n"),
+      completedLabel: "Found \(count) similar \(count == 1 ? "account" : "accounts")",
+      itemCount: count
+    )
   }
 }
 
@@ -247,10 +284,16 @@ struct PostsFetchTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Loading posts…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let limit = context.itemLimit(arguments.uris.count)
     let uris = try arguments.uris.prefix(limit).map(context.postURI)
     guard !uris.isEmpty else { throw BlueskyAgentError.emptyResult("posts") }
@@ -259,7 +302,12 @@ struct PostsFetchTool: Tool {
       throw BlueskyAgentError.emptyResult("posts (they may be deleted or unavailable)")
     }
     let missing = uris.count - posts.count
-    return await context.postResult(posts, header: missing > 0 ? "\(missing) requested post(s) are unavailable." : nil)
+    let count = posts.count
+    return ToolContext.ToolReadOutcome(
+      await context.postResult(posts, header: missing > 0 ? "\(missing) requested post(s) are unavailable." : nil),
+      completedLabel: "Loaded \(count) \(count == 1 ? "post" : "posts")",
+      itemCount: count
+    )
   }
 }
 
@@ -284,18 +332,32 @@ struct QuotesFetchTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Checking quote posts…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let uri = try context.postURI(arguments.uri)
     let limit = context.itemLimit(arguments.limit)
     let (code, output) = try await context.client.app.bsky.feed.getQuotes(input: .init(uri: uri, limit: limit))
     guard (200...299).contains(code), let posts = output?.posts else {
       throw BlueskyAgentError.emptyResult("quote posts")
     }
-    guard !posts.isEmpty else { return "No one has quoted this post." }
-    return await context.postResult(Array(posts.prefix(limit)))
+    guard !posts.isEmpty else {
+      return ToolContext.ToolReadOutcome("No one has quoted this post.", completedLabel: "Checked quote posts", itemCount: 0)
+    }
+    let slice = Array(posts.prefix(limit))
+    let count = slice.count
+    return ToolContext.ToolReadOutcome(
+      await context.postResult(slice),
+      completedLabel: "Checked \(count) quote \(count == 1 ? "post" : "posts")",
+      itemCount: count
+    )
   }
 }
 
@@ -322,17 +384,29 @@ struct FeedPostsTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Loading feed posts…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let uri = try AskCatbirdIdentifiers.feed(arguments.feed)
     let limit = context.itemLimit(arguments.limit)
     let (code, output) = try await context.client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: limit))
     guard (200...299).contains(code), let feed = output?.feed, !feed.isEmpty else {
       throw BlueskyAgentError.emptyResult("feed posts")
     }
-    return await context.postResult(Array(feed.prefix(limit).map(\.post)))
+    let slice = Array(feed.prefix(limit))
+    let count = slice.count
+    return ToolContext.ToolReadOutcome(
+      await context.postResult(slice.map(\.post)),
+      completedLabel: "Loaded \(count) feed \(count == 1 ? "post" : "posts")",
+      itemCount: count
+    )
   }
 }
 
@@ -354,24 +428,36 @@ struct TrendingTopicsTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Checking trending topics…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let limit = context.itemLimit(arguments.limit, compact: 8, extended: 10)
     let (code, output) = try await context.client.app.bsky.unspecced.getTrends(input: .init(limit: limit))
     guard (200...299).contains(code), let trends = output?.trends, !trends.isEmpty else {
       throw BlueskyAgentError.emptyResult("trending topics")
     }
+    let slice = Array(trends.prefix(limit))
     var lines = ["Trending on Bluesky (search these topics with search_posts to learn why):"]
-    for trend in trends.prefix(limit) {
+    for trend in slice {
       var line = "• \(ToolFormatter.sanitize(trend.displayName, limit: 80)) — \(trend.postCount) posts, started \(ToolFormatter.formatTimestamp(trend.startedAt.date))"
       if let status = trend.status, !status.isEmpty { line += ", \(status)" }
       if let category = trend.category, !category.isEmpty { line += ", category: \(category)" }
       if let summary = trend.description, !summary.isEmpty { line += "\n  \(ToolFormatter.sanitize(summary, limit: 200))" }
       lines.append(line)
     }
-    return lines.joined(separator: "\n")
+    let count = slice.count
+    return ToolContext.ToolReadOutcome(
+      lines.joined(separator: "\n"),
+      completedLabel: "Checked \(count) trending \(count == 1 ? "topic" : "topics")",
+      itemCount: count
+    )
   }
 }
 #endif

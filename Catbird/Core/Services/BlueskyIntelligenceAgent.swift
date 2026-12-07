@@ -385,12 +385,16 @@ actor BlueskyIntelligenceAgent {
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
+        let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
+            await self.emitActivity(activity, generation: generation, continuation: continuation)
+        }
         let toolContext = ToolContext(
             client: client, logger: logger, sourceCollector: sourceCollector,
             readBudget: readBudget,
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
+            onActivity: activityEmitter,
             tokenCounter: { text in
                 if #available(iOS 26.4, macOS 26.4, *) {
                     return try await tokenizerModel.tokenCount(for: Prompt(text))
@@ -509,12 +513,16 @@ actor BlueskyIntelligenceAgent {
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
+        let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
+            await self.emitActivity(activity, generation: generation, continuation: continuation)
+        }
         let toolContext = ToolContext(
             client: client, logger: logger, sourceCollector: sourceCollector,
             readBudget: readBudget,
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
+            onActivity: activityEmitter,
             tokenCounter: { text in
                 if #available(iOS 26.4, macOS 26.4, *), let model {
                     return try await model.tokenCount(for: Prompt(text))
@@ -524,6 +532,10 @@ actor BlueskyIntelligenceAgent {
         )
         let retrievedEvidence: [CopilotEvidence]
         if let turnHooks {
+            if let onToolContext = turnHooks.onToolContext {
+                try await onToolContext(toolContext)
+                try turnGeneration.check(generation)
+            }
             let material = try await turnHooks.read(client, context)
             try turnGeneration.check(generation)
             retrievedEvidence = material.evidence
@@ -761,6 +773,15 @@ actor BlueskyIntelligenceAgent {
         try turnGeneration.check(generation)
         continuation.yield(.completed)
     }
+    private func emitActivity(
+        _ activity: CopilotToolActivity,
+        generation: UInt64,
+        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation
+    ) {
+        guard !Task.isCancelled, (try? turnGeneration.check(generation)) != nil else { return }
+        continuation.yield(.toolActivity(activity))
+    }
+
     private func prepareTurnEvidence(
         context: CopilotContext, plan: CopilotTurnPlan, tools: ToolContext
     ) async throws -> [CopilotEvidence] {
@@ -773,8 +794,19 @@ actor BlueskyIntelligenceAgent {
             }
         }
         if let anchor {
-            _ = try await tools.read("selected_thread", bounded: false) {
-                try await ThreadFetchTool(context: tools).fetch(arguments: .init(uri: anchor))
+            _ = try await tools.read(
+                "selected_thread",
+                startLabel: "Loading thread…",
+                unavailableLabel: "Couldn't load thread",
+                bounded: false
+            ) {
+                let transcript = try await ThreadFetchTool(context: tools).fetchTranscript(arguments: .init(uri: anchor))
+                let count = transcript.postCount
+                return ToolContext.ToolReadOutcome(
+                    transcript.text,
+                    completedLabel: "Read thread (\(count) \(count == 1 ? "post" : "posts"))",
+                    itemCount: count
+                )
             }
         }
         try Task.checkCancellation()
@@ -1273,6 +1305,25 @@ actor TurnSourceCollector {
 
 @available(iOS 26.0, macOS 26.0, *)
 struct ToolContext: @unchecked Sendable {
+    struct ToolReadOutcome: Sendable {
+        let text: String
+        let completedLabel: String?
+        let itemCount: Int?
+        let isUnavailable: Bool
+
+        init(
+            _ text: String,
+            completedLabel: String? = nil,
+            itemCount: Int? = nil,
+            isUnavailable: Bool = false
+        ) {
+            self.text = text
+            self.completedLabel = completedLabel
+            self.itemCount = itemCount
+            self.isUnavailable = isUnavailable
+        }
+    }
+
     let client: ATProtoClient
     let logger: Logger
     let sourceCollector: TurnSourceCollector?
@@ -1281,6 +1332,7 @@ struct ToolContext: @unchecked Sendable {
     let linkRegistry: AskCatbirdLinkRegistry?
     /// Short post ids for this turn; nil shows full AT URIs.
     let postRefs: AskCatbirdPostRefs?
+    let onActivity: (@Sendable (CopilotToolActivity) async -> Void)?
     let tokenCounter: @Sendable (String) async throws -> Int
 
     init(client: ATProtoClient, logger: Logger, sourceCollector: TurnSourceCollector? = nil,
@@ -1288,6 +1340,7 @@ struct ToolContext: @unchecked Sendable {
          maximumResultTokens: Int = CopilotToolResult.maximumTokens,
          linkRegistry: AskCatbirdLinkRegistry? = nil,
          postRefs: AskCatbirdPostRefs? = nil,
+         onActivity: (@Sendable (CopilotToolActivity) async -> Void)? = nil,
          tokenCounter: @escaping @Sendable (String) async throws -> Int = { $0.utf8.count }) {
         self.client = client
         self.logger = logger
@@ -1296,6 +1349,7 @@ struct ToolContext: @unchecked Sendable {
         self.maximumResultTokens = maximumResultTokens
         self.linkRegistry = linkRegistry
         self.postRefs = postRefs
+        self.onActivity = onActivity
         self.tokenCounter = tokenCounter
     }
 
@@ -1311,19 +1365,47 @@ struct ToolContext: @unchecked Sendable {
 
     func read(_ name: String, bounded: Bool = true,
               operation: () async throws -> String) async throws -> String {
+        try await read(name, bounded: bounded) {
+            ToolReadOutcome(try await operation())
+        }
+    }
+
+    func read(
+        _ name: String,
+        startLabel: String? = nil,
+        completedLabel: String? = nil,
+        unavailableLabel: String? = nil,
+        bounded: Bool = true,
+        operation: () async throws -> ToolReadOutcome
+    ) async throws -> String {
         try Task.checkCancellation()
         // A spent budget asks the model to answer; persistent retries end the turn.
         if let readBudget, try await !readBudget.tryConsume() {
             return Self.readLimitReachedMessage
         }
+        let activityID = UUID()
+        if let onActivity {
+            await onActivity(CopilotToolActivity(
+                id: activityID,
+                toolName: name,
+                phase: .started,
+                label: startLabel ?? Self.defaultStartLabel(for: name)
+            ))
+        }
         let previousSources = await sourceCollector?.allSources() ?? []
         var result: String
+        var outcome: ToolReadOutcome?
+        var failed = false
         do {
             try Task.checkCancellation()
-            result = try await operation()
+            let fetched = try await operation()
             try Task.checkCancellation()
+            outcome = fetched
+            result = fetched.text
+            failed = fetched.isUnavailable
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            failed = true
             logger.error("Ask Catbird read tool \(name, privacy: .public) failed: \(String(describing: error), privacy: .private)")
             if let agentError = error as? BlueskyAgentError {
                 result = "Data unavailable: \(agentError.localizedDescription) Do not infer missing contents."
@@ -1344,7 +1426,70 @@ struct ToolContext: @unchecked Sendable {
         // Links the model has now seen may be read later in the same turn.
         await linkRegistry?.ingest(output.text)
         try Task.checkCancellation()
+        if let onActivity {
+            if failed {
+                await onActivity(CopilotToolActivity(
+                    id: activityID,
+                    toolName: name,
+                    phase: .unavailable,
+                    label: outcome?.completedLabel ?? unavailableLabel ?? Self.defaultUnavailableLabel(for: name)
+                ))
+            } else {
+                await onActivity(CopilotToolActivity(
+                    id: activityID,
+                    toolName: name,
+                    phase: .completed,
+                    label: outcome?.completedLabel ?? completedLabel ?? Self.defaultCompletedLabel(for: name),
+                    itemCount: outcome?.itemCount
+                ))
+            }
+        }
         return output.text
+    }
+
+    private static func defaultStartLabel(for name: String) -> String {
+        switch name {
+        case "selected_thread", "fetch_thread": "Loading thread…"
+        case "search_posts": "Searching Bluesky posts…"
+        case "search_feeds": "Searching feeds…"
+        case "search_profiles": "Searching profiles…"
+        case "get_profile": "Loading profile…"
+        case "get_author_posts": "Loading recent posts…"
+        case "get_similar_accounts": "Finding similar accounts…"
+        case "get_posts": "Loading posts…"
+        case "get_quotes": "Checking quote posts…"
+        case "get_feed_posts": "Loading feed posts…"
+        case "get_trending_topics": "Checking trending topics…"
+        case "find_catbird_groups": "Finding communities…"
+        case "fetch_web_page": "Reading web page…"
+        default: "Checking Bluesky…"
+        }
+    }
+
+    private static func defaultCompletedLabel(for name: String) -> String {
+        switch name {
+        case "selected_thread", "fetch_thread": "Read thread"
+        case "search_posts": "Searched Bluesky posts"
+        case "search_feeds": "Searched feeds"
+        case "search_profiles": "Searched profiles"
+        case "get_profile": "Loaded profile"
+        case "get_author_posts": "Loaded recent posts"
+        case "get_similar_accounts": "Checked similar accounts"
+        case "get_posts": "Loaded posts"
+        case "get_quotes": "Checked quote posts"
+        case "get_feed_posts": "Loaded feed posts"
+        case "get_trending_topics": "Checked trending topics"
+        case "find_catbird_groups": "Checked communities"
+        case "fetch_web_page": "Read web page"
+        default: "Checked Bluesky"
+        }
+    }
+
+    private static func defaultUnavailableLabel(for name: String) -> String {
+        switch name {
+        case "fetch_web_page": "Couldn't read web page"
+        default: "Couldn't reach Bluesky right now"
+        }
     }
 
     func recordSource(label: String, uri: String?) async {
@@ -1547,6 +1692,7 @@ enum AskCatbirdThreadFormatter {
     struct Transcript {
         let text: String
         let sources: [CopilotSource]
+        let postCount: Int
     }
 
     static func format(_ output: AppBskyUnspeccedGetPostThreadV2.Output, refs: AskCatbirdPostRefs? = nil) throws -> Transcript {
@@ -1608,7 +1754,7 @@ enum AskCatbirdThreadFormatter {
             "coverage": "Ordered by position: negative depth is an ancestor (-1 the direct parent), 0 the focus post, positive depth a reply. Up to six posts; two reply levels, three replies per branch; hidden replies may be absent. Fetch a reply's id to read its branch. " + AskCatbirdToolPostFormatter.coverage
         ]
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
-        return Transcript(text: String(decoding: data, as: UTF8.self), sources: sources)
+        return Transcript(text: String(decoding: data, as: UTF8.self), sources: sources, postCount: rows.count)
     }
 }
 
@@ -1635,12 +1781,22 @@ private struct ThreadFetchTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
-        try await context.read(name) {
-            try await self.fetch(arguments: arguments)
+        try await context.read(name, startLabel: "Loading thread…", unavailableLabel: "Couldn't load thread") {
+            let transcript = try await self.fetchTranscript(arguments: arguments)
+            let count = transcript.postCount
+            return ToolContext.ToolReadOutcome(
+                transcript.text,
+                completedLabel: "Read thread (\(count) \(count == 1 ? "post" : "posts"))",
+                itemCount: count
+            )
         }
     }
 
     func fetch(arguments: Arguments) async throws -> String {
+        try await fetchTranscript(arguments: arguments).text
+    }
+
+    func fetchTranscript(arguments: Arguments) async throws -> AskCatbirdThreadFormatter.Transcript {
         context.logger.debug("fetch_thread invoked")
         
         guard let uri = try? context.postURI(arguments.uri) else {
@@ -1685,7 +1841,7 @@ private struct ThreadFetchTool: Tool {
         for source in transcript.sources {
             await context.recordSource(label: source.label, uri: source.uri)
         }
-        return transcript.text
+        return transcript
     }
 }
 
@@ -1719,12 +1875,12 @@ private struct PostSearchTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
-        try await context.read(name) {
-            try await self.fetch(arguments: arguments)
+        try await context.read(name, startLabel: "Searching Bluesky posts…") {
+            try await self.fetchOutcome(arguments: arguments)
         }
     }
 
-    private func fetch(arguments: Arguments) async throws -> String {
+    private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
         let ceiling = context.maximumResultTokens >= 1024 ? 10 : 5
         let limit = min(max(arguments.limit ?? ceiling, 1), ceiling)
         let author = arguments.author.flatMap { $0.isEmpty ? nil : try? AskCatbirdIdentifiers.actor($0) }
@@ -1740,14 +1896,20 @@ private struct PostSearchTool: Tool {
         guard (200 ... 299).contains(code), let posts = output?.posts, !posts.isEmpty else {
             throw BlueskyAgentError.emptyResult("post search")
         }
-        for post in posts.prefix(limit) {
+        let slice = Array(posts.prefix(limit))
+        for post in slice {
             await context.recordSource(
                 label: ToolFormatter.sourceLabel(post: post),
                 uri: post.uri.uriString()
             )
         }
 
-        return AskCatbirdToolPostFormatter.list(Array(posts.prefix(limit)), refs: context.postRefs)
+        let count = slice.count
+        return ToolContext.ToolReadOutcome(
+            AskCatbirdToolPostFormatter.list(slice, refs: context.postRefs),
+            completedLabel: "Found \(count) \(count == 1 ? "post" : "posts")",
+            itemCount: count
+        )
     }
 }
 
@@ -1772,12 +1934,12 @@ private struct FeedSearchTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
-        try await context.read(name) {
-            try await self.fetch(arguments: arguments)
+        try await context.read(name, startLabel: "Searching feeds…") {
+            try await self.fetchOutcome(arguments: arguments)
         }
     }
 
-    private func fetch(arguments: Arguments) async throws -> String {
+    private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
         let limit = min(max(arguments.limit ?? 5, 1), 5)
         let params = AppBskyUnspeccedGetPopularFeedGenerators.Parameters(limit: limit, query: arguments.query)
         let (code, output) = try await context.client.app.bsky.unspecced.getPopularFeedGenerators(input: params)
@@ -1785,17 +1947,23 @@ private struct FeedSearchTool: Tool {
             throw BlueskyAgentError.emptyResult("feed search")
         }
 
-        for feed in feeds.prefix(limit) {
+        let slice = Array(feeds.prefix(limit))
+        for feed in slice {
             await context.recordSource(
                 label: "Feed: \(feed.displayName)",
                 uri: feed.uri.uriString()
             )
         }
 
-        let summaries = feeds.prefix(limit).map {
+        let summaries = slice.map {
             "\(ToolFormatter.summarize(generator: $0, limit: 160))\nNavigation identifier (tool arguments only): \($0.uri.uriString())"
         }
-        return "Feed generators for \(arguments.query):\n" + summaries.joined(separator: "\n")
+        let count = slice.count
+        return ToolContext.ToolReadOutcome(
+            "Feed generators for \(arguments.query):\n" + summaries.joined(separator: "\n"),
+            completedLabel: "Found \(count) \(count == 1 ? "feed" : "feeds")",
+            itemCount: count
+        )
     }
 }
 
@@ -1820,12 +1988,12 @@ private struct ProfileSearchTool: Tool {
     }
 
     func call(arguments: Arguments) async throws -> String {
-        try await context.read(name) {
-            try await self.fetch(arguments: arguments)
+        try await context.read(name, startLabel: "Searching profiles…") {
+            try await self.fetchOutcome(arguments: arguments)
         }
     }
 
-    private func fetch(arguments: Arguments) async throws -> String {
+    private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
         let limit = min(max(arguments.limit ?? 5, 1), 5)
         let params = AppBskyActorSearchActors.Parameters(q: arguments.query, limit: limit)
         let (code, output) = try await context.client.app.bsky.actor.searchActors(input: params)
@@ -1833,7 +2001,8 @@ private struct ProfileSearchTool: Tool {
             throw BlueskyAgentError.emptyResult("profile search")
         }
 
-        for profile in actors.prefix(limit) {
+        let slice = Array(actors.prefix(limit))
+        for profile in slice {
             let handle = profile.handle.description
             await context.recordSource(
                 label: "Profile: @\(handle)",
@@ -1841,10 +2010,15 @@ private struct ProfileSearchTool: Tool {
             )
         }
 
-        let summaries = actors.prefix(limit).map {
+        let summaries = slice.map {
             "\(ToolFormatter.summarize(profile: $0, limit: 160))\nNavigation identifier (tool arguments only): \($0.did.description)"
         }
-        return "Profiles for \(arguments.query):\n" + summaries.joined(separator: "\n")
+        let count = slice.count
+        return ToolContext.ToolReadOutcome(
+            "Profiles for \(arguments.query):\n" + summaries.joined(separator: "\n"),
+            completedLabel: "Found \(count) \(count == 1 ? "profile" : "profiles")",
+            itemCount: count
+        )
     }
 }
 

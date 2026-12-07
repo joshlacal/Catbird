@@ -297,23 +297,39 @@ struct WebPageFetchTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) {
-      try await self.fetch(arguments: arguments)
+    try await context.read(
+      name,
+      startLabel: CopilotToolActivity.webPageStartLabel(for: arguments.url),
+      unavailableLabel: CopilotToolActivity.webPageUnavailableLabel(for: arguments.url)
+    ) {
+      try await self.fetchOutcome(arguments: arguments)
     }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let url: URL
     do {
       url = try WebFetchURLPolicy.validate(arguments.url)
     } catch {
-      return "Data unavailable: \(error.localizedDescription) Do not infer the page contents."
+      return ToolContext.ToolReadOutcome(
+        "Data unavailable: \(error.localizedDescription) Do not infer the page contents.",
+        completedLabel: CopilotToolActivity.webPageUnavailableLabel(for: arguments.url),
+        isUnavailable: true
+      )
     }
     guard await context.linkRegistry?.contains(url) == true else {
-      return """
-      Data unavailable: this link does not appear in the request, the selected content, or an earlier tool result, \
-      so it cannot be opened. Do not infer the page contents.
-      """
+      return ToolContext.ToolReadOutcome(
+        """
+        Data unavailable: this link does not appear in the request, the selected content, or an earlier tool result, \
+        so it cannot be opened. Do not infer the page contents.
+        """,
+        completedLabel: CopilotToolActivity.webPageUnavailableLabel(for: arguments.url),
+        isUnavailable: true
+      )
     }
 
     let document: AskCatbirdWebReader.Document
@@ -321,7 +337,11 @@ struct WebPageFetchTool: Tool {
       document = try await AskCatbirdWebReader.read(url)
     } catch let error as AskCatbirdWebReader.ReadError {
       context.logger.info("fetch_web_page unavailable: \(String(describing: error), privacy: .public)")
-      return "Data unavailable: \(error.localizedDescription) Do not infer the page contents."
+      return ToolContext.ToolReadOutcome(
+        "Data unavailable: \(error.localizedDescription) Do not infer the page contents.",
+        completedLabel: CopilotToolActivity.webPageUnavailableLabel(for: arguments.url),
+        isUnavailable: true
+      )
     }
 
     let page = document.page
@@ -349,7 +369,11 @@ struct WebPageFetchTool: Tool {
     if truncated { lines.append("Coverage: partial page; later content was not read.") }
     lines.append("")
     lines.append(markdown)
-    return lines.joined(separator: "\n")
+    return ToolContext.ToolReadOutcome(
+      lines.joined(separator: "\n"),
+      completedLabel: CopilotToolActivity.webPageCompletedLabel(for: document.finalURL.absoluteString),
+      itemCount: 1
+    )
   }
 }
 #endif

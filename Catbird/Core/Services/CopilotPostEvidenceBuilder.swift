@@ -39,6 +39,7 @@ enum CopilotPostEvidenceBuilder {
       var result = CopilotPostEvidence.Post(uri: uri, cid: cid, authorDID: author.did.didString())
       result.authorHandle = bounded(author.handle.description, bytes: 256)
       result.authorName = author.displayName.map { bounded($0, bytes: 256) }
+      result.authorAvatarURL = author.avatar.flatMap { URL(string: $0.uriString()) }
       if result.authorHandle != author.handle.description || result.authorName != author.displayName {
         result.coverage.append("Author label truncated; author DID is preserved.")
       }

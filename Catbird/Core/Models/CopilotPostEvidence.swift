@@ -33,6 +33,7 @@ struct CopilotPostEvidence: Codable, Hashable, Sendable {
     var media: [Media] = []
     var contentStatus: ContentStatus = .available
     var coverage: [String] = []
+    var authorAvatarURL: URL? = nil
   }
 
   let selectedPost: Post

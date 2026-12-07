@@ -27,10 +27,16 @@ struct CatbirdGroupsTool: Tool {
   }
 
   func call(arguments: Arguments) async throws -> String {
-    try await context.read(name) { try await self.fetch(arguments: arguments) }
+    try await context.read(name, startLabel: "Finding communities…") {
+      try await self.fetchOutcome(arguments: arguments)
+    }
   }
 
   func fetch(arguments: Arguments) async throws -> String {
+    try await fetchOutcome(arguments: arguments).text
+  }
+
+  private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let topic = ToolFormatter.sanitize(arguments.topic, limit: 120)
     guard !topic.isEmpty else { throw BlueskyAgentError.emptyResult("groups") }
     let ceiling = context.maximumResultTokens >= 1024 ? 5 : 3
@@ -57,7 +63,12 @@ struct CatbirdGroupsTool: Tool {
       }
       lines.append(line)
     }
-    return lines.joined(separator: "\n")
+    let count = shown.count
+    return ToolContext.ToolReadOutcome(
+      lines.joined(separator: "\n"),
+      completedLabel: "Found \(count) \(count == 1 ? "community" : "communities")",
+      itemCount: count
+    )
   }
 
   private func handlesByDID(_ dids: [DID]) async -> [String: String] {

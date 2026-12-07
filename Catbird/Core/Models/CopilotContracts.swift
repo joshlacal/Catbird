@@ -206,6 +206,132 @@ struct CopilotSource: Codable, Hashable, Sendable {
     }
 }
 
+struct CopilotToolActivity: Identifiable, Codable, Hashable, Sendable {
+    enum Phase: String, Codable, Hashable, Sendable {
+        case started
+        case completed
+        case unavailable
+    }
+
+    let id: UUID
+    let toolName: String
+    let phase: Phase
+    /// Sanitized human-readable label (never raw AT URIs, DIDs, CIDs, URL queries, or untrusted text).
+    let label: String
+    let itemCount: Int?
+
+    init(
+        id: UUID = UUID(),
+        toolName: String,
+        phase: Phase,
+        label: String,
+        itemCount: Int? = nil
+    ) {
+        self.id = id
+        self.toolName = toolName
+        self.phase = phase
+        self.label = label
+        self.itemCount = itemCount
+    }
+
+    /// Extracts only the normalized host from a URL string (never path, query, fragment, or credentials).
+    static func sanitizedHost(for rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              let rawHost = components.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawHost.isEmpty else {
+            return nil
+        }
+        let cleaned = rawHost
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+        guard !cleaned.isEmpty, cleaned.count <= 48, cleaned.contains(".") else { return nil }
+        return cleaned
+    }
+
+    static func webPageStartLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Reading \(host)…"
+        }
+        return "Reading web page…"
+    }
+
+    static func webPageCompletedLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Read \(host)"
+        }
+        return "Read web page"
+    }
+
+    static func webPageUnavailableLabel(for rawURL: String) -> String {
+        if let host = sanitizedHost(for: rawURL) {
+            return "Couldn't read \(host)"
+        }
+        return "Couldn't read web page"
+    }
+
+    /// Returns a sanitized `@handle` (<= 32 chars excluding `@`), or nil for DIDs, invalid, or overly long actors.
+    static func sanitizedHandle(_ rawActor: String) -> String? {
+        var value = rawActor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let components = URLComponents(string: value),
+           components.scheme?.lowercased() == "https",
+           components.host?.lowercased() == "bsky.app" {
+            let parts = components.path.split(separator: "/")
+            guard parts.count >= 2, parts[0] == "profile" else { return nil }
+            value = String(parts[1])
+        }
+        if value.hasPrefix("@") { value.removeFirst() }
+        let lowered = value.lowercased(with: Locale(identifier: "en_US_POSIX"))
+        guard !lowered.isEmpty,
+              !lowered.hasPrefix("did:"),
+              !lowered.hasPrefix("at://"),
+              lowered.contains("."),
+              lowered.count <= 32,
+              lowered.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+            return nil
+        }
+        return "@\(lowered)"
+    }
+
+    static func profileStartLabel(for rawActor: String) -> String {
+        if let handle = sanitizedHandle(rawActor) {
+            return "Loading \(handle)…"
+        }
+        return "Loading profile…"
+    }
+
+    static func profileCompletedLabel(for rawActor: String) -> String {
+        if let handle = sanitizedHandle(rawActor) {
+            return "Loaded \(handle)"
+        }
+        return "Loaded profile"
+    }
+}
+
+/// Lightweight transient display metadata for rich context cards, kept outside
+/// `CopilotContext`'s identity fields so v1 Codable decoding and equality remain stable.
+struct AskCatbirdContextPreview: Equatable, Sendable {
+    var avatarURL: URL?
+    var subtitle: String?
+    var excerpt: String?
+    var badgeText: String?
+    var countLabel: String?
+
+    init(
+        avatarURL: URL? = nil,
+        subtitle: String? = nil,
+        excerpt: String? = nil,
+        badgeText: String? = nil,
+        countLabel: String? = nil
+    ) {
+        self.avatarURL = avatarURL
+        self.subtitle = subtitle
+        self.excerpt = excerpt
+        self.badgeText = badgeText
+        self.countLabel = countLabel
+    }
+}
+
 struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     enum Role: String, Codable, Sendable { case user, assistant }
     let id: UUID
@@ -219,6 +345,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     var evidence: [CopilotEvidence]?
     var proposalOutcome: String?
     var selectedImageID: String?
+    var researchSteps: [CopilotToolActivity]?
 
     init(
         id: UUID = UUID(),
@@ -231,7 +358,8 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         sources: [CopilotSource]? = nil,
         evidence: [CopilotEvidence]? = nil,
         proposalOutcome: String? = nil,
-        selectedImageID: String? = nil
+        selectedImageID: String? = nil,
+        researchSteps: [CopilotToolActivity]? = nil
     ) {
         self.id = id
         self.role = role
@@ -244,6 +372,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         self.evidence = evidence
         self.proposalOutcome = proposalOutcome
         self.selectedImageID = selectedImageID
+        self.researchSteps = researchSteps
     }
 }
 
@@ -255,6 +384,7 @@ enum CopilotTurnEvent: Sendable {
     case proposal(CopilotProposal)
     case route(CopilotModelRoute)
     case contextTrimmed(CopilotContextTrim)
+    case toolActivity(CopilotToolActivity)
     case completed
     case failed(String)
 }
