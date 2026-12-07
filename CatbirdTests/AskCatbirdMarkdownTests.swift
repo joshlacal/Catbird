@@ -76,4 +76,80 @@ struct AskCatbirdMarkdownTests {
     let label = CopilotReferencePresentation.contextLabel(.search(query: "*literal*"))
     #expect(label == "Search: *literal*")
   }
+
+  @Test func parsesEntityCardBlocksCapsAtThreeAndStripsPlainTextTokens() {
+    let alice = CopilotEntity(id: "did:plc:alice", kind: .profile, title: "Alice", subtitle: "@alice.bsky.social")
+    let bob = CopilotEntity(id: "did:plc:bob", kind: .profile, title: "Bob", subtitle: "@bob.bsky.social")
+    let carol = CopilotEntity(id: "did:plc:carol", kind: .profile, title: "Carol", subtitle: "@carol.bsky.social")
+    let dave = CopilotEntity(id: "did:plc:dave", kind: .profile, title: "Dave", subtitle: "@dave.bsky.social")
+
+    let markdown = """
+    Here are four accounts:
+
+    [[catbird-entity:did:plc:alice]]
+
+    [[catbird-entity:did:plc:bob]]
+
+    [[catbird-entity:did:plc:carol]]
+
+    [[catbird-entity:did:plc:dave]]
+
+    [[catbird-entity:did:plc:spoofed]]
+
+    Inline note [[catbird-entity:did:plc:x]] ends cleanly.
+    """
+
+    let parsed = AskCatbirdMarkdown.parse(markdown)
+    #expect(parsed.contains(.entityCard(id: "did:plc:alice")))
+    #expect(parsed.contains(.entityCard(id: "did:plc:dave")))
+
+    let rendered = AskCatbirdMarkdown.renderedBlocks(
+      from: markdown,
+      entities: [alice, bob, carol, dave]
+    )
+    let cardIDs = rendered.compactMap { block -> String? in
+      if case .entityCard(let id) = block { return id }
+      return nil
+    }
+    #expect(cardIDs == ["did:plc:alice", "did:plc:bob", "did:plc:carol"])
+    #expect(rendered.contains(.paragraph("[Dave](did:plc:dave)")))
+    #expect(!rendered.contains { block in
+      if case .entityCard(let id) = block { return id == "did:plc:spoofed" }
+      return false
+    })
+
+    let plain = AskCatbirdMarkdown.plainText(markdown)
+    #expect(!plain.contains("catbird-entity"))
+    #expect(!plain.contains("did:plc:"))
+    #expect(plain.contains("Here are four accounts:"))
+    #expect(plain.contains("Inline note  ends cleanly.") || plain.contains("Inline note"))
+
+    // 4K fallback strip fills only remaining slots up to 3 total cards.
+    let oneInline = "Look here:\n\n[[catbird-entity:did:plc:alice]]"
+    let fallback = AskCatbirdMarkdown.fallbackEntities(for: oneInline, entities: [alice, bob, carol, dave])
+    #expect(fallback.map(\.id) == ["did:plc:bob", "did:plc:carol"])
+  }
+
+  @Test func entityModerationReconstructsLabelsAndFailsClosedForThumbnails() {
+    let thumb = URL(string: "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:alice/cid@jpeg")!
+    let cleanPost = CopilotEntity(
+      id: "at://did:plc:alice/app.bsky.feed.post/1",
+      kind: .post,
+      title: "Alice",
+      thumbnailURL: thumb,
+      authorDID: "did:plc:alice"
+    )
+    let moderatedPost = CopilotEntity(
+      id: "at://did:plc:alice/app.bsky.feed.post/2",
+      kind: .post,
+      title: "Alice",
+      thumbnailURL: thumb,
+      authorDID: "did:plc:alice",
+      moderationLabels: [CopilotModerationLabel(src: "did:plc:ar7c4by46qjdydhdevvrndac", val: "porn")]
+    )
+
+    #expect(AskCatbirdEntityModeration.permittedThumbnailURL(for: cleanPost, policy: .failClosed) == thumb)
+    #expect(AskCatbirdEntityModeration.permittedThumbnailURL(for: moderatedPost, policy: .failClosed) == nil)
+    #expect(AskCatbirdEntityModeration.reconstructedLabels(for: moderatedPost)?.first?.val == "porn")
+  }
 }

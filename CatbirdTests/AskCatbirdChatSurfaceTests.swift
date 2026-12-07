@@ -147,6 +147,8 @@ struct AskCatbirdChatSurfaceTests {
     #expect(AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: postHydrated, activeContext: postLegacy))
     #expect(!AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: profileB))
     #expect(!AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: postHydrated))
+    #expect(!AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: profileA, targetOrigin: .discoveredInTurn))
+    #expect(AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: profileA, targetOrigin: .attachedContext))
   }
 
   @Test("3D companion bird is hidden whenever an error or unavailability state is active")

@@ -163,6 +163,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let context: CopilotContext
   let contextPreview: AskCatbirdContextPreview?
+  let expectedAccountDID: String
   let turns: [CopilotStoredTurn]
   let streamingTurnID: UUID?
   let liveActivities: [CopilotToolActivity]
@@ -174,6 +175,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let onSuggestion: (String) -> Void
   let onStarter: ((AskCatbirdStarterPrompt) -> Void)?
   let onSource: (CopilotSource) -> Void
+  let onOpenEntity: ((CopilotEntity) -> Void)?
+  let onEntityError: ((String) -> Void)?
   let onCopy: ((String) -> Void)?
   let onQuoteInPost: ((String) -> Void)?
   let onUpgradeToPCC: (() -> Void)?
@@ -185,6 +188,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   init(
     context: CopilotContext,
     contextPreview: AskCatbirdContextPreview? = nil,
+    expectedAccountDID: String = "",
     turns: [CopilotStoredTurn],
     streamingTurnID: UUID?,
     liveActivities: [CopilotToolActivity] = [],
@@ -196,6 +200,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     onSuggestion: @escaping (String) -> Void,
     onStarter: ((AskCatbirdStarterPrompt) -> Void)? = nil,
     onSource: @escaping (CopilotSource) -> Void,
+    onOpenEntity: ((CopilotEntity) -> Void)? = nil,
+    onEntityError: ((String) -> Void)? = nil,
     onCopy: ((String) -> Void)? = nil,
     onQuoteInPost: ((String) -> Void)? = nil,
     onUpgradeToPCC: (() -> Void)? = nil,
@@ -206,6 +212,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   ) {
     self.context = context
     self.contextPreview = contextPreview
+    self.expectedAccountDID = expectedAccountDID
     self.turns = turns
     self.streamingTurnID = streamingTurnID
     self.liveActivities = liveActivities
@@ -217,6 +224,8 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     self.onSuggestion = onSuggestion
     self.onStarter = onStarter
     self.onSource = onSource
+    self.onOpenEntity = onOpenEntity
+    self.onEntityError = onEntityError
     self.onCopy = onCopy
     self.onQuoteInPost = onQuoteInPost
     self.onUpgradeToPCC = onUpgradeToPCC
@@ -256,11 +265,14 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
               VStack(alignment: .leading, spacing: Space.md) {
                 AskCatbirdTurnView(
                   turn: turn,
+                  expectedAccountDID: expectedAccountDID,
                   isStreaming: turn.id == streamingTurnID,
                   liveActivities: turn.id == streamingTurnID ? liveActivities : [],
                   canUpgradeToPCC: turn.id == upgradeableTurnID,
                   followUpSuggestions: isLatestAssistant ? latestFollowUpSuggestions : [],
                   onSource: onSource,
+                  onOpenEntity: onOpenEntity,
+                  onEntityError: onEntityError,
                   onCopy: onCopy,
                   onQuoteInPost: onQuoteInPost,
                   onUpgradeToPCC: onUpgradeToPCC,
@@ -893,11 +905,14 @@ struct AskCatbirdTurnView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.catbirdTheme) private var theme
   let turn: CopilotStoredTurn
+  let expectedAccountDID: String
   let isStreaming: Bool
   let liveActivities: [CopilotToolActivity]
   let canUpgradeToPCC: Bool
   let followUpSuggestions: [String]
   let onSource: (CopilotSource) -> Void
+  let onOpenEntity: ((CopilotEntity) -> Void)?
+  let onEntityError: ((String) -> Void)?
   let onCopy: ((String) -> Void)?
   let onQuoteInPost: ((String) -> Void)?
   let onUpgradeToPCC: (() -> Void)?
@@ -906,22 +921,28 @@ struct AskCatbirdTurnView: View {
 
   init(
     turn: CopilotStoredTurn,
+    expectedAccountDID: String = "",
     isStreaming: Bool,
     liveActivities: [CopilotToolActivity] = [],
     canUpgradeToPCC: Bool = false,
     followUpSuggestions: [String] = [],
     onSource: @escaping (CopilotSource) -> Void,
+    onOpenEntity: ((CopilotEntity) -> Void)? = nil,
+    onEntityError: ((String) -> Void)? = nil,
     onCopy: ((String) -> Void)? = nil,
     onQuoteInPost: ((String) -> Void)? = nil,
     onUpgradeToPCC: (() -> Void)? = nil,
     onFollowUp: ((String) -> Void)? = nil
   ) {
     self.turn = turn
+    self.expectedAccountDID = expectedAccountDID
     self.isStreaming = isStreaming
     self.liveActivities = liveActivities
     self.canUpgradeToPCC = canUpgradeToPCC
     self.followUpSuggestions = followUpSuggestions
     self.onSource = onSource
+    self.onOpenEntity = onOpenEntity
+    self.onEntityError = onEntityError
     self.onCopy = onCopy
     self.onQuoteInPost = onQuoteInPost
     self.onUpgradeToPCC = onUpgradeToPCC
@@ -971,7 +992,33 @@ struct AskCatbirdTurnView: View {
             .accessibilityLabel("Catbird is responding")
           }
         } else {
-          AskCatbirdMarkdownText(text: turn.text, sources: turn.sources ?? [])
+          let turnEntities = turn.entities ?? []
+          let fallbackStrip = AskCatbirdMarkdown.fallbackEntities(for: turn.text, entities: turnEntities)
+          AskCatbirdMarkdownText(
+            text: turn.text,
+            sources: turn.sources ?? [],
+            entities: turnEntities
+          ) { entity in
+            AskCatbirdEntityCardView(
+              entity: entity,
+              expectedAccountDID: expectedAccountDID,
+              onOpen: { tapped in onOpenEntity?(tapped) },
+              onError: { message in onEntityError?(message) }
+            )
+          }
+          if !isStreaming, !fallbackStrip.isEmpty {
+            VStack(alignment: .leading, spacing: Space.sm) {
+              ForEach(fallbackStrip) { entity in
+                AskCatbirdEntityCardView(
+                  entity: entity,
+                  expectedAccountDID: expectedAccountDID,
+                  onOpen: { tapped in onOpenEntity?(tapped) },
+                  onError: { message in onEntityError?(message) }
+                )
+              }
+            }
+            .accessibilityIdentifier("ask-catbird-fallback-entities")
+          }
         }
         if let coverage = turn.evidence?.last(where: { $0.origin == "selected_image" }) {
           Label(coverage.text.replacingOccurrences(
@@ -1282,34 +1329,262 @@ struct AskCatbirdComposer: View {
 // MARK: - Proposal Card
 
 struct AskCatbirdProposalCard: View {
+  @Environment(\.catbirdTheme) private var theme
+  let proposal: CopilotProposal?
+  let targetInfo: CopilotProposalTargetInfo?
   let confirmation: String
   let isDedicatedFlow: Bool
   let isDisabled: Bool
   let onConfirm: () -> Void
+  let onCopyDraft: ((String) -> Void)?
+  let onEditSmartFilter: ((FeedFilterRule) -> Void)?
   let onCancel: () -> Void
+
+  init(
+    confirmation: String,
+    isDedicatedFlow: Bool,
+    isDisabled: Bool,
+    onConfirm: @escaping () -> Void,
+    onCancel: @escaping () -> Void
+  ) {
+    self.proposal = nil
+    self.targetInfo = nil
+    self.confirmation = confirmation
+    self.isDedicatedFlow = isDedicatedFlow
+    self.isDisabled = isDisabled
+    self.onConfirm = onConfirm
+    self.onCopyDraft = nil
+    self.onEditSmartFilter = nil
+    self.onCancel = onCancel
+  }
+
+  init(
+    proposal: CopilotProposal,
+    targetInfo: CopilotProposalTargetInfo? = nil,
+    confirmation: String,
+    isDisabled: Bool,
+    onConfirm: @escaping () -> Void,
+    onCopyDraft: ((String) -> Void)? = nil,
+    onEditSmartFilter: ((FeedFilterRule) -> Void)? = nil,
+    onCancel: @escaping () -> Void
+  ) {
+    self.proposal = proposal
+    self.targetInfo = targetInfo
+    self.confirmation = confirmation
+    self.isDedicatedFlow = proposal.disposition == .dedicatedFlow
+    self.isDisabled = isDisabled
+    self.onConfirm = onConfirm
+    self.onCopyDraft = onCopyDraft
+    self.onEditSmartFilter = onEditSmartFilter
+    self.onCancel = onCancel
+  }
+
+  private var cardTone: CatbirdNoticeTone {
+    guard let proposal else { return .info }
+    switch proposal {
+    case .muteActor, .blockActor, .reportActor, .reportPost, .deletePost, .hidePost, .muteThread, .addMutedWord:
+      return .warning
+    default:
+      return .info
+    }
+  }
+
+  private var draftText: String? {
+    guard let proposal else { return nil }
+    switch proposal {
+    case .preparePostDraft(let text), .prepareReply(_, _, let text), .prepareQuote(_, _, let text):
+      return text
+    default:
+      return nil
+    }
+  }
+
+  private var primaryButtonLabel: String {
+    guard let proposal else {
+      return isDedicatedFlow
+        ? String(localized: "Continue to review", comment: "Dedicated proposal primary button.")
+        : String(localized: "Confirm action", comment: "Inline proposal primary button.")
+    }
+    switch proposal {
+    case .preparePostDraft, .prepareReply, .prepareQuote:
+      return String(localized: "Open in Composer", comment: "Draft proposal primary button.")
+    case .addMutedWord:
+      return String(localized: "Add Muted Word", comment: "Muted word proposal primary button.")
+    case .createSmartFilter:
+      return String(localized: "Save Filter", comment: "Smart filter proposal primary button.")
+    case .followActor:
+      if let handle = targetInfo?.subtitle, !handle.isEmpty {
+        return String(localized: "Follow \(handle)", comment: "Follow proposal primary button.")
+      }
+      return String(localized: "Follow", comment: "Follow proposal primary button.")
+    case .saveFeed:
+      return String(localized: "Save Feed", comment: "Save feed proposal primary button.")
+    case .pinFeed:
+      return String(localized: "Pin Feed", comment: "Pin feed proposal primary button.")
+    case .bookmarkPost:
+      return String(localized: "Bookmark Post", comment: "Bookmark post proposal primary button.")
+    case .addActorToSpecificList:
+      return String(localized: "Add to List", comment: "Add to list proposal primary button.")
+    default:
+      return isDedicatedFlow
+        ? String(localized: "Continue to review", comment: "Dedicated proposal primary button.")
+        : String(localized: "Confirm action", comment: "Inline proposal primary button.")
+    }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
-      Label("Review suggested action", systemImage: "checkmark.circle")
-        .appFont(AppTextRole.subheadline.weight(.semibold))
-      Text(confirmation).appFont(AppTextRole.subheadline).fixedSize(horizontal: false, vertical: true)
+      Label(
+        cardTone == .warning ? "Review safety action" : "Review suggested action",
+        systemImage: cardTone == .warning ? "exclamationmark.triangle" : "checkmark.circle"
+      )
+      .appFont(AppTextRole.subheadline.weight(.semibold))
+
+      if let targetInfo, targetInfo.origin == .discoveredInTurn {
+        discoveredTargetHeader(targetInfo)
+      }
+
+      if let draft = draftText {
+        draftPreviewBox(draft)
+      } else if case .addMutedWord(let value, let targets, let actorTarget, let expiresAt) = proposal {
+        mutedWordDetails(value: value, targets: targets, actorTarget: actorTarget, expiresAt: expiresAt)
+      } else if case .createSmartFilter(let rule) = proposal {
+        smartFilterDetails(rule)
+      } else {
+        Text(confirmation)
+          .appFont(AppTextRole.subheadline)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.md) { buttons(fullWidth: false) }
-        VStack(alignment: .leading, spacing: Space.md) { buttons(fullWidth: true) }
+        HStack(spacing: Space.sm) { buttons(fullWidth: false) }
+        VStack(alignment: .leading, spacing: Space.sm) { buttons(fullWidth: true) }
       }
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.notice(.info), radius: .lg)
+    .catbirdCard(.notice(cardTone), radius: .lg)
     .accessibilityIdentifier("ask-catbird-proposal")
   }
 
+  private func discoveredTargetHeader(_ info: CopilotProposalTargetInfo) -> some View {
+    HStack(spacing: Space.sm) {
+      CatbirdAvatar(
+        url: info.avatarURL,
+        displayName: info.displayName,
+        handle: info.subtitle.map { AskCatbirdEntityModeration.normalizedHandle($0) },
+        size: AvatarSize.sm,
+        shape: info.targetID.hasPrefix("did:") ? .circle : .squircle(.sm),
+        did: info.targetID.hasPrefix("did:") ? info.targetID : nil
+      )
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(info.displayName)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+        if let subtitle = info.subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+            .lineLimit(1)
+        }
+      }
+      Spacer(minLength: Space.xs)
+      CatbirdBadge("From results", tone: .neutral)
+    }
+  }
+
+  private func draftPreviewBox(_ text: String) -> some View {
+    let count = text.count
+    let badgeTone: CatbirdTone = count <= 280 ? .neutral : (count <= 300 ? .warning : .danger)
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      Text(confirmation)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+      VStack(alignment: .leading, spacing: Space.sm) {
+        Text(text)
+          .appFont(AppTextRole.body)
+          .foregroundStyle(theme.text(.primary))
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
+        HStack {
+          Spacer(minLength: 0)
+          CatbirdBadge(Text(verbatim: "\(count)/300"), tone: badgeTone)
+        }
+      }
+      .padding(Space.md)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(theme.surface(.card))
+      .catbirdClip(.md)
+    }
+  }
+
+  private func mutedWordDetails(
+    value: String,
+    targets: [String],
+    actorTarget: String?,
+    expiresAt: Date?
+  ) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text(confirmation)
+        .appFont(AppTextRole.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: Space.xs) {
+        CatbirdBadge(Text(verbatim: value), tone: .warning)
+        if targets.contains("content") {
+          CatbirdBadge("Posts & text", tone: .neutral)
+        }
+        if targets.contains("tag") {
+          CatbirdBadge("Tags", tone: .neutral)
+        }
+        if actorTarget == "exclude-following" {
+          CatbirdBadge("Non-followed only", tone: .neutral)
+        }
+        if let expiresAt {
+          CatbirdBadge(Text(expiresAt, style: .relative), tone: .neutral)
+        }
+      }
+    }
+  }
+
+  private func smartFilterDetails(_ rule: FeedFilterRule) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text(SmartFilterRuleCompiler.confirmationSummary(
+        for: rule,
+        actorName: targetInfo?.displayName ?? String(localized: "this account", comment: "Fallback account name in Smart Filter proposal.")
+      ))
+      .appFont(AppTextRole.subheadline)
+      .fixedSize(horizontal: false, vertical: true)
+      Text("Applies to Home only.")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+    }
+  }
+
   @ViewBuilder private func buttons(fullWidth: Bool) -> some View {
-    Button(isDedicatedFlow ? "Continue to review" : "Confirm action", action: confirm)
-      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: fullWidth))
+    Button(primaryButtonLabel, action: confirm)
+      .buttonStyle(.catbird(.primary, size: .md, fullWidth: fullWidth))
       .disabled(isDisabled)
-    Button("Dismiss suggestion", action: dismissSuggestion)
-      .buttonStyle(.catbird(.outline, size: .lg, fullWidth: fullWidth))
+
+    if let draft = draftText, let onCopyDraft {
+      Button("Copy") {
+        onCopyDraft(draft)
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: fullWidth))
+      .disabled(isDisabled)
+    }
+
+    if case .createSmartFilter(let rule) = proposal, let onEditSmartFilter {
+      Button("Edit…") {
+        onEditSmartFilter(rule)
+      }
+      .buttonStyle(.catbird(.tonal, size: .md, fullWidth: fullWidth))
+      .disabled(isDisabled)
+    }
+
+    Button(proposal != nil ? "Dismiss" : "Dismiss suggestion", action: dismissSuggestion)
+      .buttonStyle(.catbird(proposal != nil ? .quiet : .outline, size: .md, fullWidth: fullWidth))
       .disabled(isDisabled)
   }
 

@@ -44,6 +44,8 @@ struct CatbirdCopilotSheet: View {
     @State private var cloudStatus: CopilotCloudStatus?
     @State private var cloudStatusTask: Task<CopilotCloudStatus, Never>?
     @State private var showingHistorySheet: Bool = false
+    @State private var addToListTarget: AddToListTarget?
+    @State private var editingSmartFilterRule: FeedFilterRule?
     @State private var exactContextConversations: [CopilotConversation] = []
     @State private var navigationPath = NavigationPath()
     @State private var selectedTab: Int = 0
@@ -151,6 +153,7 @@ struct CatbirdCopilotSheet: View {
             context: activeContext,
             skill: skill,
             sources: assistantTurn.sources ?? [],
+            entities: assistantTurn.entities ?? [],
             hasProposal: assistantTurn.proposal != nil
         )
     }
@@ -196,6 +199,7 @@ struct CatbirdCopilotSheet: View {
                 AskCatbirdTranscript(
                     context: activeContext,
                     contextPreview: activeContextPreview,
+                    expectedAccountDID: conversationAccountDID,
                     turns: turns,
                     streamingTurnID: streamingAssistantTurnID,
                     liveActivities: activeToolActivities,
@@ -210,6 +214,8 @@ struct CatbirdCopilotSheet: View {
                     },
                     onStarter: handleStarter,
                     onSource: routeSource,
+                    onOpenEntity: routeEntity,
+                    onEntityError: { message in errorMessage = message },
                     onCopy: copyAnswerText,
                     onQuoteInPost: quoteAnswerInNewPost,
                     onUpgradeToPCC: { Task { await upgradeLatestTurnToPCC() } },
@@ -221,7 +227,7 @@ struct CatbirdCopilotSheet: View {
                     isComposerFocused: isComposerFocused
                 ) { turn in
                     if let proposal = turn.proposal {
-                        proposalCard(proposal: proposal, forTurnID: turn.id)
+                        proposalCard(proposal: proposal, targetInfo: turn.proposalTargetInfo, forTurnID: turn.id)
                     }
                 }
 
@@ -473,6 +479,21 @@ struct CatbirdCopilotSheet: View {
                     }
                 )
             }
+            .sheet(item: $addToListTarget) { target in
+                AddToListSheet(
+                    userDID: target.did,
+                    userHandle: target.handle,
+                    userDisplayName: target.displayName
+                )
+                .applyAppStateEnvironment(appState)
+            }
+            .sheet(item: $editingSmartFilterRule) { rule in
+                SmartFilterEditorSheet(
+                    targetActorDID: rule.targetActorDID,
+                    actorName: smartFilterActorName(for: rule)
+                )
+                .applyAppStateEnvironment(appState)
+            }
         }
     }
 
@@ -520,6 +541,13 @@ struct CatbirdCopilotSheet: View {
         let requestID: UUID?
     }
 
+    private struct AddToListTarget: Identifiable {
+        let id = UUID()
+        let did: String
+        let handle: String
+        let displayName: String?
+    }
+
     private func refreshAvailability() {
         CopilotAvailability.refresh()
         imageUnavailableReason = CopilotImageSupport.unavailableReason()
@@ -527,20 +555,92 @@ struct CatbirdCopilotSheet: View {
 
     // MARK: - Sources & Proposals
 
-    private func proposalCard(proposal: CopilotProposal, forTurnID turnID: UUID) -> some View {
+    private func proposalCard(
+        proposal: CopilotProposal,
+        targetInfo: CopilotProposalTargetInfo?,
+        forTurnID turnID: UUID
+    ) -> some View {
         AskCatbirdProposalCard(
-            confirmation: CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext),
-            isDedicatedFlow: proposal.disposition == .dedicatedFlow,
+            proposal: proposal,
+            targetInfo: targetInfo,
+            confirmation: CopilotProposalCoordinator.confirmationText(
+                for: proposal,
+                context: activeContext,
+                targetInfo: targetInfo
+            ),
             isDisabled: isExecutingProposal || isResponding,
             onConfirm: {
                 if proposal.disposition == .dedicatedFlow {
-                    continueDedicatedProposal(proposal, turnID: turnID)
+                    Task { await continueDedicatedProposal(proposal, targetInfo: targetInfo, turnID: turnID) }
                 } else {
-                    Task { await confirmProposal(proposal, turnID: turnID) }
+                    Task { await confirmProposal(proposal, targetInfo: targetInfo, turnID: turnID) }
                 }
             },
+            onCopyDraft: { draft in
+                PlatformApplication.copyToClipboard(draft)
+                PlatformHaptics.selection()
+                appState.toastManager.show(ToastItem(message: "Copied draft", icon: "doc.on.doc"))
+            },
+            onEditSmartFilter: IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled
+                ? { rule in editingSmartFilterRule = rule }
+                : nil,
             onCancel: { cancelProposal(turnID: turnID) }
         )
+    }
+
+    private func smartFilterActorName(for rule: FeedFilterRule) -> String {
+        if let info = turns.last(where: { $0.proposalTargetInfo?.targetID == rule.targetActorDID })?.proposalTargetInfo {
+            return info.displayName
+        }
+        if let entity = turns.flatMap({ $0.entities ?? [] }).first(where: { $0.id == rule.targetActorDID }) {
+            return entity.title
+        }
+        return String(localized: "this account", comment: "Fallback account name when editing a Smart Filter.")
+    }
+
+    private func verifiedTargets(forTurnID turnID: UUID) -> Set<String> {
+        var ids = Set<String>()
+        if let turn = turns.first(where: { $0.id == turnID }) {
+            if let provenance = turn.proposalTargetInfo?.provenanceIDs {
+                ids.formUnion(provenance)
+            }
+            if let turnEntities = turn.entities {
+                ids.formUnion(turnEntities.map(\.id))
+            }
+        }
+        for turn in turns {
+            if let provenance = turn.proposalTargetInfo?.provenanceIDs {
+                ids.formUnion(provenance)
+            }
+            if let turnEntities = turn.entities {
+                ids.formUnion(turnEntities.map(\.id))
+            }
+        }
+        return ids
+    }
+
+    @MainActor
+    private func routeEntity(_ entity: CopilotEntity) {
+        switch entity.kind {
+        case .profile:
+            navigationPath.append(NavigationDestination.profile(entity.id))
+        case .post:
+            if let atURI = try? ATProtocolURI(uriString: entity.id) {
+                navigationPath.append(NavigationDestination.post(atURI))
+            }
+        case .feed:
+            if let atURI = try? ATProtocolURI(uriString: entity.id) {
+                navigationPath.append(NavigationDestination.feed(atURI))
+            }
+        case .list:
+            if let atURI = try? ATProtocolURI(uriString: entity.id) {
+                navigationPath.append(NavigationDestination.list(atURI))
+            }
+        case .starterPack:
+            if let atURI = try? ATProtocolURI(uriString: entity.id) {
+                navigationPath.append(NavigationDestination.starterPack(atURI))
+            }
+        }
     }
 
     private func noticeBanner(text: String, icon: String, tone: CatbirdNoticeTone, onDismiss: @escaping () -> Void) -> some View {
@@ -771,6 +871,8 @@ struct CatbirdCopilotSheet: View {
                             turns[turnIndex].evidence = nil
                             turns[turnIndex].proposalOutcome = nil
                             turns[turnIndex].researchSteps = nil
+                            turns[turnIndex].entities = nil
+                            turns[turnIndex].proposalTargetInfo = nil
                             activeToolActivities = []
 
                         case .source(let source):
@@ -828,11 +930,15 @@ struct CatbirdCopilotSheet: View {
                                 turns[turnIndex].researchSteps = persisted
                             }
 
-                        case .entity:
-                            break
+                        case .entity(let entity):
+                            var existing = turns[turnIndex].entities ?? []
+                            if !existing.contains(where: { $0.id == entity.id }) {
+                                existing.append(entity)
+                                turns[turnIndex].entities = existing
+                            }
 
-                        case .proposalTargetInfo:
-                            break
+                        case .proposalTargetInfo(let info):
+                            turns[turnIndex].proposalTargetInfo = info
 
                         case .completed:
                             if !deltaBuffer.isEmpty {
@@ -926,7 +1032,11 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func confirmProposal(_ proposal: CopilotProposal, turnID: UUID) async {
+    private func confirmProposal(
+        _ proposal: CopilotProposal,
+        targetInfo: CopilotProposalTargetInfo?,
+        turnID: UUID
+    ) async {
         guard !isExecutingProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
             errorMessage = CopilotProposalError.accountChanged.localizedDescription
@@ -939,29 +1049,42 @@ struct CatbirdCopilotSheet: View {
             if historySession.isCurrent(identity, activeAccountDID: appState.userDID) { isExecutingProposal = false }
         }
 
+        let targets = verifiedTargets(forTurnID: turnID)
+        let confirmationSummary = CopilotProposalCoordinator.confirmationText(
+            for: proposal,
+            context: activeContext,
+            targetInfo: targetInfo
+        )
+
         do {
             try CopilotProposalCoordinator.validate(
                 proposal,
                 context: activeContext,
                 expectedAccountDID: conversationAccountDID,
-                currentAccountDID: appState.userDID
+                currentAccountDID: appState.userDID,
+                verifiedTargets: targets
             )
             if let onConfirmedAction,
-               AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) {
+               AskCatbirdHostCallbackPolicy.permitsHostCallback(
+                   initialContext: context,
+                   activeContext: activeContext,
+                   targetOrigin: targetInfo?.origin
+               ) {
                 try await onConfirmedAction(proposal)
             } else {
                 try await CopilotProposalCoordinator.executeConfirmed(
                     proposal,
                     context: activeContext,
                     expectedAccountDID: conversationAccountDID,
-                    appState: appState
+                    appState: appState,
+                    verifiedTargets: targets
                 )
             }
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            successMessage = "Action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext))"
+            successMessage = "Action completed: \(confirmationSummary)"
             if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                 turns[idx].proposal = nil
-                turns[idx].proposalOutcome = "Confirmed action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext))"
+                turns[idx].proposalOutcome = "Confirmed action completed: \(confirmationSummary)"
                 await persistCurrentConversation()
             }
         } catch {
@@ -971,40 +1094,149 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func continueDedicatedProposal(_ proposal: CopilotProposal, turnID: UUID) {
+    private func continueDedicatedProposal(
+        _ proposal: CopilotProposal,
+        targetInfo: CopilotProposalTargetInfo?,
+        turnID: UUID
+    ) async {
         guard !isExecutingProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
             errorMessage = CopilotProposalError.accountChanged.localizedDescription
             return
         }
+        guard let identity = activeHistoryIdentity else { return }
         isExecutingProposal = true
         errorMessage = nil
+        defer {
+            if historySession.isCurrent(identity, activeAccountDID: appState.userDID) { isExecutingProposal = false }
+        }
+
+        let targets = verifiedTargets(forTurnID: turnID)
 
         do {
             try CopilotProposalCoordinator.validate(
                 proposal,
                 context: activeContext,
                 expectedAccountDID: conversationAccountDID,
-                currentAccountDID: appState.userDID
+                currentAccountDID: appState.userDID,
+                verifiedTargets: targets
             )
             if let onDedicatedAction,
-               AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) {
+               AskCatbirdHostCallbackPolicy.permitsHostCallback(
+                   initialContext: context,
+                   activeContext: activeContext,
+                   targetOrigin: targetInfo?.origin
+               ) {
                 if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                     turns[idx].proposal = nil
                     turns[idx].proposalOutcome = "Opened dedicated review flow; completion is unknown."
-                    Task { await persistCurrentConversation() }
+                    await persistCurrentConversation()
                 }
                 onDedicatedAction(proposal)
                 if !isInspector {
                     dismiss()
                 }
-            } else {
+                return
+            }
+
+            // Built-in dedicated-flow fallbacks for standalone & discovered-target chats.
+            // Destructive/safety flows (.blockActor, .unblockActor, .report*, .deletePost)
+            // remain strictly gated to dedicated host confirmation sheets.
+            switch proposal {
+            case .preparePostDraft(let text):
+                try appState.ageAccess.require(.generalContent)
+                guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+                if let idx = turns.firstIndex(where: { $0.id == turnID }) {
+                    turns[idx].proposal = nil
+                    turns[idx].proposalOutcome = "Opened composer with draft."
+                    await persistCurrentConversation()
+                }
+                sceneContext.presentPostComposer(initialText: text)
+                if !isInspector {
+                    dismiss()
+                }
+
+            case .prepareReply(let uri, let cid, let text):
+                try appState.ageAccess.require(.generalContent)
+                let postView = try await fetchFreshPostView(uri: uri, expectedCID: cid, expectedAccountDID: conversationAccountDID)
+                guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+                if let idx = turns.firstIndex(where: { $0.id == turnID }) {
+                    turns[idx].proposal = nil
+                    turns[idx].proposalOutcome = "Opened composer with reply draft."
+                    await persistCurrentConversation()
+                }
+                sceneContext.presentPostComposer(initialText: text, parentPost: postView)
+                if !isInspector {
+                    dismiss()
+                }
+
+            case .prepareQuote(let uri, let cid, let text):
+                try appState.ageAccess.require(.generalContent)
+                let postView = try await fetchFreshPostView(uri: uri, expectedCID: cid, expectedAccountDID: conversationAccountDID)
+                guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+                if let idx = turns.firstIndex(where: { $0.id == turnID }) {
+                    turns[idx].proposal = nil
+                    turns[idx].proposalOutcome = "Opened composer with quote draft."
+                    await persistCurrentConversation()
+                }
+                sceneContext.presentPostComposer(initialText: text, quotedPost: postView)
+                if !isInspector {
+                    dismiss()
+                }
+
+            case .addActorToList(let actorDID):
+                try appState.ageAccess.require(.generalContent)
+                guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
+                let handle = AskCatbirdEntityModeration.normalizedHandle(
+                    targetInfo?.subtitle ?? turns.flatMap { $0.entities ?? [] }.first(where: { $0.id == actorDID })?.authorHandle
+                )
+                let displayName = targetInfo?.displayName
+                    ?? turns.flatMap { $0.entities ?? [] }.first(where: { $0.id == actorDID })?.title
+                if let idx = turns.firstIndex(where: { $0.id == turnID }) {
+                    turns[idx].proposal = nil
+                    turns[idx].proposalOutcome = "Opened Add to List."
+                    await persistCurrentConversation()
+                }
+                addToListTarget = AddToListTarget(
+                    did: actorDID,
+                    handle: handle.isEmpty ? actorDID : handle,
+                    displayName: displayName
+                )
+
+            default:
                 errorMessage = CopilotProposalError.requiresDedicatedFlow.localizedDescription
             }
         } catch {
+            guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
             errorMessage = error.localizedDescription
         }
-        isExecutingProposal = false
+    }
+
+    @MainActor
+    private func fetchFreshPostView(
+        uri: String,
+        expectedCID: String,
+        expectedAccountDID: String
+    ) async throws -> AppBskyFeedDefs.PostView {
+        guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else {
+            throw CopilotProposalError.accountChanged
+        }
+        guard let client = appState.atProtoClient,
+              let atURI = try? ATProtocolURI(uriString: uri) else {
+            throw CopilotProposalError.staleTarget
+        }
+        let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [atURI]))
+        guard appState.userDID == expectedAccountDID else {
+            throw CopilotProposalError.accountChanged
+        }
+        guard (200...299).contains(code),
+              let post = output?.posts.first(where: { $0.uri.uriString() == uri }) else {
+            throw CopilotProposalError.staleTarget
+        }
+        if !expectedCID.isEmpty && post.cid.string != expectedCID {
+            throw CopilotProposalError.staleTarget
+        }
+        return post
     }
 
     @MainActor
@@ -1279,8 +1511,13 @@ struct CatbirdCopilotSheet: View {
 /// `CatbirdCopilotSheet` switches its active context (for example, by opening an
 /// unrelated conversation from `AskCatbirdHistorySheet`).
 enum AskCatbirdHostCallbackPolicy {
-    static func permitsHostCallback(initialContext: CopilotContext, activeContext: CopilotContext) -> Bool {
-        activeContext.matchesHistoryContext(initialContext)
+    static func permitsHostCallback(
+        initialContext: CopilotContext,
+        activeContext: CopilotContext,
+        targetOrigin: CopilotProposalTargetInfo.Origin? = nil
+    ) -> Bool {
+        guard targetOrigin != .discoveredInTurn else { return false }
+        return activeContext.matchesHistoryContext(initialContext)
     }
 
     /// Resolves the canonical thread root URI when expanding a reply post context to its full thread.
