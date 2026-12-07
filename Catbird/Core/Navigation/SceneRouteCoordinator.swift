@@ -4,10 +4,12 @@ import OSLog
 enum SceneRouteCommand: Equatable, Sendable {
   case navigate(NavigationDestination, tabIndex: Int)
   case showTab(Int, resetPath: Bool)
+  case openCopilot(prompt: String?, attachedURL: URL?)
 
   var tabIndex: Int {
     switch self {
     case .navigate(_, let tabIndex), .showTab(let tabIndex, _): return tabIndex
+    case .openCopilot: return 0
     }
   }
 }
@@ -235,6 +237,10 @@ final class SceneRouteCoordinator {
       recordDrop(request, reason: .sceneUnavailable)
       return .dropped(reason: .sceneUnavailable)
     }
+    if case .openCopilot(let prompt, let attachedURL) = request.command {
+      context.enqueueCopilotRoute(id: request.id, prompt: prompt, attachedURL: attachedURL)
+      return .delivered(sceneID: context.sceneID)
+    }
     let manager = context.navigationManager
     manager.updateCurrentTab(request.command.tabIndex)
     manager.tabSelection?(request.command.tabIndex)
@@ -258,6 +264,8 @@ final class SceneRouteCoordinator {
         manager.clearPath(for: tabIndex)
         #endif
       }
+    case .openCopilot:
+      break
     }
     return .delivered(sceneID: context.sceneID)
   }

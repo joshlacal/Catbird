@@ -70,6 +70,20 @@ struct SceneCopilotRequest: Identifiable {
   }
 }
 
+/// A pending OS-initiated route (AppIntent / Shortcut / Spotlight) asking the active
+/// scene to open Ask Catbird once `SceneWindowHost` checks signed-in & age-access gates.
+struct ScenePendingCopilotRoute: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let prompt: String?
+  let attachedURL: URL?
+
+  init(id: UUID = UUID(), prompt: String? = nil, attachedURL: URL? = nil) {
+    self.id = id
+    self.prompt = prompt
+    self.attachedURL = attachedURL
+  }
+}
+
 /// Navigation and presentation state for one authenticated account in one scene.
 @MainActor
 @Observable
@@ -89,6 +103,7 @@ final class SceneNavigationContext {
   var postComposerRequest: ScenePostComposerRequest?
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
+  var pendingCopilotRoute: ScenePendingCopilotRoute?
   /// Non-destructive context offer published by the main pane when Ask Catbird is open
   /// in a trailing inspector on macOS or wide iPadOS.
   var inspectorOfferedContext: (context: CopilotContext, preview: AskCatbirdContextPreview?)?
@@ -162,6 +177,18 @@ final class SceneNavigationContext {
     )
   }
 
+  func enqueueCopilotRoute(id: UUID = UUID(), prompt: String?, attachedURL: URL?) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingCopilotRoute = ScenePendingCopilotRoute(id: id, prompt: prompt, attachedURL: attachedURL)
+  }
+
+  @discardableResult
+  func consumePendingCopilotRoute() -> ScenePendingCopilotRoute? {
+    let current = pendingCopilotRoute
+    pendingCopilotRoute = nil
+    return current
+  }
+
   /// Retire an account's scene context before replacing or disconnecting it.
   func invalidate() {
     guard !isInvalidated else { return }
@@ -175,6 +202,7 @@ final class SceneNavigationContext {
     navigationManager.settingsPresenter = nil
     settingsRequest = nil
     copilotRequest = nil
+    pendingCopilotRoute = nil
     inspectorOfferedContext = nil
     pendingSearchRequest = nil
     tabTappedAgain = nil
