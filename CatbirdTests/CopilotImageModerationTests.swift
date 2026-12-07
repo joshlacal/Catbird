@@ -210,6 +210,7 @@ struct CopilotImageModerationTests {
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: probe.hooks())
     let stream = await agent.streamTurn(conversationID: UUID(), accountDID: F.viewerDID,
       prompt: "Describe the selected image", context: live.context, history: [],
+      route: .onDevice,
       selectedImageID: live.context.imageCandidates.first?.id, currentClient: client,
       imageAuthorization: authorization)
     var events: [CopilotTurnEvent] = []

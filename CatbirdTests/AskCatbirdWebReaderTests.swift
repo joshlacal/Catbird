@@ -171,23 +171,6 @@ struct WebMarkdownConverterTests {
   }
 }
 
-struct CopilotRoutePreferenceTests {
-  @Test func routeIsStoredPerAccountAndDefaultsToOnDevice() throws {
-    let suite = "blue.catbird.tests.AskCatbirdRoutePreference"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let preference = CopilotRoutePreference(defaults: defaults)
-    #expect(preference.route(for: "did:plc:a") == .onDevice)
-    preference.setRoute(.privateCloudCompute, for: "did:plc:a")
-    #expect(preference.route(for: "did:plc:a") == .privateCloudCompute)
-    #expect(preference.route(for: "did:plc:b") == .onDevice)
-    preference.setRoute(.onDevice, for: "did:plc:a")
-    #expect(preference.route(for: "did:plc:a") == .onDevice)
-    preference.setRoute(.privateCloudCompute, for: "")
-    #expect(preference.route(for: "") == .onDevice)
-  }
-}
-
 struct AskCatbirdInstructionsTests {
   @Test func everyRouteKeepsTheTrustBoundaryAndResearchMethod() {
     for route in [CopilotModelRoute.onDevice, .privateCloudCompute] {

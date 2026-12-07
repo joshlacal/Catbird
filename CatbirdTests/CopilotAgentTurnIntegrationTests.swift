@@ -24,12 +24,12 @@ struct CopilotAgentTurnIntegrationTests {
     let fixture = Fixture()
     let agent = BlueskyIntelligenceAgent(client: original, turnHooks: fixture.hooks())
     let events = try await collect(await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a",
-      prompt: "Answer", context: .search(query: "text"), history: [], currentClient: replacement, imageAuthorization: .init { _, _ in true }))
+      prompt: "Answer", context: .search(query: "text"), history: [], route: .onDevice, currentClient: replacement, imageAuthorization: .init { _, _ in true }))
     #expect(await fixture.readClients == [ObjectIdentifier(replacement)])
     #expect(events.contains { if case .completed = $0 { return true }; return false })
     do {
       _ = try await collect(await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a",
-        prompt: "Answer", context: .search(query: "text"), history: [], currentClient: nil, imageAuthorization: .init { _, _ in true }))
+        prompt: "Answer", context: .search(query: "text"), history: [], route: .onDevice, currentClient: nil, imageAuthorization: .init { _, _ in true }))
       Issue.record("A nil current client reused the cached client")
     } catch let error as BlueskyAgentError {
       #expect(error.localizedDescription == BlueskyAgentError.missingClient.localizedDescription)
@@ -45,7 +45,7 @@ struct CopilotAgentTurnIntegrationTests {
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
     let context = imageContext()
     let stream = await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Inspect",
-      context: context, history: [], selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true })
+      context: context, history: [], route: .onDevice, selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true })
     let consumer = Task { try await self.collect(stream) }
     await fixture.gate.waitForEntry()
     var replacementStream: AsyncThrowingStream<CopilotTurnEvent, Error>?
@@ -59,7 +59,7 @@ struct CopilotAgentTurnIntegrationTests {
       // This is the production new conversation/history boundary: a new stream
       // atomically supersedes the earlier context and history on the same actor.
       replacementStream = await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "New history",
-        context: .search(query: "replacement context"), history: [.init(role: .user, text: "Replacement")], currentClient: client, imageAuthorization: .init { _, _ in true })
+        context: .search(query: "replacement context"), history: [.init(role: .user, text: "Replacement")], route: .onDevice, currentClient: client, imageAuthorization: .init { _, _ in true })
     }
     await fixture.gate.release()
     let events = try await consumer.value
@@ -78,7 +78,7 @@ struct CopilotAgentTurnIntegrationTests {
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
     let context = imageContext()
     let stream = await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Inspect",
-      context: context, history: [], selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true })
+      context: context, history: [], route: .onDevice, selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true })
     let consumer = Task { try await self.collect(stream) }
     await fixture.gate.waitForEntry()
     consumer.cancel()
@@ -95,7 +95,7 @@ struct CopilotAgentTurnIntegrationTests {
     let fixture = Fixture(pausedStage: .count, failAfterPause: true)
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
     let stream = await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Read",
-      context: .search(query: "source"), history: [], currentClient: client, imageAuthorization: .init { _, _ in true })
+      context: .search(query: "source"), history: [], route: .onDevice, currentClient: client, imageAuthorization: .init { _, _ in true })
     let consumer = Task { try await self.collect(stream) }
     await fixture.gate.waitForEntry()
     await agent.updateClient(nil)
@@ -118,7 +118,7 @@ struct CopilotAgentTurnIntegrationTests {
       .init(role: .assistant, text: "Prior answer", createdAt: Date(timeIntervalSince1970: 2))
     ]
     let events = try await collect(await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Inspect this",
-      context: context, history: history, selectedImageID: selected.id, currentClient: client, imageAuthorization: .init { _, _ in true }))
+      context: context, history: history, route: .onDevice, selectedImageID: selected.id, currentClient: client, imageAuthorization: .init { _, _ in true }))
     let submitted = try #require(await fixture.submitted.first)
     #expect(submitted.attachmentCount == 1)
     #expect(submitted.selectedImageID == selected.id)
@@ -132,7 +132,7 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(events.contains { if case .completed = $0 { return true }; return false })
 
     _ = try await collect(await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Follow up",
-      context: context, history: history, selectedImageID: nil, currentClient: client, imageAuthorization: .init { _, _ in true }))
+      context: context, history: history, route: .onDevice, selectedImageID: nil, currentClient: client, imageAuthorization: .init { _, _ in true }))
     let followup = try #require(await fixture.submitted.last)
     #expect(followup.attachmentCount == 0 && followup.selectedImageID == nil)
     #expect(await fixture.loadedURLs.count == 1)
@@ -147,7 +147,7 @@ struct CopilotAgentTurnIntegrationTests {
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks())
     let context = imageContext()
     let events = try await collect(await agent.streamTurn(conversationID: UUID(), accountDID: "did:plc:a", prompt: "Inspect",
-      context: context, history: [], selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true }))
+      context: context, history: [], route: .onDevice, selectedImageID: context.imageCandidates.first?.id, currentClient: client, imageAuthorization: .init { _, _ in true }))
     #expect(await fixture.counted.contains { $0.attachmentCount == 1 })
     let submitted = try #require(await fixture.submitted.first)
     #expect(submitted.attachmentCount == 0 && submitted.selectedImageID == nil)

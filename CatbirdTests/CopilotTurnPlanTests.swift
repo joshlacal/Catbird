@@ -138,7 +138,8 @@ struct CopilotTurnPlanTests {
     #expect(CopilotTurnPlan.make(prompt: "Bookmark this post", context: post).allowedActions == ["bookmarkPost"])
     #expect(CopilotTurnPlan.make(prompt: "Unmute this thread", context: .thread(anchorURI: uri)).allowedActions == ["unmuteThread"])
     #expect(CopilotTurnPlan.make(prompt: "Pin this feed", context: .feed(uri: "at://feed", name: "Birds")).allowedActions == ["pinFeed"])
-    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds")).allowedActions == ["disableSmartFilter"])
+    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds"), smartFiltersEnabled: true).allowedActions == ["disableSmartFilter"])
+    #expect(CopilotTurnPlan.make(prompt: "Disable this filter", context: .smartFilter(id: UUID(), name: "Birds"), smartFiltersEnabled: false).allowedActions.isEmpty)
   }
 
   @Test func incompatibleOrAmbiguousActionsFailClosed() {
@@ -185,6 +186,27 @@ struct CopilotTurnPlanTests {
     #expect(device.toolResultReserve + device.responseTokens <= 2_200)
     let cloud = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute)
     #expect(cloud.toolResultReserve + cloud.responseTokens <= 16_000)
+  }
+
+  @Test func budgetsScaleAcross4K8KAndPCCWindows() {
+    let b4k = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: 4_096)
+    let b8k = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: 8_192)
+    let bPccSmall = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: 16_384)
+    let bPcc = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: 32_768)
+    #expect(b4k.reads == 3 && b4k.resultTokens == 384 && b4k.responseTokens == 640)
+    #expect(b8k.reads == 4 && b8k.resultTokens == 640 && b8k.responseTokens == 1_024)
+    #expect(bPccSmall.reads == 5 && bPccSmall.resultTokens == 1_024 && bPccSmall.responseTokens == 1_536)
+    #expect(bPcc.reads == 8 && bPcc.resultTokens == 1_536 && bPcc.responseTokens == 2_048)
+    #expect(CopilotReadBudget.hardLimit == 8)
+    #expect(CopilotTurnPlan.toolLimit(for: .onDevice, contextSize: 4_096) == 3)
+    #expect(CopilotTurnPlan.toolLimit(for: .onDevice, contextSize: 8_192) == 5)
+    #expect(CopilotTurnPlan.toolLimit(for: .privateCloudCompute, contextSize: 16_384) == 10)
+    #expect(CopilotTurnPlan.toolLimit(for: .privateCloudCompute, contextSize: 32_768) == nil)
+    let pccSmallPlan = CopilotTurnPlan.make(prompt: "Who is this?", context: profile, route: .privateCloudCompute, contextSize: 16_384)
+    #expect(pccSmallPlan.toolKinds.count == 10)
+    #expect(pccSmallPlan.toolKinds.first == .getProfile)
+    let local8KPlan = CopilotTurnPlan.make(prompt: "Explain this thread", context: post, route: .onDevice, contextSize: 8_192)
+    #expect(local8KPlan.toolKinds.count <= 5 && local8KPlan.toolKinds.count > 3)
   }
 
   @Test func spentBudgetAsksForAnAnswerThenEndsPersistentRetries() async throws {

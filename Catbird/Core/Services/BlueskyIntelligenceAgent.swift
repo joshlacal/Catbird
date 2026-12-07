@@ -48,17 +48,29 @@ enum AskCatbirdToolPolicy {
         let resultTokens: Int
         let responseTokens: Int
 
-        init(route: CopilotModelRoute) {
+        init(route: CopilotModelRoute, contextSize: Int? = nil) {
             switch route {
             case .onDevice:
-                // The on-device model has a 4K context window.
-                reads = CopilotReadBudget.maximumReads(for: .onDevice)
-                resultTokens = 384
-                responseTokens = 640
+                if let contextSize, contextSize >= 7_000 {
+                    reads = 4
+                    resultTokens = 640
+                    responseTokens = 1_024
+                } else {
+                    // The standard on-device model has a 4K context window.
+                    reads = CopilotReadBudget.maximumReads(for: .onDevice)
+                    resultTokens = 384
+                    responseTokens = 640
+                }
             case .privateCloudCompute:
-                reads = CopilotReadBudget.maximumReads(for: .privateCloudCompute)
-                resultTokens = 1536
-                responseTokens = 2048
+                if let contextSize, contextSize < 24_000 {
+                    reads = 5
+                    resultTokens = 1_024
+                    responseTokens = 1_536
+                } else {
+                    reads = CopilotReadBudget.maximumReads(for: .privateCloudCompute)
+                    resultTokens = 1_536
+                    responseTokens = 2_048
+                }
             }
         }
 
@@ -135,12 +147,17 @@ import FoundationModels
 actor BlueskyIntelligenceAgent {
     static let historyHeader = "Previous conversation turns (assistant answers are not factual evidence):"
 
+    private struct ToolTokenCacheKey: Hashable {
+        let toolKinds: [CopilotTurnPlan.ToolKind]
+        let allowedActions: [String]
+    }
+
     private var client: ATProtoClient?
     private var model: SystemLanguageModel?
     private var session: LanguageModelSession?
     private var cachedTools: [any Tool]?
     private var cachedInstructionsTokens: [String: Int] = [:]
-    private var cachedToolTokens: [[CopilotTurnPlan.ToolKind]: Int] = [:]
+    private var cachedToolTokens: [ToolTokenCacheKey: Int] = [:]
     private var turnGeneration = CopilotTurnGeneration()
     private let turnHooks: CopilotTurnHooks?
     private var activeTurnTask: Task<Void, Never>?
@@ -217,7 +234,7 @@ actor BlueskyIntelligenceAgent {
         prompt: String,
         context: CopilotContext,
         history: [CopilotStoredTurn],
-        route: CopilotModelRoute = .onDevice,
+        route: CopilotModelRoute,
         selectedImageID: String? = nil,
         currentClient: ATProtoClient?,
         imageAuthorization: CopilotImageAuthorization = .denied
@@ -350,10 +367,21 @@ actor BlueskyIntelligenceAgent {
         deltaTracker: TurnDeltaTracker,
         generation: UInt64
     ) async throws {
+        try turnGeneration.check(generation)
+        // Query the cloud model's real window first so tool limits, read budgets,
+        // and prefetch preparation respect small-window guards before any read runs.
+        let contextSize = try await model.contextSize
+        try turnGeneration.check(generation)
+
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-        let plan = CopilotTurnPlan.make(prompt: prompt, context: context, route: .privateCloudCompute)
-        let budget = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute)
+        let plan = CopilotTurnPlan.make(
+            prompt: prompt,
+            context: context,
+            route: .privateCloudCompute,
+            contextSize: contextSize
+        )
+        let budget = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: contextSize)
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
@@ -381,16 +409,14 @@ actor BlueskyIntelligenceAgent {
         let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: true)
         let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: false)
         let toolInstructionsTokens = turnTools.isEmpty
-            ? 0 : try await tokenizerModel.tokenCount(for: Instructions { toolInstructionsText })
-        let plainInstructionsTokens = try await tokenizerModel.tokenCount(for: Instructions { plainInstructionsText })
-        let toolsTokens = turnTools.isEmpty ? 0 : try await tokenizerModel.tokenCount(for: turnTools)
+            ? 0 : try await instructionsTokenCount(toolInstructionsText, model: tokenizerModel)
+        let plainInstructionsTokens = try await instructionsTokenCount(plainInstructionsText, model: tokenizerModel)
+        let toolsTokens = try await toolsTokenCount(turnTools, for: plan, model: tokenizerModel)
         let reserves = budget.reserves(
             instructionsWithTools: toolInstructionsTokens, instructionsWithoutTools: plainInstructionsTokens,
             toolDefinitions: toolsTokens, offersTools: !turnTools.isEmpty
         )
 
-        // The cloud model's own window, never a fixed cap.
-        let contextSize = try await model.contextSize
         let fit = try await CopilotPromptFitter.fit(
             content: CopilotPromptContent(context: context, evidence: evidence, history: history),
             window: contextSize,
@@ -438,7 +464,7 @@ actor BlueskyIntelligenceAgent {
         try await streamAndEmit(
             stream: CopilotTurnRuntime.stream(
                 session: session, input: CopilotTurnInput(text: fullPrompt, image: nil, selectedImageID: nil),
-                options: options, reasoningLevel: .moderate
+                options: options, reasoningLevel: Self.reasoningLevel(for: plan)
             ),
             trim: fit.trim,
             sourceCollector: sourceCollector,
@@ -450,6 +476,18 @@ actor BlueskyIntelligenceAgent {
         )
     }
 
+    @available(iOS 27.0, macOS 27.0, *)
+    private static func reasoningLevel(for plan: CopilotTurnPlan) -> ContextOptions.ReasoningLevel {
+        switch plan.skill {
+        case .draft:
+            return .light
+        case .general:
+            return plan.toolKinds.isEmpty ? .light : .moderate
+        case .explainThread, .profileOverview, .factCheck, .catchUp, .compareViewpoints, .feedOverview:
+            return .moderate
+        }
+    }
+
     private func runOnDeviceTurn(
         model: SystemLanguageModel?, client: ATProtoClient, accountDID: String,
         prompt: String, context: CopilotContext, history: [CopilotStoredTurn],
@@ -458,10 +496,16 @@ actor BlueskyIntelligenceAgent {
         generation: UInt64
     ) async throws {
         try turnGeneration.check(generation)
+        let localContextSize = model?.contextSize
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-        let plan = CopilotTurnPlan.make(prompt: prompt, context: context, route: .onDevice)
-        let budget = AskCatbirdToolPolicy.Budget(route: .onDevice)
+        let plan = CopilotTurnPlan.make(
+            prompt: prompt,
+            context: context,
+            route: .onDevice,
+            contextSize: localContextSize
+        )
+        let budget = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: localContextSize)
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
@@ -507,16 +551,7 @@ actor BlueskyIntelligenceAgent {
             if #available(iOS 26.4, macOS 26.4, *) {
                 let toolInstructionsTokens = turnTools.isEmpty ? 0 : try await instructionsTokenCount(toolInstructionsText, model: model)
                 let plainInstructionsTokens = try await instructionsTokenCount(plainInstructionsText, model: model)
-                let toolsTokens: Int
-                if turnTools.isEmpty {
-                    toolsTokens = 0
-                } else if let cached = cachedToolTokens[plan.toolKinds] {
-                    toolsTokens = cached
-                } else {
-                    let count = try await model.tokenCount(for: turnTools)
-                    cachedToolTokens[plan.toolKinds] = count
-                    toolsTokens = count
-                }
+                let toolsTokens = try await toolsTokenCount(turnTools, for: plan, model: model)
                 reserves = budget.reserves(
                     instructionsWithTools: toolInstructionsTokens, instructionsWithoutTools: plainInstructionsTokens,
                     toolDefinitions: toolsTokens, offersTools: !turnTools.isEmpty
@@ -533,7 +568,7 @@ actor BlueskyIntelligenceAgent {
                 model: model, tools: turnTools,
                 instructions: Instructions { turnTools.isEmpty ? plainInstructionsText : toolInstructionsText }
             )
-            toolSession.prewarm(promptPrefix: Prompt("You are the Bluesky client app \"Catbird\"'s agent."))
+            toolSession.prewarm(promptPrefix: Prompt("You are Ask Catbird, the research assistant"))
             let options = GenerationOptions(temperature: 0.25, maximumResponseTokens: maxResponseTokens)
             runtime = CopilotTurnRuntime(
                 contextSize: model.contextSize, reserves: reserves, countsFullPrompt: countsFullPrompt,
@@ -635,6 +670,23 @@ actor BlueskyIntelligenceAgent {
         if let cached = cachedInstructionsTokens[text] { return cached }
         let count = try await model.tokenCount(for: Instructions { text })
         cachedInstructionsTokens[text] = count
+        return count
+    }
+
+    @available(iOS 26.4, macOS 26.4, *)
+    private func toolsTokenCount(
+        _ tools: [any Tool],
+        for plan: CopilotTurnPlan,
+        model: SystemLanguageModel
+    ) async throws -> Int {
+        guard !tools.isEmpty else { return 0 }
+        let key = ToolTokenCacheKey(
+            toolKinds: plan.toolKinds,
+            allowedActions: plan.allowedActions.sorted()
+        )
+        if let cached = cachedToolTokens[key] { return cached }
+        let count = try await model.tokenCount(for: tools)
+        cachedToolTokens[key] = count
         return count
     }
 
@@ -1079,7 +1131,7 @@ actor BlueskyIntelligenceAgent {
             instructions: Instructions { Self.instructionsText }
         )
 
-        newSession.prewarm(promptPrefix: Prompt("You are the Bluesky client app \"Catbird\"'s agent."))
+        newSession.prewarm(promptPrefix: Prompt("You are Ask Catbird, the research assistant"))
         session = newSession
         return newSession
     }

@@ -52,11 +52,28 @@ struct CopilotTurnPlan: Equatable, Sendable {
     self.skill = skill
   }
 
-  /// On device, every tool definition spends the 4K context window, so the set
-  /// is focused on the task. Private Cloud Compute gets every read tool.
+  /// On device, every tool definition spends the context window, so the set is
+  /// focused on the task. Larger windows expand the tool limit proportionally.
   static let onDeviceToolLimit = 3
 
-  static func make(prompt: String, context: CopilotContext, route: CopilotModelRoute = .onDevice) -> Self {
+  static func toolLimit(for route: CopilotModelRoute, contextSize: Int? = nil) -> Int? {
+    switch route {
+    case .onDevice:
+      if let contextSize, contextSize >= 7_000 { return 5 }
+      return onDeviceToolLimit
+    case .privateCloudCompute:
+      if let contextSize, contextSize < 24_000 { return 10 }
+      return nil
+    }
+  }
+
+  static func make(
+    prompt: String,
+    context: CopilotContext,
+    route: CopilotModelRoute = .onDevice,
+    contextSize: Int? = nil,
+    smartFiltersEnabled: Bool = IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled
+  ) -> Self {
     let request = normalized(prompt)
     let command = request.replacingOccurrences(
       of: #"^(?:(?:please|can you|could you|would you|will you|help me|i want you to|i'd like you to)\s+)+"#,
@@ -69,7 +86,9 @@ struct CopilotTurnPlan: Equatable, Sendable {
     let advisoryQuestion = request.hasSuffix("?") && !matches(
       request, #"^(?:(?:please|help me)\s+)*(?:can|could|would|will) you\b"#
     )
-    let actions: Set<String> = advisoryQuestion ? [] : allowedActions(command: command, context: context)
+    let actions: Set<String> = advisoryQuestion
+      ? []
+      : allowedActions(command: command, context: context, smartFiltersEnabled: smartFiltersEnabled)
     if !actions.isEmpty {
       return .init(toolKinds: [.proposeAction], threadAnchorURI: nil, allowedActions: actions, skill: .draft)
     }
@@ -80,7 +99,14 @@ struct CopilotTurnPlan: Equatable, Sendable {
     // same read budget as model-selected tools. Do not ask the model to infer it.
     let anchor = search == nil ? threadAnchor(command: command, context: context) : nil
     let hasLink = promptHasLink(prompt) || contextHasLink(context)
-    let kinds = toolKinds(skill: skill, search: search, context: context, hasLink: hasLink, route: route)
+    let kinds = toolKinds(
+      skill: skill,
+      search: search,
+      context: context,
+      hasLink: hasLink,
+      route: route,
+      contextSize: contextSize
+    )
     return .init(toolKinds: kinds, threadAnchorURI: anchor, allowedActions: [], skill: skill)
   }
 
@@ -136,7 +162,12 @@ struct CopilotTurnPlan: Equatable, Sendable {
   }
 
   private static func toolKinds(
-    skill: Skill, search: ToolKind?, context: CopilotContext, hasLink: Bool, route: CopilotModelRoute
+    skill: Skill,
+    search: ToolKind?,
+    context: CopilotContext,
+    hasLink: Bool,
+    route: CopilotModelRoute,
+    contextSize: Int?
   ) -> [ToolKind] {
     var preferred: [ToolKind] = []
     if let search { preferred.append(search) }
@@ -179,13 +210,15 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
     var seen: Set<ToolKind> = []
     let focused = preferred.filter { seen.insert($0).inserted }
-    switch route {
-    case .onDevice:
-      return Array(focused.prefix(onDeviceToolLimit))
-    case .privateCloudCompute:
-      let everyReadTool = ToolKind.allCases.filter { $0 != .proposeAction }
-      return focused + everyReadTool.filter { !focused.contains($0) }
+    let everyReadTool = ToolKind.allCases.filter { $0 != .proposeAction }
+    if let limit = toolLimit(for: route, contextSize: contextSize) {
+      if route == .privateCloudCompute {
+        let ordered = focused + everyReadTool.filter { !focused.contains($0) }
+        return Array(ordered.prefix(limit))
+      }
+      return Array(focused.prefix(limit))
     }
+    return focused + everyReadTool.filter { !focused.contains($0) }
   }
 
   private static func promptHasLink(_ prompt: String) -> Bool {
@@ -255,7 +288,11 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
   // MARK: - Actions
 
-  private static func allowedActions(command: String, context: CopilotContext) -> Set<String> {
+  private static func allowedActions(
+    command: String,
+    context: CopilotContext,
+    smartFiltersEnabled: Bool
+  ) -> Set<String> {
     // Fail closed on negation, conditional and advisory wording, including
     // corrections later in the request. Confirmation remains mandatory downstream.
     guard !matches(command, #"\b(?:not|never|don't|dont|cannot|can't|without|avoid|if|whether|should|shouldn't|hypothetical)\b"#)
@@ -295,6 +332,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
         "save": "saveFeed", "unsave": "unsaveFeed", "pin": "pinFeed", "unpin": "unpinFeed"
       ])
     case .smartFilter:
+      guard smartFiltersEnabled else { return [] }
       return action(command, targets: ["this", "it", "this filter", "the filter", "this smart filter"], verbs: [
         "enable": "enableSmartFilter", "disable": "disableSmartFilter"
       ])
