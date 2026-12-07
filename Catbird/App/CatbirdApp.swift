@@ -3108,14 +3108,20 @@ private extension CatbirdApp {
     }
     do {
       let canonicalConvoID = try await resolveE2EConversationID(convoId, coordinator: coordinator)
-      try await coordinator.removeGroupMember(
-        actorRole: .member,
-        conversationId: canonicalConvoID,
-        targetDid: appState.userDID
-      )
+      let outcome: String
+      do {
+        let leaveOutcome = try await coordinator.leaveConversation(conversationId: canonicalConvoID)
+        outcome = leaveOutcome.leftImmediately ? "left_immediately" : "leave_requested"
+      } catch {
+        // Sole-admin groups (`LastAdminCannotLeave`) or already-local-only chats fall back to signed close.
+        try await coordinator.closeConversation(conversationId: canonicalConvoID)
+        outcome = "closed"
+      }
+      await appState.loadMLSConversations()
       let remaining = try await coordinator.listConversations().count
       await writeE2EResult(command: "force-delete-conversation", success: true, data: [
         "deletedConvoId": canonicalConvoID,
+        "outcome": outcome,
         "remainingConversations": "\(remaining)"
       ])
     } catch {

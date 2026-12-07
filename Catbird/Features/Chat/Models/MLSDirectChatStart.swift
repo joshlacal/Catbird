@@ -83,6 +83,72 @@ enum MLSDirectChatStart {
     }
   }
 
+  /// Lightweight snapshot used to locate an existing 1:1 direct conversation with a peer.
+  struct DirectConversationCandidate: Equatable, Sendable {
+    let conversationID: String
+    let title: String?
+    let updatedAtMs: Int64
+    let memberDIDs: [String]
+  }
+
+  /// Returns `true` when the delivery service refused creation because a direct conversation
+  /// with this recipient already exists.
+  static func isExistingDirectError(_ error: Error) -> Bool {
+    if case let MlsError.InvalidState(message) = error {
+      if ChatFailureMessage.serviceRefusalCode(in: message) == "ExistingDirect" {
+        return true
+      }
+      return message.contains("ExistingDirect")
+    }
+    return String(describing: error).contains("ExistingDirect")
+  }
+
+  /// Picks the existing direct conversation ID for `recipientDID` from local requests and
+  /// conversations, preferring active requests and untitled 1:1 conversations where this account
+  /// is still a member.
+  static func findExistingDirectConversationID(
+    recipientDID: String,
+    currentUserDID: String,
+    requests: [CatbirdMLSCore.RequestRow],
+    conversations: [DirectConversationCandidate]
+  ) -> String? {
+    let activeRequests = requests.filter { request in
+      let consent = request.consent.lowercased()
+      guard consent != "declined", consent != "closed" else { return false }
+      return MLSCredentialBinding.isSameAccount(request.senderDid, as: recipientDID)
+        || MLSCredentialBinding.isSameAccount(request.recipientDid, as: recipientDID)
+    }
+    if let matchedRequest = activeRequests.max(by: { $0.updatedAtMs < $1.updatedAtMs }) {
+      return matchedRequest.conversationId
+    }
+
+    let matchingOneToOne = conversations.filter { convo in
+      var hasSelf = false
+      var others = Set<String>()
+      for memberDID in convo.memberDIDs {
+        if MLSCredentialBinding.isSameAccount(memberDID, as: currentUserDID) {
+          hasSelf = true
+          continue
+        }
+        let root = MLSCredentialBinding.credentialRootDID(memberDID)
+        let normalized = (root.isEmpty ? memberDID : root).lowercased()
+        if !normalized.isEmpty {
+          others.insert(normalized)
+        }
+      }
+      guard hasSelf, others.count == 1, let solePeer = others.first else { return false }
+      return MLSCredentialBinding.isSameAccount(solePeer, as: recipientDID)
+    }
+
+    let untitled = matchingOneToOne.filter {
+      ($0.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    if let newestUntitled = untitled.max(by: { $0.updatedAtMs < $1.updatedAtMs }) {
+      return newestUntitled.conversationID
+    }
+    return matchingOneToOne.max(by: { $0.updatedAtMs < $1.updatedAtMs })?.conversationID
+  }
+
   /// Creates the request (or finds the existing chat) with `recipientDID` and delivers `text`.
   static func start(
     coordinator: MLSClientCoordinator,
@@ -96,16 +162,29 @@ enum MLSDirectChatStart {
     if await isAwaitingApproval(coordinator) {
       throw MlsError.PendingDeviceAccess(message: "DevicePendingApproval")
     }
-    let created = try await coordinator.createGroup(
-      conversationId: UUID().uuidString.lowercased(),
-      sequencerDid: sequencerDID,
-      memberDids: [recipientDID],
-      // A title would make this a two-person group, not a request.
-      title: nil,
-      // The engine sends this as the request's encrypted first message.
-      description: text
-    )
-    let conversationID = created.conversationId
+    let conversationID: String
+    do {
+      let created = try await coordinator.createGroup(
+        conversationId: UUID().uuidString.lowercased(),
+        sequencerDid: sequencerDID,
+        memberDids: [recipientDID],
+        // A title would make this a two-person group, not a request.
+        title: nil,
+        // The engine sends this as the request's encrypted first message.
+        description: text
+      )
+      conversationID = created.conversationId
+    } catch {
+      guard isExistingDirectError(error),
+            let existingID = await resolveExistingDirectConversationID(
+              coordinator: coordinator,
+              recipientDID: recipientDID
+            )
+      else {
+        throw error
+      }
+      conversationID = existingID
+    }
     let request = ((try? await coordinator.listRequests()) ?? []).first {
       $0.conversationId == conversationID
     }
@@ -134,6 +213,53 @@ enum MLSDirectChatStart {
       return Outcome(
         conversationID: conversationID, delivery: .theirRequestWaiting, messageID: nil, sentAtMs: nil)
     }
+  }
+
+  /// Resolves an existing direct conversation with `recipientDID` from local SQLite first,
+  /// syncing once only if the existing conversation is not yet present locally.
+  private static func resolveExistingDirectConversationID(
+    coordinator: MLSClientCoordinator,
+    recipientDID: String
+  ) async -> String? {
+    if let local = await lookupLocalExistingDirectConversationID(
+      coordinator: coordinator,
+      recipientDID: recipientDID
+    ) {
+      return local
+    }
+    _ = try? await coordinator.sync()
+    return await lookupLocalExistingDirectConversationID(
+      coordinator: coordinator,
+      recipientDID: recipientDID
+    )
+  }
+
+  private static func lookupLocalExistingDirectConversationID(
+    coordinator: MLSClientCoordinator,
+    recipientDID: String
+  ) async -> String? {
+    let requests = (try? await coordinator.listRequests()) ?? []
+    let rows = (try? await coordinator.listConversations(limit: 200)) ?? []
+    var candidates: [DirectConversationCandidate] = []
+    candidates.reserveCapacity(rows.count)
+    for row in rows {
+      let members = (try? await coordinator.listMembers(conversationId: row.conversationId)) ?? []
+      candidates.append(
+        DirectConversationCandidate(
+          conversationID: row.conversationId,
+          title: row.title,
+          updatedAtMs: row.updatedAtMs,
+          memberDIDs: members
+        )
+      )
+    }
+    let currentUserDID = await coordinator.accountDid
+    return findExistingDirectConversationID(
+      recipientDID: recipientDID,
+      currentUserDID: currentUserDID,
+      requests: requests,
+      conversations: candidates
+    )
   }
 
   /// Whether this device is enrolled but not yet approved by another of the account's
