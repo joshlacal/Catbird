@@ -144,7 +144,7 @@ struct LoginView: View {
                             )
                                 .accessibilityHidden(true)
                                 .padding(.bottom, adaptiveSpacing(geometry, factor: 0.2))
-                                .launchHandoffBird(progress: launchHandoffProgress, screenMidY: screenMidY(geometry))
+                                .launchHandoffBird(active: arrivesFromLoadingScreen, progress: launchHandoffProgress, screenMidY: screenMidY(geometry))
                             
                             VStack(spacing: 3) {
                                 Text(verbatim: "Catbird")

@@ -64,7 +64,12 @@ struct BirdSpinner: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var motion = BirdSpinnerMotion()
   @State private var hasRendered = false
-  @State private var isVisible = false
+  @State private var isVisible = true
+  @State private var reloadToken = 0
+  @State private var installFailed = false
+  @State private var retryTask: Task<Void, Never>?
+
+  private static let maxInstallRetries = 3
 
   init(
     size: CGFloat = 120,
@@ -137,9 +142,12 @@ struct BirdSpinner: View {
         #if DEBUG
         debugBridge?.attach(motion)
         #endif
+        retryInstallIfNeeded(immediate: true)
       }
       .onDisappear {
         isVisible = false
+        retryTask?.cancel()
+        retryTask = nil
         motion.setPaused(true)
         motion.release()
         #if DEBUG
@@ -147,7 +155,13 @@ struct BirdSpinner: View {
         #endif
       }
       .onChange(of: scenePhase) { _, phase in
-        motion.setPaused(phase != .active || !isVisible)
+        motion.setPaused(phase != .active || !isVisible || size <= 0)
+        if phase == .active {
+          retryInstallIfNeeded(immediate: true)
+        }
+      }
+      .onChange(of: size) { _, newSize in
+        motion.setPaused(scenePhase != .active || !isVisible || newSize <= 0)
       }
       .onChange(of: reduceMotion) { _, newValue in
         motion.setReduceMotion(newValue)
@@ -181,6 +195,9 @@ struct BirdSpinner: View {
       debugBridge?.attach(motion)
       #endif
       motion.onFirstFrame = {
+        installFailed = false
+        retryTask?.cancel()
+        retryTask = nil
         // The art fades on SwiftUI's clock, which at launch can start well
         // after the 3D scene's. The bird keeps still until the fade has
         // really finished, so nothing moves under the art.
@@ -192,14 +209,38 @@ struct BirdSpinner: View {
           if shouldGreet { motion.greet() }
         }
       }
+      motion.onInstallFailed = {
+        installFailed = true
+        retryInstallIfNeeded(immediate: false)
+      }
       await motion.install(in: &content)
     } update: { _ in
       motion.setReduceMotion(reduceMotion)
     } placeholder: {
       Color.clear
     }
+    .id(reloadToken)
     .frame(width: size * BirdSpinnerMotion.stageScale, height: size * BirdSpinnerMotion.stageScale)
     .allowsHitTesting(false)
+  }
+
+  private func retryInstallIfNeeded(immediate: Bool) {
+    guard installFailed, isVisible, scenePhase == .active, reloadToken < Self.maxInstallRetries else {
+      return
+    }
+    retryTask?.cancel()
+    if immediate {
+      installFailed = false
+      reloadToken += 1
+    } else {
+      retryTask = Task {
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, installFailed, isVisible, scenePhase == .active,
+              reloadToken < Self.maxInstallRetries else { return }
+        installFailed = false
+        reloadToken += 1
+      }
+    }
   }
 
   private var dragGesture: some Gesture {
@@ -215,7 +256,7 @@ struct BirdSpinner: View {
     motion.setReduceMotion(reduceMotion)
     motion.setMood(mood)
     motion.setAttention(attention)
-    motion.setPaused(scenePhase != .active || !isVisible)
+    motion.setPaused(scenePhase != .active || !isVisible || size <= 0)
   }
 }
 
@@ -269,8 +310,15 @@ private struct BirdSpinnerHoverModifier: ViewModifier {
 /// not `@Observable`: the 60/120 Hz frame loop must never invalidate SwiftUI bodies.
 @MainActor
 final class BirdSpinnerMotion {
-  /// Called once, on the first rendered frame after the model is in the scene.
+  /// Called once, on the first rendered frame after the model and studio IBL
+  /// are installed and the view is active.
   var onFirstFrame: (@MainActor () -> Void)?
+  /// Called if loading the model or building the studio IBL fails (e.g. Metal
+  /// background GPU restriction) so the host can keep `LaunchIcon` visible and
+  /// retry automatically once active.
+  var onInstallFailed: (@MainActor () -> Void)?
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "BirdSpinner")
 
   private var core = BirdMotionCore()
   private var bird: Entity?
@@ -312,7 +360,6 @@ final class BirdSpinnerMotion {
     )
   }()
 
-  private static let logger = Logger(subsystem: "blue.catbird", category: "BirdSpinner")
   private var statFrames = 0
   private var statTime: Float = 0
 
@@ -389,13 +436,31 @@ final class BirdSpinnerMotion {
   // MARK: RealityKit Installation
 
   func install(in content: inout RealityViewCameraContent) async {
+    // Clear any prior attempt before (re-)installing.
+    subscription = nil
+    bird = nil
+    rig = nil
+
     // The bird is on the launch screen, so his voice is warm before anything can use it.
     BirdVoice.prepare()
-    guard let bird = try? await BirdSpinnerAssets.makeBird() else { return }
-    let environment = try? await BirdSpinnerAssets.studioEnvironment()
-    let beakEnvironment = try? await BirdSpinnerAssets.beakEnvironment()
-    self.bird = bird
-    let boundRig = BirdRig(bird: bird)
+
+    let loadedBird: Entity
+    let studioEnv: EnvironmentResource
+    let beakEnv: EnvironmentResource
+    do {
+      // Require BOTH the model AND its studio IBL environments to succeed so we
+      // never fade out `LaunchIcon` over an unlit/black or missing 3D bird.
+      loadedBird = try await BirdSpinnerAssets.makeBird()
+      studioEnv = try await BirdSpinnerAssets.studioEnvironment()
+      beakEnv = try await BirdSpinnerAssets.beakEnvironment()
+    } catch {
+      Self.logger.error("BirdSpinner install deferred: \(error.localizedDescription, privacy: .public)")
+      onInstallFailed?()
+      return
+    }
+
+    self.bird = loadedBird
+    let boundRig = BirdRig(bird: loadedBird)
     self.rig = boundRig
 
     #if DEBUG
@@ -403,32 +468,28 @@ final class BirdSpinnerMotion {
     #endif
 
     let rigRoot = Entity()
-    rigRoot.addChild(bird)
+    rigRoot.addChild(loadedBird)
 
     // All light is image-based: the environment carries Blender's sky,
     // softbox, rim and soft sun (see BirdSpinnerLighting).
-    if let environment {
-      let studio = Entity()
-      studio.components.set(ImageBasedLightComponent(
-        source: .single(environment), intensityExponent: Self.lightExponent))
-      rigRoot.addChild(studio)
-      bird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
-    }
+    let studio = Entity()
+    studio.components.set(ImageBasedLightComponent(
+      source: .single(studioEnv), intensityExponent: Self.lightExponent))
+    rigRoot.addChild(studio)
+    loadedBird.components.set(ImageBasedLightReceiverComponent(imageBasedLight: studio))
 
     // The beak is lit by its own environment so the sky does not fog it.
     // Attaching to the parent `Beak` Xform propagates hierarchically to
     // `BeakUpper`, `BeakLower`, and `BeakThroat`; fall back to matching prefix
     // if a custom asset places beak halves directly under `Catbird`.
-    if let beakEnvironment {
-      let beakStudio = Entity()
-      beakStudio.components.set(ImageBasedLightComponent(
-        source: .single(beakEnvironment), intensityExponent: Self.lightExponent))
-      rigRoot.addChild(beakStudio)
-      if let beakParent = bird.findEntity(named: BirdSpinnerAssets.beakName) {
-        beakParent.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
-      } else {
-        Self.attachBeakIBLByPrefix(in: bird, studio: beakStudio)
-      }
+    let beakStudio = Entity()
+    beakStudio.components.set(ImageBasedLightComponent(
+      source: .single(beakEnv), intensityExponent: Self.lightExponent))
+    rigRoot.addChild(beakStudio)
+    if let beakParent = loadedBird.findEntity(named: BirdSpinnerAssets.beakName) {
+      beakParent.components.set(ImageBasedLightReceiverComponent(imageBasedLight: beakStudio))
+    } else {
+      Self.attachBeakIBLByPrefix(in: loadedBird, studio: beakStudio)
     }
 
     let camera = PerspectiveCamera()
@@ -436,10 +497,13 @@ final class BirdSpinnerMotion {
     camera.position = [0, 0, Self.cameraDistance]
     rigRoot.addChild(camera)
 
+    // Always write exact `BirdPose.rest` unconditionally before adding to the
+    // scene so the first rendered frame matches `LaunchIcon` even if paused.
+    applyPose(.rest, to: loadedBird)
+    hasAppliedRestPose = true
+
     content.add(rigRoot)
     startPowerStateMonitoring()
-    hasAppliedRestPose = false
-    apply(delta: 0)
     subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
       MainActor.assumeIsolated {
         self?.apply(delta: Float(event.deltaTime))
@@ -596,15 +660,18 @@ final class BirdSpinnerMotion {
 
   private func apply(delta rawDelta: Float) {
     guard let bird else { return }
-    if rawDelta > 0, let onFirstFrame {
-      self.onFirstFrame = nil
-      onFirstFrame()
-    }
     #if DEBUG
     if rawDelta > 0 { recordFrame(delta: rawDelta) }
     #endif
 
+    // Do not reveal or advance while backgrounded/off-screen; keep LaunchIcon
+    // covering until an active frame has genuinely rendered.
     if core.isPaused { return }
+
+    if rawDelta > 0, let onFirstFrame {
+      self.onFirstFrame = nil
+      onFirstFrame()
+    }
 
     // Under Reduce Motion or before wake, apply exact rest pose once and stop writing.
     if core.reduceMotion || !core.isAwake {

@@ -9,10 +9,13 @@
 //
 
 import Foundation
+import OSLog
 import RealityKit
 
 @MainActor
 enum BirdSpinnerAssets {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "BirdSpinnerAssets")
+
   /// Emissive strength of the eye gradient. The exported 1.0 reads as a
   /// glowing LED under real-time lighting; ~0.3 keeps a subtle inner sheen.
   static let eyeGlowIntensity: Float = 0.3
@@ -36,23 +39,38 @@ enum BirdSpinnerAssets {
     do {
       return try await task.value.clone(recursive: true)
     } catch {
-      templateTask = nil  // allow a retry on the next appearance
+      if templateTask == task { templateTask = nil }  // allow retry on next appearance
+      logger.error("Failed to load Catbird.usdz template: \(error.localizedDescription, privacy: .public)")
       throw error
     }
   }
 
   /// The studio light rebuilt from the Blender icon scene; the bird's only light.
+  /// Clears its cached task on failure (e.g. Metal GPU restricted while launched
+  /// in the background) so subsequent appearances recover without force-restart.
   static func studioEnvironment() async throws -> EnvironmentResource {
     let task = environmentTask ?? Task { try await BirdSpinnerLighting.makeEnvironment() }
     environmentTask = task
-    return try await task.value
+    do {
+      return try await task.value
+    } catch {
+      if environmentTask == task { environmentTask = nil }
+      logger.error("Failed to build studio IBL environment: \(error.localizedDescription, privacy: .public)")
+      throw error
+    }
   }
 
   /// The beak's own studio light; see `BirdSpinnerLighting.Look.beak`.
   static func beakEnvironment() async throws -> EnvironmentResource {
     let task = beakEnvironmentTask ?? Task { try await BirdSpinnerLighting.makeEnvironment(look: .beak) }
     beakEnvironmentTask = task
-    return try await task.value
+    do {
+      return try await task.value
+    } catch {
+      if beakEnvironmentTask == task { beakEnvironmentTask = nil }
+      logger.error("Failed to build beak IBL environment: \(error.localizedDescription, privacy: .public)")
+      throw error
+    }
   }
 
   private static func loadTemplate() async throws -> Entity {
@@ -70,8 +88,10 @@ enum BirdSpinnerAssets {
     // gumdrop), so turning reads as the bird looking around rather than the
     // protruding beak dragging the whole model around a shifted axis.
     let bounds = model.visualBounds(relativeTo: root)
-    let height = max(bounds.extents.y, .ulpOfOne)
-    let scale = 1 / height
+    guard bounds.extents.y > 1e-4 else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let scale = 1 / bounds.extents.y
     let pivot = model.findEntity(named: "Head")?.visualBounds(relativeTo: root).center ?? bounds.center
     model.scale *= SIMD3(repeating: scale)
     model.position = -pivot * scale

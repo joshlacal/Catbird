@@ -79,9 +79,26 @@ private struct LaunchHandoffBird: ViewModifier, Animatable {
   }
 }
 
+private struct ConditionalLaunchHandoffBird: ViewModifier {
+  let active: Bool
+  let progress: CGFloat
+  let screenMidY: CGFloat
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if active {
+      content.modifier(LaunchHandoffBird(progress: progress, screenMidY: screenMidY))
+    } else {
+      content
+    }
+  }
+}
+
 extension View {
   /// Places the sign-in bird for the hand-off from the loading screen.
-  func launchHandoffBird(progress: CGFloat, screenMidY: CGFloat) -> some View {
-    modifier(LaunchHandoffBird(progress: progress, screenMidY: screenMidY))
+  /// Pass `active: false` when presented modally so `RealityView` is never
+  /// wrapped in a no-op `.visualEffect` compositing pass.
+  func launchHandoffBird(active: Bool = true, progress: CGFloat, screenMidY: CGFloat) -> some View {
+    modifier(ConditionalLaunchHandoffBird(active: active, progress: progress, screenMidY: screenMidY))
   }
 }

@@ -25,9 +25,13 @@ import argparse
 import math
 import os
 import re
+import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
+import zlib
 from collections import defaultdict
 
 import bmesh
@@ -391,6 +395,9 @@ def build_lune_eyelid(
             face.smooth = True
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    # Pre-triangulate BEFORE baking custom split normals so Blender 5.2.3's USD exporter
+    # never re-indexes/scrambles custom loop normals during export!
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -822,6 +829,274 @@ def build_split_beak(beak_orig, head_bvh: BVHTree, mat_beak, mat_mouth, mat_tong
     return upper, lower, throat
 
 
+def _write_png_rgb_u8(path: str, arr_u8: np.ndarray) -> None:
+    """Write a top-down (H, W, 3) uint8 array as a true 24-bit sRGB PNG (no alpha)."""
+    h, w, c = arr_u8.shape
+    if c != 3:
+        raise ValueError(f"Expected 3 channels, got {c}")
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    raw = b"".join(b"\x00" + arr_u8[y].tobytes() for y in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"sRGB", b"\x00")
+        + _chunk(b"IDAT", zlib.compress(raw, level=9))
+        + _chunk(b"IEND", b"")
+    )
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def rebuild_head_quadsphere_and_bake(head_ob, n_subdiv: int = 32, tex_w: int = 2048, tex_h: int = 1024) -> str:
+    """Replace UV-sphere Head (which has 192-valence poles that tear under UNSUBDIV) with a
+    completely pole-free equal-angle spherified quad-sphere projected onto the original Head
+    BVH, unwrapped as 2 seamless Lambert-azimuthal hemisphere discs (equator seam strictly
+    inside the solid uniform matte-grey region), and rebake a crisp 2x2 supersampled
+    `catbird_head_color.png` directly from the original mesh & texture.
+
+    Returns the temporary directory holding the baked `catbird_head_color.png` (caller
+    cleans up after USDZ export).
+    """
+    if n_subdiv % 2 != 0:
+        raise ValueError("n_subdiv must be even so cube equator splits hemispheres cleanly")
+
+    orig_me = head_ob.data
+    hv = np.array([v.co[:] for v in orig_me.vertices])
+    center = Vector((hv.min(axis=0) + hv.max(axis=0)) / 2.0)
+
+    # Triangulate a temporary BMesh copy of original Head so every BVH face hit has exact triangle UVs
+    bm_orig = bmesh.new()
+    bm_orig.from_mesh(orig_me)
+    bmesh.ops.triangulate(bm_orig, faces=bm_orig.faces[:])
+    bm_orig.faces.ensure_lookup_table()
+    orig_uv_layer = bm_orig.loops.layers.uv.active
+    bvh_orig = BVHTree.FromBMesh(bm_orig)
+
+    # Read original catbird_head_color.png raw sRGB pixels (Blender bottom-up: row 0 = v=0, row H-1 = v=1)
+    mat_head = bpy.data.materials["CatbirdHead"]
+    tex_node = next(n for n in mat_head.node_tree.nodes if n.type == "TEX_IMAGE")
+    orig_img = tex_node.image
+    orig_img.colorspace_settings.name = "Non-Color"
+    ow, oh = orig_img.size
+    och = orig_img.channels
+    src_arr = np.array(orig_img.pixels[:], dtype=np.float32).reshape((oh, ow, och))[:, :, :3] * 255.0
+    orig_img.colorspace_settings.name = "sRGB"
+
+    grey_rgb = np.round(src_arr[0, :, :].mean(axis=0)).astype(np.float32)  # ~[203, 203, 203]
+    cap_rgb = np.round(src_arr[-1, :, :].mean(axis=0)).astype(np.float32)  # ~[56, 56, 56]
+
+    # 1. Build equal-angle spherified cube-sphere (ZERO poles: only valence-3 corners & valence-4 grid)
+    faces_spec = [
+        ("+Z", Vector((0, 0, 1)), Vector((1, 0, 0)), Vector((0, 1, 0))),
+        ("-Z", Vector((0, 0, -1)), Vector((1, 0, 0)), Vector((0, -1, 0))),
+        ("+X", Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))),
+        ("-X", Vector((-1, 0, 0)), Vector((0, -1, 0)), Vector((0, 0, 1))),
+        ("+Y", Vector((0, 1, 0)), Vector((-1, 0, 0)), Vector((0, 0, 1))),
+        ("-Y", Vector((0, -1, 0)), Vector((1, 0, 0)), Vector((0, 0, 1))),
+    ]
+    angles = [math.tan(math.pi * 0.25 * (2.0 * i / n_subdiv - 1.0)) for i in range(n_subdiv + 1)]
+
+    # 2-island Lambert azimuthal equal-area atlas inside 2048x1024:
+    #   Island 1 (Upper hemisphere, entire cap + forehead): center (0.25, 0.50), r_u=0.22, r_v=0.44
+    #   Island 2 (Lower hemisphere, solid matte grey chin): center (0.75, 0.50), r_u=0.22, r_v=0.44
+    r_u, r_v = 0.22, 0.44
+
+    def hemi_uv(d: Vector, is_upper: bool) -> tuple[float, float]:
+        dz = max(0.0, d.z) if is_upper else max(0.0, -d.z)
+        rho = math.sqrt(max(0.0, 1.0 - dz))
+        r_xy = math.hypot(d.x, d.y)
+        cx, cy = (d.x / r_xy, d.y / r_xy) if r_xy > 1e-12 else (0.0, 0.0)
+        u_c = 0.25 if is_upper else 0.75
+        return (u_c + r_u * rho * cx, 0.50 + r_v * rho * cy)
+
+    bm = bmesh.new()
+    vert_map: dict[tuple[float, float, float], bmesh.types.BMVert] = {}
+    dir_map: dict[bmesh.types.BMVert, Vector] = {}
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+
+    def get_vert(cube_p: Vector):
+        d = cube_p.normalized()
+        key = (round(d.x, 6), round(d.y, 6), round(d.z, 6))
+        existing = vert_map.get(key)
+        if existing is not None:
+            return existing
+        hit, _, _, _ = bvh_orig.ray_cast(center, d)
+        if hit is None:
+            hit, _, _, _ = bvh_orig.find_nearest(center + d * 0.1)
+        v = bm.verts.new(hit)
+        vert_map[key] = v
+        dir_map[v] = d
+        return v
+
+    for fname, nrm, u_ax, v_ax in faces_spec:
+        grid = []
+        for j in range(n_subdiv + 1):
+            sv = angles[j]
+            row = [get_vert(nrm + u_ax * angles[i] + v_ax * sv) for i in range(n_subdiv + 1)]
+            grid.append(row)
+        for j in range(n_subdiv):
+            is_upper = True if fname == "+Z" else (False if fname == "-Z" else (j >= n_subdiv // 2))
+            for i in range(n_subdiv):
+                face = bm.faces.new((grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]))
+                face.smooth = True
+                for loop in face.loops:
+                    loop[uv_layer].uv = hemi_uv(dir_map[loop.vert], is_upper)
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.verts.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+
+    # Topology & accuracy self-checks
+    non_man = sum(1 for e in bm.edges if len(e.link_faces) != 2)
+    max_val = max(len(v.link_faces) for v in bm.verts)
+    max_v_dev = max(bvh_orig.find_nearest(v.co)[3] for v in bm.verts)
+    max_f_dev = max(bvh_orig.find_nearest(f.calc_center_median())[3] for f in bm.faces)
+    torn_uv = sum(
+        1
+        for f in bm.faces
+        if (max(l[uv_layer].uv.x for l in f.loops) - min(l[uv_layer].uv.x for l in f.loops)) > 0.15
+    )
+    print(
+        f"  QUAD-SPHERE Head (N={n_subdiv}): verts={len(bm.verts)} quads={len(bm.faces)} "
+        f"max_val={max_val} non_manifold={non_man} torn_uv={torn_uv} "
+        f"max_vert_dev={max_v_dev:.6f}m max_chord_dev={max_f_dev:.6f}m"
+    )
+    if non_man != 0 or max_val > 4 or torn_uv != 0:
+        raise RuntimeError(f"Quad-sphere Head invariant failed: non_man={non_man} max_val={max_val} torn_uv={torn_uv}")
+
+    new_me = bpy.data.meshes.new("Head_quadsphere")
+    bm.to_mesh(new_me)
+    bm.free()
+    new_me.materials.append(mat_head)
+
+    # 2. Bake 2048x1024 crisp cap texture directly from original Head BVH + original catbird_head_color.png
+    #    Bottom-up array (py=0 -> v=0, py=tex_h-1 -> v=1), initialized everywhere to exact solid grey!
+    out_img = np.empty((tex_h, tex_w, 3), dtype=np.float32)
+    out_img[:, :] = grey_rgb
+
+    def sample_orig_uv(u_o: float, v_o: float) -> np.ndarray:
+        x = (u_o % 1.0) * (ow - 1)
+        y = max(0.0, min(1.0, v_o)) * (oh - 1)
+        x0 = int(math.floor(x))
+        y0 = int(math.floor(y))
+        x1 = (x0 + 1) % ow
+        y1 = min(oh - 1, y0 + 1)
+        fx, fy = x - x0, y - y0
+        c00 = src_arr[y0, x0]
+        c10 = src_arr[y0, x1]
+        c01 = src_arr[y1, x0]
+        c11 = src_arr[y1, x1]
+        return (c00 * (1.0 - fx) + c10 * fx) * (1.0 - fy) + (c01 * (1.0 - fx) + c11 * fx) * fy
+
+    def sample_upper_uv(u: float, v: float) -> np.ndarray:
+        nx = (u - 0.25) / r_u
+        ny = (v - 0.50) / r_v
+        rho2 = nx * nx + ny * ny
+        if rho2 >= 0.96:
+            return grey_rgb
+        dz = 1.0 - rho2
+        sc = math.sqrt(max(0.0, 2.0 - rho2))
+        d = Vector((nx * sc, ny * sc, dz))
+        hit, _, fidx, _ = bvh_orig.ray_cast(center, d)
+        if hit is None:
+            return grey_rgb
+        f = bm_orig.faces[fidx]
+        l0, l1, l2 = f.loops[0], f.loops[1], f.loops[2]
+        p0, p1, p2 = l0.vert.co, l1.vert.co, l2.vert.co
+        v0, v1, v2 = p1 - p0, p2 - p0, hit - p0
+        d00 = v0.dot(v0)
+        d01 = v0.dot(v1)
+        d11 = v1.dot(v1)
+        d20 = v2.dot(v0)
+        d21 = v2.dot(v1)
+        denom = d00 * d11 - d01 * d01
+        if abs(denom) < 1e-14:
+            uv = l0[orig_uv_layer].uv
+        else:
+            wb = (d11 * d20 - d01 * d21) / denom
+            wc = (d00 * d21 - d01 * d20) / denom
+            wa = 1.0 - wb - wc
+            uv0, uv1, uv2 = l0[orig_uv_layer].uv, l1[orig_uv_layer].uv, l2[orig_uv_layer].uv
+            uv = uv0 * wa + uv1 * wb + uv2 * wc
+        return sample_orig_uv(uv.x, uv.y)
+
+    # Fast 2-pass 8x8 adaptive block bake with 2x2 supersampling along the cap boundary!
+    blk = 8
+    x_min = max(0, int(math.floor((0.25 - r_u - 0.01) * tex_w)) // blk * blk)
+    x_max = min(tex_w, int(math.ceil((0.25 + r_u + 0.01) * tex_w)))
+    y_min = max(0, int(math.floor((0.50 - r_v - 0.01) * tex_h)) // blk * blk)
+    y_max = min(tex_h, int(math.ceil((0.50 + r_v + 0.01) * tex_h)))
+
+    ss_blocks = 0
+    for by in range(y_min, y_max, blk):
+        by1 = min(tex_h, by + blk)
+        for bx in range(x_min, x_max, blk):
+            bx1 = min(tex_w, bx + blk)
+            probes = [
+                sample_upper_uv((bx + 0.5) / tex_w, (by + 0.5) / tex_h),
+                sample_upper_uv((bx1 - 0.5) / tex_w, (by + 0.5) / tex_h),
+                sample_upper_uv((bx + 0.5) / tex_w, (by1 - 0.5) / tex_h),
+                sample_upper_uv((bx1 - 0.5) / tex_w, (by1 - 0.5) / tex_h),
+                sample_upper_uv((0.5 * (bx + bx1)) / tex_w, (0.5 * (by + by1)) / tex_h),
+            ]
+            lums = [float(p.mean()) for p in probes]
+            if max(lums) <= cap_rgb.mean() + 0.6:
+                out_img[by:by1, bx:bx1] = cap_rgb
+            elif min(lums) >= grey_rgb.mean() - 0.6:
+                out_img[by:by1, bx:bx1] = grey_rgb
+            else:
+                ss_blocks += 1
+                for py in range(by, by1):
+                    v_a = (py + 0.25) / tex_h
+                    v_b = (py + 0.75) / tex_h
+                    for px in range(bx, bx1):
+                        u_a = (px + 0.25) / tex_w
+                        u_b = (px + 0.75) / tex_w
+                        c = 0.25 * (
+                            sample_upper_uv(u_a, v_a)
+                            + sample_upper_uv(u_b, v_a)
+                            + sample_upper_uv(u_a, v_b)
+                            + sample_upper_uv(u_b, v_b)
+                        )
+                        out_img[py, px] = c
+
+    bm_orig.free()
+
+    # Verify crown center is 100% solid uniform cap charcoal (ZERO white dot!)
+    # and entire Island 2 (under-chin) is 100% solid uniform grey (ZERO pinch/seam!)
+    crown_patch = out_img[tex_h // 2 - 40 : tex_h // 2 + 40, tex_w // 4 - 40 : tex_w // 4 + 40]
+    chin_half = out_img[:, tex_w // 2 :]
+    crown_err = float(np.abs(crown_patch - cap_rgb).max())
+    chin_err = float(np.abs(chin_half - grey_rgb).max())
+    print(f"  BAKED HEAD TEX ({tex_w}x{tex_h}, {ss_blocks} SS boundary blocks): crown_max_err={crown_err:.3f} chin_max_err={chin_err:.3f}")
+    if crown_err > 1.0 or chin_err > 0.5:
+        raise RuntimeError(f"Baked head texture uniformity check failed: crown={crown_err}, chin={chin_err}")
+
+    # Flip to top-down for PNG write
+    out_u8_top = np.clip(np.round(out_img[::-1]), 0, 255).astype(np.uint8)
+    tmp_dir = tempfile.mkdtemp(prefix="catbird_head_tex_")
+    baked_path = os.path.join(tmp_dir, "catbird_head_color.png")
+    _write_png_rgb_u8(baked_path, out_u8_top)
+    print(f"  BAKED HEAD PNG: {baked_path} ({os.path.getsize(baked_path):,} bytes)")
+
+    # Bind new image into CatbirdHead material and swap Head mesh datablock cleanly
+    new_img = bpy.data.images.load(baked_path, check_existing=False)
+    new_img.name = "catbird_head_color_baked"
+    new_img.colorspace_settings.name = "sRGB"
+    tex_node.image = new_img
+
+    head_ob.data = new_me
+    bpy.data.meshes.remove(orig_me)
+    head_ob.data.name = "Head"
+    return tmp_dir
+
+
 def build_rig_scene(source_blend: str = DEFAULT_SOURCE_BLEND, optimize: bool = True) -> dict:
     """Open the read-only source blend, construct the full v5 articulated rig at origin,
     optionally apply runtime mesh optimization (Head UNSUBDIV x2 + 57-vert glints),
@@ -1009,15 +1284,33 @@ def build_rig_scene(source_blend: str = DEFAULT_SOURCE_BLEND, optimize: bool = T
     catbird.rotation_mode = "QUATERNION"
     catbird.rotation_quaternion = (1, 0, 0, 0)
 
+    temp_dirs: list[str] = []
+
     if optimize:
-        # Optimize Head (18,242 -> 4,610 verts, max chord dev 0.21mm = 0.10% height)
-        mod = head.modifiers.new("Unsub", "DECIMATE")
-        mod.decimate_type = "UNSUBDIV"
-        mod.iterations = 2
-        bpy.ops.object.select_all(action="DESELECT")
-        head.select_set(True)
-        bpy.context.view_layer.objects.active = head
-        bpy.ops.object.modifier_apply(modifier="Unsub")
+        # Replace UV-sphere Head with pole-free equal-angle quad-sphere (N=28 -> 4,706 verts,
+        # 9,408 tris, ZERO poles, ZERO torn UVs) + crisp 2x2 supersampled cap texture bake!
+        tmp_tex_dir = rebuild_head_quadsphere_and_bake(head, n_subdiv=28, tex_w=2048, tex_h=1024)
+        temp_dirs.append(tmp_tex_dir)
+
+        # Re-verify all eyelid/squint rest-pose clearance against the new quad-sphere Head BVH
+        bm_q = bmesh.new()
+        bm_q.from_mesh(head.data)
+        bvh_q = BVHTree.FromBMesh(bm_q)
+        for side in ("L", "R"):
+            sock = rig_parts[f"socket_{side}"]
+            m_sock = Matrix.Translation(sock.location) @ sock.rotation_quaternion.to_matrix().to_4x4()
+            for key in (f"lid_u_{side}", f"lid_l_{side}", f"squint_{side}"):
+                part = rig_parts[key]
+                max_sd = max(
+                    (m_sock @ v.co - bvh_q.find_nearest(m_sock @ v.co)[0]).dot(
+                        bvh_q.find_nearest(m_sock @ v.co)[1]
+                    )
+                    for v in part.data.vertices
+                )
+                print(f"  QUAD-HEAD REST CHECK {part.name:11}: max_sd = {max_sd:+.6f} (must be < 0)")
+                if max_sd >= 0.0:
+                    raise RuntimeError(f"{part.name} protrudes outside quad-sphere Head: {max_sd:+.6f}")
+        bm_q.free()
 
         # Optimize Glints (769 -> 57 verts each, preserving +0.28mm concentric lift)
         for gname in ("EyeLGlint", "EyeLGlint2", "EyeRGlint", "EyeRGlint2"):
@@ -1026,6 +1319,26 @@ def build_rig_scene(source_blend: str = DEFAULT_SOURCE_BLEND, optimize: bool = T
             rebuild_glint_lowpoly(gob, r_eye=0.040818, lift=0.000280, seg=28, rings=2)
             bpy.data.meshes.remove(old_me)
             gob.data.name = gname
+
+        # Pre-triangulate every mesh cleanly in BMesh (preserving UVs, materials, and smooth
+        # shading; LidUpper/LidLower are already pre-triangulated before custom normal bake).
+        # This guarantees pure native triangles for iOS Metal GPU WITHOUT invoking Blender 5.2.3's
+        # `triangulate_meshes=True` USD export path (which scrambles custom split normals).
+        def _triangulate_tree(ob):
+            if ob.type == "MESH" and not getattr(ob.data, "has_custom_normals", False):
+                if any(len(p.vertices) != 3 for p in ob.data.polygons):
+                    bm_t = bmesh.new()
+                    bm_t.from_mesh(ob.data)
+                    bmesh.ops.triangulate(bm_t, faces=bm_t.faces[:])
+                    bm_t.to_mesh(ob.data)
+                    bm_t.free()
+                    ob.data.update()
+            for ch in ob.children:
+                _triangulate_tree(ch)
+
+        _triangulate_tree(catbird)
+
+    rig_parts["_temp_dirs"] = temp_dirs
 
     # Guarantee 1:1 Xform/Mesh datablock naming and clean parent inverses
     for ob in bpy.data.objects:
@@ -1122,7 +1435,28 @@ def verify_usdz(usdz_path: str) -> None:
     # Verify custom normals survived on LidUpperL
     if not re.search(r'def Mesh "LidUpperL".*?normal3f\[\] normals = \[', out, re.S):
         raise RuntimeError("LidUpperL custom normals missing from USDZ!")
-    print("  USDZ contract check PASSED: 23 Xforms (Root + Catbird + 21 child/mesh prims), 8 materials, 0 DomeLights, custom lid normals verified.")
+
+    # Verify pure triangle topology across ALL 16 meshes (zero quads/n-gons for iOS Metal GPU)
+    for mname in sorted(meshes):
+        m_counts = re.search(rf'def Mesh "{re.escape(mname)}".*?int\[\] faceVertexCounts = \[(.*?)\]', out, re.S)
+        if not m_counts:
+            raise RuntimeError(f"{mname} faceVertexCounts missing from USDZ!")
+        unique_counts = {c.strip() for c in m_counts.group(1).split(",") if c.strip()}
+        if unique_counts != {"3"}:
+            raise RuntimeError(f"Expected pure triangle mesh {mname}, found faceVertexCounts={unique_counts}")
+
+    print(
+        "  USDZ contract check PASSED: 23 Xforms (Root + Catbird + 21 child/mesh prims), "
+        "8 materials, 0 DomeLights, all 16 meshes pure-triangle, custom lid normals verified."
+    )
+
+    if os.path.exists("/usr/bin/usdchecker"):
+        res = subprocess.run(["/usr/bin/usdchecker", "-v", usdz_path], capture_output=True, text=True)
+        print("  usdchecker -v output:")
+        for line in (res.stdout + res.stderr).splitlines():
+            print("    " + line)
+        if res.returncode != 0:
+            raise RuntimeError(f"usdchecker -v failed with exit code {res.returncode}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -1169,13 +1503,21 @@ def main() -> None:
         gr = np.linalg.norm(gv, axis=1)
         print(f"  RADIUS CHECK {gname:11}: r={gr.min():.6f}..{gr.max():.6f} (lift={gr.mean() - 0.040818:+.6f}m)")
 
-    if args.save_blend:
-        os.makedirs(os.path.dirname(os.path.abspath(args.save_blend)), exist_ok=True)
-        bpy.ops.wm.save_as_mainfile(filepath=args.save_blend)
-        print(f"SAVED BLEND: {args.save_blend}")
+    try:
+        if args.save_blend:
+            for img in bpy.data.images:
+                if img.name == "catbird_head_color_baked":
+                    img.pack()
+            os.makedirs(os.path.dirname(os.path.abspath(args.save_blend)), exist_ok=True)
+            bpy.ops.wm.save_as_mainfile(filepath=args.save_blend)
+            print(f"SAVED BLEND: {args.save_blend}")
 
-    export_usdz(args.output, rig["catbird"])
-    verify_usdz(args.output)
+        export_usdz(args.output, rig["catbird"])
+        verify_usdz(args.output)
+    finally:
+        for td in rig.get("_temp_dirs", []):
+            if os.path.isdir(td):
+                shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

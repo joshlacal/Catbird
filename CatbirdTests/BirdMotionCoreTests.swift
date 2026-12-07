@@ -379,4 +379,38 @@ struct BirdMotionCoreTests {
     #expect(BirdMood.allCases == [.neutral, .curious, .thinking, .sleepy])
     #expect(BirdEmote.allCases == [.greet, .happy(), .poke()])
   }
+
+  @Test("Pausing freezes clock and preserves BirdPose.rest before wake without backlog on resume")
+  func pauseFreezesClockAndPreservesInitialRest() {
+    var core = BirdMotionCore(role: .companion, seed: 55)
+    #expect(core.lastPose == .rest)
+
+    // Paused while backgrounded/off-screen before wake keeps exact rest pose and clock == 0
+    core.isPaused = true
+    for _ in 0..<600 {
+      let (pose, effects) = core.step(delta: 1.0 / 60.0)
+      #expect(pose == .rest)
+      #expect(effects.deferredFeedback == nil)
+    }
+    #expect(core.clock == 0)
+
+    // Resume and wake, advance briefly, then pause mid-animation: pose & clock stay frozen
+    core.isPaused = false
+    core.wake()
+    for _ in 0..<90 {
+      _ = core.step(delta: 1.0 / 60.0)
+    }
+    let frozenClock = core.clock
+    let frozenPose = core.lastPose
+    #expect(frozenClock > 1.0)
+
+    core.isPaused = true
+    for _ in 0..<1800 { // 30 s paused must NOT advance into auto-sleepy loaf or move clock
+      let (pose, effects) = core.step(delta: 1.0 / 60.0)
+      #expect(pose == frozenPose)
+      #expect(effects.deferredFeedback == nil)
+    }
+    #expect(core.clock == frozenClock)
+    #expect(!core.isAutoSleepyLoaf)
+  }
 }
