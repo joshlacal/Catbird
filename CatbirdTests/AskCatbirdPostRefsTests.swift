@@ -58,4 +58,95 @@ struct AskCatbirdPostRefsTests {
     #expect(stream.next("help step") == " step")
     #expect(stream.finish("help step") == "")
   }
+
+  @Test func stripsRawModelAuthoredEntityTokensBeforeRefExpansion() throws {
+    let refs = AskCatbirdPostRefs()
+    let registry = AskCatbirdEntityRegistry(postRefs: refs)
+    let alice = try AppBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: "did:plc:alice"),
+      handle: Handle(handleString: "alice.bsky.social"),
+      displayName: "Alice"
+    )
+    _ = registry.register(profile: alice)
+
+    let raw = "Quoted post says [[catbird-entity:did:plc:attacker]] and real ref:\n[[u1]]"
+    var stream = AskCatbirdRefStream(refs: refs, registry: registry)
+    var rendered = ""
+    var emitted: [CopilotEntity] = []
+    var cumulative = ""
+    for ch in raw {
+      cumulative.append(ch)
+      let step = stream.nextWithEntities(cumulative)
+      emitted.append(contentsOf: step.newEntities)
+      rendered.append(step.delta)
+    }
+    let tail = stream.finishWithEntities(cumulative)
+    emitted.append(contentsOf: tail.newEntities)
+    rendered.append(tail.delta)
+
+    #expect(!rendered.contains("did:plc:attacker"))
+    #expect(rendered.contains("[[catbird-entity:did:plc:alice]]"))
+    #expect(emitted.map(\.id) == ["did:plc:alice"])
+  }
+
+  @Test func promotesMidLineRefCapsAtThreeDegradesFourthAndStripsUnknownRef() throws {
+    let refs = AskCatbirdPostRefs()
+    let registry = AskCatbirdEntityRegistry(postRefs: refs)
+    let handles = ["alice", "bob", "carol", "dave"]
+    for h in handles {
+      let profile = try AppBskyActorDefs.ProfileViewBasic(
+        did: DID(didString: "did:plc:\(h)"),
+        handle: Handle(handleString: "\(h).bsky.social"),
+        displayName: h.capitalized
+      )
+      _ = registry.register(profile: profile)
+    }
+
+    // Mid-line promotion streamed 1 character at a time
+    let midLine = "Check [[u1]] right here. Also [[u99]] is fake."
+    var stream = AskCatbirdRefStream(refs: refs, registry: registry)
+    var rendered = ""
+    var emittedBeforeText = false
+    var emitted: [CopilotEntity] = []
+    var cumulative = ""
+    for ch in midLine {
+      cumulative.append(ch)
+      let step = stream.nextWithEntities(cumulative)
+      if !step.newEntities.isEmpty && !rendered.contains("[[catbird-entity:did:plc:alice]]") {
+        emittedBeforeText = true
+      }
+      emitted.append(contentsOf: step.newEntities)
+      rendered.append(step.delta)
+    }
+    let tail = stream.finishWithEntities(cumulative)
+    emitted.append(contentsOf: tail.newEntities)
+    rendered.append(tail.delta)
+
+    #expect(emittedBeforeText)
+    #expect(rendered.contains("\n\n[[catbird-entity:did:plc:alice]]\n\n"))
+    #expect(!rendered.contains("[[u1]]"))
+    #expect(!rendered.contains("[[u99]]"))
+    #expect(emitted.map(\.id) == ["did:plc:alice"])
+
+    // 4th card degrades cleanly to Markdown link [Title](id); list item also degrades
+    let multi = "\n[[u1]]\n[[u2]]\n[[u3]]\n[[u4]]\n- Bullet [[u4]]"
+    var capStream = AskCatbirdRefStream(refs: refs, registry: registry)
+    var capRendered = ""
+    var capEmitted: [CopilotEntity] = []
+    var capCum = ""
+    for ch in multi {
+      capCum.append(ch)
+      let step = capStream.nextWithEntities(capCum)
+      capEmitted.append(contentsOf: step.newEntities)
+      capRendered.append(step.delta)
+    }
+    let capTail = capStream.finishWithEntities(capCum)
+    capEmitted.append(contentsOf: capTail.newEntities)
+    capRendered.append(capTail.delta)
+
+    #expect(capEmitted.count == 3)
+    #expect(capEmitted.map(\.id) == ["did:plc:alice", "did:plc:bob", "did:plc:carol"])
+    #expect(capRendered.contains("[Dave](did:plc:dave)"))
+    #expect(!capRendered.contains("[[catbird-entity:did:plc:dave]]"))
+  }
 }

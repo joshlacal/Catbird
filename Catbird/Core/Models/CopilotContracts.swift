@@ -480,6 +480,116 @@ struct AskCatbirdContextPreview: Equatable, Sendable {
     }
 }
 
+/// Preserved non-negated `(src, val)` moderation label tuple used to conceal
+/// avatars pre-fetch (`CatbirdAvatar(..., labels:)`) and re-evaluate thumbnails.
+struct CopilotModerationLabel: Codable, Hashable, Sendable {
+    let src: String
+    let val: String
+}
+
+/// Verified Bluesky entity snapshot populated strictly from Petrel read-tool outputs
+/// or attached `CopilotContext` — never from model prose or `WebPageFetchTool`.
+struct CopilotEntity: Codable, Hashable, Identifiable, Sendable {
+    enum Kind: String, Codable, Hashable, Sendable {
+        case post
+        case profile
+        case feed
+        case list
+        case starterPack
+    }
+
+    struct Metrics: Codable, Hashable, Sendable {
+        var followersCount: Int?
+        var likeCount: Int?
+        var replyCount: Int?
+        var repostCount: Int?
+        var memberCount: Int?
+
+        init(
+            followersCount: Int? = nil,
+            likeCount: Int? = nil,
+            replyCount: Int? = nil,
+            repostCount: Int? = nil,
+            memberCount: Int? = nil
+        ) {
+            self.followersCount = followersCount
+            self.likeCount = likeCount
+            self.replyCount = replyCount
+            self.repostCount = repostCount
+            self.memberCount = memberCount
+        }
+    }
+
+    struct ViewerState: Codable, Hashable, Sendable {
+        var following: Bool?
+        var bookmarked: Bool?
+        var liked: Bool?
+        var isCuratedList: Bool?
+
+        init(
+            following: Bool? = nil,
+            bookmarked: Bool? = nil,
+            liked: Bool? = nil,
+            isCuratedList: Bool? = nil
+        ) {
+            self.following = following
+            self.bookmarked = bookmarked
+            self.liked = liked
+            self.isCuratedList = isCuratedList
+        }
+    }
+
+    let id: String
+    let kind: Kind
+    var ref: String?
+    var cid: String?
+    var title: String
+    var subtitle: String?
+    var summary: String?
+    var avatarURL: URL?
+    var thumbnailURL: URL?
+    var authorDID: String?
+    var authorHandle: String?
+    var createdAt: Date?
+    var metrics: Metrics?
+    var viewerState: ViewerState?
+    var moderationLabels: [CopilotModerationLabel]?
+
+    init(
+        id: String,
+        kind: Kind,
+        ref: String? = nil,
+        cid: String? = nil,
+        title: String,
+        subtitle: String? = nil,
+        summary: String? = nil,
+        avatarURL: URL? = nil,
+        thumbnailURL: URL? = nil,
+        authorDID: String? = nil,
+        authorHandle: String? = nil,
+        createdAt: Date? = nil,
+        metrics: Metrics? = nil,
+        viewerState: ViewerState? = nil,
+        moderationLabels: [CopilotModerationLabel]? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.ref = ref
+        self.cid = cid
+        self.title = title
+        self.subtitle = subtitle
+        self.summary = summary
+        self.avatarURL = avatarURL
+        self.thumbnailURL = thumbnailURL
+        self.authorDID = authorDID
+        self.authorHandle = authorHandle
+        self.createdAt = createdAt
+        self.metrics = metrics
+        self.viewerState = viewerState
+        self.moderationLabels = moderationLabels
+    }
+}
+
 struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     enum Role: String, Codable, Sendable { case user, assistant }
     let id: UUID
@@ -494,6 +604,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     var proposalOutcome: String?
     var selectedImageID: String?
     var researchSteps: [CopilotToolActivity]?
+    var entities: [CopilotEntity]?
 
     init(
         id: UUID = UUID(),
@@ -507,7 +618,8 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         evidence: [CopilotEvidence]? = nil,
         proposalOutcome: String? = nil,
         selectedImageID: String? = nil,
-        researchSteps: [CopilotToolActivity]? = nil
+        researchSteps: [CopilotToolActivity]? = nil,
+        entities: [CopilotEntity]? = nil
     ) {
         self.id = id
         self.role = role
@@ -521,6 +633,7 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         self.proposalOutcome = proposalOutcome
         self.selectedImageID = selectedImageID
         self.researchSteps = researchSteps
+        self.entities = entities
     }
 }
 
@@ -533,6 +646,7 @@ enum CopilotTurnEvent: Sendable {
     case route(CopilotModelRoute)
     case contextTrimmed(CopilotContextTrim)
     case toolActivity(CopilotToolActivity)
+    case entity(CopilotEntity)
     case completed
     case failed(String)
 }

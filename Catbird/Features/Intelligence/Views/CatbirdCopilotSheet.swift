@@ -828,6 +828,9 @@ struct CatbirdCopilotSheet: View {
                                 turns[turnIndex].researchSteps = persisted
                             }
 
+                        case .entity:
+                            break
+
                         case .completed:
                             if !deltaBuffer.isEmpty {
                                 turns[turnIndex].text.append(deltaBuffer)

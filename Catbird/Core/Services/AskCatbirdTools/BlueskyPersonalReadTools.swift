@@ -241,7 +241,8 @@ enum AskCatbirdPersonalToolSupport {
     _ notifications: [AppBskyNotificationListNotifications.Notification],
     unreadOnly: Bool,
     limit: Int,
-    refs: AskCatbirdPostRefs?
+    refs: AskCatbirdPostRefs?,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) -> (text: String, count: Int, sources: [CopilotSource]) {
     let visible = notifications.filter { item in
       !isMutedOrBlocked(item.author) && (!unreadOnly || !item.isRead)
@@ -253,6 +254,7 @@ enum AskCatbirdPersonalToolSupport {
     var sources: [CopilotSource] = []
     for item in slice {
       let handle = item.author.handle.description
+      let authorEntity = entityRegistry?.register(profile: item.author)
       var row: [String: Any] = [
         "reason": item.reason,
         "isRead": item.isRead,
@@ -260,6 +262,7 @@ enum AskCatbirdPersonalToolSupport {
         "authorHandle": "@\(handle)",
         "authorDID": item.author.did.didString()
       ]
+      if let authorRef = authorEntity?.ref { row["authorRef"] = authorRef }
       if let displayName = item.author.displayName, !displayName.isEmpty {
         row["authorName"] = ToolFormatter.sanitize(displayName, limit: 80)
       }
@@ -334,7 +337,8 @@ enum AskCatbirdPersonalToolSupport {
   static func formatCuratedLists(
     _ lists: [AppBskyGraphDefs.ListView],
     accountDID: String,
-    limit: Int
+    limit: Int,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) throws -> (text: String, count: Int, sources: [CopilotSource]) {
     let curated = filterCuratedLists(lists)
     let excludedCount = lists.count - curated.count
@@ -345,12 +349,14 @@ enum AskCatbirdPersonalToolSupport {
     for list in slice {
       let uri = list.uri.uriString()
       let creatorHandle = list.creator.handle.description
+      let entity = entityRegistry?.register(list: list)
       var row: [String: Any] = [
         "id": uri,
         "name": ToolFormatter.sanitize(list.name, limit: 80),
         "creator": "@\(creatorHandle)",
         "isOwnedByViewer": list.creator.did.didString() == accountDID
       ]
+      if let ref = entity?.ref { row["ref"] = ref }
       if let count = list.listItemCount { row["memberCount"] = count }
       if let desc = list.description, !desc.isEmpty {
         row["description"] = ToolFormatter.sanitize(desc, limit: 160)
@@ -369,11 +375,13 @@ enum AskCatbirdPersonalToolSupport {
 
   static func formatListMembers(
     _ output: AppBskyGraphGetList.Output,
-    limit: Int
+    limit: Int,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) throws -> (text: String, count: Int, sources: [CopilotSource]) {
     guard isCuratedList(output.list) else {
       throw BlueskyAgentError.emptyResult("list (moderation and reference lists are excluded from Ask Catbird)")
     }
+    let listEntity = entityRegistry?.register(list: output.list)
     let listURI = output.list.uri.uriString()
     let visibleItems = output.items.filter { !isMutedOrBlocked($0.subject) }
     let slice = Array(visibleItems.prefix(max(1, limit)))
@@ -385,10 +393,12 @@ enum AskCatbirdPersonalToolSupport {
     for item in slice {
       let profile = item.subject
       let handle = profile.handle.description
+      let memberEntity = entityRegistry?.register(profile: profile)
       var entry: [String: Any] = [
         "did": profile.did.didString(),
         "handle": "@\(handle)"
       ]
+      if let ref = memberEntity?.ref { entry["ref"] = ref }
       if let name = profile.displayName, !name.isEmpty {
         entry["displayName"] = ToolFormatter.sanitize(name, limit: 80)
       }
@@ -408,6 +418,7 @@ enum AskCatbirdPersonalToolSupport {
       "name": ToolFormatter.sanitize(output.list.name, limit: 80),
       "creator": "@\(output.list.creator.handle.description)"
     ]
+    if let ref = listEntity?.ref { listHeader["ref"] = ref }
     if let count = output.list.listItemCount { listHeader["memberCount"] = count }
     if let desc = output.list.description, !desc.isEmpty {
       listHeader["description"] = ToolFormatter.sanitize(desc, limit: 200)
@@ -422,8 +433,10 @@ enum AskCatbirdPersonalToolSupport {
   }
 
   static func formatStarterPack(
-    _ pack: AppBskyGraphDefs.StarterPackView
+    _ pack: AppBskyGraphDefs.StarterPackView,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) -> (text: String, count: Int, sources: [CopilotSource]) {
+    let packEntity = entityRegistry?.register(starterPack: pack)
     let uri = pack.uri.uriString()
     let creatorHandle = pack.creator.handle.description
     var name = "Starter Pack"
@@ -449,11 +462,13 @@ enum AskCatbirdPersonalToolSupport {
       .map { item in
         let profile = item.subject
         let handle = profile.handle.description
+        let memberEntity = entityRegistry?.register(profile: profile)
         sources.append(CopilotSource(label: "Profile: @\(handle)", uri: profile.did.didString()))
         var entry: [String: Any] = [
           "did": profile.did.didString(),
           "handle": "@\(handle)"
         ]
+        if let ref = memberEntity?.ref { entry["ref"] = ref }
         if let displayName = profile.displayName, !displayName.isEmpty {
           entry["displayName"] = ToolFormatter.sanitize(displayName, limit: 80)
         }
@@ -465,12 +480,14 @@ enum AskCatbirdPersonalToolSupport {
 
     let feedEntries: [[String: Any]] = (pack.feeds ?? []).prefix(8).map { feed in
       let feedURI = feed.uri.uriString()
+      let feedEntity = entityRegistry?.register(feed: feed)
       sources.append(CopilotSource(label: "Feed: \(feed.displayName)", uri: feedURI))
       var entry: [String: Any] = [
         "uri": feedURI,
         "name": ToolFormatter.sanitize(feed.displayName, limit: 80),
         "creator": "@\(feed.creator.handle.description)"
       ]
+      if let ref = feedEntity?.ref { entry["ref"] = ref }
       if let likes = feed.likeCount { entry["likeCount"] = likes }
       return entry
     }
@@ -482,6 +499,7 @@ enum AskCatbirdPersonalToolSupport {
       "sampleMembers": sampleMembers,
       "feeds": feedEntries
     ]
+    if let ref = packEntity?.ref { payload["ref"] = ref }
     if let description { payload["description"] = description }
     if let listURI { payload["listURI"] = listURI }
     if let weekCount = pack.joinedWeekCount { payload["joinedWeekCount"] = weekCount }
@@ -492,13 +510,15 @@ enum AskCatbirdPersonalToolSupport {
 
   static func formatStarterPackList(
     _ packs: [AppBskyGraphDefs.StarterPackViewBasic],
-    limit: Int
+    limit: Int,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) -> (text: String, count: Int, sources: [CopilotSource]) {
     let slice = Array(packs.prefix(max(1, limit)))
     var rows: [[String: Any]] = []
     var sources: [CopilotSource] = []
 
     for pack in slice {
+      let packEntity = entityRegistry?.register(starterPack: pack)
       let uri = pack.uri.uriString()
       var name = "Starter Pack"
       var description: String?
@@ -514,6 +534,7 @@ enum AskCatbirdPersonalToolSupport {
         "name": name,
         "creator": "@\(pack.creator.handle.description)"
       ]
+      if let ref = packEntity?.ref { row["ref"] = ref }
       if let description { row["description"] = description }
       if let itemCount = pack.listItemCount { row["memberCount"] = itemCount }
       if let allTime = pack.joinedAllTimeCount { row["joinedAllTimeCount"] = allTime }
@@ -529,8 +550,10 @@ enum AskCatbirdPersonalToolSupport {
     subject: AppBskyActorDefs.ProfileView,
     profiles: [AppBskyActorDefs.ProfileView],
     mode: String,
-    limit: Int
+    limit: Int,
+    entityRegistry: AskCatbirdEntityRegistry? = nil
   ) -> (text: String, count: Int, sources: [CopilotSource]) {
+    _ = entityRegistry?.register(profile: subject)
     let visible = profiles.filter { !isMutedOrBlocked($0) }
     let slice = Array(visible.prefix(max(1, limit)))
     var sources: [CopilotSource] = []
@@ -538,10 +561,12 @@ enum AskCatbirdPersonalToolSupport {
 
     for profile in slice {
       let handle = profile.handle.description
+      let entity = entityRegistry?.register(profile: profile)
       var row: [String: Any] = [
         "did": profile.did.didString(),
         "handle": "@\(handle)"
       ]
+      if let ref = entity?.ref { row["ref"] = ref }
       if let name = profile.displayName, !name.isEmpty {
         row["displayName"] = ToolFormatter.sanitize(name, limit: 80)
       }
@@ -682,6 +707,7 @@ private extension ToolContext {
 
   func personalPostResult(_ posts: [AppBskyFeedDefs.PostView], header: String? = nil) async -> String {
     for post in posts {
+      _ = entityRegistry?.register(post: post)
       await recordSource(label: ToolFormatter.sourceLabel(post: post), uri: post.uri.uriString())
     }
     let body = AskCatbirdToolPostFormatter.list(posts, refs: postRefs)
@@ -804,7 +830,8 @@ struct NotificationsTool: Tool {
       notifications,
       unreadOnly: arguments.unreadOnly ?? false,
       limit: limit,
-      refs: context.postRefs
+      refs: context.postRefs,
+      entityRegistry: context.entityRegistry
     )
     await context.recordSources(formatted.sources)
     let count = formatted.count
@@ -989,7 +1016,8 @@ struct ListsTool: Tool {
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let actor: ATIdentifier
     if let raw = arguments.actor?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-      actor = try AskCatbirdIdentifiers.actor(raw)
+      let resolved = context.entityRegistry?.uri(forRef: raw) ?? raw
+      actor = try AskCatbirdIdentifiers.actor(resolved)
     } else {
       actor = try MyLikesTool.viewerActor(for: context.accountDID)
     }
@@ -1006,7 +1034,8 @@ struct ListsTool: Tool {
     let formatted = try AskCatbirdPersonalToolSupport.formatCuratedLists(
       lists,
       accountDID: context.accountDID,
-      limit: limit
+      limit: limit,
+      entityRegistry: context.entityRegistry
     )
     await context.recordSources(formatted.sources)
     let count = formatted.count
@@ -1054,7 +1083,8 @@ struct ListContentsTool: Tool {
   }
 
   func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
-    let uri = try AskCatbirdIdentifiers.list(arguments.list)
+    let resolvedList = context.entityRegistry?.uri(forRef: arguments.list) ?? arguments.list
+    let uri = try AskCatbirdIdentifiers.list(resolvedList)
     let limit = context.tieredItemLimit(arguments.limit, compact: 8, medium: 12, extended: 15)
     let mode = arguments.mode == "members" ? "members" : "posts"
 
@@ -1070,9 +1100,14 @@ struct ListContentsTool: Tool {
     guard AskCatbirdPersonalToolSupport.isCuratedList(listOutput.list) else {
       throw BlueskyAgentError.emptyResult("list (moderation and reference lists are excluded from Ask Catbird)")
     }
+    _ = context.entityRegistry?.register(list: listOutput.list)
 
     if mode == "members" {
-      let formatted = try AskCatbirdPersonalToolSupport.formatListMembers(listOutput, limit: limit)
+      let formatted = try AskCatbirdPersonalToolSupport.formatListMembers(
+        listOutput,
+        limit: limit,
+        entityRegistry: context.entityRegistry
+      )
       await context.recordSources(formatted.sources)
       let count = formatted.count
       return ToolContext.ToolReadOutcome(
@@ -1145,7 +1180,8 @@ struct StarterPacksTool: Tool {
 
   func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     if let rawURI = arguments.uri?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURI.isEmpty {
-      let uri = try AskCatbirdIdentifiers.starterPack(rawURI)
+      let resolvedURI = context.entityRegistry?.uri(forRef: rawURI) ?? rawURI
+      let uri = try AskCatbirdIdentifiers.starterPack(resolvedURI)
       let (code, output) = try await context.client.app.bsky.graph.getStarterPack(
         input: .init(starterPack: uri)
       )
@@ -1153,7 +1189,10 @@ struct StarterPacksTool: Tool {
       guard let pack = output?.starterPack else {
         throw BlueskyAgentError.emptyResult("starter pack")
       }
-      let formatted = AskCatbirdPersonalToolSupport.formatStarterPack(pack)
+      let formatted = AskCatbirdPersonalToolSupport.formatStarterPack(
+        pack,
+        entityRegistry: context.entityRegistry
+      )
       await context.recordSources(formatted.sources)
       return ToolContext.ToolReadOutcome(
         formatted.text,
@@ -1164,7 +1203,8 @@ struct StarterPacksTool: Tool {
 
     let actor: ATIdentifier
     if let rawActor = arguments.actor?.trimmingCharacters(in: .whitespacesAndNewlines), !rawActor.isEmpty {
-      actor = try AskCatbirdIdentifiers.actor(rawActor)
+      let resolvedActor = context.entityRegistry?.uri(forRef: rawActor) ?? rawActor
+      actor = try AskCatbirdIdentifiers.actor(resolvedActor)
     } else {
       actor = try MyLikesTool.viewerActor(for: context.accountDID)
     }
@@ -1174,7 +1214,11 @@ struct StarterPacksTool: Tool {
     )
     try context.checkHTTPStatus(code, resource: "starter packs")
     let packs = output?.starterPacks ?? []
-    let formatted = AskCatbirdPersonalToolSupport.formatStarterPackList(packs, limit: limit)
+    let formatted = AskCatbirdPersonalToolSupport.formatStarterPackList(
+      packs,
+      limit: limit,
+      entityRegistry: context.entityRegistry
+    )
     await context.recordSources(formatted.sources)
     let count = formatted.count
     return ToolContext.ToolReadOutcome(
@@ -1227,7 +1271,8 @@ struct SocialGraphTool: Tool {
     let limit = context.tieredItemLimit(arguments.limit, compact: 8, medium: 12, extended: 15)
     let actor: ATIdentifier
     if let raw = arguments.actor?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-      actor = try AskCatbirdIdentifiers.actor(raw)
+      let resolved = context.entityRegistry?.uri(forRef: raw) ?? raw
+      actor = try AskCatbirdIdentifiers.actor(resolved)
     } else {
       actor = try MyLikesTool.viewerActor(for: context.accountDID)
     }
@@ -1244,7 +1289,8 @@ struct SocialGraphTool: Tool {
         subject: result.subject,
         profiles: result.followers,
         mode: "known_followers",
-        limit: limit
+        limit: limit,
+        entityRegistry: context.entityRegistry
       )
       await context.recordSources(formatted.sources)
       let count = formatted.count
@@ -1266,7 +1312,8 @@ struct SocialGraphTool: Tool {
       subject: result.subject,
       profiles: result.follows,
       mode: "following",
-      limit: limit
+      limit: limit,
+      entityRegistry: context.entityRegistry
     )
     await context.recordSources(formatted.sources)
     let count = formatted.count

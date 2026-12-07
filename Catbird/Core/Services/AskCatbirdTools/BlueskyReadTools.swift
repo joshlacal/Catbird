@@ -55,6 +55,7 @@ private extension ToolContext {
 
   func postResult(_ posts: [AppBskyFeedDefs.PostView], header: String? = nil) async -> String {
     for post in posts {
+      _ = entityRegistry?.register(post: post)
       await recordSource(label: ToolFormatter.sourceLabel(post: post), uri: post.uri.uriString())
     }
     let body = AskCatbirdToolPostFormatter.list(posts, refs: postRefs)
@@ -95,15 +96,18 @@ struct ProfileFetchTool: Tool {
   }
 
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
-    let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
+    let resolvedActor = context.entityRegistry?.uri(forRef: arguments.actor) ?? arguments.actor
+    let actor = try AskCatbirdIdentifiers.actor(resolvedActor)
     let (code, output) = try await context.client.app.bsky.actor.getProfile(input: .init(actor: actor))
     guard (200...299).contains(code), let profile = output else {
       throw BlueskyAgentError.emptyResult("profile")
     }
     let handle = profile.handle.description
+    let entity = context.entityRegistry?.register(profile: profile)
     await context.recordSource(label: "Profile: @\(handle)", uri: profile.did.description)
 
     var lines = ["Profile @\(handle)"]
+    if let ref = entity?.ref { lines.append("Entity ref (for [[ref]] card or tool arguments): \(ref)") }
     if let name = profile.displayName, !name.isEmpty { lines.append("Display name: \(ToolFormatter.sanitize(name, limit: 80))") }
     if let pronouns = profile.pronouns, !pronouns.isEmpty { lines.append("Pronouns: \(ToolFormatter.sanitize(pronouns, limit: 40))") }
     if let bio = profile.description, !bio.isEmpty { lines.append("Bio: \(ToolFormatter.sanitize(bio, limit: 600))") }
@@ -189,7 +193,8 @@ struct AuthorFeedTool: Tool {
   }
 
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
-    let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
+    let resolvedActor = context.entityRegistry?.uri(forRef: arguments.actor) ?? arguments.actor
+    let actor = try AskCatbirdIdentifiers.actor(resolvedActor)
     let filter = switch arguments.include {
     case "posts_and_replies": "posts_with_replies"
     case "media": "posts_with_media"
@@ -242,7 +247,8 @@ struct SimilarAccountsTool: Tool {
   }
 
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
-    let actor = try AskCatbirdIdentifiers.actor(arguments.actor)
+    let resolvedActor = context.entityRegistry?.uri(forRef: arguments.actor) ?? arguments.actor
+    let actor = try AskCatbirdIdentifiers.actor(resolvedActor)
     let (code, output) = try await context.client.app.bsky.graph.getSuggestedFollowsByActor(input: .init(actor: actor))
     guard (200...299).contains(code), let suggestions = output?.suggestions, !suggestions.isEmpty else {
       throw BlueskyAgentError.emptyResult("similar accounts")
@@ -251,8 +257,12 @@ struct SimilarAccountsTool: Tool {
     let slice = Array(suggestions.prefix(limit))
     var lines = ["Accounts suggested alongside \(arguments.actor):"]
     for profile in slice {
+      let entity = context.entityRegistry?.register(profile: profile)
       await context.recordSource(label: "Profile: @\(profile.handle.description)", uri: profile.did.description)
       lines.append(ToolFormatter.summarize(profile: profile, limit: 140))
+      if let ref = entity?.ref {
+        lines.append("Entity ref (for [[ref]] card or tool arguments): \(ref)")
+      }
       lines.append("Navigation identifier (tool arguments only): \(profile.did.description)")
     }
     let count = slice.count
@@ -394,7 +404,8 @@ struct FeedPostsTool: Tool {
   }
 
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
-    let uri = try AskCatbirdIdentifiers.feed(arguments.feed)
+    let resolvedFeed = context.entityRegistry?.uri(forRef: arguments.feed) ?? arguments.feed
+    let uri = try AskCatbirdIdentifiers.feed(resolvedFeed)
     let limit = context.itemLimit(arguments.limit)
     let (code, output) = try await context.client.app.bsky.feed.getFeed(input: .init(feed: uri, limit: limit))
     guard (200...299).contains(code), let feed = output?.feed, !feed.isEmpty else {

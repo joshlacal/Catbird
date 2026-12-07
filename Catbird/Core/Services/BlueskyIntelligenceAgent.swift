@@ -391,6 +391,9 @@ actor BlueskyIntelligenceAgent {
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
+        let entityRegistry = AskCatbirdEntityRegistry(postRefs: postRefs)
+        entityRegistry.seed(from: context)
+        entityRegistry.seed(fromHistory: history)
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
@@ -401,6 +404,7 @@ actor BlueskyIntelligenceAgent {
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
+            entityRegistry: entityRegistry,
             onActivity: activityEmitter,
             filtersSnapshot: filtersSnapshot,
             tokenCounter: { text in
@@ -482,6 +486,7 @@ actor BlueskyIntelligenceAgent {
             sourceCollector: sourceCollector,
             proposalSink: proposalSink,
             postRefs: postRefs,
+            entityRegistry: entityRegistry,
             continuation: continuation,
             deltaTracker: deltaTracker,
             generation: generation
@@ -523,6 +528,9 @@ actor BlueskyIntelligenceAgent {
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
+        let entityRegistry = AskCatbirdEntityRegistry(postRefs: postRefs)
+        entityRegistry.seed(from: context)
+        entityRegistry.seed(fromHistory: history)
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
@@ -533,6 +541,7 @@ actor BlueskyIntelligenceAgent {
             maximumResultTokens: budget.resultTokens,
             linkRegistry: linkRegistry,
             postRefs: postRefs,
+            entityRegistry: entityRegistry,
             onActivity: activityEmitter,
             filtersSnapshot: filtersSnapshot,
             tokenCounter: { text in
@@ -681,7 +690,8 @@ actor BlueskyIntelligenceAgent {
         }
         try await streamAndEmit(stream: runtime.stream(fullInput, level), trim: trim,
                                 sourceCollector: sourceCollector, proposalSink: proposalSink,
-                                postRefs: postRefs, continuation: continuation, generation: generation,
+                                postRefs: postRefs, entityRegistry: entityRegistry,
+                                continuation: continuation, generation: generation,
                                 validateImageAccess: {
                                     if fullInput.image != nil {
                                         try await imageAuthorization.require(context: context, accountDID: accountDID)
@@ -721,6 +731,7 @@ actor BlueskyIntelligenceAgent {
         sourceCollector: TurnSourceCollector,
         proposalSink: TurnProposalSink,
         postRefs: AskCatbirdPostRefs,
+        entityRegistry: AskCatbirdEntityRegistry? = nil,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker? = nil,
         generation: UInt64,
@@ -728,11 +739,17 @@ actor BlueskyIntelligenceAgent {
     ) async throws {
         try turnGeneration.check(generation)
         var previousContent = ""
-        // Post ids the model cites are expanded to AT URIs before anything is shown or saved.
-        var answer = AskCatbirdRefStream(refs: postRefs)
-        func emit(_ delta: String) async {
-            guard !delta.isEmpty else { return }
-            continuation.yield(.textDelta(delta))
+        var fullEmittedText = ""
+        // Post & entity ids the model cites are expanded before anything is shown or saved.
+        var answer = AskCatbirdRefStream(refs: postRefs, registry: entityRegistry)
+        func emit(_ step: (delta: String, newEntities: [CopilotEntity])) async {
+            // Emit each verified entity strictly BEFORE the text delta referencing its marker.
+            for entity in step.newEntities {
+                continuation.yield(.entity(entity))
+            }
+            guard !step.delta.isEmpty else { return }
+            fullEmittedText.append(step.delta)
+            continuation.yield(.textDelta(step.delta))
             await deltaTracker?.markDeltaEmitted()
         }
         for try await latestContent in stream {
@@ -742,17 +759,36 @@ actor BlueskyIntelligenceAgent {
                 if !(previousContent.isEmpty
                     && latestContent.trimmingCharacters(in: .whitespacesAndNewlines)
                         .lowercased() == "null") {
-                    await emit(answer.next(latestContent))
+                    await emit(answer.nextWithEntities(latestContent))
                 }
                 previousContent = latestContent
             }
         }
         if previousContent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "null" {
-            await emit(answer.finish(previousContent))
+            await emit(answer.finishWithEntities(previousContent))
         }
 
         try await validateImageAccess()
         try turnGeneration.check(generation)
+
+        // 4K fallback collector: surface up to 3 total verified entities referenced in prose
+        // when the model did not emit `[[ref]]` block directives.
+        if let entityRegistry {
+            let remaining = AskCatbirdRefStream.maxInlineEntityCards - answer.emittedEntities.count
+            if remaining > 0 {
+                let fallback = entityRegistry.referencedEntities(
+                    in: fullEmittedText,
+                    excluding: Set(answer.emittedEntities.map(\.id)),
+                    limit: remaining
+                )
+                for entity in fallback {
+                    try await validateImageAccess()
+                    try turnGeneration.check(generation)
+                    continuation.yield(.entity(entity))
+                }
+            }
+        }
+
         if !trim.isEmpty {
             continuation.yield(.contextTrimmed(trim))
         }
@@ -769,8 +805,9 @@ actor BlueskyIntelligenceAgent {
             try await validateImageAccess()
             try turnGeneration.check(generation)
             // Saved evidence is replayed in later turns, which have their own ids.
+            let expandedEvidence = entityRegistry?.expandJSON(evidence.text) ?? postRefs.expandJSON(evidence.text)
             continuation.yield(.evidence(CopilotEvidence(
-                origin: evidence.origin, text: postRefs.expandJSON(evidence.text),
+                origin: evidence.origin, text: expandedEvidence,
                 sources: evidence.sources, wasTruncated: evidence.wasTruncated
             )))
         }
@@ -1380,6 +1417,8 @@ struct ToolContext: @unchecked Sendable {
     let linkRegistry: AskCatbirdLinkRegistry?
     /// Short post ids for this turn; nil shows full AT URIs.
     let postRefs: AskCatbirdPostRefs?
+    /// Verified Petrel entities discovered or seeded in this turn (`pN`, `uN`, `fN`, `lN`, `spN`).
+    let entityRegistry: AskCatbirdEntityRegistry?
     let onActivity: (@Sendable (CopilotToolActivity) async -> Void)?
     let filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?
     let tokenCounter: @Sendable (String) async throws -> Int
@@ -1390,6 +1429,7 @@ struct ToolContext: @unchecked Sendable {
          maximumResultTokens: Int = CopilotToolResult.maximumTokens,
          linkRegistry: AskCatbirdLinkRegistry? = nil,
          postRefs: AskCatbirdPostRefs? = nil,
+         entityRegistry: AskCatbirdEntityRegistry? = nil,
          onActivity: (@Sendable (CopilotToolActivity) async -> Void)? = nil,
          filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)? = nil,
          tokenCounter: @escaping @Sendable (String) async throws -> Int = { $0.utf8.count }) {
@@ -1401,6 +1441,7 @@ struct ToolContext: @unchecked Sendable {
         self.maximumResultTokens = maximumResultTokens
         self.linkRegistry = linkRegistry
         self.postRefs = postRefs
+        self.entityRegistry = entityRegistry
         self.onActivity = onActivity
         self.filtersSnapshot = filtersSnapshot
         self.tokenCounter = tokenCounter
@@ -1791,7 +1832,11 @@ enum AskCatbirdThreadFormatter {
         let postCount: Int
     }
 
-    static func format(_ output: AppBskyUnspeccedGetPostThreadV2.Output, refs: AskCatbirdPostRefs? = nil) throws -> Transcript {
+    static func format(
+        _ output: AppBskyUnspeccedGetPostThreadV2.Output,
+        refs: AskCatbirdPostRefs? = nil,
+        entityRegistry: AskCatbirdEntityRegistry? = nil
+    ) throws -> Transcript {
         let ordered = output.thread.sorted {
             AskCatbirdToolPolicy.precedes(depth: $0.depth, otherDepth: $1.depth)
         }
@@ -1820,6 +1865,7 @@ enum AskCatbirdThreadFormatter {
             if case .appBskyUnspeccedDefsThreadItemPost(let value) = item.value,
                !value.hiddenByThreadgate, !value.mutedByViewer {
                 let post = value.post
+                _ = entityRegistry?.register(post: post)
                 let snapshot = CopilotPostEvidenceBuilder.build(post)
                 // Whole posts fit; only neighbors in long threads are shortened.
                 let textLimit = item.depth == 0 || !isLong ? AskCatbirdToolPostFormatter.textLimit : 200
@@ -1933,7 +1979,11 @@ private struct ThreadFetchTool: Tool {
             throw BlueskyAgentError.emptyResult("thread (empty array)")
         }
 
-        let transcript = try AskCatbirdThreadFormatter.format(threadData, refs: context.postRefs)
+        let transcript = try AskCatbirdThreadFormatter.format(
+            threadData,
+            refs: context.postRefs,
+            entityRegistry: context.entityRegistry
+        )
         for source in transcript.sources {
             await context.recordSource(label: source.label, uri: source.uri)
         }
@@ -1994,6 +2044,7 @@ private struct PostSearchTool: Tool {
         }
         let slice = Array(posts.prefix(limit))
         for post in slice {
+            _ = context.entityRegistry?.register(post: post)
             await context.recordSource(
                 label: ToolFormatter.sourceLabel(post: post),
                 uri: post.uri.uriString()
@@ -2044,15 +2095,19 @@ private struct FeedSearchTool: Tool {
         }
 
         let slice = Array(feeds.prefix(limit))
+        var summaries: [String] = []
         for feed in slice {
+            let entity = context.entityRegistry?.register(feed: feed)
             await context.recordSource(
                 label: "Feed: \(feed.displayName)",
                 uri: feed.uri.uriString()
             )
-        }
-
-        let summaries = slice.map {
-            "\(ToolFormatter.summarize(generator: $0, limit: 160))\nNavigation identifier (tool arguments only): \($0.uri.uriString())"
+            var entry = ToolFormatter.summarize(generator: feed, limit: 160)
+            if let ref = entity?.ref {
+                entry += "\nEntity ref (for [[ref]] card or tool arguments): \(ref)"
+            }
+            entry += "\nNavigation identifier (tool arguments only): \(feed.uri.uriString())"
+            summaries.append(entry)
         }
         let count = slice.count
         return ToolContext.ToolReadOutcome(
@@ -2098,16 +2153,20 @@ private struct ProfileSearchTool: Tool {
         }
 
         let slice = Array(actors.prefix(limit))
+        var summaries: [String] = []
         for profile in slice {
             let handle = profile.handle.description
+            let entity = context.entityRegistry?.register(profile: profile)
             await context.recordSource(
                 label: "Profile: @\(handle)",
                 uri: profile.did.description
             )
-        }
-
-        let summaries = slice.map {
-            "\(ToolFormatter.summarize(profile: $0, limit: 160))\nNavigation identifier (tool arguments only): \($0.did.description)"
+            var entry = ToolFormatter.summarize(profile: profile, limit: 160)
+            if let ref = entity?.ref {
+                entry += "\nEntity ref (for [[ref]] card or tool arguments): \(ref)"
+            }
+            entry += "\nNavigation identifier (tool arguments only): \(profile.did.description)"
+            summaries.append(entry)
         }
         let count = slice.count
         return ToolContext.ToolReadOutcome(

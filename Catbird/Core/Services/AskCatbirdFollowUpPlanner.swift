@@ -12,6 +12,7 @@ enum AskCatbirdFollowUpPlanner {
     context: CopilotContext,
     skill: CopilotTurnPlan.Skill,
     sources: [CopilotSource],
+    entities: [CopilotEntity] = [],
     hasProposal: Bool
   ) -> [String] {
     guard !hasProposal else { return [] }
@@ -108,11 +109,25 @@ enum AskCatbirdFollowUpPlanner {
       ]
 
     case .general:
-      candidates = [
-        "Catch me up on my timeline",
-        "Summarize my mentions",
-        "What's trending on Bluesky?"
-      ]
+      if entities.contains(where: { $0.kind == .feed }) {
+        candidates = [
+          "Find similar feeds",
+          "What's trending on Bluesky?",
+          "Catch me up on my timeline"
+        ]
+      } else if entities.contains(where: { $0.kind == .profile }) {
+        candidates = [
+          "What do they post most?",
+          "Find similar accounts",
+          "Catch me up on my timeline"
+        ]
+      } else {
+        candidates = [
+          "Catch me up on my timeline",
+          "Summarize my mentions",
+          "What's trending on Bluesky?"
+        ]
+      }
 
     case .notifications:
       candidates = [
