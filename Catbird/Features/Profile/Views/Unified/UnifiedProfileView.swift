@@ -29,8 +29,7 @@ struct UnifiedProfileView: View {
   private var loadedProfile: AppBskyActorDefs.ProfileViewDetailed? {
     viewModelSlot.builtViewModel?.profile
   }
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
+  private let isProfileTabRoot: Bool
   @Binding private var navigationPath: NavigationPath
   @State private var isShowingReportSheet = false
   private struct PendingGermHandoff {
@@ -78,8 +77,6 @@ struct UnifiedProfileView: View {
   // MARK: - Initialization
   init(
     appState: AppState,
-    selectedTab: Binding<Int>,
-    lastTappedTab: Binding<Int?>,
     path: Binding<NavigationPath>
   ) {
     let viewModelSlot = ProfileViewModelSlot(
@@ -89,13 +86,12 @@ struct UnifiedProfileView: View {
       stateInvalidationBus: appState.stateInvalidationBus
     )
 
-    self._selectedTab = selectedTab
-    self._lastTappedTab = lastTappedTab
+    self.isProfileTabRoot = true
     _navigationPath = path
     self._viewModelSlot = State(initialValue: viewModelSlot)
   }
 
-  init(did: String, selectedTab: Binding<Int>, appState: AppState, path: Binding<NavigationPath>) {
+  init(did: String, appState: AppState, path: Binding<NavigationPath>) {
     // Labelers open on Labeler Info, chosen before the first load reads the tab.
     let viewModelSlot = ProfileViewModelSlot(
       client: appState.atProtoClient,
@@ -107,8 +103,7 @@ struct UnifiedProfileView: View {
       )
     )
 
-    self._selectedTab = selectedTab
-    self._lastTappedTab = Binding.constant(nil)
+    self.isProfileTabRoot = false
     _navigationPath = path
     self._viewModelSlot = State(initialValue: viewModelSlot)
   }
@@ -371,19 +366,15 @@ struct UnifiedProfileView: View {
   }
 
   // MARK: - Event Handlers
-  private func handleTabChange(_ newValue: Int?) {
-    guard selectedTab == 3 else { return }
-
-    if newValue == 3 {
-      // Double-tapped profile tab - refresh profile and scroll to top
-      scrollToTopRequestID += 1
-      lastAppearanceLoad = Date()
-      Task {
-        await viewModel.loadProfile()
-        // Send scroll to top command
-        sceneContext.tabTappedAgain = 3
-      }
-      lastTappedTab = nil
+  private func handleProfileTabReselection() {
+    guard isProfileTabRoot else { return }
+    // Re-tapped profile tab at root - refresh profile and scroll to top
+    scrollToTopRequestID += 1
+    lastAppearanceLoad = Date()
+    Task {
+      await viewModel.loadProfile()
+      // Send scroll to top command
+      sceneContext.tabTappedAgain = 3
     }
   }
 
@@ -397,9 +388,6 @@ struct UnifiedProfileView: View {
     } else {
       sceneContext.navigationManager.updateCurrentTab(1)
     }
-
-    selectedTab = 1
-    lastTappedTab = nil
 
     sceneContext.pendingSearchRequest = AppState.SearchRequest(
       query: queryHandle,
@@ -927,8 +915,8 @@ struct UnifiedProfileView: View {
         }
         Button("Cancel", role: .cancel) {}
       }
-      .onChange(of: lastTappedTab) { _, newValue in
-        handleTabChange(newValue)
+      .onChange(of: isProfileTabRoot ? sceneContext.navigationManager.reselectionCount(for: 3) : 0) { _, _ in
+        handleProfileTabReselection()
       }
       .onChange(of: sceneContext.tabTappedAgain) { _, newValue in
         if newValue == 3 {
@@ -1228,12 +1216,9 @@ private extension View {
 
 #Preview {
     AsyncPreviewContent { appState in
-        
         NavigationStack {
             UnifiedProfileView(
                 appState: appState,
-                selectedTab: .constant(0),
-                lastTappedTab: .constant(nil),
                 path: .constant(NavigationPath())
             )
         }

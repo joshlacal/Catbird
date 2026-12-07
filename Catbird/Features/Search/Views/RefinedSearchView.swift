@@ -169,8 +169,7 @@ struct RefinedSearchView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.locale) private var locale
     @State private var viewModel: RefinedSearchViewModel
-    @Binding var selectedTab: Int
-    @Binding var lastTappedTab: Int?
+    @State private var isTabVisible = false
     
     // UI state
     @State private var searchText = ""
@@ -194,9 +193,7 @@ struct RefinedSearchView: View {
     
     // MARK: - Initialization
     
-    init(appState: AppState, selectedTab: Binding<Int>, lastTappedTab: Binding<Int?>) {
-        self._selectedTab = selectedTab
-        self._lastTappedTab = lastTappedTab
+    init(appState: AppState) {
         self._viewModel = State(initialValue: RefinedSearchViewModel(appState: appState))
     }
     
@@ -209,14 +206,8 @@ struct RefinedSearchView: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         )
-        .onChange(of: selectedTab) { _, newTab in
-            handleTabChange(newTab)
-            if newTab == 1 {
-                applyPendingSearchRequestIfNeeded()
-            }
-        }
-        .onChange(of: lastTappedTab) { _, newValue in
-            handleTabTap(newValue)
+        .onChange(of: sceneContext.navigationManager.reselectionCount(for: 1)) { _, _ in
+            handleTabReselection()
         }
         .onChange(of: searchText) { _, newText in
             if refillState.cancelIfTextDiverged(newText, isFocused: isSearchFieldFocused) {
@@ -1073,16 +1064,14 @@ struct RefinedSearchView: View {
         NavigationHandler.viewForDestination(
             destination,
             path: path,
-            appState: appState,
-            selectedTab: $selectedTab
+            appState: appState
         )
     }
     
     // MARK: - Helper Methods
     
-    private func handleTabTap(_ newValue: Int?) {
-        guard newValue == 1, selectedTab == 1 else { return }
-        lastTappedTab = nil
+    private func handleTabReselection() {
+        guard isTabVisible else { return }
 
         if !navigationPath.wrappedValue.isEmpty {
             // Reselecting a deeper destination returns to Search first.
@@ -1096,7 +1085,7 @@ struct RefinedSearchView: View {
     }
 
     private func applyPendingSearchRequestIfNeeded() {
-        guard selectedTab == 1 else { return }
+        guard isTabVisible else { return }
         guard let request = sceneContext.pendingSearchRequest else { return }
         guard request.id != lastHandledSearchRequestID else { return }
 
@@ -1151,11 +1140,9 @@ struct RefinedSearchView: View {
     }
     
     private func initializeOnAppear() {
+        isTabVisible = true
         viewModel.ensureLocalPreferencesAndStoredSearchesLoaded()
-        // Subscribe to events only if this is the active search tab
-        if selectedTab == 1 {
-            viewModel.subscribeToEvents(displayScale: displayScale)
-        }
+        viewModel.subscribeToEvents(displayScale: displayScale)
         
         if let client = appState.atProtoClient {
             viewModel.initialize(client: client, displayScale: displayScale)
@@ -1163,20 +1150,10 @@ struct RefinedSearchView: View {
     }
     
     private func handleViewDisappear() {
+        isTabVisible = false
         cancelPendingRefill()
         // Always unsubscribe when view disappears to prevent memory leaks
         viewModel.unsubscribeFromEvents()
-    }
-    
-    private func handleTabChange(_ newTab: Int) {
-        if newTab == 1 {
-            // Search tab became active - subscribe to events
-            viewModel.subscribeToEvents(displayScale: displayScale)
-        } else {
-            cancelPendingRefill()
-            // Search tab became inactive - unsubscribe from events
-            viewModel.unsubscribeFromEvents()
-        }
     }
     
     private func commitSearch() {
@@ -1246,8 +1223,6 @@ struct RefinedSearchView: View {
 // MARK: - Preview
 #Preview {
   AsyncPreviewContent { appState in
-    let selectedTab = Binding.constant(1)
-    
-        RefinedSearchView(appState: appState, selectedTab: selectedTab, lastTappedTab: .constant(1))
+    RefinedSearchView(appState: appState)
   }
 }

@@ -33,6 +33,39 @@ final class TabSelectionViewUpdateTests: XCTestCase {
     }
   }
 
+  func testTriggerTabReselectionIsIsolatedPerTabAndPopsBeforeIncrementing() {
+    let manager = AppNavigationManager()
+    manager.navigate(to: .profile("example.test"), in: 0)
+    manager.navigate(to: .profile("example.test"), in: 1)
+    manager.navigate(to: .profile("example.test"), in: AppNavigationManager.chatTabIndex)
+
+    // Stack tab (Home) pops to root first without incrementing its reselection counter.
+    manager.triggerTabReselection(for: 0)
+    XCTAssertFalse(manager.hasItems(in: 0))
+    XCTAssertEqual(manager.reselectionCount(for: 0), 0)
+
+    // Re-tapping Home at root increments ONLY Home's counter.
+    manager.triggerTabReselection(for: 0)
+    XCTAssertEqual(manager.reselectionCount(for: 0), 1)
+    XCTAssertEqual(manager.reselectionCount(for: 1), 0)
+    XCTAssertEqual(manager.reselectionCount(for: 2), 0)
+    XCTAssertEqual(manager.reselectionCount(for: 3), 0)
+    XCTAssertEqual(manager.reselectionCount(for: AppNavigationManager.chatTabIndex), 0)
+
+    // Search and Messages always increment only their own counters and keep their paths
+    // for their own reselection handlers.
+    manager.triggerTabReselection(for: 1)
+    XCTAssertEqual(manager.reselectionCount(for: 1), 1)
+    XCTAssertTrue(manager.hasItems(in: 1))
+    XCTAssertEqual(manager.reselectionCount(for: 0), 1)
+    XCTAssertEqual(manager.reselectionCount(for: AppNavigationManager.chatTabIndex), 0)
+
+    manager.triggerTabReselection(for: AppNavigationManager.chatTabIndex)
+    XCTAssertEqual(manager.reselectionCount(for: AppNavigationManager.chatTabIndex), 1)
+    XCTAssertTrue(manager.hasItems(in: AppNavigationManager.chatTabIndex))
+    XCTAssertEqual(manager.reselectionCount(for: 1), 1)
+  }
+
   func testWindowAnchorMountAndUpdateDeferRouteDeliveryOffViewUpdatePass() async throws {
     let scene = try XCTUnwrap(
       UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

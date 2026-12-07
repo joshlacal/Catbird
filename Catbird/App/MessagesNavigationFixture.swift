@@ -17,7 +17,6 @@ struct MessagesNavigationFixture: View {
   @State private var context: SceneNavigationContext?
   @State private var storage: ModelContainer?
   @State private var selectedTab = AppNavigationManager.chatTabIndex
-  @State private var lastTappedTab: Int?
   @State private var failure: String?
   @State private var deliveredLinks = 0
   @State private var restoredService = false
@@ -42,17 +41,17 @@ struct MessagesNavigationFixture: View {
     Group {
       if let account, let context, let storage {
         SceneNavigationHost(appState: account, appStateManager: .shared, context: context) {
-          MainContentView(selectedTab: $selectedTab, lastTappedTab: $lastTappedTab)
-            .safeAreaInset(edge: .top, spacing: 0) {
-              if !hideFixtureControls {
-                fixtureControls(account: account, context: context)
-              }
+          VStack(spacing: 0) {
+            if !hideFixtureControls {
+              fixtureControls(account: account, context: context)
             }
-            .overlay(alignment: .topLeading) {
-              MessagesNavigationProbe(account: account, scene: context,
-                selectedTab: selectedTab, deliveredLinks: deliveredLinks)
-                .frame(width: 2, height: 2)
-            }
+            MainContentView(selectedTab: $selectedTab)
+          }
+          .overlay(alignment: .topLeading) {
+            MessagesNavigationProbe(account: account, scene: context,
+              selectedTab: selectedTab, deliveredLinks: deliveredLinks)
+              .frame(width: 2, height: 2)
+          }
         }
         .modelContainer(storage)
         .environment(\.fontManager, account.fontManager)
@@ -95,8 +94,8 @@ struct MessagesNavigationFixture: View {
       }
       .accessibilityIdentifier("messages-navigation.root-link")
       // Compact conversation details intentionally hide the native tab bar.
-      // This invokes the same binding event delivered by native tab reselection.
-      Button { lastTappedTab = AppNavigationManager.chatTabIndex } label: {
+      // This invokes the same reselection event delivered by native tab reselection.
+      Button { context.navigationManager.triggerTabReselection(for: AppNavigationManager.chatTabIndex) } label: {
         Text(verbatim: "Retap")
       }
         .accessibilityIdentifier("messages-navigation.reselect")
@@ -148,6 +147,9 @@ struct MessagesNavigationFixture: View {
       let preferences = try await state.preferencesManager.getPreferences()
       preferences.nuxStates = []
       state.onboardingManager.showWelcomeSheet = false
+      if !mlsDetailScenario {
+        ExperimentalSettings.shared.disableMLSChat(for: Self.accountDID)
+      }
       let scene = SceneNavigationContext(appState: state, sceneID: UUID())
       if initialLinkScenario {
         // Deliver the real URL before publishing the context: ChatTabView has

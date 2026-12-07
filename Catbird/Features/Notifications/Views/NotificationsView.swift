@@ -10,8 +10,8 @@ struct NotificationsView: View {
   @Environment(\.horizontalSizeClass) private var hSizeClass
   @Environment(\.scenePhase) private var scenePhase
   @State private var viewModel: NotificationsViewModel
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
+  @State private var isTabVisible = false
+  @State private var tabAppearTask: Task<Void, Never>?
   @State private var scrollPosition: ScrollPosition = ScrollPosition(idType: String.self)
   @SceneStorage("notifications-scroll-position") private var savedScrollPositionId: String?
   @State private var selectedFilter: NotificationsViewModel.NotificationFilter = .all
@@ -27,9 +27,7 @@ struct NotificationsView: View {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsView")
 
-  init(appState: AppState, selectedTab: Binding<Int>, lastTappedTab: Binding<Int?>) {
-    self._selectedTab = selectedTab
-    self._lastTappedTab = lastTappedTab
+  init(appState: AppState) {
     _viewModel = State(wrappedValue: NotificationsViewModel(
       client: appState.atProtoClient,
       notificationManager: appState.notificationManager,
@@ -41,33 +39,11 @@ struct NotificationsView: View {
     let navigationPathBinding = sceneContext.navigationManager.pathBinding(for: 2)
 
     return navigationStack(using: navigationPathBinding)
-    .onChange(of: lastTappedTab) { _, newValue in
-      if newValue == 2, selectedTab == 2 {
-        Task {
-          startCircleRefresh()
-          await viewModel.refreshNotifications()
-        }
-        lastTappedTab = nil
-      }
-    }
-    .onChange(of: selectedTab) { oldValue, newValue in
-      if newValue == 2 && oldValue != 2 {
-        if openIntervalState == nil {
-          openIntervalState = PerformanceSignposts.beginInterval("NotificationsOpen")
-        }
-        Task {
-          startCircleRefresh()
-          if !viewModel.hasLoadedOnce {
-            await viewModel.loadNotifications()
-          } else if viewModel.isStale || appState.notificationManager.unreadCount > 0 {
-            await viewModel.refreshNotifications()
-          }
-          if let state = openIntervalState {
-            PerformanceSignposts.endInterval("NotificationsOpen", state)
-            openIntervalState = nil
-          }
-          try? await viewModel.markNotificationsAsSeen()
-        }
+    .onChange(of: sceneContext.navigationManager.reselectionCount(for: 2)) { _, _ in
+      guard isTabVisible else { return }
+      Task {
+        startCircleRefresh()
+        await viewModel.refreshNotifications()
       }
     }
     .onChange(of: appState.notificationManager.preferences) { _, _ in
@@ -88,38 +64,22 @@ struct NotificationsView: View {
       // The list the view model paginates is the policy-filtered one.
       viewModel.moderationPolicy = policy
     }
-    .task {
-      if openIntervalState == nil {
-        openIntervalState = PerformanceSignposts.beginInterval("NotificationsOpen")
-      }
-      viewModel.moderationPolicy = appState.moderationPolicy
-      #if DEBUG
-      if appState.e2eCircleTransport == nil, !viewModel.hasLoadedOnce {
-        await viewModel.loadNotifications()
-      }
-      #else
-      if !viewModel.hasLoadedOnce {
-        await viewModel.loadNotifications()
-      }
-      #endif
-      if let state = openIntervalState {
-        PerformanceSignposts.endInterval("NotificationsOpen", state)
-        openIntervalState = nil
-      }
-      // The first visit creates this view with the tab already selected, so the
-      // selectedTab change above never fires for it.
-      if selectedTab == 2 {
-        try? await viewModel.markNotificationsAsSeen()
-      }
+    .onAppear {
+      handleTabAppear()
     }
     .task(id: appState.circlesEnabled) {
-      if appState.circlesEnabled {
+      if appState.circlesEnabled && isTabVisible {
         startCircleRefresh()
       } else {
         circleRefresh.cancel()
       }
     }
-    .onDisappear { circleRefresh.cancel() }
+    .onDisappear {
+      isTabVisible = false
+      tabAppearTask?.cancel()
+      tabAppearTask = nil
+      circleRefresh.cancel()
+    }
     .onChange(of: scenePhase) { _, newPhase in
       if newPhase == .background {
         wasBackgrounded = true
@@ -128,7 +88,7 @@ struct NotificationsView: View {
       guard newPhase == .active, wasBackgrounded else { return }
       wasBackgrounded = false
       // Returning to the app on this tab: show what's new and clear the badge.
-      if selectedTab == 2 {
+      if isTabVisible {
         Task {
           if viewModel.isStale || appState.notificationManager.unreadCount > 0 {
             await viewModel.refreshNotifications()
@@ -147,6 +107,49 @@ struct NotificationsView: View {
         ),
         icon: "exclamationmark.triangle.fill"))
       viewModel.clearError()
+    }
+  }
+
+  @MainActor
+  private func handleTabAppear() {
+    isTabVisible = true
+    viewModel.moderationPolicy = appState.moderationPolicy
+    if openIntervalState == nil {
+      openIntervalState = PerformanceSignposts.beginInterval("NotificationsOpen")
+    }
+    startCircleRefresh()
+
+    let appearTime = ContinuousClock.now
+    tabAppearTask?.cancel()
+    tabAppearTask = Task { @MainActor in
+      #if DEBUG
+      let shouldSkipInitialLoad = appState.e2eCircleTransport != nil
+      #else
+      let shouldSkipInitialLoad = false
+      #endif
+
+      if !viewModel.hasLoadedOnce {
+        if !shouldSkipInitialLoad {
+          await viewModel.loadNotifications()
+        }
+      } else if viewModel.isStale || appState.notificationManager.unreadCount > 0 {
+        await viewModel.refreshNotifications()
+      }
+
+      if let state = openIntervalState {
+        PerformanceSignposts.endInterval("NotificationsOpen", state)
+        openIntervalState = nil
+      }
+
+      // Let the iOS 26 Liquid Glass tab bar pill settle before clearing the
+      // badge (N -> 0), avoiding a UITabBarItem layout reflow mid-spring.
+      let settleDelay = Duration.milliseconds(350)
+      let elapsed = appearTime.duration(to: .now)
+      if elapsed < settleDelay {
+        try? await Task.sleep(for: settleDelay - elapsed)
+      }
+      guard !Task.isCancelled, isTabVisible else { return }
+      try? await viewModel.markNotificationsAsSeen()
     }
   }
 
@@ -185,13 +188,13 @@ struct NotificationsView: View {
     AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
       notificationRoot(navigationPath: listPath)
     } destination: { destination, detailPath in
-      NavigationHandler.viewForDestination(destination, path: detailPath, appState: appState, selectedTab: $selectedTab)
+      NavigationHandler.viewForDestination(destination, path: detailPath, appState: appState)
     }
     #else
     NavigationStack(path: navigationPath) {
       notificationRoot(navigationPath: navigationPath)
         .navigationDestination(for: NavigationDestination.self) { destination in
-          NavigationHandler.viewForDestination(destination, path: navigationPath, appState: appState, selectedTab: $selectedTab)
+          NavigationHandler.viewForDestination(destination, path: navigationPath, appState: appState)
         }
     }
     #endif
@@ -1575,10 +1578,6 @@ struct AvatarStack: View {
 
 #Preview("NotificationsView") {
   AsyncPreviewContent { appState in
-    NotificationsView(
-      appState: appState,
-      selectedTab: .constant(2),
-      lastTappedTab: .constant(nil)
-    )
+    NotificationsView(appState: appState)
   }
 }

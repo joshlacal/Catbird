@@ -37,7 +37,6 @@ struct SearchTabReselectionFixture: View {
   @State private var context: SceneNavigationContext?
   @State private var storage: ModelContainer?
   @State private var selectedTab = 0
-  @State private var lastTappedTab: Int?
   @State private var failure: String?
   @State private var preparationStage = "starting"
 
@@ -45,12 +44,12 @@ struct SearchTabReselectionFixture: View {
     Group {
       if let account, let context, let storage {
         SceneNavigationHost(appState: account, appStateManager: .shared, context: context) {
-          MainContentView(selectedTab: $selectedTab, lastTappedTab: $lastTappedTab)
+          MainContentView(selectedTab: $selectedTab)
             .overlay(alignment: .top) {
               if selectedTab == 1 && !ProcessInfo.processInfo.arguments.contains(Self.hashtagArgument) {
-                // Exercises the production binding consumer independently of
+                // Exercises the production reselection consumer independently of
                 // iOS 26's compact tab-to-search-field transformation.
-                Button { lastTappedTab = 1 } label: {
+                Button { context.navigationManager.triggerTabReselection(for: 1) } label: {
                   Text(verbatim: "Reselect Search")
                 }
                   .buttonStyle(.catbird(.muted, size: .sm))

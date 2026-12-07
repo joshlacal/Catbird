@@ -61,8 +61,6 @@ struct ChatTabView: View {
   @Environment(\.composerTransitionNamespace) private var composerNamespace
   @Environment(\.scenePhase) private var scenePhase
 
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
   @State private var selectedConvoId: String?
   /// A first message's new conversation, held while a destination (such as the person's
   /// profile) is pushed over its draft screen, so finishing the send doesn't pop it.
@@ -125,46 +123,26 @@ struct ChatTabView: View {
   // MARK: - Body
 
   var body: some View {
-    NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
-      unifiedSidebarContent
-    } detail: {
-      unifiedDetailContent
-    }
-    .navigationSplitViewStyle(.automatic)
-    #if !targetEnvironment(macCatalyst)
-    .toolbar(selectedConvoId != nil && !shouldUseSplitView ? .hidden : .visible, for: .tabBar)
-    #endif
-    .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    .background(MLSIntroSheetHost(isActive: selectedTab == AppNavigationManager.chatTabIndex))
-    .onAppear(perform: handleOnAppear)
-    .onDisappear(perform: handleOnDisappear)
-    .onChange(of: scenePhase) { oldPhase, newPhase in
-      handleScenePhaseChange(from: oldPhase, to: newPhase)
-    }
-    .onChange(of: selectedConvoId) { oldValue, newValue in
-      handleConversationChange(oldValue: oldValue, newValue: newValue)
-      publishOpenConversation()
-      preferredCompactColumn = newValue != nil ? .detail : .sidebar
-      if !shouldUseSplitView {
-        columnVisibility = newValue != nil ? .detailOnly : .doubleColumn
+    chatContainer
+      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+      .background(MLSIntroSheetHost(isActive: isTabVisible))
+      .onAppear(perform: handleOnAppear)
+      .onDisappear(perform: handleOnDisappear)
+      .onChange(of: scenePhase) { oldPhase, newPhase in
+        handleScenePhaseChange(from: oldPhase, to: newPhase)
       }
-    }
-    .onChange(of: preferredCompactColumn) { _, column in
-      guard !shouldUseSplitView, column == .sidebar, preferredCompactColumn == .sidebar else { return }
-      if sceneContext.navigationManager.targetConversationId != nil ||
-          sceneContext.navigationManager.targetMLSConversationId != nil ||
-          sceneContext.navigationManager.chatRootRequestID != nil {
+      .onChange(of: selectedConvoId) { oldValue, newValue in
+        handleConversationChange(oldValue: oldValue, newValue: newValue)
+        publishOpenConversation()
+        if shouldUseSplitView {
+          preferredCompactColumn = newValue != nil ? .detail : .sidebar
+        }
+      }
+      .onChange(of: sceneContext.navigationManager.reselectionCount(for: AppNavigationManager.chatTabIndex)) { _, _ in
+        guard isTabVisible else { return }
+        sceneContext.navigationManager.requestChatRoot()
         consumeNavigationRequests()
-      } else {
-        returnToConversationList()
       }
-    }
-    .onChange(of: lastTappedTab) { _, tab in
-      guard tab == AppNavigationManager.chatTabIndex, selectedTab == tab else { return }
-      lastTappedTab = nil
-      sceneContext.navigationManager.requestChatRoot()
-      consumeNavigationRequests()
-    }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
       resetUnifiedListForCurrentAccountIfNeeded()
       guard coordinatorAccountDID == appState.userDID else { return }
@@ -273,61 +251,109 @@ struct ChatTabView: View {
     #endif
   }
 
+  @ViewBuilder
+  private var chatContainer: some View {
+    if shouldUseSplitView {
+      NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+        unifiedSidebarContent
+          .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 400)
+      } detail: {
+        unifiedDetailContent
+      }
+      .navigationSplitViewStyle(.automatic)
+    } else {
+      NavigationStack(path: chatNavigationPath) {
+        unifiedSidebarContent
+          .navigationDestination(item: $selectedConvoId) { convoId in
+            conversationDetailContent(for: convoId)
+              .modifier(CompactHiddenTabBarModifier())
+          }
+          .navigationDestination(for: NavigationDestination.self) { destination in
+            NavigationHandler.viewForDestination(
+              destination,
+              path: chatNavigationPath,
+              appState: appState
+            )
+            .modifier(CompactHiddenTabBarModifier())
+          }
+      }
+      .onChange(of: chatNavigationPath.wrappedValue.isEmpty) { _, isEmpty in
+        handleDetailPathEmptyChange(isEmpty)
+      }
+    }
+  }
+
   // MARK: - Unified Sidebar
 
   @ViewBuilder
-  private var unifiedSidebarContent: some View {
-    List(selection: $selectedConvoId) {
-      if !searchText.isEmpty {
-        searchResultsContent
-      } else {
-        if mlsChatEnabledForCurrentAccount,
-           let eligibility = appState.spacesEligibility,
-           !eligibility.eligible {
-          Section {
-            MLSSpacesRequiredGateView(
-              eligibility: eligibility,
-              onReauthorizeScopes: { present in
-                await appState.reauthorizeSpacesForMLS(present: present)
-              },
-              onRefreshCheck: {
-                try? await appState.initializeMLS()
-              }
-            )
+  private var conversationList: some View {
+    if shouldUseSplitView {
+      List(selection: $selectedConvoId) {
+        conversationListRows
+      }
+    } else {
+      List {
+        conversationListRows
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var conversationListRows: some View {
+    if !searchText.isEmpty {
+      searchResultsContent
+    } else {
+      if mlsChatEnabledForCurrentAccount,
+         let eligibility = appState.spacesEligibility,
+         !eligibility.eligible {
+        Section {
+          MLSSpacesRequiredGateView(
+            eligibility: eligibility,
+            onReauthorizeScopes: { present in
+              await appState.reauthorizeSpacesForMLS(present: present)
+            },
+            onRefreshCheck: {
+              try? await appState.initializeMLS()
+            }
+          )
+          .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+          .listRowSeparator(.hidden)
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
+
+      if mlsChatEnabledForCurrentAccount, deviceApproval.copy != nil {
+        Section {
+          DeviceApprovalCard(model: deviceApproval)
             .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             .listRowSeparator(.hidden)
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-          }
         }
-
-        if mlsChatEnabledForCurrentAccount, deviceApproval.copy != nil {
-          Section {
-            DeviceApprovalCard(model: deviceApproval)
-              .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-              .listRowSeparator(.hidden)
-              .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-          }
-        }
-
-        Section {
-          ForEach(coordinator.conversations) { item in
-            unifiedRow(for: item)
-              .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
-          }
-
-          if shouldShowPagination {
-            paginationView
-          }
-
-          Spacer()
-            .frame(height: 80)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-        }
-        .listSectionSeparator(.hidden, edges: .top)
       }
+
+      Section {
+        ForEach(coordinator.conversations) { item in
+          unifiedRow(for: item)
+            .listRowSeparator(item.id == coordinator.conversations.first?.id ? .hidden : .visible, edges: .top)
+        }
+
+        if shouldShowPagination {
+          paginationView
+        }
+
+        Spacer()
+          .frame(height: 80)
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+      .listSectionSeparator(.hidden, edges: .top)
     }
+  }
+
+  @ViewBuilder
+  private var unifiedSidebarContent: some View {
+    conversationList
     // Keyed on the account, not per row: explicit `.id()` on rows inside a List's
     // ForEach breaks the collection view diff (UICollectionView "invalid number of
     // items in section" crash when an update lands mid-transition).
@@ -358,7 +384,6 @@ struct ChatTabView: View {
     .toolbarTitleDisplayMode(.large)
     #endif
     .themedNavigationBar(appState.themeManager)
-    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 400)
     #if !targetEnvironment(macCatalyst)
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
@@ -425,25 +450,46 @@ struct ChatTabView: View {
   // MARK: - Row Routing
 
   @ViewBuilder
+  private func selectableConversationRow<Content: View>(
+    id: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    if shouldUseSplitView {
+      content()
+        .tag(id)
+    } else {
+      Button {
+        showConversation(id)
+      } label: {
+        content()
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    }
+  }
+
+  @ViewBuilder
   private func unifiedRow(for item: UnifiedConversation) -> some View {
     switch item {
     case .bluesky(let convo):
-      ConversationRow(convo: convo, currentUserDID: appState.userDID)
-        .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
-        .modifier(ConversationContextMenu(conversation: convo))
-        .tag(item.id)
+      selectableConversationRow(id: item.id) {
+        ConversationRow(convo: convo, currentUserDID: appState.userDID)
+      }
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+      .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
+      .modifier(ConversationContextMenu(conversation: convo))
 
     case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
-      MLSConversationRowView(
-        conversation: convo,
-        participants: participants,
-        recentMemberChange: memberChange,
-        unreadCount: unreadCount,
-        lastMessage: lastMessage
-      )
+      selectableConversationRow(id: item.id) {
+        MLSConversationRowView(
+          conversation: convo,
+          participants: participants,
+          recentMemberChange: memberChange,
+          unreadCount: unreadCount,
+          lastMessage: lastMessage
+        )
+      }
       .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-      .tag(item.id)
       .swipeActions(edge: .trailing, allowsFullSwipe: false) {
         Button(role: .destructive) {
           mlsConversationPrompt = .deleteForMe(convo, targetDID: appState.userDID)
@@ -472,35 +518,40 @@ struct ChatTabView: View {
   // MARK: - Unified Detail
 
   @ViewBuilder
+  private func conversationDetailContent(for convoId: String) -> some View {
+    // Keep the detail identity stable while a deep-linked conversation's
+    // sidebar row arrives; list membership must not replace its lifecycle.
+    // Before the row arrives, route by id shape so MLS deep links don't open
+    // the Bluesky detail view.
+    if let recipientDID = MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) {
+      // No chat with this person yet: the chat screen for them, whose first message
+      // creates the conversation and then selects it.
+      DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
+        // The send can finish after they have moved on; only replace this screen, and
+        // wait until anything pushed over it has been popped.
+        guard selectedConvoId == convoId else { return }
+        if chatNavigationPath.wrappedValue.isEmpty {
+          showConversation(conversationID)
+        } else {
+          pendingDraftHandoff = (convoId, conversationID)
+        }
+      }
+      .id("\(convoId):\(appState.userDID)")
+    } else if isMLSConversation(convoId) {
+      // MLSConversationDetailView already gates pending requests internally via MLSRequestConversationGate.
+      MLSConversationDetailView(conversationId: convoId)
+        .id("\(convoId):\(appState.userDID)")
+    } else {
+      ConversationView(convoId: convoId, isChatTabSelection: true)
+        .id(convoId)
+    }
+  }
+
+  @ViewBuilder
   private var unifiedDetailContent: some View {
     NavigationStack(path: chatNavigationPath) {
       if let convoId = selectedConvoId {
-        // Keep the detail identity stable while a deep-linked conversation's
-        // sidebar row arrives; list membership must not replace its lifecycle.
-        // Before the row arrives, route by id shape so MLS deep links don't open
-        // the Bluesky detail view.
-        if let recipientDID = MLSDirectDraftRoute.recipientDID(fromSelectionID: convoId) {
-          // No chat with this person yet: the chat screen for them, whose first message
-          // creates the conversation and then selects it.
-          DirectChatDraftView(recipientDID: recipientDID) { _, conversationID in
-            // The send can finish after they have moved on; only replace this screen, and
-            // wait until anything pushed over it has been popped.
-            guard selectedConvoId == convoId else { return }
-            if chatNavigationPath.wrappedValue.isEmpty {
-              showConversation(conversationID)
-            } else {
-              pendingDraftHandoff = (convoId, conversationID)
-            }
-          }
-          .id("\(convoId):\(appState.userDID)")
-        } else if isMLSConversation(convoId) {
-          // MLSConversationDetailView already gates pending requests internally via MLSRequestConversationGate.
-          MLSConversationDetailView(conversationId: convoId)
-            .id("\(convoId):\(appState.userDID)")
-        } else {
-          ConversationView(convoId: convoId, isChatTabSelection: true)
-            .id(convoId)
-        }
+        conversationDetailContent(for: convoId)
       } else {
         EmptyConversationView()
       }
@@ -509,19 +560,22 @@ struct ChatTabView: View {
       NavigationHandler.viewForDestination(
         destination,
         path: chatNavigationPath,
-        appState: appState,
-        selectedTab: $selectedTab
+        appState: appState
       )
     }
     // A destination pushed over the conversation takes the screen until it is popped. Observed
     // on the detail stack rather than added to the body's chain (see the note at its alert).
     .onChange(of: chatNavigationPath.wrappedValue.isEmpty) { _, isEmpty in
-      publishOpenConversation()
-      if isEmpty, let handoff = pendingDraftHandoff {
-        pendingDraftHandoff = nil
-        if selectedConvoId == handoff.selection {
-          showConversation(handoff.conversation)
-        }
+      handleDetailPathEmptyChange(isEmpty)
+    }
+  }
+
+  private func handleDetailPathEmptyChange(_ isEmpty: Bool) {
+    publishOpenConversation()
+    if isEmpty, let handoff = pendingDraftHandoff {
+      pendingDraftHandoff = nil
+      if selectedConvoId == handoff.selection {
+        showConversation(handoff.conversation)
       }
     }
   }
@@ -541,11 +595,12 @@ struct ChatTabView: View {
     if !appState.chatManager.filteredConversations.isEmpty {
       Section("Conversations") {
         ForEach(appState.chatManager.filteredConversations) { convo in
-          ConversationRow(convo: convo, currentUserDID: appState.userDID)
-            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-            .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
-            .modifier(ConversationContextMenu(conversation: convo))
-            .tag(convo.id)
+          selectableConversationRow(id: convo.id) {
+            ConversationRow(convo: convo, currentUserDID: appState.userDID)
+          }
+          .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+          .modifier(ConditionalSwipeActions(conversation: convo, enabled: true))
+          .modifier(ConversationContextMenu(conversation: convo))
         }
       }
     }
@@ -585,7 +640,7 @@ struct ChatTabView: View {
   /// The floating New Message button only shows over the bare list; split
   /// layouts use the sidebar toolbar button so it never covers the composer.
   private var shouldShowChatFAB: Bool {
-    guard selectedTab == 4, !shouldUseSplitView else { return false }
+    guard isTabVisible, !shouldUseSplitView else { return false }
     return selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
   }
 
@@ -749,9 +804,8 @@ struct ChatTabView: View {
 
   private func showConversation(_ convoId: String) {
     selectedConvoId = convoId
-    preferredCompactColumn = .detail
-    if !shouldUseSplitView {
-      columnVisibility = .detailOnly
+    if shouldUseSplitView {
+      preferredCompactColumn = .detail
     }
   }
 
@@ -769,8 +823,10 @@ struct ChatTabView: View {
     selectedConvoId = nil
     sceneContext.navigationManager.targetConversationId = nil
     chatNavigationPath.wrappedValue = NavigationPath()
-    columnVisibility = .doubleColumn
-    preferredCompactColumn = .sidebar
+    if shouldUseSplitView {
+      columnVisibility = .doubleColumn
+      preferredCompactColumn = .sidebar
+    }
   }
 
   private func handleErrorStateChange(oldError: ChatManager.ChatError?, newError: ChatManager.ChatError?) {
@@ -1135,6 +1191,16 @@ struct ChatTabView: View {
 
 // MARK: - Supporting Views
 
+private struct CompactHiddenTabBarModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if !targetEnvironment(macCatalyst)
+    content.toolbar(.hidden, for: .tabBar)
+    #else
+    content
+    #endif
+  }
+}
+
 private struct ConditionalSwipeActions: ViewModifier {
   let conversation: ChatBskyConvoDefs.ConvoView
   let enabled: Bool
@@ -1199,9 +1265,7 @@ private struct ConditionalSwipeActions: ViewModifier {
 
 #if os(iOS)
 #Preview("ChatTabView") {
-  @Previewable @State var selectedTab = 3
-  @Previewable @State var lastTappedTab: Int?
-  ChatTabView(selectedTab: $selectedTab, lastTappedTab: $lastTappedTab)
+  ChatTabView()
     .previewWithAuthenticatedState()
 }
 #endif

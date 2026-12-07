@@ -171,12 +171,10 @@ private struct SocialFixtureProfile: View {
   let appState: AppState
   let sceneContext: SceneNavigationContext
   @State private var path = NavigationPath()
-  @State private var selectedTab = 3
 
   var body: some View {
     UnifiedProfileView(
       did: SocialActionsFixtureData.profile.did.didString(),
-      selectedTab: $selectedTab,
       appState: appState,
       path: $path
     )

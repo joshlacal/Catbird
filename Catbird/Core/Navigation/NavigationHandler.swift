@@ -14,20 +14,21 @@ struct NavigationHandler {
   @ViewBuilder
   static func viewForDestination(
     _ destination: NavigationDestination, path: Binding<NavigationPath>, appState: AppState,
-    selectedTab: Binding<Int>
+    selectedTab: Binding<Int> = .constant(0)
   ) -> some View {
+    let _ = selectedTab
     switch destination {
     case .settings:
-      destinationContent(destination, path: path, appState: appState, selectedTab: selectedTab)
+      destinationContent(destination, path: path, appState: appState)
     #if os(iOS)
     case .conversation, .chatTab:
       PlatformAgeProtectedContent(operation: .directMessaging) {
-        destinationContent(destination, path: path, appState: appState, selectedTab: selectedTab)
+        destinationContent(destination, path: path, appState: appState)
       }
     #endif
     default:
       PlatformAgeProtectedContent(operation: .generalContent, safetyTarget: safetyTarget(for: destination)) {
-        destinationContent(destination, path: path, appState: appState, selectedTab: selectedTab)
+        destinationContent(destination, path: path, appState: appState)
       }
     }
   }
@@ -42,14 +43,12 @@ struct NavigationHandler {
 
   @ViewBuilder
   private static func destinationContent(
-    _ destination: NavigationDestination, path: Binding<NavigationPath>, appState: AppState,
-    selectedTab: Binding<Int>
+    _ destination: NavigationDestination, path: Binding<NavigationPath>, appState: AppState
   ) -> some View {
     switch destination {
     case .profile(let did):
       UnifiedProfileView(
         did: did,
-        selectedTab: selectedTab,
         appState: appState,
         path: path
       )
@@ -226,11 +225,8 @@ struct NavigationHandler {
       .id(convoId)
 
     case .chatTab:
-      ChatTabView(
-        selectedTab: selectedTab,
-        lastTappedTab: .constant(nil)
-      )
-      .id("chatTab")
+      ChatTabView()
+        .id("chatTab")
     #endif
 
     case .createList:

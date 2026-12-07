@@ -71,16 +71,14 @@ struct MacOSDetailRouter: View {
     NavigationStack(path: pathBinding) {
       FeedView(
         fetch: fetchType,
-        path: pathBinding,
-        selectedTab: .constant(0)
+        path: pathBinding
       )
       .navigationTitle(feedName(for: fetchType))
       .navigationDestination(for: NavigationDestination.self) { destination in
         NavigationHandler.viewForDestination(
           destination,
           path: pathBinding,
-          appState: appState,
-          selectedTab: .constant(0)
+          appState: appState
         )
       }
     }
@@ -97,21 +95,13 @@ struct MacOSDetailRouter: View {
   // MARK: - Search Detail
 
   private var searchDetail: some View {
-    RefinedSearchView(
-      appState: appState,
-      selectedTab: .constant(1),
-      lastTappedTab: .constant(nil)
-    )
+    RefinedSearchView(appState: appState)
   }
 
   // MARK: - Notifications Detail
 
   private var notificationsDetail: some View {
-    NotificationsView(
-      appState: appState,
-      selectedTab: .constant(2),
-      lastTappedTab: .constant(nil)
-    )
+    NotificationsView(appState: appState)
   }
 
   // MARK: - Profile Detail
@@ -121,8 +111,6 @@ struct MacOSDetailRouter: View {
     return NavigationStack(path: pathBinding) {
       UnifiedProfileView(
         appState: appState,
-        selectedTab: .constant(3),
-        lastTappedTab: .constant(nil),
         path: pathBinding
       )
       .id(appState.userDID)
@@ -130,8 +118,7 @@ struct MacOSDetailRouter: View {
         NavigationHandler.viewForDestination(
           destination,
           path: pathBinding,
-          appState: appState,
-          selectedTab: .constant(3)
+          appState: appState
         )
       }
     }

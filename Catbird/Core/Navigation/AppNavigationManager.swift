@@ -17,12 +17,24 @@ private final class TabPathSlot {
     }
 }
 
+@Observable
+private final class TabReselectionSlot {
+    var count: Int = 0
+}
+
 @Observable class AppNavigationManager {
     /// Canonical tab index for the Chat / Messages tab
     static let chatTabIndex: Int = 4
 
     // Each stack observes its slot. A push on another tab leaves that slot untouched.
     private var slots = Dictionary(uniqueKeysWithValues: (0..<5).map { ($0, TabPathSlot()) })
+
+    // Per-tab reselection counters. Each tab observes only its own slot so re-tapping
+    // one tab never invalidates the other tabs.
+    @ObservationIgnored
+    private let reselectionSlots: [Int: TabReselectionSlot] = Dictionary(
+        uniqueKeysWithValues: (0..<5).map { ($0, TabReselectionSlot()) }
+    )
 
     var tabPaths: [Int: NavigationPath] {
         get { slots.mapValues(\.path) }
@@ -139,6 +151,20 @@ private final class TabPathSlot {
         slots[targetTab]?.path.append(destination)
     }
     
+    /// Monotonically increasing reselection count for a single tab.
+    func reselectionCount(for tabIndex: Int) -> Int {
+        reselectionSlots[tabIndex]?.count ?? 0
+    }
+
+    /// Handles a same-tab re-tap: pops stack tabs to root first, otherwise increments
+    /// only that tab's reselection slot so inactive tabs do not re-evaluate.
+    func triggerTabReselection(for tabIndex: Int) {
+        if popToRootForTabReselection(tabIndex) {
+            return
+        }
+        reselectionSlots[tabIndex]?.count &+= 1
+    }
+
     /// A pushed Home, Notifications or Profile screen consumes a tab re-tap by returning to root.
     /// Search and Messages own their re-tap handling because they also manage focus and split-view selection.
     func popToRootForTabReselection(_ tabIndex: Int) -> Bool {

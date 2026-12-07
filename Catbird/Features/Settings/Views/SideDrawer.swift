@@ -136,7 +136,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   let content: Content
   let drawer: DrawerContent
   let drawerWidth: CGFloat?
-  @Binding private var selectedTab: Int
+  let isHomeSelected: Bool
   @Binding private var isDrawerOpen: Bool
   @Binding private var isRootView: Bool
 
@@ -152,14 +152,14 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   private var velocityThreshold: CGFloat { horizontalSizeClass == .regular ? 150 : 100 }
 
   init(
-    selectedTab: Binding<Int>,
+    isHomeSelected: Bool,
     isRootView: Binding<Bool>,
     isDrawerOpen: Binding<Bool>,
     drawerWidth: CGFloat? = nil,
     @ViewBuilder content: () -> Content,
     @ViewBuilder drawer: () -> DrawerContent
   ) {
-    self._selectedTab = selectedTab
+    self.isHomeSelected = isHomeSelected
     self._isRootView = isRootView
     self._isDrawerOpen = isDrawerOpen
     self._hasEverOpened = State(initialValue: isDrawerOpen.wrappedValue)
@@ -171,11 +171,11 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   }
 
   private var isOpen: Bool {
-    isDrawerOpen && isRootView && selectedTab == 0
+    isDrawerOpen && isRootView && isHomeSelected
   }
 
   private var canOpen: Bool {
-    selectedTab == 0 && isRootView
+    isHomeSelected && isRootView
   }
 
   /// Progress of the drawer from closed (0) to fully open (1), accounting for
@@ -523,12 +523,11 @@ extension EnvironmentValues {
 
 #if os(iOS)
 #Preview {
-  @Previewable @State var selectedTab = 0
   @Previewable @State var isRootView = true
   @Previewable @State var isDrawerOpen = true
 
   SideDrawer(
-    selectedTab: $selectedTab,
+    isHomeSelected: true,
     isRootView: $isRootView,
     isDrawerOpen: $isDrawerOpen
   ) {

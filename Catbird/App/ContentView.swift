@@ -10,7 +10,6 @@ struct ContentView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppStateManager.self) private var appStateManager
   @State private var selectedTab = 0
-  @State private var lastTappedTab: Int?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ContentView")
 
@@ -65,11 +64,8 @@ private extension ContentView {
 
   @ViewBuilder
   func authenticatedMainView(appState: AppState) -> some View {
-    MainContentView(
-      selectedTab: $selectedTab,
-      lastTappedTab: $lastTappedTab
-    )
-    .applyAppStateEnvironment(appState)
+    MainContentView(selectedTab: $selectedTab)
+      .applyAppStateEnvironment(appState)
         .environment(sceneContext)
     .environment(appStateManager)
     .onAppear {
@@ -225,7 +221,6 @@ struct MainContentView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
 
   // Side drawer state for home tab
   @State private var isDrawerOpen = false
@@ -253,6 +248,7 @@ struct MainContentView: View {
   #if os(iOS)
   @State private var pendingCameraCapture: CameraCaptureMode?
   @State private var composerCapturedMedia: CapturedMedia?
+  @State private var composeOverlayActions = MainComposeOverlayActions()
   #endif
   // Namespace for iOS 26 matched transitions
   @Namespace private var composeTransitionNamespace
@@ -372,171 +368,25 @@ struct MainContentView: View {
       currentFeedName = Self.timelineFeedTitle
     }
   }
-  private var tabSelectionBinding: Binding<Int> {
-    Binding(
-      get: { selectedTab },
-      set: { newValue in
-        if selectedTab == newValue {
-          logger.debug("📱 TabView: Same tab tapped again: \(newValue)")
-          if navigationManager.popToRootForTabReselection(newValue) {
-            lastTappedTab = nil
-          } else {
-            lastTappedTab = newValue
-          }
-        }
-        selectedTab = newValue
-
-        // Update the navigation manager with the new tab index
-        navigationManager.updateCurrentTab(newValue)
-      }
-    )
-  }
-
   var body: some View {
     ZStack(alignment: .top) {
       #if os(iOS)
-      SideDrawer(selectedTab: $selectedTab, isRootView: $isRootView, isDrawerOpen: $isDrawerOpen) {
-        ZStack(alignment: .bottomTrailing) {
-          TabView(selection: tabSelectionBinding) {
-            // Home Tab
-            Tab("Home", systemImage: "house", value: 0) {
-              PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_home_\(appState.userDID)") {
-                HomeView(
-                  selectedTab: $selectedTab,
-                  lastTappedTab: $lastTappedTab,
-                  selectedFeed: $selectedFeed,
-                  currentFeedName: $currentFeedName,
-                  isDrawerOpen: $isDrawerOpen,
-                  isRootView: $isRootView,
-                  composeOverlay: { AnyView(self.composeOverlay) }
-                )
-                .id(appState.userDID)
-              }
-              .equatable()
-            }
-            .accessibilityIdentifier("tab_home")
-
-            // Search Tab
-            Tab(value: 1, role: .search) {
-              PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_search_\(appState.userDID)") {
-                RefinedSearchView(
-                  appState: appState,
-                  selectedTab: $selectedTab,
-                  lastTappedTab: $lastTappedTab
-                )
-                .id(appState.userDID)
-              }
-              .equatable()
-            }
-            .accessibilityIdentifier("tab_search")
-
-            // Notifications Tab
-            NotificationsTab(
-              selectedTab: $selectedTab,
-              lastTappedTab: $lastTappedTab
-            )
-
-            // Profile Tab - Kept resident in hierarchy and hidden on compact (P266)
-            MainProfileTab(
-              selectedTab: $selectedTab,
-              lastTappedTab: $lastTappedTab,
-              composeOverlay: AnyView(composeOverlay)
-            )
-
-            #if os(iOS)
-            // Chat Tab (iOS only)
-            MessagesTab(
-              selectedTab: $selectedTab,
-              lastTappedTab: $lastTappedTab
-            )
-            #endif
-          }
-          #if targetEnvironment(macCatalyst)
-          .toolbar(.hidden, for: .tabBar)
-          #endif
-          #if os(iOS)
-          .tabViewStyle(.sidebarAdaptable)
-          .onChange(of: shouldShowProfileTab) { _, isShown in
-            // Folding an iPhone Duo or narrowing a split view removes the Profile
-            // tab; if it was selected, land on Home rather than an absent tab.
-            guard !isShown, selectedTab == 3 else { return }
-            selectedTab = 0
-            navigationManager.updateCurrentTab(0)
-          }
-          #endif
-        }
+      SideDrawer(isHomeSelected: selectedTab == 0, isRootView: $isRootView, isDrawerOpen: $isDrawerOpen) {
+        MainTabView(
+          selectedTab: $selectedTab,
+          selectedFeed: $selectedFeed,
+          currentFeedName: $currentFeedName,
+          isDrawerOpen: $isDrawerOpen,
+          isRootView: $isRootView
+        )
       } drawer: {
-          NavigationStack(path: $drawerNavigationPath) {
-              PlatformAgeProtectedContent(operation: .generalContent, identityKey: "drawer_\(appState.userDID)") {
-                FeedsStartPage(
-                  appState: appState,
-                  selectedFeed: $selectedFeed,
-                  currentFeedName: $currentFeedName,
-                  isDrawerOpen: $isDrawerOpen
-                )
-                // A new identity per account rebuilds the drawer's view model and profile header.
-                .id(appState.userDID)
-              }
-              .equatable()
-              .containerBackground(.clear, for: .navigation)
-              .navigationDestination(for: NavigationDestination.self) { destination in
-                NavigationHandler.viewForDestination(
-                  destination,
-                  path: $drawerNavigationPath,
-                  appState: appState,
-                  selectedTab: $selectedTab
-                )
-              }
-              // Native toolbar items for the drawer. These are ALWAYS present in
-              // the view tree — visibility is driven by opacity / hit-testing /
-              // accessibility, never by conditional structural insertion. Toggling
-              // ToolbarItem membership on `isDrawerOpen` made SwiftUI tear down and
-              // rebuild the NavigationStack's bars as the drawer animated open/closed,
-              // which produced the toolbar flicker. Keeping them resident and fading
-              // them lets the bar animate smoothly with the drawer slide.
-              .toolbar {
-                  ToolbarItem(placement: .topBarTrailing) {
-                      Button { isDrawerOpen = false } label: { Image(systemName: "xmark") }
-                          .opacity(drawerChromeVisible ? 1 : 0)
-                          .allowsHitTesting(drawerChromeVisible)
-                          .accessibilityHidden(!drawerChromeVisible)
-                          .accessibilityLabel("Close Feeds Menu")
-                  }
-                  ToolbarItem(placement: .bottomBar) {
-                      Button {
-                          let did = appState.userDID
-                          sceneContext.navigationManager.navigate(to: .profile(did))
-                          isDrawerOpen = false
-                      } label: { Label("Profile", systemImage: "person") }
-                          .opacity(drawerChromeVisible ? 1 : 0)
-                          .allowsHitTesting(drawerChromeVisible)
-                          .accessibilityHidden(!drawerChromeVisible)
-                          .accessibilityLabel("Profile")
-                  }
-                  ToolbarItem(placement: .bottomBar) {
-                      Button {
-                          sceneContext.navigationManager.navigate(to: .bookmarks)
-                          isDrawerOpen = false
-                      } label: { Label("Bookmarks", systemImage: "bookmark") }
-                          .opacity(drawerChromeVisible ? 1 : 0)
-                          .allowsHitTesting(drawerChromeVisible)
-                          .accessibilityHidden(!drawerChromeVisible)
-                          .accessibilityLabel("Bookmarks")
-                          .nuxNudge(id: .bookmarksAnnouncement)
-                  }
-                  ToolbarItem(placement: .bottomBar) {
-                      Button {
-                          sceneContext.navigationManager.navigate(to: .listManager)
-                          isDrawerOpen = false
-                      } label: { Label("My Lists", systemImage: "list.bullet") }
-                          .opacity(drawerChromeVisible ? 1 : 0)
-                          .allowsHitTesting(drawerChromeVisible)
-                          .accessibilityHidden(!drawerChromeVisible)
-                          .accessibilityLabel("My Lists")
-                  }
-              }
-          }
-          .drawerNavigationGlassChrome()
+        MainDrawerContent(
+          drawerNavigationPath: $drawerNavigationPath,
+          selectedFeed: $selectedFeed,
+          currentFeedName: $currentFeedName,
+          isDrawerOpen: $isDrawerOpen,
+          drawerChromeVisible: drawerChromeVisible
+        )
       }
       .platformIgnoresSafeArea()
       .scrollDismissesKeyboard(.interactively)
@@ -555,6 +405,7 @@ struct MainContentView: View {
         }
           
         registerTabSelection()
+        syncComposeOverlayActions()
 
         scheduleNuxEvaluation(delay: 500_000_000)
       }
@@ -775,6 +626,8 @@ struct MainContentView: View {
         guard oldDID != newDID else { return }
         logger.debug("🔄 Account switched from \(oldDID) to \(newDID) - restoring last feed")
 
+        syncComposeOverlayActions()
+
         // Set flag to prevent saving during restoration
         isRestoringFeed = true
 
@@ -793,6 +646,9 @@ struct MainContentView: View {
         Task {
           await restoreLastFeedForAccount()
         }
+      }
+      .onChange(of: sceneContext.activityRegistrationID) { _, _ in
+        syncComposeOverlayActions()
       }
       .onChange(of: selectedFeed) { oldFeed, newFeed in
         // Save the selected feed for the current account whenever it changes
@@ -933,6 +789,7 @@ struct MainContentView: View {
     // and other triggers can participate in the zoom transition to the composer.
     .environment(\.composerTransitionNamespace, composeTransitionNamespace)
     .environment(\.compactProfileComposeAction, openComposerResumingDraft)
+    .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
   }
 }
 
@@ -1139,65 +996,41 @@ extension MainContentView {
   }
   #endif
 
-  /// Inherit tab content geometry instead of estimating system bar clearance.
-  ///
-  /// The FAB opens the composer sheet and never sits beside a keyboard of its
-  /// own, so it ignores the keyboard safe area. Otherwise the composer's
-  /// keyboard, dismissed together with its sheet, can leave the button resting
-  /// above the tab bar on a stale keyboard inset.
-  @ViewBuilder
-  private var composeOverlay: some View {
-    #if os(iOS) && !targetEnvironment(macCatalyst)
-    Group {
-      if #available(iOS 26.0, *) {
-        GlassEffectContainer(spacing: 20) {
-          fabView
-        }
-      } else {
-        fabView
-      }
-    }
-    .ignoresSafeArea(.keyboard, edges: .bottom)
-    #endif
+  #if os(iOS)
+  private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? {
+    composeOverlayActions
   }
 
-  @ViewBuilder
-  private var fabView: some View {
-    FAB(
-      composeAction: { openComposerResumingDraft() },
-      feedsAction: {},
-      showFeedsButton: false,
-      hasMinimizedComposer: sceneContext.composerEditingSession.hasMinimizedDraft,
-      newPostAction: {
-        Task { @MainActor in
-          await openFreshComposerStashingDraft()
-        }
-      },
-      showDraftsAction: { openDraftsBrowser() },
-      takePhotoAction: {
-        #if os(iOS)
-        Task { @MainActor in
-          await beginCameraCapture(.photo)
-        }
-        #endif
-      },
-      recordVideoAction: {
-        #if os(iOS)
-        Task { @MainActor in
-          await beginCameraCapture(.video)
-        }
-        #endif
-      },
-      clearDraftAction: {
-        let session = sceneContext.composerEditingSession
-        if let claim = session.activeClaim, !session.discard(claim: claim) {
-          showComposerIssue(
-            session.lastIssue ?? String(localized: "Could not discard your draft", comment: "Toast error when current post draft cannot be discarded.")
-          )
-        }
+  private func syncComposeOverlayActions() {
+    composeOverlayActions.compose = { openComposerResumingDraft() }
+    composeOverlayActions.newPost = {
+      Task { @MainActor in
+        await openFreshComposerStashingDraft()
       }
-    )
+    }
+    composeOverlayActions.showDrafts = { openDraftsBrowser() }
+    composeOverlayActions.takePhoto = {
+      Task { @MainActor in
+        await beginCameraCapture(.photo)
+      }
+    }
+    composeOverlayActions.recordVideo = {
+      Task { @MainActor in
+        await beginCameraCapture(.video)
+      }
+    }
+    composeOverlayActions.clearDraft = {
+      let session = sceneContext.composerEditingSession
+      if let claim = session.activeClaim, !session.discard(claim: claim) {
+        showComposerIssue(
+          session.lastIssue ?? String(localized: "Could not discard your draft", comment: "Toast error when current post draft cannot be discarded.")
+        )
+      }
+    }
   }
+  #else
+  private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? { nil }
+  #endif
 }
 
 // MARK: - Conditional Navigation Transition Helper
@@ -1284,24 +1117,290 @@ private struct AppStateThemeModifier: ViewModifier {
   }
 }
 
-// MARK: - Tab Content Subviews (Isolated Badge & Layout Updates)
+// MARK: - Main Compose Overlay Environment
+
+@MainActor
+final class MainComposeOverlayActions {
+  var compose: () -> Void = {}
+  var newPost: () -> Void = {}
+  var showDrafts: () -> Void = {}
+  var takePhoto: () -> Void = {}
+  var recordVideo: () -> Void = {}
+  var clearDraft: () -> Void = {}
+}
+
+private struct MainComposeOverlayActionsKey: EnvironmentKey {
+  static let defaultValue: MainComposeOverlayActions? = nil
+}
+
+extension EnvironmentValues {
+  var mainComposeOverlayActions: MainComposeOverlayActions? {
+    get { self[MainComposeOverlayActionsKey.self] }
+    set { self[MainComposeOverlayActionsKey.self] = newValue }
+  }
+}
+
+private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
+  let actions: MainComposeOverlayActions?
+
+  func body(content: Content) -> some View {
+    content.environment(\.mainComposeOverlayActions, actions)
+  }
+}
 
 #if os(iOS)
+/// Renders the floating compose FAB using actions injected via environment so
+/// tab descriptors and tab root views do not carry closure or AnyView properties.
+struct MainComposeOverlayView: View {
+  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.mainComposeOverlayActions) private var actions
+
+  var body: some View {
+    #if !targetEnvironment(macCatalyst)
+    if let actions {
+      Group {
+        if #available(iOS 26.0, *) {
+          GlassEffectContainer(spacing: Space.xl) {
+            fab(actions: actions)
+          }
+        } else {
+          fab(actions: actions)
+        }
+      }
+      .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+    #endif
+  }
+
+  private func fab(actions: MainComposeOverlayActions) -> some View {
+    FAB(
+      composeAction: { actions.compose() },
+      feedsAction: {},
+      showFeedsButton: false,
+      hasMinimizedComposer: sceneContext.composerEditingSession.hasMinimizedDraft,
+      newPostAction: { actions.newPost() },
+      showDraftsAction: { actions.showDrafts() },
+      takePhotoAction: { actions.takePhoto() },
+      recordVideoAction: { actions.recordVideo() },
+      clearDraftAction: { actions.clearDraft() }
+    )
+  }
+}
+#endif
+
+// MARK: - Main Tab Bar & Drawer Containers (Isolated Selection & Layout)
+
+#if os(iOS)
+@available(iOS 18.0, *)
+private struct MainTabView: View {
+  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Binding var selectedTab: Int
+  @Binding var selectedFeed: FetchType
+  @Binding var currentFeedName: String
+  @Binding var isDrawerOpen: Bool
+  @Binding var isRootView: Bool
+
+  private var shouldShowProfileTab: Bool {
+    horizontalSizeClass == .regular
+  }
+
+  private var tabSelectionBinding: Binding<Int> {
+    Binding(
+      get: { selectedTab },
+      set: { newValue in
+        if selectedTab == newValue {
+          sceneContext.navigationManager.triggerTabReselection(for: newValue)
+        } else {
+          selectedTab = newValue
+        }
+      }
+    )
+  }
+
+  var body: some View {
+    ZStack(alignment: .bottomTrailing) {
+      // Tab order matches compact visual order (Home, Notifications, Messages, Search)
+      // with hidden Profile placed at the end so UITabBar platter transitions never
+      // straddle a hidden tab or reorder across role: .search.
+      TabView(selection: tabSelectionBinding) {
+        HomeTab(
+          selectedFeed: $selectedFeed,
+          currentFeedName: $currentFeedName,
+          isDrawerOpen: $isDrawerOpen,
+          isRootView: $isRootView
+        )
+
+        NotificationsTab()
+
+        MessagesTab()
+
+        SearchTab()
+
+        MainProfileTab()
+      }
+      .modifier(MainTabBarPlatformModifier())
+      .onChange(of: selectedTab, initial: true) { _, newValue in
+        sceneContext.navigationManager.updateCurrentTab(newValue)
+      }
+      .onChange(of: shouldShowProfileTab) { _, isShown in
+        // Folding an iPhone Duo or narrowing a split view removes the Profile
+        // tab; if it was selected, land on Home rather than an absent tab.
+        guard !isShown, selectedTab == 3 else { return }
+        selectedTab = 0
+      }
+    }
+  }
+}
+
+private struct MainTabBarPlatformModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if targetEnvironment(macCatalyst)
+    content
+      .toolbar(.hidden, for: .tabBar)
+      .tabViewStyle(.sidebarAdaptable)
+    #else
+    content
+      .tabViewStyle(.sidebarAdaptable)
+    #endif
+  }
+}
+
+private struct MainDrawerContent: View {
+  @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Binding var drawerNavigationPath: NavigationPath
+  @Binding var selectedFeed: FetchType
+  @Binding var currentFeedName: String
+  @Binding var isDrawerOpen: Bool
+  let drawerChromeVisible: Bool
+
+  var body: some View {
+    NavigationStack(path: $drawerNavigationPath) {
+      PlatformAgeProtectedContent(operation: .generalContent, identityKey: "drawer_\(appState.userDID)") {
+        FeedsStartPage(
+          appState: appState,
+          selectedFeed: $selectedFeed,
+          currentFeedName: $currentFeedName,
+          isDrawerOpen: $isDrawerOpen
+        )
+        // A new identity per account rebuilds the drawer's view model and profile header.
+        .id(appState.userDID)
+      }
+      .equatable()
+      .containerBackground(.clear, for: .navigation)
+      .navigationDestination(for: NavigationDestination.self) { destination in
+        NavigationHandler.viewForDestination(
+          destination,
+          path: $drawerNavigationPath,
+          appState: appState
+        )
+      }
+      // Native toolbar items for the drawer. These are ALWAYS present in
+      // the view tree — visibility is driven by opacity / hit-testing /
+      // accessibility, never by conditional structural insertion. Toggling
+      // ToolbarItem membership on `isDrawerOpen` made SwiftUI tear down and
+      // rebuild the NavigationStack's bars as the drawer animated open/closed,
+      // which produced the toolbar flicker. Keeping them resident and fading
+      // them lets the bar animate smoothly with the drawer slide.
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button { isDrawerOpen = false } label: { Image(systemName: "xmark") }
+            .opacity(drawerChromeVisible ? 1 : 0)
+            .allowsHitTesting(drawerChromeVisible)
+            .accessibilityHidden(!drawerChromeVisible)
+            .accessibilityLabel("Close Feeds Menu")
+        }
+        ToolbarItem(placement: .bottomBar) {
+          Button {
+            let did = appState.userDID
+            sceneContext.navigationManager.navigate(to: .profile(did))
+            isDrawerOpen = false
+          } label: { Label("Profile", systemImage: "person") }
+            .opacity(drawerChromeVisible ? 1 : 0)
+            .allowsHitTesting(drawerChromeVisible)
+            .accessibilityHidden(!drawerChromeVisible)
+            .accessibilityLabel("Profile")
+        }
+        ToolbarItem(placement: .bottomBar) {
+          Button {
+            sceneContext.navigationManager.navigate(to: .bookmarks)
+            isDrawerOpen = false
+          } label: { Label("Bookmarks", systemImage: "bookmark") }
+            .opacity(drawerChromeVisible ? 1 : 0)
+            .allowsHitTesting(drawerChromeVisible)
+            .accessibilityHidden(!drawerChromeVisible)
+            .accessibilityLabel("Bookmarks")
+            .nuxNudge(id: .bookmarksAnnouncement)
+        }
+        ToolbarItem(placement: .bottomBar) {
+          Button {
+            sceneContext.navigationManager.navigate(to: .listManager)
+            isDrawerOpen = false
+          } label: { Label("My Lists", systemImage: "list.bullet") }
+            .opacity(drawerChromeVisible ? 1 : 0)
+            .allowsHitTesting(drawerChromeVisible)
+            .accessibilityHidden(!drawerChromeVisible)
+            .accessibilityLabel("My Lists")
+        }
+      }
+    }
+    .drawerNavigationGlassChrome()
+  }
+}
+
+// MARK: - Tab Content Subviews (Isolated Badge & Layout Updates)
+
+private struct HomeTab: TabContent {
+  typealias TabValue = Int
+  @Environment(AppState.self) private var appState
+  @Binding var selectedFeed: FetchType
+  @Binding var currentFeedName: String
+  @Binding var isDrawerOpen: Bool
+  @Binding var isRootView: Bool
+
+  var body: some TabContent<Int> {
+    Tab("Home", systemImage: "house", value: 0) {
+      PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_home_\(appState.userDID)") {
+        HomeView(
+          selectedFeed: $selectedFeed,
+          currentFeedName: $currentFeedName,
+          isDrawerOpen: $isDrawerOpen,
+          isRootView: $isRootView
+        )
+        .id(appState.userDID)
+      }
+      .equatable()
+    }
+    .accessibilityIdentifier("tab_home")
+  }
+}
+
+private struct SearchTab: TabContent {
+  typealias TabValue = Int
+  @Environment(AppState.self) private var appState
+
+  var body: some TabContent<Int> {
+    Tab(value: 1, role: .search) {
+      PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_search_\(appState.userDID)") {
+        RefinedSearchView(appState: appState)
+          .id(appState.userDID)
+      }
+      .equatable()
+    }
+    .accessibilityIdentifier("tab_search")
+  }
+}
+
 private struct NotificationsTab: TabContent {
   typealias TabValue = Int
   @Environment(AppState.self) private var appState
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
 
   var body: some TabContent<Int> {
     Tab("Notifications", systemImage: "bell", value: 2) {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_notifications_\(appState.userDID)") {
-        NotificationsView(
-          appState: appState,
-          selectedTab: $selectedTab,
-          lastTappedTab: $lastTappedTab
-        )
-        .id(appState.userDID)
+        NotificationsView(appState: appState)
+          .id(appState.userDID)
       }
       .equatable()
     }
@@ -1315,9 +1414,6 @@ private struct MainProfileTab: TabContent {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
-  let composeOverlay: AnyView
 
   var body: some TabContent<Int> {
     let profilePath = sceneContext.navigationManager.pathBinding(for: 3)
@@ -1326,25 +1422,19 @@ private struct MainProfileTab: TabContent {
         PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_profile_\(appState.userDID)") {
           UnifiedProfileView(
             appState: appState,
-            selectedTab: $selectedTab,
-            lastTappedTab: $lastTappedTab,
             path: listPath
           )
           .id(appState.userDID)
         }
         .equatable()
         .overlay(alignment: .bottomTrailing) {
-          ProfileComposeOverlayHost(
-            selectedTab: $selectedTab,
-            composeOverlay: composeOverlay
-          )
+          ProfileComposeOverlayHost()
         }
       } destination: { destination, detailPath in
         NavigationHandler.viewForDestination(
           destination,
           path: detailPath,
-          appState: appState,
-          selectedTab: $selectedTab
+          appState: appState
         )
       } detailDestinations: { detailPath in
         ProfileNavigationDestinationModifier(
@@ -1361,14 +1451,12 @@ private struct MainProfileTab: TabContent {
 private struct ProfileComposeOverlayHost: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
-  @Binding var selectedTab: Int
-  let composeOverlay: AnyView
 
   var body: some View {
-    if selectedTab == 3
+    if sceneContext.navigationManager.currentTabIndex == 3
       && !sceneContext.navigationManager.hasItems(in: 3)
       && appState.ageAccess.allows(.generalContent) {
-      composeOverlay
+      MainComposeOverlayView()
     }
   }
 }
@@ -1376,17 +1464,12 @@ private struct ProfileComposeOverlayHost: View {
 private struct MessagesTab: TabContent {
   typealias TabValue = Int
   @Environment(AppState.self) private var appState
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
 
   var body: some TabContent<Int> {
     Tab("Messages", systemImage: "envelope", value: 4) {
       PlatformAgeProtectedContent(operation: .directMessaging, identityKey: "tab_messages_\(appState.userDID)") {
-        ChatTabView(
-          selectedTab: $selectedTab,
-          lastTappedTab: $lastTappedTab
-        )
-        .id(appState.userDID)
+        ChatTabView()
+          .id(appState.userDID)
       }
       .equatable()
     }
@@ -1424,10 +1507,7 @@ private struct NuxAnnouncementSheetModifier: ViewModifier {
 
 #Preview("ContentView") {
   AsyncPreviewContent { _ in
-    MainContentView(
-      selectedTab: .constant(0),
-      lastTappedTab: .constant(nil)
-    )
+    MainContentView(selectedTab: .constant(0))
   }
 }
 

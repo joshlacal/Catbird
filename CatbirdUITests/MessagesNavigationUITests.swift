@@ -24,7 +24,7 @@ final class MessagesNavigationUITests: XCTestCase {
     waitForState { $0["selectedTab"] as? Int == 0 }
     tapTab("messages")
     assertConversationList()
-    XCTAssertFalse(app.staticTexts["No Messages Yet"].exists)
+    XCTAssertFalse(app.staticTexts["Say Hello"].exists)
     capture("02-back-other-tab-messages-list")
   }
 
@@ -100,7 +100,7 @@ final class MessagesNavigationUITests: XCTestCase {
       "The side-by-side split view needs a regular-width window")
     app.staticTexts["Local Chat Partner"].firstMatch.tap()
     waitForState { $0["activeConversation"] as? String == self.conversationID }
-    XCTAssertTrue(app.staticTexts["No Messages Yet"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Say Hello"].firstMatch.waitForExistence(timeout: 10))
     let otherRow = app.staticTexts["Another Local Chat"].firstMatch
     XCTAssertTrue(otherRow.isHittable, "The list stays beside the conversation")
     capture("12-regular-width-selected-conversation")
@@ -142,7 +142,7 @@ final class MessagesNavigationUITests: XCTestCase {
     app.launch()
     waitForFixture()
     assertConversationList()
-    XCTAssertFalse(app.staticTexts["No Messages Yet"].exists)
+    XCTAssertFalse(app.staticTexts["Say Hello"].exists)
     capture("08-cold-launch-messages-list")
   }
 
@@ -153,7 +153,7 @@ final class MessagesNavigationUITests: XCTestCase {
     row.tap()
     let failure = app.staticTexts["Couldn’t Load Messages"].firstMatch
     XCTAssertTrue(failure.waitForExistence(timeout: 20), "Initial failure must render an inline retry state")
-    XCTAssertFalse(app.staticTexts["No Messages Yet"].exists, "A failed request does not prove the conversation is empty")
+    XCTAssertFalse(app.staticTexts["Say Hello"].exists, "A failed request does not prove the conversation is empty")
     XCTAssertFalse(app.alerts.firstMatch.exists, "Inline retry should not require dismissing a general error alert")
     let retry = app.buttons["Try Again"].firstMatch
     XCTAssertTrue(retry.exists)
@@ -165,7 +165,7 @@ final class MessagesNavigationUITests: XCTestCase {
     retry.tap()
     waitForState(timeout: 20) { ($0["messageReads"] as? Int ?? 0) > initialReads }
     XCTAssertTrue(failure.waitForExistence(timeout: 20))
-    XCTAssertFalse(app.staticTexts["No Messages Yet"].exists)
+    XCTAssertFalse(app.staticTexts["Say Hello"].exists)
     capture("10-failed-retry-remains-error")
 
     app.buttons["messages-navigation.restore-service"].tap()
@@ -181,7 +181,7 @@ final class MessagesNavigationUITests: XCTestCase {
     XCTAssertTrue(recovered.isHittable, "The recovered message must be visible in the transcript")
     waitForState { ($0["messageReads"] as? Int ?? 0) > readsBeforeRecovery }
     XCTAssertFalse(failure.exists)
-    XCTAssertFalse(app.staticTexts["No Messages Yet"].exists)
+    XCTAssertFalse(app.staticTexts["Say Hello"].exists)
     XCTAssertFalse(retry.exists)
     capture("11-message-load-recovered-after-native-retry")
   }
@@ -212,7 +212,7 @@ final class MessagesNavigationUITests: XCTestCase {
     waitForState(file: file, line: line) {
       $0["selectedTab"] as? Int == 4 && $0["activeConversation"] as? String == self.conversationID
     }
-    XCTAssertTrue(app.staticTexts["No Messages Yet"].firstMatch.waitForExistence(timeout: 10),
+    XCTAssertTrue(app.staticTexts["Say Hello"].firstMatch.waitForExistence(timeout: 10),
       "Only a successful empty response should show the empty transcript", file: file, line: line)
     XCTAssertTrue(app.navigationBars.staticTexts["Local Chat Partner"].firstMatch.exists,
       "Expected the actual conversation navigation title", file: file, line: line)

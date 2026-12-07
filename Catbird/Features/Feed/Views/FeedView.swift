@@ -17,7 +17,6 @@ struct FeedView: View {
   @Environment(\.modelContext) private var modelContext
   @Environment(\.scenePhase) private var scenePhase
   @Binding var path: NavigationPath
-  @Binding var selectedTab: Int
 
   let fetch: FetchType
 
@@ -36,10 +35,14 @@ struct FeedView: View {
   
   // MARK: - Initialization
   
-  init(fetch: FetchType, path: Binding<NavigationPath>, selectedTab: Binding<Int>) {
+  init(fetch: FetchType, path: Binding<NavigationPath>) {
     self.fetch = fetch
     self._path = path
-    self._selectedTab = selectedTab
+  }
+
+  init(fetch: FetchType, path: Binding<NavigationPath>, selectedTab: Binding<Int>) {
+    let _ = selectedTab
+    self.init(fetch: fetch, path: path)
   }
   
   // MARK: - Body

@@ -10,13 +10,10 @@ struct HomeView: View {
   @Environment(AppState.self) private var appState
 
   // Navigation and state bindings
-  @Binding var selectedTab: Int
-  @Binding var lastTappedTab: Int?
   @Binding var selectedFeed: FetchType
   @Binding var currentFeedName: String
   @Binding var isDrawerOpen: Bool
   @Binding var isRootView: Bool
-  var composeOverlay: () -> AnyView = { AnyView(EmptyView()) }
 
   // Local state
   @State private var showingSettings = false
@@ -48,29 +45,17 @@ struct HomeView: View {
         }
     }
       .onAppear {
-        sceneContext.navigationManager.updateCurrentTab(0)
         // Sync isRootView on appear to recover from any stale or pre-populated state
         let expectedIsRoot = navigationPath.wrappedValue.isEmpty || showsAdjacentDetail
         if isRootView != expectedIsRoot {
           isRootView = expectedIsRoot
         }
       }
-      .onChange(of: selectedTab) { _, newTab in
-        // When returning to the Home tab, re-sync isRootView from navigation path
-        if newTab == 0 {
-          let currentPathCount = navigationPath.wrappedValue.count
-          let expectedIsRoot = currentPathCount == 0 || showsAdjacentDetail
-          if isRootView != expectedIsRoot {
-            isRootView = expectedIsRoot
-            logger.debug("[\(id)] Synced isRootView to \(expectedIsRoot) on tab switch")
-          }
-        }
-      }
       .onChange(of: selectedFeed) { oldValue, newValue in
         handleSelectedFeedChange(oldValue: oldValue, newValue: newValue)
       }
-      .onChange(of: lastTappedTab) { oldValue, newValue in
-        handleLastTappedTabChange(oldValue: oldValue, newValue: newValue)
+      .onChange(of: sceneContext.navigationManager.reselectionCount(for: 0)) { _, _ in
+        sceneContext.tabTappedAgain = 0
       }
       .onChange(of: navigationPath.wrappedValue) { oldPath, newPath in
         handleNavigationChange(oldCount: oldPath.count, newCount: newPath.count)
@@ -109,8 +94,7 @@ struct HomeView: View {
             NavigationHandler.viewForDestination(
               destination,
               path: navigationPath,
-              appState: appState,
-              selectedTab: .constant(0)
+              appState: appState
             )
             .ensureDeepNavigationFonts()
           }
@@ -128,11 +112,7 @@ struct HomeView: View {
         .platformIgnoresSafeArea()
         // Let the navigation content own bar clearance from the first layout.
         .overlay(alignment: .bottomTrailing) {
-          HomeComposeOverlayHost(
-            selectedTab: $selectedTab,
-            isRootView: $isRootView,
-            composeOverlay: composeOverlay
-          )
+          HomeComposeOverlayHost(isRootView: $isRootView)
         }
         .navigationTitle(currentFeedName)
         .ensureNavigationFonts()
@@ -150,8 +130,7 @@ struct HomeView: View {
       NavigationHandler.viewForDestination(
         destination,
         path: detailPath,
-        appState: appState,
-        selectedTab: .constant(0)
+        appState: appState
       )
       .ensureDeepNavigationFonts()
     }
@@ -167,8 +146,7 @@ struct HomeView: View {
   private func nativeFeedView(navigationPath: Binding<NavigationPath>) -> some View {
     FeedView(
       fetch: selectedFeed,
-      path: navigationPath,
-      selectedTab: $selectedTab
+      path: navigationPath
     )
   }
   
@@ -239,15 +217,6 @@ struct HomeView: View {
     }
   }
 
-  private func handleLastTappedTabChange(oldValue: Int?, newValue: Int?) {
-    if newValue == 0, selectedTab == 0 {
-      sceneContext.tabTappedAgain = 0
-      Task { @MainActor in
-        lastTappedTab = nil
-      }
-    }
-  }
-
   private func handleNavigationChange(oldCount: Int, newCount: Int) {
     let expectedIsRoot = newCount == 0 || showsAdjacentDetail
     if isRootView != expectedIsRoot {
@@ -262,21 +231,18 @@ struct HomeView: View {
 }
 
 private struct HomeComposeOverlayHost: View {
-  @Binding var selectedTab: Int
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Binding var isRootView: Bool
-  let composeOverlay: () -> AnyView
 
   var body: some View {
-    if selectedTab == 0 && isRootView {
-      composeOverlay()
+    if isRootView && sceneContext.navigationManager.currentTabIndex == 0 {
+      MainComposeOverlayView()
     }
   }
 }
 
 #Preview("Home View") {
   HomeView(
-    selectedTab: .constant(0),
-    lastTappedTab: .constant(nil),
     selectedFeed: .constant(.timeline),
     currentFeedName: .constant("Following"),
     isDrawerOpen: .constant(false),
