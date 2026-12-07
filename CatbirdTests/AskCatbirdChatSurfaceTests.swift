@@ -161,4 +161,27 @@ struct AskCatbirdChatSurfaceTests {
     #expect(!AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: false, allSummariesEmpty: true, trimmedQuery: "swift", errorMessage: nil))
     #expect(!AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: true, allSummariesEmpty: true, trimmedQuery: "", errorMessage: nil))
   }
+
+  @Test("Wave 2 personal contexts produce specific headers, symbols, and starter prompts")
+  func wave2PersonalContextPresentationsAndStarters() {
+    let cases: [(CopilotContext, AskCatbirdContextPreview?, String, String)] = [
+      (.general, nil, "Ask Catbird", "text.bubble"),
+      (.notifications(filter: "mentions"), AskCatbirdContextPreview(countLabel: "5 unread"), "Notifications", "bell"),
+      (.bookmarks, AskCatbirdContextPreview(countLabel: "18 saved"), "Bookmarks", "bookmark"),
+      (.list(uri: "at://did:plc:alice/app.bsky.graph.list/dev", name: "iOS Devs", description: "Swift builders"), nil, "List", "list.bullet.rectangle"),
+      (.starterPack(uri: "at://did:plc:alice/app.bsky.graph.starterpack/pack", name: "Swift Pack", creatorHandle: "alice.bsky.social"), nil, "Starter pack", "person.3")
+    ]
+
+    for (context, preview, expectedTitle, expectedSymbol) in cases {
+      let presentation = AskCatbirdContextPresentation(context: context, preview: preview)
+      #expect(presentation.title == expectedTitle)
+      #expect(presentation.symbol == expectedSymbol)
+      let starters = AskCatbirdStarterPrompt.defaults(for: context)
+      #expect((3...4).contains(starters.count))
+    }
+
+    let generalStarters = AskCatbirdStarterPrompt.defaults(for: .general)
+    #expect(generalStarters.contains { !$0.sendsImmediately })
+    #expect(generalStarters.contains { $0.sendsImmediately })
+  }
 }

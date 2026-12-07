@@ -341,8 +341,131 @@ struct SceneNavigationHost<Content: View>: View {
           .environment(appStateManager)
           .environment(context)
       }
+      .modifier(
+        SceneCopilotPresentationModifier(
+          appState: appState,
+          appStateManager: appStateManager,
+          context: context
+        )
+      )
       .platformAgePresentation(appState: appState, manager: appStateManager, context: context)
   }
+}
+
+/// Hosts Ask Catbird once per scene on iOS/iPadOS:
+/// - Wide iPadOS (`horizontalSizeClass == .regular && width >= 800`): native trailing `.inspector` + hardware `⌘K`.
+/// - Compact iOS / narrow iPad Split View: `.sheet` with `.catbirdSheetChrome(detents: [.medium, .large])`.
+/// On macOS, `MacOSMainView` hosts the native window `.inspector` directly.
+private struct SceneCopilotPresentationModifier: ViewModifier {
+  let appState: AppState
+  let appStateManager: AppStateManager
+  @Bindable var context: SceneNavigationContext
+
+  #if os(iOS)
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @State private var sceneWidth: CGFloat = 0
+
+  private var usesInspector: Bool {
+    AdaptiveDetailLayout.usesCopilotInspector(
+      horizontalSizeClass: horizontalSizeClass,
+      width: sceneWidth
+    )
+  }
+
+  private var canOpenAskCatbird: Bool {
+    CopilotAvailability.isAvailable
+      && !appState.userDID.isEmpty
+      && appState.ageAccess.allows(.generalContent)
+  }
+
+  private var sheetRequestBinding: Binding<SceneCopilotRequest?> {
+    Binding(
+      get: { usesInspector ? nil : context.copilotRequest },
+      set: { newValue in
+        if !usesInspector {
+          context.copilotRequest = newValue
+        }
+      }
+    )
+  }
+
+  private var inspectorPresentedBinding: Binding<Bool> {
+    Binding(
+      get: { usesInspector && context.copilotRequest != nil },
+      set: { isPresented in
+        if !isPresented && usesInspector {
+          context.copilotRequest = nil
+        }
+      }
+    )
+  }
+  #endif
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content
+      .onGeometryChange(for: CGFloat.self) { proxy in
+        proxy.size.width
+      } action: { newWidth in
+        sceneWidth = newWidth
+      }
+      .background {
+        if canOpenAskCatbird {
+          Button("Ask Catbird") {
+            if context.copilotRequest != nil {
+              context.copilotRequest = nil
+            } else {
+              context.presentCopilot(context: .general)
+            }
+          }
+          .keyboardShortcut("k", modifiers: .command)
+          .opacity(0)
+          .frame(width: 0, height: 0)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+        }
+      }
+      .sheet(item: sheetRequestBinding) { request in
+        copilotContent(for: request, isInspector: false)
+          .catbirdSheetChrome(detents: [.medium, .large])
+      }
+      .inspector(isPresented: inspectorPresentedBinding) {
+        Group {
+          if let request = context.copilotRequest {
+            copilotContent(for: request, isInspector: true)
+          }
+        }
+        .inspectorColumnWidth(min: 340, ideal: 380, max: 480)
+      }
+    #else
+    content
+    #endif
+  }
+
+  #if os(iOS)
+  @ViewBuilder
+  private func copilotContent(for request: SceneCopilotRequest, isInspector: Bool) -> some View {
+    PlatformAgeProtectedContent(operation: .generalContent) {
+      CatbirdCopilotSheet(
+        requestID: request.id,
+        context: request.context,
+        contextPreview: request.contextPreview,
+        initialPrompt: request.initialPrompt,
+        autoSend: request.autoSend,
+        seedTurns: request.seedTurns,
+        isInspector: isInspector,
+        onCloseInspector: isInspector ? { context.copilotRequest = nil } : nil,
+        imageModerationSource: request.imageModerationSource,
+        onConfirmedAction: request.onConfirmedAction,
+        onDedicatedAction: request.onDedicatedAction
+      )
+    }
+    .applyAppStateEnvironment(appState)
+    .environment(appStateManager)
+    .environment(context)
+    .toastContainer(using: appState.toastManager)
+  }
+  #endif
 }
 
 #if os(iOS)

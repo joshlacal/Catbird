@@ -7,15 +7,22 @@ struct CatbirdCopilotSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
+    let requestID: UUID?
     let context: CopilotContext
     let contextPreview: AskCatbirdContextPreview?
     let initialConversation: CopilotConversation?
+    let initialPrompt: String?
+    let autoSend: Bool
+    let seedTurns: [CopilotStoredTurn]
+    let isInspector: Bool
+    let onCloseInspector: (() -> Void)?
     let imageModerationSource: CopilotImageModerationSource?
     var onConfirmedAction: ((CopilotProposal) async throws -> Void)?
     var onDedicatedAction: ((CopilotProposal) -> Void)?
 
     @State private var activeContext: CopilotContext
     @State private var activeContextPreview: AskCatbirdContextPreview?
+    @State private var dismissedOfferContext: CopilotContext?
     @State private var conversationID: UUID = UUID()
     @State private var conversationAccountDID: String = ""
     @State private var turns: [CopilotStoredTurn] = []
@@ -48,21 +55,51 @@ struct CatbirdCopilotSheet: View {
     private var unavailableMessage: String? { CopilotAvailability.unavailableMessage }
 
     init(
+        requestID: UUID? = nil,
         context: CopilotContext,
         contextPreview: AskCatbirdContextPreview? = nil,
         initialConversation: CopilotConversation? = nil,
+        initialPrompt: String? = nil,
+        autoSend: Bool = false,
+        seedTurns: [CopilotStoredTurn] = [],
+        isInspector: Bool = false,
+        onCloseInspector: (() -> Void)? = nil,
         imageModerationSource: CopilotImageModerationSource? = nil,
         onConfirmedAction: ((CopilotProposal) async throws -> Void)? = nil,
         onDedicatedAction: ((CopilotProposal) -> Void)? = nil
     ) {
+        self.requestID = requestID
         self.context = context
         self.contextPreview = contextPreview
         self.initialConversation = initialConversation
+        self.initialPrompt = initialPrompt
+        self.autoSend = autoSend
+        self.seedTurns = seedTurns
+        self.isInspector = isInspector
+        self.onCloseInspector = onCloseInspector
         self.imageModerationSource = imageModerationSource
         self.onConfirmedAction = onConfirmedAction
         self.onDedicatedAction = onDedicatedAction
         self._activeContext = State(initialValue: initialConversation?.context ?? context)
         self._activeContextPreview = State(initialValue: initialConversation == nil ? contextPreview : nil)
+    }
+
+    private var canExpandPostToThread: Bool {
+        if case .post(_, _, _, _, let evidence) = activeContext {
+            return evidence?.selectedPost.replyToURI != nil
+        }
+        return false
+    }
+
+    private var visibleInspectorOffer: (context: CopilotContext, preview: AskCatbirdContextPreview?)? {
+        guard isInspector,
+              let offered = sceneContext.inspectorOfferedContext,
+              offered.context != .general,
+              !offered.context.matchesHistoryContext(activeContext),
+              dismissedOfferContext != offered.context else {
+            return nil
+        }
+        return offered
     }
 
     private var hasUnresolvedProposal: Bool {
@@ -149,6 +186,15 @@ struct CatbirdCopilotSheet: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
+                if activeContext != .general && !turns.isEmpty {
+                    AskCatbirdPinnedContextBar(
+                        context: activeContext,
+                        canExpandToThread: canExpandPostToThread,
+                        onExpandToThread: expandActivePostToThread,
+                        onClearContext: clearContextToGeneral
+                    )
+                }
+
                 AskCatbirdTranscript(
                     context: activeContext,
                     contextPreview: activeContextPreview,
@@ -173,6 +219,7 @@ struct CatbirdCopilotSheet: View {
                         PlatformHaptics.selection()
                         Task { await send(promptText: followUp) }
                     },
+                    onExpandToThread: canExpandPostToThread ? expandActivePostToThread : nil,
                     isComposerFocused: isComposerFocused
                 ) { turn in
                     if let proposal = turn.proposal {
@@ -251,6 +298,18 @@ struct CatbirdCopilotSheet: View {
                         reveal: effectiveImageReveal, onReveal: revealImages, onHide: hideImages)
                 }
 
+                if let offer = visibleInspectorOffer {
+                    AskCatbirdInspectorContextOfferBar(
+                        offeredContext: offer.context,
+                        onSwitchContext: {
+                            switchContext(to: offer.context, preview: offer.preview)
+                        },
+                        onDismiss: {
+                            dismissedOfferContext = offer.context
+                        }
+                    )
+                }
+
                 AskCatbirdComposer(
                     text: $prompt,
                     selectedImageID: $selectedImageID,
@@ -278,8 +337,10 @@ struct CatbirdCopilotSheet: View {
                 )
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                if !isInspector {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
 
                 ToolbarItem(placement: .primaryAction) {
@@ -307,14 +368,26 @@ struct CatbirdCopilotSheet: View {
                     .accessibilityLabel("Conversation History")
                     .accessibilityIdentifier("ask-catbird-history")
                 }
+
+                if isInspector, let onCloseInspector {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(action: onCloseInspector) {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Close Ask Catbird")
+                        .accessibilityIdentifier("ask-catbird-close-inspector")
+                    }
+                }
             }
             .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
+                requestID: requestID,
                 clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
                 refreshAvailability()
                 stopGeneration(restorePrompt: false)
                 prompt = ""
                 selectedImageID = nil
                 lastRecoveryState = nil
+                dismissedOfferContext = nil
                 let did = appState.userDID
                 conversationAccountDID = did
                 routePreferenceRevision &+= 1
@@ -325,19 +398,43 @@ struct CatbirdCopilotSheet: View {
                 successMessage = nil
                 contextTrimmedNotice = nil
 
-                if let initialConversation, initialConversation.accountDID == did {
+                let trimmedInitialPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !seedTurns.isEmpty {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = seedTurns
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    await persistCurrentConversation()
+                    composerFocusRequestID &+= 1
+                } else if let initialConversation, initialConversation.accountDID == did {
                     activeContext = initialConversation.context
                     activeContextPreview = initialConversation.context == context ? contextPreview : nil
                     conversationID = initialConversation.id
                     turns = initialConversation.turns
                     historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                } else if !trimmedInitialPrompt.isEmpty {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = []
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    if autoSend {
+                        await send(promptText: trimmedInitialPrompt)
+                    } else {
+                        await loadInitialConversation(for: did)
+                        prompt = trimmedInitialPrompt
+                        composerFocusRequestID &+= 1
+                    }
                 } else {
                     activeContext = context
                     activeContextPreview = contextPreview
                     conversationID = UUID()
                     turns = []
                     historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                    await loadInitialConversation(for: did)
+                    if activeContext != .general {
+                        await loadInitialConversation(for: did)
+                    }
                 }
 
                 if #available(iOS 26.0, macOS 26.0, *) {
@@ -409,6 +506,7 @@ struct CatbirdCopilotSheet: View {
     private struct ContextIdentity: Hashable {
         let accountDID: String
         let context: CopilotContext
+        let requestID: UUID?
         let clientID: ObjectIdentifier?
     }
 
@@ -457,12 +555,52 @@ struct CatbirdCopilotSheet: View {
         appState.toastManager.show(ToastItem(message: "Copied answer", icon: "doc.on.doc"))
     }
 
+    private func clearContextToGeneral() {
+        switchContext(to: .general, preview: nil)
+    }
+
+    private func expandActivePostToThread() {
+        guard case .post(let uri, _, _, let text, let evidence) = activeContext else { return }
+        let preview = AskCatbirdContextPreview(
+            avatarURL: evidence?.selectedPost.authorAvatarURL,
+            subtitle: evidence?.selectedPost.authorHandle.map { "@\($0)" },
+            excerpt: evidence?.selectedPost.text ?? text
+        )
+        switchContext(to: .thread(anchorURI: uri), preview: preview)
+    }
+
+    private func switchContext(to newContext: CopilotContext, preview: AskCatbirdContextPreview?) {
+        stopGeneration(restorePrompt: false)
+        activeContext = newContext
+        activeContextPreview = preview
+        dismissedOfferContext = nil
+        startNewChat()
+    }
+
+    @MainActor
+    private static func loadFiltersSnapshot(
+        appState: AppState,
+        expectedAccountDID: String
+    ) async -> AskCatbirdAccountFiltersSnapshot? {
+        guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else { return nil }
+        let preferences = try? await appState.preferencesManager.getPreferences()
+        guard appState.userDID == expectedAccountDID else { return nil }
+        let rules = await SmartFilterRuleStore.shared.rules(for: expectedAccountDID)
+        guard appState.userDID == expectedAccountDID else { return nil }
+        return AskCatbirdAccountFiltersSnapshot.from(
+            preferences: preferences,
+            smartFilters: rules
+        )
+    }
+
     private func quoteAnswerInNewPost(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let excerpt = String(trimmed.prefix(280))
         sceneContext.presentPostComposer(initialText: excerpt)
-        dismiss()
+        if !isInspector {
+            dismiss()
+        }
     }
 
     @MainActor
@@ -561,6 +699,11 @@ struct CatbirdCopilotSheet: View {
         streamingUserTurnID = userTurn.id
         streamingAssistantTurnID = assistantTurnID
 
+        let capturedAppState = appState
+        let filtersSnapshot: @Sendable () async -> AskCatbirdAccountFiltersSnapshot? = {
+            await Self.loadFiltersSnapshot(appState: capturedAppState, expectedAccountDID: accountDID)
+        }
+
         activeStreamTask = Task { @MainActor in
             #if canImport(FoundationModels)
             if #available(iOS 26.0, macOS 26.0, *) {
@@ -573,7 +716,8 @@ struct CatbirdCopilotSheet: View {
                     route: chosenRoute,
                     selectedImageID: chosenImageID,
                     currentClient: currentClient,
-                    imageAuthorization: imageAuthorization
+                    imageAuthorization: imageAuthorization,
+                    filtersSnapshot: filtersSnapshot
                 )
 
                 guard !Task.isCancelled, streamingAssistantTurnID == assistantTurnID,
@@ -834,7 +978,9 @@ struct CatbirdCopilotSheet: View {
                     Task { await persistCurrentConversation() }
                 }
                 onDedicatedAction(proposal)
-                dismiss()
+                if !isInspector {
+                    dismiss()
+                }
             } else {
                 errorMessage = CopilotProposalError.requiresDedicatedFlow.localizedDescription
             }

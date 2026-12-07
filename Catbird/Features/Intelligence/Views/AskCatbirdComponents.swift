@@ -48,27 +48,32 @@ struct AskCatbirdStarterPrompt: Hashable, Sendable {
       [
         .init(String(localized: "Catch me up on my timeline", comment: "Suggested Ask Catbird prompt.")),
         .init(String(localized: "Summarize my recent mentions", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "What’s trending on Bluesky today?", comment: "Suggested Ask Catbird prompt.")),
         .init(String(localized: "Find posts I bookmarked about…", comment: "Suggested Ask Catbird fill-in prompt."), sendsImmediately: false)
       ]
     case .notifications:
       [
         .init(String(localized: "Summarize my recent mentions", comment: "Suggested Ask Catbird prompt.")),
-        .init(String(localized: "What replies need a response?", comment: "Suggested Ask Catbird prompt."))
+        .init(String(localized: "What replies need a response?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Who followed or quoted me recently?", comment: "Suggested Ask Catbird prompt."))
       ]
     case .bookmarks:
       [
         .init(String(localized: "Group my recent bookmarks by topic", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Summarize my most recent saved posts", comment: "Suggested Ask Catbird prompt.")),
         .init(String(localized: "Find posts I bookmarked about…", comment: "Suggested Ask Catbird fill-in prompt."), sendsImmediately: false)
       ]
     case .list:
       [
-        .init(String(localized: "What is happening in this list?", comment: "Suggested Ask Catbird prompt.")),
-        .init(String(localized: "Who posts most in this list?", comment: "Suggested Ask Catbird prompt."))
+        .init(String(localized: "What is happening in this list today?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Who posts most in this list?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Summarize the main discussions here", comment: "Suggested Ask Catbird prompt."))
       ]
     case .starterPack:
       [
         .init(String(localized: "Who is in this starter pack?", comment: "Suggested Ask Catbird prompt.")),
-        .init(String(localized: "What topics do these accounts cover?", comment: "Suggested Ask Catbird prompt."))
+        .init(String(localized: "What topics do these accounts cover?", comment: "Suggested Ask Catbird prompt.")),
+        .init(String(localized: "Which accounts here are most active?", comment: "Suggested Ask Catbird prompt."))
       ]
     }
   }
@@ -173,6 +178,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let onQuoteInPost: ((String) -> Void)?
   let onUpgradeToPCC: (() -> Void)?
   let onFollowUp: ((String) -> Void)?
+  let onExpandToThread: (() -> Void)?
   let isComposerFocused: Bool
   @ViewBuilder var proposalContent: (CopilotStoredTurn) -> ProposalContent
 
@@ -194,6 +200,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     onQuoteInPost: ((String) -> Void)? = nil,
     onUpgradeToPCC: (() -> Void)? = nil,
     onFollowUp: ((String) -> Void)? = nil,
+    onExpandToThread: (() -> Void)? = nil,
     isComposerFocused: Bool = false,
     @ViewBuilder proposalContent: @escaping (CopilotStoredTurn) -> ProposalContent
   ) {
@@ -214,6 +221,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     self.onQuoteInPost = onQuoteInPost
     self.onUpgradeToPCC = onUpgradeToPCC
     self.onFollowUp = onFollowUp
+    self.onExpandToThread = onExpandToThread
     self.isComposerFocused = isComposerFocused
     self.proposalContent = proposalContent
   }
@@ -225,7 +233,13 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: Space.xxl) {
-          AskCatbirdContextCard(context: context, preview: contextPreview)
+          if context != .general {
+            AskCatbirdContextCard(
+              context: context,
+              preview: contextPreview,
+              onExpandToThread: onExpandToThread
+            )
+          }
           if turns.isEmpty {
             AskCatbirdEmptyState(
               context: context,
@@ -284,10 +298,16 @@ struct AskCatbirdContextCard: View {
   @State private var isExpanded = false
   let context: CopilotContext
   let preview: AskCatbirdContextPreview?
+  let onExpandToThread: (() -> Void)?
 
-  init(context: CopilotContext, preview: AskCatbirdContextPreview? = nil) {
+  init(
+    context: CopilotContext,
+    preview: AskCatbirdContextPreview? = nil,
+    onExpandToThread: (() -> Void)? = nil
+  ) {
     self.context = context
     self.preview = preview
+    self.onExpandToThread = onExpandToThread
   }
 
   var body: some View {
@@ -351,7 +371,18 @@ struct AskCatbirdContextCard: View {
         footer: {
           VStack(alignment: .leading, spacing: Space.xs) {
             attachmentLabel
-            expandButton
+            HStack(spacing: Space.sm) {
+              expandButton
+              if let onExpandToThread {
+                Button {
+                  onExpandToThread()
+                } label: {
+                  Label("Expand to full thread", systemImage: "bubble.left.and.bubble.right")
+                }
+                .buttonStyle(.catbird(.tonal, size: .sm))
+                .accessibilityIdentifier("ask-catbird-expand-thread")
+              }
+            }
           }
         }
       )
@@ -1293,6 +1324,110 @@ struct AskCatbirdURLRouting: ViewModifier {
 
   func handle(_ url: URL) -> OpenURLAction.Result {
     onOpenURL(url)
+  }
+}
+
+// MARK: - Pinned Context Strip & Inspector Offer Bar
+
+/// Compact 1-line strip pinned above active conversations so users can see the current
+/// subject, pivot a reply post to its full thread, or clear context to start a fresh `.general` chat.
+struct AskCatbirdPinnedContextBar: View {
+  @Environment(\.catbirdTheme) private var theme
+  let context: CopilotContext
+  let canExpandToThread: Bool
+  let onExpandToThread: () -> Void
+  let onClearContext: () -> Void
+
+  private var presentation: AskCatbirdContextPresentation {
+    AskCatbirdContextPresentation(context: context)
+  }
+
+  var body: some View {
+    HStack(spacing: Space.sm) {
+      Image(systemName: presentation.symbol)
+        .catbirdSymbol(.inline)
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
+      Text(CopilotReferencePresentation.contextLabel(context))
+        .appFont(AppTextRole.caption.weight(.medium))
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+
+      Spacer(minLength: Space.xs)
+
+      if canExpandToThread {
+        Button("Full thread", action: onExpandToThread)
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityLabel("Expand to full thread")
+      }
+
+      CatbirdIconButton(
+        systemImage: "xmark",
+        label: Text("Clear context"),
+        kind: .quiet,
+        size: .sm,
+        action: onClearContext
+      )
+      .accessibilityHint("Starts a fresh general Ask Catbird conversation without this context")
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.xs)
+    .background(theme.surface(.grouped))
+    .overlay(alignment: .bottom) {
+      CatbirdHairline(extent: .fullWidth)
+    }
+    .accessibilityIdentifier("ask-catbird-pinned-context-bar")
+  }
+}
+
+/// Quiet non-destructive context switch offer shown above the composer inside the macOS / wide iPadOS
+/// trailing inspector when the user navigates to a different public surface in the main pane.
+struct AskCatbirdInspectorContextOfferBar: View {
+  @Environment(\.catbirdTheme) private var theme
+  let offeredContext: CopilotContext
+  let onSwitchContext: () -> Void
+  let onDismiss: () -> Void
+
+  private var presentation: AskCatbirdContextPresentation {
+    AskCatbirdContextPresentation(context: offeredContext)
+  }
+
+  var body: some View {
+    HStack(spacing: Space.sm) {
+      Image(systemName: presentation.symbol)
+        .catbirdSymbol(.inline)
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
+      Text(
+        "Viewing \(CopilotReferencePresentation.contextLabel(offeredContext))",
+        comment: "Banner inside Ask Catbird inspector showing the main pane's current subject."
+      )
+      .appFont(AppTextRole.caption)
+      .foregroundStyle(theme.text(.secondary))
+      .lineLimit(1)
+
+      Spacer(minLength: Space.xs)
+
+      Button("Switch context", action: onSwitchContext)
+        .buttonStyle(.catbird(.tonal, size: .sm))
+
+      CatbirdIconButton(
+        systemImage: "xmark",
+        label: Text("Dismiss context offer"),
+        kind: .quiet,
+        size: .sm,
+        action: onDismiss
+      )
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.xs)
+    .catbirdCard(.panel, radius: .md)
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.xs)
+    .catbirdMeasure(.prose)
+    .accessibilityIdentifier("ask-catbird-inspector-context-offer")
   }
 }
 
