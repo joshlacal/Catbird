@@ -73,6 +73,14 @@ struct MLSSyncUXFixesTests {
     #expect(!unknownFormatted.summary.contains("Internal(message:"))
     #expect(!unknownFormatted.summary.contains("Internal error:"))
     #expect(unknownFormatted.technicalDetail == unknownRustRaw)
+
+    let leafMismatchRaw = "Cryptography(message: \"Cryptography error: sender archive prerequisite: storage backend error: chat device directory omits or revokes a live shared MLS group leaf (peer=did:plc:7nmnou7umkr46rp7u2hbd3nb, conversation=e0d42f5a, mismatch=omitted_from_ds)\")"
+    let leafFormatted = BackupDiagnosticErrorFormatter.format(rawMessage: leafMismatchRaw)
+    #expect(leafFormatted.summary.contains("another participant’s device directory"))
+    #expect(!leafFormatted.summary.contains("Cryptography("))
+    #expect(!leafFormatted.summary.contains("storage backend error"))
+    #expect(!leafFormatted.summary.contains("did:plc:"))
+    #expect(leafFormatted.technicalDetail == leafMismatchRaw)
   }
 
   @Test("BackupHealthState reports .backupUnsupportedOnServer instead of .settingUp or .needsProtection when #atproto_kem is missing")

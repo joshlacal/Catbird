@@ -144,6 +144,17 @@ enum BackupDiagnosticErrorFormatter {
         comment: "Plain-language backup error when a fresh device attempts to initialize a backup while server history already exists"
       )
     }
+    if lower.contains("chat device directory omits or revokes a live shared mls group leaf")
+      || (lower.contains("sender archive prerequisite") && lower.contains("mls group leaf"))
+      || lower.contains("omitted_from_ds")
+      || lower.contains("revoked_on_ds_without_pds_revocation")
+      || lower.contains("omitted_from_pds")
+    {
+      return String(
+        localized: "Backup paused because another participant’s device directory doesn’t match an existing encrypted group on this device. Open Technical Details for diagnostics, or try backing up again after their devices sync.",
+        comment: "Plain-language backup error when a peer's live MLS group leaf does not match the chat device directory"
+      )
+    }
     if lower.contains("ratelimited") || lower.contains("rate limited") || lower.contains("http 429") {
       return String(
         localized: "The server is temporarily rate-limiting backup requests. Catbird will retry automatically in a moment.",
