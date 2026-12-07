@@ -31,7 +31,8 @@ extension PostComposerViewUIKit {
           onRemoveURLFromText: {
             pcMetadataLogger.info("PostComposerMetadata: Removing URL from text: \(embedURL)")
             vm.removeURLFromText(for: embedURL)
-          }
+          },
+          urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
         )
         .onAppear {
             pcMetadataLogger.debug("PostComposerMetadata: Displaying URL card for: \(embedURL)")
@@ -77,6 +78,17 @@ extension PostComposerViewUIKit {
         .buttonStyle(.borderless)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("composer.encryptionKeysRefresh")
+      }
+      if vm.videoUploadBlockedCode == "unconfirmed_email" {
+        Button {
+          Task { await vm.resendVerificationEmail() }
+        } label: {
+          Label("Resend Verification Email", systemImage: "envelope.badge")
+        }
+        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: vm.isResendingVerificationEmail))
+        .disabled(vm.isResendingVerificationEmail)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("composer.resendVerificationEmail")
       }
     }
   }

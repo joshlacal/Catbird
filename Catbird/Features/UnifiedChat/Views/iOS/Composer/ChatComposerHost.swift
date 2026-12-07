@@ -16,6 +16,9 @@ final class ChatComposerHost: NSObject {
   private(set) var composer: ChatComposerView?
   private(set) var stateBar: ChatComposerStateBar?
   private var bottomConstraint: NSLayoutConstraint?
+  private var restCeilingConstraint: NSLayoutConstraint?
+  private var restAnchorConstraint: NSLayoutConstraint?
+  private var restingBottomInset: CGFloat = 0
   private var config: InlineComposerConfig?
   private var restoredDraftKey: ChatComposerDraftKey?
   /// The stored draft this host put in the field, until the person edits it.
@@ -158,14 +161,54 @@ final class ChatComposerHost: NSObject {
   private func install(_ view: UIView) {
     guard let containerView else { return }
     containerView.addSubview(view)
-    let bottom = containerView.keyboardLayoutGuide.topAnchor.constraint(equalTo: view.bottomAnchor)
-    bottomConstraint = bottom
-    NSLayoutConstraint.activate([
-      view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-      view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-      bottom
-    ])
+    if #available(iOS 17.0, *) {
+      // Track the keyboard directly from the container's bottom so a visible tab
+      // bar's clearance is never double-counted when the keyboard opens, while
+      // `restingBottomInset` holds the composer cleanly above the tab bar when closed.
+      containerView.keyboardLayoutGuide.usesBottomSafeArea = false
+      let keyboardCeiling = view.bottomAnchor.constraint(
+        lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor
+      )
+      let restCeiling = view.bottomAnchor.constraint(
+        lessThanOrEqualTo: containerView.bottomAnchor,
+        constant: -restingBottomInset
+      )
+      let restAnchor = view.bottomAnchor.constraint(
+        equalTo: containerView.bottomAnchor,
+        constant: -restingBottomInset
+      )
+      restAnchor.priority = .defaultHigh
+      bottomConstraint = keyboardCeiling
+      restCeilingConstraint = restCeiling
+      restAnchorConstraint = restAnchor
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+        keyboardCeiling,
+        restCeiling,
+        restAnchor
+      ])
+    } else {
+      let bottom = containerView.keyboardLayoutGuide.topAnchor.constraint(equalTo: view.bottomAnchor)
+      bottomConstraint = bottom
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+        bottom
+      ])
+    }
     containerView.layoutIfNeeded()
+  }
+
+  /// Updates the bottom resting clearance (visible tab bar or home indicator) used
+  /// when the keyboard is closed, without adding to keyboard overlap when open.
+  func updateRestingBottomInset(_ inset: CGFloat) {
+    guard inset.isFinite else { return }
+    let clamped = max(0, inset)
+    guard abs(clamped - restingBottomInset) > 0.5 else { return }
+    restingBottomInset = clamped
+    restCeilingConstraint?.constant = -clamped
+    restAnchorConstraint?.constant = -clamped
   }
 
   /// Removing the view also retires callbacks held by a previously open menu.
@@ -176,6 +219,8 @@ final class ChatComposerHost: NSObject {
     composer.removeFromSuperview()
     self.composer = nil
     bottomConstraint = nil
+    restCeilingConstraint = nil
+    restAnchorConstraint = nil
     restoredDraftKey = nil
     untouchedRestoredDraft = nil
     publishLayout()
@@ -186,6 +231,8 @@ final class ChatComposerHost: NSObject {
     stateBar.removeFromSuperview()
     self.stateBar = nil
     bottomConstraint = nil
+    restCeilingConstraint = nil
+    restAnchorConstraint = nil
     publishLayout()
   }
 

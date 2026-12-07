@@ -1,9 +1,11 @@
+import CatbirdMLSCore
 import Foundation
 import Petrel
 import Observation
 
-/// A post staged for sharing into a Bluesky conversation. Set by the share
-/// picker, consumed once by `ConversationView` when the target convo opens.
+/// A post staged for sharing into a Bluesky or encrypted MLS conversation. Set by
+/// the share picker, consumed once by `ConversationView` or `MLSConversationDetailView`
+/// when the target conversation opens.
 struct PendingChatShare: Identifiable {
   let id = UUID()
   let originSceneID: UUID
@@ -13,6 +15,8 @@ struct PendingChatShare: Identifiable {
   let postRef: ComAtprotoRepoStrongRef
   /// Preview rendered in the composer's staged-post strip.
   let previewEmbed: ChatSharedPostPreview
+  /// Rich post embed payload when sharing into an encrypted MLS conversation.
+  var mlsPostEmbed: MLSPostEmbed?
 
   /// Staging changes only the attachment; typed text and reply context survive.
   func apply(to draft: inout BlueskyConversationDraft) {
@@ -33,6 +37,71 @@ struct PendingChatShare: Identifiable {
       authorDisplayName: post.author.displayName,
       authorHandle: post.author.handle.description,
       text: postText
+    )
+  }
+
+  static func makeMLSPostEmbed(from post: AppBskyFeedDefs.PostView) -> MLSPostEmbed {
+    let postText: String
+    if case let .knownType(record) = post.record,
+       let feedPost = record as? AppBskyFeedPost {
+      postText = feedPost.text
+    } else {
+      postText = ""
+    }
+
+    var images: [MLSPostImage]?
+    if case let .appBskyEmbedImagesView(imagesView) = post.embed {
+      let mapped = imagesView.images.compactMap { img -> MLSPostImage? in
+        guard let fullsize = img.fullsize.url, let thumb = img.thumb.url else { return nil }
+        return MLSPostImage(thumb: thumb, fullsize: fullsize, alt: img.alt)
+      }
+      images = mapped.isEmpty ? nil : mapped
+    } else if case let .appBskyEmbedGalleryView(galleryView) = post.embed {
+      let mapped = galleryView.items.compactMap { item -> MLSPostImage? in
+        guard case let .appBskyEmbedGalleryViewImage(image) = item,
+              let fullsize = image.fullsize.url,
+              let thumb = image.thumbnail.url
+        else {
+          return nil
+        }
+        return MLSPostImage(thumb: thumb, fullsize: fullsize, alt: image.alt)
+      }
+      images = mapped.isEmpty ? nil : mapped
+    }
+
+    return MLSPostEmbed(
+      uri: post.uri.uriString(),
+      cid: post.cid.string,
+      authorDid: post.author.did.description,
+      authorHandle: post.author.handle.description,
+      authorDisplayName: post.author.displayName,
+      authorAvatar: post.author.finalAvatarURL(),
+      text: postText,
+      createdAt: post.indexedAt.date,
+      likeCount: post.likeCount,
+      replyCount: post.replyCount,
+      repostCount: post.repostCount,
+      images: images
+    )
+  }
+
+  func resolvedMLSPostEmbed() -> MLSPostEmbed {
+    if let mlsPostEmbed {
+      return mlsPostEmbed
+    }
+    return MLSPostEmbed(
+      uri: postRef.uri.uriString(),
+      cid: postRef.cid.string,
+      authorDid: "",
+      authorHandle: previewEmbed.authorHandle ?? "",
+      authorDisplayName: previewEmbed.authorDisplayName,
+      authorAvatar: nil,
+      text: previewEmbed.text,
+      createdAt: Date(),
+      likeCount: nil,
+      replyCount: nil,
+      repostCount: nil,
+      images: nil
     )
   }
 }

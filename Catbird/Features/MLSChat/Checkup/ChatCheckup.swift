@@ -73,6 +73,10 @@ enum ChatCheckupAction: Equatable, Sendable, Identifiable {
   case approve(DeviceApprovalPeer)
   /// Run the checkup again.
   case checkAgain
+  /// Begin signing out so a revoked device can sign back in cleanly.
+  case signOut
+  /// Open Account settings.
+  case openAccountSettings
 
   var id: String {
     switch self {
@@ -84,6 +88,8 @@ enum ChatCheckupAction: Equatable, Sendable, Identifiable {
     case .openDevices: "openDevices"
     case .approve(let peer): "approve-\(peer.deviceId)"
     case .checkAgain: "checkAgain"
+    case .signOut: "signOut"
+    case .openAccountSettings: "openAccountSettings"
     }
   }
 
@@ -105,6 +111,10 @@ enum ChatCheckupAction: Equatable, Sendable, Identifiable {
       String(localized: "Approve \(peer.displayName)", comment: "Chat Checkup button that approves another of the account's devices")
     case .checkAgain:
       String(localized: "Check Again", comment: "Chat Checkup button")
+    case .signOut:
+      String(localized: "Sign Out", comment: "Chat Checkup button to sign out a revoked device")
+    case .openAccountSettings:
+      String(localized: "Account Settings", comment: "Chat Checkup button to open Account settings")
     }
   }
 
@@ -454,6 +464,8 @@ enum ChatCheckup {
     case .approve(let peer): .approve(peer)
     case .reviewDevices: .openDevices
     case .checkAgain: .checkAgain
+    case .signOut: .signOut
+    case .openAccountSettings: .openAccountSettings
     }
   }
 

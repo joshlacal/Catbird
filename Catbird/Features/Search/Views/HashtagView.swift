@@ -17,8 +17,10 @@ struct HashtagView: View {
     @State private var sortByRecent = true // true for "latest", false for "top"
     @State private var languageFilter: String?
     @State private var showFilterSheet = false
+    @State private var showSaveSearchSheet = false
     @State private var loadFailed = false
     @State private var loadGeneration = 0
+    private let searchHistoryManager = SearchHistoryManager()
     
     private static let contentFilterService = ContentFilterService()
     private static let hashtagRegex = try? NSRegularExpression(pattern: "#([a-zA-Z0-9_]+)")
@@ -32,6 +34,16 @@ struct HashtagView: View {
             .modifier(HashtagNavigationTitleModifier())
             .safeAreaPadding([.top, .bottom])
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        sceneContext.presentPostComposer(initialText: "#\(tag) ")
+                    } label: {
+                        Label("Post with #\(tag)", systemImage: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Post with #\(tag)")
+                    .accessibilityIdentifier("hashtag.compose")
+                }
+
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showFilterSheet = true
@@ -48,9 +60,44 @@ struct HashtagView: View {
                     )
                     .accessibilityIdentifier("hashtag.languageFilter")
                 }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            showSaveSearchSheet = true
+                        } label: {
+                            Label("Save Search", systemImage: "bookmark")
+                        }
+
+                        Button {
+                            openInFullSearch()
+                        } label: {
+                            Label("Open in Search & Filters", systemImage: "magnifyingglass")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("More hashtag options")
+                }
             }
             .sheet(isPresented: $showFilterSheet) {
                 HashtagFilterView(languageFilter: $languageFilter, onApply: reloadPosts)
+            }
+            .sheet(isPresented: $showSaveSearchSheet) {
+                SaveSearchSheet(
+                    query: hashtagTitle,
+                    filters: currentHashtagFilterState,
+                    contentType: sortByRecent ? .latest : .top,
+                    onSave: { name in
+                        let saved = SavedSearch(
+                            name: name,
+                            query: hashtagTitle,
+                            filters: currentHashtagFilterState,
+                            contentType: sortByRecent ? .latest : .top
+                        )
+                        searchHistoryManager.saveSearch(saved, userDID: appState.userDID)
+                    }
+                )
             }
             .onChange(of: sortByRecent) { _, _ in
                 reloadPosts()
@@ -133,6 +180,26 @@ struct HashtagView: View {
             return String(localized: resource)
         }
         return locale.localizedString(forLanguageCode: languageFilter) ?? languageFilter
+    }
+
+    private var currentHashtagFilterState: SearchFilterState {
+        SearchFilterState(
+            sort: sortByRecent ? .latest : .top,
+            language: languageFilter
+        )
+    }
+
+    private func openInFullSearch() {
+        sceneContext.navigationManager.clearPath(for: 1)
+        if let selectTab = sceneContext.navigationManager.tabSelection {
+            selectTab(1)
+        } else {
+            sceneContext.navigationManager.updateCurrentTab(1)
+        }
+        sceneContext.pendingSearchRequest = AppState.SearchRequest(
+            query: hashtagTitle,
+            focus: .posts
+        )
     }
 
     private func reloadPosts() {
@@ -458,10 +525,12 @@ struct HashtagFilterView: View {
         self._draftLanguage = State(initialValue: languageFilter.wrappedValue)
     }
     
-    // Common language codes for hashtag filtering
-    private let languageCodes: [String] = [
-        "en", "es", "ja", "de", "fr", "pt", "it", "ru", "ko", "zh"
-    ]
+    private var sortedLanguages: [LanguageOption] {
+        LanguageOption.supportedLanguages.sorted {
+            if $0.isPreferred != $1.isPreferred { return $0.isPreferred }
+            return $0.localizedName(in: locale).localizedStandardCompare($1.localizedName(in: locale)) == .orderedAscending
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -469,17 +538,15 @@ struct HashtagFilterView: View {
                 Section("Language") {
                     Picker("Language", selection: $draftLanguage) {
                         Text("Any", comment: "Language filter option to include posts in any language").tag(String?.none)
-                        ForEach(languageCodes, id: \.self) { code in
-                            Text(locale.localizedString(forLanguageCode: code) ?? code)
-                                .tag(String?.some(code))
+                        ForEach(sortedLanguages) { language in
+                            Text(language.localizedName(in: locale))
+                                .tag(String?.some(language.code))
                         }
                     }
                 }
             }
             .navigationTitle("Post Language")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+            .modifier(HashtagNavigationTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }

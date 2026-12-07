@@ -189,8 +189,16 @@ struct UpgradeBlueskyChatSheet: View {
   private var previewPhaseContent: some View {
     CatbirdNotice(
       tone: .info,
-      title: Text("New Encrypted Conversation", comment: "Reassurance notice title in UpgradeBlueskyChatSheet"),
-      message: Text("Your existing Bluesky chat stays untouched. Only members of this chat can use the invite link.", comment: "Required reassurance notice in UpgradeBlueskyChatSheet")
+      title: Text(
+        isGroupConversation
+          ? String(localized: "New Encrypted Group", comment: "Reassurance notice title in UpgradeBlueskyChatSheet for a group")
+          : String(localized: "New Encrypted Chat", comment: "Reassurance notice title in UpgradeBlueskyChatSheet for a 1:1 DM")
+      ),
+      message: Text(
+        isGroupConversation
+          ? String(localized: "Your existing Bluesky group stays untouched. Only members of this chat can use the private invite link.", comment: "Reassurance notice in UpgradeBlueskyChatSheet for a group")
+          : String(localized: "Your existing Bluesky DM stays untouched. If a private invite link is needed, only this person can use it.", comment: "Reassurance notice in UpgradeBlueskyChatSheet for a 1:1 DM")
+      )
     )
 
     if !mlsEnabled {
@@ -221,18 +229,20 @@ struct UpgradeBlueskyChatSheet: View {
       )
       .catbirdCard(.panel)
     } else {
-      VStack(alignment: .leading, spacing: Space.sm) {
-        CatbirdSectionHeader("Group Name")
+      if isGroupConversation {
+        VStack(alignment: .leading, spacing: Space.sm) {
+          CatbirdSectionHeader("Group Name")
 
-        TextField(
-          String(localized: "Group name (optional)", comment: "Placeholder for editable group title in UpgradeBlueskyChatSheet"),
-          text: $groupTitle
-        )
-        .appFont(AppTextRole.body)
-        .foregroundStyle(theme.text(.primary))
-        .padding(Space.md)
-        .catbirdCard(.embed)
-        .accessibilityIdentifier("upgradeBlueskyChat.titleField")
+          TextField(
+            String(localized: "Group name (optional)", comment: "Placeholder for editable group title in UpgradeBlueskyChatSheet"),
+            text: $groupTitle
+          )
+          .appFont(AppTextRole.body)
+          .foregroundStyle(theme.text(.primary))
+          .padding(Space.md)
+          .catbirdCard(.embed)
+          .accessibilityIdentifier("upgradeBlueskyChat.titleField")
+        }
       }
 
       smartSplitCard
@@ -244,7 +254,11 @@ struct UpgradeBlueskyChatSheet: View {
       Button {
         Task { await createEncryptedGroup() }
       } label: {
-        Text("Create Encrypted Group", comment: "Primary CTA creating the encrypted counterpart to a Bluesky chat")
+        Text(
+          isGroupConversation
+            ? String(localized: "Create Encrypted Group", comment: "Primary CTA creating the encrypted counterpart to a Bluesky group chat")
+            : String(localized: "Create Encrypted Chat", comment: "Primary CTA creating the encrypted counterpart to a 1:1 Bluesky DM")
+        )
       }
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isCreating))
       .disabled(isCreating || isLoadingSplit || smartSplit.totalEligibleCount == 0)
@@ -280,8 +294,8 @@ struct UpgradeBlueskyChatSheet: View {
         }
         if !smartSplit.scopedInviteLink.isEmpty {
           upgradeBucketSection(
-            title: String(localized: "Scoped Invite Link (\(smartSplit.scopedInviteLink.count))", comment: "Scoped invite link bucket header in UpgradeBlueskyChatSheet"),
-            badgeText: "Invite-only · 14d",
+            title: String(localized: "Private Invite Link (\(smartSplit.scopedInviteLink.count))", comment: "Private invite link bucket header in UpgradeBlueskyChatSheet"),
+            badgeText: String(localized: "Private Link · 14d", comment: "Badge for private invite link expiring in 14 days"),
             badgeTone: .accent,
             dids: smartSplit.scopedInviteLink,
             reason: nil
@@ -365,8 +379,16 @@ struct UpgradeBlueskyChatSheet: View {
     VStack(alignment: .leading, spacing: Space.lg) {
       CatbirdNotice(
         tone: .success,
-        title: Text("Encrypted Group Created", comment: "Confirmation banner after encrypted group is created in UpgradeBlueskyChatSheet"),
-        message: Text("Post this invite link in your Bluesky chat so the remaining members can join. Only members of this chat can redeem it.", comment: "Explanation before explicitly posting invite link into Bluesky chat")
+        title: Text(
+          isGroupConversation
+            ? String(localized: "Encrypted Group Created", comment: "Confirmation banner after encrypted group is created in UpgradeBlueskyChatSheet")
+            : String(localized: "Encrypted Chat Created", comment: "Confirmation banner after 1:1 encrypted chat is created in UpgradeBlueskyChatSheet")
+        ),
+        message: Text(
+          isGroupConversation
+            ? String(localized: "Post this private invite link in your Bluesky group so the remaining members can join. Only members of this chat can redeem it.", comment: "Explanation before explicitly posting invite link into Bluesky group chat")
+            : String(localized: "Post this private invite link in your Bluesky DM so they can join your encrypted chat. Only they can redeem it.", comment: "Explanation before explicitly posting invite link into 1:1 Bluesky DM")
+        )
       )
 
       VStack(alignment: .leading, spacing: Space.sm) {
@@ -415,7 +437,11 @@ struct UpgradeBlueskyChatSheet: View {
           Button {
             openEncryptedGroup(createdConversationId)
           } label: {
-            Text("Skip — Open Encrypted Group", comment: "Button skipping Bluesky post and opening the new encrypted group directly")
+            Text(
+              isGroupConversation
+                ? String(localized: "Skip — Open Encrypted Group", comment: "Button skipping Bluesky post and opening the new encrypted group directly")
+                : String(localized: "Skip — Open Encrypted Chat", comment: "Button skipping Bluesky post and opening the new 1:1 encrypted chat directly")
+            )
           }
           .buttonStyle(.catbird(.outline, size: .md, fullWidth: true))
           .accessibilityIdentifier("upgradeBlueskyChat.skipAndOpen")
@@ -486,10 +512,15 @@ struct UpgradeBlueskyChatSheet: View {
     )
 
     guard plan.totalEligibleCount > 0 else {
-      errorMessage = String(
-        localized: "None of the members in this chat can be invited to an encrypted group right now.",
-        comment: "Error when all members of a Bluesky chat are excluded from encrypted upgrade"
-      )
+      errorMessage = isGroupConversation
+        ? String(
+            localized: "None of the members in this chat can be invited to an encrypted group right now.",
+            comment: "Error when all members of a Bluesky group chat are excluded from encrypted upgrade"
+          )
+        : String(
+            localized: "This person can’t be invited to an encrypted chat right now.",
+            comment: "Error when a 1:1 Bluesky DM peer is excluded from encrypted upgrade"
+          )
       return
     }
 
@@ -559,7 +590,11 @@ struct UpgradeBlueskyChatSheet: View {
       openEncryptedGroup(createdConversationId)
     } else {
       errorMessage = appState.chatManager.errorState?.localizedDescription
-        ?? String(localized: "Couldn’t post the invite in Bluesky Chat. You can copy the link or open the encrypted group directly.", comment: "Error when posting upgrade invite to Bluesky chat fails")
+        ?? (
+          isGroupConversation
+            ? String(localized: "Couldn’t post the invite in Bluesky Chat. You can copy the link or open the encrypted group directly.", comment: "Error when posting group upgrade invite to Bluesky chat fails")
+            : String(localized: "Couldn’t post the invite in Bluesky Chat. You can copy the link or open the encrypted chat directly.", comment: "Error when posting 1:1 upgrade invite to Bluesky chat fails")
+        )
     }
   }
 

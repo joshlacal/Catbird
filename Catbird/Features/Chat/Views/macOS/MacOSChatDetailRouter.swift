@@ -50,11 +50,16 @@ struct MacOSChatDetailRouter: View {
         }
       }
     } else if let convoId = selectedConvoId {
-      if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
-        MacOSMLSConversationView(conversationId: convoId)
-          .id(convoId)
+      if UnifiedConversation.idLooksLikeMLSConversation(convoId) {
+        if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
+          MacOSMLSConversationView(conversationId: convoId)
+            .id(convoId)
+        } else {
+          ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
+        }
       } else {
-        ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
+        MacOSBlueskyConversationView(convoId: convoId)
+          .id(convoId)
       }
     } else {
       EmptyConversationView()

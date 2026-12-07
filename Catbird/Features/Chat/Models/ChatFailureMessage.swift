@@ -10,9 +10,12 @@ enum ChatFailureContext: Sendable {
   case saveChatDetails
   case leaveChat
   case removeMember
+  case addMembers
   case updateHistoryBackup
   case loadMessages
   case sendMessage
+  case turnOnEncryptedChat
+  case turnOffEncryptedChat
   /// Any other action from a chat's info screen.
   case chatAction
 }
@@ -101,6 +104,11 @@ enum ChatFailureMessage {
         localized: "Couldn’t remove this person from the group. Only group admins can remove people.",
         comment: "Generic error when removing a member from an encrypted group fails"
       )
+    case .addMembers:
+      return String(
+        localized: "Couldn’t add the selected people to this group. Try again.",
+        comment: "Generic error when adding members to an encrypted group fails"
+      )
     case .updateHistoryBackup:
       return String(
         localized: "Couldn’t change group history backup. Try again.",
@@ -115,6 +123,16 @@ enum ChatFailureMessage {
       return String(
         localized: "Couldn’t send message. Try again.",
         comment: "Generic error when sending an encrypted chat message fails"
+      )
+    case .turnOnEncryptedChat:
+      return String(
+        localized: "Couldn’t turn on encrypted chat. Try again.",
+        comment: "Generic error when enabling encrypted chat fails"
+      )
+    case .turnOffEncryptedChat:
+      return String(
+        localized: "Couldn’t turn off encrypted chat. Try again.",
+        comment: "Generic error when disabling encrypted chat fails"
       )
     case .chatAction:
       return String(
@@ -257,7 +275,7 @@ enum ChatFailureMessage {
           comment: "Pending group banner title when this device was revoked"
         ),
         message: String(
-          localized: "This device was removed from your encrypted chats, so it can’t create groups. Cancel this setup and open Settings > Chat Checkup to set it up again.",
+          localized: "This device was removed from your encrypted chats, so it can’t create groups. Cancel this setup and open Settings > Messages > Chat Checkup to set it up again.",
           comment: "Pending group banner message when this device was revoked"
         ),
         technicalDetail: detail
@@ -538,7 +556,7 @@ enum ChatFailureMessage {
     switch code {
     case "DeviceNotRegistered":
       return String(
-        localized: "This device or someone you invited isn’t registered for encrypted chat right now. Try again in a moment, or run Settings > Chat Checkup.",
+        localized: "This device or someone you invited isn’t registered for encrypted chat right now. Try again in a moment, or run Settings > Messages > Chat Checkup.",
         comment: "Error when group creation is permanently rejected because a device or invitee is not registered"
       )
     default:
@@ -560,7 +578,7 @@ enum ChatFailureMessage {
       )
     case "DeviceNotRegistered":
       return String(
-        localized: "Catbird couldn’t confirm cancellation because the chat server doesn’t recognize this device. Open Settings > Chat Checkup to reconnect, or try canceling again in a few minutes.",
+        localized: "Catbird couldn’t confirm cancellation because the chat server doesn’t recognize this device. Open Settings > Messages > Chat Checkup to reconnect, or try canceling again in a few minutes.",
         comment: "Error when canceling group setup failed because this device is not registered"
       )
     default:
@@ -596,17 +614,17 @@ enum ChatFailureMessage {
       )
     case "DeviceRevoked":
       return String(
-        localized: "This device was removed from your encrypted chats. Open Settings > Chat Checkup to set it up again.",
+        localized: "This device was removed from your encrypted chats. Open Settings > Messages > Chat Checkup to set it up again.",
         comment: "Error when the current device was revoked from the account's encrypted chat devices"
       )
     case "DeviceTombstoned":
       return String(
-        localized: "This device was permanently removed from encrypted chat. Open Settings > Chat Checkup to set up a fresh device identity.",
+        localized: "This device was permanently removed from encrypted chat. Open Settings > Messages > Chat Checkup to set up a fresh device identity.",
         comment: "Error when the current device ID was permanently tombstoned"
       )
     case "DeviceNotRegistered":
       return String(
-        localized: "This device isn’t connected to the encrypted chat server right now. Try again in a moment, or open Settings > Chat Checkup.",
+        localized: "This device isn’t connected to the encrypted chat server right now. Try again in a moment, or open Settings > Messages > Chat Checkup.",
         comment: "Error when the current device is not registered with the encrypted chat service"
       )
     case "DeviceLimitReached":

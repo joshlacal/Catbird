@@ -20,7 +20,7 @@ struct SettingsView: View {
     @State private var departureError: String?
     /// The account whose settings were last loaded; a change of account resets navigation.
     @State private var loadedDID: String?
-    private enum Departure { case close, accounts }
+    private enum Departure { case close, accounts, profile }
     /// True when pushed onto an existing navigation stack (a settings link opened in a tab) rather than presented as its own sheet.
     let isEmbedded: Bool
 
@@ -48,7 +48,21 @@ struct SettingsView: View {
         ScrollViewReader { proxy in
             Form {
                 SettingsPersistenceStatusSection(settings: appState.appSettings)
-                Section { accountHeader.id(HomeScrollAnchor.accountHeader) }
+                Section {
+                    accountHeader.id(HomeScrollAnchor.accountHeader)
+                    if !appState.userDID.isEmpty {
+                        Button {
+                            requestDeparture(.profile)
+                        } label: {
+                            SettingsNavigationRow(
+                                title: "View Profile",
+                                systemImage: "person.crop.circle",
+                                family: .account
+                            )
+                        }
+                        .accessibilityIdentifier("settings.viewProfile")
+                    }
+                }
                 if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ForEach(SettingsCatalog.homeGroups, id: \.0) { group in
                         Section(group.0) {
@@ -227,7 +241,18 @@ struct SettingsView: View {
         }
     }
     private func completeDeparture(_ action: Departure) {
-        switch action { case .close: dismiss(); case .accounts: showingAccounts = true }
+        switch action {
+        case .close:
+            dismiss()
+        case .accounts:
+            showingAccounts = true
+        case .profile:
+            let did = appState.userDID
+            if !isEmbedded { dismiss() }
+            if !did.isEmpty {
+                sceneContext.navigationManager.navigate(to: .profile(did))
+            }
+        }
     }
     private func resultSummary(_ entry: SettingsSearchEntry) -> String {
         let location = "\(entry.breadcrumb) · \(entry.scope)"
@@ -320,8 +345,8 @@ struct SettingsView: View {
         case .accountSecurity, .accountDetails, .automationLabel: .account
         case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
         case .notifications, .activitySubscriptions: .notifications
-        case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: .feeds
-        case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts: .moderation
+        case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: .feeds
+        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: .moderation
         case .mediaLinks, .externalMedia: .media
         case .language: .language
         case .appearance, .appIcon: .appearance

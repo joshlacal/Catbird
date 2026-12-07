@@ -102,6 +102,10 @@ struct SavedSearchesSection: View {
                             .appFont(AppTextRole.caption2)
                             .foregroundStyle(.secondary)
 
+                        if let scope = search.contentType, scope != .top {
+                            CatbirdBadge(Text(scope.localizedScopeTitle), tone: .neutral)
+                        }
+
                         if search.filters.activeFilterCount > 0 {
                             Text(
                                 "\(search.filters.activeFilterCount) filters",
@@ -319,9 +323,9 @@ struct AllSavedSearchesView: View {
                     Spacer()
                 }
                 
-                // Show active filters
-                if hasActiveFilters(search.filters) {
-                    filtersPreview(search.filters)
+                // Show scope & active filters
+                if search.contentType != nil && search.contentType != .top || hasActiveFilters(search.filters) {
+                    filtersPreview(search.filters, contentType: search.contentType)
                 }
             }
             .padding(16)
@@ -343,9 +347,12 @@ struct AllSavedSearchesView: View {
     }
     
     @ViewBuilder
-    private func filtersPreview(_ filters: SearchFilterState) -> some View {
+    private func filtersPreview(_ filters: SearchFilterState, contentType: ContentType? = nil) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.sm) {
+                if let contentType, contentType != .top {
+                    CatbirdBadge(Text(contentType.localizedTitle), tone: .neutral)
+                }
                 if filters.sort != .top {
                     filterChip(icon: "arrow.up.arrow.down", text: localizedSortName(filters.sort))
                 }

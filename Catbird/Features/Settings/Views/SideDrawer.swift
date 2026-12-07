@@ -35,6 +35,15 @@ class DrawerPanGestureRecognizer: UIPanGestureRecognizer {
     return false
   }
 
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    super.touchesBegan(touches, with: event)
+    if let view = self.view,
+      let coordinator = coordinator,
+      !coordinator.canRecognizeGesture(in: view) {
+      self.state = .failed
+    }
+  }
+
   // Cancel the gesture when the user is swiping in the "wrong" direction so
   // horizontal swipe actions on feed cells (like / reply) keep working. This
   // mirror logic is load-bearing — do not remove without re-validating that
@@ -137,6 +146,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   let drawer: DrawerContent
   let drawerWidth: CGFloat?
   let isHomeSelected: Bool
+  let isEnabled: Bool
   @Binding private var isDrawerOpen: Bool
   @Binding private var isRootView: Bool
 
@@ -155,6 +165,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     isHomeSelected: Bool,
     isRootView: Binding<Bool>,
     isDrawerOpen: Binding<Bool>,
+    isEnabled: Bool = true,
     drawerWidth: CGFloat? = nil,
     @ViewBuilder content: () -> Content,
     @ViewBuilder drawer: () -> DrawerContent
@@ -162,7 +173,8 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     self.isHomeSelected = isHomeSelected
     self._isRootView = isRootView
     self._isDrawerOpen = isDrawerOpen
-    self._hasEverOpened = State(initialValue: isDrawerOpen.wrappedValue)
+    self.isEnabled = isEnabled
+    self._hasEverOpened = State(initialValue: isEnabled && isDrawerOpen.wrappedValue)
     // Resolve the default width from the receiving container during layout.
     self.drawerWidth = drawerWidth
 
@@ -171,23 +183,23 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   }
 
   private var isOpen: Bool {
-    isDrawerOpen && isRootView && isHomeSelected
+    isEnabled && isDrawerOpen && isRootView && isHomeSelected
   }
 
   private var canOpen: Bool {
-    isHomeSelected && isRootView
+    isEnabled && isHomeSelected && isRootView
   }
 
   /// Progress of the drawer from closed (0) to fully open (1), accounting for
   /// the live drag translation.
   private func drawerProgress(width: CGFloat) -> CGFloat {
-    guard width > 0 else { return 0 }
+    guard isEnabled, width > 0 else { return 0 }
     let base: CGFloat = isOpen ? width : 0
     let raw = base + dragOffset
     return min(max(raw / width, 0), 1)
   }
   private func shouldMountDrawer(progress: CGFloat) -> Bool {
-    hasEverOpened || isOpen || isDragging || progress > 0
+    isEnabled && (hasEverOpened || isOpen || isDragging || progress > 0)
   }
 
   var body: some View {
@@ -204,15 +216,17 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
         content
           .environment(\.containerViewportSize, geometry.size)
 
-        DrawerDismissBackdrop(
-          progress: progress,
-          metrics: ConcentricDrawerBackdropMetrics()
-        ) {
-          withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            isDrawerOpen = false
+        if isEnabled {
+          DrawerDismissBackdrop(
+            progress: progress,
+            metrics: ConcentricDrawerBackdropMetrics()
+          ) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+              isDrawerOpen = false
+            }
           }
+          .accessibilityHidden(progress == 0)
         }
-        .accessibilityHidden(progress == 0)
 
         // The drawer frame owns the slide gesture and bounds. FeedsStartPage
         // owns the separate concentric glass panels inside that frame.
@@ -310,15 +324,25 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     // edge. Children that already manage their own safe area (NavigationStack,
     // TabView, etc.) are unaffected.
     .ignoresSafeArea()
-    .task {
-      // Lazily pre-mount FeedsStartPage after launch and the initial feed frames settle,
-      // preventing a frame drop on the first pan gesture while keeping cold launch lean.
-      try? await Task.sleep(for: .milliseconds(600))
-      guard !Task.isCancelled else { return }
-      if !hasEverOpened {
-        hasEverOpened = true
+      .onChange(of: isEnabled) { _, enabled in
+        if !enabled {
+          dragOffset = 0
+          isDragging = false
+          if isDrawerOpen {
+            isDrawerOpen = false
+          }
+        }
       }
-    }
+      .task(id: isEnabled) {
+        // Lazily pre-mount FeedsStartPage on compact width after launch and initial feed frames settle,
+        // preventing a frame drop on the first pan gesture while keeping cold launch lean.
+        guard isEnabled else { return }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled, isEnabled else { return }
+        if !hasEverOpened {
+          hasEverOpened = true
+        }
+      }
   }
 }
 

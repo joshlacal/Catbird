@@ -12,9 +12,11 @@ struct CircleDetailView: View {
   let circle: CircleSummary
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Binding var path: NavigationPath
   @State private var model: CircleFeedModel?
+  @State private var ownerHandle: String?
   @State private var errorMessage: String?
   @State private var showingManagementSheet = false
   @State private var isPreparingEncryptedGroup = false
@@ -48,10 +50,20 @@ struct CircleDetailView: View {
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle(circle.name)
-    #if os(iOS)
-    .navigationBarTitleDisplayMode(.inline)
-    #endif
+    .modifier(CircleDetailInlineTitleModifier())
     .toolbar {
+      if model?.accessState == .active {
+        ToolbarItem(placement: .primaryAction) {
+          Button {
+            sceneContext.presentPostComposer(destination: .circle(circle))
+          } label: {
+            Image(systemName: "square.and.pencil")
+          }
+          .accessibilityLabel("New Post in \(circle.name)")
+          .accessibilityHint("Composes a private post for this Circle")
+        }
+      }
+
       ToolbarItem(placement: .primaryAction) {
         Menu {
           if circle.owner.didString() == appState.userDID {
@@ -137,6 +149,9 @@ struct CircleDetailView: View {
         }
       }
     }
+    .task(id: circle.owner.didString()) {
+      await resolveOwnerHandle()
+    }
   }
 
   // MARK: - Feed Content
@@ -193,20 +208,75 @@ struct CircleDetailView: View {
 
   // MARK: - Header
 
+  private var resolvedOwnerHandle: String? {
+    if let ownerHandle, !ownerHandle.isEmpty {
+      return ownerHandle
+    }
+    if let modelHandle = model?.ownerHandle(for: circle), !modelHandle.isEmpty {
+      return modelHandle
+    }
+    if circle.owner.didString() == appState.userDID,
+       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      return handle
+    }
+    return nil
+  }
+
+  private var ownerSubtitleText: String {
+    let isOwner = circle.owner.didString() == appState.userDID
+    if isOwner {
+      if let handle = resolvedOwnerHandle {
+        return String(
+          localized: "Owned by you (@\(handle))",
+          comment: "Circle header subtitle when the signed-in user owns the Circle — %1$@ is their handle."
+        )
+      }
+      return String(localized: "Owned by you", comment: "Circle header subtitle when the signed-in user owns the Circle.")
+    }
+    if let handle = resolvedOwnerHandle {
+      return String(
+        localized: "Owner: @\(handle)",
+        comment: "Circle owner metadata label — %1$@ is the owner's handle, shown after an @."
+      )
+    }
+    return String(localized: "Private Circle", comment: "Fallback subtitle while the Circle owner's handle is resolving.")
+  }
+
+  @MainActor
+  private func resolveOwnerHandle() async {
+    if circle.owner.didString() == appState.userDID,
+       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+      ownerHandle = handle
+      return
+    }
+    if let resolved = await appState.circleOwnerHandleResolver(circle.owner), !resolved.isEmpty {
+      ownerHandle = resolved
+    }
+  }
+
   private var headerView: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 12) {
-        Image(systemName: "person.2.circle.fill")
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        Image(systemName: circle.isEncrypted ? "lock.circle.fill" : "person.2.circle.fill")
           .appFont(size: 36)
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(
+            circle.isEncrypted
+              ? catbirdTheme.semantic(.encryptionShield)
+              : catbirdTheme.accentChrome
+          )
 
-        VStack(alignment: .leading, spacing: 2) {
-          Text(circle.name)
-            .appFont(AppTextRole.title3).fontWeight(.bold)
+        VStack(alignment: .leading, spacing: Space.xs) {
+          HStack(spacing: Space.xs) {
+            Text(circle.name)
+              .appFont(AppTextRole.title3.weight(.bold))
+            if circle.isEncrypted {
+              CatbirdBadge("Encrypted", systemImage: "lock.fill", tone: .success)
+            }
+          }
 
-          Text("Owner: @\(circle.owner.didString())", comment: "Circle owner metadata label — %1$@ is the owner's DID, shown after an @.")
+          Text(ownerSubtitleText)
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(catbirdTheme.text(.secondary))
         }
 
         Spacer()
@@ -221,7 +291,12 @@ struct CircleDetailView: View {
       "Nothing Shared Yet",
       message: "Posts shared to this Circle will show up here.",
       mood: .neutral
-    )
+    ) {
+      Button("New Post in \(circle.name)") {
+        sceneContext.presentPostComposer(destination: .circle(circle))
+      }
+      .buttonStyle(.catbird(.primary, size: .md))
+    }
   }
 
   @ViewBuilder
@@ -369,5 +444,15 @@ struct CircleDetailView: View {
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+}
+
+private struct CircleDetailInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }

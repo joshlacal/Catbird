@@ -570,6 +570,7 @@ struct PostView: View, Identifiable {
 /// presentation state changes.
 private struct PostContentLayout: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.feedInteractionTarget) private var feedInteractionTarget
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
@@ -749,20 +750,32 @@ private struct PostContentLayout: View {
         postHeader(for: feedPost)
 
         if case .circle(let circle) = visibilityContext {
-          HStack(spacing: 4) {
-            Image(systemName: "person.2.circle.fill")
-              .font(.caption2)
-              .foregroundStyle(Color.accentColor)
-            Text(
-              "Circle · \(circle.name)",
-              comment: "Badge indicating which private Circle a post was shared to — variable is the Circle name"
-            )
-              .appCaption()
-              .fontWeight(.medium)
-              .foregroundStyle(Color.accentColor)
+          Button {
+            guard !isReadOnlyPreview else { return }
+            path.append(NavigationDestination.circleDetail(circle))
+          } label: {
+            HStack(spacing: Space.xs) {
+              Image(systemName: "person.2.circle.fill")
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(catbirdTheme.accentText)
+              Text(
+                "Circle · \(circle.name)",
+                comment: "Badge indicating which private Circle a post was shared to — variable is the Circle name"
+              )
+                .appFont(AppTextRole.caption.weight(.medium))
+                .foregroundStyle(catbirdTheme.accentText)
+              if !isReadOnlyPreview {
+                Image(systemName: "chevron.forward")
+                  .appFont(AppTextRole.caption2.weight(.semibold))
+                  .foregroundStyle(catbirdTheme.accentText)
+              }
+            }
+            .padding(.horizontal, PostView.baseUnit)
+            .padding(.vertical, Space.hairline)
+            .contentShape(Rectangle())
           }
-          .padding(.horizontal, PostView.baseUnit)
-          .padding(.top, 2)
+          .buttonStyle(.plain)
+          .disabled(isReadOnlyPreview)
           .accessibilityElement(children: .combine)
           .accessibilityLabel(
             Text(
@@ -770,6 +783,12 @@ private struct PostContentLayout: View {
               comment: "Accessibility label for a private Circle badge — variable is the Circle name"
             )
           )
+          .accessibilityHint(
+            isReadOnlyPreview
+              ? Text(verbatim: "")
+              : Text("Opens Circle details", comment: "Accessibility hint for a tappable Circle badge")
+          )
+          .accessibilityIdentifier("post.circleBadge")
         }
 
         if let replyTarget {

@@ -32,18 +32,18 @@ struct HelpAboutSettingsView: View {
                 .applyAppStateEnvironment(appState)
                 .environment(sceneContext)
         }
-        .confirmationDialog("Show Welcome and Tips Again", isPresented: $confirmingWelcomeAgain, titleVisibility: .visible) {
+        .confirmationDialog("Show Welcome Again", isPresented: $confirmingWelcomeAgain, titleVisibility: .visible) {
             Button("Show Welcome Now") { isShowingWelcomeReplay = true }
-            Button("Show Welcome and Tips Next Time I Open Catbird") {
+            Button("Show Welcome Next Time I Open Catbird") {
                 appState.onboardingManager.resetAllOnboarding(for: appState.userDID)
                 appState.toastManager.show(ToastItem(
-                    message: String(localized: "The welcome screens and tips will appear the next time you open Catbird.", comment: "Toast shown after choosing to show the welcome screens and tips again."),
-                    icon: "lightbulb.fill"
+                    message: String(localized: "The welcome screens will appear the next time you open Catbird.", comment: "Toast shown after choosing to show the welcome screens again."),
+                    icon: "sparkles"
                 ))
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Show the welcome screens now, or reset them and Catbird’s tips so they appear the next time you open Catbird. This applies to this account and this device.")
+            Text("Show the welcome screens now, or reset them so they appear the next time you open Catbird. This applies to this account and this device.")
         }
     }
 
@@ -53,6 +53,7 @@ struct HelpAboutSettingsView: View {
         Section("Get Help") {
             if let contactURL {
                 externalLinkRow("Contact Catbird Support", summary: "Questions or problems with Catbird", systemImage: "envelope", destination: contactURL)
+                    .settingsControl(.init(rawValue: "support.contactSupport"))
             }
             externalLinkRow("Bluesky Help Center", summary: "Answers about using Bluesky", systemImage: "questionmark.bubble", destination: Self.blueskyHelpCenterURL)
                 .settingsControl(.init(rawValue: "support.blueskyHelpCenter"))
@@ -67,9 +68,11 @@ struct HelpAboutSettingsView: View {
     private var legalSection: some View {
         Section("Legal") {
             externalLinkRow("Terms of Service", systemImage: "doc.text", destination: CommunityStandards.termsOfServiceURL)
+                .settingsControl(.init(rawValue: "support.termsOfService"))
             externalLinkRow(
                 "Privacy Policy", systemImage: "hand.raised",
                 destination: LegalConfig.privacyPolicyURL ?? URL(string: "https://bsky.social/about/support/privacy-policy")!)
+                .settingsControl(.init(rawValue: "support.privacyPolicy"))
             externalLinkRow("Bluesky Community Guidelines", systemImage: "person.2", destination: CommunityStandards.communityGuidelinesURL)
         }
     }
@@ -77,11 +80,12 @@ struct HelpAboutSettingsView: View {
     private var aboutSection: some View {
         Section {
             LabeledContent("Version", value: Bundle.main.appVersionString)
+                .settingsControl(.init(rawValue: "support.version"))
             SettingsLink(screen: .licenses, systemImage: "doc.text", family: .support)
             Button { confirmingWelcomeAgain = true } label: {
                 SettingsNavigationRow(
-                    title: "Show Welcome and Tips Again",
-                    summary: "Replay the welcome screens and bring back Catbird’s tips",
+                    title: "Show Welcome Again",
+                    summary: "Replay the welcome screens",
                     systemImage: "sparkles", family: .support)
             }
             .accessibilityIdentifier("support.rerunWelcomeOnboarding")

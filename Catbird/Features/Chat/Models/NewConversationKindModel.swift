@@ -7,7 +7,7 @@ enum EncryptedChatSelfReadiness: Equatable, Sendable {
   case ready
   /// The one-time introduction has not been accepted yet.
   case needsIntroduction
-  /// The user turned encrypted chat off in Settings > Chat.
+  /// The user turned encrypted chat off in Settings > Messages.
   case turnedOff
   /// The account cannot use encrypted chat; `message` says why in plain words.
   case accountNotEligible(message: String)

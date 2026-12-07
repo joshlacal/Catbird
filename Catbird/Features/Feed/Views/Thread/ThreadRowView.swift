@@ -125,7 +125,12 @@ struct ThreadRowView: View {
 
     case .readMore(let count, let target):
       Button {
-        path.append(NavigationDestination.post(target))
+        switch visibilityContext {
+        case .public:
+          path.append(NavigationDestination.post(target))
+        case .circle(let circle):
+          path.append(NavigationDestination.circlePost(target, circle))
+        }
       } label: {
         HStack(spacing: 6) {
           Text("Show \(count) More Replies", comment: "Button to expand nested replies in a thread — variable is the number of additional replies.")
@@ -245,7 +250,12 @@ private struct ThreadReplyPostRow: View {
     )
     .contentShape(Rectangle())
     .onTapGesture {
-      path.append(NavigationDestination.post(itemPost.value.post.uri))
+      switch visibilityContext {
+      case .public:
+        path.append(NavigationDestination.post(itemPost.value.post.uri))
+      case .circle(let circle):
+        path.append(NavigationDestination.circlePost(itemPost.value.post.uri, circle))
+      }
     }
     .accessibilityCustomContent(AccessibilityCustomContentKey("Replying to"), replyingTo, importance: .high)
     .accessibilityCustomContent(AccessibilityCustomContentKey("Reply level"), replyLevel)

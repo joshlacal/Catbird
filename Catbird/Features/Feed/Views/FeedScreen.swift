@@ -8,6 +8,7 @@ import Observation
 struct FeedScreen: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Binding var path: NavigationPath
 
   let uri: ATProtocolURI
@@ -16,6 +17,8 @@ struct FeedScreen: View {
   @State private var metadata: FeedScreenMetadata
   @State private var isShowingCopilot = false
   @State private var isShowingReportSheet = false
+  @State private var isShowingQuickFilters = false
+  @State private var syncedFeedViewPref: FeedViewPreference?
   @State private var pendingDedicatedProposal: CopilotProposal?
   private let logger = Logger(subsystem: "blue.catbird", category: "FeedScreen")
 
@@ -41,6 +44,13 @@ struct FeedScreen: View {
     metadata.generator != nil || onShowInHome != nil || CopilotAvailability.isAvailable
   }
 
+  private var hasActiveFilters: Bool {
+    QuickFilterSheet.hasAnyActiveFeedFilters(
+      appState: appState,
+      syncedFeedViewPref: syncedFeedViewPref
+    )
+  }
+
   var body: some View {
     FeedCollectionView.create(
       for: .feed(uri),
@@ -61,11 +71,30 @@ struct FeedScreen: View {
           showsEducation: true
         )
       }
+      ToolbarItem(placement: .primaryAction) {
+        Button {
+          isShowingQuickFilters = true
+        } label: {
+          Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            .foregroundStyle(hasActiveFilters ? catbirdTheme.accentChrome : catbirdTheme.text(.secondary))
+        }
+        .accessibilityLabel(
+          hasActiveFilters
+            ? String(localized: "Feed Filters (Active)", comment: "Accessibility label for the feed filter toolbar button when filters are enabled")
+            : String(localized: "Feed Filters", comment: "Accessibility label for the feed filter toolbar button")
+        )
+        .accessibilityIdentifier("feedScreen.quickFilters")
+      }
       if hasOverflowMenuItems {
         ToolbarItem(placement: .primaryAction) {
           overflowMenu
         }
       }
+    }
+    .sheet(isPresented: $isShowingQuickFilters) {
+      QuickFilterSheet()
+        .applyAppStateEnvironment(appState)
+        .environment(sceneContext)
     }
     .sheet(isPresented: $isShowingReportSheet) {
       if let client = appState.atProtoClient, let generatorView = metadata.generator {
@@ -109,8 +138,18 @@ struct FeedScreen: View {
       }
     }
     .task(id: uri.uriString()) {
+      syncedFeedViewPref = QuickFilterSheet.syncedFeedViewPreference(for: appState)
       await loadGenerator()
       await appState.feedLibraryActions.refresh()
+      if let prefs = try? await appState.preferencesManager.getPreferences() {
+        syncedFeedViewPref = prefs.feedViewPref
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedFiltersChanged"))) { _ in
+      syncedFeedViewPref = QuickFilterSheet.syncedFeedViewPreference(for: appState)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedPreferencesChanged"))) { _ in
+      syncedFeedViewPref = QuickFilterSheet.syncedFeedViewPreference(for: appState)
     }
   }
 
@@ -184,6 +223,9 @@ struct FeedScreen: View {
     AnyView(FeedScreenMetadataHeader(
       uri: uri,
       metadata: metadata,
+      onOpenCreator: { did in
+        path.append(NavigationDestination.profile(did))
+      },
       onRetry: { Task { await loadGenerator() } }
     ))
   }
@@ -447,6 +489,7 @@ private struct FeedScreenMetadataHeader: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   let uri: ATProtocolURI
   let metadata: FeedScreenMetadata
+  let onOpenCreator: (String) -> Void
   let onRetry: () -> Void
 
   private var showsCreatorMetadata: Bool {
@@ -479,11 +522,47 @@ private struct FeedScreenMetadataHeader: View {
           }
 
           if let generator = metadata.generator, !metadata.isTrendingFeed {
-            Text(creatorMetadataText(for: generator))
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(catbirdTheme.text(.tertiary))
-              .lineLimit(1)
-              .truncationMode(.tail)
+            HStack(spacing: Space.xs) {
+              Button {
+                onOpenCreator(generator.creator.did.didString())
+              } label: {
+                HStack(spacing: Space.hairline) {
+                  Text(
+                    "by @\(generator.creator.handle.description)",
+                    comment: "Tappable feed creator attribution — variable is the creator's handle"
+                  )
+                  .appFont(AppTextRole.footnote.weight(.medium))
+                  .foregroundStyle(catbirdTheme.accentText)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
+                  Image(systemName: "chevron.forward")
+                    .appFont(AppTextRole.caption2.weight(.semibold))
+                    .foregroundStyle(catbirdTheme.accentText)
+                    .accessibilityHidden(true)
+                }
+                .padding(.vertical, Space.xs)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(
+                Text(
+                  "View creator @\(generator.creator.handle.description)",
+                  comment: "Accessibility label for tapping the feed creator link — variable is the creator's handle"
+                )
+              )
+              .accessibilityIdentifier("feedScreen.creatorLink")
+
+              if let likesText = likesMetadataText {
+                Text(verbatim: "·")
+                  .appFont(AppTextRole.footnote)
+                  .foregroundStyle(catbirdTheme.text(.tertiary))
+                  .accessibilityHidden(true)
+                Text(likesText)
+                  .appFont(AppTextRole.footnote)
+                  .foregroundStyle(catbirdTheme.text(.tertiary))
+                  .lineLimit(1)
+              }
+            }
           }
 
           if showsLibraryStatus {
@@ -509,25 +588,19 @@ private struct FeedScreenMetadataHeader: View {
     }
   }
 
-  private func creatorMetadataText(for generator: AppBskyFeedDefs.GeneratorView) -> String {
-    let creatorHandle = generator.creator.handle.description
+  private var likesMetadataText: String? {
     let likes = metadata.displayedLikeCount
-    guard likes > 0 else {
-      return String(
-        localized: "by @\(creatorHandle)",
-        comment: "Feed creator attribution — variable is the creator's handle"
-      )
-    }
+    guard likes > 0 else { return nil }
     if likes < 1_000 {
       return String(
-        localized: "by @\(creatorHandle) · \(likes) likes",
-        comment: "Feed creator handle and like count — first variable is handle, second is number of likes"
+        localized: "\(likes) likes",
+        comment: "Feed like count shown beside creator attribution — variable is the number of likes"
       )
     }
     let formattedLikes = FeedCountFormatter.compact(likes)
     return String(
-      localized: "by @\(creatorHandle) · \(formattedLikes) likes",
-      comment: "Feed creator handle and abbreviated like count — first variable is handle, second is compact count like 1.2K"
+      localized: "\(formattedLikes) likes",
+      comment: "Abbreviated feed like count shown beside creator attribution — variable is compact count like 1.2K"
     )
   }
 }

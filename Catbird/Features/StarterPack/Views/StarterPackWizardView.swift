@@ -55,11 +55,23 @@ public struct StarterPackWizardView: View {
     
     @State private var currentStep: WizardStep = .details
     @State private var draft: StarterPackDraft = StarterPackDraft()
+    @State private var initialDraft: StarterPackDraft = StarterPackDraft()
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String?
     @State private var showingErrorAlert: Bool = false
+    @State private var showingDiscardConfirmation: Bool = false
     @State private var isPreloadingEdit: Bool = false
     @State private var preloadFailed: Bool = false
+
+    private var isEditMode: Bool {
+        if case .edit = mode { return true }
+        return false
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard !isPreloadingEdit, !preloadFailed else { return false }
+        return draft != initialDraft
+    }
     
     private let logger = Logger(subsystem: "blue.catbird", category: "StarterPackWizardView")
     
@@ -119,16 +131,33 @@ public struct StarterPackWizardView: View {
             }
             .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
             .navigationTitle(navigationTitle)
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
+            .modifier(StarterPackWizardInlineTitleModifier())
+            .interactiveDismissDisabled(isSubmitting || hasUnsavedChanges)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        dismiss()
+                        if hasUnsavedChanges {
+                            showingDiscardConfirmation = true
+                        } else {
+                            dismiss()
+                        }
                     }
                     .disabled(isSubmitting)
                 }
+            }
+            .confirmationDialog(
+                isEditMode
+                    ? Text("Discard Changes?", comment: "Confirmation dialog title when cancelling edits to a starter pack.")
+                    : Text("Discard Starter Pack?", comment: "Confirmation dialog title when cancelling a new starter pack."),
+                isPresented: $showingDiscardConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Discard", role: .destructive) {
+                    dismiss()
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("Your unsaved starter pack changes will be lost.")
             }
             .alert("Couldn’t Save Starter Pack", isPresented: $showingErrorAlert) {
                 Button("OK", role: .cancel) {}
@@ -180,34 +209,52 @@ public struct StarterPackWizardView: View {
             stepRow(showsAllTitles: false)
         }
         .padding(.horizontal, Space.xxl)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            Text(
-                "Step \(currentStep.rawValue + 1) of \(WizardStep.allCases.count), \(currentStep.title)",
-                comment: "VoiceOver step progress indicator in starter pack wizard. First placeholder is current step number, second is total steps, third is step title."
-            )
-        )
+    }
+
+    private func canJump(to step: WizardStep) -> Bool {
+        guard !isEditStateUnavailable, !isSubmitting else { return false }
+        if isEditMode { return true }
+        if step.rawValue <= currentStep.rawValue { return true }
+        switch step {
+        case .details:
+            return true
+        case .profiles:
+            return draft.isNameValid && draft.isDescriptionValid
+        case .feeds:
+            return draft.isNameValid && draft.isDescriptionValid && draft.isProfilesValid
+        }
     }
     
     private func stepRow(showsAllTitles: Bool) -> some View {
         HStack(spacing: Space.md) {
             ForEach(WizardStep.allCases) { step in
-                let isReached = step.rawValue <= currentStep.rawValue
-                HStack(spacing: Space.sm) {
-                    Text(step.rawValue + 1, format: .number)
-                        .appFont(AppTextRole.caption2.weight(.bold))
-                        .foregroundStyle(isReached ? theme.onAccent : theme.text(.secondary))
-                        .frame(width: AvatarSize.xs, height: AvatarSize.xs)
-                        .background(isReached ? theme.accentChrome : theme.surface(.elevated), in: Circle())
+                let isCurrent = step == currentStep
+                let isCompleted = !isCurrent && step.rawValue < currentStep.rawValue
+                let isTappable = canJump(to: step)
+                let showsTitle = showsAllTitles || isCurrent
+                let stepIcon = isCompleted
+                    ? "checkmark.circle.fill"
+                    : "\(step.rawValue + 1).circle.fill"
 
-                    if showsAllTitles || step == currentStep {
-                        Text(step.title)
-                            .appFont(step == currentStep ? AppTextRole.caption.weight(.semibold) : AppTextRole.caption)
-                            .foregroundStyle(step == currentStep ? theme.text(.primary) : theme.text(.secondary))
-                            .lineLimit(1)
+                CatbirdChip(
+                    title: showsTitle ? Text(step.title) : Text(step.rawValue + 1, format: .number),
+                    systemImage: showsTitle ? stepIcon : nil,
+                    isSelected: isCurrent,
+                    size: .sm
+                ) {
+                    Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
+                        currentStep = step
                     }
                 }
+                .disabled(!isTappable)
+                .opacity(isTappable ? 1.0 : 0.55)
                 .fixedSize()
+                .accessibilityLabel(
+                    Text(
+                        "Step \(step.rawValue + 1) of \(WizardStep.allCases.count), \(step.title)",
+                        comment: "VoiceOver label for a tappable starter pack wizard step pill."
+                    )
+                )
 
                 if step.rawValue < WizardStep.allCases.count - 1 {
                     Capsule()
@@ -222,7 +269,7 @@ public struct StarterPackWizardView: View {
     // MARK: - Bottom Action Bar
 
     private var bottomBar: some View {
-        HStack(spacing: Space.lg) {
+        HStack(spacing: Space.md) {
             if currentStep.rawValue > 0 {
                 Button {
                     Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
@@ -238,8 +285,32 @@ public struct StarterPackWizardView: View {
             }
             
             Spacer()
-            
-            if currentStep == .feeds {
+
+            if isEditMode {
+                if currentStep != .feeds {
+                    Button {
+                        Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
+                            if let nextStep = WizardStep(rawValue: currentStep.rawValue + 1) {
+                                currentStep = nextStep
+                            }
+                        }
+                    } label: {
+                        Text("Next")
+                    }
+                    .buttonStyle(.catbird(.tonal, size: .md))
+                    .disabled(!isCurrentStepValid || isSubmitting || isEditStateUnavailable)
+                }
+
+                Button {
+                    Task {
+                        await finishWizard()
+                    }
+                } label: {
+                    Text(submitButtonTitle)
+                }
+                .buttonStyle(.catbird(.primary, size: .md, isLoading: isSubmitting))
+                .disabled(!draft.isValid || isSubmitting || isEditStateUnavailable)
+            } else if currentStep == .feeds {
                 Button {
                     Task {
                         await finishWizard()
@@ -325,12 +396,14 @@ public struct StarterPackWizardView: View {
             let profiles = items
                 .map { Self.basicProfile(from: $0.subject) }
                 .filter { seen.insert($0.did.didString()).inserted }
-            self.draft = StarterPackDraft(
+            let loadedDraft = StarterPackDraft(
                 name: String(list.name.prefix(StarterPackDraft.maxNameLength)),
                 description: String((list.description ?? "").prefix(StarterPackDraft.maxDescriptionLength)),
                 profiles: Array(profiles.prefix(StarterPackDraft.maxProfilesCount)),
                 feeds: []
             )
+            self.draft = loadedDraft
+            self.initialDraft = loadedDraft
         } catch {
             logger.error("Failed to load list members for a new starter pack: \(error.localizedDescription)")
             preloadFailed = true
@@ -368,12 +441,14 @@ public struct StarterPackWizardView: View {
             }
         }
         
-        self.draft = StarterPackDraft(
+        let loadedDraft = StarterPackDraft(
             name: initialName,
             description: initialDesc,
             profiles: initialProfiles,
             feeds: initialFeeds
         )
+        self.draft = loadedDraft
+        self.initialDraft = loadedDraft
     }
 
     private static func basicProfile(from subject: AppBskyActorDefs.ProfileView) -> AppBskyActorDefs.ProfileViewBasic {
@@ -445,5 +520,15 @@ public struct StarterPackWizardView: View {
             showingErrorAlert = true
             isSubmitting = false
         }
+    }
+}
+
+private struct StarterPackWizardInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }

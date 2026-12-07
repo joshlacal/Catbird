@@ -42,6 +42,7 @@ struct MLSInviteRoutingSheet: View {
     recipients: [MLSParticipantViewModel],
     excludedAllowIncomingNone: [MLSParticipantViewModel] = [],
     excludedBlocked: [MLSParticipantViewModel] = [],
+    initialNote: String? = nil,
     onOpenGroup: @escaping () -> Void
   ) {
     self.groupTitle = groupTitle
@@ -51,12 +52,13 @@ struct MLSInviteRoutingSheet: View {
     self.excludedAllowIncomingNone = excludedAllowIncomingNone
     self.excludedBlocked = excludedBlocked
     self.onOpenGroup = onOpenGroup
-    self._messageText = State(
-      initialValue: MLSInviteLinkDefaults.defaultInviteMessage(
-        groupTitle: groupTitle,
-        inviteUrl: inviteLink.urlString
-      )
+    let baseMessage = MLSInviteLinkDefaults.defaultInviteMessage(
+      groupTitle: groupTitle,
+      inviteUrl: inviteLink.urlString
     )
+    let trimmedNote = initialNote?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let composedMessage = trimmedNote.isEmpty ? baseMessage : "\(trimmedNote)\n\n\(baseMessage)"
+    self._messageText = State(initialValue: composedMessage)
   }
 
   #if DEBUG

@@ -70,17 +70,24 @@ public struct RecentSearchEntry: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let query: String
     public let filters: SearchFilterState
+    public let contentType: ContentType?
     public let timestamp: Date
+
+    public var resolvedContentType: ContentType {
+        contentType ?? (filters.sort == .latest ? .latest : .top)
+    }
     
     public init(
         id: UUID = UUID(),
         query: String,
         filters: SearchFilterState = SearchFilterState(),
+        contentType: ContentType? = nil,
         timestamp: Date = Date()
     ) {
         self.id = id
         self.query = query
         self.filters = filters
+        self.contentType = contentType
         self.timestamp = timestamp
     }
 }
@@ -91,14 +98,25 @@ public struct SavedSearch: Codable, Identifiable, Sendable {
     public let name: String
     public let query: String
     public let filters: SearchFilterState
+    public let contentType: ContentType?
     public let createdAt: Date
     public var lastUsed: Date
+
+    public var resolvedContentType: ContentType {
+        contentType ?? (filters.sort == .latest ? .latest : .top)
+    }
     
-    public init(name: String, query: String, filters: SearchFilterState) {
+    public init(
+        name: String,
+        query: String,
+        filters: SearchFilterState,
+        contentType: ContentType? = nil
+    ) {
         self.id = UUID()
         self.name = name
         self.query = query
         self.filters = filters
+        self.contentType = contentType
         self.createdAt = Date()
         self.lastUsed = Date()
     }
@@ -109,11 +127,20 @@ public struct SavedSearch: Codable, Identifiable, Sendable {
         return copy
     }
     
-    private init(id: UUID, name: String, query: String, filters: SearchFilterState, createdAt: Date, lastUsed: Date) {
+    private init(
+        id: UUID,
+        name: String,
+        query: String,
+        filters: SearchFilterState,
+        contentType: ContentType?,
+        createdAt: Date,
+        lastUsed: Date
+    ) {
         self.id = id
         self.name = name
         self.query = query
         self.filters = filters
+        self.contentType = contentType
         self.createdAt = createdAt
         self.lastUsed = lastUsed
     }
@@ -127,18 +154,28 @@ public final class SearchHistoryManager: @unchecked Sendable {
     
     public init() {}
     
-    /// Save a search query with its complete filter state to history.
-    public func saveRecentSearch(query: String, filters: SearchFilterState, userDID: String?) {
+    /// Save a search query with its complete filter state and scope to history.
+    public func saveRecentSearch(
+        query: String,
+        filters: SearchFilterState,
+        contentType: ContentType? = nil,
+        userDID: String?
+    ) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         
         var history = loadRecentSearches(for: userDID)
         
-        // Remove duplicate query + filter combination
-        history.removeAll { $0.query == trimmed && $0.filters == filters }
+        // Remove duplicate query + filter + scope combination
+        history.removeAll { $0.query == trimmed && $0.filters == filters && $0.contentType == contentType }
         
         // Add to beginning
-        let entry = RecentSearchEntry(query: trimmed, filters: filters, timestamp: Date())
+        let entry = RecentSearchEntry(
+            query: trimmed,
+            filters: filters,
+            contentType: contentType,
+            timestamp: Date()
+        )
         history.insert(entry, at: 0)
         
         if history.count > maxHistoryItems {

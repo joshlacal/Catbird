@@ -147,6 +147,7 @@ struct CreateListView: View {
   private let initialName: String
   private let initialDescription: String
   private let initialPurpose: AppBskyGraphDefs.ListPurpose
+  private let isPresentedAsSheet: Bool
   private let onCreated: ((AppBskyGraphDefs.ListView) async -> Void)?
 
   // Character limits from the app.bsky.graph.list lexicon
@@ -157,78 +158,88 @@ struct CreateListView: View {
     initialName: String = "",
     initialDescription: String = "",
     initialPurpose: AppBskyGraphDefs.ListPurpose = .appbskygraphdefscuratelist,
+    isPresentedAsSheet: Bool = false,
     onCreated: ((AppBskyGraphDefs.ListView) async -> Void)? = nil
   ) {
     self.initialName = initialName
     self.initialDescription = initialDescription
     self.initialPurpose = initialPurpose
+    self.isPresentedAsSheet = isPresentedAsSheet
     self.onCreated = onCreated
   }
 
   var body: some View {
-    NavigationStack {
-      Group {
-        if let viewModel {
-          formContent(viewModel: viewModel)
-        } else {
-          ProgressView()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+    if isPresentedAsSheet {
+      NavigationStack {
+        screenContent
       }
-      .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
-      .navigationTitle(navigationTitle)
-      .modifier(CreateListTitleDisplayModifier())
-      .toolbar {
-        toolbarContent
+    } else {
+      screenContent
+    }
+  }
+
+  private var screenContent: some View {
+    Group {
+      if let viewModel {
+        formContent(viewModel: viewModel)
+      } else {
+        ProgressView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .task {
-        if viewModel == nil {
-          viewModel = CreateListViewModel(
-            appState: appState,
-            initialName: initialName,
-            initialDescription: initialDescription,
-            initialPurpose: initialPurpose,
-            onCreated: onCreated
-          )
-          focusedField = .name
-        }
+    }
+    .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
+    .navigationTitle(navigationTitle)
+    .modifier(CreateListTitleDisplayModifier())
+    .toolbar {
+      toolbarContent
+    }
+    .task {
+      if viewModel == nil {
+        viewModel = CreateListViewModel(
+          appState: appState,
+          initialName: initialName,
+          initialDescription: initialDescription,
+          initialPurpose: initialPurpose,
+          onCreated: onCreated
+        )
+        focusedField = .name
       }
-      .alert("Couldn’t Create List", isPresented: Binding(
-        get: { viewModel?.showingError ?? false },
-        set: { if !$0 { viewModel?.showingError = false } }
-      )) {
-        Button("OK") {
-          viewModel?.showingError = false
-        }
-      } message: {
-        if let errorMessage = viewModel?.errorMessage {
-          Text(errorMessage)
-        }
+    }
+    .alert("Couldn’t Create List", isPresented: Binding(
+      get: { viewModel?.showingError ?? false },
+      set: { if !$0 { viewModel?.showingError = false } }
+    )) {
+      Button("OK") {
+        viewModel?.showingError = false
       }
-      .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
-      .alert(
-        Text("Discard This List?", comment: "Alert title when cancelling a new list that has unsaved input."),
-        isPresented: $showingDiscardAlert
-      ) {
-        Button(role: .destructive) {
-          dismiss()
-        } label: {
-          Text("Discard", comment: "Button that throws away a new list's unsaved input.")
-        }
-        Button(role: .cancel) {} label: {
-          Text("Keep Editing", comment: "Button that returns to the new list form.")
-        }
-      } message: {
-        Text("What you’ve entered won’t be saved.", comment: "Message when cancelling a new list that has unsaved input.")
+    } message: {
+      if let errorMessage = viewModel?.errorMessage {
+        Text(errorMessage)
       }
-      .alert("Couldn’t Use Image", isPresented: $showingImageError) {
-        Button("OK", role: .cancel) {}
-      } message: {
-        Text("Try a different image.", comment: "Recovery message when a selected list avatar image fails processing.")
+    }
+    .interactiveDismissDisabled(viewModel?.hasUnsavedChanges == true)
+    .alert(
+      Text("Discard This List?", comment: "Alert title when cancelling a new list that has unsaved input."),
+      isPresented: $showingDiscardAlert
+    ) {
+      Button(role: .destructive) {
+        dismiss()
+      } label: {
+        Text("Discard", comment: "Button that throws away a new list's unsaved input.")
       }
-      .onChange(of: photoPickerItem) { _, newItem in
-        handlePhotoSelection(newItem)
+      Button(role: .cancel) {} label: {
+        Text("Keep Editing", comment: "Button that returns to the new list form.")
       }
+    } message: {
+      Text("What you’ve entered won’t be saved.", comment: "Message when cancelling a new list that has unsaved input.")
+    }
+    .alert("Couldn’t Use Image", isPresented: $showingImageError) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("Try a different image.", comment: "Recovery message when a selected list avatar image fails processing.")
+    }
+    .onChange(of: photoPickerItem) { _, newItem in
+      handlePhotoSelection(newItem)
     }
   }
 
@@ -308,15 +319,17 @@ struct CreateListView: View {
 
   @ToolbarContentBuilder
   private var toolbarContent: some ToolbarContent {
-    ToolbarItem(placement: .cancellationAction) {
-      Button("Cancel", systemImage: "xmark") {
-        if viewModel?.hasUnsavedChanges == true {
-          showingDiscardAlert = true
-        } else {
-          dismiss()
+    if isPresentedAsSheet {
+      ToolbarItem(placement: .cancellationAction) {
+        Button("Cancel", systemImage: "xmark") {
+          if viewModel?.hasUnsavedChanges == true {
+            showingDiscardAlert = true
+          } else {
+            dismiss()
+          }
         }
+        .disabled(viewModel?.isCreating == true)
       }
-      .disabled(viewModel?.isCreating == true)
     }
 
     ToolbarItem(placement: .confirmationAction) {
@@ -365,6 +378,6 @@ private struct CreateListTitleDisplayModifier: ViewModifier {
 }
 
 #Preview("CreateListView") {
-  CreateListView()
+  CreateListView(isPresentedAsSheet: true)
     .previewWithAuthenticatedState()
 }

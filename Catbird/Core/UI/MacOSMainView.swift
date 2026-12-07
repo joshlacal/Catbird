@@ -73,7 +73,7 @@ struct MacOSMainView: View {
       .navigationSplitViewColumnWidth(min: 224, ideal: 256, max: 320)
     } detail: {
       MacOSDetailRouter(
-        selection: selectedItem,
+        selection: $selectedItem,
         navigationPaths: $navigationPaths,
         resolvedFeedTitles: resolvedFeedTitles,
         onNewConversation: { showingNewConversationSheet = true }

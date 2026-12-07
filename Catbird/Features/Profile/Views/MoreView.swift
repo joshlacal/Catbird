@@ -10,70 +10,111 @@ import SwiftUI
 // MARK: - More View
 struct MoreView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     /// The view model of the profile whose sections these rows open; the sections reuse it.
     let viewModel: ProfileViewModel
     @Binding var path: NavigationPath
     @State private var isNavigating = false
 
-    // Tabs to show in the More menu
-    private let moreTabs = [ProfileTab.likes, ProfileTab.lists, ProfileTab.starterPacks, ProfileTab.feeds, ProfileTab.videos]
+    // Tabs to show in the More menu (hiding known-empty sections on other users' profiles)
+    private let allMoreTabs = [ProfileTab.likes, ProfileTab.lists, ProfileTab.starterPacks, ProfileTab.feeds, ProfileTab.videos]
+
+    private var visibleTabs: [ProfileTab] {
+        if viewModel.isCurrentUser {
+            return allMoreTabs
+        }
+        return allMoreTabs.filter { tab in
+            if let count = itemCount(for: tab), count == 0 {
+                return false
+            }
+            return true
+        }
+    }
+
+    private func itemCount(for tab: ProfileTab) -> Int? {
+        switch tab {
+        case .lists:
+            if let associated = viewModel.profile?.associated?.lists {
+                return associated
+            }
+            return viewModel.lists.isEmpty ? nil : viewModel.lists.count
+        case .starterPacks:
+            if let associated = viewModel.profile?.associated?.starterPacks {
+                return associated
+            }
+            return viewModel.starterPacks.isEmpty ? nil : viewModel.starterPacks.count
+        case .feeds:
+            if let associated = viewModel.profile?.associated?.feedgens {
+                return associated
+            }
+            return viewModel.feeds.isEmpty ? nil : viewModel.feeds.count
+        case .likes:
+            let loaded = viewModel.isCurrentUser ? viewModel.likes.count : viewModel.otherUserLikes.count
+            return loaded > 0 ? loaded : nil
+        default:
+            return nil
+        }
+    }
     
     var body: some View {
+        let tabs = visibleTabs
         LazyVStack(spacing: 0) {
-            ForEach(moreTabs, id: \.self) { tab in
+            ForEach(tabs, id: \.self) { tab in
                 Button {
                     guard !isNavigating else { return }
                     isNavigating = true
                     path.append(ProfileNavigationDestination.section(tab, of: viewModel))
                 } label: {
-                    HStack(spacing: 16) {
+                    HStack(spacing: Space.lg) {
                         // Tab icon
                         Image(systemName: tab.systemImage)
                             .appFont(AppTextRole.title3)
-                            .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .secondary, currentScheme: colorScheme))
-                            .frame(width: 24, height: 24)
+                            .foregroundStyle(theme.text(.secondary))
+                            .frame(width: Space.xxl, height: Space.xxl)
                         
                         // Tab info
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: Space.hairline) {
                             Text(tab.title)
                                 .appFont(AppTextRole.headline)
-                                .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .primary, currentScheme: colorScheme))
+                                .foregroundStyle(theme.text(.primary))
                             
                             Text(tab.subtitle)
                                 .appFont(AppTextRole.caption)
-                                .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .secondary, currentScheme: colorScheme))
+                                .foregroundStyle(theme.text(.secondary))
                         }
                         
                         Spacer()
+
+                        if let count = itemCount(for: tab) {
+                            CatbirdBadge(
+                                Text(verbatim: CountFormatter.format(count)),
+                                tone: .neutral
+                            )
+                        }
                         
                         // Chevron
                         Image(systemName: "chevron.forward")
                             .appFont(AppTextRole.caption)
-                            .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .tertiary, currentScheme: colorScheme))
+                            .foregroundStyle(theme.text(.tertiary))
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
+                    .padding(.horizontal, Space.xl)
+                    .padding(.vertical, Space.lg)
+                    .frame(minHeight: ControlHeight.minHitTarget)
+                    .background(theme.surface(.card))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 
-                if tab != moreTabs.last {
-                    Divider()
-                        .background(Color.adaptiveSeparator(appState: appState, themeManager: appState.themeManager, currentScheme: colorScheme))
-                        .padding(.leading, 60)
+                if tab != tabs.last {
+                    CatbirdHairline()
+                        .padding(.leading, Space.x5l + Space.md)
                 }
             }
         }
-        .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.adaptiveBorder(appState: appState, themeManager: appState.themeManager, isProminent: false, currentScheme: colorScheme), lineWidth: 0.5)
-        )
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
+        .catbirdCard(.panel, radius: .md)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.lg)
         .onAppear { isNavigating = false }
 
         Spacer(minLength: 100)

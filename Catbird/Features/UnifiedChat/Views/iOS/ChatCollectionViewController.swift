@@ -128,6 +128,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   var onReply: ((Message) -> Void)?
   var onDeleteMessage: ((Message) -> Void)?
   var onReportMessage: ((Message) -> Void)?
+  var onRestoreFromBackup: (() -> Void)?
   private(set) var hasPerformedInitialScroll = false
   private var lastScrollToBottomTrigger: Int = 0
   /// Extra top clearance reserved below the navigation bar for a hanging chat header.
@@ -239,7 +240,15 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
+    updateComposerBottomClearance()
     applyVerticalInsets()
+  }
+
+  override func viewWillLayoutSubviews() {
+    super.viewWillLayoutSubviews()
+    // Refresh the resting bottom clearance before Auto Layout resolves the
+    // composer's frame so `viewDidLayoutSubviews` sees the settled position.
+    updateComposerBottomClearance()
   }
 
   override func viewDidLayoutSubviews() {
@@ -272,6 +281,12 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     isTranscriptOnScreen = true
+    updateComposerBottomClearance()
+    applyVerticalInsets()
+    transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+      self?.updateComposerBottomClearance()
+      self?.applyVerticalInsets()
+    }
     refreshReadState()
     connectNavigationScrolling()
     swipeToReply.yieldNavigationGestures(of: navigationController)
@@ -468,8 +483,15 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     view.addSubview(newMessagesPillButton)
     newMessagesPillButton.addTarget(self, action: #selector(didTapNewMessagesPill), for: .touchUpInside)
 
-    let bottomAnchor = composerTopAnchor ?? view.safeAreaLayoutGuide.bottomAnchor
-    let constraint = newMessagesPillButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
+    let constraint: NSLayoutConstraint
+    if let composerTopAnchor {
+      constraint = newMessagesPillButton.bottomAnchor.constraint(equalTo: composerTopAnchor, constant: -12)
+    } else {
+      constraint = newMessagesPillButton.bottomAnchor.constraint(
+        equalTo: view.bottomAnchor,
+        constant: -(effectiveBottomSafeAreaInset() + transcriptBottomInset + 12)
+      )
+    }
     pillBottomConstraint = constraint
 
     NSLayoutConstraint.activate([
@@ -624,10 +646,14 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
       cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
       cell.selectedBackgroundView = nil
       let appState = self?.appState
+      let onRestoreFromBackup = self?.onRestoreFromBackup
 
       cell.contentConfiguration = UIHostingConfiguration {
         ChatTranscriptContent(cell: cell) {
-          let boundary = HistoryBoundaryView(text: text)
+          let boundary = HistoryBoundaryView(
+            text: text,
+            onRestoreFromBackup: onRestoreFromBackup
+          )
           if let appState {
             boundary.applyAppStateEnvironment(appState)
           } else {
@@ -1033,15 +1059,55 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
         collectionView.contentOffset.y = -top
       }
     }
-    pillBottomConstraint?.constant = composerTopAnchor == nil ? -12 - transcriptBottomInset : -12
+    pillBottomConstraint?.constant = composerTopAnchor == nil
+      ? -(effectiveBottomSafeAreaInset() + transcriptBottomInset + 12)
+      : -12
+  }
+
+  /// The visible tab bar covering the bottom of this view, in the view's coordinates.
+  private func visibleTabBarFrame() -> CGRect? {
+    guard let tabBar = tabBarController?.tabBar,
+          tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
+    return tabBar.convert(tabBar.bounds, to: view)
+  }
+
+  /// Bottom clearance above a visible bottom tab bar (or home indicator on iPad /
+  /// sheets), correcting any double-counted tab-bar safe area and covering cases
+  /// where the detail column didn't inherit the tab bar inset.
+  private func effectiveBottomSafeAreaInset() -> CGFloat {
+    let minimumInset = view.window?.safeAreaInsets.bottom ?? 0
+    let tabBarFrame = visibleTabBarFrame()
+    let resolvedSafeBottom: CGFloat
+    if let tabBarFrame,
+       !tabBarFrame.isEmpty, !tabBarFrame.isNull,
+       !view.bounds.isEmpty,
+       tabBarFrame.midY > view.bounds.midY,
+       tabBarFrame.minY < view.bounds.maxY,
+       tabBarFrame.intersects(view.bounds),
+       view.safeAreaInsets.bottom <= minimumInset + 0.5 {
+      resolvedSafeBottom = max(view.bounds.maxY - tabBarFrame.minY, minimumInset)
+    } else {
+      resolvedSafeBottom = view.safeAreaInsets.bottom
+    }
+    return TabBarClearance.bottomInset(
+      viewBounds: view.bounds,
+      safeAreaBottom: resolvedSafeBottom,
+      tabBarFrame: tabBarFrame,
+      minimumInset: minimumInset
+    )
+  }
+
+  private func updateComposerBottomClearance() {
+    guard isViewLoaded else { return }
+    composerHost?.updateRestingBottomInset(effectiveBottomSafeAreaInset())
   }
 
   /// Space from the composer's top edge to the bottom of the view: the
-  /// composer, the keyboard under it (via `keyboardLayoutGuide`) and the home
-  /// indicator. Without a mounted, laid-out composer, the bottom safe area plus
-  /// the measured composer height.
+  /// composer, the keyboard under it (via `keyboardLayoutGuide`) and the visible
+  /// tab bar or home indicator. Without a mounted, laid-out composer, the
+  /// resolved bottom clearance plus the measured composer height.
   private func composerOccupiedHeight() -> CGFloat {
-    let fallback = view.safeAreaInsets.bottom + composerInset
+    let fallback = effectiveBottomSafeAreaInset() + composerInset
     guard composerTopAnchor != nil, let mounted = composerHost?.mountedView,
           mounted.superview === view, mounted.frame.height > 0 else { return fallback }
     return max(0, view.bounds.maxY - mounted.frame.minY)
@@ -1090,6 +1156,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
   private func makeComposerHost() -> ChatComposerHost {
     let host = ChatComposerHost(containerView: view)
+    host.updateRestingBottomInset(effectiveBottomSafeAreaInset())
     host.onLayoutChange = { [weak self] inset, topAnchor in
       self?.composerLayoutDidChange(inset: inset, topAnchor: topAnchor)
     }
@@ -1103,8 +1170,15 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     if composerTopAnchor !== topAnchor {
       composerTopAnchor = topAnchor
       pillBottomConstraint?.isActive = false
-      let anchor = topAnchor ?? view.safeAreaLayoutGuide.bottomAnchor
-      let constraint = newMessagesPillButton.bottomAnchor.constraint(equalTo: anchor, constant: -12)
+      let constraint: NSLayoutConstraint
+      if let topAnchor {
+        constraint = newMessagesPillButton.bottomAnchor.constraint(equalTo: topAnchor, constant: -12)
+      } else {
+        constraint = newMessagesPillButton.bottomAnchor.constraint(
+          equalTo: view.bottomAnchor,
+          constant: -(effectiveBottomSafeAreaInset() + transcriptBottomInset + 12)
+        )
+      }
       pillBottomConstraint = constraint
       constraint.isActive = true
     }

@@ -61,14 +61,16 @@ enum MacOSSettingsPane: Hashable, Sendable {
     switch screen {
     case .home, .accountSecurity, .accountDetails, .automationLabel:
       return .screen(.accountSecurity)
-    case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions:
+    case .privacyInteractions, .visibility, .activityPrivacy, .defaultPostInteractions:
       return .screen(.privacyInteractions)
+    case .messages:
+      return .screen(.messages)
     case .notifications, .activitySubscriptions:
       return .screen(.notifications)
-    case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests,
+    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification:
       return .screen(.feedsDiscovery)
-    case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts:
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
@@ -103,6 +105,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
   }
 
   static func symbol(for screen: SettingsScreenID) -> String {
+    if screen == .messages { return "bubble.left.and.bubble.right" }
     switch family(for: screen) {
     case .account: return "person.fill"
     case .privacy: return "hand.raised.fill"
@@ -123,9 +126,9 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .accountSecurity, .accountDetails, .automationLabel: return .account
     case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: return .privacy
     case .notifications, .activitySubscriptions: return .notifications
-    case .feedsDiscovery, .feedFiltering, .threads, .discovery, .interests,
+    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
          .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification: return .feeds
-    case .moderation, .moderationInbox, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .blockedAccounts: return .moderation
     case .mediaLinks, .externalMedia: return .media
     case .language: return .language
     case .appearance, .appIcon: return .appearance
@@ -264,16 +267,21 @@ struct MacOSSettingsView: View {
             }
           }
 
-          Section("Encrypted Chat & Data") {
-            if CatbirdFeatures.repositoryTools {
-              sidebarRow(for: .dataBackup)
-                .tag(MacOSSettingsPane.dataBackup)
-            }
+          Section("Encrypted Chat") {
             sidebarRow(for: .devices)
               .tag(MacOSSettingsPane.devices)
             sidebarRow(for: .diagnostics)
               .tag(MacOSSettingsPane.diagnostics)
           }
+
+          #if DEBUG
+          if CatbirdFeatures.repositoryTools {
+            Section("Public Repository Data") {
+              sidebarRow(for: .dataBackup)
+                .tag(MacOSSettingsPane.dataBackup)
+            }
+          }
+          #endif
         } else {
           searchResultsSection
         }
@@ -365,6 +373,11 @@ struct MacOSSettingsView: View {
         .foregroundStyle(theme.text(.primary))
         .lineLimit(1)
         .truncationMode(.tail)
+
+      if case .screen(.moderation) = pane {
+        Spacer(minLength: 0)
+        ModerationInboxUnreadBadge()
+      }
     }
     .frame(minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())

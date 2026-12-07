@@ -21,17 +21,34 @@ struct UnifiedProfileContentView: View {
 
   private static let bannerHeight: CGFloat = 200
 
+  @State private var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView] = []
+  @State private var showingAllSuggestedFollows = false
+
   #if os(iOS)
   @State private var headerGeometry = FlexibleHeaderGeometry()
   @State private var lastReportedScrolledPast: Bool?
   #endif
 
   var body: some View {
-    #if os(iOS)
-    iosBody
-    #else
-    macOSBody
-    #endif
+    Group {
+      #if os(iOS)
+      iosBody
+      #else
+      macOSBody
+      #endif
+    }
+    .onChange(of: profile.did) { _, _ in
+      inlineSuggestedFollows = []
+      showingAllSuggestedFollows = false
+    }
+    .sheet(isPresented: $showingAllSuggestedFollows) {
+      ContextualSuggestedFollowsSheet(
+        actorDID: profile.did.didString(),
+        actorHandle: profile.handle.description,
+        path: $navigationPath,
+        initialSuggestions: inlineSuggestedFollows
+      )
+    }
   }
 
   // MARK: - iOS Implementation (PostListCollectionView Stack)
@@ -180,7 +197,11 @@ struct UnifiedProfileContentView: View {
         isEditingProfile: $isEditingProfile,
         path: $navigationPath,
         screenWidth: contentMaxWidth,
-        hideAvatar: false
+        hideAvatar: false,
+        requestUnblock: requestUnblock,
+        onSuggestedFollowsLoaded: { loaded in
+          inlineSuggestedFollows = loaded
+        }
       )
       .padding(.horizontal, 16)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
@@ -205,6 +226,20 @@ struct UnifiedProfileContentView: View {
           path: $navigationPath
         )
         .padding(.horizontal, Space.screenMargin)
+        .frame(maxWidth: contentMaxWidth, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .center)
+      }
+
+      if !viewModel.isCurrentUser && !inlineSuggestedFollows.isEmpty {
+        InlineSuggestedFollowsCard(
+          actorHandle: profile.handle.description,
+          suggestions: inlineSuggestedFollows,
+          path: $navigationPath,
+          onSeeAll: { showingAllSuggestedFollows = true },
+          onDismiss: { inlineSuggestedFollows = [] }
+        )
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -392,7 +427,9 @@ struct UnifiedProfileContentView: View {
             isEditingProfile: $isEditingProfile,
             navigationPath: $navigationPath,
             onTabChange: onTabChange,
-            requestUnblock: requestUnblock
+            requestUnblock: requestUnblock,
+            inlineSuggestedFollows: $inlineSuggestedFollows,
+            onShowAllSuggestedFollows: { showingAllSuggestedFollows = true }
           )
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -470,6 +507,8 @@ private struct UnifiedProfileDetailsView: View {
   @Binding var navigationPath: NavigationPath
   let onTabChange: @MainActor (ProfileTab) -> Void
   let requestUnblock: @MainActor () -> Void
+  @Binding var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView]
+  let onShowAllSuggestedFollows: @MainActor () -> Void
 
   var body: some View {
     @Bindable var viewModel = viewModel
@@ -482,7 +521,11 @@ private struct UnifiedProfileDetailsView: View {
         isEditingProfile: $isEditingProfile,
         path: $navigationPath,
         screenWidth: contentMaxWidth,
-        hideAvatar: false
+        hideAvatar: false,
+        requestUnblock: requestUnblock,
+        onSuggestedFollowsLoaded: { loaded in
+          inlineSuggestedFollows = loaded
+        }
       )
       .padding(.horizontal, 16)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
@@ -507,6 +550,20 @@ private struct UnifiedProfileDetailsView: View {
           path: $navigationPath
         )
         .padding(.horizontal, Space.screenMargin)
+        .frame(maxWidth: contentMaxWidth, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .center)
+      }
+
+      if !viewModel.isCurrentUser && !inlineSuggestedFollows.isEmpty {
+        InlineSuggestedFollowsCard(
+          actorHandle: profile.handle.description,
+          suggestions: inlineSuggestedFollows,
+          path: $navigationPath,
+          onSeeAll: onShowAllSuggestedFollows,
+          onDismiss: { inlineSuggestedFollows = [] }
+        )
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -831,5 +888,87 @@ struct ProfileEmptyStateView: View {
     }
     .frame(maxWidth: .infinity, minHeight: 280)
     .background(Color.clear)
+  }
+}
+
+/// Inline dismissible "Similar accounts" card shown beneath FollowedByView after following
+/// an account, replacing the disruptive auto-modal ContextualSuggestedFollowsSheet.
+private struct InlineSuggestedFollowsCard: View {
+  @Environment(\.catbirdTheme) private var theme
+  let actorHandle: String
+  let suggestions: [AppBskyActorDefs.ProfileView]
+  @Binding var path: NavigationPath
+  let onSeeAll: () -> Void
+  let onDismiss: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        Text(
+          "Similar to @\(actorHandle)",
+          comment: "Header for inline suggested follows card after following an account — %1$@ is the handle (without @)."
+        )
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+
+        Spacer(minLength: Space.xs)
+
+        if suggestions.count > 4 {
+          Button("See All", action: onSeeAll)
+            .appFont(AppTextRole.footnote.weight(.semibold))
+            .foregroundStyle(theme.accentText)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+
+        CatbirdIconButton(
+          systemImage: "xmark",
+          label: Text("Dismiss similar accounts", comment: "Accessibility label to dismiss the inline similar accounts card."),
+          kind: .quiet,
+          size: .sm,
+          action: onDismiss
+        )
+      }
+
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: Space.sm) {
+          ForEach(suggestions.prefix(8), id: \.did) { suggestion in
+            VStack(spacing: Space.sm) {
+              Button {
+                path.append(NavigationDestination.profile(suggestion.did.didString()))
+              } label: {
+                VStack(spacing: Space.xs) {
+                  AsyncProfileImage(
+                    url: URL(string: suggestion.avatar?.uriString() ?? ""),
+                    size: AvatarSize.lg,
+                    did: suggestion.did.didString(),
+                    labels: suggestion.labels
+                  )
+                  Text(verbatim: suggestion.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? "@\(suggestion.handle)")
+                    .appFont(AppTextRole.caption.weight(.semibold))
+                    .foregroundStyle(theme.text(.primary))
+                    .lineLimit(1)
+                  Text(verbatim: "@\(suggestion.handle)")
+                    .appFont(AppTextRole.caption2)
+                    .foregroundStyle(theme.text(.secondary))
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+
+              EnhancedFollowButton(profile: suggestion)
+            }
+            .padding(Space.md)
+            .frame(width: 148)
+            .catbirdCard(.panel)
+          }
+        }
+      }
+    }
+    .padding(Space.md)
+    .catbirdCard(.panel)
   }
 }

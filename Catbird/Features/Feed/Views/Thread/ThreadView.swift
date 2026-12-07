@@ -59,7 +59,7 @@ struct ThreadView: View {
                         Text("Latest", comment: "Thread reply sort option: newest replies first").tag("newest")
                         Text("Oldest", comment: "Thread reply sort option: oldest replies first").tag("oldest")
                     } label: {
-                        Text("Sort Replies", comment: "Menu picker title for sorting thread replies")
+                        Text("Default Reply Order", comment: "Menu picker title clarifying that choosing an order updates the user's default reply sort preference")
                     }
                     .pickerStyle(.inline)
 
@@ -277,7 +277,11 @@ private struct SwiftUIThreadView: View {
         .scrollPosition($scrollPosition, anchor: .top)
         .safeAreaInset(edge: .bottom) {
             if let post = mainPost {
-                ThreadComposePrompt(post: post, appState: appState)
+                ThreadComposePrompt(
+                    post: post,
+                    appState: appState,
+                    visibilityContext: visibilityContext
+                )
             }
         }
     }

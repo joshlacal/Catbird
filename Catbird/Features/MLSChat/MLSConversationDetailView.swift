@@ -66,18 +66,22 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var embedPreviewUIImage: PlatformImage?
   @State private var imageAttachmentError: String?
+  @State private var voiceSendError: String?
   @State private var showingGifPicker = false
   @State private var showingPostPicker = false
   @State private var pendingDraftText: String?
+  @State private var shareAwaitingReplacement: PendingChatShare?
+  @State private var showShareReplacement = false
   @State private var pendingCreationStatus: PendingGroupCreationStatus?
   @State private var isMutatingPendingCreation = false
 
-  // In-conversation moderation & reaction details sheets
+  // In-conversation moderation & group admin sheets
   @State private var reportTarget: MLSModerationTarget?
   @State private var blockTarget: MLSModerationTarget?
   @State private var reactionDetailsTarget: MLSReactionInspectionTarget?
   @State private var showingLeaveConfirmation = false
   @State private var deleteForMeMessageID: String?
+  @State private var showingAddMembersSheet = false
 
   // Invite links, join requests & 1:1-to-group spin-out (`Spec §7.1`, `§7.4`)
   @State private var inviteLinks: [InviteLinkInfo] = []
@@ -129,8 +133,8 @@ struct MLSOrdinaryConversationDetailView: View {
     }
   }
 
-  private var latestReactedMessage: MLSMessageAdapter? {
-    dataSource?.messages.last { !$0.mlsReactions.isEmpty }
+  private var isCurrentScene: Bool {
+    !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
   }
 
   private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
@@ -195,6 +199,9 @@ struct MLSOrdinaryConversationDetailView: View {
           onDeleteMessage: { message in
             guard message.canDeleteForMe else { return }
             deleteForMeMessageID = message.id
+          },
+          onRestoreFromBackup: {
+            showingLabyrinthSettings = true
           }
         )
         .overlay {
@@ -238,13 +245,6 @@ struct MLSOrdinaryConversationDetailView: View {
             showingLabyrinthSettings = true
           } label: {
             Label("Encrypted Chat Backups", systemImage: "key.shield")
-          }
-          if let reactedMessage = latestReactedMessage {
-            Button {
-              reactionDetailsTarget = MLSReactionInspectionTarget(id: reactedMessage.id)
-            } label: {
-              Label("Message Reactions", systemImage: "face.smiling")
-            }
           }
           Divider()
           moderationMenuItems
@@ -339,50 +339,21 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .sheet(isPresented: $showingPostPicker) {
       MLSPostPickerView { post in
-        let postText: String
-        if case let .knownType(record) = post.record,
-           let feedPost = record as? AppBskyFeedPost {
-          postText = feedPost.text
-        } else {
-          postText = ""
-        }
-        var images: [MLSPostImage]?
-        if case let .appBskyEmbedImagesView(imagesView) = post.embed {
-          let mapped = imagesView.images.compactMap { img -> MLSPostImage? in
-            guard let fullsize = img.fullsize.url, let thumb = img.thumb.url else { return nil }
-            return MLSPostImage(thumb: thumb, fullsize: fullsize, alt: img.alt)
-          }
-          images = mapped.isEmpty ? nil : mapped
-        } else if case let .appBskyEmbedGalleryView(galleryView) = post.embed {
-          let mapped = galleryView.items.compactMap { item -> MLSPostImage? in
-            guard case let .appBskyEmbedGalleryViewImage(image) = item,
-                  let fullsize = image.fullsize.url,
-                  let thumb = image.thumbnail.url
-            else {
-              return nil
-            }
-            return MLSPostImage(thumb: thumb, fullsize: fullsize, alt: image.alt)
-          }
-          images = mapped.isEmpty ? nil : mapped
-        }
-        dataSource?.attachedEmbed = .post(
-          MLSPostEmbed(
-            uri: post.uri.uriString(),
-            cid: post.cid.string,
-            authorDid: post.author.did.description,
-            authorHandle: post.author.handle.description,
-            authorDisplayName: post.author.displayName,
-            authorAvatar: post.author.finalAvatarURL(),
-            text: postText,
-            createdAt: post.indexedAt.date,
-            likeCount: post.likeCount,
-            replyCount: post.replyCount,
-            repostCount: post.repostCount,
-            images: images
-          )
-        )
+        dataSource?.attachedEmbed = .post(PendingChatShare.makeMLSPostEmbed(from: post))
         embedPreviewUIImage = nil
       }
+    }
+    .sheet(isPresented: $showingAddMembersSheet) {
+      MLSAddGroupMembersSheet(
+        conversationId: conversationId,
+        groupTitle: groupTitle ?? String(localized: "Encrypted Group", comment: "Fallback title when adding members to an encrypted group"),
+        existingMemberDIDs: Set(memberDIDs.map { MLSProfileEnricher.canonicalDID($0) } + [MLSProfileEnricher.canonicalDID(appState.userDID)]),
+        onMembersUpdated: {
+          await refreshMetadata()
+          await appState.loadMLSConversations()
+        }
+      )
+      .applyAppStateEnvironment(appState)
     }
     .background {
       Color.clear
@@ -416,6 +387,10 @@ struct MLSOrdinaryConversationDetailView: View {
         senderDisplayName: target.displayName,
         conversationId: conversationId,
         onBlocked: {
+          NotificationCenter.default.post(
+            name: Notification.Name("MLSConversationLeft"),
+            object: conversationId
+          )
           dismiss()
         }
       )
@@ -475,8 +450,51 @@ struct MLSOrdinaryConversationDetailView: View {
     } message: {
       Text(imageAttachmentError ?? "")
     }
+    .alert(
+      "Couldn’t Send Voice Message",
+      isPresented: Binding(
+        get: { voiceSendError != nil },
+        set: { if !$0 { voiceSendError = nil } }
+      )
+    ) {
+      Button("OK", role: .cancel) {
+        voiceSendError = nil
+      }
+    } message: {
+      Text(voiceSendError ?? "")
+    }
+    .alert("Replace Shared Post?", isPresented: $showShareReplacement) {
+      Button("Keep Current", role: .cancel) {
+        if isCurrentScene, let pending = shareAwaitingReplacement {
+          PendingChatShareStore.shared.consume(
+            sceneID: sceneContext.sceneID,
+            accountDID: sceneContext.accountDID,
+            convoId: conversationId,
+            expectedID: pending.id
+          )
+        }
+        shareAwaitingReplacement = nil
+      }
+      Button("Replace Post") {
+        if let pending = shareAwaitingReplacement {
+          applyPendingShare(pending)
+        }
+        shareAwaitingReplacement = nil
+      }
+    } message: {
+      Text("Your message already has an attachment. Your typed text will be kept.")
+    }
     .task(id: "\(appState.userDID):\(conversationId)") {
       await initializeConversation()
+    }
+    .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
+      consumePendingShareIfNeeded()
+    }
+    .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
+      if isInvalidated {
+        shareAwaitingReplacement = nil
+        showShareReplacement = false
+      }
     }
     .onChange(of: showsComposer) { _, isShown in
       guard !isShown else { return }
@@ -523,10 +541,16 @@ struct MLSOrdinaryConversationDetailView: View {
     .onReceive(NotificationCenter.default.publisher(for: ChatDraftHandoff.didStoreDraft)) { _ in
       consumePendingChatDraft()
     }
+    .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
+      if let targetID = note.object as? String, targetID == conversationId {
+        showingGroupInfo = true
+      }
+    }
     .onAppear {
       if isChatTabActive {
         MLSActiveConversationTracker.shared.setActive(conversationId)
       }
+      consumePendingShareIfNeeded()
       consumePendingChatDraft()
     }
     .onDisappear {
@@ -779,8 +803,9 @@ struct MLSOrdinaryConversationDetailView: View {
             coordinator: appState.mlsCoordinator
           ) {
             await dataSource.sendVoiceMessage(audioEmbed)
-          } else if let voiceError = voiceSender.voiceError {
-            groupInfoError = voiceError
+          } else {
+            voiceSendError = voiceSender.voiceError
+              ?? String(localized: "Your voice message couldn’t be sent. Try again.", comment: "Fallback alert message when sending an encrypted voice message fails")
           }
         }
       },
@@ -926,10 +951,21 @@ struct MLSOrdinaryConversationDetailView: View {
       groupDescription: $groupDescription,
       spaceURI: spaceURI,
       isMuted: isMuted,
-      canRemoveMembers: isInviteLinkAdmin,
+      canManageGroup: isInviteLinkAdmin,
       errorMessage: groupInfoError,
       onToggleMute: toggleMute,
       onSaveDetails: saveGroupMetadata,
+      onSelectMember: { member in
+        showingGroupInfo = false
+        sceneContext.navigationManager.navigate(
+          to: .profile(member.id),
+          in: AppNavigationManager.chatTabIndex
+        )
+      },
+      onAddMembers: isInviteLinkAdmin ? {
+        showingGroupInfo = false
+        showingAddMembersSheet = true
+      } : nil,
       onStartGroup: { peer in
         showingGroupInfo = false
         startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
@@ -992,13 +1028,6 @@ struct MLSOrdinaryConversationDetailView: View {
         LabeledContent("This device") {
           Text("Supports this setting", comment: "Capability status for this device in group history backup settings")
         }
-        ForEach(headerParticipants) { member in
-          LabeledContent {
-            Text("Support unconfirmed", comment: "Capability status when another participant's client has not confirmed history backup support")
-          } label: {
-            Text(verbatim: MLSConversationInfoSheet<EmptyView>.name(of: member))
-          }
-        }
       } header: {
         Text("Group History Backup")
       } footer: {
@@ -1018,6 +1047,37 @@ struct MLSOrdinaryConversationDetailView: View {
     )
     appState.updateMLSUnreadCount()
     Task { await appState.loadMLSConversations() }
+  }
+
+  @MainActor
+  private func consumePendingShareIfNeeded() {
+    guard isCurrentScene,
+          let dataSource,
+          let pending = PendingChatShareStore.shared.peek(
+            sceneID: sceneContext.sceneID,
+            accountDID: sceneContext.accountDID,
+            convoId: conversationId
+          ) else { return }
+    if dataSource.attachedEmbed != nil {
+      shareAwaitingReplacement = pending
+      showShareReplacement = true
+      return
+    }
+    applyPendingShare(pending)
+  }
+
+  @MainActor
+  private func applyPendingShare(_ pending: PendingChatShare) {
+    guard isCurrentScene,
+          let dataSource,
+          let owned = PendingChatShareStore.shared.consume(
+            sceneID: sceneContext.sceneID,
+            accountDID: sceneContext.accountDID,
+            convoId: conversationId,
+            expectedID: pending.id
+          ) else { return }
+    dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
+    embedPreviewUIImage = nil
   }
 
   @MainActor
@@ -1041,6 +1101,10 @@ struct MLSOrdinaryConversationDetailView: View {
       _ = try await coordinator.leaveConversation(conversationId: conversationId)
       await MLSImageCache.shared.purge(for: coordinator.accountDid)
       await appState.loadMLSConversations()
+      NotificationCenter.default.post(
+        name: Notification.Name("MLSConversationLeft"),
+        object: conversationId
+      )
       dismiss()
     } catch {
       groupInfoError = ChatFailureMessage.text(for: error, context: .leaveChat)
@@ -1086,6 +1150,10 @@ struct MLSOrdinaryConversationDetailView: View {
       _ = try await coordinator.cancelPendingGroupCreation(conversationId: conversationId)
       pendingCreationStatus = nil
       await appState.loadMLSConversations()
+      NotificationCenter.default.post(
+        name: Notification.Name("MLSConversationLeft"),
+        object: conversationId
+      )
       dismiss()
     } catch {
       groupInfoError = ChatFailureMessage.text(
@@ -1182,6 +1250,7 @@ struct MLSOrdinaryConversationDetailView: View {
       groupTitle = cachedTitle
     }
     dataSource = source
+    consumePendingShareIfNeeded()
     consumePendingChatDraft()
     async let messagesLoad: Void = source.loadMessages()
     async let metadataLoad: Void = refreshMetadata()
@@ -1268,8 +1337,8 @@ struct MLSOrdinaryConversationDetailView: View {
   }
 
   @MainActor
-  private func saveGroupMetadata() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
+  private func saveGroupMetadata() async -> Bool {
+    guard let coordinator = appState.mlsCoordinator else { return false }
     do {
       let updated = try await coordinator.updateGroupMetadata(
         conversationId: conversationId,
@@ -1280,9 +1349,11 @@ struct MLSOrdinaryConversationDetailView: View {
       groupTitle = updatedTitle.isEmpty ? nil : updatedTitle
       groupDescription = updated.description ?? ""
       groupInfoError = nil
+      return true
     } catch {
       groupInfoError = ChatFailureMessage.text(for: error, context: .saveChatDetails)
       logger.error("Failed to save group metadata: \(error.localizedDescription)")
+      return false
     }
   }
 

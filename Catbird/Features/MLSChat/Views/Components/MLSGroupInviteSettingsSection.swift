@@ -397,7 +397,7 @@ struct MLSGroupInviteSettingsSection: View {
           if let url = link.inviteUrl {
             CatbirdIconButton(
               systemImage: "doc.on.doc",
-              label: Text("Copy Scoped Invite Link", comment: "Accessibility label for copying a scoped invite link"),
+              label: Text("Copy Private Invite Link", comment: "Accessibility label for copying a private invite link"),
               kind: .tonal,
               size: .sm
             ) {

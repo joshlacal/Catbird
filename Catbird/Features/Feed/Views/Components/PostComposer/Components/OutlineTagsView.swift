@@ -3,15 +3,23 @@ import SwiftUI
 struct OutlineTagsView: View {
   @Binding var tags: [String]
   @State private var newTag: String = ""
-  @State private var isAddingTag: Bool = false
+  @State private var isAddingTag: Bool
   @State private var showDuplicateWarning: Bool = false
   @FocusState private var isTextFieldFocused: Bool
   
   // Compact layout option for tighter UI in constrained spaces
-  var compact: Bool = false
+  var compact: Bool
+  private let startInAddMode: Bool
   
   private let maxTagLength = 25
   private let maxTags = 10
+
+  init(tags: Binding<[String]>, compact: Bool = false, startInAddMode: Bool = false) {
+    self._tags = tags
+    self.compact = compact
+    self.startInAddMode = startInAddMode
+    self._isAddingTag = State(initialValue: startInAddMode)
+  }
   
   var body: some View {
     VStack(alignment: .leading, spacing: compact ? 10 : 16) {
@@ -30,6 +38,11 @@ struct OutlineTagsView: View {
     .padding(compact ? 12 : 16)
     .animation(.easeInOut(duration: 0.3), value: tags.count)
     .animation(.easeInOut(duration: 0.2), value: isAddingTag)
+    .onAppear {
+      if startInAddMode && isAddingTag {
+        isTextFieldFocused = true
+      }
+    }
   }
   
   // MARK: - Header Section

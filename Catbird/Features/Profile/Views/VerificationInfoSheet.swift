@@ -5,10 +5,13 @@ struct VerificationInfoSheet: View {
   let kind: VerificationBadgeKind
   let displayName: String
   let verifications: [AppBskyActorDefs.VerificationView]
+  var onSelectProfile: ((String) -> Void)? = nil
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
+  @Environment(\.catbirdTheme) private var theme
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @State private var resolvedHandles: [String: String] = [:]
 
   private static let learnMoreURL = URL(string: "https://bsky.social/about/blog/04-21-2025-verification")!
@@ -134,20 +137,39 @@ struct VerificationInfoSheet: View {
   private func verificationRow(_ entry: AppBskyActorDefs.VerificationView) -> some View {
     let did = entry.issuer.didString()
     let handle = resolvedHandles[did]
-    return HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "checkmark.circle.fill")
-        .foregroundStyle(.blue)
-        .appFont(AppTextRole.body)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: handle.map { "@\($0)" } ?? truncated(did))
-          .appFont(AppTextRole.subheadline)
-          .lineLimit(1)
-          .truncationMode(.middle)
-        Text(entry.createdAt.date, format: .dateTime.year().month().day())
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+    return Button {
+      dismiss()
+      if let onSelectProfile {
+        onSelectProfile(did)
+      } else {
+        sceneContext.navigationManager.navigate(to: .profile(did))
       }
+    } label: {
+      HStack(alignment: .center, spacing: Space.md) {
+        Image(systemName: "checkmark.circle.fill")
+          .foregroundStyle(theme.accentChrome)
+          .appFont(AppTextRole.body)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(verbatim: handle.map { "@\($0)" } ?? truncated(did))
+            .appFont(AppTextRole.subheadline.weight(.medium))
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Text(entry.createdAt.date, format: .dateTime.year().month().day())
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        Spacer(minLength: Space.sm)
+        Image(systemName: "chevron.forward")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
+    .accessibilityHint("Opens verifier's profile")
     .task(id: did) {
       await resolveHandle(forDID: did)
     }

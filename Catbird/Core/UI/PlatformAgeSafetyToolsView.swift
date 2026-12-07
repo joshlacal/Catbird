@@ -18,6 +18,7 @@ struct PlatformAgeSafetyToolsView: View {
   @State private var confirmingBlock = false
   @State private var blockedDID: String?
   @State private var mutedDID: String?
+  @State private var didAutoLookupInitialTarget = false
 
   init(initialTarget: String? = nil) {
     _input = State(initialValue: initialTarget ?? "")
@@ -96,8 +97,16 @@ struct PlatformAgeSafetyToolsView: View {
       .onChange(of: sceneContext.isInvalidated) { _, invalidated in
         if invalidated { invalidateWork(); report = nil }
       }
+      .task {
+        guard !didAutoLookupInitialTarget else { return }
+        didAutoLookupInitialTarget = true
+        if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          lookUp()
+        }
+      }
       .onDisappear { invalidateWork() }
     }
+    .modifier(PlatformAgeSafetyToolsSheetSizingModifier())
   }
 
   private struct SafetyTarget {
@@ -273,5 +282,15 @@ struct PlatformAgeSafetyToolsView: View {
     let actor = text.hasPrefix("@") ? String(text.dropFirst()) : text
     _ = try ATIdentifier(string: actor)
     return (actor, nil)
+  }
+}
+
+private struct PlatformAgeSafetyToolsSheetSizingModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+    content.frame(minWidth: 440, idealWidth: 500, minHeight: 420, idealHeight: 520)
+    #else
+    content
+    #endif
   }
 }

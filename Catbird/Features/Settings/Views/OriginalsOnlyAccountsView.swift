@@ -9,6 +9,7 @@ struct OriginalsOnlyAccountsView: View {
   @State private var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
   @State private var isLoading = false
   @State private var confirmingClearAll = false
+  @State private var isShowingAddAccountSheet = false
   private let logger = Logger(subsystem: "blue.catbird", category: "OriginalsOnlyAccounts")
 
   private var sortedDIDs: [String] {
@@ -26,6 +27,14 @@ struct OriginalsOnlyAccountsView: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, Space.xs)
+
+        Button {
+          isShowingAddAccountSheet = true
+        } label: {
+          Label("Add Account", systemImage: "plus.circle.fill")
+            .appFont(AppTextRole.body)
+        }
+        .accessibilityIdentifier("settings.originalsOnly.addAccount")
       }
 
       Section {
@@ -33,7 +42,7 @@ struct OriginalsOnlyAccountsView: View {
           ContentUnavailableView(
             "No Hidden Reposts",
             systemImage: "arrow.2.squarepath",
-            description: Text("When you hide reposts from an account, it shows up here.")
+            description: Text("Add an account above or hide reposts from any profile menu to keep their reposts out of your feeds.")
           )
           .padding(.vertical, Space.lg)
         } else {
@@ -73,6 +82,21 @@ struct OriginalsOnlyAccountsView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Button {
+          isShowingAddAccountSheet = true
+        } label: {
+          Label("Add Account", systemImage: "plus")
+        }
+      }
+    }
+    .sheet(isPresented: $isShowingAddAccountSheet) {
+      AddOriginalsOnlyAccountSheet { addedDID in
+        Task { await hydrateProfiles(for: [addedDID]) }
+      }
+      .environment(appState)
+    }
     .task(id: sortedDIDs) {
       await hydrateProfiles(for: sortedDIDs)
     }
@@ -161,5 +185,158 @@ struct OriginalsOnlyAccountsView: View {
         logger.debug("Originals-only profile hydration skipped: \(error.localizedDescription)")
       }
     }
+  }
+}
+
+private struct AddOriginalsOnlyAccountSheet: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dismiss) private var dismiss
+
+  let onAdded: (String) -> Void
+
+  @State private var query = ""
+  @State private var results: [AppBskyActorDefs.ProfileViewBasic] = []
+  @State private var isSearching = false
+  @State private var searchError: String?
+
+  private var trimmedQuery: String {
+    query.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if let searchError {
+          Section {
+            CatbirdNotice(tone: .warning, message: Text(searchError))
+          }
+        }
+
+        if isSearching && results.isEmpty {
+          Section {
+            HStack(spacing: Space.sm) {
+              Spacer()
+              ProgressView("Searching accounts…")
+              Spacer()
+            }
+            .padding(.vertical, Space.md)
+          }
+        } else if trimmedQuery.isEmpty {
+          Section {
+            Text("Search by display name or handle to hide an account’s reposts from your feeds.")
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+              .padding(.vertical, Space.xs)
+          }
+        } else if results.isEmpty {
+          Section {
+            ContentUnavailableView.search(text: trimmedQuery)
+          }
+        } else {
+          Section {
+            ForEach(results, id: \.did) { actor in
+              actorRow(actor)
+            }
+          }
+        }
+      }
+      .searchable(text: $query, prompt: "Search handle or name")
+      .navigationTitle("Hide Reposts From")
+      .modifier(OriginalsOnlyInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") { dismiss() }
+        }
+      }
+      .task(id: trimmedQuery) {
+        await searchActors(for: trimmedQuery)
+      }
+    }
+    .catbirdSheetChrome(detents: [.medium, .large])
+  }
+
+  private func actorRow(_ actor: AppBskyActorDefs.ProfileViewBasic) -> some View {
+    let did = actor.did.didString()
+    let isMuted = appState.feedFilterSettings.isRepostMuted(for: did)
+    let displayName = actor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let title = (displayName?.isEmpty == false ? displayName : nil) ?? "@\(actor.handle.description)"
+
+    return HStack(spacing: Space.md) {
+      CatbirdAvatar(
+        url: actor.finalAvatarURL(),
+        displayName: displayName,
+        handle: actor.handle.description,
+        size: AvatarSize.md,
+        did: did
+      )
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(title)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+        Text(verbatim: "@\(actor.handle.description)")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+      }
+
+      Spacer(minLength: Space.sm)
+
+      Button(isMuted ? "Hidden" : "Hide Reposts") {
+        let next = !isMuted
+        appState.feedFilterSettings.setRepostMuted(next, for: did)
+        if next {
+          onAdded(did)
+        }
+      }
+      .buttonStyle(.catbird(isMuted ? .tonal : .primary, size: .sm))
+      .frame(minHeight: ControlHeight.minHitTarget)
+    }
+    .padding(.vertical, Space.hairline)
+  }
+
+  @MainActor
+  private func searchActors(for text: String) async {
+    guard !text.isEmpty else {
+      results = []
+      searchError = nil
+      isSearching = false
+      return
+    }
+    try? await Task.sleep(for: .milliseconds(250))
+    guard !Task.isCancelled, let client = appState.atProtoClient else { return }
+
+    isSearching = true
+    searchError = nil
+    defer { isSearching = false }
+
+    do {
+      let (code, output) = try await client.app.bsky.actor.searchActorsTypeahead(
+        input: .init(q: text, limit: 15)
+      )
+      guard !Task.isCancelled else { return }
+      if (200..<300).contains(code), let actors = output?.actors {
+        results = actors
+      } else {
+        searchError = String(localized: "Couldn’t search accounts right now. Try again.", comment: "Error searching accounts to hide reposts")
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      searchError = UserFacingError.message(for: error, action: "search accounts")
+        ?? String(localized: "Couldn’t search accounts right now. Try again.", comment: "Error searching accounts to hide reposts")
+    }
+  }
+}
+
+private struct OriginalsOnlyInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }

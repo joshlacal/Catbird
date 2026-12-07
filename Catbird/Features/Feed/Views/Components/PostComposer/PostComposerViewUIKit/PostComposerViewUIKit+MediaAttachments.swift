@@ -22,7 +22,7 @@ extension PostComposerViewUIKit {
       }
       
       if !vm.mediaItems.isEmpty {
-        imageAttachmentsView(vm: vm)
+        unifiedMediaGalleryView(vm: vm)
       }
       
       if let videoItem = vm.videoItem {
@@ -70,40 +70,79 @@ extension PostComposerViewUIKit {
   }
   
   @ViewBuilder
-  private func imageAttachmentsView(vm: PostComposerViewModel) -> some View {
-    ScrollViewReader { horizontalProxy in
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          ForEach(vm.mediaItems) { item in
-            MediaItemView(
-              item: item,
-              onRemove: {
-                pcMediaLogger.info("PostComposerMedia: Removing image \(item.id)")
-                vm.removeMediaItem(withId: item.id)
-              },
-              onEditAlt: {
-                pcMediaLogger.info("PostComposerMedia: Opening alt text editor for image \(item.id)")
-                vm.beginEditingAltText(for: item.id)
-              },
-              onEditImage: {
-                guard let index = vm.mediaItems.firstIndex(where: { $0.id == item.id }) else { return }
-                pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(item.id) at index \(index)")
-                vm.beginEditingImage(for: item.id, at: index)
-              },
-              onRetry: { Task { await vm.retryMediaLoading(withId: item.id) } }
-            )
-            .id(item.id)
-          }
+  func unifiedMediaGalleryView(vm: PostComposerViewModel) -> some View {
+    #if os(iOS)
+    MediaGalleryView(
+      mediaItems: Binding(
+        get: { vm.mediaItems },
+        set: { vm.mediaItems = $0 }
+      ),
+      currentEditingMediaId: Binding(
+        get: { vm.currentEditingMediaId },
+        set: { vm.currentEditingMediaId = $0 }
+      ),
+      isAltTextEditorPresented: Binding(
+        get: { vm.isAltTextEditorPresented },
+        set: { vm.isAltTextEditorPresented = $0 }
+      ),
+      maxImagesAllowed: vm.maxImagesAllowed,
+      onAddMore: { presentPhotoPicker(vm: vm) },
+      onRetry: { id in Task { await vm.retryMediaLoading(withId: id) } },
+      onEditImage: { id in
+        guard let index = vm.mediaItems.firstIndex(where: { $0.id == id }) else { return }
+        pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(id) at index \(index)")
+        vm.beginEditingImage(for: id, at: index)
+      },
+      onRemove: { id in
+        pcMediaLogger.info("PostComposerMedia: Removing image \(id)")
+        vm.removeMediaItem(withId: id)
+      },
+      onMoveLeft: { id in vm.moveMediaItemLeft(id: id) },
+      onMoveRight: { id in vm.moveMediaItemRight(id: id) },
+      onPaste: nil,
+      hasClipboardMedia: false,
+      onReorder: { from, to in vm.moveMediaItem(from: from, to: to) },
+      onExternalImageDrop: { datas in
+        let providers: [NSItemProvider] = datas.compactMap { data in
+          if let image = UIImage(data: data) { return NSItemProvider(object: image) }
+          return nil
         }
+        attachPastedImages(providers, to: vm)
       }
-      .scrollClipDisabled()
-      .onChange(of: vm.mediaItems.count) { oldCount, newCount in
-        guard newCount > oldCount, let latestID = vm.mediaItems.last?.id else { return }
-        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-          horizontalProxy.scrollTo(latestID, anchor: .trailing)
-        }
-      }
-    }
+    )
+    #else
+    MediaGalleryView(
+      mediaItems: Binding(
+        get: { vm.mediaItems },
+        set: { vm.mediaItems = $0 }
+      ),
+      currentEditingMediaId: Binding(
+        get: { vm.currentEditingMediaId },
+        set: { vm.currentEditingMediaId = $0 }
+      ),
+      isAltTextEditorPresented: Binding(
+        get: { vm.isAltTextEditorPresented },
+        set: { vm.isAltTextEditorPresented = $0 }
+      ),
+      maxImagesAllowed: vm.maxImagesAllowed,
+      onAddMore: { presentPhotoPicker(vm: vm) },
+      onRetry: { id in Task { await vm.retryMediaLoading(withId: id) } },
+      onEditImage: { id in
+        guard let index = vm.mediaItems.firstIndex(where: { $0.id == id }) else { return }
+        pcMediaLogger.info("PostComposerMedia: Opening photo editor for image \(id) at index \(index)")
+        vm.beginEditingImage(for: id, at: index)
+      },
+      onRemove: { id in
+        pcMediaLogger.info("PostComposerMedia: Removing image \(id)")
+        vm.removeMediaItem(withId: id)
+      },
+      onMoveLeft: { id in vm.moveMediaItemLeft(id: id) },
+      onMoveRight: { id in vm.moveMediaItemRight(id: id) },
+      onPaste: nil,
+      hasClipboardMedia: false,
+      onReorder: { from, to in vm.moveMediaItem(from: from, to: to) }
+    )
+    #endif
   }
   
   @ViewBuilder
@@ -141,9 +180,37 @@ struct PostComposerUIKitVideoAttachmentView: View {
   let vm: PostComposerViewModel
   @State private var showingCaptionEditor = false
   @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
+
+  private var activeUploadProgress: (label: LocalizedStringResource, fraction: Double)? {
+    guard let status = vm.mediaUploadManager?.uploadStatus else {
+      return vm.isVideoUploading
+        ? (LocalizedStringResource("Uploading video…", comment: "Status label while a composer video is uploading"), 0)
+        : nil
+    }
+    switch status {
+    case .uploading(let progress):
+      let percent = Int((max(0, min(1, progress)) * 100).rounded())
+      return (
+        LocalizedStringResource("Uploading video… \(percent)%", comment: "Status label showing video upload percentage"),
+        max(0, min(1, progress))
+      )
+    case .processing(let progress):
+      let percent = Int((max(0, min(1, progress)) * 100).rounded())
+      return (
+        LocalizedStringResource("Processing video… \(percent)%", comment: "Status label showing server video processing percentage"),
+        max(0, min(1, progress))
+      )
+    default:
+      if vm.isVideoUploading {
+        return (LocalizedStringResource("Preparing video upload…", comment: "Status label while video upload starts"), 0)
+      }
+      return nil
+    }
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       MediaItemView(
         item: videoItem,
         onRemove: {
@@ -158,8 +225,29 @@ struct PostComposerUIKitVideoAttachmentView: View {
         onRetry: { Task { await vm.retryMediaLoading(withId: videoItem.id) } }
       )
 
+      if let upload = activeUploadProgress {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          HStack(spacing: Space.sm) {
+            Text(upload.label)
+              .appFont(AppTextRole.caption.weight(.medium))
+              .foregroundStyle(theme.text(.secondary))
+            Spacer(minLength: 0)
+          }
+          if upload.fraction > 0 {
+            ProgressView(value: upload.fraction, total: 1.0)
+              .tint(theme.accentChrome)
+          } else {
+            ProgressView()
+              .progressViewStyle(.linear)
+              .tint(theme.accentChrome)
+          }
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .combine)
+      }
+
       // Captions control button
-      HStack(spacing: 6) {
+      HStack(spacing: Space.sm) {
         if let caption = videoItem.caption {
           let langCode = caption.lang.lang.languageCode?.identifier ?? caption.lang.lang.minimalIdentifier
           let langName = locale.localizedString(forLanguageCode: langCode) ?? caption.lang.lang.minimalIdentifier

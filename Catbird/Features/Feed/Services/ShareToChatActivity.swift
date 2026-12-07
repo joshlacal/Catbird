@@ -32,7 +32,7 @@
     }
 
     override var activityTitle: String? {
-      return String(localized: "Send to Bluesky chat", comment: "Share sheet activity title to send a post via Bluesky direct message")
+      return String(localized: "Send to Chat", comment: "Share sheet activity title to send a post via chat")
     }
 
     override var activityImage: UIImage? {
@@ -394,9 +394,80 @@
     @State private var searchText = ""
     @State private var model: ShareRecipientSelectionModel
     @State private var selectionTask: Task<Void, Never>?
+    @State private var mlsConversations: [MLSConversationModel] = []
+    @State private var mlsParticipants: [String: [MLSParticipantViewModel]] = [:]
     let onSelectConversation: ((String) -> Void)?
     let conversations: [ChatBskyConvoDefs.ConvoView]?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.catbirdTheme) private var theme
+
+    private enum ShareTarget: Identifiable {
+      case bluesky(ChatBskyConvoDefs.ConvoView)
+      case mls(MLSConversationModel, participants: [MLSParticipantViewModel])
+
+      var id: String {
+        switch self {
+        case .bluesky(let convo): return "bsky:\(convo.id)"
+        case .mls(let convo, _): return "mls:\(convo.conversationID)"
+        }
+      }
+
+      var isEncrypted: Bool {
+        if case .mls = self { return true }
+        return false
+      }
+
+      var lastActivityDate: Date {
+        switch self {
+        case .bluesky(let convo):
+          return UnifiedConversation.bluesky(convo).lastActivityDate
+        case .mls(let convo, _):
+          return convo.lastMessageAt ?? convo.updatedAt
+        }
+      }
+
+      func displayTitle(currentUserDID: String) -> String {
+        switch self {
+        case .bluesky(let convo):
+          return convo.displayTitle(currentUserDID: currentUserDID)
+        case .mls(let convo, let participants):
+          if let title = convo.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            return title
+          }
+          let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: currentUserDID) }
+          let active = others.isEmpty ? participants : others
+          let names = active.prefix(2).map { $0.displayName?.isEmpty == false ? ($0.displayName ?? $0.handle) : "@\($0.handle)" }
+          guard !names.isEmpty else {
+            return String(localized: "Encrypted Chat", comment: "Fallback title for an unnamed encrypted chat in Share to Chat")
+          }
+          if active.count > 2 {
+            return "\(names.joined(separator: ", ")) +\(active.count - 2)"
+          }
+          return names.joined(separator: ", ")
+        }
+      }
+
+      func matchesSearch(_ query: String, currentUserDID: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        switch self {
+        case .bluesky(let convo):
+          return convo.matchesShareSearch(trimmed, currentUserDID: currentUserDID)
+        case .mls(let convo, let participants):
+          let normalized = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+          guard !normalized.isEmpty else { return true }
+          if let title = convo.title, title.localizedCaseInsensitiveContains(normalized) {
+            return true
+          }
+          let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: currentUserDID) }
+          let active = others.isEmpty ? participants : others
+          return active.contains { participant in
+            (participant.displayName?.localizedCaseInsensitiveContains(normalized) ?? false)
+              || participant.handle.localizedCaseInsensitiveContains(normalized)
+          }
+        }
+      }
+    }
 
     init(
       post: AppBskyFeedDefs.PostView,
@@ -461,7 +532,7 @@
               .disabled(model.isSelecting)
           }
         }
-        .navigationTitle("Send to Bluesky chat")
+        .navigationTitle("Send to Chat")
         #if os(iOS)
           .toolbarTitleDisplayMode(.inline)
         #endif
@@ -485,6 +556,9 @@
             }
           }
         }
+      }
+      .task {
+        await loadEncryptedConversationsIfNeeded()
       }
       .task(id: searchText) {
         guard isValidOrigin else { return }
@@ -536,16 +610,16 @@
     private var recipientsList: some View {
       ScrollView {
         LazyVStack(spacing: 0) {
-          if searchText.isEmpty && !recentConversations.isEmpty {
+          if searchText.isEmpty && !recentTargets.isEmpty {
             sectionHeader(LocalizedStringResource("RECENT", comment: "Uppercase section header for recent chat conversations"))
             ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 16) {
-                ForEach(recentConversations) { conversation in
-                  recentChip(conversation)
+              HStack(spacing: Space.lg) {
+                ForEach(recentTargets) { target in
+                  recentTargetChip(target)
                 }
               }
               .padding(.horizontal)
-              .padding(.bottom, 12)
+              .padding(.bottom, Space.md)
             }
           }
 
@@ -567,24 +641,24 @@
             }
           }
 
-          // Existing conversations
-          if searchText.isEmpty || (!searchText.isEmpty && !filteredConversations.isEmpty) {
+          // Existing conversations (Bluesky + Encrypted)
+          if searchText.isEmpty || (!searchText.isEmpty && !filteredTargets.isEmpty) {
             if !searchText.isEmpty && !model.searchResults.isEmpty {
               sectionHeader(LocalizedStringResource("CONVERSATIONS", comment: "Uppercase section header for existing chat conversations"))
             }
 
-            ForEach(filteredConversations) { conversation in
-              conversationRow(conversation)
+            ForEach(filteredTargets) { target in
+              shareTargetRow(target, isLast: target.id == filteredTargets.last?.id)
             }
           }
 
           // Empty state
-          if !model.isSearching && model.errorMessage == nil && filteredConversations.isEmpty && model.searchResults.isEmpty {
+          if !model.isSearching && model.errorMessage == nil && filteredTargets.isEmpty && model.searchResults.isEmpty {
             emptyState
           }
         }
-        .animation(.default, value: model.searchResults)
-        .animation(.default, value: filteredConversations)
+        .catbirdAnimation(Motion.enter, value: model.searchResults)
+        .catbirdAnimation(Motion.enter, value: filteredTargets.map(\.id))
       }
       .scrollDismissesKeyboard(.interactively)
     }
@@ -629,7 +703,17 @@
     }
 
     @ViewBuilder
-    private func conversationRow(_ conversation: ChatBskyConvoDefs.ConvoView) -> some View {
+    private func shareTargetRow(_ target: ShareTarget, isLast: Bool) -> some View {
+      switch target {
+      case .bluesky(let conversation):
+        conversationRow(conversation, showDivider: !isLast)
+      case .mls(let conversation, let participants):
+        mlsConversationRow(conversation, participants: participants, showDivider: !isLast)
+      }
+    }
+
+    @ViewBuilder
+    private func conversationRow(_ conversation: ChatBskyConvoDefs.ConvoView, showDivider: Bool) -> some View {
       let userDID = appState.userDID
       let isLocked = conversation.isLockedForSending
       let participants: [MLSParticipantViewModel]? =
@@ -652,7 +736,7 @@
         avatarURL: conversation.directDisplayMember(currentUserDID: userDID)?
           .avatar?.uriString(),
         isSelected: false,
-        showDivider: conversation.id != filteredConversations.last?.id,
+        showDivider: showDivider,
         groupParticipants: participants,
         isEnabled: !isLocked
       ) {
@@ -660,16 +744,179 @@
       }
     }
 
-    // MARK: - Helper Methods
+    @ViewBuilder
+    private func mlsConversationRow(
+      _ conversation: MLSConversationModel,
+      participants: [MLSParticipantViewModel],
+      showDivider: Bool
+    ) -> some View {
+      let userDID = appState.userDID
+      let target = ShareTarget.mls(conversation, participants: participants)
+      let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: userDID) }
+      let subtitle: String = {
+        if others.count == 1, let peer = others.first {
+          return "@\(peer.handle)"
+        }
+        return String(localized: "Encrypted chat", comment: "Subtitle for an encrypted conversation in Share to Chat")
+      }()
+      let directAvatarURL = others.count == 1 ? others.first?.avatarURL?.absoluteString : nil
 
-    private var filteredConversations: [ChatBskyConvoDefs.ConvoView] {
-      (conversations ?? appState.chatManager.acceptedConversations).filter {
-        $0.matchesShareSearch(searchText, currentUserDID: appState.userDID)
+      ModernRecipientRow(
+        title: target.displayTitle(currentUserDID: userDID),
+        subtitle: subtitle,
+        avatarURL: directAvatarURL,
+        isSelected: false,
+        showDivider: showDivider,
+        groupParticipants: others.count == 1 ? nil : (others.isEmpty ? participants : others),
+        isEnabled: true,
+        isEncrypted: true
+      ) {
+        shareToMLSConversation(conversation)
       }
     }
 
-    private var recentConversations: [ChatBskyConvoDefs.ConvoView] {
-      Array((conversations ?? appState.chatManager.acceptedConversations).prefix(8))
+    // MARK: - Helper Methods
+
+    private var allTargets: [ShareTarget] {
+      let bsky = (conversations ?? appState.chatManager.acceptedConversations).map {
+        ShareTarget.bluesky($0)
+      }
+      guard conversations == nil, !mlsConversations.isEmpty else {
+        return bsky
+      }
+      let mls = mlsConversations.map { convo in
+        ShareTarget.mls(convo, participants: mlsParticipants[convo.conversationID] ?? [])
+      }
+      .sorted { $0.lastActivityDate > $1.lastActivityDate }
+
+      var merged: [ShareTarget] = []
+      merged.reserveCapacity(bsky.count + mls.count)
+      var mlsIndex = mls.startIndex
+      for item in bsky {
+        while mlsIndex < mls.endIndex, mls[mlsIndex].lastActivityDate > item.lastActivityDate {
+          merged.append(mls[mlsIndex])
+          mlsIndex += 1
+        }
+        merged.append(item)
+      }
+      merged.append(contentsOf: mls[mlsIndex...])
+      return merged
+    }
+
+    private var filteredTargets: [ShareTarget] {
+      allTargets.filter { $0.matchesSearch(searchText, currentUserDID: appState.userDID) }
+    }
+
+    private var recentTargets: [ShareTarget] {
+      Array(allTargets.prefix(8))
+    }
+
+    @ViewBuilder
+    private func recentTargetChip(_ target: ShareTarget) -> some View {
+      switch target {
+      case .bluesky(let conversation):
+        recentChip(conversation)
+      case .mls(let conversation, let participants):
+        recentMLSChip(conversation, participants: participants)
+      }
+    }
+
+    @ViewBuilder
+    private func recentMLSChip(
+      _ conversation: MLSConversationModel,
+      participants: [MLSParticipantViewModel]
+    ) -> some View {
+      let userDID = appState.userDID
+      let others = participants.filter { !MLSCredentialBinding.isSameAccount($0.id, as: userDID) }
+      let title = ShareTarget.mls(conversation, participants: participants).displayTitle(currentUserDID: userDID)
+      Button {
+        shareToMLSConversation(conversation)
+      } label: {
+        VStack(spacing: Space.xs) {
+          ZStack(alignment: .bottomTrailing) {
+            if others.count == 1, let peer = others.first {
+              CatbirdAvatar(
+                url: peer.avatarURL,
+                displayName: peer.displayName,
+                handle: peer.handle,
+                size: AvatarSize.xl,
+                did: peer.id
+              )
+            } else {
+              MLSGroupAvatarView(
+                participants: others.isEmpty ? participants : others,
+                size: AvatarSize.xl,
+                groupAvatarData: conversation.avatarImageData,
+                currentUserDID: userDID
+              )
+            }
+            Image(systemName: "lock.circle.fill")
+              .symbolRenderingMode(.palette)
+              .foregroundStyle(theme.onAccent, theme.semantic(.encryptionShield))
+              .appFont(AppTextRole.subheadline)
+              .accessibilityHidden(true)
+          }
+          Text(title)
+            .appFont(AppTextRole.caption2)
+            .lineLimit(1)
+            .frame(width: Space.x6l)
+        }
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(
+        Text("\(title), encrypted chat", comment: "Accessibility label for encrypted conversation chip in Share to Chat")
+      )
+    }
+
+    @MainActor
+    private func loadEncryptedConversationsIfNeeded() async {
+      guard conversations == nil,
+            isValidOrigin,
+            appState.isMLSRuntimeAllowed,
+            let coordinator = await appState.getOrOpenMLSCoordinator() else {
+        return
+      }
+      let userDID = appState.userDID
+      do {
+        let rows = try await coordinator.listConversations(limit: 100)
+        guard !Task.isCancelled, isValidOrigin, appState.userDID == userDID else { return }
+        let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
+        let deletedForMe = MLSDeletedForMe(accountDID: userDID, defaults: defaults)
+        let loaded = rows
+          .map { MLSConversationModel(row: $0, currentUserDID: userDID) }
+          .filter {
+            MLSConversationIdentityBoundary.isCanonicalStableID($0.conversationID)
+              && !deletedForMe.isHidden($0.conversationID, latestMessageAt: $0.lastMessageAt)
+          }
+
+        var membersByConvo: [String: [String]] = [:]
+        var allDIDs = Set<String>()
+        for convo in loaded {
+          if let members = try? await coordinator.listMembers(conversationId: convo.conversationID) {
+            membersByConvo[convo.conversationID] = members
+            for did in members { allDIDs.insert(did) }
+          }
+        }
+        guard !Task.isCancelled, isValidOrigin, appState.userDID == userDID else { return }
+        let profiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
+        var resolvedParticipants: [String: [MLSParticipantViewModel]] = [:]
+        for (convoID, dids) in membersByConvo {
+          resolvedParticipants[convoID] = dids.map { did in
+            let canonical = MLSProfileEnricher.canonicalDID(did)
+            let profile = profiles[canonical] ?? profiles[did]
+            return MLSParticipantViewModel(
+              id: did,
+              handle: profile?.handle ?? did.split(separator: ":").last.map(String.init) ?? did,
+              displayName: profile?.displayName,
+              avatarURL: profile?.avatarURL
+            )
+          }
+        }
+        mlsConversations = loaded
+        mlsParticipants = resolvedParticipants
+      } catch {
+        // Non-fatal: Bluesky conversations remain available.
+      }
     }
 
     @ViewBuilder
@@ -721,7 +968,12 @@
     private func shareToConversation(_ conversation: ChatBskyConvoDefs.ConvoView) {
       guard isValidOrigin, !model.isSelecting, !conversation.isLockedForSending,
             conversation.members.contains(where: { $0.did.didString() == model.accountDID }) else { return }
-      finishSelection(convoId: conversation.id)
+      finishSelection(convoId: conversation.id, isMLS: false)
+    }
+
+    private func shareToMLSConversation(_ conversation: MLSConversationModel) {
+      guard isValidOrigin, !model.isSelecting else { return }
+      finishSelection(convoId: conversation.conversationID, isMLS: true)
     }
 
     private func shareToNewConversation(with profile: AppBskyActorDefs.ProfileViewBasic) {
@@ -729,11 +981,11 @@
       selectionTask?.cancel()
       selectionTask = Task {
         guard let convoId = await model.select(recipientDID: profile.did.didString()) else { return }
-        finishSelection(convoId: convoId)
+        finishSelection(convoId: convoId, isMLS: false)
       }
     }
 
-    private func finishSelection(convoId: String) {
+    private func finishSelection(convoId: String, isMLS: Bool) {
       guard isValidOrigin else { return }
       if let onSelectConversation {
         onSelectConversation(convoId)
@@ -748,9 +1000,15 @@
           accountDID: model.accountDID,
           convoId: convoId,
           postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
-          previewEmbed: PendingChatShare.makePreviewEmbed(from: post)
+          previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
+          mlsPostEmbed: isMLS ? PendingChatShare.makeMLSPostEmbed(from: post) : nil
         ))
-        navigation.navigate(to: .conversation(convoId), in: AppNavigationManager.chatTabIndex)
+        if isMLS {
+          ExistingConversationFinder.revealIfHidden(convoId, accountDID: model.accountDID)
+          navigation.navigate(to: .mlsConversation(convoId), in: AppNavigationManager.chatTabIndex)
+        } else {
+          navigation.navigate(to: .conversation(convoId), in: AppNavigationManager.chatTabIndex)
+        }
       }
       model.cancel()
       onDismiss()
@@ -768,8 +1026,10 @@
     let showDivider: Bool
     var groupParticipants: [MLSParticipantViewModel]?
     var isEnabled: Bool = true
+    var isEncrypted: Bool = false
     let action: () -> Void
 
+    @Environment(\.catbirdTheme) private var theme
     @State private var isPressed = false
 
     var body: some View {
@@ -805,15 +1065,24 @@
           }
           .frame(width: 48, height: 48)
 
-          VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-              .font(.body.weight(.medium))
-              .foregroundStyle(.primary)
-              .lineLimit(1)
+          VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
+              Text(title)
+                .appFont(AppTextRole.body.weight(.medium))
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(1)
+
+              if isEncrypted {
+                Image(systemName: "lock.fill")
+                  .appFont(AppTextRole.caption2)
+                  .foregroundStyle(theme.semantic(.encryptionShield))
+                  .accessibilityLabel(Text("Encrypted", comment: "Accessibility label for encrypted chat lock badge"))
+              }
+            }
 
             Text(subtitle)
-              .font(.callout)
-              .foregroundStyle(.secondary)
+              .appFont(AppTextRole.callout)
+              .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
           }
 

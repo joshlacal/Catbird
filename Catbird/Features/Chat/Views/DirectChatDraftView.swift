@@ -75,7 +75,7 @@ struct DirectChatDraftView: View {
         Button("Open Chat Settings") { showingChatSettings = true }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("Turn on encrypted chat in Settings > Chat to start an encrypted chat.")
+        Text("Turn on encrypted chat in Settings > Messages to start an encrypted chat.")
       }
       .alert(
         Text("Encrypted Chat Unavailable", comment: "Alert title when account is not eligible for encrypted chat"),
@@ -128,6 +128,7 @@ struct DirectChatDraftView: View {
           onSend: { message in Task { await model.send(message) } }
         )
         .frame(maxWidth: .infinity)
+        .restsOnTabBar()
       }
     } else {
       Color.clear

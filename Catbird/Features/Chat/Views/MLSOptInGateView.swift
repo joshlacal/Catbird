@@ -2,10 +2,12 @@ import CatbirdMLSCore
 import OSLog
 import SwiftUI
 
-/// Compact MLS opt-in gate displayed inline when Catbird Groups aren't enabled.
+/// Compact opt-in gate displayed inline when Encrypted Chat isn't enabled.
 struct MLSOptInGateView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @State private var isOptingIn = false
+  @State private var optInError: String?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSOptInGate")
 
@@ -30,21 +32,21 @@ struct MLSOptInGateView: View {
 
         Image(systemName: "lock.shield")
           .appFont(size: 48, weight: .regular, relativeTo: .largeTitle)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .accessibilityHidden(true)
 
-        Text("Catbird Groups")
-          .appFont(AppTextRole.title3)
-          .fontWeight(.semibold)
+        Text("Encrypted Chat")
+          .appFont(AppTextRole.title3.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
 
-        Text("End-to-end encrypted post-quantum chat backed by ATProto Spaces.")
+        Text("End-to-end encrypted direct and group messages alongside your Bluesky chats.")
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .multilineTextAlignment(.center)
           .padding(.horizontal, Space.x3l)
 
         if isOptingIn {
-          ProgressView("Enabling Catbird Groups...")
+          ProgressView("Enabling Encrypted Chat…")
         } else {
           Toggle(isOn: Binding(
             get: { isEnabled },
@@ -54,12 +56,20 @@ struct MLSOptInGateView: View {
               }
             }
           )) {
-            Text("Enable Catbird Groups")
-              .appFont(AppTextRole.body)
-              .fontWeight(.medium)
+            Text("Enable Encrypted Chat")
+              .appFont(AppTextRole.body.weight(.medium))
           }
           .toggleStyle(.switch)
           .padding(.horizontal, Space.x5l)
+        }
+
+        if let optInError {
+          CatbirdNotice(
+            tone: .danger,
+            message: Text(verbatim: optInError)
+          )
+          .padding(.horizontal, Space.xl)
+          .accessibilityIdentifier("mlsOptIn.error")
         }
 
         Spacer()
@@ -71,14 +81,16 @@ struct MLSOptInGateView: View {
   private func optIn() async {
     guard !isOptingIn else { return }
     isOptingIn = true
+    optInError = nil
     defer { isOptingIn = false }
     // Turning this on is the user's choice; a failure or an ineligible account leaves the
-    // preference on and the Spaces gate above explains what is missing.
+    // preference on and explains what went wrong inline.
     do {
       try await appState.optInToMLSChat()
-      logger.info("Successfully enabled MLS via MLSClientCoordinator")
+      logger.info("Successfully enabled Encrypted Chat via MLSClientCoordinator")
     } catch {
-      logger.error("Failed to enable MLS: \(error.localizedDescription)")
+      logger.error("Failed to enable Encrypted Chat: \(error.localizedDescription)")
+      optInError = ChatFailureMessage.text(for: error, context: .turnOnEncryptedChat)
     }
   }
 }

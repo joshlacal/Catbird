@@ -131,9 +131,7 @@ struct VerifyEmailIntentView: View {
             }
             .padding(24)
             .navigationTitle(Text("Verify Email", comment: "Navigation bar title for email verification sheet."))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .modifier(IntentInlineTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -144,7 +142,7 @@ struct VerifyEmailIntentView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .modifier(IntentSheetSizingModifier(detents: [.medium]))
         .task {
             await loadCurrentEmail()
         }
@@ -278,9 +276,11 @@ struct GroupChatJoinIntentView: View {
                     Button {
                         guard isCurrentScene(sceneNavigation) else { return }
                         dismiss()
-                        #if os(iOS)
-                        sceneNavigation.navigationManager.navigate(to: .conversation(joinedConvoId))
-                        #endif
+                        let nav = sceneNavigation.navigationManager
+                        nav.updateCurrentTab(AppNavigationManager.chatTabIndex)
+                        nav.tabSelection?(AppNavigationManager.chatTabIndex)
+                        nav.targetConversationId = joinedConvoId
+                        nav.clearPath(for: AppNavigationManager.chatTabIndex)
                     } label: {
                         Text("Open Chat", comment: "Button opening the newly joined group chat.")
                     }
@@ -324,9 +324,7 @@ struct GroupChatJoinIntentView: View {
             }
             .padding(24)
             .navigationTitle(Text("Group Invite", comment: "Navigation bar title for a group chat invite sheet."))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .modifier(IntentInlineTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -337,7 +335,7 @@ struct GroupChatJoinIntentView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .modifier(IntentSheetSizingModifier(detents: [.medium, .large]))
         .task {
             await loadPreview()
         }
@@ -511,5 +509,27 @@ struct GroupChatJoinIntentView: View {
             && context.accountDID == appState.userDID
             && appState.isAuthenticated
             && !Task.isCancelled
+    }
+}
+
+private struct IntentInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.navigationBarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
+    }
+}
+
+private struct IntentSheetSizingModifier: ViewModifier {
+    let detents: Set<PresentationDetent>
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.frame(minWidth: 420, idealWidth: 480, minHeight: 340, idealHeight: 420)
+        #else
+        content.presentationDetents(detents)
+        #endif
     }
 }

@@ -18,6 +18,8 @@ struct ProfileHeader: View {
     @Binding var path: NavigationPath
     let screenWidth: CGFloat
     let hideAvatar: Bool
+    var requestUnblock: (@MainActor () -> Void)? = nil
+    var onSuggestedFollowsLoaded: (@MainActor ([AppBskyActorDefs.ProfileView]) -> Void)? = nil
     
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.catbirdTheme) private var theme
@@ -35,8 +37,6 @@ struct ProfileHeader: View {
     @State private var isShowingProfileImageViewer = false
     @State private var verificationInfoKind: VerificationBadgeKind?
     @State private var showUnfollowConfirmation = false
-    @State private var showingSuggestedFollows = false
-    @State private var suggestedFollows: [AppBskyActorDefs.ProfileView] = []
     @State private var showingAccountLabels = false
     @State private var selectedAccountLabelID: String?
     @State private var chatOpeningTask: Task<Void, Never>?
@@ -85,7 +85,10 @@ struct ProfileHeader: View {
             VerificationInfoSheet(
                 kind: kind,
                 displayName: profile.displayName ?? profile.handle.description,
-                verifications: profile.verification?.verifications ?? []
+                verifications: profile.verification?.verifications ?? [],
+                onSelectProfile: { did in
+                    path.append(NavigationDestination.profile(did))
+                }
             )
         }
         .sheet(isPresented: $showingAccountLabels) {
@@ -155,14 +158,6 @@ struct ProfileHeader: View {
                 comment: "Confirmation message when unfollowing a user — %1$@ is the user's handle (without @)."
             )
         }
-        .sheet(isPresented: $showingSuggestedFollows) {
-            ContextualSuggestedFollowsSheet(
-                actorDID: profile.did.didString(),
-                actorHandle: profile.handle.description,
-                path: $path,
-                initialSuggestions: suggestedFollows
-            )
-        }
     }
     
     private var activitySubscriptionService: ActivitySubscriptionService {
@@ -202,9 +197,9 @@ struct ProfileHeader: View {
             case "none":
                 return false
             case "followers":
-                return profile.viewer?.following != nil
+                return localIsFollowing
             case "mutuals":
-                return profile.viewer?.following != nil && profile.viewer?.followedBy != nil
+                return localIsFollowing && profile.viewer?.followedBy != nil
             default:
                 return true
             }
@@ -222,17 +217,6 @@ struct ProfileHeader: View {
         case (false, true):
             return .repliesOnly
         default:
-            return .none
-        }
-    }
-    
-    private var nextActivitySubscriptionState: ActivitySubscriptionState {
-        switch currentActivitySubscriptionState {
-        case .none:
-            return .postsOnly
-        case .postsOnly:
-            return .postsAndReplies
-        case .postsAndReplies, .repliesOnly:
             return .none
         }
     }
@@ -269,21 +253,71 @@ struct ProfileHeader: View {
     
     @ViewBuilder
     private var activitySubscriptionControl: some View {
-        CatbirdIconButton(
-            systemImage: subscriptionButtonIcon,
-            label: Text(subscriptionButtonAccessibilityLabel),
-            kind: currentActivitySubscriptionState == .none ? .muted : .tonal,
-            size: .md,
-            isLoading: isSubscriptionUpdating,
-            action: cycleActivitySubscriptionState
-        )
-        .accessibilityHint("Cycles activity notifications between posts, posts & replies, or off")
+        Menu {
+            activitySubscriptionOption(.postsOnly, title: "Posts Only")
+            activitySubscriptionOption(.repliesOnly, title: "Replies Only")
+            activitySubscriptionOption(.postsAndReplies, title: "Posts & Replies")
+            activitySubscriptionOption(.none, title: "Turn Off")
+
+            Divider()
+
+            Button {
+                sceneContext.presentSettings(SettingsRoute(target: .init(screen: .activitySubscriptions)))
+            } label: {
+                Label("Manage All Alerts", systemImage: "bell.badge")
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(
+                        currentActivitySubscriptionState == .none
+                            ? theme.surface(.elevated)
+                            : theme.accentChrome
+                    )
+                    .frame(width: ControlHeight.md, height: ControlHeight.md)
+
+                if isSubscriptionUpdating {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: subscriptionButtonIcon)
+                        .foregroundStyle(
+                            currentActivitySubscriptionState == .none
+                                ? theme.text(.primary)
+                                : theme.onAccent
+                        )
+                }
+            }
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .disabled(isSubscriptionControlDisabled)
+        .accessibilityLabel(Text(subscriptionButtonAccessibilityLabel))
+        .accessibilityHint("Choose which activity alerts to receive for this account")
+    }
+
+    @ViewBuilder
+    private func activitySubscriptionOption(
+        _ option: ActivitySubscriptionState,
+        title: LocalizedStringKey
+    ) -> some View {
+        let isSelected = currentActivitySubscriptionState == option
+        Button(role: option == .none && currentActivitySubscriptionState != .none ? .destructive : nil) {
+            setActivitySubscriptionState(option)
+        } label: {
+            if isSelected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
     
-    private func cycleActivitySubscriptionState() {
+    private func setActivitySubscriptionState(_ targetState: ActivitySubscriptionState) {
         guard canSubscribeToActivity, !isSubscriptionControlDisabled else { return }
+        guard targetState != currentActivitySubscriptionState else { return }
         let did = profile.did.didString()
-        let nextState = nextActivitySubscriptionState
+        let handle = profile.handle.description
         activitySubscriptionError = nil
         isActivitySubscriptionLoading = true
 
@@ -291,7 +325,7 @@ struct ProfileHeader: View {
             do {
                 let updatedSubscription: AppBskyNotificationDefs.ActivitySubscription?
 
-                switch nextState {
+                switch targetState {
                 case .none:
                     try await activitySubscriptionService.clearSubscription(for: did)
                     updatedSubscription = nil
@@ -306,6 +340,7 @@ struct ProfileHeader: View {
                 await MainActor.run {
                     localActivitySubscription = updatedSubscription
                     activitySubscriptionError = nil
+                    appState.toastManager.show(activityToast(for: targetState, handle: handle))
                 }
             } catch {
                 logger.error("Failed to update activity subscription: \(error.localizedDescription)")
@@ -320,6 +355,31 @@ struct ProfileHeader: View {
             await MainActor.run {
                 isActivitySubscriptionLoading = false
             }
+        }
+    }
+
+    private func activityToast(for state: ActivitySubscriptionState, handle: String) -> ToastItem {
+        switch state {
+        case .postsOnly:
+            return ToastItem(
+                message: String(localized: "Alerts on for posts from @\(handle)", comment: "Confirmation toast after turning on post alerts for a profile."),
+                icon: "bell.badge"
+            )
+        case .repliesOnly:
+            return ToastItem(
+                message: String(localized: "Alerts on for replies from @\(handle)", comment: "Confirmation toast after turning on reply alerts for a profile."),
+                icon: "bubble.left.fill"
+            )
+        case .postsAndReplies:
+            return ToastItem(
+                message: String(localized: "Alerts on for posts & replies from @\(handle)", comment: "Confirmation toast after turning on post and reply alerts for a profile."),
+                icon: "bell.badge.fill"
+            )
+        case .none:
+            return ToastItem(
+                message: String(localized: "Alerts turned off for @\(handle)", comment: "Confirmation toast after turning off activity alerts for a profile."),
+                icon: "bell.slash"
+            )
         }
     }
 
@@ -351,8 +411,7 @@ struct ProfileHeader: View {
 
             let found = await suggestions.value
             if !found.isEmpty {
-                suggestedFollows = found
-                showingSuggestedFollows = true
+                onSuggestedFollowsLoaded?(found)
             }
         }
     }
@@ -364,6 +423,7 @@ struct ProfileHeader: View {
         let writes = viewModel.followWrites
         guard writes.begin(following: false) else { return }
         localIsFollowing = false
+        onSuggestedFollowsLoaded?([])
         let did = profile.did.didString()
         let followURI = appState.graphManager.followingCache[did] ?? profile.viewer?.following
 
@@ -1071,10 +1131,25 @@ struct ProfileHeader: View {
 
     @ViewBuilder
     private var followButton: some View {
-        if profile.viewer?.blocking != nil || profile.viewer?.blockedBy == true {
-            // Neutral blocked pill: direction (you blocked them / they blocked you / mutual)
-            // is carried by the block relationship banner's text, not this pill.
-            FollowButton(state: .blocked, size: .regular) {}
+        let blockRelationship = BlockRelationship(viewer: profile.viewer)
+        if profile.viewer?.blocking != nil || profile.viewer?.blockedBy == true || profile.viewer?.blockingByList != nil {
+            if blockRelationship.canUnblockDirectly, let requestUnblock {
+                Button {
+                    requestUnblock()
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Image(systemName: "person.crop.circle.badge.xmark")
+                            .accessibilityHidden(true)
+                        Text("Blocked")
+                    }
+                }
+                .buttonStyle(.catbird(.outline, size: .md))
+                .accessibilityHint("Tap to unblock this account")
+            } else {
+                CatbirdBadge("Blocked", systemImage: "person.crop.circle.badge.xmark", tone: .neutral)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Blocked")
+            }
         } else if localIsFollowing {
             FollowButton(state: .following, size: .regular) {
                 if DestructiveActionConfirmation.shouldConfirm(

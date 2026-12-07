@@ -156,6 +156,10 @@ public struct RecentSearchesSection: View {
         .foregroundStyle(
           Color.dynamicText(appState.themeManager, style: .primary, currentScheme: colorScheme))
 
+      if let scope = entry.contentType, scope != .top {
+        CatbirdBadge(Text(scope.localizedScopeTitle), tone: .neutral)
+      }
+
       if filterCount > 0 {
         CatbirdBadge(
           Text(filterCount, format: .number), systemImage: "line.3.horizontal.decrease",

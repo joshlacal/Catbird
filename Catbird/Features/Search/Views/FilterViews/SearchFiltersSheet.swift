@@ -27,6 +27,13 @@ public struct SearchFiltersSheet: View {
   public var body: some View {
     NavigationStack {
       Form {
+        Section {
+          Text("Post filters narrow Top and Latest post results. People, Feeds, and Packs remain available in the search scope bar.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(.secondary)
+        }
+        .listRowBackground(Color.dynamicGroupedRowBackground(appState.themeManager, currentScheme: colorScheme))
+
         // MARK: - Authors & Mentions
         Section("People & Accounts") {
           VStack(alignment: .leading, spacing: 4) {

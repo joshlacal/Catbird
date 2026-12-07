@@ -1,5 +1,7 @@
+import CatbirdMLSCore
 import OSLog
 import Petrel
+import PetrelCatbird
 import SwiftUI
 
 /// Bluesky chat declaration privacy options
@@ -29,6 +31,13 @@ private struct ChatPrivacySettingsRecord {
   var cid: CIDString?
 }
 
+/// The account's `blue.catbird.chat.declaration/self`, whose `allowIncoming` the delivery service enforces.
+/// A nil declaration means enrollment hasn't published one yet; this screen never creates it.
+private struct EncryptedChatDeclarationRecord {
+  var declaration: BlueCatbirdChatDeclaration?
+  var cid: CIDString?
+}
+
 struct ChatSettingsView: View {
   enum Presentation { case modal, navigation }
   let initialFocus: SettingsControlID?
@@ -51,6 +60,7 @@ struct ChatSettingsView: View {
   @State private var errorMessage: String?
   @State private var showingDeletedConfirmation = false
   @State private var privacyEditor: AccountSettingsEditSession<ChatPrivacySettingsRecord>?
+  @State private var encryptedPrivacyEditor: AccountSettingsEditSession<EncryptedChatDeclarationRecord>?
   @State private var isOptedIn = false
   @State private var isLoadingOptInStatus = true  // Start as true to prevent onChange during init
   @State private var isTogglingOptIn = false
@@ -211,25 +221,27 @@ struct ChatSettingsView: View {
       }
       .task(id: appState.userDID) {
         loadOptInStatus()
-        #if os(iOS)
-        // Chat Backup & Recovery reads the coordinator, so open it alongside the privacy load.
+        // Chat Backup & Recovery reads the coordinator, so open it alongside the privacy loads.
         async let coordinatorOpen: Void = openCoordinatorIfOptedIn()
-        await loadPrivacyEditor()
-        await coordinatorOpen
-        #else
-        await loadPrivacyEditor()
-        #endif
+        async let blueskyLoad: Void = loadPrivacyEditor()
+        async let encryptedLoad: Void = loadEncryptedPrivacyEditorIfOptedIn()
+        _ = await (coordinatorOpen, blueskyLoad, encryptedLoad)
       }
       .onAppear {
-        // Refresh opt-in status when returning from MLSChatSettingsView (user may have opted out)
         if hasLoadedInitialState {
           let currentStatus = appState.isMLSRuntimeAllowed
           if currentStatus != isOptedIn {
             isOptedIn = currentStatus
+            if currentStatus {
+              Task { await loadEncryptedPrivacyEditorIfOptedIn() }
+            }
           }
         }
       }
-      .onDisappear { privacyEditor?.invalidate() }
+      .onDisappear {
+        privacyEditor?.invalidate()
+        encryptedPrivacyEditor?.invalidate()
+      }
   }
 
   private var optInBinding: Binding<Bool> {
@@ -270,7 +282,6 @@ struct ChatSettingsView: View {
 
   @ViewBuilder
   private var encryptedChatLinksSection: some View {
-    #if os(iOS)
     if isOptedIn && !isLoadingOptInStatus {
       Section {
         NavigationLink {
@@ -279,11 +290,6 @@ struct ChatSettingsView: View {
           Label("Chat Checkup", systemImage: "stethoscope")
         }
         .settingsControl(.init(rawValue: "messages.chatCheckup"))
-        NavigationLink {
-          MLSChatSettingsView()
-        } label: {
-          Label("Encrypted Chat Options", systemImage: "lock.shield")
-        }
         NavigationLink {
           LabyrinthSettingsAndRestoreView(
             coordinator: appState.mlsCoordinator,
@@ -306,16 +312,13 @@ struct ChatSettingsView: View {
         Text("Chat Checkup finds and fixes problems with encrypted chat on this device. Backup and recovery let you restore encrypted chats on a new device. Devices lists where encrypted chat is signed in.")
       }
     }
-    #endif
   }
 
-  #if os(iOS)
   @MainActor
   private func openCoordinatorIfOptedIn() async {
     guard isOptedIn else { return }
     _ = await appState.getOrOpenMLSCoordinator()
   }
-  #endif
 
   /// Reads the per-account MLS opt-in flag stored locally.
   private func loadOptInStatus() {
@@ -377,12 +380,153 @@ struct ChatSettingsView: View {
       } else {
         ProgressView("Loading chat privacy settings…")
       }
+
+      if isOptedIn && !isLoadingOptInStatus {
+        encryptedPrivacyContent
+      }
     } header: {
       Text("Who Can Message You")
     } footer: {
-      Text("Choose who can send you Bluesky direct messages and invite you to group chats. Changes apply to this account.")
+      Text("Choose who can send you Bluesky direct messages, group invitations, and encrypted chat requests. Changes apply to this account.")
     }
     .settingsControl(.init(rawValue: "privacy.chatPrivacy"))
+  }
+
+  @ViewBuilder
+  private var encryptedPrivacyContent: some View {
+    if let editor = encryptedPrivacyEditor {
+      switch editor.state {
+      case .unavailable:
+        Text("This account is no longer active. Open Settings for the current account.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(.secondary)
+      case .loading:
+        ProgressView("Loading encrypted chat rule…")
+      case .loadFailed:
+        Text("Couldn’t load who can send encrypted messages.")
+        Text(editor.errorMessage ?? "Try again.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(.secondary)
+        Button("Try Again") { Task { await editor.load() } }
+      case .ready, .saving, .saveFailed:
+        if editor.displayedValue?.declaration == nil {
+          Text("Encrypted chat hasn’t finished setting up on this account. Open Messages, then come back to choose who can send encrypted requests.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(.secondary)
+          Button("Try Again") { Task { await editor.load() } }
+        } else {
+          encryptedPrivacyPicker(editor: editor)
+            .settingsControl(.init(rawValue: "privacy.encryptedMessages"))
+        }
+        if editor.state == .saving {
+          ProgressView("Saving encrypted chat rule…")
+        } else if editor.state == .saveFailed {
+          Text("This encrypted chat rule change couldn’t be confirmed. The last loaded rule is shown.")
+          Text(editor.errorMessage ?? "Try the change again or reload the saved rule.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(.secondary)
+          Button("Try This Change Again") { editor.retrySave() }
+          Button("Reload Saved Rule") { Task { await editor.load() } }
+        }
+      }
+    } else {
+      ProgressView("Loading encrypted chat rule…")
+    }
+  }
+
+  private func encryptedPrivacyPicker(
+    editor: AccountSettingsEditSession<EncryptedChatDeclarationRecord>
+  ) -> some View {
+    let raw = editor.displayedValue?.declaration?.allowIncoming ?? ""
+    return Picker("Encrypted Messages From", selection: Binding(
+      get: { raw },
+      set: { selection in
+        guard editor.canEdit, var value = editor.confirmedValue,
+              let current = value.declaration, selection != raw else { return }
+        value.declaration = BlueCatbirdChatDeclaration(
+          allowIncoming: selection,
+          deliveryService: current.deliveryService,
+          protocolVersion: current.protocolVersion,
+          createdAt: current.createdAt,
+          extraFields: current.extraFields
+        )
+        editor.submit(value)
+      }
+    )) {
+      if ChatPrivacyOption(rawValue: raw) == nil {
+        Text("Unsupported Saved Rule").tag(raw)
+      }
+      ForEach(ChatPrivacyOption.allCases) { Text($0.title).tag($0.rawValue) }
+    }
+    .disabled(!editor.canEdit)
+  }
+
+  @MainActor
+  private func loadEncryptedPrivacyEditorIfOptedIn() async {
+    guard isOptedIn else {
+      encryptedPrivacyEditor?.invalidate()
+      encryptedPrivacyEditor = nil
+      return
+    }
+    encryptedPrivacyEditor?.invalidate()
+    let state = appState
+    let account = state.userDID
+    let contextRevision = AppStateManager.shared.settingsAccountContextRevision
+    let client = state.atProtoClient
+    let editor = AccountSettingsEditSession<EncryptedChatDeclarationRecord>(
+      accountDID: account,
+      allowEditingAfterSaveFailure: false,
+      isCurrentAccount: {
+        AppStateManager.shared.lifecycle.userDID == account
+          && AppStateManager.shared.settingsAccountContextRevision == contextRevision
+          && !state.isTransitioningAccounts
+          && state.atProtoClient === client
+      },
+      load: {
+        return try await state.performSettingsAccountOperation {
+          guard let client else { throw EncryptedChatSettingsError.notAuthenticated }
+          do {
+            let (code, output) = try await client.com.atproto.repo.getRecord(input: .init(
+              repo: try ATIdentifier(string: account),
+              collection: try NSID(nsidString: BlueCatbirdChatDeclaration.typeIdentifier),
+              rkey: try RecordKey(keyString: "self")
+            ))
+            guard code == 200, let output,
+                  let record = output.value.decoded(BlueCatbirdChatDeclaration.self) else {
+              throw EncryptedChatSettingsError.response(code)
+            }
+            return EncryptedChatDeclarationRecord(declaration: record, cid: output.cid)
+          } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error> where error.error == .recordNotFound {
+            return EncryptedChatDeclarationRecord(declaration: nil, cid: nil)
+          } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
+            return EncryptedChatDeclarationRecord(declaration: nil, cid: nil)
+          }
+        }
+      },
+      save: { value in
+        return try await state.performSettingsAccountOperation {
+          guard let client, AppStateManager.shared.lifecycle.userDID == account,
+                AppStateManager.shared.settingsAccountContextRevision == contextRevision,
+                !state.isTransitioningAccounts, state.atProtoClient === client else {
+            throw EncryptedChatSettingsError.accountChanged
+          }
+          guard let declaration = value.declaration, let cid = value.cid else {
+            throw EncryptedChatSettingsError.notSetUp
+          }
+          let (code, output) = try await client.com.atproto.repo.putRecord(input: .init(
+            repo: try ATIdentifier(string: account),
+            collection: try NSID(nsidString: BlueCatbirdChatDeclaration.typeIdentifier),
+            rkey: try RecordKey(keyString: "self"),
+            record: .knownType(declaration),
+            swapRecord: .value(cid)
+          ))
+          guard code == 200, let output else { throw EncryptedChatSettingsError.response(code) }
+          return EncryptedChatDeclarationRecord(declaration: declaration, cid: output.cid)
+        }
+      }
+    )
+    encryptedPrivacyEditor = editor
+    await editor.load()
   }
 
   private func privacyPicker(
@@ -506,6 +650,7 @@ struct ChatSettingsView: View {
           isOptedIn = optIn
           isTogglingOptIn = false
         }
+        await loadEncryptedPrivacyEditorIfOptedIn()
       } catch {
         logger.error("Failed to toggle opt-in status: \(error.localizedDescription)")
         await MainActor.run {
@@ -610,6 +755,22 @@ private enum ChatPrivacySettingsError: LocalizedError {
   }
 }
 
+private enum EncryptedChatSettingsError: LocalizedError {
+  case notAuthenticated, accountChanged, notSetUp, response(Int)
+  var errorDescription: String? {
+    switch self {
+    case .notAuthenticated:
+      String(localized: "Sign in to load your encrypted chat rule.", comment: "Error when loading encrypted chat privacy rule while signed out")
+    case .accountChanged:
+      String(localized: "The account changed. Open these settings again.", comment: "Error when active account switches while editing encrypted chat privacy rule")
+    case .notSetUp:
+      String(localized: "Encrypted chat hasn’t finished setting up on this account.", comment: "Error when saving encrypted chat rule before enrollment completes")
+    case .response:
+      String(localized: "Your encrypted chat rule couldn’t be confirmed. Try again.", comment: "Error when saving encrypted chat privacy rule fails")
+    }
+  }
+}
+
 private struct ChatSettingsTitleStyle: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
@@ -663,9 +824,7 @@ struct ChatDataExportView: View {
       }
       .padding()
       .navigationTitle("Export Complete")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+      .modifier(ChatSettingsTitleStyle())
       .toolbar {
         ToolbarItem(placement: .primaryAction) {
           Button("Done") {

@@ -283,13 +283,12 @@ final class URLHandler {
         }
         navigationManager.updateCurrentTab(tab)
         navigationManager.tabSelection?(tab)
-        #if os(iOS)
         if segments.first == "messages", segments.count == 2 {
-            navigationManager.navigate(to: .conversation(segments[1]), in: tab)
+            navigationManager.targetConversationId = segments[1]
+            navigationManager.clearPath(for: tab)
         } else if segments.first == "messages", segments.count == 1 {
             navigationManager.requestChatRoot()
         }
-        #endif
         return true
     }
 

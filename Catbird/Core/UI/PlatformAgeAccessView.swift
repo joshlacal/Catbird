@@ -78,6 +78,7 @@ private extension EnvironmentValues {
 private struct PlatformAgeAccessNotice: View {
   @Environment(AppState.self) private var appState
   @Environment(\.platformAgePresenter) private var presenter
+  @Environment(\.openWindow) private var openWindow
   let operation: AgeRestrictedOperation
   let safetyTarget: String?
   @State private var showingSafetyTools = false
@@ -105,8 +106,8 @@ private struct PlatformAgeAccessNotice: View {
     )
     #else
     String(
-      localized: "This device cannot complete the required age check. You can retry to check current availability. Settings and safety tools remain available.",
-      comment: "Explanation shown on macOS when platform age check cannot be completed."
+      localized: "Age verification isn’t available directly on Mac. Complete the age check on an iPhone or iPad signed into the same Apple Account, then choose Retry to refresh. Settings and safety tools remain available.",
+      comment: "Explanation shown on macOS when platform age check must be completed on an iPhone or iPad."
     )
     #endif
   }
@@ -168,20 +169,29 @@ private struct PlatformAgeAccessNotice: View {
   }
 
   private var safetyLinks: some View {
-    VStack(spacing: 12) {
+    VStack(spacing: Space.md) {
       Button("Report or Block") { showingSafetyTools = true }
-      Button("Moderation Settings") { settingsRequest = SceneSettingsRequest(route: .moderation) }
+      Button("Moderation Settings") { openSettings(route: .moderation) }
       Button("Blocked Accounts") {
-        settingsRequest = SceneSettingsRequest(route: SettingsRoute(target: .init(screen: .blockedAccounts)))
+        openSettings(route: SettingsRoute(target: .init(screen: .blockedAccounts)))
       }
       Button("Muted Accounts") {
-        settingsRequest = SceneSettingsRequest(route: SettingsRoute(target: .init(screen: .mutedAccounts)))
+        openSettings(route: SettingsRoute(target: .init(screen: .mutedAccounts)))
       }
       Button("Contact Developer") {
-        settingsRequest = SceneSettingsRequest(route: SettingsRoute(target: .init(screen: .help)))
+        openSettings(route: SettingsRoute(target: .init(screen: .help)))
       }
-      Button("Settings & Account") { settingsRequest = SceneSettingsRequest(route: .home) }
+      Button("Settings & Account") { openSettings(route: .home) }
     }
+  }
+
+  private func openSettings(route: SettingsRoute) {
+    #if os(macOS)
+    MacOSSettingsRouteCoordinator.shared.request(route)
+    openWindow(id: "settings")
+    #else
+    settingsRequest = SceneSettingsRequest(route: route)
+    #endif
   }
 
   @ViewBuilder

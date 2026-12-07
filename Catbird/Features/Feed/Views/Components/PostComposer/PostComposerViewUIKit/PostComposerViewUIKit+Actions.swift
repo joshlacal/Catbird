@@ -21,10 +21,28 @@ extension PostComposerViewUIKit {
   }
 
   
+  enum PendingMediaReplacement: Equatable {
+    case video
+    case gif
+    case audio
+    case recordVideo
+
+    var replacementTitle: LocalizedStringResource {
+      switch self {
+      case .video, .recordVideo:
+        return LocalizedStringResource("Replace Existing Media with Video?", comment: "Confirmation title when attaching video would replace existing media")
+      case .gif:
+        return LocalizedStringResource("Replace Existing Media with GIF?", comment: "Confirmation title when attaching a GIF would replace existing media")
+      case .audio:
+        return LocalizedStringResource("Replace Existing Media with Audio?", comment: "Confirmation title when recording audio would replace existing media")
+      }
+    }
+  }
+
   func cancelAction(vm: PostComposerViewModel) {
     pcActionsLogger.info("PostComposerActions: Cancel tapped")
-    if hasContent(vm: vm) {
-      pcActionsLogger.info("PostComposerActions: Showing dismiss alert due to content")
+    if hasContent(vm: vm) || editingSession.savedDraftID != nil {
+      pcActionsLogger.info("PostComposerActions: Showing dismiss alert due to content or saved draft")
       showingDismissAlert = true
     } else {
       pcActionsLogger.info("PostComposerActions: Discarding empty composer")
@@ -33,6 +51,123 @@ extension PostComposerViewUIKit {
       dismissReason = .discard
       dismiss()
     }
+  }
+
+  func saveDraftAndDismiss(vm: PostComposerViewModel) {
+    guard let snapshot = vm.captureEditingSnapshot() else { return }
+    do {
+      _ = try editingSession.stash(snapshot)
+      suppressAutoSaveOnDismiss = true
+      vm.clearAll()
+      dismissReason = .discard
+      dismiss()
+    } catch {
+      appState.toastManager.show(
+        ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
+      )
+    }
+  }
+
+  func revertSavedDraftAndDismiss(vm: PostComposerViewModel) {
+    guard vm.revertEditingDraft() else { return }
+    suppressAutoSaveOnDismiss = true
+    dismissReason = .discard
+    dismiss()
+  }
+
+  func discardDraftAndDismiss(vm: PostComposerViewModel) {
+    guard vm.discardEditingDraft() else { return }
+    suppressAutoSaveOnDismiss = true
+    dismissReason = .discard
+    dismiss()
+  }
+
+  func presentCameraCapture(_ mode: CameraCaptureMode, vm: PostComposerViewModel) {
+    switch mode {
+    case .photo:
+      guard vm.canAddMoreMedia else { return }
+      activeCameraCaptureMode = .photo
+    case .video:
+      requestSingleMediaAction(.recordVideo, vm: vm)
+    }
+  }
+
+  func requestSingleMediaAction(_ target: PendingMediaReplacement, vm: PostComposerViewModel) {
+    guard vm.destination == .public else { return }
+    if target == .audio, vm.pendingAudioURL != nil {
+      showingAudioVisualizerPreview = true
+      return
+    }
+    if vm.hasAttachedMediaForReplacementPrompt {
+      pendingMediaReplacement = target
+      return
+    }
+    openSingleMediaTarget(target)
+  }
+
+  func executePendingMediaReplacement(_ target: PendingMediaReplacement, vm: PostComposerViewModel) {
+    let mediaIDs = vm.mediaItems.map(\.id)
+    for id in mediaIDs {
+      vm.removeMediaItem(withId: id)
+    }
+    if let videoID = vm.videoItem?.id {
+      vm.removeMediaItem(withId: videoID)
+    }
+    if vm.selectedGif != nil {
+      vm.removeSelectedGif()
+    }
+    if vm.pendingAudioURL != nil {
+      vm.removePendingAudio()
+    }
+    pendingMediaReplacement = nil
+    openSingleMediaTarget(target)
+  }
+
+  private func openSingleMediaTarget(_ target: PendingMediaReplacement) {
+    switch target {
+    case .video:
+      videoPickerVisible = true
+    case .gif:
+      showingGifPicker = true
+    case .audio:
+      showingAudioRecorder = true
+    case .recordVideo:
+      activeCameraCaptureMode = .video
+    }
+  }
+
+  func handleCapturedMedia(_ media: CapturedMedia, vm: PostComposerViewModel) {
+    activeCameraCaptureMode = nil
+    switch media {
+    case .photo(let data):
+      vm.ingestCapturedPhoto(data)
+    case .video(let url):
+      Task { @MainActor in
+        await vm.ingestCapturedVideo(url)
+      }
+    }
+  }
+
+  func isThreadEntryNonEmpty(_ entry: ThreadEntry, at index: Int, vm: PostComposerViewModel) -> Bool {
+    if vm.pendingAudioThreadEntryID == entry.id { return true }
+    if index == vm.currentThreadIndex {
+      return !vm.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !vm.mediaItems.isEmpty
+        || vm.videoItem != nil
+        || vm.selectedGif != nil
+        || vm.quotedPost != nil
+        || !vm.outlineTags.isEmpty
+        || vm.selectedEmbedURL != nil
+    }
+    return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !entry.mediaItems.isEmpty
+      || entry.videoItem != nil
+      || entry.selectedGif != nil
+      || entry.quotedPost != nil
+      || entry.draftQuotedPostURI != nil
+      || !entry.outlineTags.isEmpty
+      || !entry.hashtags.isEmpty
+      || entry.selectedEmbedURL != nil
   }
   
   func submitAction(vm: PostComposerViewModel) {

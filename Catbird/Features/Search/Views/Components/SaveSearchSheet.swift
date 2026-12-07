@@ -17,6 +17,7 @@ struct SaveSearchSheet: View {
     
     let query: String
     let filters: SearchFilterState
+    var contentType: ContentType = .top
     let onSave: (String) -> Void
     
     @State private var searchName = ""
@@ -41,6 +42,18 @@ struct SaveSearchSheet: View {
                             .appFont(AppTextRole.body)
                             .foregroundColor(.primary)
                             .lineLimit(1)
+                    }
+
+                    if contentType != .top {
+                        HStack {
+                            Text("Scope")
+                                .appFont(AppTextRole.subheadline)
+                                .foregroundColor(.secondary)
+
+                            Spacer()
+
+                            CatbirdBadge(Text(contentType.localizedTitle), tone: .neutral)
+                        }
                     }
                 } header: {
                     Text("Search Details")

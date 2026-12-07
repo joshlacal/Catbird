@@ -132,25 +132,54 @@ struct ModeratedAccountsSettingsView: View {
 
   let kind: Kind
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @State private var model = ModeratedAccountsModel()
+  @State private var searchText = ""
   @State private var selectedEntry: ModeratedAccountsModel.Entry?
   @State private var showConfirmation = false
+
+  private var trimmedSearch: String {
+    searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var filteredEntries: [ModeratedAccountsModel.Entry] {
+    guard !trimmedSearch.isEmpty else { return model.entries }
+    let needle = trimmedSearch.lowercased()
+    return model.entries.filter { entry in
+      entry.handle.lowercased().contains(needle)
+        || (entry.displayName?.lowercased().contains(needle) ?? false)
+    }
+  }
 
   var body: some View {
     List {
       Section {
-        ForEach(model.entries) { entry in
+        ForEach(filteredEntries) { entry in
           HStack(spacing: Space.md) {
-            CatbirdAvatar(url: entry.avatar, displayName: entry.displayName, handle: entry.handle, size: AvatarSize.md)
-            VStack(alignment: .leading) {
-              if let displayName = entry.displayName, !displayName.isEmpty {
-                Text(displayName)
-                Text(verbatim: "@\(entry.handle)").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
-              } else {
-                Text(verbatim: "@\(entry.handle)")
+            Button {
+              sceneContext?.navigationManager.navigate(to: .profile(entry.did))
+            } label: {
+              HStack(spacing: Space.md) {
+                CatbirdAvatar(url: entry.avatar, displayName: entry.displayName, handle: entry.handle, size: AvatarSize.md)
+                VStack(alignment: .leading) {
+                  if let displayName = entry.displayName, !displayName.isEmpty {
+                    Text(displayName)
+                      .foregroundStyle(.primary)
+                    Text(verbatim: "@\(entry.handle)").appFont(AppTextRole.subheadline).foregroundStyle(.secondary)
+                  } else {
+                    Text(verbatim: "@\(entry.handle)")
+                      .foregroundStyle(.primary)
+                  }
+                }
+                Spacer(minLength: 0)
               }
+              .frame(minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
             }
-            Spacer()
+            .buttonStyle(.plain)
+            .disabled(sceneContext == nil)
+            .accessibilityHint(Text("Opens profile", comment: "Accessibility hint on blocked or muted account row"))
+
             Button(kind.action) { act(on: entry) }
               .buttonStyle(.catbird(.tonal, size: .sm, isLoading: model.removing.contains(entry.did)))
               .disabled(model.isLoading || !model.removing.isEmpty)
@@ -173,9 +202,17 @@ struct ModeratedAccountsSettingsView: View {
         }
       }
     }
+    .searchable(
+      text: $searchText,
+      prompt: kind == .blocked
+        ? String(localized: "Search blocked accounts", comment: "Search placeholder for blocked accounts list")
+        : String(localized: "Search muted accounts", comment: "Search placeholder for muted accounts list")
+    )
     .overlay {
       if model.hasLoaded && model.entries.isEmpty && !model.isLoading && model.errorMessage == nil {
         emptyState
+      } else if !trimmedSearch.isEmpty && filteredEntries.isEmpty && !model.isLoading && model.cursor == nil {
+        ContentUnavailableView.search(text: trimmedSearch)
       }
     }
     .navigationTitle(kind.title)
@@ -195,7 +232,7 @@ struct ModeratedAccountsSettingsView: View {
       Button("Cancel", role: .cancel) { selectedEntry = nil }
     } message: {
       if let entry = selectedEntry {
-        Text("Unblock @\(entry.handle)?", comment: "Confirmation message asking whether to unblock an account by handle.")
+        Text(BlockConfirmation.unblockMessage(handle: entry.handle))
       }
     }
   }

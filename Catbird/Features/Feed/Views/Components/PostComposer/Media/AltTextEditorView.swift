@@ -20,10 +20,13 @@ import FoundationModels
 /// A view for editing the alt text of an image or video
 struct AltTextEditorView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let image: Image
     let imageId: UUID
     let imageData: Data?
+    private let initialAltText: String
     @State private var editedText: String
     let maxLength: Int = 1000
     let onSave: (String, UUID) -> Void
@@ -33,136 +36,134 @@ struct AltTextEditorView: View {
     @State private var isGeneratingAltText = false
     @State private var altTextError: String?
     @State private var showingErrorAlert = false
+    @State private var showingOverwriteConfirmation = false
+    @State private var showingDiscardConfirmation = false
+    @FocusState private var isTextEditorFocused: Bool
+
+    private enum GenerationMergeMode {
+        case replace
+        case append
+    }
 
     init(altText: String, image: Image, imageId: UUID, imageData: Data? = nil, onSave: @escaping (String, UUID) -> Void) {
         self.image = image
         self.imageId = imageId
         self.imageData = imageData
+        self.initialAltText = altText
         self._editedText = State(initialValue: altText)
         self.onSave = onSave
         self._remainingChars = State(initialValue: 1000 - altText.count)
     }
 
+    private var hasUnsavedChanges: Bool {
+        editedText != initialAltText
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                // Image preview
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxHeight: 220)
-                    .cornerRadius(12)
-                    .padding(.horizontal)
+            ScrollView {
+                VStack(spacing: Space.lg) {
+                    // Image preview (compacts while keyboard is open so text editor stays unobstructed)
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxHeight: isTextEditorFocused ? 112 : 220)
+                        .catbirdClip(.md)
+                        .padding(.horizontal, Space.lg)
+                        .catbirdAnimation(Motion.enter, value: isTextEditorFocused)
 
-                // Alt text guidance and actions
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Add a description for people who can't see this content")
-                        .appFont(AppTextRole.headline)
-                        .foregroundStyle(.primary)
+                    // Alt text guidance and actions
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Text("Add a description for people who can't see this content")
+                            .appFont(AppTextRole.headline)
+                            .foregroundStyle(theme.text(.primary))
 
-                    Text("Good descriptions are concise, accurate, and focus on what’s important in the image or video.")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
+                        Text("Good descriptions are concise, accurate, and focus on what’s important in the image or video.")
+                            .appFont(AppTextRole.subheadline)
+                            .foregroundStyle(theme.text(.secondary))
 
-                    // Action buttons (only show if we have image data)
-                    if imageData != nil {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                #if canImport(FoundationModels)
-                                if #available(iOS 26.0, macOS 26.0, *) {
-                                  if isAltTextModelAvailable {
+                        // Action buttons (only show if we have image data)
+                        if imageData != nil {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: Space.sm) {
+                                    #if canImport(FoundationModels)
+                                    if #available(iOS 26.0, macOS 26.0, *) {
+                                      if isAltTextModelAvailable {
+                                        Button(action: {
+                                            requestAltTextGeneration()
+                                        }) {
+                                            HStack(spacing: Space.xs) {
+                                                Image(systemName: "sparkles")
+                                                Text(isGeneratingAltText ? "Generating…" : "Generate Alt Text")
+                                            }
+                                        }
+                                        .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isGeneratingAltText))
+                                        .disabled(isGeneratingAltText)
+                                        .accessibilityLabel("Generate Alt Text with Apple Intelligence")
+                                      }
+                                    }
+                                    #endif
+
                                     Button(action: {
-                                        generateAltTextAction()
+                                        isTextEditorFocused = false
+                                        showingOCRSelection = true
                                     }) {
                                         HStack(spacing: Space.xs) {
-                                            Image(systemName: "sparkles")
-                                            Text(isGeneratingAltText ? "Generating…" : "Generate Alt Text")
+                                            Image(systemName: "doc.text.viewfinder")
+                                            Text("Select Text from Image")
                                         }
                                     }
-                                    .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isGeneratingAltText))
-                                    .accessibilityLabel("Generate Alt Text with Apple Intelligence")
-                                  }
+                                    .buttonStyle(.catbird(.tonal, size: .sm))
+                                    .disabled(isGeneratingAltText)
+                                    .accessibilityLabel("Select text from image using OCR")
                                 }
-                                #endif
-
-                                Button(action: {
-                                    showingOCRSelection = true
-                                }) {
-                                    HStack(spacing: Space.xs) {
-                                        Image(systemName: "doc.text.viewfinder")
-                                        Text("Select Text from Image")
-                                    }
-                                }
-                                .buttonStyle(.catbird(.tonal, size: .sm))
-                                .disabled(isGeneratingAltText)
-                                .accessibilityLabel("Select text from image using OCR")
                             }
+                            .padding(.top, Space.xs)
                         }
-                        .padding(.top, 4)
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.lg)
 
-                // Text editor
-                VStack(alignment: .trailing) {
-                    TextField("Describe this content…", text: $editedText, axis: .vertical)
-                        .padding()
-                        .background(Color(platformColor: PlatformColor.platformSystemGray6))
-                        .cornerRadius(12)
-                        .frame(minHeight: 100, maxHeight: 150)
-                        .onChange(of: editedText) { _, newValue in
-                            remainingChars = maxLength - newValue.count
-
-                            // Truncate if over limit
-                            if newValue.count > maxLength {
-                                editedText = String(newValue.prefix(maxLength))
+                    // Text editor
+                    VStack(alignment: .trailing, spacing: Space.xs) {
+                        TextField("Describe this content…", text: $editedText, axis: .vertical)
+                            .appFont(AppTextRole.body)
+                            .focused($isTextEditorFocused)
+                            .padding(Space.lg)
+                            .background(theme.surface(.elevated), in: Radius.md.shape)
+                            .frame(minHeight: 120, alignment: .topLeading)
+                            .onChange(of: editedText) { _, newValue in
+                                if newValue.count > maxLength {
+                                    editedText = String(newValue.prefix(maxLength))
+                                }
+                                remainingChars = maxLength - editedText.count
                             }
-                        }
 
-                    // Character count
-                    Text("\(remainingChars) characters remaining", comment: "Remaining character count in media alt text editor")
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(remainingChars < 50 ? .orange : .secondary)
-                        .padding(.trailing, 4)
+                        // Character count
+                        Text("\(remainingChars) characters remaining", comment: "Remaining character count in media alt text editor")
+                            .appFont(AppTextRole.caption)
+                            .foregroundStyle(remainingChars < 50 ? theme.semantic(.warning) : theme.text(.secondary))
+                            .padding(.trailing, Space.xs)
+                    }
+                    .padding(.horizontal, Space.lg)
                 }
-                .padding(.horizontal)
-
-                Spacer()
+                .padding(.vertical, Space.lg)
             }
-            .padding(.vertical)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Edit Description")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+            .modifier(AltTextInlineTitleModifier())
+            .interactiveDismissDisabled(hasUnsavedChanges || isGeneratingAltText)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") {
-                        dismiss()
+                        if hasUnsavedChanges {
+                            showingDiscardConfirmation = true
+                        } else {
+                            dismiss()
+                        }
                     }
                     .disabled(isGeneratingAltText)
                 }
-
-                #if canImport(FoundationModels)
-                if #available(iOS 26.0, macOS 26.0, *) {
-                    if imageData != nil && isAltTextModelAvailable {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                generateAltTextAction()
-                            } label: {
-                                if isGeneratingAltText {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Label("Generate Alt Text", systemImage: "sparkles")
-                                }
-                            }
-                            .disabled(isGeneratingAltText)
-                            .accessibilityLabel("Generate Alt Text with Apple Intelligence")
-                        }
-                    }
-                }
-                #endif
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -176,16 +177,44 @@ struct AltTextEditorView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Description editor")
-            .sheet(isPresented: $showingOCRSelection) {
-                if let imageData = imageData {
+            .navigationDestination(isPresented: $showingOCRSelection) {
+                if let imageData {
                     OCRTextSelectionView(
                         image: image,
                         imageData: imageData,
+                        isPushedInNavigationStack: true,
                         onTextSelected: { selectedText in
                             insertOCRText(selectedText)
                         }
                     )
                 }
+            }
+            .confirmationDialog(
+                "Replace Existing Description?",
+                isPresented: $showingOverwriteConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Replace Description", role: .destructive) {
+                    generateAltTextAction(mode: .replace)
+                }
+                Button("Append to Description") {
+                    generateAltTextAction(mode: .append)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You already have alt text entered. Choose whether to replace it or append the generated description.")
+            }
+            .confirmationDialog(
+                "Discard Description Changes?",
+                isPresented: $showingDiscardConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Discard Changes", role: .destructive) {
+                    dismiss()
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("Your unsaved changes to this description will be lost.")
             }
             .alert("Couldn’t Generate Alt Text", isPresented: $showingErrorAlert) {
                 Button("OK", role: .cancel) {}
@@ -196,6 +225,14 @@ struct AltTextEditorView: View {
                     Text("Failed to generate alt text.")
                 }
             }
+        }
+    }
+
+    private func requestAltTextGeneration() {
+        if !editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            showingOverwriteConfirmation = true
+        } else {
+            generateAltTextAction(mode: .replace)
         }
     }
 
@@ -226,7 +263,7 @@ struct AltTextEditorView: View {
     }
     #endif
 
-    private func generateAltTextAction() {
+    private func generateAltTextAction(mode: GenerationMergeMode = .replace) {
         guard let imageData = imageData else { return }
         #if canImport(UIKit)
         guard let uiImage = UIImage(data: imageData) else { return }
@@ -241,10 +278,18 @@ struct AltTextEditorView: View {
             do {
                 let generated = try await generateAltText(for: uiImage)
                 await MainActor.run {
-                    if generated.count > maxLength {
-                        self.editedText = String(generated.prefix(maxLength))
+                    let combined: String
+                    switch mode {
+                    case .replace:
+                        combined = generated
+                    case .append:
+                        let trimmed = self.editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        combined = trimmed.isEmpty ? generated : "\(trimmed) \(generated)"
+                    }
+                    if combined.count > maxLength {
+                        self.editedText = String(combined.prefix(maxLength))
                     } else {
-                        self.editedText = generated
+                        self.editedText = combined
                     }
                     self.remainingChars = maxLength - self.editedText.count
                     self.isGeneratingAltText = false
@@ -262,6 +307,16 @@ struct AltTextEditorView: View {
     /// Generates accessible alt text for the provided image using on-device Apple Intelligence.
     func generateAltText(for image: UIImage) async throws -> String {
         try await AltTextGeneratorService.shared.generateAltText(for: image)
+    }
+}
+
+private struct AltTextInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 

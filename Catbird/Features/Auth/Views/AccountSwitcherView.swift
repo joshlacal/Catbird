@@ -59,14 +59,12 @@ struct AccountSwitcherView: View {
   // MARK: - State
   @State private var accounts: [AccountViewModel] = []
   @State private var isAddingAccount = false
-  @State private var newAccountHandle = ""
   @State private var error: String?
   @State private var isLoading = false
   @State private var isSwitchingAccount = false
   @State private var showConfirmRemove: AccountViewModel?
+  @State private var showConfirmSignOut: AccountViewModel?
 
-  @State private var validationError: String?
-  @State private var showInvalidAnimation = false
   @State private var authenticationCancelled = false
   @State private var reauthenticatedTargetDID: String?
 
@@ -133,6 +131,13 @@ struct AccountSwitcherView: View {
           actions: removeAccountAlertActions,
           message: removeAccountAlertMessage
         )
+        .alert(
+          "Sign Out",
+          isPresented: showConfirmSignOutBinding,
+          presenting: showConfirmSignOut,
+          actions: signOutAccountAlertActions,
+          message: signOutAccountAlertMessage
+        )
         .onChange(of: appStateManager.authentication.state, handleAuthStateChange)
         .onChange(of: appStateManager.lifecycle.appState?.pendingReauthenticationRequest, handleReauthRequestChange)
         .onChange(of: isAddingAccount, handleIsAddingAccountChange)
@@ -162,6 +167,13 @@ struct AccountSwitcherView: View {
     Binding(
       get: { showConfirmRemove != nil },
       set: { if !$0 { showConfirmRemove = nil } }
+    )
+  }
+
+  private var showConfirmSignOutBinding: Binding<Bool> {
+    Binding(
+      get: { showConfirmSignOut != nil },
+      set: { if !$0 { showConfirmSignOut = nil } }
     )
   }
 
@@ -239,6 +251,26 @@ struct AccountSwitcherView: View {
     )
   }
 
+  @ViewBuilder
+  private func signOutAccountAlertActions(_ account: AccountViewModel) -> some View {
+    Button("Sign Out", role: .destructive) {
+      Task {
+        await signOutActiveAccount()
+      }
+    }
+    Button("Cancel", role: .cancel) {
+      showConfirmSignOut = nil
+    }
+  }
+
+  @ViewBuilder
+  private func signOutAccountAlertMessage(_ account: AccountViewModel) -> some View {
+    Text(
+      "Sign out of @\(account.handle)? You can sign back in anytime.",
+      comment: "Confirmation alert message when signing out of the active account from the account switcher. Placeholder is the account handle."
+    )
+  }
+
   // MARK: - onChange Handlers
 
   private func handleAuthStateChange(_ oldValue: AuthState, _ newValue: AuthState) {
@@ -287,11 +319,20 @@ struct AccountSwitcherView: View {
   private var accountsContentView: some View {
     Group {
       if accounts.isEmpty {
-        ContentUnavailableView(
-          "No Accounts",
-          systemImage: "person.crop.circle.badge.exclamationmark",
-          description: Text("You haven’t added any Bluesky accounts yet.")
-        )
+        ContentUnavailableView {
+          Label("No Accounts", systemImage: "person.crop.circle.badge.exclamationmark")
+        } description: {
+          Text("You haven’t added any Bluesky accounts yet.")
+        } actions: {
+          Button {
+            isAddingAccount = true
+          } label: {
+            Label("Add Account", systemImage: "person.crop.circle.badge.plus")
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+          .disabled(isSwitchingAccount)
+          .accessibilityIdentifier("accountSwitcher.empty.addAccount")
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         List {
@@ -305,10 +346,18 @@ struct AccountSwitcherView: View {
                 await saveAccountOrder()
               }
             }
-          } header: {
-//            Text("Your Accounts")
           } footer: {
             Text("You can add multiple Bluesky accounts and quickly switch between them. Drag to reorder.")
+          }
+
+          Section {
+            Button {
+              isAddingAccount = true
+            } label: {
+              Label("Add Account", systemImage: "person.crop.circle.badge.plus")
+            }
+            .disabled(isSwitchingAccount)
+            .accessibilityIdentifier("accountSwitcher.addAccount")
           }
 
           if let errorMessage = error {
@@ -331,9 +380,6 @@ struct AccountSwitcherView: View {
             }
           }
         }
-        #if os(iOS)
-        // Do not force edit mode; swipe actions remain available when not editing
-        #endif
       }
     }
   }
@@ -358,6 +404,29 @@ struct AccountSwitcherView: View {
           showConfirmRemove = account
         } label: {
           Label("Remove", systemImage: "person.crop.circle.badge.minus")
+        }
+      }
+    }
+    .contextMenu {
+      if account.isActive {
+        Button(role: .destructive) {
+          showConfirmSignOut = account
+        } label: {
+          Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+      } else {
+        Button {
+          Task {
+            await switchToAccount(account)
+          }
+        } label: {
+          Label("Switch Account", systemImage: "arrow.left.arrow.right")
+        }
+
+        Button(role: .destructive) {
+          showConfirmRemove = account
+        } label: {
+          Label("Remove Account", systemImage: "person.crop.circle.badge.minus")
         }
       }
     }
@@ -394,126 +463,6 @@ struct AccountSwitcherView: View {
     }
     .padding(.vertical, 4)
     .contentShape(Rectangle())
-  }
-
-  // MARK: - Add Account Sheet
-
-  private var addAccountSheet: some View {
-    NavigationStack {
-      VStack(spacing: 24) {
-        // Header
-        VStack(spacing: 16) {
-          Image(systemName: "person.crop.circle.badge.plus")
-            .appFont(size: 50)
-            .foregroundStyle(.tint)
-            .padding()
-
-          Text("Add Bluesky Account")
-            .appFont(AppTextRole.title2)
-
-          Text("Enter your Bluesky handle to sign in to another account.")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal)
-        }
-        .padding(.top)
-
-        // Input form
-        VStack(spacing: 16) {
-          Group {
-            #if os(iOS)
-            ValidatingTextField(
-              text: $newAccountHandle,
-              prompt: "username.bsky.social",
-              icon: "at",
-              validationError: validationError,
-              isDisabled: isLoading,
-              keyboardType: .emailAddress,
-              submitLabel: .go,
-              onSubmit: {
-                addNewAccount()
-              }
-            )
-            #elseif os(macOS)
-            ValidatingTextField(
-              text: $newAccountHandle,
-              prompt: "username.bsky.social",
-              icon: "at",
-              validationError: validationError,
-              isDisabled: isLoading,
-              submitLabel: .go,
-              onSubmit: {
-                addNewAccount()
-              }
-            )
-            #endif
-          }
-          .shake(animatableParameter: showInvalidAnimation, appSettings: appStateManager.lifecycle.appState?.appSettings ?? AppSettings())
-
-          if isLoading {
-            HStack(spacing: 12) {
-              ProgressView()
-                .controlSize(.small)
-
-              Text("Signing in…")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(Color(.quaternarySystemFill))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-          } else {
-            Button {
-              addNewAccount()
-            } label: {
-              Text("Add Account")
-            }
-            .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-            .disabled(newAccountHandle.isEmpty)
-          }
-        }
-        .padding(.horizontal)
-
-        // Canceled auth toast
-        if authenticationCancelled {
-          HStack {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundStyle(.secondary)
-            Text("Sign-in canceled")
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 8)
-          .background(Color.systemBackground.opacity(0.8))
-          .clipShape(Capsule())
-          .shadow(color: .black.opacity(0.1), radius: 1, x: 0, y: 1)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .onAppear {
-            // Reset the canceled state after a few seconds
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-              withAnimation {
-                authenticationCancelled = false
-              }
-            }
-          }
-        }
-
-        Spacer()
-      }
-  #if os(iOS)
-      .toolbarTitleDisplayMode(.inline)
-  #endif
-      .toolbar {
-        ToolbarItem(placement: .primaryAction) {
-          Button("Cancel", systemImage: "xmark") {
-            isAddingAccount = false
-          }
-        }
-      }
-    }
   }
 
   // MARK: - Data Methods
@@ -644,157 +593,22 @@ struct AccountSwitcherView: View {
       }
     }
 
-  private func removeAccount(_ account: AuthenticationManager.AccountInfo) async {
-    isLoading = true
-    defer { isLoading = false }
-
-    do {
-      try await appStateManager.authentication.removeAccount(did: account.did)
-      // Refresh account list
+    @MainActor
+    private func signOutActiveAccount() async {
+      guard !isSwitchingAccount else { return }
+      isSwitchingAccount = true
+      isLoading = true
+      error = nil
+      defer {
+        isSwitchingAccount = false
+        isLoading = false
+      }
+      await appStateManager.logout(isManual: true)
       await loadAccounts()
-    } catch {
-      logger.error("Failed to remove account \(account.did): \(error.localizedDescription)")
-      self.error = String(
-        localized: "Couldn’t remove this account. Try again.",
-        comment: "Error when removing an account from the switcher fails."
-      )
-    }
-  }
-
-  private func addNewAccount() {
-    // Validate handle format
-    guard validateHandle(newAccountHandle) else {
-      return
-    }
-
-    // Start authentication process
-    Task {
-      await startAddAccount()
-    }
-  }
-
-  private func validateHandle(_ handle: String) -> Bool {
-    let trimmedHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
-
-    // Simple validation - must contain a dot or @ symbol
-    guard trimmedHandle.contains(".") || trimmedHandle.contains("@") else {
-      logger.warning("Invalid handle format: \(trimmedHandle)")
-      validationError = String(
-        localized: "Please include a domain (example.bsky.social)",
-        comment: "Validation error when handle is missing a domain."
-      )
-      showInvalidAnimation = true
-      // Reset animation flag after a delay
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-        showInvalidAnimation = false
+      if showsDismissButton {
+        dismiss()
       }
-      return false
     }
-
-    // Clear validation error
-    validationError = nil
-    return true
-  }
-
-  private func startAddAccount() async {
-    logger.info("Starting add account flow for handle: \(newAccountHandle)")
-
-    // Update state
-    isLoading = true
-    error = nil
-
-    // Clean up handle - remove @ prefix and whitespace
-    let cleanHandle = newAccountHandle.trimmingCharacters(in: .whitespacesAndNewlines)
-      .replacingOccurrences(of: "@", with: "")
-
-    do {
-      // Get auth URL
-      let authURL = try await appStateManager.authentication.addAccount(handle: cleanHandle)
-      logger.debug("Auth URL generated for new account")
-
-      // Open web authentication session with timeout
-      do {
-        logger.info("Opening ASWebAuthenticationSession...")
-        
-        let callbackURL: URL = try await withThrowingTaskGroup(of: URL.self) { group in
-          // Main authentication task
-          group.addTask {
-            if #available(iOS 17.4, *) {
-              return try await self.webAuthenticationSession.authenticate(
-                using: authURL,
-                callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                preferredBrowserSession: .shared,
-                additionalHeaderFields: [:]
-              )
-            } else {
-              // Fallback on earlier versions - use the actual authURL
-              return try await self.webAuthenticationSession.authenticate(
-                using: authURL,
-                callbackURLScheme: "catbird",
-                preferredBrowserSession: .shared
-              )
-            }
-          }
-          
-          // Timeout task (2 minutes)
-          group.addTask {
-            try await Task.sleep(nanoseconds: 120_000_000_000) // 120 seconds
-            throw AuthError.timeout
-          }
-          
-          // Return the first result (either callback or timeout)
-          guard let result = try await group.next() else {
-            throw AuthError.unknown(NSError(domain: "Authentication", code: -1, userInfo: [NSLocalizedDescriptionKey: "Authentication failed"]))
-          }
-          
-          group.cancelAll()
-          return result
-        }
-
-        logger.info("Authentication session completed successfully")
-        logger.debug("OAuth callback received")
-
-        // Process callback
-        try await appStateManager.authentication.handleGatewayCallback(callbackURL)
-
-        // Success - close add account sheet
-        isAddingAccount = false
-
-        // Refresh account list
-        await loadAccounts()
-      } catch _ as ASWebAuthenticationSessionError {
-        await appStateManager.authentication.cancelGatewayOAuthFlow()
-        // User cancelled authentication
-        logger.notice("Authentication was cancelled by user")
-        authenticationCancelled = true
-        isLoading = false
-      } catch is CancellationError {
-        // Task was cancelled (e.g., auth state changed to authenticated
-        // before this task finished cleanup) — not a real error
-        logger.notice("Authentication task cancelled (auth may have already succeeded)")
-        isLoading = false
-      } catch {
-        // Other authentication errors (including timeout)
-        logger.error("Authentication error: \(error.localizedDescription)")
-
-        if case AuthError.timeout = error {
-          self.error = String(
-            localized: "Signing in took too long. Try again.",
-            comment: "Error shown when browser sign-in times out."
-          )
-        } else {
-          self.error = AuthenticationManager.userFacingMessage(for: error)
-        }
-        isLoading = false
-      }
-
-    } catch {
-      // Error starting login flow
-      logger.error("Error starting add account: \(error.localizedDescription)")
-      self.error = AuthenticationManager.userFacingMessage(for: error)
-      isLoading = false
-    }
-  }
 
   private func finishReauthenticationIfReady() {
     guard composerTransfer == nil,
@@ -839,16 +653,6 @@ struct AccountSwitcherView: View {
       authenticationCancelled = true
     case .failed(let message):
       error = message
-    }
-  }
-
-  private func cancelPendingAttemptBeforeCallback() async {
-    await appStateManager.authentication.cancelGatewayOAuthFlow()
-  }
-
-  private func cancelAuthenticationTaskAndPendingAttempt() {
-    Task { @MainActor in
-      await cancelPendingAttemptBeforeCallback()
     }
   }
 }

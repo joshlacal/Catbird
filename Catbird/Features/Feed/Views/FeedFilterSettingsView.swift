@@ -126,6 +126,26 @@ struct FeedFilterSettingsView: View {
       }
       Section {
         NavigationLink {
+          MuteWordsSettingsView()
+        } label: {
+          let count = mutedWordCount
+          SettingsNavigationRow(
+            title: "Muted Words & Tags",
+            summary: count == 0
+              ? String(localized: "No muted words or tags", comment: "Summary when no muted words are configured")
+              : String(
+                localized: "\(count) muted words or tags",
+                comment: "Summary count of muted words and tags — variable is the count"
+              ),
+            systemImage: "text.badge.minus",
+            family: .moderation
+          )
+        }
+      } header: { FeedSettingsSourceHeader(title: "Muted Words", source: .synced) } footer: {
+        Text("Hide posts containing specific words, phrases, or hashtags across your feeds.")
+      }
+      Section {
+        NavigationLink {
           LanguageSettingsView(initialFocus: .init(rawValue: "languages.hideOtherLanguages"))
         } label: {
           SettingsNavigationRow(title: "Reading Languages", summary: languageSummary, systemImage: "character.bubble", family: .language)
@@ -204,6 +224,9 @@ struct FeedFilterSettingsView: View {
     default:
       return String(localized: "Show Posts", comment: "Fallback confirmation button to show hidden posts again")
     }
+  }
+  private var mutedWordCount: Int {
+    (try? appState.preferencesManager.getLocalPreferences())?.mutedWords.count ?? 0
   }
   private var languageSummary: String {
     appState.appSettings.hideNonPreferredLanguages || appState.feedFilterSettings.isFilterEnabled(name: "Filter by Language")

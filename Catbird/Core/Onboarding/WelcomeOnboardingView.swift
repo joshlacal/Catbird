@@ -104,7 +104,7 @@ public struct WelcomeOnboardingView: View {
               .disabled(sceneViewModel?.isCommitting == true)
               .accessibilityIdentifier("onboarding.replay.close")
             }
-          } else if currentStep > 0 {
+          } else if currentStep == 1 {
             ToolbarItem(placement: .confirmationAction) {
               Button("Skip") {
                 finishOnboarding()
@@ -499,7 +499,7 @@ struct WelcomeOnboardingSheetsModifier: ViewModifier {
           get: { viewModel?.isShowingTasteTuneSheet ?? false },
           set: { presented in
             if !presented, let vm = viewModel, vm.isShowingTasteTuneSheet {
-              Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+              vm.cancelOptionalTasteTuneSheet()
             }
           }
         )
@@ -516,9 +516,9 @@ struct WelcomeOnboardingSheetsModifier: ViewModifier {
             .navigationTitle(Text("Feed Pace & Filters", comment: "Modal sheet title for optional feed pace and repost filters."))
             .modifier(WelcomeInlineToolbarTitleModifier())
             .catbirdSheetToolbar(
-              cancelTitle: "Close",
+              cancelTitle: "Cancel",
               onCancel: {
-                Task { await vm.closeOptionalTasteTuneSheetAndRefresh() }
+                vm.cancelOptionalTasteTuneSheet()
               },
               confirmTitle: "Apply",
               onConfirm: {

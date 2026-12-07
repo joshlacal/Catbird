@@ -90,6 +90,12 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     subsystem: "blue.catbird", category: "ThreadViewController")
 
   // MARK: - UI Components
+    private lazy var refreshControl: UIRefreshControl = {
+        let control = UIRefreshControl()
+        control.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
+        return control
+    }()
+
     private lazy var collectionView: UICollectionView = {
         let layout = createCompositionalLayout()
         let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -97,6 +103,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.showsVerticalScrollIndicator = true
         collectionView.prefetchDataSource = self
+        collectionView.refreshControl = refreshControl
         // Lets UI tests (CatbirdPerfTests.testThreadOpen) find the thread; revealContent()
         // marks it revealed.
         collectionView.accessibilityIdentifier = "thread.collectionView"
@@ -725,6 +732,9 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     defer {
       if self.loadGeneration == thisGeneration {
         self.pendingLoadTask = nil
+        if self.refreshControl.isRefreshing {
+          self.refreshControl.endRefreshing()
+        }
       }
     }
 
@@ -1167,7 +1177,11 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   private func setupComposePrompt(with post: AppBskyFeedDefs.PostView) {
-    let promptView = ThreadComposePrompt(post: post, appState: appState)
+    let promptView = ThreadComposePrompt(
+      post: post,
+      appState: appState,
+      visibilityContext: visibilityContext
+    )
       .applyAppStateEnvironment(appState)
       .environment(sceneContext)
 
@@ -2212,6 +2226,10 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     return threadItemsByID[parentUri].map { $0.depth > 0 } ?? false
   }
   
+  @objc private func handlePullToRefresh() {
+    reloadThread()
+  }
+
   /// Reload the thread to pick up new content
   private func reloadThread() {
     controllerLogger.info("Reloading thread due to state invalidation")

@@ -20,8 +20,62 @@ struct MacOSChatSidebar: View {
   var onNewConversation: () -> Void = {}
   var onRefresh: () -> Void = {}
   @State private var deviceApproval = DeviceApprovalModel()
+  @State private var preselectedRecipient: NewConversationRecipient?
+  @State private var pendingLeaveConfirmation: LeaveConfirmation?
+  @State private var dismissedSpacesNoticeKey: String?
+
+  private enum LeaveConfirmation: Identifiable {
+    case bluesky(ChatBskyConvoDefs.ConvoView, isOwnedGroup: Bool)
+    case mls(MLSConversationModel)
+
+    var id: String {
+      switch self {
+      case .bluesky(let convo, _): return "bsky:\(convo.id)"
+      case .mls(let convo): return "mls:\(convo.conversationID)"
+      }
+    }
+
+    var title: String {
+      switch self {
+      case .bluesky(_, let isOwnedGroup):
+        return isOwnedGroup
+          ? String(localized: "Lock & Leave Group?", comment: "Confirmation alert title for macOS Bluesky group owner leaving")
+          : String(localized: "Leave Conversation?", comment: "Confirmation alert title for leaving a Bluesky DM on macOS")
+      case .mls:
+        return String(localized: "Leave Encrypted Chat?", comment: "Confirmation alert title for leaving an encrypted chat on macOS")
+      }
+    }
+
+    var confirmButtonTitle: String {
+      switch self {
+      case .bluesky(_, let isOwnedGroup):
+        return isOwnedGroup
+          ? String(localized: "Lock & Leave", comment: "Destructive action locking and leaving a Bluesky group on macOS")
+          : String(localized: "Leave", comment: "Destructive action leaving a Bluesky conversation on macOS")
+      case .mls:
+        return String(localized: "Leave", comment: "Destructive action leaving an encrypted conversation on macOS")
+      }
+    }
+
+    var message: String {
+      switch self {
+      case .bluesky(_, let isOwnedGroup):
+        return isOwnedGroup
+          ? String(localized: "As the owner, you must lock this group before leaving. Your messages will be deleted for you, but not for the other participants.", comment: "Confirmation message for macOS Bluesky group owner leaving")
+          : String(localized: "The conversation will be removed from your list. Your messages will be deleted for you, but not for the other participants.", comment: "Confirmation message for leaving a Bluesky DM on macOS")
+      case .mls:
+        return String(localized: "You will stop receiving new encrypted messages in this conversation on this account.", comment: "Confirmation message for leaving an encrypted conversation on macOS")
+      }
+    }
+  }
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSChatSidebar")
+
+  private var filteredUnifiedConversations: [UnifiedConversation] {
+    coordinator.conversations.filter {
+      $0.matchesSearch(searchText, currentUserDID: appState.userDID)
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -32,6 +86,32 @@ struct MacOSChatSidebar: View {
         if !searchText.isEmpty {
           searchResultsContent
         } else {
+          if appState.isMLSRuntimeAllowed,
+             let eligibility = appState.spacesEligibility,
+             !eligibility.eligible,
+             !isSpacesNoticeDismissed(for: eligibility) {
+            Section {
+              MLSSpacesNoticeCard(
+                eligibility: eligibility,
+                onReauthorizeScopes: { present in
+                  await appState.reauthorizeSpacesForMLS(present: present)
+                },
+                onTurnOffEncryptedChat: {
+                  do {
+                    try await appState.optOutOfMLSChat()
+                    return nil
+                  } catch {
+                    return ChatFailureMessage.text(for: error, context: .turnOffEncryptedChat)
+                  }
+                },
+                onDismiss: {
+                  dismissSpacesNotice(for: eligibility)
+                }
+              )
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+            }
+          }
           if appState.isMLSRuntimeAllowed, deviceApproval.copy != nil {
             Section {
               DeviceApprovalCard(model: deviceApproval)
@@ -65,6 +145,30 @@ struct MacOSChatSidebar: View {
       }
     }
     .background(theme.surface(.canvas))
+    .sheet(item: $preselectedRecipient) { recipient in
+      PlatformAgeProtectedContent(operation: .directMessaging) {
+        NewConversationView(preselectedRecipient: recipient)
+      }
+      .frame(minWidth: 460, minHeight: 500)
+    }
+    .alert(
+      pendingLeaveConfirmation?.title ?? "",
+      isPresented: Binding(
+        get: { pendingLeaveConfirmation != nil },
+        set: { if !$0 { pendingLeaveConfirmation = nil } }
+      ),
+      presenting: pendingLeaveConfirmation
+    ) { confirmation in
+      Button("Cancel", role: .cancel) {
+        pendingLeaveConfirmation = nil
+      }
+      Button(confirmation.confirmButtonTitle, role: .destructive) {
+        pendingLeaveConfirmation = nil
+        performLeave(confirmation)
+      }
+    } message: { confirmation in
+      Text(confirmation.message)
+    }
   }
 
   // MARK: - Column Header & Search
@@ -143,6 +247,9 @@ struct MacOSChatSidebar: View {
 
   @ViewBuilder
   private var conversationListContent: some View {
+    MessageRequestsInboxRow()
+      .listRowBackground(Color.clear)
+
     ForEach(coordinator.conversations) { item in
       MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)
         .tag(item.id)
@@ -214,23 +321,23 @@ struct MacOSChatSidebar: View {
       }
     }
 
-    if !appState.chatManager.filteredConversations.isEmpty {
+    if !filteredUnifiedConversations.isEmpty {
       Section("Conversations") {
-        ForEach(appState.chatManager.filteredConversations) { convo in
+        ForEach(filteredUnifiedConversations) { item in
           MacOSUnifiedConversationRow(
-            item: .bluesky(convo),
+            item: item,
             currentUserDID: appState.userDID
           )
-          .tag(convo.id)
-          .listRowBackground(selectedConvoId == convo.id ? theme.surface(.elevated) : Color.clear)
+          .tag(item.id)
+          .listRowBackground(selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
           .contextMenu {
-            conversationContextMenu(for: .bluesky(convo))
+            conversationContextMenu(for: item)
           }
         }
       }
     }
 
-    if appState.chatManager.filteredProfiles.isEmpty && appState.chatManager.filteredConversations.isEmpty {
+    if appState.chatManager.filteredProfiles.isEmpty && filteredUnifiedConversations.isEmpty {
       Text("No matching conversations or contacts")
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
@@ -258,11 +365,17 @@ struct MacOSChatSidebar: View {
         }
       }
       Divider()
-      Button("Leave Conversation", role: .destructive) {
-        Task { await appState.chatManager.leaveConversation(convoId: convo.id) }
+      let isOwnedGroup = convo.isOwnedGroupConversation(currentUserDID: appState.userDID)
+      Button(isOwnedGroup ? "Lock & Leave Group…" : "Leave Conversation…", role: .destructive) {
+        pendingLeaveConfirmation = .bluesky(convo, isOwnedGroup: isOwnedGroup)
       }
 
-    case .mls(let convo, _, _, _, _, _):
+    case .mls(let convo, _, let unreadCount, _, _, _):
+      Button("Mark as Read") {
+        markMLSConversationAsRead(convo)
+      }
+      .disabled(unreadCount == 0)
+
       if convo.isMuted {
         Button("Unmute") {
           toggleMLSMute(convo)
@@ -273,8 +386,8 @@ struct MacOSChatSidebar: View {
         }
       }
       Divider()
-      Button("Leave Group", role: .destructive) {
-        leaveMLSConversation(convo)
+      Button("Leave Conversation…", role: .destructive) {
+        pendingLeaveConfirmation = .mls(convo)
       }
     }
   }
@@ -288,9 +401,116 @@ struct MacOSChatSidebar: View {
   }
 
   private func startConversation(with profile: ChatBskyActorDefs.ProfileViewBasic) {
+    let targetDID = profile.did.didString()
+    let viewerDID = appState.userDID
+    let recipient = NewConversationRecipient(
+      did: targetDID,
+      handle: profile.handle.description,
+      displayName: profile.displayName,
+      avatarURL: profile.finalAvatarURL()
+    )
+    Task { @MainActor in
+      let existingBluesky = await appState.chatManager.existingProfileConversation(
+        with: targetDID,
+        expectedViewerDID: viewerDID
+      )
+      let existingEncrypted = await ExistingConversationFinder.encryptedDirect(
+        with: targetDID,
+        appState: appState
+      )
+      guard appState.userDID == viewerDID else { return }
+
+      let destination = ChatEntryRouter.destination(
+        for: recipient,
+        bluesky: ExistingConversationFinder.blueskyDirect(existingBluesky),
+        encrypted: existingEncrypted
+      )
+      searchText = ""
+      switch destination {
+      case .bluesky(let convoID):
+        selectedConvoId = convoID
+      case .encrypted(let convoID):
+        ExistingConversationFinder.revealIfHidden(convoID, accountDID: viewerDID)
+        selectedConvoId = convoID
+      case .newConversation(let newRecipient):
+        preselectedRecipient = newRecipient
+      }
+    }
+  }
+
+  private func performLeave(_ confirmation: LeaveConfirmation) {
+    switch confirmation {
+    case .bluesky(let convo, let isOwnedGroup):
+      Task {
+        let didLeave: Bool
+        if isOwnedGroup {
+          didLeave = await appState.chatManager.lockAndLeaveConversation(convoId: convo.id)
+        } else {
+          didLeave = await appState.chatManager.leaveConversation(convoId: convo.id) == .success
+        }
+        guard didLeave else { return }
+        await MainActor.run {
+          if selectedConvoId == convo.id {
+            selectedConvoId = nil
+          }
+        }
+      }
+    case .mls(let convo):
+      leaveMLSConversation(convo)
+    }
+  }
+
+  private func spacesNoticeKey(for eligibility: SpacesEligibilityStatus) -> String {
+    let reason: String
+    switch eligibility.reason {
+    case .pdsDoesNotSupportSpaces: reason = "unsupportedPDS"
+    case .missingOAuthScopes: reason = "missingScopes"
+    case .available: reason = "available"
+    }
+    return "mls.spacesNoticeDismissed.\(appState.userDID.lowercased()).\(reason)"
+  }
+
+  private func isSpacesNoticeDismissed(for eligibility: SpacesEligibilityStatus) -> Bool {
+    let key = spacesNoticeKey(for: eligibility)
+    return dismissedSpacesNoticeKey == key || UserDefaults.standard.bool(forKey: key)
+  }
+
+  private func dismissSpacesNotice(for eligibility: SpacesEligibilityStatus) {
+    let key = spacesNoticeKey(for: eligibility)
+    dismissedSpacesNoticeKey = key
+    UserDefaults.standard.set(true, forKey: key)
+  }
+
+  private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
+    let convoID = conversation.conversationID
+    let expectedUserDID = appState.userDID
     Task {
-      if let convoId = await appState.chatManager.startConversationWith(userDID: profile.did.didString()) {
-        await MainActor.run { selectedConvoId = convoId }
+      guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return }
+      do {
+        var targetSeq: Int64 = 0
+        if let row = try await mlsCoordinator.listConversations(limit: 200)
+          .first(where: { $0.conversationId == convoID }) {
+          targetSeq = row.lastSeq
+        }
+        if targetSeq <= 0,
+           let latest = try? await mlsCoordinator.listMessages(
+             conversationId: convoID,
+             beforeSeq: nil,
+             limit: 1
+           ).first {
+          targetSeq = latest.seq
+        }
+        guard targetSeq > 0 else { return }
+        try await mlsCoordinator.markConversationRead(conversationId: convoID, readThroughSeq: targetSeq)
+        try await mlsCoordinator.acknowledgeEntriesUpTo(conversationId: convoID, upToSeq: targetSeq)
+        _ = try? await mlsCoordinator.advanceReadState(conversationId: convoID, candidateSeq: UInt64(targetSeq))
+        await MainActor.run {
+          guard appState.userDID == expectedUserDID else { return }
+          appState.updateMLSUnreadCount()
+        }
+        appState.stateInvalidationBus.notify(.mlsConversationListChanged)
+      } catch {
+        logger.error("Failed to mark MLS conversation read on macOS: \(error.localizedDescription)")
       }
     }
   }

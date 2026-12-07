@@ -12,18 +12,66 @@ import SwiftUI
 struct ThreadComposePrompt: View {
   let post: AppBskyFeedDefs.PostView?
   let appState: AppState
+  var visibilityContext: PostVisibilityContext = .public
   var onOpenComposer: (() -> Void)?
 
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   private var isReplyDisabled: Bool {
     guard let post else { return true }
     return post.viewer?.replyDisabled ?? false
   }
 
+  private var circleSummary: CircleSummary? {
+    if case .circle(let circle) = visibilityContext {
+      return circle
+    }
+    return nil
+  }
+
+  private var composerDestination: CircleDestination {
+    switch visibilityContext {
+    case .public:
+      return .public
+    case .circle(let circle):
+      return .circle(circle)
+    }
+  }
+
+  private var promptText: Text {
+    if isReplyDisabled {
+      return Text("Replies to this post are limited", comment: "Thread quick reply placeholder when replies are disabled")
+    }
+    if let circle = circleSummary {
+      return Text("Reply in \(circle.name)", comment: "Thread quick reply placeholder inside a private Circle — variable is the Circle name")
+    }
+    return Text("Write your reply", comment: "Thread quick reply placeholder for public threads")
+  }
+
+  private var promptAccessibilityLabel: Text {
+    if isReplyDisabled {
+      return Text("Replies to this post are limited", comment: "Accessibility label when replies are disabled")
+    }
+    if let circle = circleSummary {
+      return Text("Reply in Circle \(circle.name)", comment: "Accessibility label for the thread quick reply button inside a private Circle — variable is the Circle name")
+    }
+    return Text("Compose reply", comment: "Accessibility label for the thread quick reply button")
+  }
+
+  private var promptAccessibilityHint: Text {
+    if isReplyDisabled {
+      return Text(verbatim: "")
+    }
+    if circleSummary != nil {
+      return Text("Opens private Circle reply composer", comment: "Accessibility hint for the thread quick reply button inside a private Circle")
+    }
+    return Text("Opens composer", comment: "Accessibility hint for the thread quick reply button")
+  }
+
   var body: some View {
     Button(action: openComposer) {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         AvatarView(
           did: appState.userDID,
           client: appState.atProtoClient,
@@ -38,21 +86,34 @@ struct ThreadComposePrompt: View {
 
         if isReplyDisabled {
           Image(systemName: "lock.fill")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .accessibilityHidden(true)
+        } else if circleSummary != nil {
+          Image(systemName: "person.2.circle.fill")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.accentText)
             .accessibilityHidden(true)
         }
 
-        Text(isReplyDisabled ? "Replies to this post are limited" : "Write your reply")
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+        promptText
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(circleSummary != nil && !isReplyDisabled ? catbirdTheme.accentText : catbirdTheme.text(.secondary))
+          .lineLimit(1)
           .multilineTextAlignment(.leading)
           .frame(maxWidth: .infinity, alignment: .leading)
+
+        if circleSummary != nil && !isReplyDisabled {
+          Image(systemName: "lock.fill")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.accentText)
+            .accessibilityHidden(true)
+        }
       }
-      .padding(.leading, 8)
-      .padding(.trailing, 14)
-      .padding(.vertical, 8)
-      .frame(minHeight: 44)
+      .padding(.leading, Space.sm)
+      .padding(.trailing, Space.md)
+      .padding(.vertical, Space.sm)
+      .frame(minHeight: ControlHeight.minHitTarget)
       .frame(maxWidth: 400, alignment: .leading)
       .contentShape(Capsule())
     }
@@ -60,12 +121,12 @@ struct ThreadComposePrompt: View {
     .modifier(ReplyPromptGlass())
     .opacity(isReplyDisabled ? 0.6 : 1.0)
     // Keep the glass inside the tab bar's outside margins, including at wider sizes.
-    .padding(.horizontal, 24)
+    .padding(.horizontal, Space.xxl)
     .frame(maxWidth: .infinity)
-    .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
     .disabled(isReplyDisabled)
-    .accessibilityLabel(isReplyDisabled ? Text("Replies to this post are limited") : Text("Compose reply", comment: "Accessibility label for the thread quick reply button"))
-    .accessibilityHint(isReplyDisabled ? Text(verbatim: "") : Text("Opens composer", comment: "Accessibility hint for the thread quick reply button"))
+    .accessibilityLabel(promptAccessibilityLabel)
+    .accessibilityHint(promptAccessibilityHint)
     .accessibilityIdentifier("thread.composeReply")
 
   }
@@ -75,7 +136,12 @@ struct ThreadComposePrompt: View {
     if let onOpenComposer {
       onOpenComposer()
     } else {
-      sceneContext.presentPostComposer(initialText: nil, parentPost: post, quotedPost: nil)
+      sceneContext.presentPostComposer(
+        initialText: nil,
+        parentPost: post,
+        quotedPost: nil,
+        destination: composerDestination
+      )
     }
   }
 }

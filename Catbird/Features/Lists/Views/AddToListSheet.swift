@@ -31,6 +31,20 @@ final class AddToListSheetViewModel {
   var hasLists: Bool {
     !userLists.isEmpty
   }
+
+  var peopleLists: [AppBskyGraphDefs.ListView] {
+    userLists.filter { $0.purpose == .appbskygraphdefscuratelist }
+  }
+
+  var moderationLists: [AppBskyGraphDefs.ListView] {
+    userLists.filter { $0.purpose == .appbskygraphdefsmodlist }
+  }
+
+  var otherLists: [AppBskyGraphDefs.ListView] {
+    userLists.filter {
+      $0.purpose != .appbskygraphdefscuratelist && $0.purpose != .appbskygraphdefsmodlist
+    }
+  }
   
   // MARK: - Initialization
   
@@ -129,9 +143,24 @@ final class AddToListSheetViewModel {
       $0.purpose != .appbskygraphdefsreferencelist && !known.contains($0.uri.description)
     }
     for list in created {
-      membershipStatus[list.uri.description] = false
+      if membershipStatus[list.uri.description] == nil {
+        membershipStatus[list.uri.description] = false
+      }
     }
     userLists.insert(contentsOf: created, at: 0)
+  }
+
+  /// Inserts a newly created list and automatically adds `userDID` to it.
+  @MainActor
+  func handleCreatedList(_ list: AppBskyGraphDefs.ListView) async {
+    guard list.purpose != .appbskygraphdefsreferencelist else { return }
+    let listURI = list.uri.description
+    if !userLists.contains(where: { $0.uri.description == listURI }) {
+      userLists.insert(list, at: 0)
+    }
+    if membershipStatus[listURI] != true {
+      await toggleMembership(for: listURI)
+    }
   }
 
   // MARK: - List Operations
@@ -181,6 +210,7 @@ final class AddToListSheetViewModel {
 
 struct AddToListSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @State private var viewModel: AddToListSheetViewModel?
   
@@ -200,14 +230,13 @@ struct AddToListSheet: View {
         contentView(viewModel: viewModel)
           .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
           .navigationTitle("Add to List")
-      #if os(iOS)
-      .toolbarTitleDisplayMode(.inline)
-      #endif
+          .modifier(AddToListInlineTitleModifier())
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel", systemImage: "xmark") {
+              Button("Done") {
                 dismiss()
               }
+              .appFont(AppTextRole.body.weight(.semibold))
             }
             
             ToolbarItem(placement: .primaryAction) {
@@ -234,7 +263,9 @@ struct AddToListSheet: View {
           ), onDismiss: {
             viewModel.syncCreatedLists()
           }) {
-            CreateListView()
+            CreateListView(isPresentedAsSheet: true) { created in
+              await viewModel.handleCreatedList(created)
+            }
           }
       } else {
         ProgressView()
@@ -288,100 +319,124 @@ struct AddToListSheet: View {
       // User Info Header
       userInfoHeader
       
-      // Lists
+      // Lists grouped clearly by purpose so people lists and public moderation lists are never confused
       List {
-        Section {
-          ForEach(viewModel.userLists, id: \.uri) { list in
-            ListSelectionRow(
-              list: list,
-              isMember: viewModel.isMember(of: list.uri.description),
-              isOperationInProgress: viewModel.isOperationInProgress(for: list.uri.description)
-            ) {
-              Task {
-                await viewModel.toggleMembership(for: list.uri.description)
-              }
+        if !viewModel.peopleLists.isEmpty {
+          Section {
+            ForEach(viewModel.peopleLists, id: \.uri) { list in
+              listSelectionRow(list: list, viewModel: viewModel)
             }
+          } header: {
+            Text("People Lists", comment: "Section header for curated people lists in Add to List.")
           }
-        } header: {
-          Text("Your Lists")
+        }
+
+        if !viewModel.moderationLists.isEmpty {
+          Section {
+            ForEach(viewModel.moderationLists, id: \.uri) { list in
+              listSelectionRow(list: list, viewModel: viewModel)
+            }
+          } header: {
+            Text("Moderation Lists", comment: "Section header for moderation lists in Add to List.")
+          } footer: {
+            Text("Moderation lists are public and can be used to mute or block everyone on them.")
+          }
+        }
+
+        if !viewModel.otherLists.isEmpty {
+          Section {
+            ForEach(viewModel.otherLists, id: \.uri) { list in
+              listSelectionRow(list: list, viewModel: viewModel)
+            }
+          } header: {
+            Text("Other Lists", comment: "Section header for miscellaneous lists in Add to List.")
+          }
         }
       }
-      #if os(iOS)
-      .listStyle(.insetGrouped)
-      #else
-      .listStyle(.sidebar)
-      #endif
+      .modifier(AddToListPlatformStyleModifier())
+    }
+  }
+
+  private func listSelectionRow(
+    list: AppBskyGraphDefs.ListView,
+    viewModel: AddToListSheetViewModel
+  ) -> some View {
+    ListSelectionRow(
+      list: list,
+      isMember: viewModel.isMember(of: list.uri.description),
+      isOperationInProgress: viewModel.isOperationInProgress(for: list.uri.description)
+    ) {
+      Task {
+        await viewModel.toggleMembership(for: list.uri.description)
+      }
     }
   }
   
   private var userInfoHeader: some View {
-    HStack(spacing: 12) {
-      // List avatar
-      Circle()
-        .fill(.secondary.opacity(0.3))
-        .frame(width: 40, height: 40)
-        .overlay {
-          Text(verbatim: String((userDisplayName ?? userHandle).prefix(1)).localizedUppercase)
-            .appFont(AppTextRole.headline)
-            .fontWeight(.semibold)
-        }
-      
-      VStack(alignment: .leading, spacing: 2) {
-        Text(userDisplayName ?? userHandle)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
+    VStack(spacing: 0) {
+      HStack(spacing: Space.md) {
+        Circle()
+          .fill(catbirdTheme.surface(.elevated))
+          .frame(width: AvatarSize.md, height: AvatarSize.md)
+          .overlay {
+            Text(verbatim: String((userDisplayName ?? userHandle).prefix(1)).localizedUppercase)
+              .appFont(AppTextRole.headline.weight(.semibold))
+              .foregroundStyle(catbirdTheme.text(.primary))
+          }
         
-        Text(verbatim: "@\(userHandle)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(userDisplayName ?? userHandle)
+            .appFont(AppTextRole.subheadline.weight(.medium))
+            .foregroundStyle(catbirdTheme.text(.primary))
+          
+          Text(verbatim: "@\(userHandle)")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+        }
+        
+        Spacer()
       }
-      
-      Spacer()
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.md)
+      .background(catbirdTheme.surface(.card))
+
+      CatbirdHairline()
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .background(.regularMaterial)
   }
 }
 
 struct ListSelectionRow: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
   let list: AppBskyGraphDefs.ListView
   let isMember: Bool
   let isOperationInProgress: Bool
   let onToggle: () -> Void
   
   var body: some View {
-    HStack(spacing: 12) {
-      // List Avatar
-        LazyImage(url: list.finalAvatarURL()) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          listPlaceholderIcon
-        }
-      }
-      .frame(width: 36, height: 36)
-      .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    HStack(spacing: Space.md) {
+      ListAvatarView(list: list, size: AvatarSize.md)
       
       // List Info
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(list.name)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.subheadline.weight(.medium))
+          .foregroundStyle(catbirdTheme.text(.primary))
           .lineLimit(1)
         
         if let description = list.description, !description.isEmpty {
           Text(description)
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(catbirdTheme.text(.secondary))
             .lineLimit(2)
         }
         
-        Text("\(list.listItemCount ?? 0) members", comment: "Number of members on a user list — %1$lld is the member count.")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(.tertiary)
+        HStack(spacing: Space.sm) {
+          ListPurposeBadge(purpose: list.purpose)
+
+          Text("\(list.listItemCount ?? 0) members", comment: "Number of members on a user list — %1$lld is the member count.")
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+        }
       }
       
       Spacer()
@@ -405,15 +460,25 @@ struct ListSelectionRow: View {
       }
     }
   }
-  
-  private var listPlaceholderIcon: some View {
-    RoundedRectangle(cornerRadius: 6, style: .continuous)
-      .fill(.secondary.opacity(0.3))
-      .overlay {
-        Image(systemName: "list.bullet")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-      }
+}
+
+private struct AddToListInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+private struct AddToListPlatformStyleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.listStyle(.insetGrouped)
+    #else
+    content.listStyle(.sidebar)
+    #endif
   }
 }
 

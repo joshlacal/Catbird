@@ -11,7 +11,7 @@ struct MacOSDetailRouter: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
 
-  let selection: SidebarItem?
+  @Binding var selection: SidebarItem?
 
   /// Per-item navigation paths for custom feeds and Bookmarks, preserved across sidebar switches.
   @Binding var navigationPaths: [SidebarItem: NavigationPath]
@@ -134,8 +134,7 @@ struct MacOSDetailRouter: View {
           NavigationHandler.viewForDestination(
             destination,
             path: pathBinding,
-            appState: appState,
-            selectedTab: .constant(0)
+            appState: appState
           )
         }
     }
@@ -148,7 +147,7 @@ struct MacOSDetailRouter: View {
       .id(appState.userDID)
   }
 
-  // MARK: - Path Management
+  // MARK: - Path & Tab Selection Management
 
   private func localPathBinding(for item: SidebarItem) -> Binding<NavigationPath> {
     Binding(

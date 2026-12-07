@@ -309,10 +309,10 @@ struct RepositoryBrowserView: View {
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
 
-            Button("Learn More") {
-                // Open help or documentation
+            if let docsURL = URL(string: "https://atproto.com/guides/data-repos") {
+                Link("Learn About Repositories", destination: docsURL)
+                    .buttonStyle(.catbird(.tonal))
             }
-            .buttonStyle(.catbird(.tonal))
         }
         .padding()
     }

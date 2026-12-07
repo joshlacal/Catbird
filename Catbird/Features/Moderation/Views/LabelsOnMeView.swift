@@ -5,6 +5,7 @@ import Petrel
 struct LabelsOnMeView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
 
   let labels: [ComAtprotoLabelDefs.Label]
   let targetDescription: String
@@ -59,6 +60,22 @@ struct LabelsOnMeView: View {
             ForEach(activeLabels) { label in labelRow(for: label) }
           } header: {
             Text("Active Labels (\(activeLabels.count))", comment: "Section header showing count of active moderation labels.")
+          }
+        }
+        if sceneContext != nil, isCurrentViewer {
+          Section {
+            Button {
+              openModerationInbox()
+            } label: {
+              Label(
+                String(localized: "View Moderation Inbox", comment: "Button in Applied Labels inspector to open Moderation Inbox"),
+                systemImage: "tray.full"
+              )
+              .appFont(AppTextRole.body)
+              .frame(minHeight: ControlHeight.minHitTarget)
+            }
+          } footer: {
+            Text("Review moderation actions on your account, past reports, and appeals in your Moderation Inbox.")
           }
         }
       }
@@ -136,6 +153,15 @@ struct LabelsOnMeView: View {
     appealDetails = ""
     submission.reset()
     appealingLabel = label
+  }
+
+  private func openModerationInbox() {
+    guard let sceneContext else { return }
+    dismiss()
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(350))
+      sceneContext.navigationManager.navigate(to: .settings(.moderationInbox))
+    }
   }
 
   private func cancelSubmission() { submission.cancel() }

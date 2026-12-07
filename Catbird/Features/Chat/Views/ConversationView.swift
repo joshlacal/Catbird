@@ -141,7 +141,6 @@ struct ConversationView: View {
     .chatConversationHeaderOverhang(onTap: { showingConversationInfo = true })
     .navigationTitle(conversationTitle)
     .toolbarTitleDisplayMode(.inline)
-    .toolbar(.hidden, for: .tabBar)
     .toolbar {
       ToolbarItem(placement: .principal) {
         ChatConversationHeader(title: conversationTitle, onTap: { showingConversationInfo = true }) {

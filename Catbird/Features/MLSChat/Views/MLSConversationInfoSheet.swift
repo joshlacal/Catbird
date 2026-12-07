@@ -13,11 +13,13 @@ struct MLSConversationInfoSheet<Settings: View>: View {
   @Binding var groupDescription: String
   let spaceURI: String?
   let isMuted: Bool
-  /// Removing people is offered only where this account administers the group.
-  let canRemoveMembers: Bool
+  /// Admin privileges for group management (adding/removing people, editing name/description).
+  let canManageGroup: Bool
   let errorMessage: String?
   let onToggleMute: () -> Void
-  let onSaveDetails: () async -> Void
+  let onSaveDetails: () async -> Bool
+  let onSelectMember: (MLSParticipantViewModel) -> Void
+  let onAddMembers: (() -> Void)?
   let onStartGroup: (MLSParticipantViewModel) -> Void
   let onReport: (MLSParticipantViewModel) -> Void
   let onBlock: (MLSParticipantViewModel) -> Void
@@ -30,8 +32,11 @@ struct MLSConversationInfoSheet<Settings: View>: View {
   @Environment(\.catbirdTheme) private var theme
   @State private var confirmingLeave = false
   @State private var memberToRemove: MLSParticipantViewModel?
+  @State private var isSavingDetails = false
+  @State private var didSaveDetails = false
+  @State private var savedFeedbackTask: Task<Void, Never>?
 
-  private var isGroup: Bool { members.count > 1 }
+  private var isGroup: Bool { members.count > 1 || canManageGroup }
 
   var body: some View {
     NavigationStack {
@@ -39,7 +44,9 @@ struct MLSConversationInfoSheet<Settings: View>: View {
         kindSection
         membersSection
         actionsSection
-        detailsSection
+        if isGroup {
+          detailsSection
+        }
         settings()
         technicalSection
         if let errorMessage {
@@ -80,6 +87,10 @@ struct MLSConversationInfoSheet<Settings: View>: View {
           }
         }
       }
+      .onDisappear {
+        savedFeedbackTask?.cancel()
+        savedFeedbackTask = nil
+      }
     }
   }
 
@@ -106,6 +117,16 @@ struct MLSConversationInfoSheet<Settings: View>: View {
       ForEach(members) { member in
         memberRow(member)
       }
+      if canManageGroup, let onAddMembers {
+        Button(action: onAddMembers) {
+          Label {
+            Text("Add Members…", comment: "Admin button in encrypted group info to invite or add new members")
+          } icon: {
+            Image(systemName: "person.badge.plus")
+          }
+        }
+        .accessibilityIdentifier("chatInfo.addMembers")
+      }
     } header: {
       Text("People", comment: "Section header listing the people in an encrypted chat")
     }
@@ -113,28 +134,46 @@ struct MLSConversationInfoSheet<Settings: View>: View {
 
   private func memberRow(_ member: MLSParticipantViewModel) -> some View {
     HStack(spacing: Space.md) {
-      CatbirdAvatar(
-        url: member.avatarURL,
-        displayName: member.displayName,
-        handle: member.handle,
-        size: AvatarSize.md,
-        did: member.id
-      )
-      .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(Self.name(of: member))
-          .appFont(AppTextRole.body)
-          .foregroundStyle(theme.text(.primary))
-          .lineLimit(1)
-        if Self.hasHandle(member) {
-          Text(verbatim: "@\(member.handle)")
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(1)
+      Button {
+        onSelectMember(member)
+      } label: {
+        HStack(spacing: Space.md) {
+          CatbirdAvatar(
+            url: member.avatarURL,
+            displayName: member.displayName,
+            handle: member.handle,
+            size: AvatarSize.md,
+            did: member.id
+          )
+          .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(Self.name(of: member))
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+              .lineLimit(1)
+            if Self.hasHandle(member) {
+              Text(verbatim: "@\(member.handle)")
+                .appFont(AppTextRole.footnote)
+                .foregroundStyle(theme.text(.secondary))
+                .lineLimit(1)
+            }
+          }
+          Spacer(minLength: Space.sm)
         }
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
       }
-      Spacer(minLength: Space.sm)
+      .buttonStyle(.plain)
+      .accessibilityHint(Text("Opens profile", comment: "Accessibility hint on a participant row in encrypted chat info"))
+
       Menu {
+        Button {
+          onSelectMember(member)
+        } label: {
+          Label { Text("View Profile", comment: "Opens a participant's profile from encrypted chat info") } icon: {
+            Image(systemName: "person.circle")
+          }
+        }
         Button {
           onReport(member)
         } label: {
@@ -149,7 +188,7 @@ struct MLSConversationInfoSheet<Settings: View>: View {
             Image(systemName: "hand.raised")
           }
         }
-        if canRemoveMembers, isGroup {
+        if canManageGroup, members.count > 1 {
           Button(role: .destructive) {
             memberToRemove = member
           } label: {
@@ -205,24 +244,98 @@ struct MLSConversationInfoSheet<Settings: View>: View {
     }
   }
 
+  @ViewBuilder
   private var detailsSection: some View {
-    Section {
-      TextField(
-        text: Binding(get: { title ?? "" }, set: { title = $0.isEmpty ? nil : $0 })
-      ) {
-        Text("Name", comment: "Placeholder for an encrypted chat's name")
+    if canManageGroup {
+      Section {
+        TextField(
+          text: Binding(
+            get: { title ?? "" },
+            set: {
+              title = $0.isEmpty ? nil : $0
+              didSaveDetails = false
+            }
+          )
+        ) {
+          Text("Group Name", comment: "Placeholder for an encrypted group's name")
+        }
+        TextField(
+          text: Binding(
+            get: { groupDescription },
+            set: {
+              groupDescription = $0
+              didSaveDetails = false
+            }
+          ),
+          axis: .vertical
+        ) {
+          Text("Description", comment: "Placeholder for an encrypted group's description")
+        }
+        .lineLimit(2...5)
+        Button {
+          saveDetails()
+        } label: {
+          HStack(spacing: Space.sm) {
+            if isSavingDetails {
+              ProgressView()
+                .controlSize(.small)
+              Text("Saving…", comment: "Progress label while saving group name and description")
+            } else if didSaveDetails {
+              Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(theme.semantic(.success))
+              Text("Saved", comment: "Confirmation label after saving group name and description")
+                .foregroundStyle(theme.semantic(.success))
+            } else {
+              Text("Save Name and Description", comment: "Saves an encrypted group's name and description")
+            }
+          }
+        }
+        .disabled(isSavingDetails)
+        .accessibilityIdentifier("chatInfo.saveDetails")
+      } header: {
+        Text("Group Details", comment: "Section header for an encrypted group's name and description")
       }
-      TextField(text: $groupDescription, axis: .vertical) {
-        Text("Description", comment: "Placeholder for an encrypted chat's description")
+    } else if !(title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                || !groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      Section {
+        if let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedTitle.isEmpty {
+          LabeledContent("Group Name", value: trimmedTitle)
+        }
+        let trimmedDescription = groupDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDescription.isEmpty {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text("Description")
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+            Text(verbatim: trimmedDescription)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+          }
+        }
+      } header: {
+        Text("Group Details", comment: "Section header for read-only encrypted group details")
+      } footer: {
+        Text("Only group admins can edit the group name and description.")
       }
-      .lineLimit(2...5)
-      Button {
-        Task { await onSaveDetails() }
-      } label: {
-        Text("Save Name and Description", comment: "Saves an encrypted chat's name and description")
+    }
+  }
+
+  private func saveDetails() {
+    guard !isSavingDetails else { return }
+    isSavingDetails = true
+    didSaveDetails = false
+    savedFeedbackTask?.cancel()
+    Task { @MainActor in
+      let succeeded = await onSaveDetails()
+      isSavingDetails = false
+      if succeeded {
+        didSaveDetails = true
+        savedFeedbackTask = Task { @MainActor in
+          try? await Task.sleep(for: .seconds(2.5))
+          guard !Task.isCancelled else { return }
+          didSaveDetails = false
+        }
       }
-    } header: {
-      Text("Details", comment: "Section header for an encrypted chat's name and description")
     }
   }
 
@@ -232,7 +345,7 @@ struct MLSConversationInfoSheet<Settings: View>: View {
         technicalValue(
           Text("Conversation ID", comment: "Label for an encrypted chat's identifier"), conversationID)
         if let spaceURI {
-          technicalValue(Text("ATProto Space", comment: "Label for an encrypted chat's Space URI"), spaceURI)
+          technicalValue(Text("Storage Location", comment: "Label for an encrypted chat's Space URI in technical details"), spaceURI)
         }
         ForEach(members) { member in
           technicalValue(Text(verbatim: Self.name(of: member)), member.id)
@@ -267,6 +380,177 @@ struct MLSConversationInfoSheet<Settings: View>: View {
     if let displayName = member.displayName, !displayName.isEmpty { return displayName }
     if hasHandle(member) { return "@\(member.handle)" }
     return String(localized: "Someone", comment: "Name for a chat member whose profile has not loaded")
+  }
+}
+
+/// Admin sheet to add members to an existing encrypted group using ContactSearchList
+/// and Smart Split (direct add for eligible contacts + Private Invite Link routing for others).
+struct MLSAddGroupMembersSheet: View {
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dismiss) private var dismiss
+
+  let conversationId: String
+  let groupTitle: String
+  let existingMemberDIDs: Set<String>
+  let onMembersUpdated: () async -> Void
+
+  @State private var selectedDIDs: Set<String> = []
+  @State private var selectionOrder: [String] = []
+  @State private var selectedProfiles: [String: MLSParticipantViewModel] = [:]
+  @State private var isAdding = false
+  @State private var errorMessage: String?
+  @State private var routingPayload: RoutingPayload?
+
+  private struct RoutingPayload: Identifiable {
+    let id = UUID()
+    let inviteLink: MLSInviteRoutingLink
+    let directMembers: [MLSParticipantViewModel]
+    let scopedRecipients: [MLSParticipantViewModel]
+    let excludedAllowIncomingNone: [MLSParticipantViewModel]
+    let excludedBlocked: [MLSParticipantViewModel]
+  }
+
+  private var newSelectedDIDs: [String] {
+    selectionOrder.filter { did in
+      !existingMemberDIDs.contains(MLSProfileEnricher.canonicalDID(did))
+        && !existingMemberDIDs.contains(did.lowercased())
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 0) {
+        if let errorMessage {
+          CatbirdNotice(tone: .danger, message: Text(verbatim: errorMessage))
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.vertical, Space.sm)
+        }
+
+        ContactSearchList(
+          selectionMode: .multi,
+          showMLSStatus: true,
+          requiresBlueskyMessageability: false,
+          allowSmartSplitSelection: true,
+          selectedDIDs: $selectedDIDs,
+          selectionOrder: $selectionOrder,
+          selectedProfiles: $selectedProfiles
+        )
+      }
+      .navigationTitle(Text("Add Members", comment: "Navigation bar title for admin Add Members sheet in encrypted group"))
+      .navigationBarTitleDisplayMode(.inline)
+      .catbirdSheetToolbar(
+        cancelTitle: "Cancel",
+        onCancel: { dismiss() },
+        confirmTitle: newSelectedDIDs.isEmpty
+          ? "Add"
+          : "Add (\(newSelectedDIDs.count))",
+        confirmDisabled: newSelectedDIDs.isEmpty || isAdding,
+        onConfirm: { Task { await addSelectedMembers() } }
+      )
+    }
+    .catbirdSheetChrome(detents: [.large])
+    .sheet(item: $routingPayload) { payload in
+      MLSInviteRoutingSheet(
+        groupTitle: groupTitle,
+        inviteLink: payload.inviteLink,
+        directMembers: payload.directMembers,
+        recipients: payload.scopedRecipients,
+        excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
+        excludedBlocked: payload.excludedBlocked,
+        onOpenGroup: {
+          routingPayload = nil
+          dismiss()
+        }
+      )
+      .applyAppStateEnvironment(appState)
+    }
+  }
+
+  @MainActor
+  private func addSelectedMembers() async {
+    let candidateDIDs = newSelectedDIDs
+    guard !candidateDIDs.isEmpty, !isAdding else { return }
+    guard let coordinator = appState.mlsCoordinator else {
+      errorMessage = String(localized: "Encrypted chat isn’t ready right now. Try again.", comment: "Error when MLS coordinator is unavailable while adding group members")
+      return
+    }
+
+    isAdding = true
+    errorMessage = nil
+    defer { isAdding = false }
+
+    let split = await MLSGroupInviteEligibilityResolver.resolve(
+      dids: candidateDIDs,
+      viewerDID: appState.userDID,
+      client: appState.atProtoClient
+    )
+
+    let directDIDs = split.directNativeInvite
+    let scopedDIDs = split.scopedInviteLink
+    let directMembers = directDIDs.compactMap { selectedProfiles[$0] }
+    let scopedMembers = scopedDIDs.compactMap { selectedProfiles[$0] }
+    let excludedNone = split.excludedAllowIncomingNone.compactMap { selectedProfiles[$0] }
+    let excludedBlocked = split.excludedBlocked.compactMap { selectedProfiles[$0] }
+
+    if !directDIDs.isEmpty {
+      do {
+        _ = try await coordinator.addGroupMembers(
+          conversationId: conversationId,
+          memberDids: directDIDs
+        )
+        await onMembersUpdated()
+      } catch {
+        errorMessage = ChatFailureMessage.text(for: error, context: .addMembers)
+        return
+      }
+    }
+
+    if !scopedDIDs.isEmpty {
+      let sortedScoped = scopedDIDs.sorted()
+      let effectiveTitle = groupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ? String(localized: "Encrypted Group", comment: "Fallback group name for scoped invite link")
+        : groupTitle
+      do {
+        let link = try await coordinator.createInviteLink(
+          CreateInviteLinkInput(
+            conversationId: conversationId,
+            mode: .open,
+            allowedDids: sortedScoped,
+            maxUses: UInt32(sortedScoped.count),
+            expiresAt: MLSInviteLinkDefaults.defaultScopedLinkExpiry(),
+            replaceInviteLinkId: nil,
+            previewTitle: effectiveTitle,
+            previewDescription: nil,
+            inviterHandle: appState.currentUserProfile?.handle.description
+          )
+        )
+        await onMembersUpdated()
+        if let routingLink = MLSInviteRoutingLink(link) {
+          routingPayload = RoutingPayload(
+            inviteLink: routingLink,
+            directMembers: directMembers,
+            scopedRecipients: scopedMembers,
+            excludedAllowIncomingNone: excludedNone,
+            excludedBlocked: excludedBlocked
+          )
+          return
+        }
+      } catch {
+        errorMessage = ChatFailureMessage.text(for: error, context: .addMembers)
+        return
+      }
+    }
+
+    if directDIDs.isEmpty && scopedDIDs.isEmpty {
+      errorMessage = String(
+        localized: "None of the selected people can be added because of their privacy or block settings.",
+        comment: "Error when Smart Split excludes every selected contact while adding members"
+      )
+      return
+    }
+
+    dismiss()
   }
 }
 #endif

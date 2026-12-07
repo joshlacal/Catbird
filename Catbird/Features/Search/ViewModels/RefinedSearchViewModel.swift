@@ -619,6 +619,13 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       typeaheadSuggestions = newSuggestions
     }
 
+    // Operator queries like `from:handle ` target posts, not actor autocomplete.
+    if trimmed.lowercased().hasPrefix("from:") {
+      if !typeaheadProfiles.isEmpty { typeaheadProfiles = [] }
+      lastFetchedTypeaheadTerm = nil
+      return
+    }
+
     if trimmed == lastFetchedTypeaheadTerm && !typeaheadProfiles.isEmpty {
       return
     }
@@ -646,8 +653,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
     syncSortWithScope()
 
-    // Save recent search with complete filter state (G05)
-    saveRecentSearch(searchQuery, filters: filterState)
+    // Save recent search with complete filter state and active scope (G05)
+    saveRecentSearch(searchQuery, filters: filterState, contentType: selectedContentType)
 
     isCommittedSearch = true
     searchState = .results
@@ -668,7 +675,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public func applyFilterState(_ state: SearchFilterState, client: ATProtoClient) {
     filterState = state
 
-    // Enforce post-filter scope restriction
+    // Post filters apply to Top and Latest; switch to Top when applying them from another scope.
     if filterState.hasPostOnlyFilters && selectedContentType != .top && selectedContentType != .latest {
       selectedContentType = .top
       syncSortWithScope()
@@ -676,6 +683,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
     if isCommittedSearch {
       scheduleSearch(client: client)
+    } else if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      commitSearch(client: client)
     }
   }
 
@@ -1114,11 +1123,20 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
 
   // MARK: - Recent Searches Management (G05)
 
-  public func saveRecentSearch(_ search: String, filters: SearchFilterState = SearchFilterState()) {
+  public func saveRecentSearch(
+    _ search: String,
+    filters: SearchFilterState = SearchFilterState(),
+    contentType: ContentType? = nil
+  ) {
     let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     let userDID = appState.userDID
-    searchHistoryManager.saveRecentSearch(query: trimmed, filters: filters, userDID: userDID)
+    searchHistoryManager.saveRecentSearch(
+      query: trimmed,
+      filters: filters,
+      contentType: contentType,
+      userDID: userDID
+    )
     loadRecentSearches()
   }
 
@@ -1144,7 +1162,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     searchQuery = entry.query
     filterState = entry.filters
     filtersCameFromEntry = true
-    selectedContentType = (entry.filters.sort == .latest ? .latest : .top)
+    selectedContentType = entry.resolvedContentType
     onQueryLoaded(entry.query)
     commitSearch(client: client)
   }
@@ -1199,7 +1217,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     let savedSearch = SavedSearch(
       name: name,
       query: searchQuery,
-      filters: filterState
+      filters: filterState,
+      contentType: selectedContentType
     )
     let userDID = appState.userDID
     searchHistoryManager.saveSearch(savedSearch, userDID: userDID)
@@ -1231,7 +1250,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     searchQuery = savedSearch.query
     filterState = savedSearch.filters
     filtersCameFromEntry = true
-    selectedContentType = (savedSearch.filters.sort == .latest ? .latest : .top)
+    selectedContentType = savedSearch.resolvedContentType
     onQueryLoaded(savedSearch.query)
     searchHistoryManager.updateLastUsed(savedSearch.id, userDID: appState.userDID)
     commitSearch(client: client)

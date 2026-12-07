@@ -220,16 +220,38 @@ struct AccountTakedownView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             
-            Button {
-                Task {
-                    await handleSignOut()
+            VStack(spacing: Space.md) {
+                Button {
+                    showingAccountSwitcher = true
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        Image(systemName: "person.2.circle")
+                        Text("Switch / Add Account")
+                    }
+                    .appFont(AppTextRole.body.weight(.medium))
                 }
-            } label: {
-                Text("Sign Out")
-                    .fontWeight(.medium)
+                .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+                .disabled(isSigningOut)
+
+                Button {
+                    Task {
+                        await handleSignOut()
+                    }
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        if isSigningOut {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                        }
+                        Text("Sign Out")
+                    }
+                    .appFont(AppTextRole.body.weight(.medium))
+                }
+                .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+                .disabled(isSigningOut)
             }
-            .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-            .padding(.top, 8)
+            .padding(.top, Space.sm)
         }
         .padding(20)
         .background(

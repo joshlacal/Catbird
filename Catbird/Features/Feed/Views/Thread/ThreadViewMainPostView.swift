@@ -24,8 +24,7 @@ struct ThreadViewMainPostView: View, Equatable {
   let opThreadPostCount: Int?
   @State private var viewModel: PostViewModel
   @State private var contextMenuViewModel: PostContextMenuViewModel
-  @State private var currentUserDid: String?
-  @State private var prompts = ThreadMainPostPrompts()
+  @State private var postState: PostState
   // Using multiples of 3 for spacing
   fileprivate static let baseUnit: CGFloat = 3
   fileprivate static let avatarSize: CGFloat = 48
@@ -70,11 +69,13 @@ struct ThreadViewMainPostView: View, Equatable {
     self.opThreadPostIndex = opThreadPostIndex
     self.opThreadPostCount = opThreadPostCount
     _viewModel = State(initialValue: PostViewModel(post: post.value, appState: appState, visibilityContext: visibilityContext))
+    _postState = State(initialValue: PostState(postBox: post, currentUserDid: appState.userDID))
     let actualRootURI = Self.rootURI(of: post.value)
     _contextMenuViewModel = State(
       initialValue: PostContextMenuViewModel(
         appState: appState,
         post: post.value,
+        allowsThreadSummary: visibilityContext == .public,
         visibilityContext: visibilityContext,
         rootPostURI: actualRootURI,
         rootAuthorDID: actualRootURI.authority
@@ -95,105 +96,29 @@ struct ThreadViewMainPostView: View, Equatable {
   /// The layout applies the `contentView` moderation: header and actions stay
   /// visible, text and embed sit behind the body gate, media behind the media gate.
   var body: some View {
-      ThreadMainPostLayout(
-        post: post,
-        appState: appState,
-        visibilityContext: visibilityContext,
-        path: $path,
-        opThreadPostIndex: opThreadPostIndex,
-        opThreadPostCount: opThreadPostCount,
-        viewModel: viewModel,
-        contextMenuViewModel: contextMenuViewModel,
-        currentUserDid: currentUserDid,
-        prompts: $prompts
-      )
-      // Present the report form when showingReportView is true
-      .sheet(isPresented: $prompts.showingReportView) {
-        if case .circle(let circle) = visibilityContext {
-          CircleReportView(
-            post: post.value,
-            circle: circle
-          )
-        } else if let client = appState.atProtoClient {
-          let reportingService = ReportingService(client: client)
-          let subject = contextMenuViewModel.createReportSubject()
-          let description = contextMenuViewModel.getReportDescription()
-
-          ReportFormView(
-            reportingService: reportingService,
-            subject: subject,
-            contentDescription: description
-          )
-        }
-      }
-      // Present the add to list sheet when showingAddToListSheet is true
-      .sheet(isPresented: $prompts.showingAddToListSheet) {
-        AddToListSheet(
-          userDID: post.value.author.did.didString(),
-          userHandle: post.value.author.handle.description,
-          userDisplayName: post.value.author.displayName
-        )
-      }
-      .sheet(isPresented: $prompts.showingInteractionSettings) {
-        let actualRootURI = Self.rootURI(of: post.value)
-        let isRootAuthor = (actualRootURI.authority ?? post.value.author.did.didString()) == appState.userDID
-
-        PostInteractionSettingsView(
-          post: post.value,
-          rootPostURI: actualRootURI,
-          isRootAuthor: isRootAuthor
-        )
-      }
-      .sheet(isPresented: $prompts.showingLabelsOnPost) {
-        if let client = appState.atProtoClient {
-          let reportingService = ReportingService(client: client)
-          let handle = post.value.author.handle.description
-          LabelsOnMeView(
-            labels: allPostLabels,
-            targetDescription: String(
-              localized: "Post by @\(handle)",
-              comment: "Description of a post when viewing moderation labels — variable is the author's handle."
-            ),
-            viewerDID: appState.userDID,
-            reportingService: reportingService
-          )
-        }
-      }
-      .alert("Delete Post", isPresented: $prompts.showDeleteConfirmation) {
-        Button("Cancel", role: .cancel) { }
-        Button("Delete", role: .destructive) {
-          Task { await deletePostAndLeaveThread() }
-        }
-      } message: {
-        Text("Are you sure you want to delete this post? This can’t be undone.")
-      }
-      .alert("Mute User", isPresented: $prompts.showMuteUserConfirmation) {
-        Button("Cancel", role: .cancel) { }
-        Button("Mute", role: .destructive) {
-          Task { await contextMenuViewModel.muteUser() }
-        }
-      } message: {
-        Text("Mute @\(post.value.author.handle)? You won’t see their posts and replies in your feeds.")
-      }
-      .alert("Mute Thread", isPresented: $prompts.showMuteThreadConfirmation) {
-        Button("Cancel", role: .cancel) { }
-        Button("Mute", role: .destructive) {
-          Task { await contextMenuViewModel.muteThread() }
-        }
-      } message: {
-        Text("Mute this thread? You won’t be notified about new replies.")
-      }
-      .alert("Block User", isPresented: $prompts.showBlockConfirmation) {
-        Button("Cancel", role: .cancel) { }
-        Button("Block", role: .destructive) {
-          Task { await contextMenuViewModel.blockUser() }
-        }
-      } message: {
-        Text("Block @\(post.value.author.handle)? You won’t see each other’s posts, and they won’t be able to follow you.")
-      }
-      .task(id: post) {
-        await setupContextMenu()
-      }
+    ThreadMainPostLayout(
+      post: post,
+      appState: appState,
+      visibilityContext: visibilityContext,
+      path: $path,
+      opThreadPostIndex: opThreadPostIndex,
+      opThreadPostCount: opThreadPostCount,
+      viewModel: viewModel,
+      contextMenuViewModel: contextMenuViewModel,
+      postState: postState
+    )
+    .modifier(ThreadMainPostPresentationsModifier(
+      post: post,
+      postState: postState,
+      contextMenuViewModel: contextMenuViewModel,
+      viewModel: viewModel,
+      visibilityContext: visibilityContext,
+      rootPostURI: Self.rootURI(of: post.value),
+      onDeletePost: { await deletePostAndLeaveThread() }
+    ))
+    .task(id: post) {
+      await setupContextMenu()
+    }
   }
 
   // MARK: - Setup & Helpers
@@ -202,6 +127,12 @@ struct ThreadViewMainPostView: View, Equatable {
   private func setupContextMenu() async {
     guard !Task.isCancelled else { return }
     let currentPost = post.value
+    if postState.currentPostBox != post {
+      postState.currentPostBox = post
+    }
+    if postState.currentUserDid != appState.userDID {
+      postState.currentUserDid = appState.userDID
+    }
     if viewModel.postId != currentPost.uri.uriString() || viewModel.postCid != currentPost.cid {
       viewModel = PostViewModel(post: currentPost, appState: appState, visibilityContext: visibilityContext)
     }
@@ -209,27 +140,32 @@ struct ThreadViewMainPostView: View, Equatable {
     guard !Task.isCancelled else { return }
     // Set up report callback
     contextMenuViewModel.onReportPost = {
-      prompts.showingReportView = true
+      postState.showingReportView = true
     }
 
     // Set up add to list callback
     contextMenuViewModel.onAddAuthorToList = {
-      prompts.showingAddToListSheet = true
+      postState.showingAddToListSheet = true
     }
 
     // Set up bookmark callback
     contextMenuViewModel.onToggleBookmark = {
+      let wasBookmarked = viewModel.isBookmarked
       Task {
         do {
-          try await viewModel.toggleBookmark()
+          _ = try await viewModel.toggleBookmark()
         } catch {
-          // Handle bookmark error if needed
+          if let message = UserFacingError.message(
+            for: error,
+            action: wasBookmarked ? "remove this bookmark" : "bookmark this post"
+          ) {
+            appState.toastManager.show(
+              ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+            )
+          }
         }
       }
     }
-
-    // Fetch current user DID
-    currentUserDid = appState.userDID
   }
 
   /// Deletes the post and, once it's gone, leaves the thread screen so nothing
@@ -237,7 +173,7 @@ struct ThreadViewMainPostView: View, Equatable {
   @MainActor
   private func deletePostAndLeaveThread() async {
     await contextMenuViewModel.deletePost(visibilityContext: visibilityContext)
-    let isDeleted = await appState.postShadowManager.getShadow(forUri: post.value.uri.uriString())?.isDeleted ?? false
+    let isDeleted = appState.postShadowManager.getShadow(forUri: post.value.uri.uriString())?.isDeleted ?? false
     if isDeleted {
       if !path.isEmpty {
         path.removeLast()
@@ -251,32 +187,276 @@ struct ThreadViewMainPostView: View, Equatable {
       )
     }
   }
-
-  private var allPostLabels: [ComAtprotoLabelDefs.Label] {
-    var combined: [ComAtprotoLabelDefs.Label] = []
-    if let postLabels = post.value.labels {
-      combined.append(contentsOf: postLabels)
-    }
-    if let authorLabels = post.value.author.labels {
-      combined.append(contentsOf: authorLabels)
-    }
-    return combined
-  }
 }
 
-// MARK: - Presentation State
+// MARK: - Presentations
 
-/// The sheets and confirmations the main post presents, held in one `@State`
-/// so the options menu can raise any of them through a single binding.
-private struct ThreadMainPostPrompts {
-  var showingReportView = false
-  var showingAddToListSheet = false
-  var showDeleteConfirmation = false
-  var showBlockConfirmation = false
-  var showMuteUserConfirmation = false
-  var showMuteThreadConfirmation = false
-  var showingInteractionSettings = false
-  var showingLabelsOnPost = false
+/// Presents the anchor post's sheets, alerts, `BlockAccountView`, and Ask Catbird Copilot flow.
+/// Kept in a dedicated `ViewModifier` so `ThreadViewMainPostView.Body` stays well within stack budgets.
+private struct ThreadMainPostPresentationsModifier: ViewModifier {
+  @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.moderationListFilterExemptDID) private var copilotListFilterExemptDID
+
+  let post: EquatableBox<AppBskyFeedDefs.PostView>
+  @Bindable var postState: PostState
+  let contextMenuViewModel: PostContextMenuViewModel
+  let viewModel: PostViewModel
+  let visibilityContext: PostVisibilityContext
+  let rootPostURI: ATProtocolURI
+  let onDeletePost: @MainActor () async -> Void
+
+  @State private var blockAffectedConvoCount = 0
+  @State private var isShowingBlockSheet = false
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: postState.isShowingCopilot) { wasShowing, isShowing in
+        if wasShowing && !isShowing, let proposal = postState.pendingDedicatedProposal {
+          postState.pendingDedicatedProposal = nil
+          handleDedicatedProposal(proposal)
+        }
+      }
+      .task(id: postState.showBlockConfirmation) {
+        guard postState.showBlockConfirmation else {
+          isShowingBlockSheet = false
+          blockAffectedConvoCount = 0
+          return
+        }
+        if let coord = appState.mlsBlockCoordinator {
+          blockAffectedConvoCount = await coord.affectedConversations(
+            for: post.value.author.did.didString()
+          ).count
+        } else {
+          blockAffectedConvoCount = 0
+        }
+        guard !Task.isCancelled, postState.showBlockConfirmation else { return }
+        isShowingBlockSheet = true
+      }
+      .sheet(isPresented: $postState.showingReportView) {
+        if case .circle(let circle) = visibilityContext {
+          CircleReportView(post: post.value, circle: circle)
+        } else if let client = appState.atProtoClient {
+          let reportingService = ReportingService(client: client)
+          let subject = contextMenuViewModel.createReportSubject()
+          let description = contextMenuViewModel.getReportDescription()
+          ReportFormView(
+            reportingService: reportingService,
+            subject: subject,
+            contentDescription: description
+          )
+        }
+      }
+      .sheet(isPresented: $postState.showingAddToListSheet) {
+        AddToListSheet(
+          userDID: post.value.author.did.didString(),
+          userHandle: post.value.author.handle.description,
+          userDisplayName: post.value.author.displayName
+        )
+      }
+      .sheet(isPresented: $postState.showingInteractionSettings) {
+        let isRootAuthor = (rootPostURI.authority ?? post.value.author.did.didString()) == appState.userDID
+        PostInteractionSettingsView(
+          post: post.value,
+          rootPostURI: rootPostURI,
+          isRootAuthor: isRootAuthor
+        )
+      }
+      .sheet(isPresented: $postState.showingLabelsOnPost) {
+        if let client = appState.atProtoClient {
+          let reportingService = ReportingService(client: client)
+          let handle = post.value.author.handle.description
+          LabelsOnMeView(
+            labels: postState.allPostLabels,
+            targetDescription: String(
+              localized: "Post by @\(handle)",
+              comment: "Description of a post when viewing moderation labels — variable is the author's handle."
+            ),
+            viewerDID: appState.userDID,
+            reportingService: reportingService
+          )
+        }
+      }
+      .sheet(isPresented: $postState.isShowingCopilot) {
+        let activeContext = postState.copilotContextToPresent ?? postState.copilotContext
+        CatbirdCopilotSheet(
+          context: activeContext,
+          imageModerationSource: copilotImageModerationSource,
+          onConfirmedAction: { proposal in
+            try await handleConfirmedCopilotAction(proposal, context: activeContext)
+          },
+          onDedicatedAction: { proposal in
+            postState.pendingDedicatedProposal = proposal
+          }
+        )
+      }
+      .sheet(isPresented: $isShowingBlockSheet, onDismiss: {
+        postState.showBlockConfirmation = false
+        blockAffectedConvoCount = 0
+      }) {
+        BlockAccountView(
+          profile: post.value.author,
+          mlsAffectedConvoCount: blockAffectedConvoCount,
+          onConfirmBlock: {
+            await performBlock()
+          }
+        )
+      }
+      .alert("Delete Post", isPresented: $postState.showDeleteConfirmation) {
+        Button("Cancel", role: .cancel) { }
+        Button("Delete", role: .destructive) {
+          Task { await onDeletePost() }
+        }
+      } message: {
+        Text("Are you sure you want to delete this post? This can’t be undone.")
+      }
+      .alert("Mute User", isPresented: $postState.showMuteUserConfirmation) {
+        Button("Cancel", role: .cancel) { }
+        Button("Mute", role: .destructive) {
+          Task { await contextMenuViewModel.muteUser() }
+        }
+      } message: {
+        Text("Mute @\(post.value.author.handle)? You won’t see their posts and replies in your feeds.")
+      }
+      .alert("Mute Thread", isPresented: $postState.showMuteThreadConfirmation) {
+        Button("Cancel", role: .cancel) { }
+        Button("Mute", role: .destructive) {
+          Task { await contextMenuViewModel.muteThread() }
+        }
+      } message: {
+        Text("Mute this thread? You won’t be notified about new replies.")
+      }
+  }
+
+  @MainActor
+  private func performBlock() async -> Bool {
+    let targetDid = post.value.author.did.didString()
+    do {
+      if let coordinator = appState.mlsBlockCoordinator {
+        try await coordinator.block(did: targetDid)
+      } else {
+        guard try await appState.graphManager.block(did: targetDid) else {
+          appState.toastManager.show(
+            ToastItem(
+              message: String(localized: "Couldn’t block this account. Try again.", comment: "Error toast when blocking a user fails"),
+              icon: "exclamationmark.triangle.fill"
+            )
+          )
+          return false
+        }
+      }
+      appState.toastManager.show(
+        ToastItem(
+          message: String(localized: "User blocked", comment: "Toast shown after blocking an account"),
+          icon: "hand.raised.fill",
+          duration: 2.5
+        )
+      )
+      return true
+    } catch {
+      if let message = UserFacingError.message(for: error, action: "block this account") {
+        appState.toastManager.show(
+          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+        )
+      }
+      return false
+    }
+  }
+
+  @MainActor
+  private var copilotImageModerationSource: CopilotImageModerationSource {
+    let ageRevision = appState.ageAccess.revision
+    return CopilotImageModerationSource { context, accountDID in
+      let manager = AppStateManager.shared
+      guard manager.lifecycle.appState === appState, !appState.isTransitioningAccounts,
+            accountDID == appState.userDID,
+            appState.ageAccess.revision == ageRevision,
+            appState.ageAccess.allows(.generalContent) else { return nil }
+      return CopilotImageModerationSnapshot.make(
+        context: context,
+        accountDID: accountDID,
+        accountRevision: manager.settingsAccountContextRevision,
+        clientID: appState.atProtoClient.map(ObjectIdentifier.init),
+        post: post.value,
+        policy: appState.moderationPolicy,
+        revealedFilter: postState.revealedModerationFilter,
+        listFilterExemptDID: copilotListFilterExemptDID
+      )
+    }
+  }
+
+  @MainActor
+  private func handleConfirmedCopilotAction(_ proposal: CopilotProposal, context: CopilotContext) async throws {
+    let currentURI = post.value.uri.uriString()
+    let currentCID = post.value.cid.string
+    switch proposal {
+    case .likePost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if !viewModel.isLiked { try await viewModel.toggleLike() }
+    case .unlikePost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if viewModel.isLiked { try await viewModel.toggleLike() }
+    case .repostPost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if !viewModel.isReposted { try await viewModel.toggleRepost() }
+    case .unrepostPost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if viewModel.isReposted { try await viewModel.toggleRepost() }
+    case .bookmarkPost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if !viewModel.isBookmarked { _ = try await viewModel.toggleBookmark() }
+    case .unbookmarkPost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if viewModel.isBookmarked { _ = try await viewModel.toggleBookmark() }
+    case .hidePost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if !contextMenuViewModel.isPostHidden { await contextMenuViewModel.hidePost() }
+    case .unhidePost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { throw CopilotProposalError.staleTarget }
+      if contextMenuViewModel.isPostHidden { await contextMenuViewModel.unhidePost() }
+    default:
+      try await CopilotProposalCoordinator.executeConfirmed(
+        proposal,
+        context: context,
+        expectedAccountDID: appState.userDID,
+        appState: appState
+      )
+    }
+  }
+
+  @MainActor
+  private func handleDedicatedProposal(_ proposal: CopilotProposal) {
+    let currentURI = post.value.uri.uriString()
+    let currentCID = post.value.cid.string
+    let authorDID = post.value.author.did.didString()
+    switch proposal {
+    case .reportPost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID else { return }
+      postState.showingReportView = true
+    case .deletePost(let uri, let cid):
+      guard uri == currentURI && cid == currentCID, authorDID == appState.userDID else { return }
+      postState.showDeleteConfirmation = true
+    case .addActorToList(let actorDID):
+      guard actorDID == authorDID else { return }
+      postState.showingAddToListSheet = true
+    case .prepareReply(let uri, let cid, let text):
+      guard uri == currentURI && cid == currentCID else { return }
+      let destination: CircleDestination
+      if case .circle(let circle) = visibilityContext {
+        destination = .circle(circle)
+      } else {
+        destination = .public
+      }
+      sceneContext.presentPostComposer(initialText: text, parentPost: post.value, destination: destination)
+    case .prepareQuote(let uri, let cid, let text):
+      guard uri == currentURI && cid == currentCID else { return }
+      sceneContext.presentPostComposer(initialText: text, quotedPost: post.value)
+    case .preparePostDraft(let text):
+      sceneContext.presentPostComposer(initialText: text)
+    default:
+      break
+    }
+  }
 }
 
 // MARK: - Sections
@@ -292,8 +472,8 @@ private struct ThreadMainPostLayout: View {
   let opThreadPostCount: Int?
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
-  let currentUserDid: String?
-  @Binding var prompts: ThreadMainPostPrompts
+  let postState: PostState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.moderationPolicy) private var moderationPolicy
 
   /// The record fields this layout branches on, or `nil` when the record did
@@ -328,25 +508,34 @@ private struct ThreadMainPostLayout: View {
             opThreadPostCount: opThreadPostCount,
             viewModel: viewModel,
             contextMenuViewModel: contextMenuViewModel,
-            currentUserDid: currentUserDid,
-            concealsAvatar: moderation.concealsAvatar,
-            prompts: $prompts
+            postState: postState,
+            concealsAvatar: moderation.concealsAvatar
           )
 
           if case .circle(let circle) = visibilityContext {
-            HStack(spacing: 4) {
-              Image(systemName: "person.2.circle.fill")
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
-              Text("Circle · \(circle.name)")
-                .appSubheadline()
-                .fontWeight(.medium)
-                .foregroundStyle(Color.accentColor)
+            Button {
+              path.append(NavigationDestination.circleDetail(circle))
+            } label: {
+              HStack(spacing: Space.xs) {
+                Image(systemName: "person.2.circle.fill")
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(catbirdTheme.accentText)
+                Text("Circle · \(circle.name)")
+                  .appFont(AppTextRole.subheadline.weight(.medium))
+                  .foregroundStyle(catbirdTheme.accentText)
+                Image(systemName: "chevron.forward")
+                  .appFont(AppTextRole.caption2.weight(.semibold))
+                  .foregroundStyle(catbirdTheme.accentText)
+              }
+              .padding(.horizontal, Space.sm)
+              .padding(.vertical, Space.xs)
+              .contentShape(Rectangle())
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 4)
+            .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Circle: \(circle.name)")
+            .accessibilityHint(Text("Opens Circle details", comment: "Accessibility hint for a tappable Circle badge"))
+            .accessibilityIdentifier("threadMainPost.circleBadge")
           }
 
           ModerationContentGate(ui: moderation.body) {
@@ -396,10 +585,9 @@ private struct ThreadMainPostHeader: View {
   let opThreadPostCount: Int?
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
-  let currentUserDid: String?
+  let postState: PostState
   /// The author's `avatar` decision blurs: placeholder only, no image request.
   let concealsAvatar: Bool
-  @Binding var prompts: ThreadMainPostPrompts
 
   /// The author's display name, falling back to the handle when it is missing or blank.
   private var authorDisplayName: String {
@@ -429,8 +617,7 @@ private struct ThreadMainPostHeader: View {
         visibilityContext: visibilityContext,
         viewModel: viewModel,
         contextMenuViewModel: contextMenuViewModel,
-        currentUserDid: currentUserDid,
-        prompts: $prompts
+        postState: postState
       )
     }
     .frame(minHeight: 60, alignment: .center)
@@ -551,39 +738,100 @@ private struct ThreadMainPostHeader: View {
   }
 }
 
-/// The post's options menu (three dots).
+/// The post's options menu (three dots), sharing `PostOptionsMenuBuilder` on iOS
+/// and the matching Copilot-enabled menu on macOS.
 private struct ThreadMainPostOptionsMenu: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
-  let currentUserDid: String?
-  @Binding var prompts: ThreadMainPostPrompts
+  let postState: PostState
   @Environment(\.colorScheme) private var colorScheme
 
-  /// Whether the signed-in account wrote this post; own posts get no mute, block, hide or report actions.
-  private var isOwnPost: Bool {
-    post.value.author.did.didString() == appState.userDID
+  var body: some View {
+    #if os(iOS)
+    optionsGlyph
+      .accessibilityHidden(true)
+      .overlay {
+        PostOptionsMenuButton(
+          accessibilityLabel: String(localized: "Post Options", comment: "Accessibility label for the post options menu button"),
+          accessibilityIdentifier: "threadMainPost.options"
+        ) {
+          PostOptionsMenuBuilder.elements(post: post.value, context: optionsMenuContext)
+        }
+      }
+    #else
+    macOSOptionsMenu
+    #endif
   }
 
-  var body: some View {
+  private var optionsGlyph: some View {
+    Image(systemName: "ellipsis")
+      .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .secondary, currentScheme: colorScheme))
+      .padding(ThreadViewMainPostView.baseUnit * 3)
+      .contentShape(Rectangle())
+  }
+
+  #if os(iOS)
+  private var optionsMenuContext: PostOptionsMenuContext {
+    PostOptionsMenuContext(
+      postState: postState,
+      contextMenuViewModel: contextMenuViewModel,
+      viewModel: viewModel,
+      appState: appState,
+      feedInteractionTarget: nil,
+      visibilityContext: visibilityContext
+    )
+  }
+  #else
+  private var macOSOptionsMenu: some View {
     Menu {
-      // Only show "Add to List" for other users' posts
-      if post.value.author.did.didString() != currentUserDid {
-        Button(action: {
+      if CopilotAvailability.isAvailable {
+        Button {
+          postState.copilotContextToPresent = postState.copilotContext
+          postState.isShowingCopilot = true
+        } label: {
+          Label("Ask Catbird", systemImage: "sparkles")
+        }
+
+        Divider()
+      }
+
+      if !postState.isOwnPost {
+        Button {
           contextMenuViewModel.addAuthorToList()
-        }) {
+        } label: {
           Label("Add Author to List", systemImage: "list.bullet.rectangle")
         }
 
         Divider()
       }
 
-      // Bookmark button - available for all posts
-      Button(action: {
+      #if canImport(FoundationModels)
+      if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary, CopilotAvailability.isAvailable {
+        Button {
+          let rootURI: String
+          if case .knownType(let record) = post.value.record,
+             let feedPost = record as? AppBskyFeedPost,
+             let replyRootUri = feedPost.reply?.root.uri.uriString() {
+            rootURI = replyRootUri
+          } else {
+            rootURI = post.value.uri.uriString()
+          }
+          postState.copilotContextToPresent = .thread(anchorURI: rootURI)
+          postState.isShowingCopilot = true
+        } label: {
+          Label("Ask Catbird About Thread", systemImage: "sparkles")
+        }
+
+        Divider()
+      }
+      #endif
+
+      Button {
         contextMenuViewModel.toggleBookmark()
-      }) {
+      } label: {
         Label(
           viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
           systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
@@ -592,42 +840,42 @@ private struct ThreadMainPostOptionsMenu: View {
 
       Divider()
 
-      if !isOwnPost {
-        Button(action: {
+      if !postState.isOwnPost {
+        Button {
           if DestructiveActionConfirmation.shouldConfirm(
             isEnabled: appState.appSettings.confirmBeforeActions
           ) {
-            prompts.showMuteUserConfirmation = true
+            postState.showMuteUserConfirmation = true
           } else {
             Task { await contextMenuViewModel.muteUser() }
           }
-        }) {
+        } label: {
           Label("Mute User", systemImage: "speaker.slash")
         }
 
-        Button(role: .destructive, action: {
-          prompts.showBlockConfirmation = true
-        }) {
+        Button(role: .destructive) {
+          postState.showBlockConfirmation = true
+        } label: {
           Label("Block User", systemImage: "exclamationmark.octagon")
         }
       }
 
       if case .public = visibilityContext {
-        Button(action: {
+        Button {
           if DestructiveActionConfirmation.shouldConfirm(
             isEnabled: appState.appSettings.confirmBeforeActions
           ) {
-            prompts.showMuteThreadConfirmation = true
+            postState.showMuteThreadConfirmation = true
           } else {
             Task { await contextMenuViewModel.muteThread() }
           }
-        }) {
+        } label: {
           Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
         }
       }
 
-      if !isOwnPost {
-        Button(action: {
+      if !postState.isOwnPost {
+        Button {
           Task {
             if contextMenuViewModel.isPostHidden {
               await contextMenuViewModel.unhidePost()
@@ -635,22 +883,21 @@ private struct ThreadMainPostOptionsMenu: View {
               await contextMenuViewModel.hidePost()
             }
           }
-        }) {
+        } label: {
           Label(
             contextMenuViewModel.isPostHidden ? "Unhide Post" : "Hide Post",
             systemImage: contextMenuViewModel.isPostHidden ? "eye" : "eye.slash"
           )
         }
 
-        Button(action: {
-          prompts.showingReportView = true
-        }) {
+        Button {
+          postState.showingReportView = true
+        } label: {
           Label("Report Post", systemImage: "flag")
         }
 
-        // Threadgate OP Moderation (G13): Root author can hide/show replies for everyone
         if contextMenuViewModel.isRootAuthor {
-          Button(action: {
+          Button {
             Task {
               if contextMenuViewModel.isReplyHiddenByThreadgate {
                 await contextMenuViewModel.unhideReplyForEveryone()
@@ -658,7 +905,7 @@ private struct ThreadMainPostOptionsMenu: View {
                 await contextMenuViewModel.hideReplyForEveryone()
               }
             }
-          }) {
+          } label: {
             Label(
               contextMenuViewModel.isReplyHiddenByThreadgate ? "Show Reply for Everyone" : "Hide Reply for Everyone",
               systemImage: contextMenuViewModel.isReplyHiddenByThreadgate ? "eye" : "eye.slash"
@@ -666,9 +913,8 @@ private struct ThreadMainPostOptionsMenu: View {
           }
         }
 
-        // Postgate Quote Detachment (G14): Author of quoted post can detach/re-attach quote
         if contextMenuViewModel.quotedPostURI != nil {
-          Button(action: {
+          Button {
             Task {
               if contextMenuViewModel.isQuoteDetached {
                 await contextMenuViewModel.reattachQuote()
@@ -676,7 +922,7 @@ private struct ThreadMainPostOptionsMenu: View {
                 await contextMenuViewModel.detachQuote()
               }
             }
-          }) {
+          } label: {
             Label(
               contextMenuViewModel.isQuoteDetached ? "Re-attach Quote" : "Detach Quote",
               systemImage: contextMenuViewModel.isQuoteDetached ? "link" : "arrow.branch"
@@ -685,46 +931,42 @@ private struct ThreadMainPostOptionsMenu: View {
         }
       }
 
-      if let currentUserDid = currentUserDid,
-         post.value.author.did.didString() == currentUserDid {
-        Button(action: {
+      if postState.isOwnPost {
+        Button {
           Task { await contextMenuViewModel.togglePin() }
-        }) {
-          if contextMenuViewModel.isPinned {
-            Label("Unpin from Profile", systemImage: "pin.slash")
-          } else {
-            Label("Pin to Profile", systemImage: "pin")
-          }
+        } label: {
+          Label(
+            contextMenuViewModel.isPinned ? "Unpin from Profile" : "Pin to Profile",
+            systemImage: contextMenuViewModel.isPinned ? "pin.slash" : "pin"
+          )
         }
 
-        Button(action: {
-          prompts.showingInteractionSettings = true
-        }) {
+        Button {
+          postState.showingInteractionSettings = true
+        } label: {
           Label("Edit Interaction Settings", systemImage: "slider.horizontal.3")
         }
 
-        Button(action: {
-          prompts.showingLabelsOnPost = true
-        }) {
+        Button {
+          postState.showingLabelsOnPost = true
+        } label: {
           Label("View Labels", systemImage: "tag")
         }
-        Button(role: .destructive, action: {
-          prompts.showDeleteConfirmation = true
-        }) {
+
+        Button(role: .destructive) {
+          postState.showDeleteConfirmation = true
+        } label: {
           Label("Delete Post", systemImage: "trash")
         }
       }
     } label: {
-      Image(systemName: "ellipsis")
-        .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .secondary, currentScheme: colorScheme))
-        .padding(ThreadViewMainPostView.baseUnit * 3)
-        .contentShape(Rectangle())
+      optionsGlyph
         .accessibilityLabel("Post Options")
         .accessibilityAddTraits(.isButton)
-
     }
     .platformBorderlessIconMenu()
   }
+  #endif
 }
 
 /// The post text, large and selectable.

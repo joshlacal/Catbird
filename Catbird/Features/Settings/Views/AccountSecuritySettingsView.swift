@@ -66,17 +66,8 @@ struct AccountSecuritySettingsView: View {
 
     // Security and sign out
     @State private var changingAppLock = false
-    @State private var confirmingSignOut = false
-    @State private var signOutDID: String?
-    @State private var signOutRevision: UInt64 = 0
-    @State private var showingPendingSignOut = false
-    @State private var pendingSignOutDID: String?
-    @State private var signingOut = false
-    @State private var preparingSignOut = false
+    @State private var signOutPreflight = SignOutPreflightCoordinator()
     @State private var accountDeletionTarget: AccountDeletionTarget?
-    @State private var signOutApproval: DeviceApprovalState?
-    @State private var approvingBeforeSignOut = false
-    @State private var showingDevicesBeforeSignOut = false
 
     // Alerts
     @State private var alert: AccountAlert?
@@ -132,36 +123,12 @@ struct AccountSecuritySettingsView: View {
             mountedAccountDID = appState.userDID
             mountedAccountRevision = AppStateManager.shared.settingsAccountContextRevision
             draftSyncOn = ExperimentalSettings.shared.draftSyncEnabled
-            signOutApproval = await appState.loadDeviceApprovalState()
+            await signOutPreflight.refreshApprovalState(using: appState)
             await loadAccountDetails()
         }
-        .confirmationDialog("Sign Out of This Account?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-            if let approval = signOutApproval, approval.signOutStrandsWaitingDevices,
-               case .approved(let waiting, _) = approval {
-                if waiting.count == 1, let device = waiting.first {
-                    Button("Approve \(device.displayName), Then Sign Out") { approveThenSignOut(device) }
-                } else {
-                    Button("Review Waiting Devices") { showingDevicesBeforeSignOut = true }
-                }
-                Button("Sign Out Without Approving", role: .destructive) { confirmSignOut() }
-            } else {
-                Button("Sign Out", role: .destructive) { confirmSignOut() }
-            }
-            Button("Stay", role: .cancel) { }
-        } message: {
-            Text(Self.signOutMessage(for: signOutApproval))
+        .signOutPreflight(coordinator: signOutPreflight) {
+            dismiss()
         }
-        .sheet(isPresented: $showingDevicesBeforeSignOut, onDismiss: {
-            Task { @MainActor in signOutApproval = await appState.loadDeviceApprovalState() }
-        }) {
-            NavigationStack { DeviceManagementView() }
-                .environment(appState)
-        }
-        .confirmationDialog("Unsaved Settings", isPresented: $showingPendingSignOut, titleVisibility: .visible) {
-            Button("Save & Sign Out") { resolveSignOut(save: true) }
-            Button("Discard & Sign Out", role: .destructive) { resolveSignOut(save: false) }
-            Button("Stay", role: .cancel) { pendingSignOutDID = nil }
-        } message: { Text("Save or discard this account’s pending changes before signing out.") }
         .alert(
             alert?.title ?? "",
             isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } }),
@@ -171,7 +138,7 @@ struct AccountSecuritySettingsView: View {
         } message: { item in
             Text(item.message)
         }
-        .interactiveDismissDisabled(signingOut || changingAppLock || isExportingData)
+        .interactiveDismissDisabled(signOutPreflight.isSigningOut || changingAppLock || isExportingData)
         .onChange(of: appStateManager.lifecycle.userDID) { _, _ in
             cancelCircleSetup()
         }
@@ -307,7 +274,7 @@ struct AccountSecuritySettingsView: View {
                     Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
                         .appFont(AppTextRole.subheadline.weight(.medium))
                     CatbirdBadge("This Device", tone: .accent)
-                    if signOutApproval?.isPending == true {
+                    if signOutPreflight.approvalState?.isPending == true {
                         CatbirdBadge("Waiting for Approval", tone: .warning)
                     }
                     Spacer()
@@ -346,24 +313,24 @@ struct AccountSecuritySettingsView: View {
     private var accountActionsSection: some View {
         Section {
             Button("Sign Out", role: .destructive) {
-                beginSignOut()
+                signOutPreflight.beginSignOut(using: appState)
             }
-            .disabled(signingOut || approvingBeforeSignOut || preparingSignOut)
+            .disabled(signOutPreflight.isBusy)
             .settingsControl(.init(rawValue: "account.signOut"))
-            if preparingSignOut { ProgressView("Checking your devices…") }
-            if approvingBeforeSignOut { ProgressView("Approving…") }
-            if signingOut { ProgressView("Signing out…") }
+            if signOutPreflight.isPreparing { ProgressView("Checking your devices…") }
+            if signOutPreflight.isApproving { ProgressView("Approving…") }
+            if signOutPreflight.isSigningOut { ProgressView("Signing out…") }
 
             Button("Erase Catbird Data", role: .destructive) {
-                showAccountSheet(purpose: .deletionOptions)
+                showAccountSheet(purpose: .eraseCatbirdData)
             }
-            .disabled(signingOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
             .settingsControl(.init(rawValue: "account.erase"))
 
             Button("Delete Account", role: .destructive) {
                 showAccountSheet(purpose: .deletionOptions)
             }
-            .disabled(signingOut || appState.userDID.isEmpty)
+            .disabled(signOutPreflight.isSigningOut || appState.userDID.isEmpty)
             .accessibilityIdentifier("AccountDeletion.Delete")
             .settingsControl(.init(rawValue: "account.delete"))
         } footer: {
@@ -375,93 +342,7 @@ struct AccountSecuritySettingsView: View {
 
     /// What signing out does to encrypted chat on this account, from this device's approval.
     nonisolated static func signOutMessage(for approval: DeviceApprovalState?) -> String {
-        guard let approval else {
-            return "Signing out removes this device from encrypted chat. You can sign back in later."
-        }
-        switch approval {
-        case .approved(let waiting, let otherApprovedCount) where otherApprovedCount == 0 && !waiting.isEmpty:
-            let names = ListFormatter.localizedString(byJoining: waiting.map(\.displayName))
-            let verb = waiting.count == 1 ? "is" : "are"
-            return "\(names) \(verb) waiting for approval, and this is your only approved device. If you sign out first, you’ll need your backup passkey or recovery code to get back into encrypted chat."
-        case .approved(_, let otherApprovedCount) where otherApprovedCount == 0:
-            return "This is your only approved device. When you sign back in, you’ll restore your backup with your passkey or recovery code to use encrypted chat again."
-        case .askApprover, .approversQuiet, .noApprover:
-            return "This device isn’t approved for encrypted chat yet. Signing out cancels its approval, and signing back in starts it over."
-        case .approved, .revoked:
-            return "Signing out removes this device from encrypted chat. You can sign back in later."
-        }
-    }
-
-    /// Refreshes the approval state first so the dialog never describes stale device status.
-    private func beginSignOut() {
-        guard !preparingSignOut else { return }
-        let did = appState.userDID
-        let revision = AppStateManager.shared.settingsAccountContextRevision
-        preparingSignOut = true
-        Task { @MainActor in
-            defer { preparingSignOut = false }
-            let refreshed = await appState.loadDeviceApprovalState()
-            guard appState.userDID == did, SettingsAccountBoundary.isCurrent(did, revision: revision) else { return }
-            signOutApproval = refreshed
-            signOutDID = did
-            signOutRevision = revision
-            confirmingSignOut = true
-        }
-    }
-
-    private func confirmSignOut() {
-        guard let did = signOutDID, SettingsAccountBoundary.isCurrent(did, revision: signOutRevision) else { return }
-        if let pending = appState.appSettings.pendingChangesSummary { pendingSignOutDID = pending.accountDID; showingPendingSignOut = true } else { signOut(expectedDID: did) }
-    }
-
-    private func approveThenSignOut(_ device: DeviceApprovalPeer) {
-        guard !approvingBeforeSignOut else { return }
-        approvingBeforeSignOut = true
-        Task { @MainActor in
-            defer { approvingBeforeSignOut = false }
-            guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-                alert = AccountAlert(
-                    title: "Couldn’t Sign Out",
-                    message: "Encrypted chat isn’t ready on this device, so \(device.displayName) wasn’t approved. You’re still signed in."
-                )
-                return
-            }
-            do {
-                try await coordinator.approveDevice(targetDeviceId: device.deviceId)
-            } catch {
-                alert = AccountAlert(
-                    title: "Couldn’t Approve Device",
-                    message: "Couldn’t approve \(device.displayName), so you’re still signed in. \(error.localizedDescription)"
-                )
-                return
-            }
-            confirmSignOut()
-        }
-    }
-
-    private func resolveSignOut(save: Bool) {
-        guard let did = pendingSignOutDID, SettingsAccountBoundary.isCurrent(did, revision: signOutRevision) else { return }
-        let revision = signOutRevision
-        pendingSignOutDID = nil
-        Task { @MainActor in
-            let result = await appState.appSettings.resolvePendingChanges(for: did, decision: save ? .save : .discard)
-            if case .resolved = result, SettingsAccountBoundary.isCurrent(did, revision: revision) { signOut(expectedDID: did) } else {
-                alert = AccountAlert(
-                    title: "Couldn’t Sign Out",
-                    message: "Your settings are still pending. Stay in this account and try again."
-                )
-            }
-        }
-    }
-
-    private func signOut(expectedDID: String) {
-        guard appState.userDID == expectedDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: signOutRevision), !signingOut else { return }
-        signingOut = true
-        Task { @MainActor in
-            await AppStateManager.shared.logout()
-            signingOut = false
-            dismiss()
-        }
+        SignOutPreflightCoordinator.signOutMessage(for: approval)
     }
 
     // MARK: - App unlock and drafts

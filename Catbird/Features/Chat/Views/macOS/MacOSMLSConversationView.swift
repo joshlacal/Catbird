@@ -31,30 +31,72 @@ struct MacOSMLSConversationView: View {
 @available(macOS 13.0, *)
 struct MacOSMLSOrdinaryConversationView: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.catbirdTheme) private var theme
 
   let conversationId: String
 
   @State private var dataSource: MLSConversationDataSource?
-  @State private var navigationPath = NavigationPath()
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
   @State private var showingGroupInfo = false
+  @State private var showingLabyrinthSettings = false
+  @State private var showingChatCheckup = false
+  @State private var showingLeaveConfirmation = false
   @State private var groupTitle: String = String(
     localized: "Encrypted Chat",
     comment: "Fallback navigation title for an unnamed encrypted chat"
   )
   @State private var groupDescription: String = ""
   @State private var spaceURI: String?
-  @State private var moderationDIDInput: String = ""
+  @State private var isMuted = false
+  @State private var isInviteLinkAdmin = false
+  @State private var inviteLinks: [InviteLinkInfo] = []
+  @State private var joinRequests: [JoinRequestInfo] = []
+  @State private var isSavingDetails = false
+  @State private var didSaveDetails = false
+  @State private var detailsError: String?
   @State private var reportTarget: MacOSModerationTarget?
   @State private var blockTarget: MacOSModerationTarget?
-  @State private var showingReactionsSheet = false
+  @State private var memberToRemove: MLSParticipantViewModel?
   @State private var pendingCreationStatus: PendingGroupCreationStatus?
   @State private var isMutatingPendingCreation = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSMLSConvo")
+
+  private var chatNavigationPath: Binding<NavigationPath> {
+    sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
+  }
+
+  private var nonSelfParticipants: [MLSParticipantViewModel] {
+    var seen = Set<String>()
+    let rawDIDs = dataSource?.participantDIDs ?? []
+    var result: [MLSParticipantViewModel] = []
+    for raw in rawDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(raw)
+      let did = root.isEmpty ? raw : root
+      guard !did.isEmpty,
+            !MLSCredentialBinding.isSameAccount(did, as: appState.userDID),
+            seen.insert(did).inserted else {
+        continue
+      }
+      let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
+      result.append(
+        MLSParticipantViewModel(
+          id: did,
+          handle: profile?.handle ?? did,
+          displayName: profile?.displayName,
+          avatarURL: profile?.avatarURL
+        )
+      )
+    }
+    return result
+  }
+
+  private var isGroup: Bool {
+    nonSelfParticipants.count > 1 || isInviteLinkAdmin
+  }
 
   var body: some View {
     Group {
@@ -73,10 +115,13 @@ struct MacOSMLSOrdinaryConversationView: View {
       } else if let dataSource {
         ChatListView(
           dataSource: dataSource,
-          navigationPath: $navigationPath,
+          navigationPath: chatNavigationPath,
           onRequestEmojiPicker: { messageID in
             emojiPickerMessageID = messageID
             showingEmojiPicker = true
+          },
+          onRestoreFromBackup: {
+            showingLabyrinthSettings = true
           }
         )
         .overlay(alignment: .top) {
@@ -109,6 +154,10 @@ struct MacOSMLSOrdinaryConversationView: View {
                     _ = try? await coordinator.cancelPendingGroupCreation(conversationId: conversationId)
                     self.pendingCreationStatus = nil
                     await appState.loadMLSConversations()
+                    NotificationCenter.default.post(
+                      name: Notification.Name("MLSConversationLeft"),
+                      object: conversationId
+                    )
                   }
                 }
               )
@@ -116,15 +165,16 @@ struct MacOSMLSOrdinaryConversationView: View {
               .padding(.top, Space.sm)
             }
             if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
-              Label(
-                "Couldn’t update this conversation. Catbird will try again.",
-                systemImage: "exclamationmark.arrow.triangle.2.circlepath"
-              )
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(theme.text(.primary))
-              .padding(.horizontal, Space.md)
-              .padding(.vertical, Space.sm)
-              .catbirdGlass(.regular, in: Radius.capsule)
+              Button {
+                showingChatCheckup = true
+              } label: {
+                Label(
+                  "Couldn’t update this conversation. Open Chat Checkup.",
+                  systemImage: "exclamationmark.arrow.triangle.2.circlepath"
+                )
+                .appFont(AppTextRole.footnote)
+              }
+              .buttonStyle(.catbird(.tonal, size: .sm))
               .accessibilityIdentifier("mls-sync-incomplete-status")
             }
           }
@@ -144,7 +194,7 @@ struct MacOSMLSOrdinaryConversationView: View {
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
           CatbirdBadge(
-            Text("E2EE", comment: "Short badge indicating end-to-end encryption"),
+            Text("Encrypted", comment: "Short badge indicating end-to-end encryption"),
             systemImage: "lock.fill",
             tone: .success
           )
@@ -154,93 +204,42 @@ struct MacOSMLSOrdinaryConversationView: View {
         Button {
           showingGroupInfo.toggle()
         } label: {
-          Label("Group Info", systemImage: "info.circle")
+          Label("Chat Info", systemImage: "info.circle")
         }
         .keyboardShortcut("i", modifiers: .command)
-        .help(Text("Group Info (⌘I)", comment: "Tooltip for Group Info inspector button on macOS."))
+        .help(Text("Chat Info (⌘I)", comment: "Tooltip for Chat Info inspector button on macOS."))
       }
     }
     .inspector(isPresented: $showingGroupInfo) {
-      Form {
-        Section("Metadata") {
-          TextField("Title", text: $groupTitle)
-          TextField("Description", text: $groupDescription)
-          Button("Save") {
-            Task { await saveMetadata() }
-          }
-          .buttonStyle(.catbird(.primary, size: .sm))
-        }
-        if let spaceURI {
-          Section("ATProto Space") {
-            Text(verbatim: spaceURI)
-              .appFont(AppTextRole.caption.monospaced())
-              .foregroundStyle(theme.text(.secondary))
-              .textSelection(.enabled)
-          }
-        }
-        Section("Safety & Moderation") {
-          let participants = dataSource?.participantDIDs ?? []
-          ForEach(participants, id: \.self) { peerDID in
-            let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(peerDID)]
-            let handleLabel = profile.map { "@\($0.handle)" }
-            let label = profile?.displayName.macOSNonEmpty ?? handleLabel ?? peerDID
-            HStack(spacing: Space.sm) {
-              Text(verbatim: label)
-                .appFont(AppTextRole.subheadline)
-                .lineLimit(1)
-              Spacer(minLength: Space.xs)
-              Button("Report") {
-                reportTarget = MacOSModerationTarget(did: peerDID, handle: profile?.handle, displayName: label)
-              }
-              .buttonStyle(.catbird(.quiet, size: .sm))
-              Button("Block", role: .destructive) {
-                blockTarget = MacOSModerationTarget(did: peerDID, handle: profile?.handle, displayName: profile?.displayName)
-              }
-              .buttonStyle(.catbird(.destructive, size: .sm))
-            }
-          }
-          TextField("Participant DID", text: $moderationDIDInput)
-          let trimmedDID = moderationDIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
-          HStack(spacing: Space.sm) {
-            Button("Report DID") {
-              reportTarget = MacOSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
-            }
-            .buttonStyle(.catbird(.outline, size: .sm))
-            .disabled(trimmedDID.isEmpty)
-            Button("Block DID", role: .destructive) {
-              blockTarget = MacOSModerationTarget(did: trimmedDID, handle: nil, displayName: trimmedDID)
-            }
-            .buttonStyle(.catbird(.destructive, size: .sm))
-            .disabled(trimmedDID.isEmpty)
-          }
-          if dataSource?.messages.contains(where: { !$0.mlsReactions.isEmpty }) == true {
-            Button("View Message Reactions") {
-              showingReactionsSheet = true
-            }
-          }
-          Button("Leave Conversation", role: .destructive) {
-            Task {
-              guard let coordinator = appState.mlsCoordinator else { return }
-              do {
-                _ = try await coordinator.leaveConversation(conversationId: conversationId)
-                await MLSImageCache.shared.purge(for: coordinator.accountDid)
-                await appState.loadMLSConversations()
-                showingGroupInfo = false
-                NotificationCenter.default.post(
-                  name: Notification.Name("MLSConversationLeft"),
-                  object: conversationId
-                )
-              } catch {
-                logger.error("Failed to leave MLS conversation on macOS: \(error.localizedDescription)")
-              }
-            }
-          }
-        }
+      inspectorContent
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(theme.surface(.grouped))
+        .inspectorColumnWidth(min: 260, ideal: 310, max: 380)
+    }
+    .sheet(isPresented: $showingLabyrinthSettings) {
+      NavigationStack {
+        LabyrinthSettingsAndRestoreView(
+          coordinator: appState.mlsCoordinator,
+          currentDeviceId: appState.resolvedMLSDeviceID()
+        )
+        .id(appState.mlsCoordinator?.accountDidHash)
+        .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+          showingLabyrinthSettings = false
+        })
       }
-      .formStyle(.grouped)
-      .scrollContentBackground(.hidden)
-      .background(theme.surface(.grouped))
-      .inspectorColumnWidth(min: 240, ideal: 300, max: 380)
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
+    }
+    .sheet(isPresented: $showingChatCheckup) {
+      NavigationStack {
+        ChatCheckupView()
+          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+            showingChatCheckup = false
+          })
+      }
+      .applyAppStateEnvironment(appState)
+      .frame(minWidth: 520, minHeight: 540)
     }
     .sheet(item: $reportTarget) { target in
       MLSReportSpamSheet(
@@ -256,24 +255,36 @@ struct MacOSMLSOrdinaryConversationView: View {
         senderHandle: target.handle,
         senderDisplayName: target.displayName,
         conversationId: conversationId,
-        onBlocked: {}
+        onBlocked: {
+          showingGroupInfo = false
+          NotificationCenter.default.post(
+            name: Notification.Name("MLSConversationLeft"),
+            object: conversationId
+          )
+        }
       )
       .environment(appState)
     }
-    .sheet(isPresented: $showingReactionsSheet) {
-      if let dataSource, let reactedMessage = dataSource.messages.last(where: { !$0.mlsReactions.isEmpty }) {
-        MLSReactionDetailsSheet(
-          reactions: reactedMessage.mlsReactions,
-          participantProfiles: dataSource.enrichedProfilesSnapshot,
-          currentUserDID: appState.userDID,
-          onAddReaction: { emoji in
-            dataSource.addReaction(messageID: reactedMessage.id, emoji: emoji)
-          },
-          onRemoveReaction: { emoji in
-            dataSource.toggleReaction(messageID: reactedMessage.id, emoji: emoji)
-          }
-        )
+    .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
+      Button("Cancel", role: .cancel) {}
+      Button("Leave", role: .destructive) {
+        Task { await leaveCurrentConversation() }
       }
+    } message: {
+      Text("You will stop receiving new encrypted messages in this conversation on this account.")
+    }
+    .alert(
+      "Remove from Group?",
+      isPresented: Binding(get: { memberToRemove != nil }, set: { if !$0 { memberToRemove = nil } }),
+      presenting: memberToRemove
+    ) { member in
+      Button("Cancel", role: .cancel) { memberToRemove = nil }
+      Button("Remove", role: .destructive) {
+        memberToRemove = nil
+        Task { await removeMemberAsAdmin(member.id) }
+      }
+    } message: { member in
+      Text("Remove \(memberDisplayName(member)) from this encrypted group?")
     }
     .task(id: "\(appState.userDID):\(conversationId)") {
       await initializeConversation()
@@ -293,9 +304,262 @@ struct MacOSMLSOrdinaryConversationView: View {
     }
   }
 
+  // MARK: - Inspector
+
+  private var inspectorContent: some View {
+    Form {
+      Section {
+        Label {
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(ChatConversationKind.encrypted.infoTitle)
+            Text(ChatConversationKind.encrypted.infoDetail)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        } icon: {
+          Image(systemName: "lock.fill")
+            .foregroundStyle(theme.semantic(.encryptionShield))
+        }
+      }
+
+      if isGroup {
+        if isInviteLinkAdmin {
+          Section("Group Details") {
+            TextField("Group Name", text: $groupTitle)
+              .onChange(of: groupTitle) { _, _ in didSaveDetails = false }
+            TextField("Description", text: $groupDescription)
+              .onChange(of: groupDescription) { _, _ in didSaveDetails = false }
+            Button {
+              Task { await saveMetadata() }
+            } label: {
+              HStack(spacing: Space.xs) {
+                if isSavingDetails {
+                  ProgressView()
+                    .controlSize(.small)
+                  Text("Saving…")
+                } else if didSaveDetails {
+                  Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(theme.semantic(.success))
+                  Text("Saved")
+                    .foregroundStyle(theme.semantic(.success))
+                } else {
+                  Text("Save Changes")
+                }
+              }
+            }
+            .buttonStyle(.catbird(.primary, size: .sm))
+            .disabled(isSavingDetails)
+          }
+        } else if !groupDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          Section("Group Details") {
+            Text(verbatim: groupDescription)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+          }
+        }
+      }
+
+      Section("People") {
+        ForEach(nonSelfParticipants) { member in
+          HStack(spacing: Space.sm) {
+            Button {
+              sceneContext.navigationManager.navigate(
+                to: .profile(member.id),
+                in: AppNavigationManager.chatTabIndex
+              )
+            } label: {
+              HStack(spacing: Space.sm) {
+                CatbirdAvatar(
+                  url: member.avatarURL,
+                  displayName: member.displayName,
+                  handle: member.handle,
+                  size: AvatarSize.sm,
+                  did: member.id
+                )
+                VStack(alignment: .leading, spacing: Space.hairline) {
+                  Text(verbatim: memberDisplayName(member))
+                    .appFont(AppTextRole.subheadline)
+                    .foregroundStyle(theme.text(.primary))
+                    .lineLimit(1)
+                  if !member.handle.isEmpty && !member.handle.hasPrefix("did:") {
+                    Text(verbatim: "@\(member.handle)")
+                      .appFont(AppTextRole.caption)
+                      .foregroundStyle(theme.text(.secondary))
+                      .lineLimit(1)
+                  }
+                }
+                Spacer(minLength: Space.xs)
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+              Button("View Profile") {
+                sceneContext.navigationManager.navigate(
+                  to: .profile(member.id),
+                  in: AppNavigationManager.chatTabIndex
+                )
+              }
+              Button("Report…") {
+                reportTarget = MacOSModerationTarget(
+                  did: member.id,
+                  handle: member.handle,
+                  displayName: memberDisplayName(member)
+                )
+              }
+              Button("Block…", role: .destructive) {
+                blockTarget = MacOSModerationTarget(
+                  did: member.id,
+                  handle: member.handle,
+                  displayName: member.displayName
+                )
+              }
+              if isInviteLinkAdmin, nonSelfParticipants.count > 1 {
+                Divider()
+                Button("Remove from Group", role: .destructive) {
+                  memberToRemove = member
+                }
+              }
+            } label: {
+              Image(systemName: "ellipsis.circle")
+                .foregroundStyle(theme.text(.secondary))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+          }
+        }
+      }
+
+      if isInviteLinkAdmin {
+        MLSGroupInviteSettingsSection(
+          conversationId: conversationId,
+          groupTitle: groupTitle,
+          groupDescription: groupDescription,
+          inviteLinks: $inviteLinks,
+          joinRequests: $joinRequests,
+          isAdmin: isInviteLinkAdmin,
+          onRefresh: { await refreshInviteLinksAndRequests() }
+        )
+      }
+
+      Section("Encryption & Recovery") {
+        Button {
+          showingLabyrinthSettings = true
+        } label: {
+          Label("Encrypted Chat Backups", systemImage: "key.shield")
+        }
+        Button {
+          showingChatCheckup = true
+        } label: {
+          Label("Chat Checkup", systemImage: "stethoscope")
+        }
+      }
+
+      Section("Actions") {
+        Toggle("Mute Notifications", isOn: Binding(
+          get: { isMuted },
+          set: { _ in toggleMute() }
+        ))
+        Button("Leave Conversation…", role: .destructive) {
+          showingLeaveConfirmation = true
+        }
+      }
+
+      if let detailsError {
+        Section {
+          CatbirdNotice(tone: .danger, message: Text(verbatim: detailsError))
+        }
+      }
+
+      Section {
+        DisclosureGroup("Technical Details") {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text("Conversation ID")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+            Text(verbatim: conversationId)
+              .appFont(AppTextRole.caption.monospaced())
+              .foregroundStyle(theme.text(.primary))
+              .textSelection(.enabled)
+            if let spaceURI {
+              Text("Storage Location")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+                .padding(.top, Space.xs)
+              Text(verbatim: spaceURI)
+                .appFont(AppTextRole.caption.monospaced())
+                .foregroundStyle(theme.text(.primary))
+                .textSelection(.enabled)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func memberDisplayName(_ member: MLSParticipantViewModel) -> String {
+    if let displayName = member.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !displayName.isEmpty {
+      return displayName
+    }
+    if !member.handle.isEmpty && !member.handle.hasPrefix("did:") {
+      return "@\(member.handle)"
+    }
+    return String(localized: "Someone", comment: "Fallback name for participant whose profile has not loaded")
+  }
+
+  // MARK: - Actions & Data
+
+  private func toggleMute() {
+    let next = !isMuted
+    isMuted = next
+    MLSConversationMuteStore.setMuted(
+      until: next ? .distantFuture : nil,
+      accountDID: appState.userDID,
+      conversationID: conversationId
+    )
+    appState.updateMLSUnreadCount()
+    appState.stateInvalidationBus.notify(.mlsConversationListChanged)
+  }
+
+  @MainActor
+  private func leaveCurrentConversation() async {
+    guard let coordinator = appState.mlsCoordinator else { return }
+    do {
+      _ = try await coordinator.leaveConversation(conversationId: conversationId)
+      await MLSImageCache.shared.purge(for: coordinator.accountDid)
+      await appState.loadMLSConversations()
+      showingGroupInfo = false
+      NotificationCenter.default.post(
+        name: Notification.Name("MLSConversationLeft"),
+        object: conversationId
+      )
+    } catch {
+      detailsError = ChatFailureMessage.text(for: error, context: .leaveChat)
+      logger.error("Failed to leave MLS conversation on macOS: \(error.localizedDescription)")
+    }
+  }
+
+  @MainActor
+  private func removeMemberAsAdmin(_ memberDID: String) async {
+    guard let coordinator = appState.mlsCoordinator else { return }
+    do {
+      try await coordinator.removeGroupMember(
+        actorRole: .admin,
+        conversationId: conversationId,
+        targetDid: memberDID
+      )
+      detailsError = nil
+      await refreshMacOSMetadata()
+    } catch {
+      detailsError = ChatFailureMessage.text(for: error, context: .removeMember)
+    }
+  }
+
   @MainActor
   private func initializeConversation() async {
     dataSource?.stopObserving()
+    isMuted = MLSConversationMuteStore.isMuted(accountDID: appState.userDID, conversationID: conversationId)
     let source = MLSConversationDataSource(
       conversationId: conversationId,
       currentUserDID: appState.userDID,
@@ -321,30 +585,78 @@ struct MacOSMLSOrdinaryConversationView: View {
 
     if let members = try? await membersTask {
       dataSource?.updateMembers(members)
+      let cached = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
+      if !cached.isEmpty {
+        dataSource?.preloadProfiles(cached)
+      }
     }
     pendingCreationStatus = try? await pendingTask
-    if let meta = try? await metadataTask,
-       let title = meta.title,
-       !title.isEmpty {
-      groupTitle = title
+    var hasMetadataTitle = false
+    if let meta = try? await metadataTask {
+      if let title = meta.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+        groupTitle = title
+        hasMetadataTitle = true
+      }
       groupDescription = meta.description ?? ""
-    } else if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
-      groupTitle = convo.title ?? String(
-        localized: "Encrypted Chat",
-        comment: "Fallback navigation title for an unnamed encrypted chat"
-      )
+    }
+    if let convo = (try? await conversationsTask)?.first(where: { $0.conversationId == conversationId }) {
+      if !hasMetadataTitle {
+        if let convoTitle = convo.title?.trimmingCharacters(in: .whitespacesAndNewlines), !convoTitle.isEmpty {
+          groupTitle = convoTitle
+        } else if let rawCached = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
+                  !rawCached.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          groupTitle = rawCached.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+          groupTitle = String(
+            localized: "Encrypted Chat",
+            comment: "Fallback navigation title for an unnamed encrypted chat"
+          )
+        }
+      }
       spaceURI = convo.spaceUri
+    }
+    await refreshInviteLinksAndRequests()
+  }
+
+  @MainActor
+  private func refreshInviteLinksAndRequests() async {
+    guard let coordinator = appState.mlsCoordinator else {
+      isInviteLinkAdmin = false
+      inviteLinks = []
+      joinRequests = []
+      return
+    }
+    do {
+      let links = try await coordinator.listInviteLinks(conversationId: conversationId, includeRevoked: false)
+      inviteLinks = links
+      isInviteLinkAdmin = true
+      if let requests = try? await coordinator.listJoinRequests(conversationId: conversationId) {
+        joinRequests = requests
+      }
+    } catch {
+      isInviteLinkAdmin = false
+      inviteLinks = []
+      joinRequests = []
     }
   }
 
   @MainActor
   private func saveMetadata() async {
-    guard let coordinator = appState.mlsCoordinator else { return }
-    _ = try? await coordinator.updateGroupMetadata(
-      conversationId: conversationId,
-      title: groupTitle,
-      description: groupDescription
-    )
+    guard !isSavingDetails, let coordinator = appState.mlsCoordinator else { return }
+    isSavingDetails = true
+    didSaveDetails = false
+    defer { isSavingDetails = false }
+    do {
+      _ = try await coordinator.updateGroupMetadata(
+        conversationId: conversationId,
+        title: groupTitle,
+        description: groupDescription
+      )
+      detailsError = nil
+      didSaveDetails = true
+    } catch {
+      detailsError = ChatFailureMessage.text(for: error, context: .saveChatDetails)
+    }
   }
 }
 #endif

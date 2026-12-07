@@ -4,10 +4,11 @@ import Petrel
 struct SettingsAvatarToolbarButton: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @MainActor private static var lastKnownAccountDIDs: Set<String> = []
   @MainActor private static var lastProfileRefreshTime: Date?
   private static let refreshThrottleInterval: TimeInterval = 600 // 10 minutes
-  private static let menuAvatarSize: CGFloat = 30
+  private static let menuAvatarSize: CGFloat = AvatarSize.sm
   @State private var avatarImages: [String: PlatformImage] = [:]
 
   let action: () -> Void
@@ -30,16 +31,16 @@ struct SettingsAvatarToolbarButton: View {
               let labels = AccountMenuLabels(account: account)
               Label {
                 Text(labels.title)
-                  .appBody()
-                  .foregroundStyle(.primary)
+                  .appFont(AppTextRole.body)
+                  .foregroundStyle(catbirdTheme.text(.primary))
                   .lineLimit(1)
               } icon: {
                 accountMenuIcon(for: account)
               }
               if let handle = labels.subtitle {
                 Text(handle)
-                  .appCaption()
-                  .foregroundStyle(.secondary)
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(catbirdTheme.text(.secondary))
                   .lineLimit(1)
               }
             }
@@ -47,8 +48,14 @@ struct SettingsAvatarToolbarButton: View {
             .accessibilityIdentifier("account.switch.\(account.did)")
           }
         }
+
+        Divider()
+
+        Button(action: action) {
+          Label("Settings", systemImage: "gearshape")
+        }
       } label: {
-        avatarLabel
+        multiAccountSettingsLabel
       } primaryAction: {
         action()
       }
@@ -60,16 +67,14 @@ struct SettingsAvatarToolbarButton: View {
       }
     } else {
       Button(action: action) {
-        avatarLabel
+        Image(systemName: "gearshape")
       }
-      .buttonStyle(.plain)
       .accessibilityLabel("Settings")
-      .accessibilityHint("Opens Settings and account options")
-      .accessibilityAddTraits(.isButton)
+      .accessibilityHint("Opens Settings")
     }
   }
 
-  private var avatarLabel: some View {
+  private var multiAccountSettingsLabel: some View {
     // Only trust a loaded profile that belongs to the account being shown.
     let profile = appState.currentUserProfile.flatMap {
       $0.did.description == appState.userDID ? $0 : nil
@@ -78,16 +83,27 @@ struct SettingsAvatarToolbarButton: View {
       ?? appStateManager.authentication.availableAccounts
         .first(where: { $0.did == appState.userDID })?.cachedAvatarURL
 
-    return AvatarView(
-      did: appState.userDID,
-      client: appState.atProtoClient,
-      size: 30,
-      avatarURL: avatarURL
-    )
-    .scaledToFit()
-    .frame(width: 30, height: 30)
-    .clipShape(Circle())
-    .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
+    return ZStack(alignment: .bottomTrailing) {
+      AvatarView(
+        did: appState.userDID,
+        client: appState.atProtoClient,
+        size: AvatarSize.sm,
+        avatarURL: avatarURL
+      )
+      .scaledToFit()
+      .frame(width: AvatarSize.sm, height: AvatarSize.sm)
+      .clipShape(Circle())
+      .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
+
+      Image(systemName: "gearshape.fill")
+        .catbirdSymbol(.inline, weight: .semibold, renderingMode: .monochrome)
+        .foregroundStyle(catbirdTheme.text(.primary))
+        .padding(Space.hairline)
+        .background(catbirdTheme.surface(.elevated), in: Circle())
+        .overlay(Circle().strokeBorder(catbirdTheme.border(.prominent), lineWidth: 1))
+        .offset(x: Space.xs, y: Space.xs)
+        .accessibilityHidden(true)
+    }
   }
   @ViewBuilder
   private func accountMenuIcon(for account: AuthenticationManager.AccountInfo) -> some View {

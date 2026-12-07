@@ -58,6 +58,7 @@ struct ThreadEntry: Identifiable, Hashable {
     var selectedEmbedURL: String?
     var urlsKeptForEmbed: Set<String> = []
     var facets: [AppBskyRichtextFacet]?
+    var linkFacets: [RichTextFacetUtils.LinkFacet] = []
     var hashtags: [String] = []
     var selectedLanguages: [LanguageCodeContainer] = []
     var outlineTags: [String] = []
@@ -93,6 +94,7 @@ struct PostComposerSubmitValidationState: Equatable {
         case mediaUnavailable
         case videoBlocked(String)
         case missingAltText
+        case threadPostMissingAltText(postNumber: Int)
         case replyLoading
         case replyUnavailable
         case quoteLoading
@@ -141,6 +143,8 @@ struct PostComposerSubmitValidationState: Equatable {
             return issue.message
         case .missingAltText:
             return String(localized: "Add alt text to every media attachment before posting.", comment: "Validation message when user has require-alt-text enabled and media lacks alt text")
+        case .threadPostMissingAltText(let postNumber):
+            return String(localized: "Post \(postNumber) needs alt text.", comment: "Validation message when a numbered post in a thread is missing required alt text; variable is 1-based post number")
         case .replyLoading:
             return String(localized: "Loading the original post…", comment: "Validation message while parent post for a reply is still loading")
         case .replyUnavailable:
@@ -156,7 +160,7 @@ struct PostComposerSubmitValidationState: Equatable {
 
     var shouldShowInlineMessage: Bool {
         switch reason {
-        case .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable, .videoPreparing, .videoBlocked, .missingAltText, .replyLoading, .replyUnavailable, .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable, .circleAudienceUnresolved:
+        case .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable, .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable, .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable, .circleAudienceUnresolved:
             return true
         case .emptyContent, .posting, nil:
             return false
@@ -405,6 +409,9 @@ struct CodableThreadEntry: Codable, Hashable {
   let quotedPostURI: String?
   var quotedPostCID: String? = nil
   var draftEntryID: UUID? = nil
+  var selectedLanguages: [LanguageCodeContainer]? = nil
+  var outlineTags: [String]? = nil
+  var linkFacets: [RichTextFacetUtils.LinkFacet]? = nil
   
   init(
     from threadEntry: ThreadEntry, parentPost: AppBskyFeedDefs.PostView?, quotedPost: AppBskyFeedDefs.PostView?,
@@ -420,7 +427,11 @@ struct CodableThreadEntry: Codable, Hashable {
     self.urlCards = threadEntry.urlCards
     self.selectedEmbedURL = threadEntry.selectedEmbedURL
     self.urlsKeptForEmbed = threadEntry.urlsKeptForEmbed
-    self.hashtags = threadEntry.hashtags
+    let effectiveTags = threadEntry.outlineTags.isEmpty ? threadEntry.hashtags : threadEntry.outlineTags
+    self.hashtags = effectiveTags
+    self.outlineTags = effectiveTags.isEmpty ? nil : effectiveTags
+    self.selectedLanguages = threadEntry.selectedLanguages.isEmpty ? nil : threadEntry.selectedLanguages
+    self.linkFacets = threadEntry.linkFacets.isEmpty ? nil : threadEntry.linkFacets
     self.parentPostURI = parentPost?.uri.uriString() ?? parentPostURI
     let quote = threadEntry.quotedPost ?? quotedPost
     self.quotedPostURI = threadEntry.draftQuotedPostURI ?? quote?.uri.uriString()
@@ -438,7 +449,11 @@ struct CodableThreadEntry: Codable, Hashable {
     entry.urlCards = urlCards
     entry.selectedEmbedURL = selectedEmbedURL
     entry.urlsKeptForEmbed = urlsKeptForEmbed
-    entry.hashtags = hashtags
+    let restoredTags = (outlineTags?.isEmpty == false ? outlineTags : nil) ?? hashtags
+    entry.hashtags = restoredTags
+    entry.outlineTags = restoredTags
+    entry.selectedLanguages = selectedLanguages ?? []
+    entry.linkFacets = linkFacets ?? []
     entry.draftQuotedPostURI = quotedPostURI
     entry.draftQuotedPostCID = quotedPostCID
     return entry

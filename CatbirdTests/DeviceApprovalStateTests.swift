@@ -91,7 +91,11 @@ struct DeviceApprovalStateTests {
     #expect(selfApprovesAt == expected)
     let copy = try #require(DeviceApprovalCopy.make(for: state, restoreQueued: false, now: now))
     #expect(copy.title == "Restore your backup to use encrypted chat")
+    #if os(iOS)
+    #expect(copy.message.contains("from Mac in Settings > Account > Devices"))
+    #else
     #expect(copy.message.contains("from Mac in Settings > Devices"))
+    #endif
     #expect(copy.primary == .restoreBackup)
     #expect(copy.tone == .blocking)
   }

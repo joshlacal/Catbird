@@ -298,6 +298,43 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
   }
 }
 
+/// Transient presentation metadata for `ScenePostComposerRequest` (captured camera media and
+/// FAB zoom-transition participation) so all composer entry points share one `.sheet` host.
+@MainActor
+final class SceneComposerPresentationBridge {
+  static let shared = SceneComposerPresentationBridge()
+
+  #if os(iOS)
+  private var capturedMediaByRequestID: [UUID: CapturedMedia] = [:]
+  #endif
+  private var zoomTransitionRequestIDs: Set<UUID> = []
+
+  #if os(iOS)
+  func registerCapturedMedia(_ media: CapturedMedia, for requestID: UUID) {
+    capturedMediaByRequestID[requestID] = media
+  }
+
+  func capturedMedia(for requestID: UUID) -> CapturedMedia? {
+    capturedMediaByRequestID[requestID]
+  }
+  #endif
+
+  func markZoomTransition(for requestID: UUID) {
+    zoomTransitionRequestIDs.insert(requestID)
+  }
+
+  func usesZoomTransition(for requestID: UUID) -> Bool {
+    zoomTransitionRequestIDs.contains(requestID)
+  }
+
+  func clear(requestID: UUID) {
+    #if os(iOS)
+    capturedMediaByRequestID.removeValue(forKey: requestID)
+    #endif
+    zoomTransitionRequestIDs.remove(requestID)
+  }
+}
+
 /// Account services remain shared; only the navigation/presentation environment is local.
 struct SceneNavigationHost<Content: View>: View {
   let appState: AppState
@@ -305,6 +342,7 @@ struct SceneNavigationHost<Content: View>: View {
   @Bindable var context: SceneNavigationContext
   @ViewBuilder var content: () -> Content
   @State private var composerDetent: PresentationDetent = .large
+  @Namespace private var composeTransitionNamespace
 
   var body: some View {
     content()
@@ -312,28 +350,28 @@ struct SceneNavigationHost<Content: View>: View {
       .applyAppStateEnvironment(appState)
       .environment(appStateManager)
       .environment(context)
+      .environment(\.composerTransitionNamespace, composeTransitionNamespace)
       .sheet(item: $context.postComposerRequest) { request in
-        PlatformAgeProtectedContent(operation: .generalContent) {
-          PostComposerViewUIKit(
-            parentPost: request.parentPost,
-            quotedPost: request.quotedPost,
-            destination: request.destination,
-            initialText: request.initialText,
-            appState: appState,
-            editingSession: context.composerEditingSession,
-            editingClaim: request.editingClaim
-          )
-        }
-        .applyAppStateEnvironment(appState)
-        .environment(appStateManager)
-        .environment(context)
-        .toastContainer(using: appState.toastManager)
-        .presentationDetents(request.parentPost == nil ? [.large] : [.medium, .large],
-                             selection: $composerDetent)
-        .presentationDragIndicator(.visible)
+        composerSheetContent(for: request)
+          .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
+          .environment(context)
+          .toastContainer(using: appState.toastManager)
+          .presentationDetents(request.parentPost == nil ? [.large] : [.medium, .large],
+                               selection: $composerDetent)
+          .presentationDragIndicator(.visible)
+          .modifier(SceneComposerZoomTransitionModifier(
+            enabled: SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id),
+            sourceID: "compose",
+            namespace: composeTransitionNamespace
+          ))
+          .modifier(SceneComposerSheetFrameModifier())
       }
-      .onChange(of: context.postComposerRequest?.id) { _, _ in
+      .onChange(of: context.postComposerRequest?.id) { oldID, _ in
         composerDetent = .large
+        if let oldID {
+          SceneComposerPresentationBridge.shared.clear(requestID: oldID)
+        }
       }
       .sheet(item: $context.settingsRequest) { request in
         SettingsView(initialTarget: request.route.target)
@@ -342,6 +380,70 @@ struct SceneNavigationHost<Content: View>: View {
           .environment(context)
       }
       .platformAgePresentation(appState: appState, manager: appStateManager, context: context)
+  }
+
+  @ViewBuilder
+  private func composerSheetContent(for request: ScenePostComposerRequest) -> some View {
+    PlatformAgeProtectedContent(operation: .generalContent) {
+      #if os(iOS)
+      if let media = SceneComposerPresentationBridge.shared.capturedMedia(for: request.id) {
+        PostComposerViewUIKit(
+          initialCapturedMedia: media,
+          appState: appState,
+          editingSession: context.composerEditingSession,
+          editingClaim: request.editingClaim
+        )
+      } else {
+        PostComposerViewUIKit(
+          parentPost: request.parentPost,
+          quotedPost: request.quotedPost,
+          destination: request.destination,
+          initialText: request.initialText,
+          appState: appState,
+          editingSession: context.composerEditingSession,
+          editingClaim: request.editingClaim
+        )
+      }
+      #else
+      PostComposerViewUIKit(
+        parentPost: request.parentPost,
+        quotedPost: request.quotedPost,
+        destination: request.destination,
+        initialText: request.initialText,
+        appState: appState,
+        editingSession: context.composerEditingSession,
+        editingClaim: request.editingClaim
+      )
+      #endif
+    }
+  }
+}
+
+private struct SceneComposerZoomTransitionModifier: ViewModifier {
+  let enabled: Bool
+  let sourceID: String
+  let namespace: Namespace.ID
+
+  func body(content: Content) -> some View {
+    if #available(iOS 18.0, macOS 15.0, *) {
+      content.applyComposerNavigationTransition(
+        enabled: enabled,
+        sourceID: sourceID,
+        namespace: namespace
+      )
+    } else {
+      content
+    }
+  }
+}
+
+private struct SceneComposerSheetFrameModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+    content.frame(minWidth: 520, idealWidth: 620, minHeight: 420, idealHeight: 520)
+    #else
+    content
+    #endif
   }
 }
 

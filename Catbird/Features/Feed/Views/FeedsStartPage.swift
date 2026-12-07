@@ -139,6 +139,7 @@ struct FeedsStartPage: View {
   @Environment(\.modelContext) private var modelContext
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.displayScale) private var displayScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -184,6 +185,8 @@ struct FeedsStartPage: View {
   @State private var isEnablingCircles = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var errorAlertMessage = ""
+  @State private var pendingFeedRemoval: PendingFeedRemoval?
+  @State private var isEmptyPinnedDropTarget = false
   // Preview state
   
 
@@ -519,6 +522,16 @@ struct FeedsStartPage: View {
       .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
     }
     .buttonStyle(PlainButtonStyle())
+    .contextMenu {
+      if let defaultFeed {
+        feedContextMenu(
+          feedURI: defaultFeed,
+          title: defaultFeedName,
+          category: "default",
+          uri: SystemFeedTypes.isTimelineFeed(defaultFeed) ? nil : (try? ATProtocolURI(uriString: defaultFeed))
+        )
+      }
+    }
     .frame(maxWidth: .infinity, maxHeight: matchesCompanionHeight ? .infinity : nil)
     .feedLegacyDragAndDrop { content in
       if let vm = viewModel {
@@ -891,17 +904,19 @@ struct FeedsStartPage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
 
         if isEditingFeeds {
-          Button {
-            Task { await viewModel?.removeFeed(feedURI) }
-          } label: {
-            hitTarget44(
-              Image(systemName: "minus.circle.fill")
-                .appFont(size: 20)
-                .foregroundColor(.red)
-            )
+          if !SystemFeedTypes.isTimelineFeed(feedURI) {
+            Button {
+              pendingFeedRemoval = PendingFeedRemoval(uri: feedURI, title: title)
+            } label: {
+              hitTarget44(
+                Image(systemName: "minus.circle.fill")
+                  .appFont(size: 20)
+                  .foregroundStyle(catbirdTheme.semantic(.danger))
+              )
+            }
+            .buttonStyle(PlainButtonStyle())
+            .accessibilityLabel("Remove feed")
           }
-          .buttonStyle(PlainButtonStyle())
-          .accessibilityLabel("Remove feed")
         } else {
           Image(systemName: selected ? "checkmark.circle.fill" : "chevron.forward")
             .appFont(AppTextRole.caption)
@@ -921,6 +936,9 @@ struct FeedsStartPage: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(PlainButtonStyle())
+    .contextMenu {
+      feedContextMenu(feedURI: feedURI, title: title, category: category, uri: uri)
+    }
     .feedLegacyDragAndDrop { content in
       if let vm = viewModel {
         content
@@ -1033,12 +1051,14 @@ struct FeedsStartPage: View {
 
     }
     .buttonStyle(PlainButtonStyle())
-
+    .contextMenu {
+      feedContextMenu(feedURI: feedURI, title: displayName, category: category, uri: uri)
+    }
     .modifier(FeedRemovalBadgeOverlay(
       isEditing: isEditingFeeds,
       iconSize: iconSize,
       iconTopInset: 6,
-      action: { Task { await viewModel?.removeFeed(feedURI) } }
+      action: { pendingFeedRemoval = PendingFeedRemoval(uri: feedURI, title: displayName) }
     ))
     .feedLegacyDragAndDrop { content in
       if let vm = viewModel {
@@ -1130,6 +1150,14 @@ struct FeedsStartPage: View {
       .contentShape(.dragPreview, RoundedRectangle(cornerRadius: gridCellCornerRadius))
     }
     .buttonStyle(PlainButtonStyle())
+    .contextMenu {
+      feedContextMenu(
+        feedURI: feedURI,
+        title: String(localized: "Timeline", comment: "Display name for the home chronological timeline feed"),
+        category: category,
+        uri: nil
+      )
+    }
     .feedLegacyDragAndDrop { content in
       if let vm = viewModel {
         content
@@ -1164,6 +1192,73 @@ struct FeedsStartPage: View {
     .accessibilityValue(selected ? "Selected" : "")
     .accessibility(hint: Text("Double tap to open the Timeline feed"))
     .accessibilityAddTraits(.isButton)
+  }
+
+  @ViewBuilder
+  private func feedContextMenu(
+    feedURI: String,
+    title: String,
+    category: String,
+    uri: ATProtocolURI?
+  ) -> some View {
+    let isSystemFeed = SystemFeedTypes.isTimelineFeed(feedURI)
+    let isPinned = category == "pinned" || category == "default" || (viewModel?.isPinnedSync(feedURI) == true)
+
+    if feedURI != defaultFeed {
+      Button {
+        Task {
+          await viewModel?.setDefaultFeed(feedURI)
+        }
+      } label: {
+        Label(
+          String(localized: "Make Default", comment: "Context menu action to make a feed the user's default feed"),
+          systemImage: "star"
+        )
+      }
+    }
+
+    if !isSystemFeed || !isPinned {
+      Button {
+        Task {
+          await viewModel?.togglePinStatus(for: feedURI)
+        }
+      } label: {
+        Label(
+          isPinned
+            ? String(localized: "Unpin Feed", comment: "Context menu action to unpin a feed")
+            : String(localized: "Pin Feed", comment: "Context menu action to pin a feed"),
+          systemImage: isPinned ? "pin.slash" : "pin"
+        )
+      }
+    }
+
+    if let uri {
+      let isList = uri.uriString().contains("/app.bsky.graph.list/")
+      Button {
+        let destination: NavigationDestination = isList ? .list(uri) : .feed(uri)
+        isDrawerOpen = false
+        sceneContext.navigationManager.navigate(to: destination)
+      } label: {
+        Label(
+          isList
+            ? String(localized: "List Info", comment: "Context menu action to view details for a list")
+            : String(localized: "Feed Info", comment: "Context menu action to view details for a custom feed"),
+          systemImage: "info.circle"
+        )
+      }
+    }
+
+    if !isSystemFeed {
+      Divider()
+      Button(role: .destructive) {
+        pendingFeedRemoval = PendingFeedRemoval(uri: feedURI, title: title)
+      } label: {
+        Label(
+          String(localized: "Remove Feed", comment: "Context menu action to remove a saved or pinned feed"),
+          systemImage: "trash"
+        )
+      }
+    }
   }
 
   /// The background for a selectable feed cell. `isSelected` cells should read
@@ -1269,6 +1364,31 @@ struct FeedsStartPage: View {
       profile = nil
       guard appState.isAuthenticated else { return }
       await loadUserProfile()
+    }
+    .confirmationDialog(
+      String(
+        localized: "Remove \"\(pendingFeedRemoval?.title ?? "")\"?",
+        comment: "Confirmation dialog title before removing a saved or pinned feed — variable is the feed name"
+      ),
+      isPresented: Binding(
+        get: { pendingFeedRemoval != nil },
+        set: { if !$0 { pendingFeedRemoval = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      Button("Remove Feed", role: .destructive) {
+        guard let removal = pendingFeedRemoval else { return }
+        pendingFeedRemoval = nil
+        Task { await viewModel?.removeFeed(removal.uri) }
+      }
+      Button("Cancel", role: .cancel) {
+        pendingFeedRemoval = nil
+      }
+    } message: {
+      Text(
+        "This feed will be removed from your pinned and saved feeds. You can add it again anytime from Discover Feeds.",
+        comment: "Confirmation dialog message before removing a saved or pinned feed"
+      )
     }
   }
   
@@ -1405,16 +1525,50 @@ struct FeedsStartPage: View {
       .flexibleHeaderContent(height: bannerHeight + topInset)
       .background(inSideDrawer ? Color.clear : Color.accentColor.opacity(0.05))
 
-      FeedsAccountIdentity(
-        displayName: profile?.displayName,
-        handle: profile?.handle.description,
-        avatarSize: avatarSize
-      ) {
-        accountAvatar
+      HStack(spacing: Space.sm) {
+        Button {
+          let userDID = appState.userDID
+          sceneContext.navigationManager.navigate(to: .profile(userDID))
+          isDrawerOpen = false
+        } label: {
+          FeedsAccountIdentity(
+            displayName: profile?.displayName,
+            handle: profile?.handle.description,
+            avatarSize: avatarSize
+          ) {
+            accountAvatar
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onLongPressGesture {
+          #if os(iOS)
+          PlatformHaptics.rigid()
+          #endif
+          isShowingAccountSwitcher = true
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("My Profile")
+        .accessibilityValue(profile?.displayName ?? profile?.handle.description ?? "Your account")
+        .accessibilityHint("Double tap to view your profile. Long press to switch accounts.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Switch account") {
+          isShowingAccountSwitcher = true
+        }
+
+        CatbirdIconButton(
+          systemImage: "chevron.up.chevron.down",
+          label: Text("Switch Account", comment: "Accessibility label for the account switcher button in the Feeds drawer header"),
+          kind: .quiet,
+          size: .md
+        ) {
+          isShowingAccountSwitcher = true
+        }
+        .accessibilityIdentifier("feeds.accountSwitcher")
       }
       .padding(.horizontal, horizontalPadding)
-      .padding(.top, DesignTokens.Spacing.base)
-      .padding(.bottom, DesignTokens.Spacing.sm)
+      .padding(.top, Space.md)
+      .padding(.bottom, Space.sm)
       .background(
         inSideDrawer
           ? Color.clear
@@ -1422,26 +1576,6 @@ struct FeedsStartPage: View {
       )
     }
     .frame(maxWidth: drawerWidth)
-    .contentShape(Rectangle())
-    .onTapGesture {
-      let userDID = appState.userDID
-      sceneContext.navigationManager.navigate(to: .profile(userDID))
-      isDrawerOpen = false
-    }
-    .onLongPressGesture {
-      #if os(iOS)
-      PlatformHaptics.rigid()
-      #endif
-      isShowingAccountSwitcher = true
-    }
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("My Profile")
-    .accessibilityValue(profile?.displayName ?? profile?.handle.description ?? "Your account")
-    .accessibilityHint("Double tap to view your profile. Long press to switch accounts.")
-    .accessibilityAddTraits(.isButton)
-    .accessibilityAction(named: "Switch account") {
-      isShowingAccountSwitcher = true
-    }
   }
 
   @ViewBuilder
@@ -1597,10 +1731,15 @@ struct FeedsStartPage: View {
               // Big default feed hero paired with optional compact Circles companion tile
               defaultFeedAndCirclesHero(contentWidth: contentWidth)
 
-              // Pinned feeds section - continue the hierarchy
-              if !filteredPinnedFeeds.isEmpty {
+              // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
+              let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
+              if !additionalPinnedFeeds.isEmpty || isEditingFeeds {
                   sectionHeader(title: "Pinned", systemImage: "pin.fill")
-                  gridSection(for: filteredPinnedFeeds, category: "pinned")
+                  if !additionalPinnedFeeds.isEmpty {
+                      gridSection(for: filteredPinnedFeeds, category: "pinned")
+                  } else {
+                      emptyPinnedDropTarget
+                  }
               }
 
               // Saved feeds section
@@ -1608,6 +1747,8 @@ struct FeedsStartPage: View {
                   sectionHeader(title: "Saved", systemImage: "bookmark.fill")
                   gridSection(for: filteredSavedFeeds, category: "saved")
               }
+
+              manageLibraryShortcut
 
               // Extra space at bottom
               Spacer(minLength: DesignTokens.Spacing.section * 4)  // 96
@@ -1641,6 +1782,73 @@ struct FeedsStartPage: View {
   }
 
   // MARK: - Overlays
+
+  private var emptyPinnedDropTarget: some View {
+    HStack(spacing: Space.sm) {
+      Image(systemName: "pin.circle")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(isEmptyPinnedDropTarget ? catbirdTheme.accentText : catbirdTheme.text(.tertiary))
+        .accessibilityHidden(true)
+      Text(
+        "Drop feeds here to pin",
+        comment: "Placeholder drop target in Edit mode when no additional feeds are pinned below the default feed"
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(isEmptyPinnedDropTarget ? catbirdTheme.accentText : catbirdTheme.text(.secondary))
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, Space.lg)
+    .padding(.horizontal, Space.md)
+    .background(
+      Radius.md.shape
+        .strokeBorder(
+          isEmptyPinnedDropTarget ? catbirdTheme.accentChrome : catbirdTheme.border(.subtle),
+          style: StrokeStyle(lineWidth: 1, dash: [6, 4])
+        )
+    )
+    .contentShape(Radius.md.shape)
+    .onDrop(
+      of: [UTType.plainText.identifier],
+      delegate: EmptyPinnedFeedDropDelegate(
+        viewModel: viewModel,
+        isTargeted: $isEmptyPinnedDropTarget,
+        resetDragState: resetDragState
+      )
+    )
+    .accessibilityIdentifier("feeds.pinned.emptyDropTarget")
+  }
+
+  private var manageLibraryShortcut: some View {
+    Button {
+      isDrawerOpen = false
+      sceneContext.presentSettings(.savedFeeds)
+    } label: {
+      HStack(spacing: Space.sm) {
+        Image(systemName: "rectangle.stack")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(catbirdTheme.accentText)
+          .accessibilityHidden(true)
+        Text(
+          "Manage Library",
+          comment: "Shortcut button in the Feeds drawer opening Feed Library settings"
+        )
+        .appFont(AppTextRole.subheadline.weight(.medium))
+        .foregroundStyle(catbirdTheme.text(.primary))
+        Spacer()
+        Image(systemName: "chevron.forward")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .catbirdCard(.panel, radius: .md)
+    }
+    .buttonStyle(.plain)
+    .padding(.top, Space.sm)
+    .accessibilityIdentifier("feeds.manageLibrary")
+  }
+
   @ViewBuilder
   private func loadingOverlay() -> some View {
     if viewModel?.isLoading == true {
@@ -2440,6 +2648,55 @@ private extension DynamicViewContent {
     #else
     self
     #endif
+  }
+}
+
+private struct PendingFeedRemoval: Identifiable {
+  let uri: String
+  let title: String
+  var id: String { uri }
+}
+
+private struct EmptyPinnedFeedDropDelegate: DropDelegate {
+  let viewModel: FeedsStartPageViewModel?
+  @Binding var isTargeted: Bool
+  let resetDragState: @MainActor @Sendable () -> Void
+
+  func dropEntered(info: DropInfo) {
+    isTargeted = true
+  }
+
+  func dropExited(info: DropInfo) {
+    isTargeted = false
+  }
+
+  func performDrop(info: DropInfo) -> Bool {
+    isTargeted = false
+    guard let provider = info.itemProviders(for: [UTType.plainText]).first else {
+      resetDragState()
+      return false
+    }
+    let vm = viewModel
+    let reset = resetDragState
+    provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
+      let feedURI: String?
+      if let data = item as? Data {
+        feedURI = String(data: data, encoding: .utf8)
+      } else if let string = item as? String {
+        feedURI = string
+      } else if let nsString = item as? NSString {
+        feedURI = nsString as String
+      } else {
+        feedURI = nil
+      }
+      Task { @MainActor in
+        if let feedURI, !feedURI.isEmpty {
+          await vm?.applyFeedReorder(sources: [feedURI], category: "pinned", before: nil)
+        }
+        reset()
+      }
+    }
+    return true
   }
 }
 

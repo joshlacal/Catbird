@@ -79,6 +79,10 @@ final class FeedModel: StateInvalidationSubscriber {
     successfulResponseFeedKey == cacheKey(for: lastFeedType.identifier)
   }
 
+  /// Number of raw posts returned by the server (or prewarmed/cached input) before `FeedTuner` filtering
+  /// for the active feed generation. Lets callers distinguish genuinely empty feeds from filtered-empty feeds.
+  @MainActor private(set) var lastRawFetchedCount: Int = 0
+
   // Pagination
   @MainActor private(set) var cursor: String? {
     // Any real cursor means the rows now have a valid continuation.
@@ -113,6 +117,7 @@ final class FeedModel: StateInvalidationSubscriber {
     isLoading = false
     isLoadingMore = false
     isBackgroundRefreshing = false
+    lastRawFetchedCount = 0
   }
 
   @MainActor
@@ -348,6 +353,7 @@ final class FeedModel: StateInvalidationSubscriber {
       return
     }
 
+    self.lastRawFetchedCount = prewarmData.count
     self.posts = cachedPosts
     self.successfulResponseFeedKey = publication.feedKey
     self.cursor = nil  // Will be set on next loadMore
@@ -379,6 +385,7 @@ final class FeedModel: StateInvalidationSubscriber {
         let slices = await feedTuner.tune(fetchedPosts, filterSettings: filterSettings)
         let newPosts = try await prepareCachedPosts(slices, publication: publication)
         
+        self.lastRawFetchedCount = fetchedPosts.count
         self.posts = newPosts
         self.successfulResponseFeedKey = publication.feedKey
         self.cursor = newCursor
@@ -500,6 +507,7 @@ final class FeedModel: StateInvalidationSubscriber {
       let newPosts = try await prepareCachedPosts(slices, publication: publication)
 
       self.lastRefreshTime = Date()
+      self.lastRawFetchedCount = fetchedPosts.count
       self.successfulResponseFeedKey = publication.feedKey
 
       var didReplacePosts = true
@@ -600,6 +608,7 @@ final class FeedModel: StateInvalidationSubscriber {
     let filterSettings = await getFilterSettings()
     let slices = await feedTuner.tune(cachedPosts, filterSettings: filterSettings)
     guard let prepared = try? await prepareCachedPosts(slices, publication: publication) else { return }
+    self.lastRawFetchedCount = cachedPosts.count
     self.posts = prepared
     self.cursor = cursor
     self.hasMore = cursor != nil
@@ -648,6 +657,7 @@ final class FeedModel: StateInvalidationSubscriber {
       let existingIds = Set(posts.map { $0.id })
       let uniqueNewPosts = newCachedPosts.filter { !existingIds.contains($0.id) }
 
+      self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
       self.posts.append(contentsOf: uniqueNewPosts)
       self.cursor = newCursor
       self.hasMore = newCursor != nil
@@ -1121,6 +1131,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
       // Update posts list
       let replacedAllRows = updatePosts(filteredPosts, strategy: strategy, forceRefresh: forceRefresh)
+      self.lastRawFetchedCount = fetchedPosts.count
       successfulResponseFeedKey = publication.feedKey
 
       if replacedAllRows {
@@ -1189,6 +1200,7 @@ final class FeedModel: StateInvalidationSubscriber {
       let uniqueNewPosts = filteredNewPosts.filter { !existingIds.contains($0.id) }
 
       // Append unique posts
+      self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
       posts.append(contentsOf: uniqueNewPosts)
 
       // Update pagination state

@@ -189,7 +189,8 @@ final class PostContextMenuViewModel {
         }
     }
 
-    func blockUser() async {
+    @discardableResult
+    func blockUser(showFailureToast shouldShowFailureToast: Bool = true) async -> Bool {
         let targetDid = post.author.did.didString()
         do {
             // The MLS-aware coordinator publishes the block record and then leaves
@@ -198,22 +199,30 @@ final class PostContextMenuViewModel {
                 try await coordinator.block(did: targetDid)
             } else {
                 guard try await appState.graphManager.block(did: targetDid) else {
-                    await showFailureToast(String(localized: "Couldn’t block this account. Try again.", comment: "Error toast when blocking a user fails"))
-                    return
+                    if shouldShowFailureToast {
+                        await showFailureToast(String(localized: "Couldn’t block this account. Try again.", comment: "Error toast when blocking a user fails"))
+                    }
+                    return false
                 }
             }
-            appState.toastManager.show(
-                ToastItem(
-                    message: String(localized: "User blocked", comment: "Toast shown after blocking an account"),
-                    icon: "hand.raised.fill",
-                    duration: 2.5
+            await MainActor.run {
+                appState.toastManager.show(
+                    ToastItem(
+                        message: String(localized: "User blocked", comment: "Toast shown after blocking an account"),
+                        icon: "hand.raised.fill",
+                        duration: 2.5
+                    )
                 )
-            )
+            }
+            return true
         } catch {
             logger.error("Error blocking user: \(error)")
-            await showFailureToast(
-                UserFacingError.message(for: error, action: "block this account")
-            )
+            if shouldShowFailureToast {
+                await showFailureToast(
+                    UserFacingError.message(for: error, action: "block this account")
+                )
+            }
+            return false
         }
     }
 

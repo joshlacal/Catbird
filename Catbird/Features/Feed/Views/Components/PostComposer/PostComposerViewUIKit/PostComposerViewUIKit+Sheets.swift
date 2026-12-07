@@ -142,10 +142,13 @@ extension PostComposerViewUIKit {
         }
       }
       .sheet(isPresented: $showingThreadgate) {
-        PostInteractionSettingsView(settings: Binding(
-          get: { vm.interactionSettings },
-          set: { vm.interactionSettings = $0 }
-        ))
+        PostInteractionSettingsView(
+          settings: Binding(
+            get: { vm.interactionSettings },
+            set: { vm.interactionSettings = $0 }
+          ),
+          canEditThreadgate: !vm.isReply
+        )
       }
       .sheet(isPresented: $showingLabelSelector) {
         LabelSelectorView(selectedLabels: Binding(
@@ -156,16 +159,17 @@ extension PostComposerViewUIKit {
       .sheet(isPresented: $showingOutlineTagsEditor) {
         NavigationStack {
           ScrollView {
-            OutlineTagsView(tags: Binding(
-              get: { vm.outlineTags },
-              set: { vm.outlineTags = $0 }
-            ))
-            .padding(.horizontal, 16)
+            OutlineTagsView(
+              tags: Binding(
+                get: { vm.outlineTags },
+                set: { vm.outlineTags = $0 }
+              ),
+              startInAddMode: true
+            )
+            .padding(.horizontal, Space.lg)
           }
           .navigationTitle("Hashtags")
-          #if os(iOS)
-          .navigationBarTitleDisplayMode(.inline)
-          #endif
+          .modifier(ComposerInlineNavTitleModifier())
           .toolbar {
             ToolbarItem(placement: .confirmationAction) {
               Button("Done") { showingOutlineTagsEditor = false }
@@ -178,7 +182,7 @@ extension PostComposerViewUIKit {
     
     let draftsSheetContent = otherSheetsContent
       .sheet(isPresented: $showingDrafts) {
-        DraftsListView(appState: appState) { draftVM in
+        DraftsListView(appState: appState, editingSession: editingSession) { draftVM in
           pcSheetsLogger.info("PostComposerSheets: Draft selected from drafts list")
           if editingSession.savedDraftID == draftVM.id, vm.ownsEditingDraft {
             showingDrafts = false
@@ -226,8 +230,8 @@ extension PostComposerViewUIKit {
               result.attributedText,
               cursorPosition: result.caretRange.location
             )
-            linkFacets.append(result.linkFacet)
-            vm.updateManualLinkFacets(from: linkFacets)
+            vm.activeLinkFacets.append(result.linkFacet)
+            vm.updateManualLinkFacets(from: vm.activeLinkFacets)
             vm.richAttributedText = result.attributedText
             pendingSelectionRange = result.caretRange
             linkSelection = nil
@@ -262,42 +266,128 @@ extension PostComposerViewUIKit {
           )
         }
       }
-      #if os(iOS)
-      .fullScreenCover(isPresented: Binding(
-        get: { vm.isPhotoEditorPresented },
-        set: { vm.isPhotoEditorPresented = $0 }
-      )) {
-        if let index = vm.currentEditingImageIndex,
-           vm.mediaItems.indices.contains(index),
-           let rawData = vm.mediaItems[index].rawData,
-           let uiImage = UIImage(data: rawData) {
-          PhotoEditorSheet(image: uiImage) { editedImage in
-            pcSheetsLogger.info("PostComposerSheets: Photo edit completed for image at index \(index)")
-            vm.updateEditedImage(editedImage, at: index)
-          }
-        } else {
-          // The photo is gone or not loaded yet; a full-screen cover can't be swiped away.
-          Color.clear.onAppear { vm.isPhotoEditorPresented = false }
+      .modifier(ComposerPhotoEditorPresentationModifier(vm: vm))
+      .modifier(
+        ComposerCameraCapturePresentationModifier(
+          mode: $activeCameraCaptureMode,
+          onCapture: { media in handleCapturedMedia(media, vm: vm) },
+          onCancel: { activeCameraCaptureMode = nil }
+        )
+      )
+      .confirmationDialog(
+        pendingMediaReplacement?.replacementTitle
+          ?? LocalizedStringResource("Replace Existing Media?", comment: "Fallback title for media replacement prompt"),
+        isPresented: Binding(
+          get: { pendingMediaReplacement != nil },
+          set: { if !$0 { pendingMediaReplacement = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: pendingMediaReplacement
+      ) { target in
+        Button("Replace Media", role: .destructive) {
+          executePendingMediaReplacement(target, vm: vm)
         }
-      }
-      #elseif os(macOS)
-      .sheet(isPresented: Binding(
-        get: { vm.isPhotoEditorPresented },
-        set: { vm.isPhotoEditorPresented = $0 }
-      )) {
-        if let index = vm.currentEditingImageIndex,
-           vm.mediaItems.indices.contains(index),
-           let rawData = vm.mediaItems[index].rawData,
-           let nsImage = NSImage(data: rawData) {
-          PhotoEditorSheet(image: nsImage) { editedImage in
-            pcSheetsLogger.info("PostComposerSheets: Photo edit completed for image at index \(index)")
-            vm.updateEditedImage(editedImage, at: index)
-          }
+        Button("Cancel", role: .cancel) {
+          pendingMediaReplacement = nil
         }
+      } message: { _ in
+        Text("A post can include photos, a video, a GIF, or audio — not more than one kind at once. Continuing will remove your current attachment.")
       }
-      #endif
+      .confirmationDialog(
+        pendingRemoveThreadIndex.map {
+          LocalizedStringResource("Remove Post \($0 + 1)?", comment: "Confirmation title when removing a non-empty post from a thread; variable is 1-based post number")
+        } ?? LocalizedStringResource("Remove Post?", comment: "Fallback title for removing a thread post"),
+        isPresented: Binding(
+          get: { pendingRemoveThreadIndex != nil },
+          set: { if !$0 { pendingRemoveThreadIndex = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: pendingRemoveThreadIndex
+      ) { index in
+        Button("Remove Post", role: .destructive) {
+          pendingRemoveThreadIndex = nil
+          vm.removeThreadEntry(at: index)
+        }
+        Button("Cancel", role: .cancel) {
+          pendingRemoveThreadIndex = nil
+        }
+      } message: { _ in
+        Text("This post’s text and attachments will be removed from the thread.")
+      }
 
     linkSheetContent
+  }
+}
+
+private struct ComposerInlineNavTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.navigationBarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+private struct ComposerPhotoEditorPresentationModifier: ViewModifier {
+  let vm: PostComposerViewModel
+
+  func body(content: Content) -> some View {
+    let isPresented = Binding(
+      get: { vm.isPhotoEditorPresented },
+      set: { vm.isPhotoEditorPresented = $0 }
+    )
+    #if os(iOS)
+    content.fullScreenCover(isPresented: isPresented) {
+      if let index = vm.currentEditingImageIndex,
+         vm.mediaItems.indices.contains(index),
+         let rawData = vm.mediaItems[index].rawData,
+         let uiImage = UIImage(data: rawData) {
+        PhotoEditorSheet(image: uiImage) { editedImage in
+          pcSheetsLogger.info("PostComposerSheets: Photo edit completed for image at index \(index)")
+          vm.updateEditedImage(editedImage, at: index)
+        }
+      } else {
+        // The photo is gone or not loaded yet; a full-screen cover can't be swiped away.
+        Color.clear.onAppear { vm.isPhotoEditorPresented = false }
+      }
+    }
+    #elseif os(macOS)
+    content.sheet(isPresented: isPresented) {
+      if let index = vm.currentEditingImageIndex,
+         vm.mediaItems.indices.contains(index),
+         let rawData = vm.mediaItems[index].rawData,
+         let nsImage = NSImage(data: rawData) {
+        PhotoEditorSheet(image: nsImage) { editedImage in
+          pcSheetsLogger.info("PostComposerSheets: Photo edit completed for image at index \(index)")
+          vm.updateEditedImage(editedImage, at: index)
+        }
+      }
+    }
+    #else
+    content
+    #endif
+  }
+}
+
+private struct ComposerCameraCapturePresentationModifier: ViewModifier {
+  @Binding var mode: CameraCaptureMode?
+  let onCapture: (CapturedMedia) -> Void
+  let onCancel: () -> Void
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.fullScreenCover(item: $mode) { captureMode in
+      CameraCaptureView(
+        mode: captureMode,
+        onCapture: onCapture,
+        onCancel: onCancel
+      )
+      .ignoresSafeArea()
+    }
+    #else
+    content
+    #endif
   }
 }
 

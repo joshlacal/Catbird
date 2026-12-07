@@ -8,10 +8,12 @@ struct BlockAccountView: View {
     @Environment(\.dismiss) private var dismiss
     
     let profile: AppBskyActorDefs.ProfileViewBasic
-    let mlsAffectedConvoCount: Int
+    private let providedMLSAffectedConvoCount: Int?
     /// Performs the block; returns whether it was saved.
     let onConfirmBlock: () async -> Bool
     
+    @State private var resolvedMLSAffectedConvoCount: Int? = nil
+    @State private var isLoadingMLSCount: Bool = false
     @State private var mutualGroups: [ChatBskyConvoDefs.ConvoView] = []
     @State private var isLoading: Bool = true
     @State private var isLoadingMore: Bool = false
@@ -21,6 +23,20 @@ struct BlockAccountView: View {
     @State private var isFeatureUnavailable: Bool = false
     @State private var actionInProgressConvoId: String? = nil
     @State private var isBlocking: Bool = false
+
+    init(
+        profile: AppBskyActorDefs.ProfileViewBasic,
+        mlsAffectedConvoCount: Int? = nil,
+        onConfirmBlock: @escaping () async -> Bool
+    ) {
+        self.profile = profile
+        self.providedMLSAffectedConvoCount = mlsAffectedConvoCount
+        self.onConfirmBlock = onConfirmBlock
+    }
+
+    private var effectiveMLSAffectedConvoCount: Int {
+        providedMLSAffectedConvoCount ?? resolvedMLSAffectedConvoCount ?? 0
+    }
     
     private var viewerDID: String {
         appState.userDID ?? ""
@@ -31,11 +47,13 @@ struct BlockAccountView: View {
             List {
                 profileHeaderSection
                 
-                if mlsAffectedConvoCount > 0 {
+                if effectiveMLSAffectedConvoCount > 0 {
                     mlsWarningSection
                 }
                 
-                mutualGroupsSection
+                if !(isFeatureUnavailable && mutualGroups.isEmpty) {
+                    mutualGroupsSection
+                }
                 
                 if let error = errorMessage {
                     Section {
@@ -58,11 +76,22 @@ struct BlockAccountView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .disabled(isBlocking)
+                    .disabled(isBlocking || isLoadingMLSCount)
                 }
             }
             .task {
-                await loadMutualGroups()
+                async let groupsTask: Void = loadMutualGroups()
+                if providedMLSAffectedConvoCount == nil {
+                    isLoadingMLSCount = true
+                    if let coord = appState.mlsBlockCoordinator {
+                        let convos = await coord.affectedConversations(for: profile.did.didString())
+                        resolvedMLSAffectedConvoCount = convos.count
+                    } else {
+                        resolvedMLSAffectedConvoCount = 0
+                    }
+                    isLoadingMLSCount = false
+                }
+                await groupsTask
             }
         }
     }
@@ -118,7 +147,7 @@ struct BlockAccountView: View {
                     Text("Encrypted Chat Notice")
                         .appFont(AppTextRole.subheadline)
                         .fontWeight(.semibold)
-                    Text("You share \(mlsAffectedConvoCount) end-to-end encrypted conversations with this user. Blocking them will cause you to leave those conversations.", comment: "Warning when blocking a user with shared E2EE chats — variable is the number of conversations.")
+                    Text("You share \(effectiveMLSAffectedConvoCount) end-to-end encrypted conversations with this user. Blocking them will cause you to leave those conversations.", comment: "Warning when blocking a user with shared E2EE chats — variable is the number of conversations.")
                         .appFont(AppTextRole.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -136,22 +165,20 @@ struct BlockAccountView: View {
                     Spacer()
                 }
                 .padding(.vertical, 8)
-            } else if let loadError = mutualGroupsLoadError, mutualGroups.isEmpty {
+            } else if let loadError = mutualGroupsLoadError, !isFeatureUnavailable, mutualGroups.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: isFeatureUnavailable ? "info.circle" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(isFeatureUnavailable ? Color.secondary : Color.orange)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
                         Text(loadError)
                             .appFont(AppTextRole.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     
-                    if !isFeatureUnavailable {
-                        Button("Retry") {
-                            Task { await loadMutualGroups() }
-                        }
-                        .buttonStyle(.catbird(.tonal, size: .sm))
+                    Button("Retry") {
+                        Task { await loadMutualGroups() }
                     }
+                    .buttonStyle(.catbird(.tonal, size: .sm))
                 }
                 .padding(.vertical, 4)
             } else if mutualGroups.isEmpty {
@@ -168,7 +195,7 @@ struct BlockAccountView: View {
                     mutualGroupRow(convo: convo)
                 }
                 
-                if let loadError = mutualGroupsLoadError {
+                if let loadError = mutualGroupsLoadError, !isFeatureUnavailable {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -178,12 +205,10 @@ struct BlockAccountView: View {
                                 .foregroundStyle(.secondary)
                         }
                         
-                        if !isFeatureUnavailable {
-                            Button("Retry") {
-                                Task { await loadMutualGroups() }
-                            }
-                            .buttonStyle(.catbird(.tonal, size: .sm))
+                        Button("Retry") {
+                            Task { await loadMutualGroups() }
                         }
+                        .buttonStyle(.catbird(.tonal, size: .sm))
                     }
                     .padding(.vertical, 2)
                 }
@@ -279,7 +304,7 @@ struct BlockAccountView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            .disabled(isBlocking)
+            .disabled(isBlocking || isLoadingMLSCount)
         }
     }
     
@@ -328,7 +353,7 @@ struct BlockAccountView: View {
                 self.mutualGroupsLoadError = nil
             } else if code == 401 || code == 403 || code == 501 {
                 self.isFeatureUnavailable = true
-                self.mutualGroupsLoadError = loadFailureMessage
+                self.mutualGroupsLoadError = nil
             } else {
                 self.mutualGroupsLoadError = loadFailureMessage
             }
@@ -339,7 +364,7 @@ struct BlockAccountView: View {
                desc.localizedCaseInsensitiveContains("forbidden") ||
                desc.localizedCaseInsensitiveContains("scope") {
                 self.isFeatureUnavailable = true
-                self.mutualGroupsLoadError = loadFailureMessage
+                self.mutualGroupsLoadError = nil
             } else {
                 self.mutualGroupsLoadError = loadFailureMessage
             }

@@ -4,6 +4,7 @@ import SwiftUI
 
 /// One report the person sent, and what came of it.
 struct ModerationReportDetailView: View {
+  @Environment(AppState.self) private var appState: AppState?
   @Environment(\.catbirdTheme) private var theme
   let reportID: Int
   let model: ModerationInboxModel
@@ -11,11 +12,14 @@ struct ModerationReportDetailView: View {
   @State private var output: ToolsOzoneInboxGetReport.Output?
   @State private var failure: String?
   @State private var isLoading = true
+  @State private var subjectPreview: ModerationSubjectPreview = .idle
 
   var body: some View {
     List {
       if let output {
-        reportSection(output.report)
+        let subjectRef = ModerationSubjectRef(output.report.subject)
+        reportSection(output.report, subject: subjectRef)
+        ModerationSubjectContextSection(preview: subjectPreview, subject: subjectRef)
         if let resolution = output.resolution {
           resolutionSection(resolution)
         } else {
@@ -43,13 +47,13 @@ struct ModerationReportDetailView: View {
     .refreshable { await load() }
   }
 
-  private func reportSection(_ report: ToolsOzoneInboxGetReport.ReportView) -> some View {
+  private func reportSection(_ report: ToolsOzoneInboxGetReport.ReportView, subject: ModerationSubjectRef) -> some View {
     Section {
       VStack(alignment: .leading, spacing: Space.sm) {
         Text(ModerationInboxCopy.reportReason(report.reasonType))
           .appFont(AppTextRole.headline)
           .foregroundStyle(theme.text(.primary))
-        Text(subjectTitle(report.subject))
+        Text(subject.plainTitle(for: .sentReport))
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(theme.text(.secondary))
         if let reason = report.reason, !reason.isEmpty {
@@ -91,20 +95,20 @@ struct ModerationReportDetailView: View {
     }
   }
 
-  private func subjectTitle(_ union: ToolsOzoneInboxGetReport.ReportViewSubjectUnion) -> String {
-    switch union {
-    case .comAtprotoAdminDefsRepoRef(let ref): return ModerationSubjectRef.account(did: ref.did).plainTitle
-    case .comAtprotoRepoStrongRef(let ref): return ModerationSubjectRef.record(ref).plainTitle
-    default: return ModerationSubjectRef.unknown.plainTitle
-    }
-  }
-
   private func load() async {
     isLoading = true
     defer { isLoading = false }
     do {
-      output = try await model.reportDetail(id: reportID)
+      let fetched = try await model.reportDetail(id: reportID)
+      output = fetched
       failure = nil
+      let subjectRef = ModerationSubjectRef(fetched.report.subject)
+      subjectPreview = .loading
+      subjectPreview = await ModerationSubjectPreview.hydrate(
+        subject: subjectRef,
+        embeddedRecord: fetched.report.record,
+        client: appState?.atProtoClient
+      )
     } catch {
       failure = ModerationInboxError.classify(error).loadFailureMessage
     }

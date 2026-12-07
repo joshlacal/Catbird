@@ -1,8 +1,60 @@
 import SwiftUI
 
 struct MuteWordsSettingsView: View {
+  enum MuteDuration: String, CaseIterable, Identifiable {
+    case forever
+    case day
+    case week
+    case month
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .forever: return String(localized: "Forever", comment: "Muted word duration option")
+      case .day: return String(localized: "24 hours", comment: "Muted word duration option")
+      case .week: return String(localized: "7 days", comment: "Muted word duration option")
+      case .month: return String(localized: "30 days", comment: "Muted word duration option")
+      }
+    }
+
+    func expirationDate(from now: Date = Date()) -> Date? {
+      switch self {
+      case .forever: return nil
+      case .day: return now.addingTimeInterval(24 * 3600)
+      case .week: return now.addingTimeInterval(7 * 24 * 3600)
+      case .month: return now.addingTimeInterval(30 * 24 * 3600)
+      }
+    }
+  }
+
+  enum MuteScope: String, CaseIterable, Identifiable {
+    case contentAndTags
+    case tagsOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .contentAndTags: return String(localized: "Post text & tags", comment: "Muted word scope covering post text and hashtags")
+      case .tagsOnly: return String(localized: "Tags only", comment: "Muted word scope covering hashtags only")
+      }
+    }
+
+    var targets: [String] {
+      switch self {
+      case .contentAndTags: return ["content", "tag"]
+      case .tagsOnly: return ["tag"]
+      }
+    }
+  }
+
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @State private var newMuteWord: String = ""
+  @State private var newDuration: MuteDuration = .forever
+  @State private var newScope: MuteScope = .contentAndTags
+  @State private var newExcludeFollowing: Bool = false
   @State private var muteWords: [MutedWord] = []
   @State private var filteredMuteWords: [MutedWord] = []
   @State private var searchText: String = ""
@@ -14,6 +66,7 @@ struct MuteWordsSettingsView: View {
   @State private var errorMessage: String?
   @State private var showingDeleteConfirmation = false
   @State private var wordToDelete: MutedWord?
+  @State private var editingWord: MutedWord?
   @State private var deleteConfirmationRequest: UUID?
   @State private var showingAddWordSuccess = false
 
@@ -86,6 +139,22 @@ struct MuteWordsSettingsView: View {
         }
       }
     )
+    .sheet(item: $editingWord) { word in
+      EditMutedWordSheet(
+        word: word,
+        existingValues: Set(muteWords.filter { $0.id != word.id }.map { $0.value.lowercased() }),
+        onSave: { value, targets, actorTarget, expiresAt in
+          editingWord = nil
+          updateMuteWord(
+            original: word,
+            value: value,
+            targets: targets,
+            actorTarget: actorTarget,
+            expiresAt: expiresAt
+          )
+        }
+      )
+    }
     .task(id: accountReadIdentity) {
       await loadMuteWords()
     }
@@ -141,6 +210,25 @@ struct MuteWordsSettingsView: View {
           .designFootnote()
           .foregroundStyle(.orange)
       }
+
+      Picker("Duration", selection: $newDuration) {
+        ForEach(MuteDuration.allCases) { duration in
+          Text(duration.title).tag(duration)
+        }
+      }
+      .disabled(!canEdit)
+
+      Picker("Mute In", selection: $newScope) {
+        ForEach(MuteScope.allCases) { scope in
+          Text(scope.title).tag(scope)
+        }
+      }
+      .disabled(!canEdit)
+
+      Toggle("Exclude people I follow", isOn: $newExcludeFollowing)
+        .disabled(!canEdit)
+    } header: {
+      Text("Add Muted Word or Tag")
     }
   }
   
@@ -185,41 +273,51 @@ struct MuteWordsSettingsView: View {
   
   @ViewBuilder
   private func muteWordRow(_ word: MutedWord) -> some View {
+    let editable = canEdit && hasUniqueIdentifier(word.id)
     HStack(spacing: DesignTokens.Spacing.base) {
-      VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-        Text(word.value)
-          .designBody()
-          .foregroundStyle(.primary)
-        
-        if !word.targets.isEmpty {
-          Text(targetsDescription(word.targets))
-            .designCaption()
-            .foregroundStyle(.secondary)
-        } else {
-          Text("Not muting anything")
-            .designCaption()
-            .foregroundStyle(.secondary)
+      Button {
+        if editable {
+          editingWord = word
         }
-        if let actorTarget = word.actorTarget, actorTarget != "all" {
-          Text(actorTarget == "exclude-following" ? "Accounts you follow are excluded"
-            : "Set up in another app")
-            .designCaption()
-            .foregroundStyle(.secondary)
+      } label: {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+          Text(word.value)
+            .designBody()
+            .foregroundStyle(.primary)
+          
+          if !word.targets.isEmpty {
+            Text(targetsDescription(word.targets))
+              .designCaption()
+              .foregroundStyle(.secondary)
+          } else {
+            Text("Not muting anything")
+              .designCaption()
+              .foregroundStyle(.secondary)
+          }
+          if let actorTarget = word.actorTarget, actorTarget != "all" {
+            Text(actorTarget == "exclude-following" ? "Accounts you follow are excluded"
+              : "Set up in another app")
+              .designCaption()
+              .foregroundStyle(.secondary)
+          }
+          if let expiresAt = word.expiresAt {
+            Text(expiresAt <= Date() ? "Expired \(expiresAt.formatted(date: .abbreviated, time: .shortened))"
+              : "Expires: \(expiresAt.formatted(date: .abbreviated, time: .shortened))")
+              .designCaption()
+              .foregroundStyle(.secondary)
+          }
+          if !hasUniqueIdentifier(word.id) {
+            Text("This muted word can only be removed from the Bluesky app.")
+              .designCaption()
+              .foregroundStyle(.secondary)
+          }
         }
-        if let expiresAt = word.expiresAt {
-          Text(expiresAt <= Date() ? "Expired \(expiresAt.formatted(date: .abbreviated, time: .shortened))"
-            : "Expires: \(expiresAt.formatted(date: .abbreviated, time: .shortened))")
-            .designCaption()
-            .foregroundStyle(.secondary)
-        }
-        if !hasUniqueIdentifier(word.id) {
-          Text("This muted word can only be removed from the Bluesky app.")
-            .designCaption()
-            .foregroundStyle(.secondary)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
       }
-      
-      Spacer()
+      .buttonStyle(.plain)
+      .disabled(!editable)
+      .accessibilityHint(editable ? Text("Edit muted word options", comment: "Accessibility hint on muted word row") : Text(""))
       
       Button {
         confirmRemoval(of: word)
@@ -231,7 +329,7 @@ struct MuteWordsSettingsView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .disabled(!canEdit || !hasUniqueIdentifier(word.id))
+      .disabled(!editable)
       .accessibilityLabel("Remove “\(word.value)”")
     }
     .spacingSM(.vertical)
@@ -240,14 +338,21 @@ struct MuteWordsSettingsView: View {
       Button("Remove", role: .destructive) {
         confirmRemoval(of: word)
       }
-      .disabled(!canEdit || !hasUniqueIdentifier(word.id))
+      .disabled(!editable)
     }
     #endif
     .contextMenu {
+      if editable {
+        Button {
+          editingWord = word
+        } label: {
+          Label("Edit", systemImage: "pencil")
+        }
+      }
       Button("Remove", role: .destructive) {
         confirmRemoval(of: word)
       }
-      .disabled(!canEdit || !hasUniqueIdentifier(word.id))
+      .disabled(!editable)
     }
   }
   
@@ -455,6 +560,9 @@ struct MuteWordsSettingsView: View {
     let account = originatingState.userDID
     let request = loadRequest
     let submittedText = newMuteWord
+    let targets = newScope.targets
+    let actorTarget = newExcludeFollowing ? "exclude-following" : "all"
+    let expiresAt = newDuration.expirationDate()
     isSaving = true
     errorMessage = nil
     Task { @MainActor in
@@ -465,20 +573,73 @@ struct MuteWordsSettingsView: View {
         guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
         try await manager.addMutedWord(
           word: word,
-          targets: ["content"],
-          actorTarget: nil,
-          expiresAt: nil,
+          targets: targets,
+          actorTarget: actorTarget,
+          expiresAt: expiresAt,
           expectedAccountDID: account
         )
         guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
         try publishAcceptedWords(from: manager, account: account)
-        if newMuteWord == submittedText { newMuteWord = "" }
+        if newMuteWord == submittedText {
+          newMuteWord = ""
+          newDuration = .forever
+          newScope = .contentAndTags
+          newExcludeFollowing = false
+        }
         showingAddWordSuccess = true
       } catch {
         guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
         hasConfirmedPreferences = false
         errorMessage = UserFacingError.message(for: error, action: "mute this word")
           ?? String(localized: "Couldn’t mute this word. Try again.", comment: "Error message when adding a muted word fails")
+      }
+    }
+  }
+
+  private func updateMuteWord(
+    original: MutedWord,
+    value: String,
+    targets: [String],
+    actorTarget: String,
+    expiresAt: Date?
+  ) {
+    guard canEdit, hasUniqueIdentifier(original.id) else { return }
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let originatingState = appState
+    let manager = originatingState.preferencesManager
+    let account = originatingState.userDID
+    let request = loadRequest
+    isSaving = true
+    errorMessage = nil
+    Task { @MainActor in
+      defer {
+        if isCurrent(request, account: account, state: originatingState, manager: manager) { isSaving = false }
+      }
+      do {
+        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
+        try await manager.addMutedWord(
+          word: trimmed,
+          targets: targets,
+          actorTarget: actorTarget,
+          expiresAt: expiresAt,
+          expectedAccountDID: account
+        )
+        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
+        try await manager.removeMutedWord(id: original.id, expectedAccountDID: account)
+        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
+        let preferences = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
+        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
+        guard preferences.accountDID == account, preferences.hasConfirmedServerPreferences else {
+          throw PreferencesManagerError.invalidData
+        }
+        muteWords = preferences.mutedWords
+        filterMuteWords()
+      } catch {
+        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
+        hasConfirmedPreferences = false
+        errorMessage = UserFacingError.message(for: error, action: "update this muted word")
+          ?? String(localized: "Couldn’t update this muted word. Try again.", comment: "Error message when updating a muted word fails")
       }
     }
   }
@@ -572,4 +733,152 @@ struct MuteWordsSettingsView: View {
     MuteWordsSettingsView()
   }
   .previewWithAuthenticatedState()
+}
+
+private struct EditMutedWordSheet: View {
+  enum DurationChoice: String, CaseIterable, Identifiable {
+    case keepCurrent
+    case forever
+    case day
+    case week
+    case month
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .keepCurrent: return String(localized: "Keep Current Expiration", comment: "Keep existing muted word expiration")
+      case .forever: return String(localized: "Forever", comment: "Muted word duration option")
+      case .day: return String(localized: "24 hours from now", comment: "Muted word duration option")
+      case .week: return String(localized: "7 days from now", comment: "Muted word duration option")
+      case .month: return String(localized: "30 days from now", comment: "Muted word duration option")
+      }
+    }
+  }
+
+  let word: MutedWord
+  let existingValues: Set<String>
+  let onSave: (String, [String], String, Date?) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
+  @State private var text: String
+  @State private var scope: MuteWordsSettingsView.MuteScope
+  @State private var excludeFollowing: Bool
+  @State private var durationChoice: DurationChoice
+
+  init(
+    word: MutedWord,
+    existingValues: Set<String>,
+    onSave: @escaping (String, [String], String, Date?) -> Void
+  ) {
+    self.word = word
+    self.existingValues = existingValues
+    self.onSave = onSave
+    _text = State(initialValue: word.value)
+    _scope = State(initialValue: word.targets.contains("content") ? .contentAndTags : .tagsOnly)
+    _excludeFollowing = State(initialValue: word.actorTarget == "exclude-following")
+    _durationChoice = State(initialValue: word.expiresAt != nil ? .keepCurrent : .forever)
+  }
+
+  private var trimmedText: String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var isDuplicate: Bool {
+    existingValues.contains(trimmedText.lowercased())
+  }
+
+  private var availableDurations: [DurationChoice] {
+    if word.expiresAt != nil {
+      return DurationChoice.allCases
+    }
+    return [.forever, .day, .week, .month]
+  }
+
+  private var resolvedExpiration: Date? {
+    switch durationChoice {
+    case .keepCurrent: return word.expiresAt
+    case .forever: return nil
+    case .day: return MuteWordsSettingsView.MuteDuration.day.expirationDate()
+    case .week: return MuteWordsSettingsView.MuteDuration.week.expirationDate()
+    case .month: return MuteWordsSettingsView.MuteDuration.month.expirationDate()
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Word or Tag") {
+          TextField("Word or tag", text: $text)
+            .autocorrectionDisabled(true)
+            .modifier(MuteWordNoAutoCapModifier())
+          if isDuplicate {
+            Label("Another rule already mutes this word.", systemImage: "exclamationmark.triangle.fill")
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.semantic(.warning))
+          }
+        }
+
+        Section("Options") {
+          Picker("Mute In", selection: $scope) {
+            ForEach(MuteWordsSettingsView.MuteScope.allCases) { item in
+              Text(item.title).tag(item)
+            }
+          }
+
+          Picker("Duration", selection: $durationChoice) {
+            ForEach(availableDurations) { item in
+              Text(item.title).tag(item)
+            }
+          }
+
+          if durationChoice == .keepCurrent, let expiresAt = word.expiresAt {
+            LabeledContent("Current Expiration", value: expiresAt.formatted(date: .abbreviated, time: .shortened))
+          }
+
+          Toggle("Exclude people I follow", isOn: $excludeFollowing)
+        }
+      }
+      .navigationTitle("Edit Muted Word")
+      .modifier(MuteWordInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Save") {
+            onSave(
+              trimmedText,
+              scope.targets,
+              excludeFollowing ? "exclude-following" : "all",
+              resolvedExpiration
+            )
+          }
+          .disabled(trimmedText.isEmpty || isDuplicate)
+        }
+      }
+    }
+    .catbirdSheetChrome(detents: [.medium, .large])
+  }
+}
+
+private struct MuteWordInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
+  }
+}
+
+private struct MuteWordNoAutoCapModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.textInputAutocapitalization(.never)
+    #else
+    content
+    #endif
+  }
 }
