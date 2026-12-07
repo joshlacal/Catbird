@@ -9,6 +9,8 @@ struct AskCatbirdSettingsView: View {
   @State private var cloudStatus: CopilotCloudStatus?
   @State private var routeRevision: Int = 0
   @State private var showingHistorySheet: Bool = false
+  @State private var historySheetAccountDID: String = ""
+  @State private var pendingConversationID: UUID?
   @State private var openedConversation: CopilotConversation?
   @State private var confirmingClearAll: Bool = false
   @State private var errorMessage: String?
@@ -112,6 +114,8 @@ struct AskCatbirdSettingsView: View {
 
       Section {
         Button {
+          historySheetAccountDID = appState.userDID
+          pendingConversationID = nil
           showingHistorySheet = true
         } label: {
           HStack(spacing: Space.md) {
@@ -146,22 +150,31 @@ struct AskCatbirdSettingsView: View {
     .platformInlineNavigationTitle()
     .task(id: appState.userDID) {
       routeRevision &+= 1
+      pendingConversationID = nil
       cloudStatus = await CopilotCloudStatus.current()
     }
-    .sheet(isPresented: $showingHistorySheet) {
+    .sheet(isPresented: $showingHistorySheet, onDismiss: {
+      guard let selectedID = pendingConversationID else { return }
+      let expectedAccountDID = historySheetAccountDID
+      pendingConversationID = nil
+      Task { await openConversation(id: selectedID, expectedAccountDID: expectedAccountDID) }
+    }) {
+      let scopedAccountDID = historySheetAccountDID
       AskCatbirdHistorySheet(
-        accountDID: appState.userDID,
+        accountDID: scopedAccountDID,
         onSelect: { conversationID in
-          Task { await openConversation(id: conversationID) }
+          pendingConversationID = conversationID
         },
         onDelete: { conversationID in
+          guard !scopedAccountDID.isEmpty, appState.userDID == scopedAccountDID else { return }
           try? await CopilotHistoryStore.shared.delete(
             conversationID: conversationID,
-            accountDID: appState.userDID
+            accountDID: scopedAccountDID
           )
         },
         onClearAll: {
-          await CopilotHistoryStore.shared.clear(accountDID: appState.userDID)
+          guard !scopedAccountDID.isEmpty, appState.userDID == scopedAccountDID else { return }
+          await CopilotHistoryStore.shared.clear(accountDID: scopedAccountDID)
         }
       )
     }
@@ -178,8 +191,11 @@ struct AskCatbirdSettingsView: View {
       titleVisibility: .visible
     ) {
       Button("Clear All History", role: .destructive) {
+        let targetAccountDID = appState.userDID
         Task {
-          await CopilotHistoryStore.shared.clear(accountDID: appState.userDID)
+          guard !targetAccountDID.isEmpty, appState.userDID == targetAccountDID else { return }
+          await CopilotHistoryStore.shared.clear(accountDID: targetAccountDID)
+          guard appState.userDID == targetAccountDID else { return }
           appState.toastManager.show(ToastItem(message: "Cleared Ask Catbird history", icon: "trash"))
         }
       }
@@ -190,15 +206,16 @@ struct AskCatbirdSettingsView: View {
   }
 
   @MainActor
-  private func openConversation(id: UUID) async {
-    let did = appState.userDID
-    guard !did.isEmpty else { return }
+  private func openConversation(id: UUID, expectedAccountDID: String) async {
+    guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else { return }
     do {
-      if let conversation = try await CopilotHistoryStore.shared.conversation(id: id, accountDID: did),
-         conversation.accountDID == appState.userDID {
+      if let conversation = try await CopilotHistoryStore.shared.conversation(id: id, accountDID: expectedAccountDID),
+         appState.userDID == expectedAccountDID,
+         conversation.accountDID == expectedAccountDID {
         openedConversation = conversation
       }
     } catch {
+      guard appState.userDID == expectedAccountDID else { return }
       errorMessage = error.localizedDescription
     }
   }

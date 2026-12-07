@@ -135,4 +135,30 @@ struct AskCatbirdChatSurfaceTests {
     #expect(timedOut == nil)
     #expect(elapsed < .milliseconds(500))
   }
+
+  @Test("Host action callbacks are bypassed when activeContext switches away from initialContext")
+  func hostCallbackPolicyBlocksConfusedDeputyAfterHistorySwitch() {
+    let profileA = CopilotContext.profile(did: "did:plc:alice", handle: "alice.bsky.social", displayName: "Alice")
+    let profileB = CopilotContext.profile(did: "did:plc:bob", handle: "bob.bsky.social", displayName: "Bob")
+    let postLegacy = CopilotContext.post(uri: "at://did:plc:alice/app.bsky.feed.post/1", cid: nil, authorDID: "did:plc:alice", text: "Hi")
+    let postHydrated = CopilotContext.post(uri: "at://did:plc:alice/app.bsky.feed.post/1", cid: "cid1", authorDID: "did:plc:alice", text: "Hi")
+
+    #expect(AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: profileA))
+    #expect(AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: postHydrated, activeContext: postLegacy))
+    #expect(!AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: profileB))
+    #expect(!AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: profileA, activeContext: postHydrated))
+  }
+
+  @Test("3D companion bird is hidden whenever an error or unavailability state is active")
+  func companionBirdHiddenAlongsideErrors() {
+    #expect(AskCatbirdEmptyState.showsCompanionBird(unavailableMessage: nil, hasActiveError: false))
+    #expect(!AskCatbirdEmptyState.showsCompanionBird(unavailableMessage: "Apple Intelligence is off", hasActiveError: false))
+    #expect(!AskCatbirdEmptyState.showsCompanionBird(unavailableMessage: nil, hasActiveError: true))
+    #expect(!AskCatbirdEmptyState.showsCompanionBird(unavailableMessage: "Unavailable", hasActiveError: true))
+
+    #expect(AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: false, allSummariesEmpty: true, trimmedQuery: "", errorMessage: nil))
+    #expect(!AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: false, allSummariesEmpty: true, trimmedQuery: "", errorMessage: "Corrupt history"))
+    #expect(!AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: false, allSummariesEmpty: true, trimmedQuery: "swift", errorMessage: nil))
+    #expect(!AskCatbirdHistorySheet.showsEmptyBirdState(isLoading: true, allSummariesEmpty: true, trimmedQuery: "", errorMessage: nil))
+  }
 }

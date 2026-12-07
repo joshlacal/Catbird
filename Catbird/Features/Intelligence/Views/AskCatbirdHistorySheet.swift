@@ -273,6 +273,17 @@ struct AskCatbirdHistorySheet: View {
     .accessibilityIdentifier("ask-catbird-history-filters")
   }
 
+  /// Brand rule (`10-delight.md`): never show the companion bird (`CatbirdEmptyState`)
+  /// when history loading failed and an error banner is visible.
+  static func showsEmptyBirdState(
+    isLoading: Bool,
+    allSummariesEmpty: Bool,
+    trimmedQuery: String,
+    errorMessage: String?
+  ) -> Bool {
+    !isLoading && allSummariesEmpty && trimmedQuery.isEmpty && errorMessage == nil
+  }
+
   @ViewBuilder
   private var contentBody: some View {
     if isLoading && allSummaries.isEmpty {
@@ -282,7 +293,30 @@ struct AskCatbirdHistorySheet: View {
         Spacer()
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if allSummaries.isEmpty && trimmedQuery.isEmpty {
+    } else if errorMessage != nil && allSummaries.isEmpty {
+      VStack(spacing: Space.md) {
+        Image(systemName: "exclamationmark.circle")
+          .catbirdSymbol(.prominent)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
+        Text("Unable to load conversations")
+          .appFont(AppTextRole.title3.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .accessibilityAddTraits(.isHeader)
+        Button("Try Again") {
+          Task { await reload() }
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+      }
+      .padding(Space.x3l)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("ask-catbird-history-error-state")
+    } else if Self.showsEmptyBirdState(
+      isLoading: isLoading,
+      allSummariesEmpty: allSummaries.isEmpty,
+      trimmedQuery: trimmedQuery,
+      errorMessage: errorMessage
+    ) {
       CatbirdEmptyState(
         "No Past Chats",
         message: "Your Ask Catbird conversations will stay here for this account."

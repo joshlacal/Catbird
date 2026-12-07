@@ -156,6 +156,7 @@ struct CatbirdCopilotSheet: View {
                     streamingTurnID: streamingAssistantTurnID,
                     liveActivities: activeToolActivities,
                     unavailableMessage: unavailableMessage,
+                    hasActiveError: errorMessage != nil,
                     upgradeableTurnID: upgradeableTurnID,
                     latestFollowUpSuggestions: latestFollowUpSuggestions,
                     onRetry: refreshAvailability,
@@ -376,7 +377,10 @@ struct CatbirdCopilotSheet: View {
 
     @MainActor
     private var imageModerationSnapshot: CopilotImageModerationSnapshot? {
-        imageModerationSource?.read(activeContext, appState.userDID)
+        guard AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) else {
+            return nil
+        }
+        return imageModerationSource?.read(activeContext, appState.userDID)
     }
 
     private var effectiveImageReveal: ModerationRevealState {
@@ -781,7 +785,8 @@ struct CatbirdCopilotSheet: View {
                 expectedAccountDID: conversationAccountDID,
                 currentAccountDID: appState.userDID
             )
-            if let onConfirmedAction {
+            if let onConfirmedAction,
+               AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) {
                 try await onConfirmedAction(proposal)
             } else {
                 try await CopilotProposalCoordinator.executeConfirmed(
@@ -821,7 +826,8 @@ struct CatbirdCopilotSheet: View {
                 expectedAccountDID: conversationAccountDID,
                 currentAccountDID: appState.userDID
             )
-            if let onDedicatedAction {
+            if let onDedicatedAction,
+               AskCatbirdHostCallbackPolicy.permitsHostCallback(initialContext: context, activeContext: activeContext) {
                 if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                     turns[idx].proposal = nil
                     turns[idx].proposalOutcome = "Opened dedicated review flow; completion is unknown."
@@ -829,6 +835,8 @@ struct CatbirdCopilotSheet: View {
                 }
                 onDedicatedAction(proposal)
                 dismiss()
+            } else {
+                errorMessage = CopilotProposalError.requiresDedicatedFlow.localizedDescription
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -1101,6 +1109,15 @@ struct CatbirdCopilotSheet: View {
             return String(firstUserTurn.text.prefix(30))
         }
         return conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// Guards host-provided action callbacks against confused-deputy execution after
+/// `CatbirdCopilotSheet` switches its active context (for example, by opening an
+/// unrelated conversation from `AskCatbirdHistorySheet`).
+enum AskCatbirdHostCallbackPolicy {
+    static func permitsHostCallback(initialContext: CopilotContext, activeContext: CopilotContext) -> Bool {
+        activeContext.matchesHistoryContext(initialContext)
     }
 }
 

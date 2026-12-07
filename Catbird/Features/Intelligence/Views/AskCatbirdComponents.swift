@@ -136,6 +136,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let streamingTurnID: UUID?
   let liveActivities: [CopilotToolActivity]
   let unavailableMessage: String?
+  let hasActiveError: Bool
   let upgradeableTurnID: UUID?
   let latestFollowUpSuggestions: [String]
   let onRetry: () -> Void
@@ -156,6 +157,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     streamingTurnID: UUID?,
     liveActivities: [CopilotToolActivity] = [],
     unavailableMessage: String?,
+    hasActiveError: Bool = false,
     upgradeableTurnID: UUID? = nil,
     latestFollowUpSuggestions: [String] = [],
     onRetry: @escaping () -> Void,
@@ -175,6 +177,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     self.streamingTurnID = streamingTurnID
     self.liveActivities = liveActivities
     self.unavailableMessage = unavailableMessage
+    self.hasActiveError = hasActiveError
     self.upgradeableTurnID = upgradeableTurnID
     self.latestFollowUpSuggestions = latestFollowUpSuggestions
     self.onRetry = onRetry
@@ -201,6 +204,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
             AskCatbirdEmptyState(
               context: context,
               unavailableMessage: unavailableMessage,
+              hasActiveError: hasActiveError,
               onRetry: onRetry,
               onSuggestion: onSuggestion,
               onStarter: onStarter,
@@ -507,6 +511,7 @@ struct AskCatbirdEmptyState: View {
   @Environment(\.catbirdTheme) private var theme
   let context: CopilotContext
   let unavailableMessage: String?
+  let hasActiveError: Bool
   let onRetry: () -> Void
   let onSuggestion: (String) -> Void
   let onStarter: ((AskCatbirdStarterPrompt) -> Void)?
@@ -515,6 +520,7 @@ struct AskCatbirdEmptyState: View {
   init(
     context: CopilotContext,
     unavailableMessage: String?,
+    hasActiveError: Bool = false,
     onRetry: @escaping () -> Void,
     onSuggestion: @escaping (String) -> Void,
     onStarter: ((AskCatbirdStarterPrompt) -> Void)? = nil,
@@ -522,16 +528,23 @@ struct AskCatbirdEmptyState: View {
   ) {
     self.context = context
     self.unavailableMessage = unavailableMessage
+    self.hasActiveError = hasActiveError
     self.onRetry = onRetry
     self.onSuggestion = onSuggestion
     self.onStarter = onStarter
     self.isComposerFocused = isComposerFocused
   }
 
+  /// Brand rule (`10-delight.md`): the 3D companion bird appears only in a calm,
+  /// ready empty state — never alongside unavailability or active error banners.
+  static func showsCompanionBird(unavailableMessage: String?, hasActiveError: Bool) -> Bool {
+    unavailableMessage == nil && !hasActiveError
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xl) {
       VStack(alignment: .leading, spacing: Space.md) {
-        if unavailableMessage == nil {
+        if Self.showsCompanionBird(unavailableMessage: unavailableMessage, hasActiveError: hasActiveError) {
           HStack {
             Spacer(minLength: 0)
             BirdSpinner(
@@ -543,7 +556,7 @@ struct AskCatbirdEmptyState: View {
             Spacer(minLength: 0)
           }
           .padding(.top, Space.md)
-        } else {
+        } else if unavailableMessage != nil {
           Image(systemName: "exclamationmark.circle")
             .catbirdSymbol(.prominent)
             .foregroundStyle(theme.text(.secondary))
@@ -690,7 +703,7 @@ struct AskCatbirdResearchProgressView: View {
             .buttonStyle(.plain)
           }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         if isExpanded && !finishedSteps.isEmpty {
           stepList
         }
