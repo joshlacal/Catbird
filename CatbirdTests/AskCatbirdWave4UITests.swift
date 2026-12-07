@@ -223,6 +223,70 @@ struct AskCatbirdWave4UITests {
     #expect(turns[1].route == .privateCloudCompute)
     #expect(turns[1].sources == [source])
     #expect(AskCatbirdThreadDigestPolicy.seedTurnsForHandoff(digestText: "   ", sources: [], route: nil).isEmpty)
+
+    // Verify at:// and did: links resolve directly before URLHandler fallback.
+    let postURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.feed.post/3abc"))
+    let feedURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.feed.generator/whats-hot"))
+    let listURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.graph.list/3list"))
+    let packURL = try #require(URL(string: "at://alice.bsky.social/app.bsky.graph.starterpack/3pack"))
+    let didURL = try #require(URL(string: "did:plc:alice"))
+    let webURL = try #require(URL(string: "https://bsky.app/profile/alice.bsky.social"))
+
+    if case .post(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(for: postURL) {
+      #expect(uri.uriString() == postURL.absoluteString)
+    } else {
+      Issue.record("Expected .post destination for at:// post URL")
+    }
+    if case .post(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(
+      forRawURI: "at://did:plc:alice/app.bsky.feed.post/3abc"
+    ) {
+      #expect(uri.uriString() == "at://did:plc:alice/app.bsky.feed.post/3abc")
+    } else {
+      Issue.record("Expected .post destination for DID-authority at:// post URI")
+    }
+    if case .feed(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(for: feedURL) {
+      #expect(uri.uriString() == feedURL.absoluteString)
+    } else {
+      Issue.record("Expected .feed destination for at:// feed URL")
+    }
+    if case .list(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(for: listURL) {
+      #expect(uri.uriString() == listURL.absoluteString)
+    } else {
+      Issue.record("Expected .list destination for at:// list URL")
+    }
+    if case .starterPack(let uri) = AskCatbirdThreadDigestPolicy.navigationDestination(for: packURL) {
+      #expect(uri.uriString() == packURL.absoluteString)
+    } else {
+      Issue.record("Expected .starterPack destination for at:// starter pack URL")
+    }
+    if case .profile(let did) = AskCatbirdThreadDigestPolicy.navigationDestination(for: didURL) {
+      #expect(did == "did:plc:alice")
+    } else {
+      Issue.record("Expected .profile destination for did: URL")
+    }
+    #expect(AskCatbirdThreadDigestPolicy.navigationDestination(for: webURL) == nil)
+
+    // Verify preview avatar concealment fails closed when moderation policy is unconfirmed.
+    let avatar = try #require(URL(string: "https://cdn.bsky.app/img/avatar/plain/did:plc:alice/abc@jpeg"))
+    let activeLabel = ComAtprotoLabelDefs.Label(
+      src: try DID(didString: "did:plc:ar7c4by46qjdydhdevvrndac"),
+      uri: URI(uriString: "did:plc:alice"),
+      val: "custom-warning",
+      neg: nil,
+      cts: ATProtocolDate(date: Date())
+    )
+    #expect(AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+      authorDID: "did:plc:alice",
+      authorLabels: [activeLabel],
+      candidateURL: avatar,
+      policy: .failClosed
+    ) == nil)
+    #expect(AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+      authorDID: "did:plc:alice",
+      authorLabels: nil,
+      candidateURL: avatar,
+      policy: .failClosed
+    ) == avatar)
   }
 
   @Test("Opt-in Catch-Up policy respects settings, 8-hour absence window, unread count, and dismissal")
@@ -274,6 +338,19 @@ struct AskCatbirdWave4UITests {
       now.addingTimeInterval(-10 * 3600)
     ]
     #expect(AskCatbirdCatchUpPolicy.recentPostCount(in: postDates, now: now) == 2)
+
+    // 24h away: 15 posts from 9-20h ago + 10 posts in last 8h = 25 new posts since lastFeedVisit.
+    let visit24hAgo = now.addingTimeInterval(-24 * 3600)
+    var dayAwayPosts: [Date] = []
+    for hour in 1...10 {
+      dayAwayPosts.append(now.addingTimeInterval(-Double(hour) * 2400)) // within last 7h
+    }
+    for offset in 0..<15 {
+      dayAwayPosts.append(now.addingTimeInterval(-(9.0 + Double(offset) * 0.7) * 3600)) // 9h..19.5h ago
+    }
+    dayAwayPosts.append(now.addingTimeInterval(-30 * 3600)) // older than last visit
+    #expect(AskCatbirdCatchUpPolicy.recentPostCount(in: dayAwayPosts, since: nil, now: now) == 10)
+    #expect(AskCatbirdCatchUpPolicy.recentPostCount(in: dayAwayPosts, since: visit24hAgo, now: now) == 25)
   }
 
   @Test("SceneRoute openCopilot policy enforces account identity, age access, and SSRF fail-closed URL validation")

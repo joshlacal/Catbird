@@ -25,8 +25,12 @@ enum AskCatbirdCatchUpPolicy {
       && settings.shouldOfferCatchUp(for: accountDID, unreadCount: unreadCount, now: now)
   }
 
-  static func recentPostCount(in postDates: [Date], now: Date = Date()) -> Int {
-    let cutoff = now.addingTimeInterval(-AskCatbirdSettings.minimumCatchUpAbsenceInterval)
+  static func recentPostCount(
+    in postDates: [Date],
+    since: Date? = nil,
+    now: Date = Date()
+  ) -> Int {
+    let cutoff = since ?? now.addingTimeInterval(-AskCatbirdSettings.minimumCatchUpAbsenceInterval)
     return postDates.reduce(into: 0) { count, date in
       if date >= cutoff {
         count += 1

@@ -44,6 +44,46 @@ enum AskCatbirdThreadDigestPolicy {
     )
   }
 
+  static func navigationDestination(for url: URL) -> NavigationDestination? {
+    navigationDestination(forRawURI: url.absoluteString)
+  }
+
+  static func navigationDestination(forRawURI raw: String) -> NavigationDestination? {
+    if raw.hasPrefix("at://"), let atURI = try? ATProtocolURI(uriString: raw) {
+      switch atURI.collection {
+      case "app.bsky.feed.post":
+        return .post(atURI)
+      case "app.bsky.feed.generator":
+        return .feed(atURI)
+      case "app.bsky.graph.list":
+        return .list(atURI)
+      case "app.bsky.graph.starterpack":
+        return .starterPack(atURI)
+      default:
+        return nil
+      }
+    }
+    if raw.hasPrefix("did:") {
+      return .profile(raw)
+    }
+    return nil
+  }
+
+  static func permittedPreviewAvatarURL(
+    authorDID: String,
+    authorLabels: [ComAtprotoLabelDefs.Label]?,
+    candidateURL: URL?,
+    policy: ModerationPolicy
+  ) -> URL? {
+    guard let candidateURL else { return nil }
+    let activeLabels = authorLabels?.filter { $0.neg != true } ?? []
+    if !activeLabels.isEmpty && !policy.isConfirmed {
+      return nil
+    }
+    let effectivePolicy = policy.isConfirmed ? policy : .failClosed
+    return effectivePolicy.concealsAvatar(did: authorDID, labels: authorLabels) ? nil : candidateURL
+  }
+
   static func seedTurnsForHandoff(
     digestText: String,
     sources: [CopilotSource],
@@ -126,9 +166,12 @@ struct AskCatbirdThreadDigestCard: View {
 
   private var contextPreview: AskCatbirdContextPreview {
     let authorDID = post.author.did.didString()
-    let avatarURL = moderationPolicy.concealsAvatar(did: authorDID, labels: post.author.labels)
-      ? nil
-      : post.author.finalAvatarURL()
+    let avatarURL = AskCatbirdThreadDigestPolicy.permittedPreviewAvatarURL(
+      authorDID: authorDID,
+      authorLabels: post.author.labels,
+      candidateURL: post.author.finalAvatarURL(),
+      policy: moderationPolicy
+    )
     let rawText: String?
     if case .knownType(let record) = post.record, let feedPost = record as? AppBskyFeedPost {
       rawText = feedPost.text
@@ -322,26 +365,12 @@ struct AskCatbirdThreadDigestCard: View {
   }
 
   private func handleDigestURL(_ url: URL) -> OpenURLAction.Result {
+    if let destination = AskCatbirdThreadDigestPolicy.navigationDestination(for: url) {
+      path.append(destination)
+      return .handled
+    }
     if let urlHandler = sceneContext?.urlHandler {
       return urlHandler.handle(url)
-    }
-    let raw = url.absoluteString
-    if raw.hasPrefix("at://"), let atURI = try? ATProtocolURI(uriString: raw) {
-      if atURI.collection == "app.bsky.feed.post" {
-        path.append(NavigationDestination.post(atURI))
-        return .handled
-      }
-      if atURI.collection == "app.bsky.feed.generator" {
-        path.append(NavigationDestination.feed(atURI))
-        return .handled
-      }
-      if atURI.collection == "app.bsky.graph.list" {
-        path.append(NavigationDestination.list(atURI))
-        return .handled
-      }
-    } else if raw.hasPrefix("did:") {
-      path.append(NavigationDestination.profile(raw))
-      return .handled
     }
     return .systemAction
   }

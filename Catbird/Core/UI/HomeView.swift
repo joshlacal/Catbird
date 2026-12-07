@@ -21,7 +21,7 @@ struct HomeView: View {
   @State private var showsAdjacentDetail = false
   
   @State private var showingQuickFilter = false
-  @State private var homeRecentPostCount = 0
+  @State private var homePostDates: [Date] = []
   @State private var catchUpRefreshTick = 0
 
   // For logging
@@ -82,7 +82,7 @@ struct HomeView: View {
         }
       }
       .onChange(of: appState.userDID) { _, _ in
-        homeRecentPostCount = 0
+        homePostDates = []
         catchUpRefreshTick &+= 1
       }
   }
@@ -166,9 +166,7 @@ struct HomeView: View {
       fetch: selectedFeed,
       path: navigationPath,
       onPostsUpdated: { posts in
-        homeRecentPostCount = AskCatbirdCatchUpPolicy.recentPostCount(
-          in: posts.map(\.createdAt)
-        )
+        homePostDates = posts.map(\.createdAt)
       }
     )
     .environment(\.feedHeaderView, homeCatchUpHeader)
@@ -185,18 +183,22 @@ struct HomeView: View {
 
   private var homeCatchUpHeader: AnyView? {
     _ = catchUpRefreshTick
+    let unreadCount = AskCatbirdCatchUpPolicy.recentPostCount(
+      in: homePostDates,
+      since: AskCatbirdSettings.shared.lastFeedVisitDate(for: appState.userDID)
+    )
     guard isPublicCatchUpFeed,
           AskCatbirdCatchUpPolicy.isEligible(
             isCopilotAvailable: CopilotAvailability.isAvailable,
             accountDID: appState.userDID,
             isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
             allowsGeneralContent: appState.ageAccess.allows(.generalContent),
-            unreadCount: homeRecentPostCount
+            unreadCount: unreadCount
           ) else {
       return nil
     }
     let accountDID = appState.userDID
-    let count = homeRecentPostCount
+    let count = unreadCount
     let feed = selectedFeed
     let feedName = currentFeedName
     return AnyView(
