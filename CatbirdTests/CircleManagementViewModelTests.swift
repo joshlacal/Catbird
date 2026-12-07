@@ -87,7 +87,7 @@ actor ManagementRecordingCircleTransport: CircleTransport {
       uri: uri,
       cid: CIDString(CID.fromDAGCBOR(Data("test-thread-root".utf8))),
       author: author,
-      record: ATProtocolValueContainer.knownType(post),
+      record: ATProtocolUnknown.record(post),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,

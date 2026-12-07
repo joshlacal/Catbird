@@ -238,8 +238,7 @@ struct CrossLanguageFixtureTests {
     let opened = await harness.opener.open(Self.item(uri: uri, record: record, author: author, circle: circle), circle: circle)
 
     guard case .post(let feedViewPost, let media) = opened,
-          case .knownType(let value) = feedViewPost.post.record,
-          let post = value as? AppBskyFeedPost
+          let post = feedViewPost.post.record.decoded(AppBskyFeedPost.self)
     else {
       Issue.record("expected .post, got \(opened)")
       return

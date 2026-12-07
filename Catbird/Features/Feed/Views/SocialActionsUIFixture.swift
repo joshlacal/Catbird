@@ -276,7 +276,7 @@ enum SocialActionsFixtureData {
       uri: try! ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/3socialfixture"),
       cid: CIDString(CID.fromDAGCBOR(Data("social-fixture".utf8))),
       author: author,
-      record: .knownType(AppBskyFeedPost(
+      record: .record(AppBskyFeedPost(
         text: "A quiet afternoon by the water. A post to share with a friend.",
         entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
         labels: nil, tags: nil, createdAt: date
@@ -341,7 +341,7 @@ enum SocialActionsFixtureData {
       uri: try ATProtocolURI(uriString: "at://\(author.did.didString())/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(CID.fromDAGCBOR(Data(rkey.utf8))),
       author: author,
-      record: .knownType(AppBskyFeedPost(
+      record: .record(AppBskyFeedPost(
         text: text,
         entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
         labels: nil, tags: nil, createdAt: date

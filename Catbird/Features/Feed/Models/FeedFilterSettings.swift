@@ -301,8 +301,7 @@ struct FeedFilter: Identifiable, Hashable {
           }
 
           // Also check for links in the post text via facets
-          guard case .knownType(let record) = post.post.record,
-            let feedPost = record as? AppBskyFeedPost
+          guard let feedPost = post.post.record.decoded(AppBskyFeedPost.self)
           else {
             return true
           }
@@ -719,8 +718,7 @@ final class MuteWordProcessor: PostContentProcessor {
 
   func process(post: AppBskyFeedDefs.FeedViewPost) -> Bool {
     // Extract text from post
-    guard case .knownType(let postObj) = post.post.record,
-      let feedPost = postObj as? AppBskyFeedPost
+    guard let feedPost = post.post.record.decoded(AppBskyFeedPost.self)
     else {
       return true
     }
@@ -729,8 +727,7 @@ final class MuteWordProcessor: PostContentProcessor {
 
     switch post.reply?.parent {
     case .appBskyFeedDefsPostView(let postView):
-      if case .knownType(let parentPostObj) = postView.record,
-        let parentFeedPost = parentPostObj as? AppBskyFeedPost
+      if let parentFeedPost = postView.record.decoded(AppBskyFeedPost.self)
       {
         // Check the parent post's text for mute words
         let parentText = parentFeedPost.text.lowercased()
@@ -773,8 +770,7 @@ final class LanguageFilterProcessor: PostContentProcessor {
 
   func process(post: AppBskyFeedDefs.FeedViewPost) -> Bool {
     // Extract text from post
-    guard case .knownType(let postObj) = post.post.record,
-      let feedPost = postObj as? AppBskyFeedPost
+    guard let feedPost = post.post.record.decoded(AppBskyFeedPost.self)
     else {
       return true
     }

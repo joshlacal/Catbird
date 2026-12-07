@@ -464,8 +464,7 @@ enum OnboardingHydrationMapper {
     if isViewerBlockedOrMuted(postView.author.viewer) { return nil }
     if hasBlockedLabels(postView.labels) || hasBlockedLabels(postView.author.labels) { return nil }
 
-    guard case .knownType(let rawRecord) = postView.record,
-          let feedPost = rawRecord as? AppBskyFeedPost else {
+    guard let feedPost = postView.record.decoded(AppBskyFeedPost.self) else {
       return nil
     }
     let trimmed = feedPost.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1120,7 +1119,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
         if OnboardingHydrationMapper.hasBlockedLabels(pack.labels) { return nil }
         let key = pack.uri.uriString()
         var packName = "Starter Pack"
-        if case .knownType(let rawRec) = pack.record, let spRec = rawRec as? AppBskyGraphStarterpack {
+        if let spRec = pack.record.decoded(AppBskyGraphStarterpack.self) {
           let trimmed = spRec.name.trimmingCharacters(in: .whitespacesAndNewlines)
           if !trimmed.isEmpty { packName = trimmed }
         }

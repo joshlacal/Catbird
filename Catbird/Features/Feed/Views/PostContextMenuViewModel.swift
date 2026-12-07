@@ -44,8 +44,7 @@ final class PostContextMenuViewModel {
 
     /// The root URI from the post's own reply record, when present.
     private var embeddedReplyRoot: ATProtocolURI? {
-        if case .knownType(let record) = post.record,
-           let feedPost = record as? AppBskyFeedPost {
+        if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
             return feedPost.reply?.root.uri
         }
         return nil
@@ -62,7 +61,7 @@ final class PostContextMenuViewModel {
         if let replyRoot = embeddedReplyRoot {
             return replyRoot.authority
         }
-        if case .knownType(let record) = post.record, record is AppBskyFeedPost {
+        if post.record.decoded(AppBskyFeedPost.self) != nil {
             return post.author.did.didString()
         }
         if let rootURI = rootPostURI {
@@ -359,8 +358,7 @@ final class PostContextMenuViewModel {
                     )
                     if let (_, output) = try? await client.com.atproto.repo.getRecord(input: getRecordParams),
                        let existingRecord = output,
-                       case let .knownType(value) = existingRecord.value,
-                       let existingProfile = value as? AppBskyActorProfile,
+                       let existingProfile = existingRecord.value.decoded(AppBskyActorProfile.self),
                        let pinnedRef = existingProfile.pinnedPost {
                         previousPinnedUri = pinnedRef.uri.uriString()
                     }

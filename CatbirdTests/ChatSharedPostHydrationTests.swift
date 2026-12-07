@@ -96,7 +96,7 @@ struct ChatSharedPostHydrationTests {
         did: try DID(didString: "did:plc:author1234567890123456"),
         handle: try Handle(handleString: "author.bsky.social"),
         displayName: "Author"),
-      value: .knownType(AppBskyFeedPost(
+      value: .record(AppBskyFeedPost(
         text: "A shared post", entities: nil, facets: nil, reply: nil, embed: nil,
         langs: nil, labels: nil, tags: nil,
         createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_800_000_000)))),

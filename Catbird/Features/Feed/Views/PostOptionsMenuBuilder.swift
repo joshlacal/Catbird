@@ -70,8 +70,7 @@ enum PostOptionsMenuBuilder {
        contextMenuViewModel.allowsThreadSummary,
        Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
       let rootURI: String
-      if case .knownType(let record) = post.record,
-         let feedPost = record as? AppBskyFeedPost,
+      if let feedPost = post.record.decoded(AppBskyFeedPost.self),
          let replyRootUri = feedPost.reply?.root.uri.uriString() {
         rootURI = replyRootUri
       } else {

@@ -99,8 +99,7 @@ import SwiftUI
 
   var copilotContext: CopilotContext {
     let text: String
-    if case .knownType(let record) = currentPostBox.value.record,
-       let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = currentPostBox.value.record.decoded(AppBskyFeedPost.self) {
       text = feedPost.text
     } else {
       text = ""
@@ -467,8 +466,7 @@ struct PostView: View, Identifiable {
     isReadOnlyPreview: Bool
   ) -> PostViewError? {
     // Check if the post record can be decoded
-    guard case .knownType(let record) = post.record,
-          record is AppBskyFeedPost else {
+    guard post.record.decoded(AppBskyFeedPost.self) != nil else {
       return .parseError
     }
     
@@ -721,8 +719,7 @@ private struct PostContentLayout: View {
   /// inside it. The action bar stays visible below.
   @ViewBuilder
   private func moderatedPostContent(_ moderation: PostModerationPresentation) -> some View {
-    if case .knownType(let postObj) = displayed.value.record,
-      let feedPost = postObj as? AppBskyFeedPost {
+    if let feedPost = displayed.value.record.decoded(AppBskyFeedPost.self) {
       VStack(alignment: .leading, spacing: 0) {
         postHeader(for: feedPost)
 
@@ -901,8 +898,7 @@ private struct PostContentLayout: View {
          CopilotAvailability.isAvailable {
         Button(action: {
           let rootURI: String
-          if case .knownType(let record) = displayed.value.record,
-             let feedPost = record as? AppBskyFeedPost,
+          if let feedPost = displayed.value.record.decoded(AppBskyFeedPost.self),
              let replyRootUri = feedPost.reply?.root.uri.uriString() {
             rootURI = replyRootUri
           } else {

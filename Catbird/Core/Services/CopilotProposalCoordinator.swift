@@ -147,7 +147,7 @@ struct CopilotProposalExecutionEnvironment {
                 let input = ComAtprotoRepoCreateRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
                     collection: try NSID(nsidString: "app.bsky.feed.like"),
-                    record: .knownType(record)
+                    record: .record(record)
                 )
                 let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
                 guard (200...299).contains(code), let created = data else {
@@ -180,7 +180,7 @@ struct CopilotProposalExecutionEnvironment {
                 let input = ComAtprotoRepoCreateRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
                     collection: try NSID(nsidString: "app.bsky.feed.repost"),
-                    record: .knownType(record)
+                    record: .record(record)
                 )
                 let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
                 guard (200...299).contains(code), let created = data else {

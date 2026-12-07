@@ -84,37 +84,18 @@ actor RepositoryModelActor {
         _ record: CARParser.ParsedRecord,
         to repositoryRecord: RepositoryRecord
     ) throws {
-        // Create ATProtocolValueContainer from the parsed data
-        let container: ATProtocolValueContainer
-        if let parsedData = record.parsedData {
-            container = try createATProtocolContainer(from: parsedData, recordType: record.recordType)
-        } else {
-            container = .decodeError(record.parseError ?? "Unknown parsing error")
-        }
-        
-        // Serialize the container to Data for storage
+        // Serialize the parsed record to Data for storage
         let recordData: Data
-        
-        // Check if container is a decode error - handle it specially
-        if case .decodeError(let errorMessage) = container {
-            // For decode errors, store a simplified JSON representation
-            let errorData: [String: Any] = [
-                "recordType": record.recordType,
-                "recordKey": record.recordKey,
-                "parseSuccessful": false,
-                "parseError": errorMessage,
-                "rawData": record.rawCBORData.base64EncodedString()
-            ]
-            recordData = try JSONSerialization.data(withJSONObject: errorData)
-        } else {
-            // For successful containers, try to encode normally
+
+        if let parsedData = record.parsedData {
+            let container = try createATProtoData(from: parsedData, recordType: record.recordType)
             do {
                 let jsonEncoder = JSONEncoder()
                 jsonEncoder.dateEncodingStrategy = .iso8601
                 recordData = try jsonEncoder.encode(container)
             } catch {
                 // Fallback to simplified representation
-                logger.warning("Failed to encode ATProtocolValueContainer: \(error). Using simplified representation.")
+                logger.warning("Failed to encode ATProtoData: \(error). Using simplified representation.")
                 let simplifiedData: [String: Any] = [
                     "recordType": record.recordType,
                     "recordKey": record.recordKey,
@@ -124,6 +105,16 @@ actor RepositoryModelActor {
                 ]
                 recordData = try JSONSerialization.data(withJSONObject: simplifiedData)
             }
+        } else {
+            let errorMessage = record.parseError ?? "Unknown parsing error"
+            let errorData: [String: Any] = [
+                "recordType": record.recordType,
+                "recordKey": record.recordKey,
+                "parseSuccessful": false,
+                "parseError": errorMessage,
+                "rawData": record.rawCBORData.base64EncodedString()
+            ]
+            recordData = try JSONSerialization.data(withJSONObject: errorData)
         }
         
         // Extract createdAt date if available
@@ -186,42 +177,42 @@ actor RepositoryModelActor {
     
     // MARK: - Helper Methods
     
-    private func createATProtocolContainer(from data: Any, recordType: String) throws -> ATProtocolValueContainer {
-        // Convert the parsed data into an ATProtocolValueContainer
+    private func createATProtoData(from data: Any, recordType: String) throws -> ATProtoData {
+        // Convert the parsed data into an ATProtoData tree
         if let dict = data as? [String: Any] {
             // Add the $type field if not present
             var mutableDict = dict
             if mutableDict["$type"] == nil {
                 mutableDict["$type"] = recordType
             }
-            
-            // Convert to ATProtocolValueContainer object
-            var containerDict: [String: ATProtocolValueContainer] = [:]
+
+            // Convert to ATProtoData object
+            var containerDict: [String: ATProtoData] = [:]
             for (key, value) in mutableDict {
-                containerDict[key] = try convertToATProtocolContainer(value)
+                containerDict[key] = try convertToATProtoData(value)
             }
             return .object(containerDict)
         } else {
             // For non-dictionary data, wrap it appropriately
-            return try convertToATProtocolContainer(data)
+            return try convertToATProtoData(data)
         }
     }
-    
-    private func convertToATProtocolContainer(_ value: Any) throws -> ATProtocolValueContainer {
+
+    private func convertToATProtoData(_ value: Any) throws -> ATProtoData {
         switch value {
         case let string as String:
             return .string(string)
         case let number as Int:
-            return .number(number)
+            return .integer(number)
         case let bool as Bool:
             return .bool(bool)
         case let array as [Any]:
-            let containers = try array.map { try convertToATProtocolContainer($0) }
+            let containers = try array.map { try convertToATProtoData($0) }
             return .array(containers)
         case let dict as [String: Any]:
-            var containerDict: [String: ATProtocolValueContainer] = [:]
+            var containerDict: [String: ATProtoData] = [:]
             for (key, val) in dict {
-                containerDict[key] = try convertToATProtocolContainer(val)
+                containerDict[key] = try convertToATProtoData(val)
             }
             return .object(containerDict)
         case is NSNull:

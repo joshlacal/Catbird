@@ -150,7 +150,7 @@ final class RepositoryRecord: @unchecked Sendable {
 }
 
 /// Represents a parsed AT Protocol record using Petrel data structures.
-/// Stores the actual AT Protocol records as ATProtocolValueContainer instances.
+/// Stores the actual AT Protocol records as ATProtocolUnknown instances.
 @Model
 final class ParsedATProtocolRecord: @unchecked Sendable {
     /// Unique identifier
@@ -169,7 +169,7 @@ final class ParsedATProtocolRecord: @unchecked Sendable {
     var collectionType: String
 
     /// The actual AT Protocol record data as encoded Data.
-    /// Contains the ATProtocolValueContainer with the parsed record.
+    /// Contains the ATProtocolUnknown with the parsed record.
     var recordData: Data
 
     /// CID of the record
@@ -223,20 +223,17 @@ final class ParsedATProtocolRecord: @unchecked Sendable {
         self.rawCBORData = rawCBORData
     }
 
-    /// Decode the stored AT Protocol record back to ATProtocolValueContainer
-    func getATProtocolRecord() throws -> ATProtocolValueContainer {
+    /// Decode the stored AT Protocol record back to ATProtocolUnknown
+    func getATProtocolRecord() throws -> ATProtocolUnknown {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(ATProtocolValueContainer.self, from: recordData)
+        return try decoder.decode(ATProtocolUnknown.self, from: recordData)
     }
 
     /// Helper to get the record as a specific AT Protocol type
     func getRecord<T: ATProtocolCodable>() throws -> T {
         let container = try getATProtocolRecord()
-
-        // Use the correct pattern to unwrap ATProtocolValueContainer
-        if case .knownType(let value) = container,
-           let record = value as? T {
+        if let record = try? container.decode(as: T.self) {
             return record
         }
 

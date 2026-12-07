@@ -266,7 +266,7 @@ enum AskCatbirdPersonalToolSupport {
       if let displayName = item.author.displayName, !displayName.isEmpty {
         row["authorName"] = ToolFormatter.sanitize(displayName, limit: 80)
       }
-      if case .knownType(let record) = item.record, let post = record as? AppBskyFeedPost {
+      if let post = item.record.decoded(AppBskyFeedPost.self) {
         let snippet = ToolFormatter.sanitize(post.text, limit: 240)
         if !snippet.isEmpty { row["text"] = snippet }
         let postURI = item.uri.uriString()
@@ -443,8 +443,7 @@ enum AskCatbirdPersonalToolSupport {
     var description: String?
     var listURI: String?
 
-    if case .knownType(let record) = pack.record,
-       let starterRecord = record as? AppBskyGraphStarterpack {
+    if let starterRecord = pack.record.decoded(AppBskyGraphStarterpack.self) {
       name = ToolFormatter.sanitize(starterRecord.name, limit: 80)
       if let desc = starterRecord.description, !desc.isEmpty {
         description = ToolFormatter.sanitize(desc, limit: 240)
@@ -522,8 +521,7 @@ enum AskCatbirdPersonalToolSupport {
       let uri = pack.uri.uriString()
       var name = "Starter Pack"
       var description: String?
-      if case .knownType(let record) = pack.record,
-         let starterRecord = record as? AppBskyGraphStarterpack {
+      if let starterRecord = pack.record.decoded(AppBskyGraphStarterpack.self) {
         name = ToolFormatter.sanitize(starterRecord.name, limit: 80)
         if let desc = starterRecord.description, !desc.isEmpty {
           description = ToolFormatter.sanitize(desc, limit: 160)

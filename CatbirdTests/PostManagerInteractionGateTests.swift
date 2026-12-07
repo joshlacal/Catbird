@@ -140,14 +140,13 @@ struct PostManagerInteractionGateTests {
         let createPostgate = ComAtprotoRepoApplyWrites.Create(
             collection: try NSID(nsidString: "app.bsky.feed.postgate"),
             rkey: try RecordKey(keyString: tid),
-            value: ATProtocolValueContainer.knownType(postgate)
+            value: ATProtocolUnknown.record(postgate)
         )
 
         #expect(createPostgate.collection.nsidString() == "app.bsky.feed.postgate")
         #expect(createPostgate.rkey?.value == tid)
 
-        guard case let .knownType(val) = createPostgate.value,
-              let pg = val as? AppBskyFeedPostgate else {
+        guard let pg = createPostgate.value.decoded(AppBskyFeedPostgate.self) else {
             Issue.record("Expected AppBskyFeedPostgate in container")
             return
         }

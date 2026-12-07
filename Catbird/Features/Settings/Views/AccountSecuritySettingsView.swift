@@ -590,8 +590,7 @@ struct AccountSecuritySettingsView: View {
                 )
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }
                 if recCode == 200, let record = recData,
-                   case let .knownType(profileRecord) = record.value,
-                   let profile = profileRecord as? AppBskyActorProfile {
+                   let profile = record.value.decoded(AppBskyActorProfile.self) {
                     switch profile.labels {
                     case .comAtprotoLabelDefsSelfLabels(let selfLabels):
                         self.isBotAccount = selfLabels.values.contains { $0.val == "bot" }

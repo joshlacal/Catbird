@@ -1228,7 +1228,7 @@ struct NotificationCard: View, Equatable {
       VStack(alignment: .leading, spacing: 8) {
         ContentLabelView(causes: moderation.chips)
 
-        if case .knownType(let postObj) = post.record, let feedPost = postObj as? AppBskyFeedPost,
+        if let feedPost = post.record.decoded(AppBskyFeedPost.self),
           !feedPost.text.isEmpty {
           Text(feedPost.text)
             .appBody()
@@ -1282,7 +1282,7 @@ struct NotificationCard: View, Equatable {
   @ViewBuilder
   private func quotedPreview(in post: AppBskyFeedDefs.PostView) -> some View {
     if let quoted = PostModerationPresentation.quotedRecord(in: post),
-      case .knownType(let record) = quoted.value, let quotedPost = record as? AppBskyFeedPost {
+      let quotedPost = quoted.value.decoded(AppBskyFeedPost.self) {
       let quote = PostModerationPresentation.make(quoted: quoted, policy: moderationPolicy)
       ModerationContentGate(ui: quote.body) {
         Text("Quoted: \(quotedPost.text)")
@@ -1359,7 +1359,7 @@ struct NotificationCard: View, Equatable {
     from notification: AppBskyNotificationListNotifications.Notification?
   ) -> ATProtocolURI? {
     guard let notification else { return nil }
-    if case .knownType(let record) = notification.record {
+    if let record = notification.record.erasedValue {
       if let likeRecord = record as? AppBskyFeedLike {
         return likeRecord.subject.uri
       }

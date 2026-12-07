@@ -103,7 +103,7 @@ actor E2ECircleStore {
       uri: E2EConstants.familyPostURI,
       cid: CIDString(CID.fromDAGCBOR(Data("post1-cid".utf8))),
       author: aliceAuthor,
-      record: .knownType(
+      record: .record(
         AppBskyFeedPost(
           text: E2EConstants.familyPostText,
           entities: nil,
@@ -135,7 +135,7 @@ actor E2ECircleStore {
       uri: E2EConstants.aliceOnlyPostURI,
       cid: CIDString(CID.fromDAGCBOR(Data("post2-cid".utf8))),
       author: aliceAuthor,
-      record: .knownType(
+      record: .record(
         AppBskyFeedPost(
           text: E2EConstants.aliceOnlyPostText,
           entities: nil,
@@ -694,7 +694,7 @@ actor E2ECircleStore {
           uri: rec.record.uri,
           cid: rec.record.cid,
           author: author,
-          value: .knownType(
+          value: .record(
             AppBskyFeedPost(
               text: "Quoted post",
               entities: nil,
@@ -721,7 +721,7 @@ actor E2ECircleStore {
           uri: rwm.record.record.uri,
           cid: rwm.record.record.cid,
           author: author,
-          value: .knownType(
+          value: .record(
             AppBskyFeedPost(
               text: "Quoted post",
               entities: nil,
@@ -817,7 +817,7 @@ actor E2ECircleStore {
       uri: postURI,
       cid: postCID,
       author: author,
-      record: .knownType(postRecord),
+      record: .record(postRecord),
       embed: postViewEmbed,
       bookmarkCount: nil,
       replyCount: 0,

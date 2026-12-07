@@ -101,7 +101,7 @@ extension CompactPostCard where Footer == EmptyView {
   /// Build from a Petrel PostView: author avatar/name/handle, record text, first image thumb.
   init(post: AppBskyFeedDefs.PostView, lineLimit: Int = 3, showsChrome: Bool = true) {
     var body = ""
-    if case .knownType(let value) = post.record, let record = value as? AppBskyFeedPost {
+    if let record = post.record.decoded(AppBskyFeedPost.self) {
       body = record.text
     }
     var thumb: URL?

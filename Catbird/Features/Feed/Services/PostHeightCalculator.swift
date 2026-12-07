@@ -377,8 +377,7 @@ class PostHeightCalculator {
         totalHeight += 32 // Header with avatar, name, handle, timestamp
         
         // Get the post record
-        guard case .knownType(let postObj) = post.record,
-              let feedPost = postObj as? AppBskyFeedPost else {
+        guard let feedPost = post.record.decoded(AppBskyFeedPost.self) else {
             return totalHeight + config.verticalPadding // Return minimal height if post can't be processed
         }
         

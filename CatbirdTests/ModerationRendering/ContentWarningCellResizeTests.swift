@@ -1188,7 +1188,7 @@ struct ContentWarningCellResizeTests {
       uri: try ATProtocolURI(uriString: sharedPostID),
       cid: CIDString(CID.fromDAGCBOR(Data("cid-shared".utf8))),
       author: author,
-      record: .knownType(postRecord),
+      record: .record(postRecord),
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0))
     )
     let cachedPost = try #require(

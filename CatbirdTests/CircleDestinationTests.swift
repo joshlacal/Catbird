@@ -78,7 +78,7 @@ actor DestinationRecordingCircleTransport: CircleTransport {
       uri: uri,
       cid: CIDString(CID.fromDAGCBOR(Data("test-thread-root".utf8))),
       author: author,
-      record: ATProtocolValueContainer.knownType(post),
+      record: ATProtocolUnknown.record(post),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,
@@ -288,7 +288,7 @@ struct CircleDestinationTests {
       uri: try! ATProtocolURI(uriString: "\(CircleTestFixtures.familyURI.uriString())/did:plc:alice/app.bsky.feed.post/parent123"),
       cid: CIDString(CID.fromDAGCBOR(Data("test-parent-post".utf8))),
       author: author,
-      record: ATProtocolValueContainer.knownType(post),
+      record: ATProtocolUnknown.record(post),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,
@@ -477,7 +477,7 @@ struct CircleDestinationTests {
         status: nil,
         debug: nil
       ),
-      record: ATProtocolValueContainer.knownType(parentRecord),
+      record: ATProtocolUnknown.record(parentRecord),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,
@@ -1212,7 +1212,7 @@ extension CircleDestinationTests {
   @Test("An unknown feed union renders the update placeholder; unverifiable rows name the author check")
   func unknownUnionRendersUpdatePlaceholder() async throws {
     let unknown = BlueCatbirdCircleDefs.FeedItem(
-      post: .unexpected(.unknownType("blue.catbird.circle.defs#encryptedPostView", .object([:]))),
+      post: .unexpected(.data(.object(["$type": .string("blue.catbird.circle.defs#encryptedPostView")]))),
       circle: EncryptedComposerHarness.circle
     )
     #expect(CircleFeedItemRow.statusState(item: unknown, opened: nil) == .updateRequired)
@@ -1454,7 +1454,7 @@ extension CircleDestinationTests {
       [anchor, forged], circle: CircleOpenFixtures.circle, opener: nil, ownerHandle: { "owner.test" }
     )
     #expect(CircleThreadOpening.placeholder(in: opened[1].value) == nil)
-    if case .unexpected(.unknownType(let type, _)) = opened[1].value {
+    if case .unexpected(let unknown) = opened[1].value, let type = unknown.typeIdentifier {
       #expect(type != CircleThreadOpening.placeholderType)
     }
     // The genuine placeholder made out-of-band for the anchor still is one.

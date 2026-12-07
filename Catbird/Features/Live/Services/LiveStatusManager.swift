@@ -254,7 +254,7 @@ final class LiveStatusManager {
             repo: try ATIdentifier(string: did),
             collection: try NSID(nsidString: "app.bsky.actor.status"),
             rkey: try RecordKey(keyString: "self"),
-            record: ATProtocolValueContainer.knownType(statusRecord),
+            record: ATProtocolUnknown.record(statusRecord),
             swapRecord: currentCID.map { .value($0) }
         )
 
@@ -327,7 +327,7 @@ final class LiveStatusManager {
             repo: try ATIdentifier(string: did),
             collection: try NSID(nsidString: "app.bsky.actor.status"),
             rkey: try RecordKey(keyString: "self"),
-            record: ATProtocolValueContainer.knownType(updatedRecord),
+            record: ATProtocolUnknown.record(updatedRecord),
             swapRecord: currentCID.map { .value($0) }
         )
 

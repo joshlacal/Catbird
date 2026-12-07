@@ -73,7 +73,7 @@ struct VideoFeedContentLabelInitializationTests {
       text: "Video", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
       labels: selfLabel.map { .comAtprotoLabelDefsSelfLabels(.init(values: [.init(val: $0)])) },
       tags: nil, createdAt: createdAt)
-    let base = PublicPostTestFixtures.makePostView(uri: uri, authorDID: author, record: .knownType(record))
+    let base = PublicPostTestFixtures.makePostView(uri: uri, authorDID: author, record: .record(record))
     let video = AppBskyEmbedVideo.View(cid: base.cid, playlist: URI(uriString: "https://video.example.test/selected.m3u8"))
     let labeler = try DID(didString: ModerationPrefs.blueskyModerationDID)
     return AppBskyFeedDefs.PostView(

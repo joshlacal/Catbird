@@ -102,7 +102,7 @@ struct NotificationThumbnailTests {
             uri: ATProtocolURI(uriString: "at://test.bsky.social/app.bsky.feed.post/test"),
             cid: CID(string: "bafyreitest"),
             author: createMockProfile(),
-            value: .knownType(AppBskyFeedPost(text: "Test post", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil, tags: nil, createdAt: ATProtocolDate.now)),
+            value: .record(AppBskyFeedPost(text: "Test post", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil, tags: nil, createdAt: ATProtocolDate.now)),
             labels: [],
             embeds: nil,
             indexedAt: ATProtocolDate.now
@@ -127,7 +127,7 @@ struct NotificationThumbnailTests {
       uri: ATProtocolURI(uriString: "at://test.bsky.social/app.bsky.feed.post/test"),
       cid: CID(string: "bafyreitest"),
       author: createMockProfile(),
-      record: .knownType(AppBskyFeedPost(text: "Test post", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil, tags: nil, createdAt: ATProtocolDate.now)),
+      record: .record(AppBskyFeedPost(text: "Test post", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil, tags: nil, createdAt: ATProtocolDate.now)),
       embed: embed,
       replyCount: 0,
       repostCount: 0,

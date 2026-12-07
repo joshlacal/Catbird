@@ -308,7 +308,7 @@ final class GraphManager {
       )
 
       // Wrap the follow in a value container
-      let record = ATProtocolValueContainer.knownType(follow)
+      let record = ATProtocolUnknown.record(follow)
 
       // Create the record
       let input = ComAtprotoRepoCreateRecord.Input(
@@ -423,7 +423,7 @@ final class GraphManager {
         let create = ComAtprotoRepoApplyWrites.Create(
           collection: followCollection,
           rkey: nil,
-          value: .knownType(follow)
+          value: .record(follow)
         )
         writes.append(.comAtprotoRepoApplyWritesCreate(create))
         validChunkDIDs.append(did)
@@ -664,7 +664,7 @@ final class GraphManager {
       )
 
       // Wrap the block in a value container
-      let record = ATProtocolValueContainer.knownType(block)
+      let record = ATProtocolUnknown.record(block)
 
       // Create the record
       let input = ComAtprotoRepoCreateRecord.Input(
@@ -813,7 +813,7 @@ final class GraphManager {
 
     do {
       let userDID = try await client.getDid()
-      let record = ATProtocolValueContainer.knownType(
+      let record = ATProtocolUnknown.record(
         AppBskyGraphListblock(subject: listUri, createdAt: ATProtocolDate(date: Date()))
       )
 

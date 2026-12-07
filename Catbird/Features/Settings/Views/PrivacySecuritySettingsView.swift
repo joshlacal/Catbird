@@ -165,8 +165,7 @@ struct PrivacySecuritySettingsView: View {
                 )
                 let isVisible: Bool
                 if code == 200, let record {
-                    guard case let .knownType(value) = record.value,
-                          let profile = value as? AppBskyActorProfile else {
+                    guard let profile = record.value.decoded(AppBskyActorProfile.self) else {
                         throw visibilityError("Unexpected profile record format.")
                     }
                     isVisible = !Self.hasNoUnauthenticatedLabel(profile.labels)
@@ -256,8 +255,7 @@ struct PrivacySecuritySettingsView: View {
                 )
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return }
                 if code == 200, let record = recordData,
-                   case let .knownType(declarationValue) = record.value,
-                   let declaration = declarationValue as? AppBskyActorContentVisibilityDeclaration {
+                   let declaration = record.value.decoded(AppBskyActorContentVisibilityDeclaration.self) {
                     self.hideFromAlgorithmicRecommendations = declaration.hideFromAlgorithmicRecommendations
                     hasLoadedAlgorithmicVisibility = true
                 } else if code == 404 {
@@ -301,7 +299,7 @@ struct PrivacySecuritySettingsView: View {
                     repo: try ATIdentifier(string: expectedDID),
                     collection: try NSID(nsidString: "app.bsky.actor.contentVisibilityDeclaration"),
                     rkey: try RecordKey(keyString: "self"),
-                    record: .knownType(decl)
+                    record: .record(decl)
                 )
                 let (code, _) = try await client.com.atproto.repo.putRecord(input: input)
                 guard code == 200 else {
@@ -334,8 +332,7 @@ struct PrivacySecuritySettingsView: View {
         client: ATProtoClient,
         accountDID: String
     ) async throws {
-        guard case let .knownType(value) = record.value,
-              let profile = value as? AppBskyActorProfile else {
+        guard let profile = record.value.decoded(AppBskyActorProfile.self) else {
             throw visibilityError("Unexpected profile record format.")
         }
 
@@ -355,7 +352,7 @@ struct PrivacySecuritySettingsView: View {
             repo: try ATIdentifier(string: accountDID),
             collection: try NSID(nsidString: "app.bsky.actor.profile"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(updatedProfile),
+            record: .record(updatedProfile),
             swapRecord: record.cid.map { .value($0) }
         )
         let (code, _) = try await client.com.atproto.repo.putRecord(input: input)
@@ -379,7 +376,7 @@ struct PrivacySecuritySettingsView: View {
             repo: try ATIdentifier(string: accountDID),
             collection: try NSID(nsidString: "app.bsky.actor.profile"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(profile)
+            record: .record(profile)
         )
         let (code, _) = try await client.com.atproto.repo.createRecord(input: input)
         guard code == 200 else { throw visibilityError("Profile creation failed (\(code)).") }

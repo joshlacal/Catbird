@@ -107,16 +107,16 @@ struct ReportingFlowTests {
         var sub1ModTool: ComAtprotoModerationCreateReport.ModTool? = nil
         let sub1Seconds: Int? = 0
         if let s = sub1Seconds, s >= 1 {
-            sub1ModTool = ComAtprotoModerationCreateReport.ModTool(name: "video", meta: .object(["videoTimestampSeconds": .number(s)]))
+            sub1ModTool = ComAtprotoModerationCreateReport.ModTool(name: "video", meta: .data(.object(["videoTimestampSeconds": .integer(s)])))
         }
         #expect(sub1ModTool == nil)
         
         // 2. >= 1 second with official labeler: produces modTool
         let validSeconds = 42
-        let modTool = ComAtprotoModerationCreateReport.ModTool(name: "video", meta: .object(["videoTimestampSeconds": .number(validSeconds)]))
+        let modTool = ComAtprotoModerationCreateReport.ModTool(name: "video", meta: .data(.object(["videoTimestampSeconds": .integer(validSeconds)])))
         #expect(modTool.name == "video")
-        if case .object(let dict) = modTool.meta {
-            #expect(dict["videoTimestampSeconds"] == .number(42))
+        if case .object(let dict)? = modTool.meta?.rawData {
+            #expect(dict["videoTimestampSeconds"] == .integer(42))
         } else {
             Issue.record("Expected object metadata in ModTool")
         }

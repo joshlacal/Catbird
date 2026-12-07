@@ -332,7 +332,7 @@ final class PostViewModel {
                     let input = ComAtprotoRepoCreateRecord.Input(
                         repo: try ATIdentifier(string: did),
                         collection: try NSID(nsidString: "app.bsky.feed.like"),
-                        record: .knownType(likeRecord)
+                        record: .record(likeRecord)
                     )
                     
                     // Use try for result handling
@@ -378,7 +378,7 @@ final class PostViewModel {
                             status: nil,
                             debug: nil
                         ),
-                        record: ATProtocolValueContainer.knownType(
+                        record: ATProtocolUnknown.record(
                             AppBskyFeedPost(
                                 text: "",
                                 entities: nil,
@@ -524,7 +524,7 @@ final class PostViewModel {
                 let input = ComAtprotoRepoCreateRecord.Input(
                     repo: try ATIdentifier(string: did),
                     collection: try NSID(nsidString: "app.bsky.feed.repost"),
-                    record: .knownType(repostRecord)
+                    record: .record(repostRecord)
                 )
                 
                 try requireInteractionAccess(source: source, client: client, did: did)
@@ -694,7 +694,7 @@ final class PostViewModel {
             let input = ComAtprotoRepoCreateRecord.Input(
                 repo: try ATIdentifier(string: did),
                 collection: try NSID(nsidString: "app.bsky.feed.post"),
-                record: .knownType(quotePost)
+                record: .record(quotePost)
             )
             
             // Use try for result handling

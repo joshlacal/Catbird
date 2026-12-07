@@ -69,8 +69,7 @@ private final class DecodedFeedEntryMemo: @unchecked Sendable {
 
         if hasPrecomputedMainPost {
             self.mainFeedPost = precomputedMainPost
-        } else if case .knownType(let record) = box.value.post.record,
-                  let post = record as? AppBskyFeedPost {
+        } else if let post = box.value.post.record.decoded(AppBskyFeedPost.self) {
             self.mainFeedPost = post
         } else {
             self.mainFeedPost = nil
@@ -81,13 +80,11 @@ private final class DecodedFeedEntryMemo: @unchecked Sendable {
         var ancillary: [AppBskyFeedPost] = []
         if let reply = fvp.reply {
             if case .appBskyFeedDefsPostView(let parent) = reply.parent,
-               case .knownType(let rec) = parent.record,
-               let p = rec as? AppBskyFeedPost {
+               let p = parent.record.decoded(AppBskyFeedPost.self) {
                 ancillary.append(p)
             }
             if case .appBskyFeedDefsPostView(let root) = reply.root,
-               case .knownType(let rec) = root.record,
-               let r = rec as? AppBskyFeedPost {
+               let r = root.record.decoded(AppBskyFeedPost.self) {
                 ancillary.append(r)
             }
         }
@@ -95,14 +92,12 @@ private final class DecodedFeedEntryMemo: @unchecked Sendable {
             switch embed {
             case .appBskyEmbedRecordView(let recordView):
                 if case .appBskyEmbedRecordViewRecord(let vr) = recordView.record,
-                   case .knownType(let rec) = vr.value,
-                   let qp = rec as? AppBskyFeedPost {
+                   let qp = vr.value.decoded(AppBskyFeedPost.self) {
                     ancillary.append(qp)
                 }
             case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
                 if case .appBskyEmbedRecordViewRecord(let vr) = recordWithMedia.record.record,
-                   case .knownType(let rec) = vr.value,
-                   let qp = rec as? AppBskyFeedPost {
+                   let qp = vr.value.decoded(AppBskyFeedPost.self) {
                     ancillary.append(qp)
                 }
             default:
@@ -285,8 +280,7 @@ final class CachedFeedViewPost: Identifiable {
         self.cachedAt = Date()
 
         let resolvedMainPost: AppBskyFeedPost?
-        if case .knownType(let record) = feedViewPost.post.record,
-           let feedPost = record as? AppBskyFeedPost {
+        if let feedPost = feedViewPost.post.record.decoded(AppBskyFeedPost.self) {
             self.createdAt = feedPost.createdAt.date
             resolvedMainPost = feedPost
         } else {
@@ -339,8 +333,7 @@ final class CachedFeedViewPost: Identifiable {
         self.cursor = nil
         self.cachedAt = Date()
 
-        if case .knownType(let record) = feedViewPost.post.record,
-           let feedPost = record as? AppBskyFeedPost {
+        if let feedPost = feedViewPost.post.record.decoded(AppBskyFeedPost.self) {
             self.createdAt = feedPost.createdAt.date
         } else {
             self.createdAt = feedViewPost.post.indexedAt.date

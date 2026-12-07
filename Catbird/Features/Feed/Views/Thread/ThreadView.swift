@@ -144,8 +144,7 @@ struct ThreadView: View {
     private var threadCopilotPreview: AskCatbirdContextPreview? {
         guard let post = anchorPost, post.uri.uriString() == postURI.uriString() else { return nil }
         let postText: String = {
-            if case .knownType(let record) = post.record,
-               let feedPost = record as? AppBskyFeedPost {
+            if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
                 return feedPost.text
             }
             return ""

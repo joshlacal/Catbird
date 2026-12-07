@@ -193,7 +193,7 @@ struct TileCoordinatorAndViewTests {
           uri: try ATProtocolURI(uriString: "at://did:plc:abc/ing.dasl.masl/3m456"),
           cid: CIDString(CID.fromBlob(Data("tile".utf8))),
           author: author,
-          value: .object([:]),
+          value: .data(.object([:])),
           indexedAt: ATProtocolDate(date: Date())
         )
       )
@@ -221,7 +221,7 @@ struct TileCoordinatorAndViewTests {
         did: try DID(didString: "did:plc:poster"),
         handle: try Handle(handleString: "poster.example")
       ),
-      record: .knownType(postRecord),
+      record: .record(postRecord),
       embed: embed,
       indexedAt: ATProtocolDate(date: Date())
     )

@@ -118,7 +118,7 @@ struct ActionButtonsView: View {
     // Initialize consolidated state
     self._interactionState = State(initialValue: PostInteractionState(post: post.value))
 
-//      if case let .knownType(threadgate) = post.threadgate?.record,
+//      if let threadgate = post.threadgate?.record.erasedValue,
 //         let threadgate = threadgate as? AppBskyFeedThreadgate {
 //          if threadgate.allow
 //      }

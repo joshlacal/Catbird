@@ -46,7 +46,7 @@ final class AskCatbirdEntityRegistry: Sendable {
     var text: String?
     var createdAt: Date?
     var selfLabels: [CopilotModerationLabel] = []
-    if case .knownType(let record) = post.record, let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       text = sanitized(feedPost.text, limit: 240)
       createdAt = feedPost.createdAt.date
       if case .comAtprotoLabelDefsSelfLabels(let declared) = feedPost.labels {
@@ -214,8 +214,7 @@ final class AskCatbirdEntityRegistry: Sendable {
     let creatorHandle = starterPack.creator.handle.description
     var name = "Starter Pack"
     var description: String?
-    if case .knownType(let record) = starterPack.record,
-       let pack = record as? AppBskyGraphStarterpack {
+    if let pack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
       name = sanitized(pack.name, limit: 80) ?? name
       description = sanitized(pack.description, limit: 240)
     }
@@ -244,8 +243,7 @@ final class AskCatbirdEntityRegistry: Sendable {
     let creatorHandle = starterPack.creator.handle.description
     var name = "Starter Pack"
     var description: String?
-    if case .knownType(let record) = starterPack.record,
-       let pack = record as? AppBskyGraphStarterpack {
+    if let pack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
       name = sanitized(pack.name, limit: 80) ?? name
       description = sanitized(pack.description, limit: 240)
     }

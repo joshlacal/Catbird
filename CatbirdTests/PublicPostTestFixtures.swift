@@ -6,7 +6,7 @@ enum PublicPostTestFixtures {
     uri: ATProtocolURI,
     authorDID: DID,
     text: String = "Hello",
-    record: ATProtocolValueContainer? = nil
+    record: ATProtocolUnknown? = nil
   ) -> AppBskyFeedDefs.PostView {
     let author = AppBskyActorDefs.ProfileViewBasic(
       did: authorDID,
@@ -26,7 +26,7 @@ enum PublicPostTestFixtures {
       uri: uri,
       cid: CIDString(CID.fromDAGCBOR(Data("cid-test".utf8))),
       author: author,
-      record: record ?? .knownType(
+      record: record ?? .record(
         AppBskyFeedPost(
           text: text,
           entities: nil,

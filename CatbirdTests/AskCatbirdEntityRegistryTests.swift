@@ -186,7 +186,7 @@ struct AskCatbirdEntityRegistryTests {
       uri: ATProtocolURI(uriString: "at://did:plc:alice/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(cid()),
       author: makeAuthor(),
-      record: .knownType(AppBskyFeedPost(text: text, createdAt: timestamp)),
+      record: .record(AppBskyFeedPost(text: text, createdAt: timestamp)),
       embed: embed,
       indexedAt: timestamp,
       labels: labels
@@ -229,7 +229,7 @@ struct AskCatbirdEntityRegistryTests {
     return try AppBskyGraphDefs.StarterPackView(
       uri: ATProtocolURI(uriString: "at://did:plc:alice/app.bsky.graph.starterpack/\(rkey)"),
       cid: CIDString(cid()),
-      record: .knownType(record),
+      record: .record(record),
       creator: makeAuthor(),
       joinedWeekCount: 4,
       joinedAllTimeCount: 99,

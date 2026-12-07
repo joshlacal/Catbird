@@ -123,7 +123,7 @@ enum NativeFeedRowTestFactory {
   ) throws -> Parts {
     let cached = try FeedRowTestPosts.cachedPost(text: text, displayName: displayName, postKey: postKey)
     let post = try cached.feedViewPost.post
-    guard case .knownType(let record) = post.record, let feedPost = record as? AppBskyFeedPost else {
+    guard let feedPost = post.record.decoded(AppBskyFeedPost.self) else {
       throw FactoryError.notAPost
     }
     let typography = typography(contentSize: contentSize, fontManager: fontManager)

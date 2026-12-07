@@ -24,7 +24,7 @@ struct PendingChatShareTests {
     let post = PublicPostTestFixtures.makePostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/3kabc"),
       authorDID: try DID(didString: "did:plc:author"),
-      record: .object([:])
+      record: .data(.object([:]))
     )
 
     let preview = PendingChatShare.makePreviewEmbed(from: post)

@@ -254,7 +254,7 @@ struct AskCatbirdAmbientEngineTests {
           handle: Handle(handleString: "user\(index).bsky.social"),
           displayName: "User \(index)"
         ),
-        record: .knownType(AppBskyFeedPost(text: text, createdAt: ts)),
+        record: .record(AppBskyFeedPost(text: text, createdAt: ts)),
         indexedAt: ts
       )
       return AppBskyUnspeccedGetPostThreadV2.ThreadItem(

@@ -205,7 +205,7 @@ struct ActivityPrivacySettingsView: View {
             repo: try ATIdentifier(string: account),
             collection: try NSID(nsidString: "app.bsky.notification.declaration"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(AppBskyNotificationDeclaration(allowSubscriptions: value.allowSubscriptions)),
+            record: .record(AppBskyNotificationDeclaration(allowSubscriptions: value.allowSubscriptions)),
             swapRecord: value.cid.map { .value($0) }
           ))
           guard code == 200, let output else { throw ActivityPrivacySettingsError.response(code) }

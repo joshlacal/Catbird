@@ -363,8 +363,8 @@ public struct PostInteractionSettingsView: View {
         )
         let (code, output) = try await client.com.atproto.repo.getRecord(input: params)
         if (200...299).contains(code) {
-          if let record = output, case let .knownType(val) = record.value {
-            existingTg = val as? AppBskyFeedThreadgate
+          if let record = output {
+            existingTg = record.value.decoded(AppBskyFeedThreadgate.self)
           }
         } else {
           throw PostManager.AuthError.badResponse(code)
@@ -390,8 +390,8 @@ public struct PostInteractionSettingsView: View {
         )
         let (code, output) = try await client.com.atproto.repo.getRecord(input: params)
         if (200...299).contains(code) {
-          if let record = output, case let .knownType(val) = record.value {
-            existingPg = val as? AppBskyFeedPostgate
+          if let record = output {
+            existingPg = record.value.decoded(AppBskyFeedPostgate.self)
           }
         } else {
           throw PostManager.AuthError.badResponse(code)

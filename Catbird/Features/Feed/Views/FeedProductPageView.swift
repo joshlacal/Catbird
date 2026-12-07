@@ -347,7 +347,7 @@ extension FeedProductPageView {
         let input = ComAtprotoRepoCreateRecord.Input(
           repo: try ATIdentifier(string: did),
           collection: try NSID(nsidString: "app.bsky.feed.like"),
-          record: .knownType(record)
+          record: .record(record)
         )
         let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
         if code == 200 {

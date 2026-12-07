@@ -126,7 +126,7 @@ enum TrendingTopicPreviewPolicy {
           post.viewer?.threadMuted != true,
           permitsAuthor(post.author, context: context),
           safeLabels(post.labels, context: context),
-          case .knownType(let record) = post.record, let value = record as? AppBskyFeedPost,
+          let value = post.record.decoded(AppBskyFeedPost.self),
           context.allowsPost(item) else { return false }
     if let labels = value.labels {
       guard case .comAtprotoLabelDefsSelfLabels(let labels) = labels, labels.values.isEmpty else { return false }
@@ -156,8 +156,7 @@ enum TrendingTopicPreviewPolicy {
 
   private static func safeContextPost(_ post: AppBskyFeedDefs.PostView, context: Context) -> Bool {
     guard !context.hiddenPosts.contains(post.uri.uriString()), post.viewer?.threadMuted != true, permitsAuthor(post.author, context: context),
-          safeLabels(post.labels, context: context), case .knownType(let record) = post.record,
-          let value = record as? AppBskyFeedPost else { return false }
+          safeLabels(post.labels, context: context), let value = post.record.decoded(AppBskyFeedPost.self) else { return false }
     if let labels = value.labels {
       guard case .comAtprotoLabelDefsSelfLabels(let labels) = labels, labels.values.isEmpty else { return false }
     }
@@ -267,8 +266,8 @@ enum TrendingTopicPreviewPolicy {
           !context.hiddenPosts.contains(record.uri.uriString()), post.viewer?.threadMuted != true,
           permitsAuthor(record.author, context: context), permitsAuthor(post.author, context: context),
           safeLabels(record.labels, context: context), safeLabels(post.labels, context: context),
-          case .knownType(let value) = record.value, let provided = value as? AppBskyFeedPost,
-          case .knownType(let hydratedValue) = post.record, let hydrated = hydratedValue as? AppBskyFeedPost,
+          let provided = record.value.decoded(AppBskyFeedPost.self),
+          let hydrated = post.record.decoded(AppBskyFeedPost.self),
           provided == hydrated, provided.reply == nil, context.allowsPost(.init(post: post)) else { return false }
     if let labels = provided.labels {
       guard case .comAtprotoLabelDefsSelfLabels(let labels) = labels, labels.values.isEmpty else { return false }
@@ -313,8 +312,8 @@ enum TrendingTopicPreviewPolicy {
     case url(URL)
   }
 
-  private static func recordEmbed(_ value: ATProtocolValueContainer) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-    guard case .knownType(let record) = value, let post = record as? AppBskyFeedPost else { return nil }
+  private static func recordEmbed(_ value: ATProtocolUnknown) -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    guard let post = value.decoded(AppBskyFeedPost.self) else { return nil }
     return post.embed
   }
 

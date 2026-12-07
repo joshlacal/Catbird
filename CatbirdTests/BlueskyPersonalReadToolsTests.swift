@@ -328,7 +328,7 @@ struct BlueskyPersonalReadToolsTests {
       uri: ATProtocolURI(uriString: "at://did:plc:\(rkey)/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(cid()),
       author: author,
-      record: .knownType(AppBskyFeedPost(text: text, createdAt: timestamp)),
+      record: .record(AppBskyFeedPost(text: text, createdAt: timestamp)),
       indexedAt: timestamp
     )
   }
@@ -365,7 +365,7 @@ struct BlueskyPersonalReadToolsTests {
       cid: CIDString(cid()),
       author: author,
       reason: reason,
-      record: .knownType(AppBskyFeedPost(text: text, createdAt: timestamp)),
+      record: .record(AppBskyFeedPost(text: text, createdAt: timestamp)),
       isRead: isRead,
       indexedAt: timestamp
     )

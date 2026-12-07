@@ -156,7 +156,7 @@ actor MockCircleTransport: CircleTransport {
       uri: uri,
       cid: CIDString(CID.fromDAGCBOR(Data("cid-thread".utf8))),
       author: author,
-      record: .knownType(
+      record: .record(
         AppBskyFeedPost(
           text: "Thread post in space",
           entities: nil,
@@ -255,7 +255,7 @@ func makeFeedItem(circle: CircleSummary, rkey: String, text: String) -> BlueCatb
     uri: try! ATProtocolURI(uriString: "\(circle.uri.uriString())/\(circle.owner.didString())/app.bsky.feed.post/\(rkey)"),
     cid: CIDString(CID.fromDAGCBOR(Data("cid-\(rkey)".utf8))),
     author: author,
-    record: .knownType(
+    record: .record(
       AppBskyFeedPost(
         text: text,
         entities: nil,

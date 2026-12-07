@@ -162,7 +162,7 @@ struct AskCatbirdThreadFormatterTests {
         let quote = try AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewRecord(.init(
             uri: ATProtocolURI(uriString: uri(10)), cid: CIDString(cid),
             author: .init(did: DID(didString: "did:plc:quoted"), handle: Handle(handleString: "quoted.bsky.social")),
-            value: .knownType(AppBskyFeedPost(text: "Hydrated quoted claim", createdAt: timestamp)), indexedAt: timestamp
+            value: .record(AppBskyFeedPost(text: "Hydrated quoted claim", createdAt: timestamp)), indexedAt: timestamp
         )))
         let images = AppBskyEmbedImages.View(images: [.init(
             thumb: URI(uriString: "https://example.test/thumb"), fullsize: URI(uriString: "https://example.test/image"),
@@ -209,7 +209,7 @@ struct AskCatbirdThreadFormatterTests {
             uri: postURI,
             cid: CIDString(cid),
             author: .init(did: DID(didString: "did:plc:example"), handle: Handle(handleString: "alice.bsky.social")),
-            record: .knownType(AppBskyFeedPost(text: text, reply: reply, embed: rawEmbed, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000)))),
+            record: .record(AppBskyFeedPost(text: text, reply: reply, embed: rawEmbed, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000)))),
             embed: embed, indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000))
         )
         return .init(uri: postURI, depth: depth, value: .appBskyUnspeccedDefsThreadItemPost(.init(

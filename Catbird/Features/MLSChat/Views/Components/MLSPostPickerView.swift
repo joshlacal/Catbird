@@ -178,7 +178,7 @@ private struct PostPickerRow: View {
   let post: AppBskyFeedDefs.PostView
 
   private var bodyText: String {
-    if case let .knownType(record) = post.record, let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       return feedPost.text
     }
     return ""

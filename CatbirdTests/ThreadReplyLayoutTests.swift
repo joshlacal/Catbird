@@ -499,7 +499,7 @@ struct ThreadReplyLayoutTests {
       uri: Self.uri(name),
       authorDID: try DID(didString: "did:plc:thread"),
       text: name,
-      record: .knownType(record)
+      record: .record(record)
     )
   }
 

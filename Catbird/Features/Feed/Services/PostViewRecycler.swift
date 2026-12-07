@@ -51,7 +51,7 @@ struct PostViewSignature: Hashable {
     self.hasEmbed = feedPost.post.embed != nil
 
     // Bucket text length into ranges for better reuse
-    // For now, use a default since we can't easily access text from ATProtocolValueContainer
+    // For now, use a default since we can't easily access text from ATProtocolUnknown
     let textLen = 100  // Default estimate
     self.textLength = textLen <= 50 ? 0 : textLen <= 150 ? 1 : textLen <= 280 ? 2 : 3
 

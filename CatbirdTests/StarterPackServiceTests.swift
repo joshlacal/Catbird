@@ -301,8 +301,7 @@ struct StarterPackServiceTests {
             #expect(write.collection.description == "app.bsky.graph.follow")
             #expect(write.rkey == nil)
             
-            guard case .knownType(let value) = write.value,
-                  let followRecord = value as? AppBskyGraphFollow else {
+            guard let followRecord = write.value.decoded(AppBskyGraphFollow.self) else {
                 Issue.record("Value must be AppBskyGraphFollow")
                 continue
             }
@@ -471,8 +470,7 @@ struct StarterPackServiceTests {
         #expect(listCreate.rkey?.value == listRkey)
         #expect(listUri.uriString() == "at://\(currentDID)/app.bsky.graph.list/\(listRkey)")
         
-        guard case .knownType(let listVal) = listCreate.value,
-              let listRecord = listVal as? AppBskyGraphList else {
+        guard let listRecord = listCreate.value.decoded(AppBskyGraphList.self) else {
             Issue.record("Expected AppBskyGraphList")
             return
         }
@@ -485,8 +483,7 @@ struct StarterPackServiceTests {
         #expect(itemCreates.count == 2)
         for (index, itemCreate) in itemCreates.enumerated() {
             #expect(itemCreate.collection.description == "app.bsky.graph.listitem")
-            guard case .knownType(let itemVal) = itemCreate.value,
-                  let itemRecord = itemVal as? AppBskyGraphListitem else {
+            guard let itemRecord = itemCreate.value.decoded(AppBskyGraphListitem.self) else {
                 Issue.record("Expected AppBskyGraphListitem")
                 continue
             }
@@ -501,8 +498,7 @@ struct StarterPackServiceTests {
         #expect(packCreate.rkey?.value == packRkey)
         #expect(packUri.uriString() == "at://\(currentDID)/app.bsky.graph.starterpack/\(packRkey)")
         
-        guard case .knownType(let packVal) = packCreate.value,
-              let packRecord = packVal as? AppBskyGraphStarterpack else {
+        guard let packRecord = packCreate.value.decoded(AppBskyGraphStarterpack.self) else {
             Issue.record("Expected AppBskyGraphStarterpack")
             return
         }
@@ -528,8 +524,7 @@ struct StarterPackServiceTests {
         #expect(creates.count == 2)
         for (index, create) in creates.enumerated() {
             #expect(create.collection.description == "app.bsky.graph.listitem")
-            guard case .knownType(let itemVal) = create.value,
-                  let itemRecord = itemVal as? AppBskyGraphListitem else {
+            guard let itemRecord = create.value.decoded(AppBskyGraphListitem.self) else {
                 Issue.record("Expected AppBskyGraphListitem")
                 continue
             }
@@ -617,8 +612,7 @@ struct StarterPackServiceTests {
         #expect(writes.count == 2)
         for (index, write) in writes.enumerated() {
             #expect(write.collection.description == "app.bsky.graph.follow")
-            guard case .knownType(let val) = write.value,
-                  let follow = val as? AppBskyGraphFollow else {
+            guard let follow = write.value.decoded(AppBskyGraphFollow.self) else {
                 Issue.record("Expected AppBskyGraphFollow record")
                 continue
             }

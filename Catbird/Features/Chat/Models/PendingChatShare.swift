@@ -26,8 +26,7 @@ struct PendingChatShare: Identifiable {
 
   static func makePreviewEmbed(from post: AppBskyFeedDefs.PostView) -> ChatSharedPostPreview {
     let postText: String
-    if case .knownType(let record) = post.record,
-       let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       postText = feedPost.text
     } else {
       postText = ""
@@ -42,8 +41,7 @@ struct PendingChatShare: Identifiable {
 
   static func makeMLSPostEmbed(from post: AppBskyFeedDefs.PostView) -> MLSPostEmbed {
     let postText: String
-    if case let .knownType(record) = post.record,
-       let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       postText = feedPost.text
     } else {
       postText = ""

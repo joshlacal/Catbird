@@ -47,10 +47,10 @@ enum CatbirdModeration {
     let did = try DID(didString: senderDID)
     if let messageID, !messageID.isEmpty {
       let ref = ChatBskyConvoDefs.MessageRef(did: did, convoId: conversationID, messageId: messageID)
-      return .unexpected(.knownType(ref))
+      return .unexpected(.record(ref))
     }
     let ref = ChatBskyConvoDefs.ConvoRef(did: did, convoId: conversationID)
-    return .unexpected(.knownType(ref))
+    return .unexpected(.record(ref))
   }
 
   /// A Circle post, by URI and CID only.

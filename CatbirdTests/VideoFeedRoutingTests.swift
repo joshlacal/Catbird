@@ -149,8 +149,7 @@ struct VideoFeedRoutingTests {
     #expect(item.id == selected.uri.uriString())
     #expect(item.post == selected)
     #expect(item.playlistURL.absoluteString == "https://video.example.test/shared.m3u8")
-    guard case .knownType(let value) = item.post.record,
-          let record = value as? AppBskyFeedPost,
+    guard let record = item.post.record.decoded(AppBskyFeedPost.self),
           case .comAtprotoLabelDefsSelfLabels(let labels) = record.labels else {
       Issue.record("Seed must preserve the original moderation record")
       return
@@ -196,7 +195,7 @@ struct VideoFeedRoutingTests {
       createdAt: base.indexedAt
     )
     return AppBskyFeedDefs.PostView(
-      uri: base.uri, cid: base.cid, author: base.author, record: .knownType(record),
+      uri: base.uri, cid: base.cid, author: base.author, record: .record(record),
       embed: embed, indexedAt: base.indexedAt,
       labels: labels.map { .init(
         src: base.author.did, uri: URI(uriString: uri.uriString()),

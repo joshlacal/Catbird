@@ -50,7 +50,7 @@ final class NotificationParityTests: XCTestCase {
       author: author,
       reason: reason,
       reasonSubject: reasonSubject,
-      record: .object([:]),
+      record: .data(.object([:])),
       starterPack: nil,
       isRead: false,
       indexedAt: indexedAt,

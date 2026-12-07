@@ -35,7 +35,7 @@ enum CopilotPostEvidenceBuilder {
     var seen = Set<String>()
 
     func post(uri: String, cid: String?, author: AppBskyActorDefs.ProfileViewBasic,
-              value: ATProtocolValueContainer) -> CopilotPostEvidence.Post {
+              value: ATProtocolUnknown) -> CopilotPostEvidence.Post {
       var result = CopilotPostEvidence.Post(uri: uri, cid: cid, authorDID: author.did.didString())
       result.authorHandle = bounded(author.handle.description, bytes: 256)
       result.authorName = author.displayName.map { bounded($0, bytes: 256) }
@@ -43,7 +43,7 @@ enum CopilotPostEvidenceBuilder {
       if result.authorHandle != author.handle.description || result.authorName != author.displayName {
         result.coverage.append("Author label truncated; author DID is preserved.")
       }
-      guard case .knownType(let value) = value, let body = value as? AppBskyFeedPost else {
+      guard let body = value.decoded(AppBskyFeedPost.self) else {
         result.contentStatus = .unreadable
         result.coverage.append("Post record is unreadable; do not infer its contents.")
         return result
@@ -178,8 +178,8 @@ enum CopilotPostEvidenceBuilder {
       post.media.append(media)
     }
 
-    func appendUnhydratedEmbed(_ value: ATProtocolValueContainer, to post: inout CopilotPostEvidence.Post) {
-      guard case .knownType(let value) = value, let body = value as? AppBskyFeedPost,
+    func appendUnhydratedEmbed(_ value: ATProtocolUnknown, to post: inout CopilotPostEvidence.Post) {
+      guard let body = value.decoded(AppBskyFeedPost.self),
             let embed = body.embed else { return }
       switch embed {
       case .appBskyEmbedImages(let value):

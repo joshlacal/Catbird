@@ -52,7 +52,7 @@ struct ThreadBlockedItemsTests {
       uri: try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(CID.fromDAGCBOR(Data("post-\(rkey)".utf8))),
       author: try makeProfile(did: did),
-      record: .knownType(record),
+      record: .record(record),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,

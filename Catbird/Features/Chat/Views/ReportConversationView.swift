@@ -140,7 +140,7 @@ struct ReportConversationView: View {
     Task {
       do {
         let convoRef = ChatBskyConvoDefs.ConvoRef(did: member.did, convoId: conversation.id)
-        let subject = ComAtprotoModerationCreateReport.InputSubjectUnion.unexpected(.knownType(convoRef))
+        let subject = ComAtprotoModerationCreateReport.InputSubjectUnion.unexpected(.record(convoRef))
 
         let success = try await reportingService.submitReport(
           subject: subject,

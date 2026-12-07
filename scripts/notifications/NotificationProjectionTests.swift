@@ -249,8 +249,8 @@ struct NotificationProjectionTests {
     let secondOriginal = try ATProtocolURI(uriString: "at://did:plc:original/app.bsky.feed.post/second")
     for reason in ["like-via-repost", "repost-via-repost"] {
       func record(_ original: ATProtocolURI) -> FakeRecord {
-        if reason == "like-via-repost" { return .knownType(AppBskyFeedLike(subject: .init(uri: original))) }
-        return .knownType(AppBskyFeedRepost(subject: .init(uri: original)))
+        if reason == "like-via-repost" { return .record(AppBskyFeedLike(subject: .init(uri: original))) }
+        return .record(AppBskyFeedRepost(subject: .init(uri: original)))
       }
       let first = try notification(reason, token: "first", timestamp: 300, subject: "at://did:plc:reposter/app.bsky.feed.repost/shared", record: record(firstOriginal))
       let second = try notification(reason, token: "second", timestamp: 200, subject: "at://did:plc:reposter/app.bsky.feed.repost/shared", record: record(secondOriginal))

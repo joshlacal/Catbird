@@ -252,8 +252,7 @@ extension PostComposerViewUIKit {
       }
       .padding(.trailing, 36)
 
-      if case .knownType(let record) = quoted.record,
-         let post = record as? AppBskyFeedPost {
+      if let post = quoted.record.decoded(AppBskyFeedPost.self) {
         Text(post.text)
           .appFont(AppTextRole.body)
           .lineLimit(3)

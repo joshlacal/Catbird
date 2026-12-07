@@ -422,8 +422,7 @@ struct HashtagView: View {
         let excluded = currentTag.lowercased()
         
         for post in posts {
-            guard case let .knownType(record) = post.record,
-                  let feedPost = record as? AppBskyFeedPost else { continue }
+            guard let feedPost = post.record.decoded(AppBskyFeedPost.self) else { continue }
             var postTags = Set<String>()
             if let facets = feedPost.facets {
                 for facet in facets {

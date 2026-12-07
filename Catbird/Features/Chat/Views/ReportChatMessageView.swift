@@ -69,7 +69,7 @@ struct ReportChatMessageView: View {
           convoId: convoId,
           messageId: message.id
         )
-        let subject = ComAtprotoModerationCreateReport.InputSubjectUnion.unexpected(.knownType(messageRef))
+        let subject = ComAtprotoModerationCreateReport.InputSubjectUnion.unexpected(.record(messageRef))
         let reasonText = details.isEmpty ? "Inappropriate message in chat" : details
         
         let success = try await reportingService.submitReport(

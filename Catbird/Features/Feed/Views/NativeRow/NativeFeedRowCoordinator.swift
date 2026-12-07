@@ -1216,7 +1216,7 @@ final class NativeFeedRowCoordinator {
     ) {
       return .hosted(reason)
     }
-    guard case .knownType(let record) = item.post.record, let feedPost = record as? AppBskyFeedPost else {
+    guard let feedPost = item.post.record.decoded(AppBskyFeedPost.self) else {
       return .hosted(.recordNotPost)
     }
     let repostedParentAuthor: AppBskyActorDefs.ProfileViewBasic?
@@ -1233,8 +1233,7 @@ final class NativeFeedRowCoordinator {
     if item.reason == nil,
        let reply = item.reply,
        case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
-       case .knownType(let parentRecord) = parentPost.record,
-       let parentFeedPost = parentRecord as? AppBskyFeedPost {
+       let parentFeedPost = parentPost.record.decoded(AppBskyFeedPost.self) {
       preparedParent = preparePost(
         parentPost, feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor, pronounSize: entry.parentPronounSize, settings: settings)
     } else {
@@ -1456,7 +1455,7 @@ final class NativeFeedRowCoordinator {
     _ quoted: AppBskyEmbedRecord.ViewRecord,
     settings: Settings
   ) -> Row.PreparedQuote? {
-    guard case .knownType(let value) = quoted.value, let feedPost = value as? AppBskyFeedPost else {
+    guard let feedPost = quoted.value.decoded(AppBskyFeedPost.self) else {
       return nil
     }
     let author = quoted.author

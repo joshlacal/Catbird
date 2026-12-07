@@ -34,10 +34,9 @@ final class ModerationDecisionCache: @unchecked Sendable {
       blockedAuthorDID: nil
     )
 
-    static func recordSelfLabels(_ record: ATProtocolValueContainer?) -> [String] {
+    static func recordSelfLabels(_ record: ATProtocolUnknown?) -> [String] {
       guard let record,
-            case .knownType(let value) = record,
-            let post = value as? AppBskyFeedPost,
+            let post = record.decoded(AppBskyFeedPost.self),
             case .comAtprotoLabelDefsSelfLabels(let selfLabels)? = post.labels
       else { return [] }
       return selfLabels.values.map(\.val)

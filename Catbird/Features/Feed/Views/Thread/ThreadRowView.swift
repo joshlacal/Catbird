@@ -206,8 +206,7 @@ private struct ThreadRowMeasureModifier: ViewModifier {
 
 /// Root post URI for a thread item: the record's reply root, else the post itself.
 private func threadRootURI(for post: AppBskyFeedDefs.PostView) -> ATProtocolURI? {
-  if case .knownType(let record) = post.record,
-    let feedPost = record as? AppBskyFeedPost,
+  if let feedPost = post.record.decoded(AppBskyFeedPost.self),
     let root = feedPost.reply?.root.uri {
     return root
   }

@@ -85,8 +85,7 @@ struct ThreadViewMainPostView: View, Equatable {
 
   /// The thread's root post: the record's reply root, else the post itself.
   private static func rootURI(of post: AppBskyFeedDefs.PostView) -> ATProtocolURI {
-    if case let .knownType(record) = post.record,
-       let feedPost = record as? AppBskyFeedPost,
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self),
        let root = feedPost.reply?.root.uri {
       return root
     }
@@ -480,8 +479,7 @@ private struct ThreadMainPostLayout: View {
   /// not decode as a post. Read in a plain property so the decoded record
   /// never sits in the body's frame.
   private var recordSummary: (hasText: Bool, createdAt: Date)? {
-    guard case let .knownType(postObj) = post.value.record,
-          let feedPost = postObj as? AppBskyFeedPost else { return nil }
+    guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
     return (!feedPost.text.isEmpty, feedPost.createdAt.date)
   }
 
@@ -794,8 +792,7 @@ private struct ThreadMainPostOptionsMenu: View {
          appState.ageAccess.allows(.generalContent) {
         Button {
           let postText: String = {
-            if case .knownType(let record) = post.value.record,
-               let feedPost = record as? AppBskyFeedPost {
+            if let feedPost = post.value.record.decoded(AppBskyFeedPost.self) {
               return feedPost.text
             }
             return ""
@@ -864,8 +861,7 @@ private struct ThreadMainPostOptionsMenu: View {
          CopilotAvailability.isAvailable,
          !appState.userDID.isEmpty,
          appState.ageAccess.allows(.generalContent),
-         case .knownType(let record) = post.value.record,
-         let feedPost = record as? AppBskyFeedPost,
+         let feedPost = post.value.record.decoded(AppBskyFeedPost.self),
          let replyRootUri = feedPost.reply?.root.uri.uriString(),
          replyRootUri != post.value.uri.uriString() {
         Button {
@@ -1024,8 +1020,7 @@ private struct ThreadMainPostText: View {
   @Binding var path: NavigationPath
 
   var body: some View {
-    if case let .knownType(postObj) = post.value.record,
-       let feedPost = postObj as? AppBskyFeedPost {
+    if let feedPost = post.value.record.decoded(AppBskyFeedPost.self) {
       // Reuse Post component to unify selectable text + translation
       Post(
         post: feedPost,

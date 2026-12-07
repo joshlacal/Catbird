@@ -424,7 +424,7 @@ final class AppStateManager {
           uri: publicPostURI,
           cid: CIDString(CID.fromDAGCBOR(Data("publicpost1-cid".utf8))),
           author: author,
-          record: .knownType(
+          record: .record(
             AppBskyFeedPost(
               text: isBob ? "Hello public world from Bob" : "Hello public world from Alice",
               entities: nil,

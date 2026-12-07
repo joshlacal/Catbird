@@ -415,19 +415,12 @@ actor CirclePostOpener {
 
   /// The envelope inside a thread node's record container, whatever form
   /// Petrel decoded it into.
-  static func circlePostRecord(_ container: ATProtocolValueContainer) -> BlueCatbirdCirclePost? {
-    switch container {
-    case .knownType(let value):
-      return value as? BlueCatbirdCirclePost
-    case .unknownType(let type, _) where type == CirclePostSealer.postCollection:
-      break
-    case .object(let fields) where fields["$type"] == .string(CirclePostSealer.postCollection):
-      break
-    default:
-      return nil
+  static func circlePostRecord(_ container: ATProtocolUnknown) -> BlueCatbirdCirclePost? {
+    if let post = container.decoded(BlueCatbirdCirclePost.self) {
+      return post
     }
-    guard let data = try? JSONEncoder().encode(container) else { return nil }
-    return try? JSONDecoder().decode(BlueCatbirdCirclePost.self, from: data)
+    guard container.typeIdentifier == CirclePostSealer.postCollection else { return nil }
+    return try? container.decode(as: BlueCatbirdCirclePost.self)
   }
 
   /// The AAD binds the STANDARD form `at://<author-did>/blue.catbird.circle.post/<tid>`.
@@ -492,7 +485,7 @@ actor CirclePostOpener {
       uri: envelope.uri,
       cid: envelope.cid,
       author: envelope.author,
-      record: .knownType(payload.post),
+      record: .record(payload.post),
       embed: embed,
       bookmarkCount: nil,
       replyCount: envelope.replyCount,

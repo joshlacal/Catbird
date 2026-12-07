@@ -597,7 +597,7 @@ final class HomeFeedContextModel {
         let input = ComAtprotoRepoCreateRecord.Input(
           repo: try ATIdentifier(string: did),
           collection: try NSID(nsidString: "app.bsky.feed.like"),
-          record: .knownType(likeRecord)
+          record: .record(likeRecord)
         )
         let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
         if code == 200 {

@@ -14,8 +14,7 @@ enum IntentEntityBridges {
   /// Extracts post body text from a PostView's dynamically-typed record.
   /// Returns nil for reposts, embeds-only posts, or posts with empty text.
   static func postText(_ view: AppBskyFeedDefs.PostView) -> String? {
-    guard case .knownType(let record) = view.record,
-      let post = record as? AppBskyFeedPost,
+    guard let post = view.record.decoded(AppBskyFeedPost.self),
       !post.text.isEmpty
     else { return nil }
     return post.text

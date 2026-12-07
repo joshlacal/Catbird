@@ -212,7 +212,7 @@ struct MainPostCellEnvironmentTests {
       uri: try ATProtocolURI(uriString: "at://did:plc:mainpostauthor/app.bsky.feed.post/images-\(imageCount)"),
       cid: CIDString(CID.fromDAGCBOR(Data("main-post-images-\(imageCount)".utf8))),
       author: try makeAuthor(),
-      record: .knownType(record),
+      record: .record(record),
       embed: .appBskyEmbedImagesView(.init(images: images)),
       bookmarkCount: nil,
       replyCount: 0,

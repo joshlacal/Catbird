@@ -244,7 +244,7 @@ struct SurfacesPerformanceTests {
           author: author,
           reason: reason,
           reasonSubject: subjectString.flatMap { try? ATProtocolURI(uriString: $0) },
-          record: .object([:]),
+          record: .data(.object([:])),
           starterPack: nil,
           isRead: i > 35,
           indexedAt: ATProtocolDate(date: indexedAt),

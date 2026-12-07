@@ -149,7 +149,7 @@ struct TileEmbedIntegrationTests {
       }
       """.utf8
     )
-    let decodedContainer = try JSONDecoder().decode(ATProtocolValueContainer.self, from: tileJSON)
+    let decodedContainer = try JSONDecoder().decode(ATProtocolUnknown.self, from: tileJSON)
     let author = AppBskyActorDefs.ProfileViewBasic(
       did: try DID(didString: "did:plc:izttpdp3l6vss5crelt5kcux"),
       handle: try Handle(handleString: "tile.example")
@@ -189,7 +189,7 @@ struct TileEmbedIntegrationTests {
       uri: tileURI,
       cid: CIDString(CID.fromBlob(Data("content-labeled-tile".utf8))),
       author: author,
-      value: .object([:]),
+      value: .data(.object([:])),
       labels: [contentLabel],
       replyCount: nil,
       repostCount: nil,
@@ -212,7 +212,7 @@ struct TileEmbedIntegrationTests {
       uri: tileURI,
       cid: CIDString(CID.fromBlob(Data("media-labeled-tile".utf8))),
       author: author,
-      value: .object([:]),
+      value: .data(.object([:])),
       labels: [mediaLabel],
       replyCount: nil,
       repostCount: nil,
@@ -234,7 +234,7 @@ struct TileEmbedIntegrationTests {
       uri: tileURI,
       cid: CIDString(CID.fromBlob(Data("clean-tile".utf8))),
       author: author,
-      value: .object([:]),
+      value: .data(.object([:])),
       labels: nil,
       replyCount: nil,
       repostCount: nil,
@@ -275,7 +275,7 @@ struct TileEmbedIntegrationTests {
         did: try DID(didString: "did:plc:author123456789"),
         handle: try Handle(handleString: "author.example")
       ),
-      record: .knownType(post),
+      record: .record(post),
       embed: embed,
       bookmarkCount: nil,
       replyCount: 0,

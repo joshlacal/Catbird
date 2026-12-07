@@ -73,8 +73,7 @@ extension VideoFeedItem {
     self.playlistURL = url
 
     let selfLabels: [String]
-    if case .knownType(let record) = post.record,
-       let postRecord = record as? AppBskyFeedPost,
+    if let postRecord = post.record.decoded(AppBskyFeedPost.self),
        case .comAtprotoLabelDefsSelfLabels(let labels) = postRecord.labels {
       selfLabels = labels.values.map { $0.val.lowercased() }
     } else {

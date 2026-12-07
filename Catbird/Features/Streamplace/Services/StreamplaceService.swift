@@ -86,8 +86,7 @@ final class StreamplaceService {
       }
 
       let newVideos = output.records.compactMap { record -> VideoRecord? in
-        guard case .knownType(let value) = record.value,
-              let video = value as? PlaceStreamVideo else {
+        guard let video = record.value.decoded(PlaceStreamVideo.self) else {
           return nil
         }
         return VideoRecord(id: record.uri.uriString(), uri: record.uri.uriString(), video: video)

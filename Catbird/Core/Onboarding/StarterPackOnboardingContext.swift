@@ -348,7 +348,7 @@ final class StarterPackOnboardingManager {
                     repo: try ATIdentifier(string: appState.userDID),
                     collection: try NSID(nsidString: "app.bsky.actor.profile"),
                     rkey: try RecordKey(keyString: "self"),
-                    record: ATProtocolValueContainer.knownType(updated),
+                    record: ATProtocolUnknown.record(updated),
                     swapRecord: existingRecord.cid.map { .value($0) }
                 )
                 let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
@@ -380,7 +380,7 @@ final class StarterPackOnboardingManager {
                 repo: try ATIdentifier(string: appState.userDID),
                 collection: try NSID(nsidString: "app.bsky.actor.profile"),
                 rkey: try RecordKey(keyString: "self"),
-                record: ATProtocolValueContainer.knownType(newProfile)
+                record: ATProtocolUnknown.record(newProfile)
             )
             let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
             guard putCode >= 200 && putCode < 300 else {

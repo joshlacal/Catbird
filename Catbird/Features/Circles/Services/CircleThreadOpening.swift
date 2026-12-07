@@ -87,24 +87,27 @@ enum CircleThreadOpening {
   static func untrustingWireMarker(
     _ item: AppBskyUnspeccedGetPostThreadV2.ThreadItem
   ) -> AppBskyUnspeccedGetPostThreadV2.ThreadItem {
-    guard case .unexpected(.unknownType(let type, _)) = item.value, type == placeholderType else { return item }
+    guard case .unexpected(let unknown) = item.value, unknown.typeIdentifier == placeholderType else { return item }
     return AppBskyUnspeccedGetPostThreadV2.ThreadItem(
-      uri: item.uri, depth: item.depth, value: .unexpected(.decodeError("untrusted placeholder marker"))
+      uri: item.uri, depth: item.depth, value: .unexpected(.data(.object(["$error": .string("untrusted placeholder marker")])))
     )
   }
 
   static func placeholderValue(_ placeholder: CircleThreadPlaceholder) -> AppBskyUnspeccedGetPostThreadV2.ThreadItemValueUnion {
-    var fields: [String: ATProtocolValueContainer] = [
+    var fields: [String: ATProtoData] = [
+      "$type": .string(placeholderType),
       "state": .string(stateName(placeholder.state)),
       "token": .string(processToken)
     ]
     if let ownerHandle = placeholder.ownerHandle { fields["ownerHandle"] = .string(ownerHandle) }
-    return .unexpected(.unknownType(placeholderType, .object(fields)))
+    return .unexpected(.data(.object(fields)))
   }
 
   /// The placeholder a thread item stands for, or nil for any other item.
   static func placeholder(in value: AppBskyUnspeccedGetPostThreadV2.ThreadItemValueUnion) -> CircleThreadPlaceholder? {
-    guard case .unexpected(.unknownType(let type, .object(let fields))) = value, type == placeholderType,
+    guard case .unexpected(let unknown) = value,
+          unknown.typeIdentifier == placeholderType,
+          case .object(let fields)? = unknown.rawData,
           fields["token"] == .string(processToken),
           case .string(let name)? = fields["state"], let state = state(named: name) else { return nil }
     var handle: String?

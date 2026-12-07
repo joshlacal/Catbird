@@ -154,8 +154,7 @@ public struct StarterPackLandingView: View {
                     }
                     
                     let (packName, packDesc): (String?, String?) = {
-                        if case .knownType(let recordValue) = pack.record,
-                           let starterpack = recordValue as? AppBskyGraphStarterpack {
+                        if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
                             return (starterpack.name, starterpack.description)
                         }
                         return (nil, nil)
@@ -416,8 +415,7 @@ public struct StarterPackLandingView: View {
     private func joinStarterPackAction() {
         guard let pack = starterPack else { return }
         let packName: String? = {
-            if case .knownType(let recordValue) = pack.record,
-               let starterpack = recordValue as? AppBskyGraphStarterpack,
+            if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
                !starterpack.name.isEmpty {
                 return starterpack.name
             }
@@ -440,8 +438,7 @@ public struct StarterPackLandingView: View {
     private func signinWithPackAction() {
         guard let pack = starterPack else { return }
         let packName: String? = {
-            if case .knownType(let recordValue) = pack.record,
-               let starterpack = recordValue as? AppBskyGraphStarterpack,
+            if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
                !starterpack.name.isEmpty {
                 return starterpack.name
             }

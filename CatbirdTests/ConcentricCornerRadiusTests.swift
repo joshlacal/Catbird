@@ -428,7 +428,7 @@ struct ConcentricCornerRadiusTests {
       uri: try ATProtocolURI(uriString: uriString),
       cid: CIDString(CID.fromDAGCBOR(Data(uriString.utf8))),
       author: author,
-      value: .knownType(feedPost),
+      value: .record(feedPost),
       labels: nil,
       embeds: [.appBskyEmbedExternalView(AppBskyEmbedExternal.View(external: external))],
       indexedAt: ATProtocolDate(date: Date().addingTimeInterval(-86_400))
@@ -460,7 +460,7 @@ struct ConcentricCornerRadiusTests {
       uri: try ATProtocolURI(uriString: uriString),
       cid: CIDString(CID.fromDAGCBOR(Data(uriString.utf8))),
       author: author,
-      value: .knownType(feedPost),
+      value: .record(feedPost),
       labels: nil,
       embeds: [.appBskyEmbedImagesView(AppBskyEmbedImages.View(images: viewImages))],
       indexedAt: ATProtocolDate(date: Date().addingTimeInterval(-7_200))

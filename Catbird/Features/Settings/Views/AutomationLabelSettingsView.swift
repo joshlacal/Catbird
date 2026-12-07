@@ -192,8 +192,7 @@ struct AutomationLabelSettingsView: View {
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }
             
                 if recCode == 200, let record = recData,
-                   case let .knownType(profileValue) = record.value,
-                   let profile = profileValue as? AppBskyActorProfile {
+                   let profile = record.value.decoded(AppBskyActorProfile.self) {
                     if case .unexpected = profile.labels {
                         throw NSError(domain: "AutomationLabelSettings", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unsupported profile label format."])
                     }
@@ -296,7 +295,7 @@ struct AutomationLabelSettingsView: View {
             repo: try ATIdentifier(string: accountDID),
             collection: try NSID(nsidString: "app.bsky.actor.profile"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(updatedProfile),
+            record: .record(updatedProfile),
             swapRecord: .value(record.cid)
         )
         let (code, _) = try await client.com.atproto.repo.putRecord(input: input)
@@ -322,7 +321,7 @@ struct AutomationLabelSettingsView: View {
             repo: try ATIdentifier(string: accountDID),
             collection: try NSID(nsidString: "app.bsky.actor.profile"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(profile)
+            record: .record(profile)
         )
         let (code, _) = try await client.com.atproto.repo.createRecord(input: input)
         guard code == 200 else {

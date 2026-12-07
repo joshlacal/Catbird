@@ -243,7 +243,7 @@ enum ModerationSubjectPreview: Equatable, Sendable {
   /// has been deleted, taken down, or cannot be fetched.
   static func hydrate(
     subject: ModerationSubjectRef,
-    embeddedRecord: ATProtocolValueContainer? = nil,
+    embeddedRecord: ATProtocolUnknown? = nil,
     client: ATProtoClient?
   ) async -> ModerationSubjectPreview {
     let archivedPostText = extractArchivedPostText(from: embeddedRecord)
@@ -259,12 +259,7 @@ enum ModerationSubjectPreview: Equatable, Sendable {
         do {
           let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [ref.uri]))
           if (200..<300).contains(code), let post = output?.posts.first {
-            let feedPost: AppBskyFeedPost? = {
-              if case .knownType(let value) = post.record {
-                return value as? AppBskyFeedPost
-              }
-              return nil
-            }()
+            let feedPost = post.record.decoded(AppBskyFeedPost.self)
             return .post(
               uri: post.uri,
               authorHandle: post.author.handle.description,
@@ -312,13 +307,13 @@ enum ModerationSubjectPreview: Equatable, Sendable {
     return .unavailable(archivedText: nil)
   }
 
-  private static func extractArchivedPostText(from record: ATProtocolValueContainer?) -> String? {
+  private static func extractArchivedPostText(from record: ATProtocolUnknown?) -> String? {
     guard let record else { return nil }
-    if case .knownType(let known) = record, let feedPost = known as? AppBskyFeedPost {
+    if let feedPost = record.decoded(AppBskyFeedPost.self) {
       let trimmed = feedPost.text.trimmingCharacters(in: .whitespacesAndNewlines)
       return trimmed.isEmpty ? nil : trimmed
     }
-    if case .object(let dict) = record, case .string(let text) = dict["text"] {
+    if let text = record.rawData?["text"]?.stringValue {
       let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
       return trimmed.isEmpty ? nil : trimmed
     }

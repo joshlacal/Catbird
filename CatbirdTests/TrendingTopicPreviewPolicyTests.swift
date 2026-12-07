@@ -14,11 +14,11 @@ struct TrendingTopicPreviewPolicyTests {
   @Test("Hydrated JSON fixtures decode a typed post and select at most three distinct posts")
   func distinctPostsAndStableSelection() throws {
     let first = try fixture("one", author: 1, embed: images("one", count: 3))
-    guard case .knownType(let value) = first.post.record else {
+    guard let value = first.post.record.decoded(AppBskyFeedPost.self) else {
       Issue.record("The feed fixture must use Petrel's typed record decoder")
       return
     }
-    #expect(value is AppBskyFeedPost)
+    _ = value
     let posts = try [first, first] + (2...5).map { try fixture("post-\($0)", author: $0, embed: images("post-\($0)")) }
     let preview = TrendingTopicPreviewPolicy.select(posts, context: .init())
 

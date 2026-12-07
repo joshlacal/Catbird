@@ -7,7 +7,7 @@ import Petrel
 /// Catbird-side wrapper around Petrel's `CARRepository` that produces SwiftData models.
 ///
 /// Delegates all CAR parsing, MST traversal, and type decoding to Petrel.
-/// Records arrive as `CARRepository.Record` with `ATProtocolValueContainer` values
+/// Records arrive as `CARRepository.Record` with `ATProtocolUnknown` values
 /// that are already decoded into the correct generated types.
 final class ATProtoRepoParser {
 
@@ -60,7 +60,7 @@ final class ATProtoRepoParser {
     let stats = try CARRepository.parse(fileURL: fileURL) { record in
       typeCounts[record.collection, default: 0] += 1
 
-      if case .decodeError = record.value {
+      if record.decodeError != nil {
         failedCount += 1
       } else {
         decodedCount += 1

@@ -93,7 +93,7 @@ enum MutedWordMatcher {
 
     func matches(post: AppBskyFeedDefs.PostView) -> Bool {
       guard !isEmpty else { return false }
-      guard case .knownType(let value) = post.record, let record = value as? AppBskyFeedPost else { return false }
+      guard let record = post.record.decoded(AppBskyFeedPost.self) else { return false }
       let authorIsFollowed = post.author.viewer?.following != nil
 
       // Tags are only inspected when a tag rule can apply to this author, without allocating intermediate arrays/sets.

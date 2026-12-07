@@ -288,7 +288,7 @@ actor GatewayCircleTransport: CircleTransport {
       return nil
     }
     guard let output else { throw CircleError.invalidResponse }
-    if case .knownType(let value) = output.value, let metadata = value as? BlueCatbirdCircleMetadata {
+    if let metadata = output.value.decoded(BlueCatbirdCircleMetadata.self) {
       return metadata
     }
     // Third-party lexicon the container did not resolve: decode its JSON form.
@@ -306,7 +306,7 @@ actor GatewayCircleTransport: CircleTransport {
         rkey: try RecordKey(keyString: "self"),
         // Third-party lexicon: see `createSpaceWithMetadata`.
         validate: false,
-        record: ATProtocolValueContainer.knownType(metadata)
+        record: ATProtocolUnknown.record(metadata)
       )
     )
     guard output != nil else { throw CircleError.spaceWriteRejected("metadata record rejected") }
@@ -353,7 +353,7 @@ actor GatewayCircleTransport: CircleTransport {
         // AppView validates metadata on ingest. Records in known namespaces
         // (app.bsky.feed.post/like) keep validation on.
         validate: false,
-        record: ATProtocolValueContainer.knownType(metadata)
+        record: ATProtocolUnknown.record(metadata)
       )
     )
     guard putOutput != nil else {
@@ -615,7 +615,7 @@ actor GatewayCircleTransport: CircleTransport {
     let create = ComAtprotoSpaceApplyWrites.Create(
       collection: try NSID(nsidString: "app.bsky.feed.post"),
       rkey: try RecordKey(keyString: tid.description),
-      value: ATProtocolValueContainer.knownType(post)
+      value: ATProtocolUnknown.record(post)
     )
 
     let input = ComAtprotoSpaceApplyWrites.Input(
@@ -647,7 +647,7 @@ actor GatewayCircleTransport: CircleTransport {
     let create = ComAtprotoSpaceApplyWrites.Create(
       collection: try NSID(nsidString: "app.bsky.feed.like"),
       rkey: try RecordKey(keyString: tid.description),
-      value: ATProtocolValueContainer.knownType(like)
+      value: ATProtocolUnknown.record(like)
     )
 
     let input = ComAtprotoSpaceApplyWrites.Input(

@@ -91,8 +91,8 @@ enum ModerationFixtures {
       displayName: name.capitalized, labels: labels)
   }
 
-  private static func postRecord() -> ATProtocolValueContainer {
-    .knownType(
+  private static func postRecord() -> ATProtocolUnknown {
+    .record(
       AppBskyFeedPost(
         text: "Post text", entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
         labels: nil, tags: nil, createdAt: ATProtocolDate(date: Date())))

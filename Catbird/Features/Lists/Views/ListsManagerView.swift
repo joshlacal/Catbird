@@ -136,8 +136,7 @@ final class ListsManagerViewModel {
 
     filteredStarterPacks = starterPacks.filter { pack in
       guard !searchLower.isEmpty else { return true }
-      guard case .knownType(let value) = pack.record,
-            let record = value as? AppBskyGraphStarterpack else { return false }
+      guard let record = pack.record.decoded(AppBskyGraphStarterpack.self) else { return false }
       return record.name.localizedCaseInsensitiveContains(searchLower)
         || (record.description?.localizedCaseInsensitiveContains(searchLower) ?? false)
     }
@@ -586,8 +585,7 @@ private struct ListsManagerPresentations: ViewModifier {
         }
       } message: { pack in
         let name: String = {
-          if case .knownType(let value) = pack.record,
-             let record = value as? AppBskyGraphStarterpack {
+          if let record = pack.record.decoded(AppBskyGraphStarterpack.self) {
             return record.name
           }
           return String(localized: "this starter pack", comment: "Fallback starter pack name in delete alert.")

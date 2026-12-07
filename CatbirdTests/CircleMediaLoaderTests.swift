@@ -314,7 +314,7 @@ struct CircleMediaLoaderTests {
         status: nil,
         debug: nil
       ),
-      value: .knownType(
+      value: .record(
         AppBskyFeedPost(
           text: "Quoted text",
           entities: nil,

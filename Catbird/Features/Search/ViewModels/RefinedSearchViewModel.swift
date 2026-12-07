@@ -1362,8 +1362,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     filteredPosts.reserveCapacity(posts.count)
 
     for post in posts {
-      guard case .knownType(let record) = post.record,
-            let feedPost = record as? AppBskyFeedPost
+      guard let feedPost = post.record.decoded(AppBskyFeedPost.self)
       else {
         filteredPosts.append(post)
         continue

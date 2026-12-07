@@ -89,8 +89,8 @@ enum RenderingFixtures {
         alt: "An image")
     ]))
 
-  static func record(text: String = "Post text", selfLabels: [String] = []) -> ATProtocolValueContainer {
-    .knownType(
+  static func record(text: String = "Post text", selfLabels: [String] = []) -> ATProtocolUnknown {
+    .record(
       AppBskyFeedPost(
         text: text, entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
         labels: selfLabels.isEmpty ? nil : .comAtprotoLabelDefsSelfLabels(.init(values: selfLabels.map { .init(val: $0) })),

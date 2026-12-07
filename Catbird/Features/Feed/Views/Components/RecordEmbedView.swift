@@ -337,8 +337,7 @@ struct RecordEmbedView: View {
                     }
                     ContentLabelView(causes: moderation.chips)
                     // Text
-                    if case let .knownType(record) = post.value,
-                       let feedPost = record as? AppBskyFeedPost,
+                    if let feedPost = post.value.decoded(AppBskyFeedPost.self),
                        !feedPost.text.isEmpty {
                         Text(feedPost.text)
                             .appFont(AppTextRole.body)
@@ -408,8 +407,7 @@ struct RecordEmbedView: View {
             ContentLabelView(causes: moderation.chips)
 
             // Post content
-            if case let .knownType(record) = post.value,
-               let feedPost = record as? AppBskyFeedPost {
+            if let feedPost = post.value.decoded(AppBskyFeedPost.self) {
                 if !feedPost.text.isEmpty {
                     Text(feedPost.text)
                         .appFont(AppTextRole.body)

@@ -85,7 +85,7 @@ struct ThreadResizabilityTests {
       uri: try ATProtocolURI(uriString: "at://did:plc:resizability/app.bsky.feed.post/one"),
       cid: CIDString(CID.fromDAGCBOR(Data("resizability".utf8))),
       author: author,
-      record: .knownType(AppBskyFeedPost(
+      record: .record(AppBskyFeedPost(
         text: String(repeating: "Text that wraps as the available width changes. ", count: 12),
         entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil, tags: nil,
         createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0))

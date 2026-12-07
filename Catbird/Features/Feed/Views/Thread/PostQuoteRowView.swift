@@ -51,11 +51,9 @@ struct PostQuoteRowView: View {
                     .foregroundColor(.secondary)
             }
             
-            if case let .knownType(postObj) = post.record {
-                if let feedPost = postObj as? AppBskyFeedPost {
-                    Text(feedPost.text)
-                        .lineLimit(3)
-                }
+            if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
+                Text(feedPost.text)
+                    .lineLimit(3)
             }
         }
         .padding(.vertical, 8)

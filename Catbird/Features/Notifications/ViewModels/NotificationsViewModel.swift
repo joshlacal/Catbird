@@ -605,18 +605,15 @@ private actor FollowRecordCreatedAtCacheActor {
         }
       case "like-via-repost", "repost-via-repost":
         // For via repost notifications, the original post URI is directly in record.subject.uri
-        if case .knownType(let record) = notification.record,
-           let likeRecord = record as? AppBskyFeedLike {
+        if let likeRecord = notification.record.decoded(AppBskyFeedLike.self) {
           urisToFetch.insert(likeRecord.subject.uri)
-        } else if case .knownType(let record) = notification.record,
-                  let repostRecord = record as? AppBskyFeedRepost {
+        } else if let repostRecord = notification.record.decoded(AppBskyFeedRepost.self) {
           urisToFetch.insert(repostRecord.subject.uri)
         }
       case "reply":
         urisToFetch.insert(notification.uri)
         // Extract parent URI directly from the reply record
-        if case .knownType(let record) = notification.record,
-           let feedPost = record as? AppBskyFeedPost,
+        if let feedPost = notification.record.decoded(AppBskyFeedPost.self),
            let replyRef = feedPost.reply {
           urisToFetch.insert(replyRef.parent.uri)
         }
@@ -638,8 +635,7 @@ private actor FollowRecordCreatedAtCacheActor {
     var missingParentUris = Set<ATProtocolURI>()
     for notification in notifications where notification.reason == "reply" {
       if let replyPost = fetchedPosts[notification.uri],
-         case .knownType(let record) = replyPost.record,
-         let feedPost = record as? AppBskyFeedPost,
+         let feedPost = replyPost.record.decoded(AppBskyFeedPost.self),
          let replyRef = feedPost.reply,
          fetchedPosts[replyRef.parent.uri] == nil {
         missingParentUris.insert(replyRef.parent.uri)
@@ -754,18 +750,15 @@ private actor FollowRecordCreatedAtCacheActor {
           subjectPost = fetchedPosts[reasonSubject]
         }
       case .likeViaRepost, .repostViaRepost:
-        if case .knownType(let record) = firstNotification.record,
-           let likeRecord = record as? AppBskyFeedLike {
+        if let likeRecord = firstNotification.record.decoded(AppBskyFeedLike.self) {
           subjectPost = fetchedPosts[likeRecord.subject.uri]
-        } else if case .knownType(let record) = firstNotification.record,
-                  let repostRecord = record as? AppBskyFeedRepost {
+        } else if let repostRecord = firstNotification.record.decoded(AppBskyFeedRepost.self) {
           subjectPost = fetchedPosts[repostRecord.subject.uri]
         }
       case .reply, .mention, .quote:
         subjectPost = fetchedPosts[firstNotification.uri]
         if type == .reply, let replyPost = subjectPost,
-           case .knownType(let record) = replyPost.record,
-           let feedPost = record as? AppBskyFeedPost,
+           let feedPost = replyPost.record.decoded(AppBskyFeedPost.self),
            let replyRef = feedPost.reply {
           parentPost = fetchedPosts[replyRef.parent.uri]
         }
@@ -795,7 +788,7 @@ private actor FollowRecordCreatedAtCacheActor {
   nonisolated static func viaRepostGroupingSubject(
     for notification: AppBskyNotificationListNotifications.Notification
   ) -> String {
-    if case .knownType(let record) = notification.record {
+    if let record = notification.record.erasedValue {
       if let like = record as? AppBskyFeedLike {
         return like.subject.uri.uriString()
       }
@@ -855,8 +848,7 @@ private actor FollowRecordCreatedAtCacheActor {
   private nonisolated static func followRecordCreatedAt(
     in notification: AppBskyNotificationListNotifications.Notification
   ) -> Date? {
-    guard case .knownType(let record) = notification.record,
-          let follow = record as? AppBskyGraphFollow else {
+    guard let follow = notification.record.decoded(AppBskyGraphFollow.self) else {
       return nil
     }
 
@@ -915,8 +907,7 @@ private actor FollowRecordCreatedAtCacheActor {
           continue
         }
 
-        guard case .knownType(let record) = output.value,
-              let followRecord = record as? AppBskyGraphFollow else {
+        guard let followRecord = output.value.decoded(AppBskyGraphFollow.self) else {
           logger.warning("Viewer follow record was not app.bsky.graph.follow: \(uri.uriString())")
           continue
         }

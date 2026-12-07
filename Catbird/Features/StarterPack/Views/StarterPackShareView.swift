@@ -26,16 +26,14 @@ public struct StarterPackShareView: View {
     }
     
     private var packName: String {
-        if case .knownType(let recordValue) = starterPack.record,
-           let starterpack = recordValue as? AppBskyGraphStarterpack {
+        if let starterpack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
             return starterpack.name
         }
         return String(localized: "Starter Pack", comment: "Fallback title when a starter pack has no custom name.")
     }
     
     private var packDescription: String? {
-        if case .knownType(let recordValue) = starterPack.record,
-           let starterpack = recordValue as? AppBskyGraphStarterpack {
+        if let starterpack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
             return starterpack.description
         }
         return nil

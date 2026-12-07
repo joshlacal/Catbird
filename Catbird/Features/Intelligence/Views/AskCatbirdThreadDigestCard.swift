@@ -173,7 +173,7 @@ struct AskCatbirdThreadDigestCard: View {
       policy: moderationPolicy
     )
     let rawText: String?
-    if case .knownType(let record) = post.record, let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       rawText = feedPost.text
     } else {
       rawText = nil

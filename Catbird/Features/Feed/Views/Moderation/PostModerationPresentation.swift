@@ -185,15 +185,15 @@ struct PostModerationPresentation: Equatable, Sendable {
   // MARK: - Self-labels
 
   /// Self-label values declared in a post record.
-  static func recordSelfLabelValues(_ record: ATProtocolValueContainer) -> [String] {
-    guard case .knownType(let value) = record, let post = value as? AppBskyFeedPost,
+  static func recordSelfLabelValues(_ record: ATProtocolUnknown) -> [String] {
+    guard let post = record.decoded(AppBskyFeedPost.self),
       case .comAtprotoLabelDefsSelfLabels(let selfLabels)? = post.labels
     else { return [] }
     return selfLabels.values.map(\.val)
   }
 
   private static func addMissingSelfLabels(
-    record: ATProtocolValueContainer,
+    record: ATProtocolUnknown,
     existing: [ComAtprotoLabelDefs.Label]?,
     author: DID,
     uri: ATProtocolURI,
@@ -207,7 +207,7 @@ struct PostModerationPresentation: Equatable, Sendable {
     let missing = values.filter { !present.contains($0) }
     guard !missing.isEmpty else { return }
     let createdAt: ATProtocolDate
-    if case .knownType(let value) = record, let post = value as? AppBskyFeedPost {
+    if let post = record.decoded(AppBskyFeedPost.self) {
       createdAt = post.createdAt
     } else {
       createdAt = ATProtocolDate(date: Date())

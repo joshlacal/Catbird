@@ -161,7 +161,7 @@ struct CachedFeedStoreMigrationTests {
       ),
       cid: CIDString(CID.fromDAGCBOR(Data("legacy-cid".utf8))),
       author: author,
-      record: .knownType(record),
+      record: .record(record),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,

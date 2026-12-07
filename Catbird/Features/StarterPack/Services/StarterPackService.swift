@@ -116,7 +116,7 @@ public final class StarterPackService: Sendable {
             return ComAtprotoRepoApplyWrites.Create(
                 collection: collection,
                 rkey: nil,
-                value: ATProtocolValueContainer.knownType(followRecord)
+                value: ATProtocolUnknown.record(followRecord)
             )
         }
     }
@@ -138,7 +138,7 @@ public final class StarterPackService: Sendable {
             return ComAtprotoRepoApplyWrites.Create(
                 collection: collection,
                 rkey: nil,
-                value: ATProtocolValueContainer.knownType(followRecord)
+                value: ATProtocolUnknown.record(followRecord)
             )
         }
     }
@@ -315,7 +315,7 @@ public final class StarterPackService: Sendable {
         let listCreate = ComAtprotoRepoApplyWrites.Create(
             collection: listCollection,
             rkey: try RecordKey(keyString: listRkey),
-            value: ATProtocolValueContainer.knownType(listRecord)
+            value: ATProtocolUnknown.record(listRecord)
         )
         
         // 2. List items
@@ -328,7 +328,7 @@ public final class StarterPackService: Sendable {
             return ComAtprotoRepoApplyWrites.Create(
                 collection: itemCollection,
                 rkey: nil,
-                value: ATProtocolValueContainer.knownType(itemRecord)
+                value: ATProtocolUnknown.record(itemRecord)
             )
         }
         
@@ -345,7 +345,7 @@ public final class StarterPackService: Sendable {
         let packCreate = ComAtprotoRepoApplyWrites.Create(
             collection: packCollection,
             rkey: try RecordKey(keyString: packRkey),
-            value: ATProtocolValueContainer.knownType(packRecord)
+            value: ATProtocolUnknown.record(packRecord)
         )
         
         return (listCreate, itemCreates, packCreate, listUri, packUri)
@@ -532,7 +532,7 @@ public final class StarterPackService: Sendable {
             let create = ComAtprotoRepoApplyWrites.Create(
                 collection: itemCollection,
                 rkey: nil,
-                value: ATProtocolValueContainer.knownType(itemRecord)
+                value: ATProtocolUnknown.record(itemRecord)
             )
             mutationWrites.append(ComAtprotoRepoApplyWrites.InputWritesUnion(create))
         }
@@ -578,8 +578,7 @@ public final class StarterPackService: Sendable {
         }
         
         let originalCreatedAt: ATProtocolDate
-        if case .knownType(let recordValue) = starterPack.record,
-           let starterpackRecord = recordValue as? AppBskyGraphStarterpack {
+        if let starterpackRecord = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
             originalCreatedAt = starterpackRecord.createdAt
         } else {
             originalCreatedAt = starterPack.indexedAt
@@ -602,7 +601,7 @@ public final class StarterPackService: Sendable {
                 collection: packCollection,
                 rkey: try RecordKey(keyString: packRkey),
                 validate: true,
-                record: ATProtocolValueContainer.knownType(updatedPackRecord)
+                record: ATProtocolUnknown.record(updatedPackRecord)
             )
         )
         guard putCode == 200 else {
@@ -735,7 +734,7 @@ public final class StarterPackService: Sendable {
             return ComAtprotoRepoApplyWrites.Create(
                 collection: itemCollection,
                 rkey: nil,
-                value: ATProtocolValueContainer.knownType(item)
+                value: ATProtocolUnknown.record(item)
             )
         }
     }

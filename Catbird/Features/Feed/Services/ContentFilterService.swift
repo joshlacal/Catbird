@@ -147,12 +147,7 @@ actor ContentFilterService {
     }
 
     // Unwrap post record once for reply, quote, language, and link checks
-    let feedPostRecord: AppBskyFeedPost? = {
-      if case .knownType(let record) = post.post.record {
-        return record as? AppBskyFeedPost
-      }
-      return nil
-    }()
+    let feedPostRecord = post.post.record.decoded(AppBskyFeedPost.self)
 
     // Check reply filtering before text/muted-word scans
     let isReply = post.reply != nil || feedPostRecord?.reply != nil
@@ -372,8 +367,7 @@ actor ContentFilterService {
     }
 
     if appliesFeedFilters && settings.hideNonPreferredLanguages,
-       case .knownType(let record) = post.record,
-       let feedPost = record as? AppBskyFeedPost,
+       let feedPost = post.record.decoded(AppBskyFeedPost.self),
        !ReadingLanguagePolicy.allows(
          declaredLanguageContainers: feedPost.langs,
          preferredBaseCodes: settings.preferredBaseCodes,

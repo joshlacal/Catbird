@@ -545,8 +545,7 @@ private struct VideoFeedItemView: View {
   @State private var showingMuteUserConfirmation = false
 
   private var postText: String {
-    if case .knownType(let record) = item.post.record,
-       let postRecord = record as? AppBskyFeedPost {
+    if let postRecord = item.post.record.decoded(AppBskyFeedPost.self) {
       return postRecord.text
     }
     return ""

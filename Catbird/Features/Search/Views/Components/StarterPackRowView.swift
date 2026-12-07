@@ -19,7 +19,7 @@ struct StarterPackRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Try to get displayName from record if possible
                 
-                if case .knownType(let obj) = pack.record, let starterPack = obj as? AppBskyGraphStarterpack {
+                if let starterPack = pack.record.decoded(AppBskyGraphStarterpack.self) {
                     Text(starterPack.name)
                         .appFont(AppTextRole.headline)
                         .lineLimit(1)
@@ -38,8 +38,7 @@ struct StarterPackRowView: View {
                     .foregroundColor(.secondary)
                 
                 if 
-                   case .knownType(let obj) = pack.record,
-                   let starterPack = obj as? AppBskyGraphStarterpack,
+                   let starterPack = pack.record.decoded(AppBskyGraphStarterpack.self),
                    let description = starterPack.description, !description.isEmpty {
                     Text(description)
                         .appFont(AppTextRole.caption)

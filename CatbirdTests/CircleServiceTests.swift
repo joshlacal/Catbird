@@ -552,7 +552,7 @@ enum CircleTestFixtures {
       uri: uri,
       cid: CIDString(CID.fromDAGCBOR(Data("cid-test".utf8))),
       author: author,
-      record: .knownType(
+      record: .record(
         AppBskyFeedPost(
           text: text,
           entities: nil,

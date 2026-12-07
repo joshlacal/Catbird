@@ -420,8 +420,7 @@ public struct StarterPackWizardView: View {
         // Extract metadata
         var initialName = ""
         var initialDesc = ""
-        if case .knownType(let recordValue) = pack.record,
-           let starterpack = recordValue as? AppBskyGraphStarterpack {
+        if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
             initialName = starterpack.name
             initialDesc = starterpack.description ?? ""
         }

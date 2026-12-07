@@ -399,7 +399,7 @@ struct TrendingCacheSyncTests {
     let post = AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:trendsyncvideo/app.bsky.feed.post/\(id)"),
       cid: CIDString(cid), author: author,
-      record: .knownType(AppBskyFeedPost(
+      record: .record(AppBskyFeedPost(
         text: "Video \(id)",
         createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000))
       )),

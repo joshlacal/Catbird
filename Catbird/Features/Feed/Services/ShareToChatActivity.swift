@@ -1126,7 +1126,7 @@
     @Environment(\.dismiss) private var dismiss
 
     private var previewText: String {
-      if case .knownType(let record) = post.record, let postRecord = record as? AppBskyFeedPost {
+      if let postRecord = post.record.decoded(AppBskyFeedPost.self) {
         return postRecord.text
       }
       return ""
@@ -1708,8 +1708,7 @@
     private func createPostEmbed(from post: AppBskyFeedDefs.PostView) -> MLSPostEmbed {
       // Extract post text
       let postText: String
-      if case let .knownType(record) = post.record,
-         let feedPost = record as? AppBskyFeedPost {
+      if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
         postText = feedPost.text
       } else {
         postText = ""

@@ -242,7 +242,7 @@ struct PostComposerIntegrationTests {
                 status: nil,
                 debug: nil
             ),
-            record: ATProtocolValueContainer.knownType(parentRecord),
+            record: ATProtocolUnknown.record(parentRecord),
             embed: nil,
             bookmarkCount: nil,
             replyCount: 0,

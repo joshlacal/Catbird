@@ -144,7 +144,7 @@ extension NativeFeedRowSupport {
   ) -> NativeFeedRowSupport {
     guard settings.isEnabled else { return .hosted(.disabled) }
     guard let item = entry.item else { return .hosted(.decodeFailed) }
-    guard case .knownType(let record) = item.post.record, let post = record as? AppBskyFeedPost else {
+    guard let post = item.post.record.decoded(AppBskyFeedPost.self) else {
       return .hosted(.recordNotPost)
     }
     if let embed = item.post.embed, !supportsEmbed(embed, moderation: moderation, policy: policy) {
@@ -196,8 +196,7 @@ extension NativeFeedRowSupport {
     settings: Settings,
     policy: ModerationPolicy?
   ) -> Bool {
-    guard case .knownType(let record) = parentPost.record,
-          let feedPost = record as? AppBskyFeedPost else {
+    guard let feedPost = parentPost.record.decoded(AppBskyFeedPost.self) else {
       return false
     }
     let parentModeration: PostModerationPresentation
@@ -359,7 +358,7 @@ extension NativeFeedRowSupport {
     if AutomationBadge.isSelfDeclared(labels: quoted.author.labels, authorDID: quoted.author.did) {
       return false
     }
-    guard case .knownType(let value) = quoted.value, value is AppBskyFeedPost else {
+    guard quoted.value.decoded(AppBskyFeedPost.self) != nil else {
       return false
     }
     if let policy {

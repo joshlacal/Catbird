@@ -629,11 +629,10 @@ final class FeedPostViewModel {
     // MARK: - Helper Methods
     
     /// Extracts text from AT Protocol record
-    private func extractTextFromRecord(_ record: ATProtocolValueContainer?) -> String {
+    private func extractTextFromRecord(_ record: ATProtocolUnknown?) -> String {
         guard let record else { return "" }
 
-        if case let .knownType(value) = record,
-           let postRecord = value as? AppBskyFeedPost {
+        if let postRecord = record.decoded(AppBskyFeedPost.self) {
             return postRecord.text
         }
 
@@ -708,7 +707,7 @@ final class FeedPostViewModel {
             input: ComAtprotoRepoCreateRecord.Input(
                 repo: ATIdentifier(string: did),
                 collection: try NSID(nsidString: "app.bsky.feed.like"),
-                record: ATProtocolValueContainer.knownType(like)
+                record: ATProtocolUnknown.record(like)
             )
         )
         
@@ -787,7 +786,7 @@ final class FeedPostViewModel {
             input: ComAtprotoRepoCreateRecord.Input(
                 repo: ATIdentifier(string: did),
                 collection: try NSID(nsidString: "app.bsky.feed.repost"),
-                record: ATProtocolValueContainer.knownType(repost)
+                record: ATProtocolUnknown.record(repost)
             )
         )
         

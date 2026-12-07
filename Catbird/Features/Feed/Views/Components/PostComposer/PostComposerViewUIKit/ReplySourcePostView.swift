@@ -43,8 +43,7 @@ struct ReplySourcePostView: View {
       sourceAvatar(concealed: moderation.concealsAvatar)
 
       VStack(alignment: .leading, spacing: 6) {
-        if case .knownType(let record) = post.record,
-           let feedPost = record as? AppBskyFeedPost {
+        if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
           // Same header the feed and thread use: name, verification, pronouns, handle, time.
           PostHeaderView(
             displayName: post.author.displayName ?? post.author.handle.description,

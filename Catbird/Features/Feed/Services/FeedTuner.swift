@@ -463,8 +463,7 @@ actor FeedTuner {
 
     var ancestorURIs = Set<String>(minimumCapacity: posts.count * 2)
     for entry in posts {
-      guard case .knownType(let value) = entry.post.record,
-            let record = value as? AppBskyFeedPost,
+      guard let record = entry.post.record.decoded(AppBskyFeedPost.self),
             let reply = record.reply else { continue }
       ancestorURIs.insert(reply.root.uri.uriString())
       ancestorURIs.insert(reply.parent.uri.uriString())
@@ -480,8 +479,7 @@ actor FeedTuner {
 
   /// Creates a slice from a single FeedViewPost by extracting embedded thread context
   private func createSlice(from feedPost: AppBskyFeedDefs.FeedViewPost, precomputedRootURI: String? = nil) -> FeedSlice? {
-    guard case .knownType(let record) = feedPost.post.record,
-          let postRecord = record as? AppBskyFeedPost else {
+    guard let postRecord = feedPost.post.record.decoded(AppBskyFeedPost.self) else {
       logger.warning("Failed to decode post record for \(feedPost.post.uri.uriString())")
       return nil
     }
@@ -532,8 +530,7 @@ actor FeedTuner {
     var parentPostAndRecord: (AppBskyFeedDefs.PostView, AppBskyFeedPost, String)?
     if case .appBskyFeedDefsPostView(let parentPost) = reply.parent {
       let parentURI = parentPost.uri.uriString()
-      if case .knownType(let parentRecord) = parentPost.record,
-         let parentPostRecord = parentRecord as? AppBskyFeedPost {
+      if let parentPostRecord = parentPost.record.decoded(AppBskyFeedPost.self) {
         parentPostAndRecord = (parentPost, parentPostRecord, parentURI)
       }
     } else {
@@ -553,8 +550,7 @@ actor FeedTuner {
     var isIncompleteThread = false
 
     if case .appBskyFeedDefsPostView(let rootPost) = reply.root,
-       case .knownType(let rootRecord) = rootPost.record,
-       let rootPostRecord = rootRecord as? AppBskyFeedPost {
+       let rootPostRecord = rootPost.record.decoded(AppBskyFeedPost.self) {
       let actualRootURI = rootPost.uri.uriString()
       if actualRootURI != parentURIFromUnion {
         items.append(FeedSliceItem(post: rootPost, record: rootPostRecord))

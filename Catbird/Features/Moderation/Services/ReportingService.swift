@@ -144,7 +144,7 @@ final class ReportingService {
         if finalModTool == nil, let seconds = videoTimestampSeconds, seconds >= 1, isOfficial {
             finalModTool = ComAtprotoModerationCreateReport.ModTool(
                 name: "video",
-                meta: .object(["videoTimestampSeconds": .number(seconds)])
+                meta: .data(.object(["videoTimestampSeconds": .integer(seconds)]))
             )
         }
         

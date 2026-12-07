@@ -2676,8 +2676,7 @@ struct ToolContext: @unchecked Sendable {
 enum ToolFormatter {
     static func sourceLabel(post: AppBskyFeedDefs.PostView) -> String {
         let author = post.author.handle.description
-        if case .knownType(let record) = post.record,
-           let feedPost = record as? AppBskyFeedPost {
+        if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
             let excerpt = sanitize(feedPost.text, limit: 80)
             if !excerpt.isEmpty { return "@\(author): \(excerpt)" }
         }
@@ -2690,8 +2689,8 @@ enum ToolFormatter {
         prefix: String? = nil,
         maxLength: Int = 400
     ) -> String? {
-        guard case .knownType(let value) = post.record else {
-            logger.debug("Post record is not a known type: \(post.record.textRepresentation)")
+        guard let value = post.record.erasedValue else {
+            logger.debug("Post record is not a known type: \(post.record.typeIdentifier ?? "unknown")")
             return nil
         }
         
@@ -2911,7 +2910,7 @@ enum AskCatbirdThreadFormatter {
                     AskCatbirdToolPostFormatter.post(snapshot, view: post, textLimit: textLimit, refs: refs)
                 )
                 row["isReply"] = nil
-                if case .knownType(let record) = post.record, let body = record as? AppBskyFeedPost,
+                if let body = post.record.decoded(AppBskyFeedPost.self),
                    let parent = body.reply?.parent.uri.uriString(), item.depth > 1 {
                     // Depth and order place ancestors and direct replies; deeper replies
                     // name their parent because sibling branches interleave.

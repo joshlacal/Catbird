@@ -900,7 +900,7 @@ final class RepositoryParsingService {
     return repositoryRecord
   }
 
-  /// Process a CARRepository.Record into SwiftData models using ATProtocolValueContainer
+  /// Process a CARRepository.Record into SwiftData models using ATProtocolUnknown
   private func processATProtoRecord(
     _ record: CARRepository.Record,
     repositoryRecordID: UUID,
@@ -911,7 +911,7 @@ final class RepositoryParsingService {
 
     switch record.collection {
     case "app.bsky.feed.post":
-      if case .knownType(let value) = record.value, let post = value as? AppBskyFeedPost {
+      if let post = record.value.decoded(AppBskyFeedPost.self) {
         let text = post.text.sanitizedForDisplay()
         let parsedPost = ParsedPost(
           repositoryRecordID: repoID,
@@ -928,7 +928,7 @@ final class RepositoryParsingService {
       }
 
     case "app.bsky.actor.profile":
-      if case .knownType(let value) = record.value, let profile = value as? AppBskyActorProfile {
+      if let profile = record.value.decoded(AppBskyActorProfile.self) {
         let displayName = profile.displayName?.sanitizedForDisplay()
         let description = profile.description?.sanitizedForDisplay()
         let parsedProfile = ParsedProfile(
@@ -946,7 +946,7 @@ final class RepositoryParsingService {
       }
 
     case "app.bsky.graph.follow":
-      if case .knownType(let value) = record.value, let follow = value as? AppBskyGraphFollow {
+      if let follow = record.value.decoded(AppBskyGraphFollow.self) {
         let connection = ParsedConnection(
           repositoryRecordID: repoID,
           recordKey: record.rkey,
@@ -963,7 +963,7 @@ final class RepositoryParsingService {
       }
 
     case "app.bsky.graph.block":
-      if case .knownType(let value) = record.value, let block = value as? AppBskyGraphBlock {
+      if let block = record.value.decoded(AppBskyGraphBlock.self) {
         let connection = ParsedConnection(
           repositoryRecordID: repoID,
           recordKey: record.rkey,
@@ -991,14 +991,9 @@ final class RepositoryParsingService {
     userDID: String,
     modelContext: ModelContext
   ) {
-    let isDecodeError: Bool
-    if case .decodeError = record.value {
-      isDecodeError = true
-    } else {
-      isDecodeError = false
-    }
+    let isDecodeError = record.decodeError != nil
 
-    // Encode the ATProtocolValueContainer to JSON for storage
+    // Encode the ATProtocolUnknown to JSON for storage
     let recordData: Data
     if let jsonData = try? JSONEncoder().encode(record.value) {
       recordData = jsonData

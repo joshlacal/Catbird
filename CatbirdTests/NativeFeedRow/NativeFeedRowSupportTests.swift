@@ -351,11 +351,11 @@ struct NativeFeedRowSupportTests {
     AppBskyRichtextFacet(
       index: AppBskyRichtextFacet.ByteSlice(byteStart: 3, byteEnd: 8),
       features: [
-        .unexpected(.object([
+        .unexpected(.data(.object([
           "$type": .string("blue.moji.richtext.facet"),
           "name": .string(":cat:"),
           "formats": .object(["png_128": .string("bafkreifixture")]),
-        ]))
+        ])))
       ])
   }
 

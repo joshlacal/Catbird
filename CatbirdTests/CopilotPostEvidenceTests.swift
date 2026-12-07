@@ -185,7 +185,7 @@ struct CopilotPostEvidenceTests {
     let original = try post()
     let unreadable = AppBskyFeedDefs.PostView(
       uri: original.uri, cid: original.cid, author: original.author,
-      record: .unknownType("example.unknown", .object([:])), indexedAt: original.indexedAt
+      record: .data(.object(["$type": .string("example.unknown")])), indexedAt: original.indexedAt
     )
     let evidence = CopilotPostEvidenceBuilder.build(unreadable)
     #expect(evidence.selectedPost.contentStatus == .unreadable)
@@ -218,7 +218,7 @@ struct CopilotPostEvidenceTests {
       uri: uri("avatar"),
       cid: CIDString(cid()),
       author: avatarAuthor,
-      record: .knownType(AppBskyFeedPost(text: "With avatar", createdAt: timestamp)),
+      record: .record(AppBskyFeedPost(text: "With avatar", createdAt: timestamp)),
       indexedAt: timestamp
     )
     let evidence = CopilotPostEvidenceBuilder.build(view)
@@ -240,14 +240,14 @@ struct CopilotPostEvidenceTests {
                     embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
                     rawEmbed: AppBskyFeedPost.AppBskyFeedPostEmbedUnion? = nil) throws -> AppBskyFeedDefs.PostView {
     try .init(uri: uri("selected"), cid: CIDString(cid()), author: author(),
-              record: .knownType(AppBskyFeedPost(text: text, reply: reply, embed: rawEmbed, createdAt: timestamp)),
+              record: .record(AppBskyFeedPost(text: text, reply: reply, embed: rawEmbed, createdAt: timestamp)),
               embed: embed, indexedAt: timestamp)
   }
 
   private func quoted(_ name: String, text: String, embeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]? = nil) throws -> AppBskyEmbedRecord.View {
     try .init(record: .appBskyEmbedRecordViewRecord(.init(
       uri: uri(name), cid: CIDString(cid()), author: author(),
-      value: .knownType(AppBskyFeedPost(text: text, createdAt: timestamp)), embeds: embeds, indexedAt: timestamp
+      value: .record(AppBskyFeedPost(text: text, createdAt: timestamp)), embeds: embeds, indexedAt: timestamp
     )))
   }
 

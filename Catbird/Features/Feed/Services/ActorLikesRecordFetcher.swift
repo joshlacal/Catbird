@@ -64,21 +64,12 @@ enum ActorLikesRecordFetcher {
     return (orderedPosts, recordsOutput.cursor)
   }
 
-  private static func subjectURI(from value: ATProtocolValueContainer) -> ATProtocolURI? {
-    if case let .knownType(record) = value,
-       let like = record as? AppBskyFeedLike
-    {
+  private static func subjectURI(from value: ATProtocolUnknown) -> ATProtocolURI? {
+    if let like = value.decoded(AppBskyFeedLike.self) {
       return like.subject.uri
     }
 
-    if case let .unknownType(_, wrappedValue) = value {
-      return subjectURI(from: wrappedValue)
-    }
-
-    guard case let .object(record) = value,
-          case let .object(subject)? = record["subject"],
-          case let .string(uriString)? = subject["uri"]
-    else {
+    guard let uriString = value.rawData?["subject"]?["uri"]?.stringValue else {
       return nil
     }
 

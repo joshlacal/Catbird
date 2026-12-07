@@ -36,8 +36,7 @@ struct StarterPackCardView: View {
                     
                     VStack(alignment: .leading, spacing: 2) {
                         // Try to get display name from record, fall back to generic name
-                        if case .knownType(let recordValue) = starterPack.record,
-                           let pack = recordValue as? AppBskyGraphStarterpack {
+                        if let pack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
                             Text(pack.name)
                                 .appFont(AppTextRole.headline)
                                 .lineLimit(1)

@@ -37,7 +37,7 @@ struct BlockProfileIntent: AppIntent {
         let input = ComAtprotoRepoCreateRecord.Input(
             repo: try ATIdentifier(string: userDID),
             collection: try NSID(nsidString: "app.bsky.graph.block"),
-            record: .knownType(record)
+            record: .record(record)
         )
         _ = try unwrapIntentResponse(await client.com.atproto.repo.createRecord(input: input))
         return .result(dialog: IntentDialog("Blocked."))

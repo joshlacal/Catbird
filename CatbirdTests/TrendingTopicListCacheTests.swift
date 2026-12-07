@@ -373,7 +373,7 @@ struct TrendingTopicListCacheTests {
     let post = AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:trendvideoauthor/app.bsky.feed.post/\(id)"),
       cid: CIDString(cid), author: author,
-      record: .knownType(AppBskyFeedPost(text: id, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000)))),
+      record: .record(AppBskyFeedPost(text: id, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_761_000_000)))),
       embed: .appBskyEmbedVideoView(.init(
         cid: CIDString(cid), playlist: URI(uriString: "https://video.example.invalid/\(id).m3u8"),
         thumbnail: nil, alt: id, aspectRatio: .init(width: 9, height: 16))),

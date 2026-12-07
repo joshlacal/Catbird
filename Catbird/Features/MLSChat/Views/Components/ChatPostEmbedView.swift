@@ -63,8 +63,7 @@ struct ChatPostEmbedView: View {
         )
 
         // Post text
-        if case let .knownType(record) = post.record,
-           let feedPost = record as? AppBskyFeedPost,
+        if let feedPost = post.record.decoded(AppBskyFeedPost.self),
            !feedPost.text.isEmpty {
           Text(feedPost.text)
             .designBody()

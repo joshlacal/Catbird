@@ -132,7 +132,7 @@ actor TilePublisher {
 
     let recordData = try JSONEncoder().encode(record)
     let recordContainer = try JSONDecoder().decode(
-      ATProtocolValueContainer.self, from: recordData
+      ATProtocolUnknown.self, from: recordData
     )
 
     let (responseCode, createOutput) = try await client.com.atproto.repo.createRecord(

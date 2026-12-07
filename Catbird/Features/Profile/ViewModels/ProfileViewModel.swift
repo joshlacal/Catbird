@@ -1042,8 +1042,7 @@ import AppKit
 
     if getRecordCode == 200, let existingRecord = getRecordOutput {
       // Prepare the updated profile
-      guard case let .knownType(value) = existingRecord.value,
-        let existingProfile = value as? AppBskyActorProfile
+      guard let existingProfile = existingRecord.value.decoded(AppBskyActorProfile.self)
       else {
         throw NSError(
           domain: "ProfileDecoding", code: 0,
@@ -1076,7 +1075,7 @@ import AppKit
         repo: try ATIdentifier(string: currentUserDID),
         collection: try NSID(nsidString: "app.bsky.actor.profile"),
         rkey: try RecordKey(keyString: "self"),
-        record: ATProtocolValueContainer.knownType(updatedProfile),
+        record: ATProtocolUnknown.record(updatedProfile),
         swapRecord: existingRecord.cid.map { .value($0) }
       )
 
@@ -1112,7 +1111,7 @@ import AppKit
         repo: try ATIdentifier(string: currentUserDID),
         collection: try NSID(nsidString: "app.bsky.actor.profile"),
         rkey: try RecordKey(keyString: "self"),
-        record: ATProtocolValueContainer.knownType(updatedProfile)
+        record: ATProtocolUnknown.record(updatedProfile)
       )
 
       let (createRecordCode, _) = try await client.com.atproto.repo.createRecord(
@@ -1398,7 +1397,7 @@ import AppKit
       input: ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: currentUserDID),
         collection: NSID(nsidString: "app.bsky.feed.like"),
-        record: .knownType(like)
+        record: .record(like)
       )
     )
     

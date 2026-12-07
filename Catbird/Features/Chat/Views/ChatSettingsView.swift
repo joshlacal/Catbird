@@ -517,7 +517,7 @@ struct ChatSettingsView: View {
             repo: try ATIdentifier(string: account),
             collection: try NSID(nsidString: BlueCatbirdChatDeclaration.typeIdentifier),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(declaration),
+            record: .record(declaration),
             swapRecord: .value(cid)
           ))
           guard code == 200, let output else { throw EncryptedChatSettingsError.response(code) }
@@ -601,7 +601,7 @@ struct ChatSettingsView: View {
             repo: try ATIdentifier(string: account),
             collection: try NSID(nsidString: "chat.bsky.actor.declaration"),
             rkey: try RecordKey(keyString: "self"),
-            record: .knownType(ChatBskyActorDeclaration(allowIncoming: value.allowIncoming,
+            record: .record(ChatBskyActorDeclaration(allowIncoming: value.allowIncoming,
               allowGroupInvites: value.allowGroupInvites)),
             swapRecord: value.cid.map { .value($0) }
           ))

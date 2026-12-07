@@ -537,7 +537,7 @@ struct CopilotProposalSecurityTests {
         handle: Handle(handleString: handle),
         displayName: handle
       ),
-      record: .knownType(AppBskyFeedPost(text: text, createdAt: timestamp)),
+      record: .record(AppBskyFeedPost(text: text, createdAt: timestamp)),
       indexedAt: timestamp
     )
   }

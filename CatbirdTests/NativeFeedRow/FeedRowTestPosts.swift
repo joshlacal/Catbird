@@ -34,7 +34,7 @@ enum FeedRowTestPosts {
       : nil
     let status = authorIsLive
       ? AppBskyActorDefs.StatusView(
-        status: "app.bsky.actor.status#live", record: .null, isActive: true)
+        status: "app.bsky.actor.status#live", record: .data(.null), isActive: true)
       : nil
     let author = AppBskyActorDefs.ProfileViewBasic(
       did: did, handle: try Handle(handleString: handle), displayName: displayName,
@@ -111,7 +111,7 @@ enum FeedRowTestPosts {
     let item = try source.feedViewPost
     let post = item.post
     let foreign = AppBskyFeedDefs.PostView(
-      uri: post.uri, cid: post.cid, author: post.author, record: .string("not a post record"),
+      uri: post.uri, cid: post.cid, author: post.author, record: .data(.string("not a post record")),
       embed: nil, bookmarkCount: nil, replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: nil,
       indexedAt: post.indexedAt, viewer: nil, labels: nil, threadgate: nil, debug: nil)
     let decoded = AppBskyFeedDefs.FeedViewPost(
@@ -230,7 +230,7 @@ enum FeedRowTestPosts {
       uri: try ATProtocolURI(uriString: "at://did:plc:quotedauthor/app.bsky.feed.post/q1"),
       cid: CIDString(CID.fromDAGCBOR(Data("quoted-cid".utf8))),
       author: author,
-      value: .knownType(record),
+      value: .record(record),
       labels: labels,
       replyCount: 0, repostCount: 0, likeCount: 0, quoteCount: 0,
       embeds: nestedEmbeds,
@@ -269,7 +269,7 @@ enum FeedRowTestPosts {
     return AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: uri),
       cid: CIDString(CID.fromDAGCBOR(Data(uri.utf8))), author: author,
-      record: .knownType(record), embed: embed, bookmarkCount: nil,
+      record: .record(record), embed: embed, bookmarkCount: nil,
       replyCount: replyCount, repostCount: repostCount, likeCount: likeCount, quoteCount: nil,
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)),
       viewer: viewerState, labels: nil, threadgate: nil, debug: nil)

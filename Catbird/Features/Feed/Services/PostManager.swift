@@ -182,13 +182,13 @@ final class PostManager {
       }
 
       // Add post creation to writes
-      let valueContainer = ATProtocolValueContainer.knownType(newPost)
-      logger.debug("Wrapped post in ATProtocolValueContainer")
+      let valueContainer = ATProtocolUnknown.record(newPost)
+      logger.debug("Wrapped post in ATProtocolUnknown")
       
       // Debug: check if reply field survives the container wrapping
       let containerCBOR = try valueContainer.toCBORValue()
       if let orderedMap = containerCBOR as? OrderedCBORMap {
-        logger.debug("ATProtocolValueContainer CBOR fields:")
+        logger.debug("ATProtocolUnknown CBOR fields:")
         for (key, _) in orderedMap.entries {
           logger.debug("  - \(key)")
         }
@@ -219,7 +219,7 @@ final class PostManager {
         let createThreadgate = ComAtprotoRepoApplyWrites.Create(
           collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
           rkey: try RecordKey(keyString: tid.description),
-          value: ATProtocolValueContainer.knownType(threadgate)
+          value: ATProtocolUnknown.record(threadgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
         logger.debug("Added threadgate creation to batch")
@@ -235,7 +235,7 @@ final class PostManager {
         let createPostgate = ComAtprotoRepoApplyWrites.Create(
           collection: try NSID(nsidString: "app.bsky.feed.postgate"),
           rkey: try RecordKey(keyString: tid.description),
-          value: ATProtocolValueContainer.knownType(postgate)
+          value: ATProtocolUnknown.record(postgate)
         )
         writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
         logger.debug("Added postgate creation to batch")
@@ -353,8 +353,7 @@ final class PostManager {
     // For the root, check if this is already a reply (in which case use its root)
     // or if it's the root itself
     let rootRef: ComAtprotoRepoStrongRef
-    if case let .knownType(bskyPost) = parentPost.record,
-      let postObj = bskyPost as? AppBskyFeedPost,
+    if let postObj = parentPost.record.decoded(AppBskyFeedPost.self),
       let replyRoot = postObj.reply?.root {
       rootRef = replyRoot
     } else {
@@ -560,7 +559,7 @@ final class PostManager {
       uri: uri,
       cid: cid,
       author: author,
-      record: ATProtocolValueContainer.knownType(postRecord),
+      record: ATProtocolUnknown.record(postRecord),
       embed: postViewEmbed,
       bookmarkCount: nil,
       replyCount: 0,
@@ -587,8 +586,7 @@ final class PostManager {
   /// Get the root URI from a post (handles nested replies)
   private func getRootUri(from post: AppBskyFeedDefs.PostView) -> String {
     // Check if this post is itself a reply
-    if case let .knownType(bskyPost) = post.record,
-       let postObj = bskyPost as? AppBskyFeedPost,
+    if let postObj = post.record.decoded(AppBskyFeedPost.self),
        let reply = postObj.reply {
       // Return the root URI from the reply
       return reply.root.uri.uriString()
@@ -667,8 +665,7 @@ final class PostManager {
         parentRef = ComAtprotoRepoStrongRef(uri: parentPost.uri, cid: parentPost.cid)
         
         // Determine root: use parent's root if it's part of a thread, otherwise parent is the root
-        if case .knownType(let record) = parentPost.record,
-           let feedPost = record as? AppBskyFeedPost,
+        if let feedPost = parentPost.record.decoded(AppBskyFeedPost.self),
            let replyRef = feedPost.reply {
           rootRef = replyRef.root
           logger.debug("Parent is part of thread - using its root: \(replyRef.root.uri)")
@@ -765,7 +762,7 @@ final class PostManager {
         let create = ComAtprotoRepoApplyWrites.Create(
           collection: try NSID(nsidString: "app.bsky.feed.post"),
           rkey: try RecordKey(keyString: rkeys[index].description),
-          value: ATProtocolValueContainer.knownType(post)
+          value: ATProtocolUnknown.record(post)
         )
         logger.debug("Created write operation for post #\(index+1)")
 
@@ -785,7 +782,7 @@ final class PostManager {
           let createThreadgate = ComAtprotoRepoApplyWrites.Create(
             collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
             rkey: try RecordKey(keyString: rkeys[index].description),
-            value: ATProtocolValueContainer.knownType(threadgate)
+            value: ATProtocolUnknown.record(threadgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createThreadgate))
           logger.debug("Added threadgate creation for first post")
@@ -801,7 +798,7 @@ final class PostManager {
           let createPostgate = ComAtprotoRepoApplyWrites.Create(
             collection: try NSID(nsidString: "app.bsky.feed.postgate"),
             rkey: try RecordKey(keyString: rkeys[index].description),
-            value: ATProtocolValueContainer.knownType(postgate)
+            value: ATProtocolUnknown.record(postgate)
           )
           writes.append(ComAtprotoRepoApplyWrites.InputWritesUnion(createPostgate))
           logger.debug("Added postgate creation for first post")
@@ -925,8 +922,7 @@ final class PostManager {
     let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
 
     guard getRecordCode == 200, let existingRecord = getRecordOutput,
-          case let .knownType(value) = existingRecord.value,
-          let existingProfile = value as? AppBskyActorProfile else {
+          let existingProfile = existingRecord.value.decoded(AppBskyActorProfile.self) else {
       logger.error("Failed to fetch profile record for pinning: \(getRecordCode)")
       throw AuthError.badResponse(getRecordCode)
     }
@@ -948,7 +944,7 @@ final class PostManager {
       repo: try ATIdentifier(string: did),
       collection: try NSID(nsidString: "app.bsky.actor.profile"),
       rkey: try RecordKey(keyString: "self"),
-      record: ATProtocolValueContainer.knownType(updatedProfile),
+      record: ATProtocolUnknown.record(updatedProfile),
       swapRecord: existingRecord.cid.map { .value($0) }
     )
 
@@ -1000,7 +996,7 @@ final class PostManager {
     do {
       let (code, output) = try await client.com.atproto.repo.getRecord(input: params)
       if (200...299).contains(code) {
-        if let record = output, case let .knownType(value) = record.value, let typedRecord = value as? T {
+        if let record = output, let typedRecord = record.value.decoded(T.self) {
           return (typedRecord, record.cid)
         }
         return (nil, output?.cid)
@@ -1091,13 +1087,13 @@ final class PostManager {
         writes.append(.comAtprotoRepoApplyWritesUpdate(ComAtprotoRepoApplyWrites.Update(
           collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
           rkey: rootRkey,
-          value: ATProtocolValueContainer.knownType(updatedTg)
+          value: ATProtocolUnknown.record(updatedTg)
         )))
       } else {
         writes.append(.comAtprotoRepoApplyWritesCreate(ComAtprotoRepoApplyWrites.Create(
           collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
           rkey: rootRkey,
-          value: ATProtocolValueContainer.knownType(updatedTg)
+          value: ATProtocolUnknown.record(updatedTg)
         )))
       }
     }
@@ -1107,13 +1103,13 @@ final class PostManager {
         writes.append(.comAtprotoRepoApplyWritesUpdate(ComAtprotoRepoApplyWrites.Update(
           collection: try NSID(nsidString: "app.bsky.feed.postgate"),
           rkey: postRkey,
-          value: ATProtocolValueContainer.knownType(updatedPg)
+          value: ATProtocolUnknown.record(updatedPg)
         )))
       } else {
         writes.append(.comAtprotoRepoApplyWritesCreate(ComAtprotoRepoApplyWrites.Create(
           collection: try NSID(nsidString: "app.bsky.feed.postgate"),
           rkey: postRkey,
-          value: ATProtocolValueContainer.knownType(updatedPg)
+          value: ATProtocolUnknown.record(updatedPg)
         )))
       }
     }
@@ -1134,7 +1130,7 @@ final class PostManager {
         repo: try ATIdentifier(string: did),
         collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
         rkey: rootRkey,
-        record: ATProtocolValueContainer.knownType(updatedTg),
+        record: ATProtocolUnknown.record(updatedTg),
         swapRecord: tgSwapCid.map { .value($0) }
       )
       let (code, _) = try await client.com.atproto.repo.putRecord(input: putTgInput)
@@ -1146,7 +1142,7 @@ final class PostManager {
         repo: try ATIdentifier(string: did),
         collection: try NSID(nsidString: "app.bsky.feed.postgate"),
         rkey: postRkey,
-        record: ATProtocolValueContainer.knownType(updatedPg),
+        record: ATProtocolUnknown.record(updatedPg),
         swapRecord: pgSwapCid.map { .value($0) }
       )
       let (code, _) = try await client.com.atproto.repo.putRecord(input: putPgInput)
@@ -1206,7 +1202,7 @@ final class PostManager {
       repo: try ATIdentifier(string: did),
       collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
       rkey: rootRkey,
-      record: ATProtocolValueContainer.knownType(updatedTg),
+      record: ATProtocolUnknown.record(updatedTg),
       swapRecord: swapCid.map { .value($0) }
     )
     let (code, _) = try await client.com.atproto.repo.putRecord(input: putTgInput)
@@ -1249,7 +1245,7 @@ final class PostManager {
       repo: try ATIdentifier(string: did),
       collection: try NSID(nsidString: "app.bsky.feed.postgate"),
       rkey: quotedRkey,
-      record: ATProtocolValueContainer.knownType(updatedPg),
+      record: ATProtocolUnknown.record(updatedPg),
       swapRecord: swapCid.map { .value($0) }
     )
     let (code, _) = try await client.com.atproto.repo.putRecord(input: putPgInput)

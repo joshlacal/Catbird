@@ -155,7 +155,7 @@ struct TrendingTopicAssetIdentityTests {
         embed: .appBskyEmbedImages(.init(images: [.init(image: blob, alt: "Scene")])),
         createdAt: item.post.indexedAt)
       return .init(post: .init(uri: item.post.uri, cid: item.post.cid, author: item.post.author,
-        record: .knownType(record), embed: item.post.embed, indexedAt: item.post.indexedAt))
+        record: .record(record), embed: item.post.embed, indexedAt: item.post.indexedAt))
     }
     let old = try typedLegacy(2, cid: assetCID(1).string)
     #expect(TrendingTopicPreviewPolicy.permits(old, context: .init()))
@@ -166,20 +166,48 @@ struct TrendingTopicAssetIdentityTests {
     #expect(TrendingTopicPreviewPolicy.select([modern, fallback], context: .init()).media.count == 2)
   }
 
-  @Test("Lossless decoding keeps legacy wire records unknown and preview guards exclude them", arguments: [false, true])
+  @Test("Lossless decoding hydrates legacy wire blobs as typed posts; malformed wire records stay raw and are excluded", arguments: [false, true])
   func legacyWireRecordGuard(invalid: Bool) throws {
     let modern = try post(1, view: imageView("modern"), raw: imageRecord(1))
     let raw: [String: Any] = ["$type": "app.bsky.embed.images", "images": [[
       "image": ["cid": invalid ? "invalid" : assetCID(1).string, "mimeType": "image/jpeg"], "alt": "Scene"
     ]]]
     let legacy = try post(2, view: imageView("legacy"), raw: raw)
-    guard case .unknownType = legacy.post.record else {
-      Issue.record("Expected the existing lossless decoder to preserve this legacy wire record as unknown")
+    guard let decodedPost = legacy.post.record.decoded(AppBskyFeedPost.self),
+          case .appBskyEmbedImages(let decodedEmbed) = decodedPost.embed,
+          decodedEmbed.images.first?.image.isLegacy == true else {
+      Issue.record("Expected Petrel lex-12 lossless decoding to hydrate the legacy wire blob as a typed AppBskyFeedPost")
       return
     }
-    #expect(!TrendingTopicPreviewPolicy.permits(legacy, context: .init()))
+    #expect(TrendingTopicPreviewPolicy.permits(legacy, context: .init()))
     let preview = TrendingTopicPreviewPolicy.select([modern, legacy], context: .init())
-    #expect(preview.media.map(\.id) == [modern.post.uri.uriString()])
+    if invalid {
+      #expect(preview.media.count == 2)
+    } else {
+      #expect(preview.media.map(\.id) == [modern.post.uri.uriString()])
+    }
+
+    // Wire records that cannot hydrate to AppBskyFeedPost stay raw and are excluded.
+    let malformedJSON: [String: Any] = [
+      "post": [
+        "$type": "app.bsky.feed.defs#postView",
+        "uri": "at://did:plc:assetfixture9/app.bsky.feed.post/one",
+        "cid": assetCID(99).string,
+        "author": ["did": "did:plc:assetfixture9", "handle": "author9.test"],
+        "record": ["$type": "app.bsky.feed.post", "text": "Missing createdAt"],
+        "indexedAt": timestamp,
+        "embed": imageView("malformed"),
+        "labels": [] as [[String: Any]],
+      ]
+    ]
+    let malformed = try JSONDecoder().decode(
+      AppBskyFeedDefs.FeedViewPost.self,
+      from: JSONSerialization.data(withJSONObject: malformedJSON)
+    )
+    #expect(!malformed.post.record.isTyped)
+    #expect(!TrendingTopicPreviewPolicy.permits(malformed, context: .init()))
+    let filtered = TrendingTopicPreviewPolicy.select([modern, malformed], context: .init())
+    #expect(filtered.media.map(\.id) == [modern.post.uri.uriString()])
   }
 
   private let timestamp = "2026-01-01T00:00:00Z"

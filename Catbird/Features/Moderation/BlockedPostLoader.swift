@@ -52,8 +52,7 @@ enum BlockedPostLoader {
       )
     )
     guard code == 200, let output, let cid = output.cid,
-          case let .knownType(value) = output.value,
-          let record = value as? AppBskyFeedPost
+          let record = output.value.decoded(AppBskyFeedPost.self)
     else {
       throw LoadError.recordUnavailable
     }
@@ -64,7 +63,7 @@ enum BlockedPostLoader {
       uri: uri,
       cid: cid,
       author: author,
-      record: .knownType(record),
+      record: .record(record),
       embed: record.embed.flatMap { embedView(for: $0, did: authorDid) },
       bookmarkCount: nil,
       replyCount: nil,

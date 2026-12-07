@@ -28,7 +28,7 @@ enum FeedVelocityEstimator {
     now: Date = Date()
   ) -> FeedVelocityEstimate {
     let timestamps: [Date] = posts.map { item in
-      if case .knownType(let raw) = item.post.record, let feedPost = raw as? AppBskyFeedPost {
+      if let feedPost = item.post.record.decoded(AppBskyFeedPost.self) {
         return feedPost.createdAt.date
       }
       return item.post.indexedAt.date

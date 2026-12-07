@@ -84,7 +84,7 @@ enum AskCatbirdToolPostFormatter {
     var result = Post(id: name(selected.uri))
     result.author = selected.authorHandle.map { "@" + $0 }
     result.authorName = selected.authorName.flatMap { $0.isEmpty ? nil : $0 }
-    if case .knownType(let record) = view.record, let body = record as? AppBskyFeedPost {
+    if let body = view.record.decoded(AppBskyFeedPost.self) {
       result.posted = age(of: body.createdAt.date, now: now)
       result.isReply = body.reply == nil ? nil : true
     }

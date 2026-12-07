@@ -419,7 +419,7 @@ enum FeedWidgetPosts {
   /// the author avatar when the avatar is blurred.
   static func widgetPost(from feedPost: AppBskyFeedDefs.FeedViewPost, policy: ModerationPolicy) -> WidgetPost? {
     let post = feedPost.post
-    guard case .knownType(let record) = post.record, let postRecord = record as? AppBskyFeedPost else {
+    guard let postRecord = post.record.decoded(AppBskyFeedPost.self) else {
       return nil
     }
 

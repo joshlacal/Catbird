@@ -147,13 +147,13 @@ private enum Fixture {
     indexedAt: Date = Date(timeIntervalSince1970: 1_700_000_000),
     rkey: String = "abc123"
   ) throws -> AppBskyFeedDefs.PostView {
-    let record: ATProtocolValueContainer =
+    let record: ATProtocolUnknown =
       text.map {
-        .knownType(AppBskyFeedPost(
+        ATProtocolUnknown.record(AppBskyFeedPost(
           text: $0, entities: nil, facets: nil, reply: nil, embed: nil,
           langs: nil, labels: nil, tags: nil,
           createdAt: ATProtocolDate(date: indexedAt)))
-      } ?? .string("post-record-fixture")
+      } ?? .data(.string("post-record-fixture"))
     return AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:author1234567890123456/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(CID.fromBlob(Data("post-fixture".utf8))),

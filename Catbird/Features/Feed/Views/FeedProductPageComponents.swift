@@ -156,8 +156,7 @@ struct FeedPreviewScreenshotCard: View {
   }
 
   private var feedPost: AppBskyFeedPost? {
-    if case .knownType(let raw) = post.post.record { return raw as? AppBskyFeedPost }
-    return nil
+    post.post.record.decoded(AppBskyFeedPost.self)
   }
 
   private var postText: String {

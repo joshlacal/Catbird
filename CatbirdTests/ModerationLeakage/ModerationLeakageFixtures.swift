@@ -70,7 +70,7 @@ enum LeakageFixtures {
     return AppBskyFeedDefs.PostView(
       uri: try ATProtocolURI(uriString: "at://did:web:\(name).test/app.bsky.feed.post/fake"),
       cid: CIDString(CID.fromDAGCBOR(Data("post-\(name)".utf8))), author: try author(name, labels: authorLabels),
-      record: .knownType(record), embed: embed(media, name: name), indexedAt: ATProtocolDate(date: Date()),
+      record: .record(record), embed: embed(media, name: name), indexedAt: ATProtocolDate(date: Date()),
       viewer: viewer, labels: labels)
   }
 

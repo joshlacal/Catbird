@@ -301,7 +301,7 @@ private extension NotificationListVisibilityPolicyTests {
       author: author,
       reason: reason,
       reasonSubject: subject,
-      record: .object([:]),
+      record: .data(.object([:])),
       isRead: isRead,
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: timestamp))
     )
@@ -327,7 +327,7 @@ private extension NotificationListVisibilityPolicyTests {
         did: try DID(didString: "did:plc:author1"),
         handle: try Handle(handleString: "author1.bsky.social")
       ),
-      record: .object([:]),
+      record: .data(.object([:])),
       indexedAt: ATProtocolDate(date: Date(timeIntervalSince1970: 1_000))
     )
   }

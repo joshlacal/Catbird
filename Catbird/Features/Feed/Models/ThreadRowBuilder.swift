@@ -540,8 +540,7 @@ extension ThreadRowBuilder {
   /// tombstone ends the line differently and replaces the cell, which is rare.
   static func prefilledAnchorRow(for post: AppBskyFeedDefs.PostView, mode: ThreadLayoutMode) -> ThreadRow {
     var parentID: String?
-    if case .knownType(let record) = post.record,
-      let feedPost = record as? AppBskyFeedPost {
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
       parentID = feedPost.reply?.parent.uri.uriString()
     }
     return ThreadRow(
@@ -568,8 +567,7 @@ extension ThreadRowBuilder.Item {
     switch threadItem.value {
     case .appBskyUnspeccedDefsThreadItemPost(let itemPost):
       var recordParentID: String?
-      if case .knownType(let record) = itemPost.post.record,
-        let feedPost = record as? AppBskyFeedPost {
+      if let feedPost = itemPost.post.record.decoded(AppBskyFeedPost.self) {
         recordParentID = feedPost.reply?.parent.uri.uriString()
       }
       content = .post(

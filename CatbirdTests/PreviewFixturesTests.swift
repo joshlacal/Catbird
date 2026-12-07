@@ -49,7 +49,7 @@ struct PreviewFixturesTests {
     let posts = try #require(PreviewFixtures.postShapes?.posts)
     #expect(!posts.isEmpty)
     for post in posts {
-      guard case .knownType(let value) = post.record, value is AppBskyFeedPost else {
+      guard post.record.decoded(AppBskyFeedPost.self) != nil else {
         Issue.record("record demoted for \(post.uri.uriString()): \(post.record)")
         continue
       }

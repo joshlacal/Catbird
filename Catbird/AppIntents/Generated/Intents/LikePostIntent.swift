@@ -35,7 +35,7 @@ struct LikePostIntent: AppIntent {
         let input = ComAtprotoRepoCreateRecord.Input(
             repo: try ATIdentifier(string: userDID),
             collection: try NSID(nsidString: "app.bsky.feed.like"),
-            record: .knownType(record)
+            record: .record(record)
         )
         try await IntentClientProvider.shared.requireCoveredUse(for: userDID)
         _ = try unwrapIntentResponse(await client.com.atproto.repo.createRecord(input: input))

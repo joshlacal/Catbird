@@ -209,20 +209,19 @@ struct CachedFeedViewPostIdentityTests {
     func reset() { count.withLock { $0 = 0 } }
   }
 
-  private func countingDebugValue(_ counter: DecodeCounter) -> ATProtocolValueContainer {
+  private func countingDebugValue(_ counter: DecodeCounter) -> ATProtocolUnknown {
     // Each fixture owns a decoder name, so parallel tests cannot replace a
     // production decoder or observe one another's work.
     let type = "blue.catbird.test.cache-\(UUID().uuidString.lowercased())"
-    ATProtocolValueContainer.registerDecoder(forType: type) { _ in
+    ATProtocolUnknown.registerDecoder(forType: type) { _ in
       counter.increment()
-      return .object(["$type": .string(type)])
+      return .data(.object(["$type": .string(type)]))
     }
-    return .object(["$type": .string(type)])
+    return .data(.object(["$type": .string(type)]))
   }
 
   private func sliceItem(_ entry: AppBskyFeedDefs.FeedViewPost) throws -> FeedSliceItem {
-    guard case .knownType(let value) = entry.post.record,
-          let record = value as? AppBskyFeedPost else {
+    guard let record = entry.post.record.decoded(AppBskyFeedPost.self) else {
       throw NSError(domain: "FeedCacheFixture", code: 1)
     }
     return FeedSliceItem(post: entry.post, record: record)
@@ -456,8 +455,7 @@ struct CachedFeedViewPostIdentityTests {
     // Preserve exactly the same API payload: only cached thread context changes.
     enriched.serializedPost = original.serializedPost
     let items = try [root, reply].map { entry -> FeedSliceItem in
-      guard case .knownType(let value) = entry.post.record,
-            let record = value as? AppBskyFeedPost else {
+      guard let record = entry.post.record.decoded(AppBskyFeedPost.self) else {
         throw NSError(domain: "FeedThreadFixture", code: 1)
       }
       return FeedSliceItem(post: entry.post, record: record)
@@ -1042,7 +1040,7 @@ struct CachedFeedViewPostIdentityTests {
     rkey: String,
     repostedBy reposterDID: String? = nil,
     repostIndexedAt: Date? = nil,
-    debug: ATProtocolValueContainer? = nil,
+    debug: ATProtocolUnknown? = nil,
     feedContext: String? = nil,
     reqId: String? = nil
   ) throws -> AppBskyFeedDefs.FeedViewPost {
@@ -1062,7 +1060,7 @@ struct CachedFeedViewPostIdentityTests {
       uri: try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/\(rkey)"),
       cid: CIDString(CID.fromDAGCBOR(Data("post-\(rkey)".utf8))),
       author: try makeProfile(did: "did:plc:author"),
-      record: .knownType(record),
+      record: .record(record),
       embed: nil,
       bookmarkCount: nil,
       replyCount: 0,

@@ -223,7 +223,7 @@ final class ListManager {
           collection: try NSID(nsidString: "app.bsky.graph.list"),
           rkey: nil,
           validate: true,
-          record: ATProtocolValueContainer.knownType(listRecord),
+          record: ATProtocolUnknown.record(listRecord),
           swapCommit: nil
         )
       )
@@ -298,11 +298,7 @@ final class ListManager {
       }
       
       // Parse current record
-        guard case let .knownType(value) = recordData.value else {
-        throw ListError.invalidResponse
-      }
-        
-        guard let currentList = value as? AppBskyGraphList else {
+      guard let currentList = recordData.value.decoded(AppBskyGraphList.self) else {
         throw ListError.invalidResponse
       }
       
@@ -337,7 +333,7 @@ final class ListManager {
           collection: try NSID(nsidString: uri.collection ?? ""),
           rkey: try RecordKey(keyString: uri.recordKey ?? ""),
           validate: true,
-          record: ATProtocolValueContainer.knownType(updatedRecord),
+          record: ATProtocolUnknown.record(updatedRecord),
           swapRecord: recordData.cid.map { .value($0) }
         )
       )
@@ -482,7 +478,7 @@ final class ListManager {
           collection: try NSID(nsidString: "app.bsky.graph.listitem"),
           rkey: nil,
           validate: true,
-          record: ATProtocolValueContainer.knownType(listItem),
+          record: ATProtocolUnknown.record(listItem),
           swapCommit: nil
         )
       )
@@ -649,8 +645,7 @@ final class ListManager {
         throw ListError.invalidResponse
       }
       for record in recordsData.records {
-        if case let .knownType(listItemRecord) = record.value,
-           let listItem = listItemRecord as? AppBskyGraphListitem,
+        if let listItem = record.value.decoded(AppBskyGraphListitem.self),
            listItem.subject.didString() == userDID,
            listItem.list.description == listURI {
           return record.uri

@@ -116,7 +116,7 @@ enum CircleOpenFixtures {
       uri: postURI(index),
       cid: CIDString(cid),
       author: authorProfile,
-      record: .knownType(record),
+      record: .record(record),
       embed: nil, bookmarkCount: nil, replyCount: 4, repostCount: nil, likeCount: 7, quoteCount: nil,
       indexedAt: ATProtocolDate(date: Date()), viewer: viewer(), labels: nil, threadgate: nil, debug: nil
     )
@@ -309,8 +309,7 @@ struct OpenerHarness {
 
 private func postText(_ item: CircleOpenedItem) -> String? {
   guard case .post(let feedViewPost, _) = item,
-        case .knownType(let record) = feedViewPost.post.record,
-        let post = record as? AppBskyFeedPost else { return nil }
+        let post = feedViewPost.post.record.decoded(AppBskyFeedPost.self) else { return nil }
   return post.text
 }
 

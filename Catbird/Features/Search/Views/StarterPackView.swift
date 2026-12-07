@@ -90,8 +90,7 @@ struct StarterPackView: View {
                             Button {
                                 let name = starterPackName(pack)
                                 let description: String? = {
-                                    if case .knownType(let recordValue) = pack.record,
-                                       let record = recordValue as? AppBskyGraphStarterpack {
+                                    if let record = pack.record.decoded(AppBskyGraphStarterpack.self) {
                                         return record.description
                                     }
                                     return nil
@@ -221,15 +220,13 @@ struct StarterPackView: View {
         .sheet(isPresented: $showingCreateListSheet) {
             if let pack = starterPack {
                 let packName: String = {
-                    if case .knownType(let recordValue) = pack.record,
-                       let starterpack = recordValue as? AppBskyGraphStarterpack {
+                    if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
                         return starterpack.name
                     }
                     return String(localized: "Copied List", comment: "Fallback name when creating a list from a starter pack")
                 }()
                 let packDescription: String = {
-                    if case .knownType(let recordValue) = pack.record,
-                       let starterpack = recordValue as? AppBskyGraphStarterpack {
+                    if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
                         return starterpack.description ?? ""
                     }
                     return ""
@@ -408,8 +405,7 @@ struct StarterPackView: View {
         VStack(alignment: .leading, spacing: Space.md) {
             headerView(pack)
             
-            if case .knownType(let recordValue) = pack.record,
-               let starterpack = recordValue as? AppBskyGraphStarterpack,
+            if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
                let description = starterpack.description,
                !description.isEmpty {
                 Text(description)
@@ -452,8 +448,7 @@ struct StarterPackView: View {
             .padding(.leading, Space.screenMargin)
             
             VStack(alignment: .leading, spacing: Space.xs) {
-                if case .knownType(let recordValue) = pack.record,
-                   let starterpack = recordValue as? AppBskyGraphStarterpack {
+                if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
                     Text(starterpack.name)
                         .appFont(AppTextRole.title3.weight(.bold))
                         .foregroundStyle(theme.text(.primary))
@@ -544,8 +539,7 @@ struct StarterPackView: View {
     }
     
     private func starterPackName(_ pack: AppBskyGraphDefs.StarterPackView) -> String {
-        if case .knownType(let recordValue) = pack.record,
-           let starterpack = recordValue as? AppBskyGraphStarterpack {
+        if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
             return starterpack.name
         }
         return String(localized: "Starter Pack", comment: "Fallback starter pack name")
