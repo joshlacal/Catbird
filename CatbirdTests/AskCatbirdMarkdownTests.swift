@@ -151,5 +151,17 @@ struct AskCatbirdMarkdownTests {
     #expect(AskCatbirdEntityModeration.permittedThumbnailURL(for: cleanPost, policy: .failClosed) == thumb)
     #expect(AskCatbirdEntityModeration.permittedThumbnailURL(for: moderatedPost, policy: .failClosed) == nil)
     #expect(AskCatbirdEntityModeration.reconstructedLabels(for: moderatedPost)?.first?.val == "porn")
+
+    let targetInfo = CopilotProposalTargetInfo(
+      targetID: "at://did:plc:alice/app.bsky.feed.post/2",
+      displayName: "Alice",
+      subtitle: "@alice.bsky.social",
+      avatarURL: thumb,
+      authorDID: "did:plc:alice",
+      moderationLabels: [CopilotModerationLabel(src: "did:plc:ar7c4by46qjdydhdevvrndac", val: "porn")],
+      origin: .discoveredInTurn
+    )
+    #expect(AskCatbirdEntityModeration.resolvedAvatarDID(for: targetInfo) == "did:plc:alice")
+    #expect(AskCatbirdEntityModeration.reconstructedLabels(from: targetInfo.moderationLabels, targetURI: targetInfo.targetID)?.first?.val == "porn")
   }
 }

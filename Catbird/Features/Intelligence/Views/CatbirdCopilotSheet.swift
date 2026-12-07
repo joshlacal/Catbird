@@ -215,6 +215,12 @@ struct CatbirdCopilotSheet: View {
                     onStarter: handleStarter,
                     onSource: routeSource,
                     onOpenEntity: routeEntity,
+                    onReplyPost: { postView in
+                        sceneContext.presentPostComposer(parentPost: postView)
+                        if !isInspector {
+                            dismiss()
+                        }
+                    },
                     onEntityError: { message in errorMessage = message },
                     onCopy: copyAnswerText,
                     onQuoteInPost: quoteAnswerInNewPost,
@@ -1068,7 +1074,8 @@ struct CatbirdCopilotSheet: View {
                AskCatbirdHostCallbackPolicy.permitsHostCallback(
                    initialContext: context,
                    activeContext: activeContext,
-                   targetOrigin: targetInfo?.origin
+                   targetOrigin: targetInfo?.origin,
+                   hasSecondaryTarget: targetInfo?.secondaryTargetID != nil
                ) {
                 try await onConfirmedAction(proposal)
             } else {
@@ -1125,7 +1132,8 @@ struct CatbirdCopilotSheet: View {
                AskCatbirdHostCallbackPolicy.permitsHostCallback(
                    initialContext: context,
                    activeContext: activeContext,
-                   targetOrigin: targetInfo?.origin
+                   targetOrigin: targetInfo?.origin,
+                   hasSecondaryTarget: targetInfo?.secondaryTargetID != nil
                ) {
                 if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                     turns[idx].proposal = nil
@@ -1514,9 +1522,10 @@ enum AskCatbirdHostCallbackPolicy {
     static func permitsHostCallback(
         initialContext: CopilotContext,
         activeContext: CopilotContext,
-        targetOrigin: CopilotProposalTargetInfo.Origin? = nil
+        targetOrigin: CopilotProposalTargetInfo.Origin? = nil,
+        hasSecondaryTarget: Bool = false
     ) -> Bool {
-        guard targetOrigin != .discoveredInTurn else { return false }
+        guard targetOrigin != .discoveredInTurn, !hasSecondaryTarget else { return false }
         return activeContext.matchesHistoryContext(initialContext)
     }
 

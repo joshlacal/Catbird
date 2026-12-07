@@ -1,3 +1,4 @@
+import Petrel
 import SwiftUI
 
 // MARK: - Starter Prompts & Turn Recovery
@@ -176,6 +177,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   let onStarter: ((AskCatbirdStarterPrompt) -> Void)?
   let onSource: (CopilotSource) -> Void
   let onOpenEntity: ((CopilotEntity) -> Void)?
+  let onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)?
   let onEntityError: ((String) -> Void)?
   let onCopy: ((String) -> Void)?
   let onQuoteInPost: ((String) -> Void)?
@@ -201,6 +203,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     onStarter: ((AskCatbirdStarterPrompt) -> Void)? = nil,
     onSource: @escaping (CopilotSource) -> Void,
     onOpenEntity: ((CopilotEntity) -> Void)? = nil,
+    onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)? = nil,
     onEntityError: ((String) -> Void)? = nil,
     onCopy: ((String) -> Void)? = nil,
     onQuoteInPost: ((String) -> Void)? = nil,
@@ -225,6 +228,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
     self.onStarter = onStarter
     self.onSource = onSource
     self.onOpenEntity = onOpenEntity
+    self.onReplyPost = onReplyPost
     self.onEntityError = onEntityError
     self.onCopy = onCopy
     self.onQuoteInPost = onQuoteInPost
@@ -272,6 +276,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
                   followUpSuggestions: isLatestAssistant ? latestFollowUpSuggestions : [],
                   onSource: onSource,
                   onOpenEntity: onOpenEntity,
+                  onReplyPost: onReplyPost,
                   onEntityError: onEntityError,
                   onCopy: onCopy,
                   onQuoteInPost: onQuoteInPost,
@@ -912,6 +917,7 @@ struct AskCatbirdTurnView: View {
   let followUpSuggestions: [String]
   let onSource: (CopilotSource) -> Void
   let onOpenEntity: ((CopilotEntity) -> Void)?
+  let onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)?
   let onEntityError: ((String) -> Void)?
   let onCopy: ((String) -> Void)?
   let onQuoteInPost: ((String) -> Void)?
@@ -928,6 +934,7 @@ struct AskCatbirdTurnView: View {
     followUpSuggestions: [String] = [],
     onSource: @escaping (CopilotSource) -> Void,
     onOpenEntity: ((CopilotEntity) -> Void)? = nil,
+    onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)? = nil,
     onEntityError: ((String) -> Void)? = nil,
     onCopy: ((String) -> Void)? = nil,
     onQuoteInPost: ((String) -> Void)? = nil,
@@ -942,6 +949,7 @@ struct AskCatbirdTurnView: View {
     self.followUpSuggestions = followUpSuggestions
     self.onSource = onSource
     self.onOpenEntity = onOpenEntity
+    self.onReplyPost = onReplyPost
     self.onEntityError = onEntityError
     self.onCopy = onCopy
     self.onQuoteInPost = onQuoteInPost
@@ -1003,6 +1011,7 @@ struct AskCatbirdTurnView: View {
               entity: entity,
               expectedAccountDID: expectedAccountDID,
               onOpen: { tapped in onOpenEntity?(tapped) },
+              onReplyPost: onReplyPost,
               onError: { message in onEntityError?(message) }
             )
           }
@@ -1013,6 +1022,7 @@ struct AskCatbirdTurnView: View {
                   entity: entity,
                   expectedAccountDID: expectedAccountDID,
                   onOpen: { tapped in onOpenEntity?(tapped) },
+                  onReplyPost: onReplyPost,
                   onError: { message in onEntityError?(message) }
                 )
               }
@@ -1468,14 +1478,20 @@ struct AskCatbirdProposalCard: View {
   }
 
   private func discoveredTargetHeader(_ info: CopilotProposalTargetInfo) -> some View {
-    HStack(spacing: Space.sm) {
+    let avatarDID = AskCatbirdEntityModeration.resolvedAvatarDID(for: info)
+    let avatarLabels = AskCatbirdEntityModeration.reconstructedLabels(
+      from: info.moderationLabels,
+      targetURI: info.targetID
+    )
+    let identityRow = HStack(spacing: Space.sm) {
       CatbirdAvatar(
         url: info.avatarURL,
         displayName: info.displayName,
         handle: info.subtitle.map { AskCatbirdEntityModeration.normalizedHandle($0) },
         size: AvatarSize.sm,
         shape: info.targetID.hasPrefix("did:") ? .circle : .squircle(.sm),
-        did: info.targetID.hasPrefix("did:") ? info.targetID : nil
+        did: avatarDID,
+        labels: avatarLabels
       )
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(info.displayName)
@@ -1489,8 +1505,17 @@ struct AskCatbirdProposalCard: View {
             .lineLimit(1)
         }
       }
-      Spacer(minLength: Space.xs)
-      CatbirdBadge("From results", tone: .neutral)
+    }
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.sm) {
+        identityRow
+        Spacer(minLength: Space.xs)
+        CatbirdBadge("From results", tone: .neutral)
+      }
+      VStack(alignment: .leading, spacing: Space.xs) {
+        identityRow
+        CatbirdBadge("From results", tone: .neutral)
+      }
     }
   }
 
@@ -1530,7 +1555,7 @@ struct AskCatbirdProposalCard: View {
       Text(confirmation)
         .appFont(AppTextRole.subheadline)
         .fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: Space.xs) {
+      FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
         CatbirdBadge(Text(verbatim: value), tone: .warning)
         if targets.contains("content") {
           CatbirdBadge("Posts & text", tone: .neutral)

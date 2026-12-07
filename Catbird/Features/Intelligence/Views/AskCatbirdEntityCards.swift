@@ -6,21 +6,44 @@ import SwiftUI
 enum AskCatbirdEntityModeration {
   /// Reconstructs `[ComAtprotoLabelDefs.Label]` from persisted `(src, val)` tuples so
   /// `CatbirdAvatar(..., labels:)` conceals moderated avatars before any network fetch.
-  static func reconstructedLabels(for entity: CopilotEntity) -> [ComAtprotoLabelDefs.Label]? {
-    guard let stored = entity.moderationLabels, !stored.isEmpty else { return nil }
+  static func reconstructedLabels(
+    from stored: [CopilotModerationLabel]?,
+    targetURI: String
+  ) -> [ComAtprotoLabelDefs.Label]? {
+    guard let stored, !stored.isEmpty else { return nil }
     let now = ATProtocolDate(date: Date())
-    let targetURI = URI(uriString: entity.id)
+    let parsedURI = URI(uriString: targetURI)
     let mapped = stored.compactMap { item -> ComAtprotoLabelDefs.Label? in
       guard let issuer = try? DID(didString: item.src) else { return nil }
       return ComAtprotoLabelDefs.Label(
         src: issuer,
-        uri: targetURI,
+        uri: parsedURI,
         val: item.val,
         neg: nil,
         cts: now
       )
     }
     return mapped.isEmpty ? nil : mapped
+  }
+
+  static func reconstructedLabels(for entity: CopilotEntity) -> [ComAtprotoLabelDefs.Label]? {
+    reconstructedLabels(from: entity.moderationLabels, targetURI: entity.id)
+  }
+
+  /// Resolves the author/subject DID for a proposal target's avatar moderation check.
+  static func resolvedAvatarDID(for targetInfo: CopilotProposalTargetInfo) -> String? {
+    if let authorDID = targetInfo.authorDID, !authorDID.isEmpty {
+      return authorDID
+    }
+    if targetInfo.targetID.hasPrefix("did:") {
+      return targetInfo.targetID
+    }
+    if targetInfo.targetID.hasPrefix("at://"),
+       let uri = try? ATProtocolURI(uriString: targetInfo.targetID),
+       uri.authority.hasPrefix("did:") {
+      return uri.authority
+    }
+    return nil
   }
 
   /// Fail-closed thumbnail gate re-evaluated against live `ModerationPolicy`.
@@ -73,7 +96,22 @@ struct AskCatbirdEntityCardView: View {
   let entity: CopilotEntity
   let expectedAccountDID: String
   let onOpen: (CopilotEntity) -> Void
+  let onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)?
   let onError: (String) -> Void
+
+  init(
+    entity: CopilotEntity,
+    expectedAccountDID: String,
+    onOpen: @escaping (CopilotEntity) -> Void,
+    onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)? = nil,
+    onError: @escaping (String) -> Void
+  ) {
+    self.entity = entity
+    self.expectedAccountDID = expectedAccountDID
+    self.onOpen = onOpen
+    self.onReplyPost = onReplyPost
+    self.onError = onError
+  }
 
   var body: some View {
     switch entity.kind {
@@ -94,6 +132,7 @@ struct AskCatbirdEntityCardView: View {
         entity: entity,
         expectedAccountDID: expectedAccountDID,
         onOpen: { onOpen(entity) },
+        onReplyPost: onReplyPost,
         onError: onError
       )
     case .list, .starterPack:
@@ -118,9 +157,22 @@ struct AskCatbirdProfileCard: View {
   let onOpen: () -> Void
   let onError: (String) -> Void
 
-  @State private var isFollowing: Bool = false
+  @State private var isFollowing: Bool
   @State private var hasLoadedFollowState: Bool = false
   @State private var isTogglingFollow: Bool = false
+
+  init(
+    entity: CopilotEntity,
+    expectedAccountDID: String,
+    onOpen: @escaping () -> Void,
+    onError: @escaping (String) -> Void
+  ) {
+    self.entity = entity
+    self.expectedAccountDID = expectedAccountDID
+    self.onOpen = onOpen
+    self.onError = onError
+    _isFollowing = State(initialValue: entity.viewerState?.following ?? false)
+  }
 
   private var reconstructedLabels: [ComAtprotoLabelDefs.Label]? {
     AskCatbirdEntityModeration.reconstructedLabels(for: entity)
@@ -153,9 +205,11 @@ struct AskCatbirdProfileCard: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.embed)
     .task(id: "\(appState.userDID):\(entity.id)") {
-      guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else { return }
+      guard !expectedAccountDID.isEmpty,
+            appState.userDID == expectedAccountDID,
+            !appState.isAccountSwitchSuspended else { return }
       let live = await appState.graphManager.isFollowing(did: entity.id)
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       isFollowing = live
       hasLoadedFollowState = true
     }
@@ -215,7 +269,9 @@ struct AskCatbirdProfileCard: View {
   @MainActor
   private func toggleFollow() async {
     guard !isTogglingFollow else { return }
-    guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else {
+    guard !expectedAccountDID.isEmpty,
+          appState.userDID == expectedAccountDID,
+          !appState.isAccountSwitchSuspended else {
       onError(CopilotProposalError.accountChanged.localizedDescription)
       return
     }
@@ -231,15 +287,15 @@ struct AskCatbirdProfileCard: View {
     do {
       if targetState {
         let succeeded = try await appState.follow(did: entity.id)
-        guard appState.userDID == expectedAccountDID else { return }
+        guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
         if succeeded { isFollowing = true }
       } else {
         let succeeded = try await appState.unfollow(did: entity.id)
-        guard appState.userDID == expectedAccountDID else { return }
+        guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
         if succeeded { isFollowing = false }
       }
     } catch {
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       onError(error.localizedDescription)
     }
   }
@@ -340,11 +396,26 @@ struct AskCatbirdPostCard: View {
   let entity: CopilotEntity
   let expectedAccountDID: String
   let onOpen: () -> Void
+  let onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)?
   let onError: (String) -> Void
 
   @State private var isBookmarked: Bool = false
   @State private var isUpdatingBookmark: Bool = false
   @State private var isLoadingReplyTarget: Bool = false
+
+  init(
+    entity: CopilotEntity,
+    expectedAccountDID: String,
+    onOpen: @escaping () -> Void,
+    onReplyPost: ((AppBskyFeedDefs.PostView) -> Void)? = nil,
+    onError: @escaping (String) -> Void
+  ) {
+    self.entity = entity
+    self.expectedAccountDID = expectedAccountDID
+    self.onOpen = onOpen
+    self.onReplyPost = onReplyPost
+    self.onError = onError
+  }
 
   private var reconstructedLabels: [ComAtprotoLabelDefs.Label]? {
     AskCatbirdEntityModeration.reconstructedLabels(for: entity)
@@ -431,10 +502,12 @@ struct AskCatbirdPostCard: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.embed)
     .task(id: "\(appState.userDID):\(entity.id)") {
-      guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else { return }
+      guard !expectedAccountDID.isEmpty,
+            appState.userDID == expectedAccountDID,
+            !appState.isAccountSwitchSuspended else { return }
       let shadowBookmarked = await appState.postShadowManager.isBookmarked(postUri: entity.id)
       let managerBookmarked = appState.bookmarksManager.isBookmarked(postUri: entity.id)
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       isBookmarked = shadowBookmarked || managerBookmarked
     }
     .accessibilityIdentifier("ask-catbird-entity-post")
@@ -443,7 +516,9 @@ struct AskCatbirdPostCard: View {
   @MainActor
   private func toggleBookmark() async {
     guard !isUpdatingBookmark else { return }
-    guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else {
+    guard !expectedAccountDID.isEmpty,
+          appState.userDID == expectedAccountDID,
+          !appState.isAccountSwitchSuspended else {
       onError(CopilotProposalError.accountChanged.localizedDescription)
       return
     }
@@ -477,13 +552,13 @@ struct AskCatbirdPostCard: View {
           client: client
         )
       }
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       await appState.postShadowManager.setBookmarked(postUri: entity.id, isBookmarked: desiredBookmarked)
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       isBookmarked = desiredBookmarked
       PlatformHaptics.selection()
     } catch {
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       onError(error.localizedDescription)
     }
   }
@@ -491,7 +566,9 @@ struct AskCatbirdPostCard: View {
   @MainActor
   private func openReplyComposer() async {
     guard !isLoadingReplyTarget else { return }
-    guard !expectedAccountDID.isEmpty, appState.userDID == expectedAccountDID else {
+    guard !expectedAccountDID.isEmpty,
+          appState.userDID == expectedAccountDID,
+          !appState.isAccountSwitchSuspended else {
       onError(CopilotProposalError.accountChanged.localizedDescription)
       return
     }
@@ -511,15 +588,19 @@ struct AskCatbirdPostCard: View {
     defer { isLoadingReplyTarget = false }
     do {
       let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [postURI]))
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       guard (200...299).contains(code),
             let postView = output?.posts.first(where: { $0.uri.uriString() == entity.id }) else {
         onError(String(localized: "This post is no longer available to reply to.", comment: "Error when a post card's reply target was deleted or blocked."))
         return
       }
-      sceneContext?.presentPostComposer(parentPost: postView)
+      if let onReplyPost {
+        onReplyPost(postView)
+      } else {
+        sceneContext?.presentPostComposer(parentPost: postView)
+      }
     } catch {
-      guard appState.userDID == expectedAccountDID else { return }
+      guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
       onError(String(localized: "Couldn’t load this post to reply. Try again.", comment: "Error when fetching a post for reply from Ask Catbird fails."))
     }
   }
@@ -555,6 +636,25 @@ struct AskCatbirdCollectionCard: View {
   }
 
   var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .top, spacing: Space.md) {
+        collectionSummaryContent
+        openButton
+      }
+      VStack(alignment: .leading, spacing: Space.md) {
+        collectionSummaryContent
+        openButton
+      }
+    }
+    .padding(Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .catbirdCard(.embed)
+    .accessibilityIdentifier(
+      entity.kind == .list ? "ask-catbird-entity-list" : "ask-catbird-entity-starter-pack"
+    )
+  }
+
+  private var collectionSummaryContent: some View {
     HStack(alignment: .top, spacing: Space.md) {
       CatbirdAvatar(
         url: entity.avatarURL,
@@ -567,11 +667,12 @@ struct AskCatbirdCollectionCard: View {
       )
 
       VStack(alignment: .leading, spacing: Space.xs) {
-        HStack(spacing: Space.sm) {
+        FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
           Text(entity.title)
             .appFont(AppTextRole.subheadline.weight(.semibold))
             .foregroundStyle(theme.text(.primary))
-            .lineLimit(1)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
           CatbirdBadge(Text(verbatim: badgeTitle), tone: .neutral)
         }
         if let metadataLine {
@@ -589,15 +690,11 @@ struct AskCatbirdCollectionCard: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-
-      Button("Open", action: onOpen)
-        .buttonStyle(.catbird(.tonal, size: .sm))
     }
-    .padding(Space.md)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.embed)
-    .accessibilityIdentifier(
-      entity.kind == .list ? "ask-catbird-entity-list" : "ask-catbird-entity-starter-pack"
-    )
+  }
+
+  private var openButton: some View {
+    Button("Open", action: onOpen)
+      .buttonStyle(.catbird(.tonal, size: .sm))
   }
 }
