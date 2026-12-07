@@ -105,6 +105,50 @@ struct AskCatbirdEntityRegistryTests {
     let moderatedEntity = registry.register(post: moderatedPost)
     #expect(moderatedEntity.thumbnailURL == nil)
     #expect(moderatedEntity.moderationLabels == [CopilotModerationLabel(src: labelerDID, val: "graphic-media")])
+
+    // Re-registering an existing clean post with new labels merges labels AND clears thumbnailURL fail-closed.
+    let cleanPostNowLabeled = try makePostView(
+      rkey: "clean",
+      text: "Clean photo",
+      embed: thumbEmbed,
+      labels: [warnLabel]
+    )
+    let relabeled = registry.register(post: cleanPostNowLabeled)
+    #expect(relabeled.thumbnailURL == nil)
+    #expect(relabeled.moderationLabels == [CopilotModerationLabel(src: labelerDID, val: "graphic-media")])
+
+    // Re-registering with an additional label unions labels without dropping prior ones.
+    let secondLabel = ComAtprotoLabelDefs.Label(
+      ver: 1,
+      src: try DID(didString: labelerDID),
+      uri: URI(uriString: "at://did:plc:author/app.bsky.feed.post/clean"),
+      cid: nil,
+      val: "nudity",
+      neg: false,
+      cts: timestamp,
+      exp: nil,
+      sig: nil
+    )
+    let merged = registry.register(post: try makePostView(rkey: "clean", text: "Clean photo", embed: thumbEmbed, labels: [secondLabel]))
+    #expect(merged.thumbnailURL == nil)
+    #expect(Set(merged.moderationLabels ?? []) == Set([
+      CopilotModerationLabel(src: labelerDID, val: "graphic-media"),
+      CopilotModerationLabel(src: labelerDID, val: "nudity")
+    ]))
+
+    // seed(fromHistory:) clears any stale thumbnailURL when moderationLabels is non-empty.
+    let historyRegistry = AskCatbirdEntityRegistry()
+    let stalePersisted = CopilotEntity(
+      id: "at://did:plc:alice/app.bsky.feed.post/hist1",
+      kind: .post,
+      title: "Alice",
+      thumbnailURL: URL(string: "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:x/bafk@jpeg"),
+      moderationLabels: [CopilotModerationLabel(src: labelerDID, val: "graphic-media")]
+    )
+    historyRegistry.seed(fromHistory: [CopilotStoredTurn(role: .assistant, text: "hi", entities: [stalePersisted])])
+    let seeded = try #require(historyRegistry.entity(forID: stalePersisted.id))
+    #expect(seeded.thumbnailURL == nil)
+    #expect(seeded.moderationLabels == [CopilotModerationLabel(src: labelerDID, val: "graphic-media")])
   }
 
   // MARK: - Fixtures

@@ -343,6 +343,8 @@ struct CopilotProposalTargetInfo: Codable, Hashable, Sendable {
     let displayName: String
     let subtitle: String?
     let avatarURL: URL?
+    let authorDID: String?
+    let moderationLabels: [CopilotModerationLabel]?
     let origin: Origin
 
     var provenanceIDs: [String] {
@@ -355,6 +357,8 @@ struct CopilotProposalTargetInfo: Codable, Hashable, Sendable {
         displayName: String,
         subtitle: String? = nil,
         avatarURL: URL? = nil,
+        authorDID: String? = nil,
+        moderationLabels: [CopilotModerationLabel]? = nil,
         origin: Origin
     ) {
         self.targetID = targetID
@@ -362,6 +366,8 @@ struct CopilotProposalTargetInfo: Codable, Hashable, Sendable {
         self.displayName = displayName
         self.subtitle = subtitle
         self.avatarURL = avatarURL
+        self.authorDID = authorDID
+        self.moderationLabels = moderationLabels
         self.origin = origin
     }
 }

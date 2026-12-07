@@ -77,6 +77,7 @@ struct CopilotProposalExecutionEnvironment {
     var fetchMutedWords: () async throws -> [CopilotExistingMutedWord]
     var addMutedWord: (String, [String], String?, Date?, String) async throws -> Void
     var fetchListMetadata: (ATProtocolURI) async throws -> CopilotListMetadataSnapshot
+    var existingListItemURI: (String, String) async throws -> ATProtocolURI?
     var addMemberToList: (String, String) async throws -> Void
     var saveSmartFilter: (FeedFilterRule) async throws -> Void
     var setSmartFilterEnabled: (UUID, Bool, String) async throws -> Bool
@@ -273,6 +274,9 @@ struct CopilotProposalExecutionEnvironment {
                     purpose: list.purpose,
                     creatorDID: list.creator.did.didString()
                 )
+            },
+            existingListItemURI: { actorDID, listURI in
+                try await appState.listManager.existingListItemURI(of: actorDID, in: listURI)
             },
             addMemberToList: { actorDID, listURI in
                 _ = try await appState.listManager.addMember(userDID: actorDID, to: listURI)
@@ -851,7 +855,11 @@ enum CopilotProposalCoordinator {
                   metadata.creatorDID == expectedAccountDID else {
                 throw CopilotProposalError.staleTarget
             }
-            try await environment.addMemberToList(actorDID, listURI)
+            let existingMembership = try await environment.existingListItemURI(actorDID, listURI)
+            try verifyAccountStillMatches()
+            if existingMembership == nil {
+                try await environment.addMemberToList(actorDID, listURI)
+            }
             succeeded = true
 
         case .createSmartFilter(let rule):

@@ -899,6 +899,7 @@ final class CopilotProposalCoordinatorTests: XCTestCase {
             fetchListMetadata: { _ in
                 CopilotListMetadataSnapshot(purpose: .appbskygraphdefscuratelist, creatorDID: self.accountDID)
             },
+            existingListItemURI: { _, _ in nil },
             addMemberToList: { _, _ in addCalls += 1 }
         )
         try await CopilotProposalCoordinator.executeConfirmed(
@@ -908,6 +909,52 @@ final class CopilotProposalCoordinatorTests: XCTestCase {
             verifiedTargets: ["did:plc:alice", ownListURI],
             environment: okEnv
         )
+        XCTAssertEqual(addCalls, 1)
+
+        // Already a member -> idempotent success with zero addMemberToList write
+        let existingURI = try ATProtocolURI(uriString: "at://\(accountDID)/app.bsky.graph.listitem/existing1")
+        let alreadyMemberEnv = makeTestEnvironment(
+            currentAccountDID: { self.accountDID },
+            fetchListMetadata: { _ in
+                CopilotListMetadataSnapshot(purpose: .appbskygraphdefscuratelist, creatorDID: self.accountDID)
+            },
+            existingListItemURI: { _, _ in existingURI },
+            addMemberToList: { _, _ in addCalls += 1 }
+        )
+        try await CopilotProposalCoordinator.executeConfirmed(
+            .addActorToSpecificList(actorDID: "did:plc:alice", listURI: ownListURI),
+            context: .general,
+            expectedAccountDID: accountDID,
+            verifiedTargets: ["did:plc:alice", ownListURI],
+            environment: alreadyMemberEnv
+        )
+        XCTAssertEqual(addCalls, 1)
+
+        // TOCTOU account switch during existingListItemURI await aborts before addMemberToList
+        var activeDID = accountDID
+        let toctouMemberEnv = makeTestEnvironment(
+            currentAccountDID: { activeDID },
+            fetchListMetadata: { _ in
+                CopilotListMetadataSnapshot(purpose: .appbskygraphdefscuratelist, creatorDID: self.accountDID)
+            },
+            existingListItemURI: { _, _ in
+                activeDID = "did:plc:otherAccount"
+                return nil
+            },
+            addMemberToList: { _, _ in addCalls += 1 }
+        )
+        do {
+            try await CopilotProposalCoordinator.executeConfirmed(
+                .addActorToSpecificList(actorDID: "did:plc:alice", listURI: ownListURI),
+                context: .general,
+                expectedAccountDID: accountDID,
+                verifiedTargets: ["did:plc:alice", ownListURI],
+                environment: toctouMemberEnv
+            )
+            XCTFail("Expected accountChanged after TOCTOU switch during existingListItemURI")
+        } catch let error as CopilotProposalError {
+            XCTAssertEqual(error, .accountChanged)
+        }
         XCTAssertEqual(addCalls, 1)
     }
 
@@ -1094,6 +1141,7 @@ final class CopilotProposalCoordinatorTests: XCTestCase {
         fetchListMetadata: @escaping (ATProtocolURI) async throws -> CopilotListMetadataSnapshot = { _ in
             CopilotListMetadataSnapshot(purpose: .appbskygraphdefscuratelist, creatorDID: "did:plc:self")
         },
+        existingListItemURI: @escaping (String, String) async throws -> ATProtocolURI? = { _, _ in nil },
         addMemberToList: @escaping (String, String) async throws -> Void = { _, _ in }
     ) -> CopilotProposalExecutionEnvironment {
         CopilotProposalExecutionEnvironment(
@@ -1128,6 +1176,7 @@ final class CopilotProposalCoordinatorTests: XCTestCase {
             fetchMutedWords: fetchMutedWords,
             addMutedWord: addMutedWord,
             fetchListMetadata: fetchListMetadata,
+            existingListItemURI: existingListItemURI,
             addMemberToList: addMemberToList,
             saveSmartFilter: { _ in },
             setSmartFilterEnabled: { _, _, _ in true }

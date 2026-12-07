@@ -247,6 +247,38 @@ struct CopilotProposalSecurityTests {
     #expect(ownedInfo.targetID == "did:plc:alice")
     #expect(ownedInfo.secondaryTargetID == l1.id)
     #expect(ownedInfo.provenanceIDs == ["did:plc:alice", l1.id])
+    #expect(ownedInfo.origin == .discoveredInTurn)
+    #expect(ownedInfo.authorDID == "did:plc:alice")
+
+    // Attached profile context + specific list MUST still emit `.discoveredInTurn` so confirmation
+    // bypasses host callbacks that pass empty verifiedTargets.
+    let attachedProfileCtx = CopilotContext.profile(
+      did: "did:plc:alice",
+      handle: "alice.bsky.social",
+      displayName: "Alice"
+    )
+    let attachedListSink = TurnProposalSink()
+    let attachedListTool = ProposeActionTool(
+      context: attachedProfileCtx,
+      accountDID: accountDID,
+      sink: attachedListSink,
+      allowedActions: plan.allowedActions,
+      targetScope: .discoveredAllowed,
+      pinnedTargetHandle: "alice.bsky.social",
+      userPrompt: prompt,
+      entityRegistry: registry
+    )
+    _ = try await attachedListTool.call(arguments: .init(
+      action: "addActorToSpecificList",
+      payload: nil,
+      targetRef: "u1",
+      secondaryTargetRef: "l1",
+      mutedWordTargets: nil,
+      mutedWordActorTarget: nil
+    ))
+    let attachedListInfo = try #require(await attachedListSink.targetInfo)
+    #expect(attachedListInfo.origin == .discoveredInTurn)
+    #expect(attachedListInfo.provenanceIDs == ["did:plc:alice", l1.id])
 
     // Case 2: Non-owned curated list -> degrades to .addActorToList (dedicated sheet)
     let foreignSink = TurnProposalSink()
@@ -430,6 +462,54 @@ struct CopilotProposalSecurityTests {
       mutedWordActorTarget: nil
     ))
     #expect(await flagSink.proposal == nil)
+  }
+
+  @Test(.enabled(if: supported))
+  func proposalTargetInfoPropagatesAuthorDIDAndModerationLabelsForPreFetchConcealment() async throws {
+    guard #available(iOS 26.0, macOS 26.0, *) else { return }
+    let labelerDID = "did:plc:ar7c4by46qjdydhdevvrndac"
+    let label = ComAtprotoLabelDefs.Label(
+      ver: 1,
+      src: try DID(didString: labelerDID),
+      uri: URI(uriString: "did:plc:labeled"),
+      cid: nil,
+      val: "nudity",
+      neg: false,
+      cts: timestamp,
+      exp: nil,
+      sig: nil
+    )
+    let labeledProfile = try AppBskyActorDefs.ProfileView(
+      did: DID(didString: "did:plc:labeled"),
+      handle: Handle(handleString: "labeled.bsky.social"),
+      displayName: "Labeled",
+      avatar: URI(uriString: "https://cdn.bsky.app/img/avatar/plain/did:plc:labeled/bafk@jpeg"),
+      labels: [label]
+    )
+    let registry = AskCatbirdEntityRegistry()
+    let entity = registry.register(profile: labeledProfile)
+    let sink = TurnProposalSink()
+    let tool = ProposeActionTool(
+      context: .general,
+      accountDID: accountDID,
+      sink: sink,
+      allowedActions: ["followActor"],
+      targetScope: .discoveredAllowed,
+      pinnedTargetHandle: "labeled.bsky.social",
+      userPrompt: "Follow @labeled.bsky.social",
+      entityRegistry: registry
+    )
+    _ = try await tool.call(arguments: .init(
+      action: "followActor",
+      payload: nil,
+      targetRef: entity.ref,
+      secondaryTargetRef: nil,
+      mutedWordTargets: nil,
+      mutedWordActorTarget: nil
+    ))
+    let info = try #require(await sink.targetInfo)
+    #expect(info.authorDID == "did:plc:labeled")
+    #expect(info.moderationLabels == [CopilotModerationLabel(src: labelerDID, val: "nudity")])
   }
 
   // MARK: - Fixtures

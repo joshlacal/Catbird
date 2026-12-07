@@ -2394,12 +2394,17 @@ struct ProposeActionTool: Tool {
             } else if case .profile(let did, let handle, let name) = context {
                 if let pinned = pinnedTargetHandle, handle.lowercased() != pinned.lowercased() { return nil }
                 targetActorDID = did
-                info = CopilotProposalTargetInfo(
-                    targetID: did,
-                    displayName: name ?? "@\(handle)",
-                    subtitle: "@\(handle)",
-                    origin: .attachedContext
-                )
+                if let entity = entityRegistry?.entity(forID: did) {
+                    info = makeTargetInfo(entity: entity, origin: .attachedContext)
+                } else {
+                    info = CopilotProposalTargetInfo(
+                        targetID: did,
+                        displayName: name ?? "@\(handle)",
+                        subtitle: "@\(handle)",
+                        authorDID: did,
+                        origin: .attachedContext
+                    )
+                }
             }
             guard let rule = try? SmartFilterRuleCompiler.compileDeterministically(
                 rawText,
@@ -2432,13 +2437,17 @@ struct ProposeActionTool: Tool {
                    listEntity.viewerState?.isCuratedList == true,
                    listEntity.authorDID == accountDID,
                    (try? ATProtocolURI(uriString: listEntity.id))?.authority == accountDID {
+                    // Always mark `.discoveredInTurn` because the target curated list URI was discovered
+                    // in-turn and must execute with full verifiedTargets provenance (never host callback).
                     let info = CopilotProposalTargetInfo(
                         targetID: actor.id,
                         secondaryTargetID: listEntity.id,
                         displayName: actor.title,
                         subtitle: listEntity.title,
                         avatarURL: actor.avatarURL,
-                        origin: origin
+                        authorDID: actor.authorDID ?? actor.id,
+                        moderationLabels: actor.moderationLabels,
+                        origin: .discoveredInTurn
                     )
                     return (.addActorToSpecificList(actorDID: actor.id, listURI: listEntity.id), info)
                 }
@@ -2585,6 +2594,8 @@ struct ProposeActionTool: Tool {
             displayName: entity.title,
             subtitle: entity.subtitle,
             avatarURL: entity.avatarURL,
+            authorDID: entity.authorDID ?? (entity.kind == .profile ? entity.id : nil),
+            moderationLabels: entity.moderationLabels,
             origin: origin
         )
     }
@@ -2601,10 +2612,11 @@ struct ProposeActionTool: Tool {
                     targetID: did,
                     displayName: name ?? "@\(handle)",
                     subtitle: "@\(handle)",
+                    authorDID: did,
                     origin: .attachedContext
                 )
             }
-            return CopilotProposalTargetInfo(targetID: did, displayName: did, origin: .attachedContext)
+            return CopilotProposalTargetInfo(targetID: did, displayName: did, authorDID: did, origin: .attachedContext)
 
         case .likePost(let uri, _), .unlikePost(let uri, _), .repostPost(let uri, _), .unrepostPost(let uri, _),
              .bookmarkPost(let uri, _), .unbookmarkPost(let uri, _), .hidePost(let uri, _), .unhidePost(let uri, _),
@@ -2612,13 +2624,14 @@ struct ProposeActionTool: Tool {
             if let entity = entityRegistry?.entity(forID: uri) {
                 return makeTargetInfo(entity: entity, origin: .attachedContext)
             }
-            if case .post(let postURI, _, _, _, let evidence) = context, postURI == uri {
+            if case .post(let postURI, _, let authorDID, _, let evidence) = context, postURI == uri {
                 let handle = evidence?.selectedPost.authorHandle
                 return CopilotProposalTargetInfo(
                     targetID: uri,
                     displayName: evidence?.selectedPost.authorName ?? handle.map { "@\($0)" } ?? "Post",
                     subtitle: handle.map { "@\($0)" },
                     avatarURL: evidence?.selectedPost.authorAvatarURL,
+                    authorDID: authorDID,
                     origin: .attachedContext
                 )
             }

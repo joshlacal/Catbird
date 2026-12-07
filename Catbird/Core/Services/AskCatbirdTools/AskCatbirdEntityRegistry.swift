@@ -95,7 +95,7 @@ final class AskCatbirdEntityRegistry: Sendable {
       ),
       moderationLabels: allLabels.isEmpty ? nil : allLabels
     )
-    return store(entity, assignedRef: ref)
+    return store(entity, assignedRef: ref, forceThumbnailUpdate: true)
   }
 
   @discardableResult
@@ -335,8 +335,12 @@ final class AskCatbirdEntityRegistry: Sendable {
     for turn in turns {
       for entity in turn.entities ?? [] {
         if entity.kind == .list, entity.viewerState?.isCuratedList != true { continue }
-        let assignedRef: String? = entity.kind == .post ? postRefs.ref(for: entity.id) : nil
-        _ = store(entity, assignedRef: assignedRef)
+        var sanitized = entity
+        if sanitized.moderationLabels?.isEmpty == false {
+          sanitized.thumbnailURL = nil
+        }
+        let assignedRef: String? = sanitized.kind == .post ? postRefs.ref(for: sanitized.id) : nil
+        _ = store(sanitized, assignedRef: assignedRef)
       }
     }
   }
@@ -444,17 +448,36 @@ final class AskCatbirdEntityRegistry: Sendable {
 
   // MARK: - Private Storage & Helpers
 
-  private func store(_ incoming: CopilotEntity, assignedRef: String? = nil) -> CopilotEntity {
+  private func store(
+    _ incoming: CopilotEntity,
+    assignedRef: String? = nil,
+    forceThumbnailUpdate: Bool = false
+  ) -> CopilotEntity {
     state.withLock { state in
       if var existing = state.byID[incoming.id] {
         // Merge richer fields (e.g. ProfileViewDetailed over ProfileViewBasic) while keeping stable ref.
         if existing.cid == nil { existing.cid = incoming.cid }
         if existing.summary == nil { existing.summary = incoming.summary }
         if existing.avatarURL == nil { existing.avatarURL = incoming.avatarURL }
-        if existing.thumbnailURL == nil { existing.thumbnailURL = incoming.thumbnailURL }
         if existing.metrics == nil { existing.metrics = incoming.metrics }
         if existing.viewerState == nil { existing.viewerState = incoming.viewerState }
-        if existing.moderationLabels == nil { existing.moderationLabels = incoming.moderationLabels }
+
+        // Deduplicate-union moderation labels; never drop new labels on merge.
+        let mergedLabels = deduplicatedLabels(
+          (existing.moderationLabels ?? []) + (incoming.moderationLabels ?? [])
+        )
+        existing.moderationLabels = mergedLabels.isEmpty ? nil : mergedLabels
+
+        // Fail closed on thumbnails: any non-empty moderation labels or a fresh PostView
+        // evaluation that concealed media clears any previously stored thumbnailURL.
+        if !mergedLabels.isEmpty {
+          existing.thumbnailURL = nil
+        } else if forceThumbnailUpdate {
+          existing.thumbnailURL = incoming.thumbnailURL
+        } else if existing.thumbnailURL == nil {
+          existing.thumbnailURL = incoming.thumbnailURL
+        }
+
         if let incomingTitle = sanitized(incoming.title, limit: 80),
            existing.title.hasPrefix("@") || existing.title == "Post" {
           existing.title = incomingTitle
@@ -486,6 +509,9 @@ final class AskCatbirdEntityRegistry: Sendable {
       }
 
       var entity = incoming
+      if entity.moderationLabels?.isEmpty == false {
+        entity.thumbnailURL = nil
+      }
       entity.ref = ref
       state.byID[entity.id] = entity
       state.byRef[ref.lowercased()] = entity.id
