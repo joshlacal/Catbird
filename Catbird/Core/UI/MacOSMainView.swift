@@ -152,7 +152,7 @@ struct MacOSMainView: View {
       sceneContext.inspectorOfferedContext = (.bookmarks, nil)
     case .notifications:
       sceneContext.inspectorOfferedContext = (.notifications(filter: nil), nil)
-    case .feed(.timeline), .feed(.list), .search, .profile, .chat, nil:
+    case .feed(.timeline), .feed(.list), .feed(.author), .feed(.likes), .search, .profile, .chat, nil:
       sceneContext.inspectorOfferedContext = nil
     }
   }
