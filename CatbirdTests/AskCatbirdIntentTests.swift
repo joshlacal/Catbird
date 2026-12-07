@@ -116,4 +116,17 @@ struct AskCatbirdIntentTests {
       #expect(CatbirdShortcuts.appShortcuts.count == 10)
     }
   }
+
+  @Test @MainActor func askCatbirdSettingsExposesLastFeedVisitDate() {
+    let suiteName = "AskCatbirdSettingsVisitTest.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let settings = AskCatbirdSettings(defaults: defaults)
+    let did = "did:plc:visit123"
+    #expect(settings.lastFeedVisitDate(for: did) == nil)
+    #expect(settings.lastFeedVisitDate(for: "") == nil)
+    let recorded = Date(timeIntervalSince1970: 1_750_000_000)
+    settings.recordFeedVisit(for: did, at: recorded)
+    #expect(settings.lastFeedVisitDate(for: did) == recorded)
+  }
 }

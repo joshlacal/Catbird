@@ -70,6 +70,13 @@ final class AskCatbirdSettings {
     defaults.set(date.timeIntervalSince1970, forKey: Keys.lastFeedVisit(accountDID))
   }
 
+  func lastFeedVisitDate(for accountDID: String) -> Date? {
+    guard !accountDID.isEmpty else { return nil }
+    let visitKey = Keys.lastFeedVisit(accountDID)
+    guard defaults.object(forKey: visitKey) != nil else { return nil }
+    return Date(timeIntervalSince1970: defaults.double(forKey: visitKey))
+  }
+
   func dismissCatchUp(for accountDID: String, at date: Date = Date()) {
     guard !accountDID.isEmpty else { return }
     defaults.set(date.timeIntervalSince1970, forKey: Keys.lastCatchUpDismissed(accountDID))
@@ -81,9 +88,7 @@ final class AskCatbirdSettings {
           unreadCount >= Self.minimumCatchUpUnreadCount else {
       return false
     }
-    let visitKey = Keys.lastFeedVisit(accountDID)
-    guard defaults.object(forKey: visitKey) != nil else { return false }
-    let lastVisit = Date(timeIntervalSince1970: defaults.double(forKey: visitKey))
+    guard let lastVisit = lastFeedVisitDate(for: accountDID) else { return false }
     guard now.timeIntervalSince(lastVisit) >= Self.minimumCatchUpAbsenceInterval else {
       return false
     }
