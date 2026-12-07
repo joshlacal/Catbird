@@ -9,11 +9,11 @@ struct AskCatbirdRoutePicker: View {
   var body: some View {
     Menu {
       Picker("Model", selection: $route) {
-        Label("On Device", systemImage: "iphone")
-          .tag(CopilotModelRoute.onDevice)
         Label("Private Cloud Compute", systemImage: "lock.icloud")
           .tag(CopilotModelRoute.privateCloudCompute)
           .selectionDisabled(cloudStatus?.isSelectable != true)
+        Label("On Device", systemImage: "iphone")
+          .tag(CopilotModelRoute.onDevice)
       }
       .pickerStyle(.inline)
 
@@ -37,7 +37,7 @@ struct AskCatbirdRoutePicker: View {
       return String(localized: "Checking Private Cloud Compute…", comment: "Ask Catbird route picker: status loading.")
     }
     return String(
-      localized: "On Device keeps everything on this device. Private Cloud Compute uses larger Apple models that can research more deeply; Apple states requests are not stored or made accessible to Apple.",
+      localized: "Private Cloud Compute is the default when available and uses larger Apple models for deeper research; Apple states requests are not stored or accessible to Apple. On Device runs privately on this device and works offline.",
       comment: "Ask Catbird route picker explanation."
     )
   }

@@ -8,23 +8,32 @@ struct CatbirdCopilotSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let context: CopilotContext
+    let contextPreview: AskCatbirdContextPreview?
     let imageModerationSource: CopilotImageModerationSource?
     var onConfirmedAction: ((CopilotProposal) async throws -> Void)?
     var onDedicatedAction: ((CopilotProposal) -> Void)?
 
+    @State private var activeContext: CopilotContext
+    @State private var activeContextPreview: AskCatbirdContextPreview?
     @State private var conversationID: UUID = UUID()
     @State private var conversationAccountDID: String = ""
     @State private var turns: [CopilotStoredTurn] = []
     @State private var prompt: String = ""
+    @State private var composerFocusRequestID: Int = 0
     @State private var isResponding: Bool = false
     @State private var activeStreamTask: Task<Void, Never>?
     @State private var streamingUserTurnID: UUID?
     @State private var streamingAssistantTurnID: UUID?
+    @State private var activeToolActivities: [CopilotToolActivity] = []
+    @State private var activeSubmittedPrompt: String?
+    @State private var activeSelectedImageID: String?
+    @State private var lastRecoveryState: CopilotTurnRecoveryState?
     @State private var isExecutingProposal: Bool = false
     @State private var errorMessage: String?
     @State private var contextTrimmedNotice: String?
-    @State private var route: CopilotModelRoute = .onDevice
+    @State private var routePreferenceRevision: Int = 0
     @State private var cloudStatus: CopilotCloudStatus?
+    @State private var cloudStatusTask: Task<CopilotCloudStatus, Never>?
     @State private var confirmingClearAll: Bool = false
     @State private var exactContextConversations: [CopilotConversation] = []
     @State private var navigationPath = NavigationPath()
@@ -39,24 +48,29 @@ struct CatbirdCopilotSheet: View {
 
     init(
         context: CopilotContext,
+        contextPreview: AskCatbirdContextPreview? = nil,
         imageModerationSource: CopilotImageModerationSource? = nil,
         onConfirmedAction: ((CopilotProposal) async throws -> Void)? = nil,
         onDedicatedAction: ((CopilotProposal) -> Void)? = nil
     ) {
         self.context = context
+        self.contextPreview = contextPreview
         self.imageModerationSource = imageModerationSource
         self.onConfirmedAction = onConfirmedAction
         self.onDedicatedAction = onDedicatedAction
+        self._activeContext = State(initialValue: context)
+        self._activeContextPreview = State(initialValue: contextPreview)
     }
 
     private var hasUnresolvedProposal: Bool {
         turns.contains { $0.proposal != nil }
     }
 
-    /// The model the next turn uses. A stored Private Cloud Compute choice applies
-    /// only while it is selectable; the picker shows why when it is not.
+    /// The model the next turn uses. Private Cloud Compute is the default when selectable;
+    /// explicit On Device preferences persist per account.
     private var effectiveRoute: CopilotModelRoute {
-        route == .privateCloudCompute && cloudStatus?.isSelectable == true ? .privateCloudCompute : .onDevice
+        _ = routePreferenceRevision
+        return CopilotRoutePreference().resolvedRoute(for: conversationAccountDID, cloudStatus: cloudStatus)
     }
 
     private var routeSelection: Binding<CopilotModelRoute> {
@@ -64,28 +78,97 @@ struct CatbirdCopilotSheet: View {
             get: { effectiveRoute },
             set: { newRoute in
                 guard newRoute == .onDevice || cloudStatus?.isSelectable == true else { return }
-                route = newRoute
                 CopilotRoutePreference().setRoute(newRoute, for: conversationAccountDID)
+                routePreferenceRevision &+= 1
             }
         )
     }
 
+    private var upgradeableTurnID: UUID? {
+        guard !isResponding, !hasUnresolvedProposal, cloudStatus?.isSelectable == true else { return nil }
+        guard let assistantIndex = turns.lastIndex(where: { $0.role == .assistant }),
+              assistantIndex > 0 else { return nil }
+        let assistantTurn = turns[assistantIndex]
+        guard assistantTurn.id != streamingAssistantTurnID,
+              !assistantTurn.text.isEmpty,
+              assistantTurn.route == .onDevice else { return nil }
+        let userTurn = turns[assistantIndex - 1]
+        guard userTurn.role == .user,
+              userTurn.selectedImageID == nil,
+              !userTurn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return assistantTurn.id
+    }
+
+    private var latestFollowUpSuggestions: [String] {
+        guard !isResponding, !hasUnresolvedProposal else { return [] }
+        guard let assistantIndex = turns.lastIndex(where: { $0.role == .assistant }),
+              assistantIndex > 0 else { return [] }
+        let assistantTurn = turns[assistantIndex]
+        guard assistantTurn.id != streamingAssistantTurnID,
+              !assistantTurn.text.isEmpty else { return [] }
+        let userTurn = turns[assistantIndex - 1]
+        guard userTurn.role == .user else { return [] }
+        let skill = CopilotTurnPlan.make(prompt: userTurn.text, context: activeContext).skill
+        return AskCatbirdFollowUpPlanner.suggestions(
+            context: activeContext,
+            skill: skill,
+            sources: assistantTurn.sources ?? [],
+            hasProposal: assistantTurn.proposal != nil
+        )
+    }
+
+    @MainActor
+    private func startCloudStatusRefresh() {
+        cloudStatusTask?.cancel()
+        let task = Task { await CopilotCloudStatus.current() }
+        cloudStatusTask = task
+        Task { @MainActor in
+            let status = await task.value
+            guard !Task.isCancelled, cloudStatusTask == task else { return }
+            cloudStatus = status
+            cloudStatusTask = nil
+        }
+    }
+
     @MainActor
     private func refreshCloudStatus() async {
-        cloudStatus = await CopilotCloudStatus.current()
+        cloudStatusTask?.cancel()
+        let task = Task { await CopilotCloudStatus.current() }
+        cloudStatusTask = task
+        let status = await task.value
+        guard !Task.isCancelled else { return }
+        cloudStatus = status
+        if cloudStatusTask == task {
+            cloudStatusTask = nil
+        }
     }
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 AskCatbirdTranscript(
-                    context: context,
+                    context: activeContext,
+                    contextPreview: activeContextPreview,
                     turns: turns,
                     streamingTurnID: streamingAssistantTurnID,
+                    liveActivities: activeToolActivities,
                     unavailableMessage: unavailableMessage,
+                    upgradeableTurnID: upgradeableTurnID,
+                    latestFollowUpSuggestions: latestFollowUpSuggestions,
                     onRetry: refreshAvailability,
-                    onSuggestion: { prompt = $0 },
+                    onSuggestion: { suggestion in
+                        prompt = suggestion
+                        composerFocusRequestID &+= 1
+                    },
+                    onStarter: handleStarter,
                     onSource: routeSource,
+                    onCopy: copyAnswerText,
+                    onQuoteInPost: quoteAnswerInNewPost,
+                    onUpgradeToPCC: { Task { await upgradeLatestTurnToPCC() } },
+                    onFollowUp: { followUp in
+                        PlatformHaptics.selection()
+                        Task { await send(promptText: followUp) }
+                    },
                     isComposerFocused: isComposerFocused
                 ) { turn in
                     if let proposal = turn.proposal {
@@ -106,9 +189,45 @@ struct CatbirdCopilotSheet: View {
                 }
 
                 if let errorMessage {
-                    noticeBanner(text: errorMessage, icon: "exclamationmark.triangle.fill", tone: .danger) {
-                        self.errorMessage = nil
-                    }
+                    AskCatbirdNotice(
+                        text: errorMessage,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .danger,
+                        onDismiss: {
+                            self.errorMessage = nil
+                            self.lastRecoveryState = nil
+                        },
+                        actions: {
+                            if let recovery = lastRecoveryState, recovery.canRetry {
+                                HStack(spacing: Space.sm) {
+                                    Button("Try Again") {
+                                        Task {
+                                            await send(
+                                                promptText: recovery.submittedPrompt,
+                                                overrideImageID: recovery.selectedImageID
+                                            )
+                                        }
+                                    }
+                                    .buttonStyle(.catbird(.tonal, size: .sm))
+                                    .disabled(isResponding)
+
+                                    if recovery.canRetryOnDevice {
+                                        Button("Retry On Device") {
+                                            Task {
+                                                await send(
+                                                    promptText: recovery.submittedPrompt,
+                                                    routeOverride: .onDevice,
+                                                    overrideImageID: recovery.selectedImageID
+                                                )
+                                            }
+                                        }
+                                        .buttonStyle(.catbird(.quiet, size: .sm))
+                                        .disabled(isResponding)
+                                    }
+                                }
+                            }
+                        }
+                    )
                 }
 
                 if effectiveRoute == .privateCloudCompute, let cloudStatus, cloudStatus.quota != .available {
@@ -123,7 +242,7 @@ struct CatbirdCopilotSheet: View {
                     )
                 }
 
-                if !context.imageCandidates.isEmpty {
+                if !activeContext.imageCandidates.isEmpty {
                     CopilotImageModerationNotice(snapshot: imageModerationSnapshot,
                         reveal: effectiveImageReveal, onReveal: revealImages, onHide: hideImages)
                 }
@@ -133,11 +252,13 @@ struct CatbirdCopilotSheet: View {
                     selectedImageID: $selectedImageID,
                     candidates: permittedImageCandidates,
                     imageUnavailableReason: imageUnavailableReason,
+                    effectiveRoute: effectiveRoute,
+                    focusRequestID: composerFocusRequestID,
                     isResponding: isResponding,
                     isDisabled: hasUnresolvedProposal || unavailableMessage != nil,
                     hasUnresolvedProposal: hasUnresolvedProposal,
                     onSend: { Task { await send(promptText: prompt) } },
-                    onStop: stopGeneration,
+                    onStop: { stopGeneration(restorePrompt: true) },
                     onFocusChanged: { isComposerFocused = $0 }
                 )
             }
@@ -168,15 +289,18 @@ struct CatbirdCopilotSheet: View {
             .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
                 clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
                 refreshAvailability()
-                stopGeneration()
+                stopGeneration(restorePrompt: false)
+                activeContext = context
+                activeContextPreview = contextPreview
                 prompt = ""
                 selectedImageID = nil
+                lastRecoveryState = nil
                 let did = appState.userDID
                 conversationID = UUID()
                 conversationAccountDID = did
-                route = CopilotRoutePreference().route(for: did)
-                await refreshCloudStatus()
-                historySession.activate(accountDID: did, context: context, conversationID: conversationID)
+                routePreferenceRevision &+= 1
+                startCloudStatusRefresh()
+                historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
                 turns = []
                 isExecutingProposal = false
                 exactContextConversations = []
@@ -192,9 +316,11 @@ struct CatbirdCopilotSheet: View {
                 hideImages()
             }
             .onDisappear {
+                cloudStatusTask?.cancel()
+                cloudStatusTask = nil
                 imageRevealSession.hide()
                 historySession.invalidate()
-                stopGeneration()
+                stopGeneration(restorePrompt: false)
             }
             .confirmationDialog(
                 "Clear All Ask Catbird History?",
@@ -213,7 +339,7 @@ struct CatbirdCopilotSheet: View {
 
     @MainActor
     private var imageModerationSnapshot: CopilotImageModerationSnapshot? {
-        imageModerationSource?.read(context, appState.userDID)
+        imageModerationSource?.read(activeContext, appState.userDID)
     }
 
     private var effectiveImageReveal: ModerationRevealState {
@@ -222,7 +348,7 @@ struct CatbirdCopilotSheet: View {
 
     private var permittedImageCandidates: [CopilotImageCandidate] {
         guard imageModerationSnapshot?.allows(effectiveImageReveal) == true else { return [] }
-        return context.imageCandidates
+        return activeContext.imageCandidates
     }
 
     private func revealImages() {
@@ -235,7 +361,7 @@ struct CatbirdCopilotSheet: View {
         imageRevealSession.hide()
         selectedImageID = nil
         if turns.contains(where: { $0.id == streamingUserTurnID && $0.selectedImageID != nil }) {
-            stopGeneration()
+            stopGeneration(restorePrompt: false)
         }
     }
 
@@ -301,7 +427,7 @@ struct CatbirdCopilotSheet: View {
 
     private func proposalCard(proposal: CopilotProposal, forTurnID turnID: UUID) -> some View {
         AskCatbirdProposalCard(
-            confirmation: CopilotProposalCoordinator.confirmationText(for: proposal, context: context),
+            confirmation: CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext),
             isDedicatedFlow: proposal.disposition == .dedicatedFlow,
             isDisabled: isExecutingProposal || isResponding,
             onConfirm: {
@@ -319,10 +445,50 @@ struct CatbirdCopilotSheet: View {
         AskCatbirdNotice(text: text, icon: icon, tone: tone, onDismiss: onDismiss)
     }
 
+    private func handleStarter(_ starter: AskCatbirdStarterPrompt) {
+        if starter.sendsImmediately {
+            PlatformHaptics.selection()
+            Task { await send(promptText: starter.text) }
+        } else {
+            prompt = starter.text
+            composerFocusRequestID &+= 1
+        }
+    }
+
+    private func copyAnswerText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        PlatformApplication.copyToClipboard(trimmed)
+        PlatformHaptics.selection()
+        appState.toastManager.show(ToastItem(message: "Copied answer", icon: "doc.on.doc"))
+    }
+
+    private func quoteAnswerInNewPost(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let excerpt = String(trimmed.prefix(280))
+        sceneContext.presentPostComposer(initialText: excerpt)
+        dismiss()
+    }
+
+    @MainActor
+    private func upgradeLatestTurnToPCC() async {
+        guard let targetID = upgradeableTurnID,
+              let assistantIndex = turns.firstIndex(where: { $0.id == targetID }),
+              assistantIndex > 0 else { return }
+        let userTurn = turns[assistantIndex - 1]
+        guard userTurn.role == .user, userTurn.selectedImageID == nil else { return }
+        await send(promptText: userTurn.text, routeOverride: .privateCloudCompute)
+    }
+
     // MARK: - Actions
 
     @MainActor
-    private func send(promptText: String) async {
+    private func send(
+        promptText: String,
+        routeOverride: CopilotModelRoute? = nil,
+        overrideImageID: String? = nil
+    ) async {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isResponding, !hasUnresolvedProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
@@ -336,32 +502,70 @@ struct CatbirdCopilotSheet: View {
             return
         }
 
+        let targetConversationID = conversationID
+        let accountDID = conversationAccountDID
+        let currentContext = activeContext
+        let currentClient = appState.atProtoClient
+        let clientID = currentClient.map(ObjectIdentifier.init)
+        let chosenImageID = overrideImageID ?? selectedImageID
+
+        isResponding = true
+        errorMessage = nil
+        successMessage = nil
+        contextTrimmedNotice = nil
+        lastRecoveryState = nil
+        activeToolActivities = []
+
+        if cloudStatus == nil, routeOverride == nil, chosenImageID == nil {
+            let pendingTask = cloudStatusTask ?? Task { await CopilotCloudStatus.current() }
+            cloudStatusTask = pendingTask
+            if let fetched = await CopilotTurnRecoveryHelper.awaitBoundedCloudStatus(
+                timeout: .milliseconds(1_500),
+                fetch: { await pendingTask.value }
+            ) {
+                cloudStatus = fetched
+                if cloudStatusTask == pendingTask {
+                    cloudStatusTask = nil
+                }
+            }
+        }
+
+        guard !Task.isCancelled,
+              targetConversationID == conversationID,
+              accountDID == appState.userDID,
+              currentContext == activeContext,
+              clientID == appState.atProtoClient.map(ObjectIdentifier.init),
+              !hasUnresolvedProposal else {
+            isResponding = false
+            return
+        }
+
+        let chosenRoute = CopilotTurnRecoveryHelper.effectiveRouteForTurn(
+            accountDID: accountDID,
+            preference: CopilotRoutePreference(),
+            cloudStatus: cloudStatus,
+            routeOverride: routeOverride,
+            selectedImageID: chosenImageID
+        )
+
         let priorHistory = turns
-        let chosenImageID = selectedImageID
         let imageAuthorization = imageModerationSource?.authorization(
             snapshot: imageModerationSnapshot, revealSession: imageRevealSession) ?? .denied
         let userTurn = CopilotStoredTurn(id: UUID(), role: .user, text: trimmed,
             createdAt: Date(), selectedImageID: chosenImageID)
         prompt = ""
         selectedImageID = nil
+        activeSubmittedPrompt = trimmed
+        activeSelectedImageID = chosenImageID
+
         let assistantTurnID = UUID()
-        let emptyAssistantTurn = CopilotStoredTurn(id: assistantTurnID, role: .assistant, text: "", createdAt: Date(), route: chosenImageID == nil ? effectiveRoute : .onDevice)
+        let emptyAssistantTurn = CopilotStoredTurn(id: assistantTurnID, role: .assistant, text: "", createdAt: Date(), route: chosenRoute)
 
         turns.append(userTurn)
         turns.append(emptyAssistantTurn)
 
         streamingUserTurnID = userTurn.id
         streamingAssistantTurnID = assistantTurnID
-        isResponding = true
-        errorMessage = nil
-        successMessage = nil
-        contextTrimmedNotice = nil
-        let targetConversationID = conversationID
-        let accountDID = conversationAccountDID
-        let chosenRoute = effectiveRoute
-        let currentContext = context
-        let currentClient = appState.atProtoClient
-        let clientID = currentClient.map(ObjectIdentifier.init)
 
         activeStreamTask = Task { @MainActor in
             #if canImport(FoundationModels)
@@ -388,14 +592,14 @@ struct CatbirdCopilotSheet: View {
                     for try await event in stream {
                         guard !Task.isCancelled else { break }
                         if chosenImageID != nil && !imageAuthorization.permits(currentContext, accountDID) {
-                            stopGeneration()
+                            stopGeneration(restorePrompt: false)
                             break
                         }
                         guard streamingAssistantTurnID == assistantTurnID,
-                            targetConversationID == conversationID, currentContext == context else { break }
+                            targetConversationID == conversationID, currentContext == activeContext else { break }
                         guard accountDID == appState.userDID,
                             clientID == appState.atProtoClient.map(ObjectIdentifier.init) else {
-                            stopGeneration()
+                            stopGeneration(restorePrompt: false)
                             break
                         }
                         guard let turnIndex = turns.firstIndex(where: { $0.id == assistantTurnID }) else { break }
@@ -417,6 +621,8 @@ struct CatbirdCopilotSheet: View {
                             turns[turnIndex].proposal = nil
                             turns[turnIndex].evidence = nil
                             turns[turnIndex].proposalOutcome = nil
+                            turns[turnIndex].researchSteps = nil
+                            activeToolActivities = []
 
                         case .source(let source):
                             if !deltaBuffer.isEmpty {
@@ -457,8 +663,21 @@ struct CatbirdCopilotSheet: View {
                         case .contextTrimmed(let trim):
                             contextTrimmedNotice = trim.notice
 
-                        case .toolActivity:
-                            break
+                        case .toolActivity(let activity):
+                            if let existingIndex = activeToolActivities.firstIndex(where: { $0.id == activity.id }) {
+                                activeToolActivities[existingIndex] = activity
+                            } else {
+                                activeToolActivities.append(activity)
+                            }
+                            if activity.phase != .started {
+                                var persisted = turns[turnIndex].researchSteps ?? []
+                                if let existingIndex = persisted.firstIndex(where: { $0.id == activity.id }) {
+                                    persisted[existingIndex] = activity
+                                } else if persisted.count < 10 {
+                                    persisted.append(activity)
+                                }
+                                turns[turnIndex].researchSteps = persisted
+                            }
 
                         case .completed:
                             if !deltaBuffer.isEmpty {
@@ -469,6 +688,10 @@ struct CatbirdCopilotSheet: View {
                             activeStreamTask = nil
                             streamingAssistantTurnID = nil
                             streamingUserTurnID = nil
+                            activeToolActivities = []
+                            activeSubmittedPrompt = nil
+                            activeSelectedImageID = nil
+                            lastRecoveryState = nil
                             await persistCurrentConversation()
                             if turns.first(where: { $0.id == assistantTurnID })?.route == .privateCloudCompute {
                                 await refreshCloudStatus()
@@ -482,6 +705,17 @@ struct CatbirdCopilotSheet: View {
                             removeInFlightTurnPair()
                             isResponding = false
                             activeStreamTask = nil
+                            activeToolActivities = []
+                            activeSubmittedPrompt = nil
+                            activeSelectedImageID = nil
+                            prompt = CopilotTurnRecoveryHelper.restoredPrompt(submitted: trimmed, currentComposerText: prompt)
+                            if selectedImageID == nil { selectedImageID = chosenImageID }
+                            lastRecoveryState = CopilotTurnRecoveryHelper.recoveryState(
+                                submittedPrompt: trimmed,
+                                attemptedRoute: chosenRoute,
+                                error: nil,
+                                selectedImageID: chosenImageID
+                            )
                             errorMessage = failure
                         }
                     }
@@ -494,7 +728,18 @@ struct CatbirdCopilotSheet: View {
                         removeInFlightTurnPair()
                         isResponding = false
                         activeStreamTask = nil
+                        activeToolActivities = []
+                        activeSubmittedPrompt = nil
+                        activeSelectedImageID = nil
                         if !Task.isCancelled {
+                            prompt = CopilotTurnRecoveryHelper.restoredPrompt(submitted: trimmed, currentComposerText: prompt)
+                            if selectedImageID == nil { selectedImageID = chosenImageID }
+                            lastRecoveryState = CopilotTurnRecoveryHelper.recoveryState(
+                                submittedPrompt: trimmed,
+                                attemptedRoute: chosenRoute,
+                                error: error,
+                                selectedImageID: chosenImageID
+                            )
                             errorMessage = error.localizedDescription
                             if error is CopilotCloudTurnError || error is CopilotCloudUnavailableError {
                                 await refreshCloudStatus()
@@ -506,12 +751,20 @@ struct CatbirdCopilotSheet: View {
                 removeInFlightTurnPair()
                 isResponding = false
                 activeStreamTask = nil
+                activeToolActivities = []
+                activeSubmittedPrompt = nil
+                activeSelectedImageID = nil
+                prompt = CopilotTurnRecoveryHelper.restoredPrompt(submitted: trimmed, currentComposerText: prompt)
                 errorMessage = "Ask Catbird requires iOS 26 or later."
             }
             #else
             removeInFlightTurnPair()
             isResponding = false
             activeStreamTask = nil
+            activeToolActivities = []
+            activeSubmittedPrompt = nil
+            activeSelectedImageID = nil
+            prompt = CopilotTurnRecoveryHelper.restoredPrompt(submitted: trimmed, currentComposerText: prompt)
             errorMessage = "Ask Catbird isn’t available on this device."
             #endif
         }
@@ -534,7 +787,7 @@ struct CatbirdCopilotSheet: View {
         do {
             try CopilotProposalCoordinator.validate(
                 proposal,
-                context: context,
+                context: activeContext,
                 expectedAccountDID: conversationAccountDID,
                 currentAccountDID: appState.userDID
             )
@@ -543,16 +796,16 @@ struct CatbirdCopilotSheet: View {
             } else {
                 try await CopilotProposalCoordinator.executeConfirmed(
                     proposal,
-                    context: context,
+                    context: activeContext,
                     expectedAccountDID: conversationAccountDID,
                     appState: appState
                 )
             }
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            successMessage = "Action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: context))"
+            successMessage = "Action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext))"
             if let idx = turns.firstIndex(where: { $0.id == turnID }) {
                 turns[idx].proposal = nil
-                turns[idx].proposalOutcome = "Confirmed action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: context))"
+                turns[idx].proposalOutcome = "Confirmed action completed: \(CopilotProposalCoordinator.confirmationText(for: proposal, context: activeContext))"
                 await persistCurrentConversation()
             }
         } catch {
@@ -574,7 +827,7 @@ struct CatbirdCopilotSheet: View {
         do {
             try CopilotProposalCoordinator.validate(
                 proposal,
-                context: context,
+                context: activeContext,
                 expectedAccountDID: conversationAccountDID,
                 currentAccountDID: appState.userDID
             )
@@ -604,11 +857,20 @@ struct CatbirdCopilotSheet: View {
     }
 
     @MainActor
-    private func stopGeneration() {
+    private func stopGeneration(restorePrompt: Bool = false) {
+        let submitted = activeSubmittedPrompt
+        let submittedImageID = activeSelectedImageID
         activeStreamTask?.cancel()
         activeStreamTask = nil
         removeInFlightTurnPair()
+        activeToolActivities = []
+        activeSubmittedPrompt = nil
+        activeSelectedImageID = nil
         isResponding = false
+        if restorePrompt, let submitted {
+            prompt = CopilotTurnRecoveryHelper.restoredPrompt(submitted: submitted, currentComposerText: prompt)
+            if selectedImageID == nil { selectedImageID = submittedImageID }
+        }
     }
 
     @MainActor
@@ -668,12 +930,13 @@ struct CatbirdCopilotSheet: View {
     }
 
     private func startNewChat() {
-        stopGeneration()
+        stopGeneration(restorePrompt: false)
         prompt = ""
         selectedImageID = nil
+        lastRecoveryState = nil
         conversationID = UUID()
         conversationAccountDID = appState.userDID
-        historySession.activate(accountDID: conversationAccountDID, context: context, conversationID: conversationID)
+        historySession.activate(accountDID: conversationAccountDID, context: activeContext, conversationID: conversationID)
         turns = []
         isExecutingProposal = false
         errorMessage = nil
@@ -685,27 +948,28 @@ struct CatbirdCopilotSheet: View {
     private func loadConversation(_ conversation: CopilotConversation) async {
         guard !Task.isCancelled, activeHistoryIdentity != nil else { return }
         guard conversation.accountDID == appState.userDID, conversation.accountDID == conversationAccountDID,
-            conversation.context.matchesHistoryContext(context) else {
+            conversation.context.matchesHistoryContext(activeContext) else {
             errorMessage = String(localized: "Cannot load conversation from a different account.", comment: "Error when loading an Ask Catbird conversation belonging to another account.")
             return
         }
-        stopGeneration()
+        stopGeneration(restorePrompt: false)
         prompt = ""
         selectedImageID = nil
+        lastRecoveryState = nil
         conversationID = conversation.id
         conversationAccountDID = conversation.accountDID
-        historySession.activate(accountDID: conversation.accountDID, context: context, conversationID: conversation.id)
+        historySession.activate(accountDID: conversation.accountDID, context: activeContext, conversationID: conversation.id)
         turns = conversation.turns
         isExecutingProposal = false
         errorMessage = nil
         successMessage = nil
         contextTrimmedNotice = nil
 
-        if conversation.context != context && conversation.context.matchesHistoryContext(context) {
+        if conversation.context != activeContext && conversation.context.matchesHistoryContext(activeContext) {
             let migrated = CopilotConversation(
                 id: conversation.id,
                 accountDID: conversation.accountDID,
-                context: context,
+                context: activeContext,
                 turns: conversation.turns,
                 updatedAt: conversation.updatedAt
             )
@@ -716,7 +980,7 @@ struct CatbirdCopilotSheet: View {
 
     private var activeHistoryIdentity: AskCatbirdHistorySession.Identity? {
         guard let identity = historySession.current,
-            identity.context == context, identity.conversationID == conversationID,
+            identity.context == activeContext, identity.conversationID == conversationID,
             identity.accountDID == conversationAccountDID,
             historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return nil }
         return identity
@@ -742,14 +1006,14 @@ struct CatbirdCopilotSheet: View {
     @MainActor
     private func deleteCurrentConversation() async {
         guard let identity = activeHistoryIdentity else { return }
-        stopGeneration()
+        stopGeneration(restorePrompt: false)
         await performHistory(.delete, identity: identity)
     }
 
     @MainActor
     private func clearAllHistory() async {
         guard let identity = activeHistoryIdentity else { return }
-        stopGeneration()
+        stopGeneration(restorePrompt: false)
         await performHistory(.clear, identity: identity)
     }
 
@@ -786,7 +1050,7 @@ struct CatbirdCopilotSheet: View {
         let conversation = CopilotConversation(
             id: conversationID,
             accountDID: conversationAccountDID,
-            context: context,
+            context: activeContext,
             turns: turns,
             updatedAt: Date()
         )

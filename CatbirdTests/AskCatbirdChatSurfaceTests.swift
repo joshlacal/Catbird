@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import Catbird
+
+@Suite("Ask Catbird Chat Surface Tests")
+@MainActor
+struct AskCatbirdChatSurfaceTests {
+  @Test("Every CopilotContext case produces a specific header title and symbol")
+  func richContextHeadersNeverUseGenericFallback() {
+    let postURI = "at://did:plc:alice/app.bsky.feed.post/1"
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/did:plc:alice/cid@jpeg")
+    let evidence = CopilotPostEvidence(
+      selectedPost: CopilotPostEvidence.Post(
+        uri: postURI,
+        cid: "cid1",
+        authorDID: "did:plc:alice",
+        authorHandle: "alice.bsky.social",
+        authorName: "Alice",
+        text: "Hello world",
+        authorAvatarURL: avatarURL
+      ),
+      quotedPosts: [],
+      coverage: []
+    )
+
+    let cases: [(CopilotContext, AskCatbirdContextPreview?, String, String)] = [
+      (.post(uri: postURI, cid: "cid1", authorDID: "did:plc:alice", text: "Hello world", evidence: evidence), nil, "Selected post", "text.bubble"),
+      (.thread(anchorURI: postURI), AskCatbirdContextPreview(subtitle: "@alice.bsky.social", excerpt: "Root post", countLabel: "24 replies"), "Thread", "bubble.left.and.bubble.right"),
+      (.profile(did: "did:plc:alice", handle: "alice.bsky.social", displayName: "Alice"), AskCatbirdContextPreview(avatarURL: avatarURL, excerpt: "Protocol engineer"), "Profile", "person.crop.circle"),
+      (.feed(uri: "at://did:plc:creator/app.bsky.feed.generator/dev", name: "ATProto Dev"), AskCatbirdContextPreview(subtitle: "by @pfrazee.com", excerpt: "Protocol updates"), "Feed", "number"),
+      (.topic(name: "Swift 6", description: "Concurrency updates", link: "/topic/swift"), nil, "Trending topic", "flame"),
+      (.search(query: "atproto sync"), nil, "Search", "magnifyingglass"),
+      (.smartFilter(id: UUID(), name: "Calm Home"), AskCatbirdContextPreview(badgeText: "Active"), "Smart filter", "line.3.horizontal.decrease.circle")
+    ]
+
+    for (context, preview, expectedTitle, expectedSymbol) in cases {
+      let presentation = AskCatbirdContextPresentation(context: context, preview: preview)
+      #expect(presentation.title == expectedTitle)
+      #expect(presentation.symbol == expectedSymbol)
+      #expect(presentation.title != "Selected context")
+      #expect(presentation.symbol != "scope")
+    }
+
+    let postPresentation = AskCatbirdContextPresentation(
+      context: .post(uri: postURI, cid: "cid1", authorDID: "did:plc:alice", text: "Hello world", evidence: evidence)
+    )
+    #expect(postPresentation.avatarURL == avatarURL)
+  }
+
+  @Test("Starter prompts distinguish immediate-send questions from fill-in prompts")
+  func starterPromptsImmediateVsFillIn() {
+    let promptA = AskCatbirdStarterPrompt("Explain this thread")
+    let promptB = AskCatbirdStarterPrompt("Help me draft a reply…")
+    #expect(promptA.sendsImmediately)
+    #expect(!promptB.sendsImmediately)
+
+    let postStarters = AskCatbirdStarterPrompt.defaults(for: .thread(anchorURI: "at://did:plc:a/app.bsky.feed.post/1"))
+    #expect((2...4).contains(postStarters.count))
+    #expect(postStarters.contains { $0.sendsImmediately })
+    #expect(postStarters.contains { !$0.sendsImmediately })
+  }
+
+  @Test("Recovery helper restores prompt only when composer is empty and offers on-device retry only for PCC failures")
+  func recoveryHelperRestoresPromptAndPreservesRoutePreference() {
+    #expect(
+      CopilotTurnRecoveryHelper.restoredPrompt(submitted: "What happened here?", currentComposerText: "")
+        == "What happened here?"
+    )
+    #expect(
+      CopilotTurnRecoveryHelper.restoredPrompt(submitted: "What happened here?", currentComposerText: "   \n ")
+        == "What happened here?"
+    )
+    #expect(
+      CopilotTurnRecoveryHelper.restoredPrompt(submitted: "Old prompt", currentComposerText: "New typed prompt")
+        == "New typed prompt"
+    )
+
+    let pccNetworkRecovery = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "Summarize this",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.networkFailure,
+      selectedImageID: nil
+    )
+    #expect(pccNetworkRecovery.canRetry)
+    #expect(pccNetworkRecovery.canRetryOnDevice)
+
+    let pccQuotaRecovery = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "Summarize this",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.quotaReached(resetDate: nil),
+      selectedImageID: nil
+    )
+    #expect(pccQuotaRecovery.canRetry)
+    #expect(pccQuotaRecovery.canRetryOnDevice)
+
+    let onDeviceRecovery = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "Summarize this",
+      attemptedRoute: .onDevice,
+      error: CopilotCloudTurnError.networkFailure,
+      selectedImageID: nil
+    )
+    #expect(onDeviceRecovery.canRetry)
+    #expect(!onDeviceRecovery.canRetryOnDevice)
+
+    // Verify per-turn route override never mutates CopilotRoutePreference.
+    let suite = UserDefaults(suiteName: "AskCatbirdChatSurfaceTests.\(UUID())")!
+    let preference = CopilotRoutePreference(defaults: suite)
+    let selectable = CopilotCloudStatus(unavailableReason: nil, quota: .available, canRequestMoreQuota: false)
+    let effectiveOverride = CopilotTurnRecoveryHelper.effectiveRouteForTurn(
+      accountDID: "did:plc:alice",
+      preference: preference,
+      cloudStatus: selectable,
+      routeOverride: .onDevice,
+      selectedImageID: nil
+    )
+    #expect(effectiveOverride == .onDevice)
+    #expect(preference.storedRoute(for: "did:plc:alice") == nil)
+    #expect(preference.resolvedRoute(for: "did:plc:alice", cloudStatus: selectable) == .privateCloudCompute)
+  }
+
+  @Test("Bounded cloud status wait times out promptly and returns fetched value when fast")
+  func boundedCloudStatusWait() async {
+    let expected = CopilotCloudStatus(unavailableReason: nil, quota: .available, canRequestMoreQuota: false)
+    let fast = await CopilotTurnRecoveryHelper.awaitBoundedCloudStatus(timeout: .milliseconds(250)) {
+      expected
+    }
+    #expect(fast == expected)
+
+    let start = ContinuousClock.now
+    let timedOut = await CopilotTurnRecoveryHelper.awaitBoundedCloudStatus(timeout: .milliseconds(80)) {
+      try? await Task.sleep(for: .seconds(5))
+      return expected
+    }
+    let elapsed = ContinuousClock.now - start
+    #expect(timedOut == nil)
+    #expect(elapsed < .milliseconds(500))
+  }
+}
