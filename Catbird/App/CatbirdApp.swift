@@ -775,6 +775,7 @@ struct CatbirdApp: App {
             return
           }
           try? await coordinator.resumeFromBackground()
+          _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
           await activeState.loadMLSConversations()
           completionHandler(.newData)
         }
@@ -794,6 +795,7 @@ struct CatbirdApp: App {
             return
           }
           try? await coordinator.resumeFromBackground()
+          _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
           await activeState.loadMLSConversations()
           completionHandler(.newData)
         }
@@ -3131,7 +3133,6 @@ private extension CatbirdApp {
   }
 
   private func handleRefreshKeyPackages(params: [String: String], manager: AppStateManager, logger e2eLogger: Logger) async {
-    _ = params
     guard let appState = manager.lifecycle.appState,
           let coordinator = await appState.getOrOpenMLSCoordinator() else {
       await writeE2EResult(command: "refresh-key-packages", success: false, error: "MLS not initialized")
@@ -3139,8 +3140,24 @@ private extension CatbirdApp {
     }
     do {
       try await coordinator.resumeFromBackground()
+      let requestedTarget: UInt64 = {
+        if let raw = params["maxGeneratedPackages"], let parsed = UInt64(raw), parsed > 0 {
+          return min(parsed, UInt64(MLSKeyPackageReplenishmentPolicy.maxBatchSize))
+        }
+        return MLSKeyPackageReplenishmentPolicy.defaultTargetCount
+      }()
+      let result = try await coordinator.ensureKeyPackagesReplenishedIfNeeded(
+        lowWaterThreshold: requestedTarget,
+        targetCount: requestedTarget,
+        force: true,
+        minimumUploadCountWhenForced: min(UInt32(requestedTarget), 4)
+      )
       await writeE2EResult(command: "refresh-key-packages", success: true, data: [
-        "userDid": appState.userDID
+        "userDid": appState.userDID,
+        "availableBefore": "\(result.availableBefore)",
+        "uploadedCount": "\(result.uploadedCount)",
+        "availableAfter": "\(result.availableAfter)",
+        "availableKeyPackageCount": "\(result.availableAfter)"
       ])
     } catch {
       e2eLogger.error("[E2E] refresh-key-packages failed: \(error.localizedDescription)")
@@ -3176,6 +3193,9 @@ private extension CatbirdApp {
       data["mlsReady"] = "true"
       if let pending = try? await coordinator.isDevicePendingApproval() {
         data["devicePendingApproval"] = pending ? "true" : "false"
+      }
+      if let availableCount = try? await coordinator.availableKeyPackageCount() {
+        data["availableKeyPackageCount"] = "\(availableCount)"
       }
     } else {
       data["mlsReady"] = "false"
@@ -3371,6 +3391,7 @@ extension CatbirdApp.AppDelegate {
         if let appState = AppStateManager.shared.lifecycle.appState,
            let coordinator = await appState.getOrOpenMLSCoordinator() {
           try? await coordinator.resumeFromBackground()
+          _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
         }
         completionHandler()
       }
@@ -3492,6 +3513,7 @@ extension CatbirdApp.AppDelegate {
         if let appState = AppStateManager.shared.lifecycle.appState,
            let coordinator = await appState.getOrOpenMLSCoordinator() {
           try? await coordinator.resumeFromBackground()
+          _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
         }
       }
       completionHandler([])

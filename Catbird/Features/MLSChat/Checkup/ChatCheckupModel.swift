@@ -218,13 +218,17 @@ final class ChatCheckupModel {
     snapshot.backupMessage = backup.heroSubtitle
     snapshot.backupPublicationStalled = backup.status?.directoryPublicationStalled == true
 
-    // Keys for new chats. Coming back from the background is what makes the chat library
-    // check its supply and make more.
+    // Keys for new chats. Top up server-side key packages whenever inventory is below threshold.
     currentItem = .keyPackages
     var keyPackages = await signedKeyPackageCount(coordinator: coordinator) ?? devices.keyPackages
     if let before = keyPackages, before < ChatCheckup.lowKeyPackageCount {
       do {
         try await coordinator.resumeFromBackground()
+        _ = try await coordinator.ensureKeyPackagesReplenishedIfNeeded(
+          lowWaterThreshold: UInt64(ChatCheckup.lowKeyPackageCount),
+          targetCount: MLSKeyPackageReplenishmentPolicy.defaultTargetCount,
+          force: true
+        )
       } catch {
         logger.error("Chat Checkup: refreshing keys failed: \(error.localizedDescription, privacy: .public)")
       }

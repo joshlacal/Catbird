@@ -2446,6 +2446,9 @@ final class AppState {
                 try await coordinator.resumeFromBackground()
                 if isMLSRuntimeAllowed {
                     coordinator.startRealtimeStream()
+                    Task { @MainActor in
+                        _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded()
+                    }
                 }
             } catch {
                 logger.error("MLS: resumeFromBackground failed: \(error.localizedDescription)")
@@ -4935,6 +4938,9 @@ final class AppState {
         await reloadMLSConversations()
         if status.eligible {
             coordinator.startRealtimeStream()
+            Task { @MainActor in
+                _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded()
+            }
         }
         scheduleBlockReconcileIfNeeded()
         logger.info("MLS: Initialized via MLSClientCoordinator")

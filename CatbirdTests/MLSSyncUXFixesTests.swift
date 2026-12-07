@@ -264,4 +264,28 @@ struct MLSSyncUXFixesTests {
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 1, isRateLimited: true) == .seconds(30))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 1, isRateLimited: false) == .seconds(1))
   }
+
+  // MARK: - Bug #7: KeyPackage Replenishment Policy Parity
+
+  @Test("MLSKeyPackageReplenishmentPolicy aligns with ChatCheckup lowKeyPackageCount and E2E refresh targets")
+  func keyPackageReplenishmentPolicyParity() {
+    #expect(MLSKeyPackageReplenishmentPolicy.defaultLowWaterThreshold == UInt64(ChatCheckup.lowKeyPackageCount))
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 0) == 20)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 4) == 16)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 10) == 0)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(
+      available: 4,
+      lowWaterThreshold: 25,
+      targetCount: 25,
+      force: true,
+      minimumUploadCountWhenForced: 4
+    ) == 21)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(
+      available: 25,
+      lowWaterThreshold: 25,
+      targetCount: 25,
+      force: true,
+      minimumUploadCountWhenForced: 4
+    ) == 4)
+  }
 }
