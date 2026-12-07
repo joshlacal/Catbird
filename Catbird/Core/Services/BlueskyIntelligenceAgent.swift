@@ -626,8 +626,9 @@ actor BlueskyIntelligenceAgent {
                 prompt: prompt, plan: plan, proposalSink: proposalSink
             )
             let maxResponseTokens = budget.responseTokens
-            let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: true)
-            let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: false)
+            let turnDate = Date()
+            let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: true, now: turnDate)
+            let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: false, now: turnDate)
             let toolInstructionsTokens = turnTools.isEmpty
                 ? 0 : try await instructionsTokenCount(toolInstructionsText, model: tokenizerModel)
             let plainInstructionsTokens = try await instructionsTokenCount(plainInstructionsText, model: tokenizerModel)
@@ -868,8 +869,9 @@ actor BlueskyIntelligenceAgent {
             guard let model else { throw BlueskyAgentError.modelUnavailable }
             let turnTools = makePerTurnTools(toolContext: toolContext, context: context, accountDID: accountDID,
                                              prompt: prompt, plan: plan, proposalSink: proposalSink)
-            let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: true)
-            let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: false)
+            let turnDate = Date()
+            let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: true, now: turnDate)
+            let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .onDevice, hasTools: false, now: turnDate)
             let maxResponseTokens = budget.responseTokens
             let reserves: [CopilotReserve]
             let countsFullPrompt: Bool

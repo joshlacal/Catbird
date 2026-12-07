@@ -252,7 +252,7 @@ struct CatbirdCopilotSheet: View {
                 }
             }
             .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .modifier(AskCatbirdEdgeBar(edge: .top) {
                 if activeContext != .general && !turns.isEmpty {
                     AskCatbirdPinnedContextBar(
                         context: activeContext,
@@ -261,10 +261,10 @@ struct CatbirdCopilotSheet: View {
                         onClearContext: clearContextToGeneral
                     )
                 }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            })
+            .modifier(AskCatbirdEdgeBar(edge: .bottom) {
                 floatingBottomChrome
-            }
+            })
             .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))
             .navigationTitle("Ask Catbird")
             .platformInlineNavigationTitle()
@@ -2021,6 +2021,32 @@ enum AskCatbirdHostCallbackPolicy {
 }
 
 /// Presentation only: stored and streamed model text retains its original identity and offsets.
+/// Pins chrome to the top or bottom edge of the transcript. On iOS 26 and macOS
+/// 26 it is a safe-area bar, so the scroll edge effect softens the answer text
+/// that scrolls beneath the glass context chip and composer instead of showing it
+/// through them at full contrast.
+struct AskCatbirdEdgeBar<Bar: View>: ViewModifier {
+    let edge: VerticalEdge
+    let bar: Bar
+
+    init(edge: VerticalEdge, @ViewBuilder bar: () -> Bar) {
+        self.edge = edge
+        self.bar = bar()
+    }
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.safeAreaBar(edge: edge, spacing: 0) { bar }
+        } else {
+            content.safeAreaInset(edge: edge, spacing: 0) { bar }
+        }
+        #else
+        content.safeAreaInset(edge: edge, spacing: 0) { bar }
+        #endif
+    }
+}
+
 enum CopilotReferencePresentation {
     /// Older conversations can contain machine identifiers as source labels.
     /// Keep the URI for navigation, but never use it as the visible fallback.
@@ -2043,6 +2069,39 @@ enum CopilotReferencePresentation {
             }
         }
         return "Source"
+    }
+
+    /// The longest label a reference may show inside answer prose.
+    static let maxInlineLabelLength = 48
+
+    /// A short label for a reference inside answer prose. Source labels carry a
+    /// post excerpt for the Sources list; repeated inline, those excerpts become a
+    /// wall of link text, so prose shows only who or what the reference is.
+    static func inlineLabel(for source: CopilotSource) -> String {
+        let full = label(for: source)
+        for kind in ["Profile: ", "List: ", "Feed: ", "Starter Pack: ", "Post by "] where full.hasPrefix(kind) {
+            let name = String(full.dropFirst(kind.count)).trimmingCharacters(in: .whitespaces)
+            if !name.isEmpty { return shortened(name) }
+        }
+        if let separator = full.range(of: ": ") {
+            let author = String(full[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let isPost = source.uri.map { $0.hasPrefix("at://") && $0.contains("/app.bsky.feed.post/") } ?? false
+            if !author.isEmpty, author.count <= maxInlineLabelLength, author.hasPrefix("@") || isPost {
+                return author
+            }
+        }
+        return shortened(full)
+    }
+
+    /// Cuts a label at a word boundary so it fits `maxInlineLabelLength`.
+    static func shortened(_ label: String) -> String {
+        guard label.count > maxInlineLabelLength else { return label }
+        let prefix = label.prefix(maxInlineLabelLength - 1)
+        var cut = prefix.lastIndex(of: " ").map { prefix[..<$0] } ?? prefix
+        while let last = cut.last, last.isWhitespace || ",.;:!?-–—".contains(last) {
+            cut = cut.dropLast()
+        }
+        return String(cut) + "…"
     }
 
     static func contextLabel(_ context: CopilotContext) -> String {
@@ -2115,7 +2174,7 @@ enum CopilotReferencePresentation {
             result.append(plain(String(text[cursor..<range.lowerBound])))
             let markdownLabel = Range(match.range(at: 1), in: text).map { String(text[$0]) } ?? ""
             let source = sources.first { $0.uri == raw } ?? CopilotSource(label: markdownLabel, uri: raw)
-            var reference = AttributedString(label(for: source))
+            var reference = AttributedString(inlineLabel(for: source))
             if let webDestination {
                 reference.link = URL(string: webDestination)
             } else if raw.hasPrefix("at://") {

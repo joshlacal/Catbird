@@ -2675,6 +2675,8 @@ private extension CatbirdApp {
         // If SceneRouteCoordinator has not yet marked the URL-receiving scene active
         // (common during simulator `xcrun simctl openurl` wakeups), drive its navigation
         // manager directly so switching to Messages and pushing the thread take effect.
+        // The Messages tab destination exists only on iOS.
+        #if os(iOS)
         if let sceneContext, !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID {
           let nav = sceneContext.navigationManager
           let chatTab = AppNavigationManager.chatTabIndex
@@ -2683,6 +2685,7 @@ private extension CatbirdApp {
           nav.navigate(to: .mlsConversation(conversationId), in: chatTab)
           return "direct_fallback"
         }
+        #endif
         return "\(result)"
       }
     }
