@@ -205,7 +205,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
   /// Capture known missing context without asking the model to choose an identity.
   static func contextAnchor(for context: CopilotContext) -> String? {
-    if case .thread(let anchor) = context { return anchor }
+    if case .thread(let anchor, _) = context { return anchor }
     guard case .post(let uri, _, _, _, let snapshot) = context else { return nil }
     guard let snapshot else { return uri }
     if snapshot.selectedPost.replyToURI != nil || snapshot.selectedPost.contentStatus == .unreadable {
@@ -412,6 +412,12 @@ struct CopilotTurnPlan: Equatable, Sendable {
       return (evidence.selectedPost.media + evidence.quotedPosts.flatMap(\.media)).contains { media in
         media.uri?.hasPrefix("http") == true
       }
+    case .thread(_, let evidence?):
+      if let text = evidence.selectedPost.text,
+         text.contains("http://") || text.contains("https://") { return true }
+      return (evidence.selectedPost.media + evidence.quotedPosts.flatMap(\.media)).contains { media in
+        media.uri?.hasPrefix("http") == true
+      }
     default:
       return false
     }
@@ -434,7 +440,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
     let readsThread = matches(command, #"^(?:summarize|summarise|explain|read|show|what|why|how)\b"#)
     guard readsThread else { return nil }
     switch context {
-    case .thread(let anchor):
+    case .thread(let anchor, _):
       return anchor
     case .post(let uri, _, _, _, _):
       guard matches(command, #"\b(?:thread|conversation|replies)\b"#) else { return nil }

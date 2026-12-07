@@ -280,6 +280,8 @@ actor BlueskyIntelligenceAgent {
         history: [CopilotStoredTurn],
         route: CopilotModelRoute,
         selectedImageID: String? = nil,
+        selectedImageIDs: [String] = [],
+        localImages: [CGImage] = [],
         currentClient: ATProtoClient?,
         imageAuthorization: CopilotImageAuthorization = .denied,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)? = nil
@@ -289,6 +291,17 @@ actor BlueskyIntelligenceAgent {
         updateClient(currentClient)
         let generation = turnGeneration.advance()
         let turnClient = currentClient
+        let normalizedImageIDs: [String] = {
+            var ids: [String] = []
+            var seen = Set<String>()
+            if let selectedImageID, !selectedImageID.isEmpty, seen.insert(selectedImageID).inserted {
+                ids.append(selectedImageID)
+            }
+            for id in selectedImageIDs where !id.isEmpty {
+                if seen.insert(id).inserted { ids.append(id) }
+            }
+            return ids
+        }()
         return AsyncThrowingStream { continuation in
             let producerTask = Task {
                 do {
@@ -297,10 +310,12 @@ actor BlueskyIntelligenceAgent {
                         continuation.finish()
                         return
                     }
-                    // Selected images are inspected only by the on-device model. The
-                    // route event tells the person which model answered.
-                    let effectiveRoute: CopilotModelRoute = selectedImageID == nil ? route : .onDevice
+                    // PCC Vision First: keep the user's route (PCC uses .vision when supported
+                    // and stays on PCC 32K + alt-text metadata when not — never silently hijacking
+                    // image turns down to the smaller on-device window).
+                    let effectiveRoute: CopilotModelRoute = route
                     if effectiveRoute == .privateCloudCompute,
+                       turnHooks?.cloudRuntime == nil,
                        let reason = CopilotCloudAvailability.unavailableReason {
                         throw CopilotCloudUnavailableError(reason: reason)
                     }
@@ -309,22 +324,100 @@ actor BlueskyIntelligenceAgent {
                     }
 
                     if effectiveRoute == .privateCloudCompute {
-                        // The person chose Private Cloud Compute. A failure is reported,
-                        // never silently answered by a different model.
                         guard #available(iOS 27.0, macOS 27.0, *) else {
                             throw CopilotCloudUnavailableError(reason: CopilotCloudAvailability.operatingSystemRequirement)
                         }
-                        try await runCloudTurn(
-                            client: client, accountDID: accountDID, prompt: prompt, context: context,
-                            history: history, filtersSnapshot: filtersSnapshot,
-                            continuation: continuation, generation: generation
-                        )
+                        var didAutoRetryOnDeviceThisTurn = false
+                        do {
+                            try await runCloudTurn(
+                                client: client,
+                                accountDID: accountDID,
+                                prompt: prompt,
+                                context: context,
+                                history: history,
+                                selectedImageIDs: normalizedImageIDs,
+                                localImages: localImages,
+                                imageAuthorization: imageAuthorization,
+                                filtersSnapshot: filtersSnapshot,
+                                continuation: continuation,
+                                generation: generation
+                            )
+                        } catch {
+                            if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
+                                throw CancellationError()
+                            }
+                            let mappedError = CopilotCloudTurnError.mapGenerationError(error) ?? error
+                            // Strictly max 1 per-turn automatic on-device retry ONLY when PCC hits
+                            // a guardrail/refusal block. Never modifies persisted route preference.
+                            if let cloudError = mappedError as? CopilotCloudTurnError,
+                               cloudError == .safetyBlocked,
+                               !didAutoRetryOnDeviceThisTurn {
+                                didAutoRetryOnDeviceThisTurn = true
+                                let fallbackLocalModel: SystemLanguageModel?
+                                if let turnHooks {
+                                    guard turnHooks.onDeviceAvailable else {
+                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceUnavailable)
+                                    }
+                                    fallbackLocalModel = nil
+                                } else {
+                                    guard let prepared = prepareModel() else {
+                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceUnavailable)
+                                    }
+                                    fallbackLocalModel = prepared
+                                }
+                                try turnGeneration.check(generation)
+                                continuation.yield(.responseReset)
+                                continuation.yield(.route(.onDevice))
+                                let fallbackActivityID = UUID()
+                                continuation.yield(.toolActivity(.pccSafetyFallbackStarted(id: fallbackActivityID)))
+                                do {
+                                    try await runOnDeviceTurn(
+                                        model: fallbackLocalModel,
+                                        client: client,
+                                        accountDID: accountDID,
+                                        prompt: prompt,
+                                        context: context,
+                                        history: history,
+                                        selectedImageIDs: normalizedImageIDs,
+                                        localImages: localImages,
+                                        imageAuthorization: imageAuthorization,
+                                        filtersSnapshot: filtersSnapshot,
+                                        continuation: continuation,
+                                        generation: generation,
+                                        fallbackActivityID: fallbackActivityID
+                                    )
+                                } catch {
+                                    if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
+                                        throw CancellationError()
+                                    }
+                                    if CopilotCloudTurnError.isSafetyError(error) {
+                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceSafetyBlocked)
+                                    }
+                                    if CopilotCloudTurnError.isContextLimitError(error) {
+                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceContextLimitExceeded)
+                                    }
+                                    throw CopilotCloudTurnError.safetyBlockedRetryFailed(
+                                        .onDeviceFailed(error.localizedDescription)
+                                    )
+                                }
+                            } else {
+                                throw mappedError
+                            }
+                        }
                     } else {
                         try turnGeneration.check(generation)
                         continuation.yield(.route(.onDevice))
-                        let localModel = turnHooks == nil ? prepareModel() : nil
-                        guard localModel != nil || turnHooks != nil else {
-                            throw BlueskyAgentError.modelUnavailable
+                        let localModel: SystemLanguageModel?
+                        if let turnHooks {
+                            guard turnHooks.onDeviceAvailable else {
+                                throw BlueskyAgentError.modelUnavailable
+                            }
+                            localModel = nil
+                        } else {
+                            guard let prepared = prepareModel() else {
+                                throw BlueskyAgentError.modelUnavailable
+                            }
+                            localModel = prepared
                         }
                         guard !Task.isCancelled else {
                             continuation.finish()
@@ -337,7 +430,8 @@ actor BlueskyIntelligenceAgent {
                             prompt: prompt,
                             context: context,
                             history: history,
-                            selectedImageID: selectedImageID,
+                            selectedImageIDs: normalizedImageIDs,
+                            localImages: localImages,
                             imageAuthorization: imageAuthorization,
                             filtersSnapshot: filtersSnapshot,
                             continuation: continuation,
@@ -369,10 +463,36 @@ actor BlueskyIntelligenceAgent {
         prompt: String,
         context: CopilotContext,
         history: [CopilotStoredTurn],
+        selectedImageIDs: [String],
+        localImages: [CGImage],
+        imageAuthorization: CopilotImageAuthorization,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         generation: UInt64
     ) async throws {
+        if let injectedCloudRuntime = turnHooks?.cloudRuntime {
+            try turnGeneration.check(generation)
+            continuation.yield(.route(.privateCloudCompute))
+            try await runPrivateCloudComputeTurn(
+                model: nil,
+                tokenizerModel: nil,
+                injectedRuntime: injectedCloudRuntime,
+                client: client,
+                accountDID: accountDID,
+                prompt: prompt,
+                context: context,
+                history: history,
+                selectedImageIDs: selectedImageIDs,
+                localImages: localImages,
+                imageAuthorization: imageAuthorization,
+                filtersSnapshot: filtersSnapshot,
+                continuation: continuation,
+                deltaTracker: TurnDeltaTracker(),
+                generation: generation
+            )
+            return
+        }
+
         let cloudModel = PrivateCloudComputeLanguageModel()
         if let failure = CopilotCloudTurnError(availability: cloudModel.availability) { throw failure }
         if cloudModel.quotaUsage.isLimitReached {
@@ -387,31 +507,42 @@ actor BlueskyIntelligenceAgent {
             try await runPrivateCloudComputeTurn(
                 model: cloudModel,
                 tokenizerModel: tokenizerModel,
+                injectedRuntime: nil,
                 client: client,
                 accountDID: accountDID,
                 prompt: prompt,
                 context: context,
                 history: history,
+                selectedImageIDs: selectedImageIDs,
+                localImages: localImages,
+                imageAuthorization: imageAuthorization,
                 filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
                 deltaTracker: TurnDeltaTracker(),
                 generation: generation
             )
-        } catch let error as PrivateCloudComputeLanguageModel.Error {
-            logger.warning("Private Cloud Compute turn failed: \(String(describing: error), privacy: .public)")
-            throw CopilotCloudTurnError(error)
+        } catch {
+            if let mapped = CopilotCloudTurnError.mapGenerationError(error) {
+                logger.warning("Private Cloud Compute turn mapped error: \(String(describing: mapped), privacy: .public)")
+                throw mapped
+            }
+            throw error
         }
     }
 
     @available(iOS 27.0, macOS 27.0, *)
     private func runPrivateCloudComputeTurn(
-        model: PrivateCloudComputeLanguageModel,
-        tokenizerModel: SystemLanguageModel,
+        model: PrivateCloudComputeLanguageModel?,
+        tokenizerModel: SystemLanguageModel?,
+        injectedRuntime: CopilotTurnRuntime?,
         client: ATProtoClient,
         accountDID: String,
         prompt: String,
         context: CopilotContext,
         history: [CopilotStoredTurn],
+        selectedImageIDs: [String],
+        localImages: [CGImage],
+        imageAuthorization: CopilotImageAuthorization,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
@@ -420,7 +551,14 @@ actor BlueskyIntelligenceAgent {
         try turnGeneration.check(generation)
         // Query the cloud model's real window first so tool limits, read budgets,
         // and prefetch preparation respect small-window guards before any read runs.
-        let contextSize = try await model.contextSize
+        let contextSize: Int
+        if let injectedRuntime {
+            contextSize = injectedRuntime.contextSize
+        } else if let model {
+            contextSize = try await model.contextSize
+        } else {
+            throw BlueskyAgentError.modelUnavailable
+        }
         try turnGeneration.check(generation)
 
         let proposalSink = TurnProposalSink()
@@ -452,88 +590,196 @@ actor BlueskyIntelligenceAgent {
             onActivity: activityEmitter,
             filtersSnapshot: filtersSnapshot,
             tokenCounter: { text in
-                if #available(iOS 26.4, macOS 26.4, *) {
+                if let tokenizerModel {
                     return try await tokenizerModel.tokenCount(for: Prompt(text))
                 }
                 return text.utf8.count
             }
         )
-        let evidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
-        try Task.checkCancellation()
-        let turnTools = makePerTurnTools(
-            toolContext: toolContext, context: context, accountDID: accountDID,
-            prompt: prompt, plan: plan, proposalSink: proposalSink
-        )
 
-        let maxResponseTokens = budget.responseTokens
-        let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: true)
-        let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: false)
-        let toolInstructionsTokens = turnTools.isEmpty
-            ? 0 : try await instructionsTokenCount(toolInstructionsText, model: tokenizerModel)
-        let plainInstructionsTokens = try await instructionsTokenCount(plainInstructionsText, model: tokenizerModel)
-        let toolsTokens = try await toolsTokenCount(turnTools, for: plan, model: tokenizerModel)
-        let reserves = budget.reserves(
-            instructionsWithTools: toolInstructionsTokens, instructionsWithoutTools: plainInstructionsTokens,
-            toolDefinitions: toolsTokens, offersTools: !turnTools.isEmpty
-        )
-
-        let fit = try await CopilotPromptFitter.fit(
-            content: CopilotPromptContent(context: context, evidence: evidence, history: history),
-            window: contextSize,
-            reserves: reserves,
-            promptTokens: { candidate in
-                let promptText = Self.formatContextualPrompt(
-                    context: candidate.context, history: candidate.history, prompt: prompt, evidence: candidate.evidence
-                )
-                return try await tokenizerModel.tokenCount(for: Prompt(promptText))
+        let retrievedEvidence: [CopilotEvidence]
+        if let turnHooks {
+            if let onToolContext = turnHooks.onToolContext {
+                try await onToolContext(toolContext)
+                try turnGeneration.check(generation)
             }
-        )
+            let material = try await turnHooks.read(client, context)
+            try turnGeneration.check(generation)
+            retrievedEvidence = material.evidence
+            for evidence in material.evidence {
+                await sourceCollector.recordEvidence(evidence)
+                for source in evidence.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
+            }
+            if let proposal = material.proposal { _ = await proposalSink.record(proposal) }
+        } else {
+            retrievedEvidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
+        }
+        try turnGeneration.check(generation)
 
-        let sessionTools: [any Tool]
-        let instructionsText: String
-        switch fit.reserve.level {
-        case .tools(let reads):
-            await readBudget.limit(to: reads)
-            sessionTools = turnTools
-            instructionsText = toolInstructionsText
-        case .noTools:
-            sessionTools = []
-            instructionsText = plainInstructionsText
+        let runtime: CopilotTurnRuntime
+        if let injectedRuntime {
+            runtime = injectedRuntime
+        } else {
+            guard let model, let tokenizerModel else { throw BlueskyAgentError.modelUnavailable }
+            let turnTools = makePerTurnTools(
+                toolContext: toolContext, context: context, accountDID: accountDID,
+                prompt: prompt, plan: plan, proposalSink: proposalSink
+            )
+            let maxResponseTokens = budget.responseTokens
+            let toolInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: true)
+            let plainInstructionsText = AskCatbirdInstructions.text(skill: plan.skill, route: .privateCloudCompute, hasTools: false)
+            let toolInstructionsTokens = turnTools.isEmpty
+                ? 0 : try await instructionsTokenCount(toolInstructionsText, model: tokenizerModel)
+            let plainInstructionsTokens = try await instructionsTokenCount(plainInstructionsText, model: tokenizerModel)
+            let toolsTokens = try await toolsTokenCount(turnTools, for: plan, model: tokenizerModel)
+            let reserves = budget.reserves(
+                instructionsWithTools: toolInstructionsTokens, instructionsWithoutTools: plainInstructionsTokens,
+                toolDefinitions: toolsTokens, offersTools: !turnTools.isEmpty
+            )
+            try turnGeneration.check(generation)
+
+            let cloudImageReason = CopilotImageSupport.unavailableReason(cloudModel: model)
+            let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: maxResponseTokens)
+            let reasoning = Self.reasoningLevel(for: plan)
+            runtime = CopilotTurnRuntime(
+                contextSize: contextSize,
+                reserves: reserves,
+                countsFullPrompt: true,
+                imageUnavailableReason: cloudImageReason,
+                tokenCount: { input in
+                    try await tokenizerModel.tokenCount(for: input.prompt)
+                },
+                stream: { input, level in
+                    let sessionTools: [any Tool]
+                    let instructionsText: String
+                    switch level {
+                    case .tools:
+                        sessionTools = turnTools
+                        instructionsText = toolInstructionsText
+                    case .noTools:
+                        sessionTools = []
+                        instructionsText = plainInstructionsText
+                    }
+                    let session = LanguageModelSession(
+                        model: model,
+                        tools: sessionTools,
+                        instructions: Instructions { instructionsText }
+                    )
+                    return CopilotTurnRuntime.stream(
+                        session: session,
+                        input: input,
+                        options: options,
+                        reasoningLevel: reasoning,
+                        validateImageAccess: {
+                            if input.hasRemoteImages {
+                                try await imageAuthorization.require(
+                                    context: context,
+                                    accountDID: accountDID,
+                                    candidateIDs: input.selectedImageIDs
+                                )
+                            }
+                        }
+                    )
+                }
+            )
         }
 
-        await sourceCollector.addHistorySources(fit.content.history)
-        let fullPrompt = Self.formatContextualPrompt(
-            context: fit.content.context,
-            history: fit.content.history,
-            prompt: prompt,
-            evidence: fit.content.evidence
+        let loadImage: @Sendable (URL) async throws -> CGImage = turnHooks?.loadImage ?? { try await CopilotImageSupport.loadImage($0) }
+        var preparedImages = try await CopilotImageSupport.prepare(
+            selectedImageIDs: selectedImageIDs,
+            localImages: localImages,
+            context: context,
+            route: .privateCloudCompute,
+            maxImages: CopilotImageSupport.maxCloudImages,
+            unavailableReason: runtime.imageUnavailableReason,
+            authorize: { await imageAuthorization.permits(context, accountDID) },
+            authorizeCandidate: { id in await imageAuthorization.permitsCandidate(context, accountDID, id) },
+            load: loadImage
         )
+        try turnGeneration.check(generation)
 
-        try Task.checkCancellation()
-        let session = LanguageModelSession(
-            model: model,
-            tools: sessionTools,
-            instructions: Instructions { instructionsText }
-        )
+        var countedInputs: [String: CopilotTurnInput] = [:]
+        func input(_ content: CopilotPromptContent, _ images: CopilotPreparedImages) -> CopilotTurnInput {
+            let evidence = content.evidence + (images.evidence.map { [$0] } ?? [])
+            let text = Self.formatContextualPrompt(
+                context: content.context, history: content.history, prompt: prompt, evidence: evidence
+            )
+            let inputKey = "\(images.attachmentKey)|\(text)"
+            if let existing = countedInputs[inputKey] { return existing }
+            let result = CopilotTurnInput(
+                text: text,
+                images: images.images,
+                selectedImageIDs: images.attachedRemoteIDs,
+                imageLabels: images.imageLabels,
+                hasRemoteImages: images.hasRemoteImages
+            )
+            countedInputs[inputKey] = result
+            return result
+        }
 
-        let options = GenerationOptions(
-            temperature: 0.3,
-            maximumResponseTokens: maxResponseTokens
+        let fitted = try await CopilotImageSupport.fitPrompt(
+            content: CopilotPromptContent(context: context, evidence: retrievedEvidence, history: history),
+            preparedImages: preparedImages,
+            route: .privateCloudCompute,
+            context: context,
+            window: runtime.contextSize,
+            reserves: runtime.reserves,
+            promptTokens: { content, images in
+                if images.hasRemoteImages {
+                    try await imageAuthorization.require(
+                        context: context,
+                        accountDID: accountDID,
+                        candidateIDs: images.attachedRemoteIDs
+                    )
+                }
+                try self.turnGeneration.check(generation)
+                return try await runtime.tokenCount(input(content, images))
+            }
         )
+        try turnGeneration.check(generation)
+        preparedImages = fitted.images
+        let retainedTurns = fitted.fit.content.history
+        let level = fitted.fit.reserve.level
+        let trim = fitted.fit.trim
+        let fullInput = input(fitted.fit.content, preparedImages)
+
+        if case .tools(let reads) = level {
+            await readBudget.limit(to: reads)
+        }
+        try turnGeneration.check(generation)
+        await sourceCollector.addHistorySources(retainedTurns)
+        if let evidence = preparedImages.evidence {
+            await sourceCollector.recordEvidence(evidence)
+        }
+        try turnGeneration.check(generation)
+        if fullInput.hasRemoteImages {
+            try await imageAuthorization.require(
+                context: context,
+                accountDID: accountDID,
+                candidateIDs: fullInput.selectedImageIDs
+            )
+            try turnGeneration.check(generation)
+        }
 
         try await streamAndEmit(
-            stream: CopilotTurnRuntime.stream(
-                session: session, input: CopilotTurnInput(text: fullPrompt, image: nil, selectedImageID: nil),
-                options: options, reasoningLevel: Self.reasoningLevel(for: plan)
-            ),
-            trim: fit.trim,
+            stream: runtime.stream(fullInput, level),
+            trim: trim,
             sourceCollector: sourceCollector,
             proposalSink: proposalSink,
             postRefs: postRefs,
             entityRegistry: entityRegistry,
             continuation: continuation,
             deltaTracker: deltaTracker,
-            generation: generation
+            generation: generation,
+            validateImageAccess: {
+                if fullInput.hasRemoteImages {
+                    try await imageAuthorization.require(
+                        context: context,
+                        accountDID: accountDID,
+                        candidateIDs: fullInput.selectedImageIDs
+                    )
+                }
+            }
         )
     }
 
@@ -553,10 +799,12 @@ actor BlueskyIntelligenceAgent {
     private func runOnDeviceTurn(
         model: SystemLanguageModel?, client: ATProtoClient, accountDID: String,
         prompt: String, context: CopilotContext, history: [CopilotStoredTurn],
-        selectedImageID: String?, imageAuthorization: CopilotImageAuthorization,
+        selectedImageIDs: [String], localImages: [CGImage],
+        imageAuthorization: CopilotImageAuthorization,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        generation: UInt64
+        generation: UInt64,
+        fallbackActivityID: UUID? = nil
     ) async throws {
         try turnGeneration.check(generation)
         let localContextSize = model?.contextSize
@@ -661,16 +909,28 @@ actor BlueskyIntelligenceAgent {
                         : toolSession
                     return CopilotTurnRuntime.stream(session: session, input: input, options: options,
                         validateImageAccess: {
-                            try await imageAuthorization.require(context: context, accountDID: accountDID)
+                            if input.hasRemoteImages {
+                                try await imageAuthorization.require(
+                                    context: context,
+                                    accountDID: accountDID,
+                                    candidateIDs: input.selectedImageIDs
+                                )
+                            }
                         })
                 }
             )
         }
         let loadImage: @Sendable (URL) async throws -> CGImage = turnHooks?.loadImage ?? { try await CopilotImageSupport.loadImage($0) }
-        var preparedImage = try await CopilotImageSupport.prepare(
-            selectedImageID: selectedImageID, context: context,
+        var preparedImages = try await CopilotImageSupport.prepare(
+            selectedImageIDs: selectedImageIDs,
+            localImages: localImages,
+            context: context,
+            route: .onDevice,
+            maxImages: CopilotImageSupport.maxOnDeviceImages,
             unavailableReason: runtime.imageUnavailableReason,
-            authorize: { await imageAuthorization.permits(context, accountDID) }, load: loadImage
+            authorize: { await imageAuthorization.permits(context, accountDID) },
+            authorizeCandidate: { id in await imageAuthorization.permitsCandidate(context, accountDID, id) },
+            load: loadImage
         )
         try turnGeneration.check(generation)
         let fullInput: CopilotTurnInput
@@ -681,34 +941,48 @@ actor BlueskyIntelligenceAgent {
             // Each candidate prompt is built once. The accepted object counted
             // below is exactly the object submitted to generation.
             var countedInputs: [String: CopilotTurnInput] = [:]
-            func input(_ content: CopilotPromptContent, _ image: CopilotPreparedImage) -> CopilotTurnInput {
-                let evidence = content.evidence + (image.evidence.map { [$0] } ?? [])
+            func input(_ content: CopilotPromptContent, _ images: CopilotPreparedImages) -> CopilotTurnInput {
+                let evidence = content.evidence + (images.evidence.map { [$0] } ?? [])
                 let text = Self.formatContextualPrompt(
                     context: content.context, history: content.history, prompt: prompt, evidence: evidence
                 )
-                let inputKey = (image.image == nil ? "metadata|" : "image|") + text
+                let inputKey = "\(images.attachmentKey)|\(text)"
                 if let existing = countedInputs[inputKey] { return existing }
-                let result = CopilotTurnInput(text: text, image: image.image, selectedImageID: image.candidate?.id)
+                let result = CopilotTurnInput(
+                    text: text,
+                    images: images.images,
+                    selectedImageIDs: images.attachedRemoteIDs,
+                    imageLabels: images.imageLabels,
+                    hasRemoteImages: images.hasRemoteImages
+                )
                 countedInputs[inputKey] = result
                 return result
             }
             let fitted = try await CopilotImageSupport.fitPrompt(
                 content: CopilotPromptContent(context: context, evidence: retrievedEvidence, history: history),
-                preparedImage: preparedImage, window: runtime.contextSize, reserves: runtime.reserves,
-                promptTokens: { content, image in
-                    if image.image != nil {
-                        try await imageAuthorization.require(context: context, accountDID: accountDID)
+                preparedImages: preparedImages,
+                route: .onDevice,
+                context: context,
+                window: runtime.contextSize,
+                reserves: runtime.reserves,
+                promptTokens: { content, images in
+                    if images.hasRemoteImages {
+                        try await imageAuthorization.require(
+                            context: context,
+                            accountDID: accountDID,
+                            candidateIDs: images.attachedRemoteIDs
+                        )
                     }
                     try self.turnGeneration.check(generation)
-                    return try await runtime.tokenCount(input(content, image))
+                    return try await runtime.tokenCount(input(content, images))
                 }
             )
             try turnGeneration.check(generation)
-            preparedImage = fitted.image
+            preparedImages = fitted.images
             retainedTurns = fitted.fit.content.history
             level = fitted.fit.reserve.level
             trim = fitted.fit.trim
-            fullInput = input(fitted.fit.content, preparedImage)
+            fullInput = input(fitted.fit.content, preparedImages)
         } else {
             let selection = try await CopilotContextBudget.selectLegacyHistory(
                 turns: history, modelContextSize: 1536, reservedTokenCount: 0,
@@ -717,28 +991,39 @@ actor BlueskyIntelligenceAgent {
             retainedTurns = selection.retainedTurns
             level = runtime.reserves[0].level
             trim = CopilotContextTrim(removedTurnCount: selection.removedTurnCount)
-            let evidence = retrievedEvidence + (preparedImage.evidence.map { [$0] } ?? [])
+            let evidence = retrievedEvidence + (preparedImages.evidence.map { [$0] } ?? [])
             fullInput = CopilotTurnInput(
                 text: Self.formatContextualPrompt(context: context, history: retainedTurns, prompt: prompt, evidence: evidence),
-                image: nil, selectedImageID: nil
+                images: [],
+                selectedImageIDs: [],
+                hasRemoteImages: false
             )
         }
         if case .tools(let reads) = level { await readBudget.limit(to: reads) }
         try turnGeneration.check(generation)
         await sourceCollector.addHistorySources(retainedTurns)
-        if let evidence = preparedImage.evidence { await sourceCollector.recordEvidence(evidence) }
+        if let evidence = preparedImages.evidence { await sourceCollector.recordEvidence(evidence) }
         try turnGeneration.check(generation)
-        if fullInput.image != nil {
-            try await imageAuthorization.require(context: context, accountDID: accountDID)
+        if fullInput.hasRemoteImages {
+            try await imageAuthorization.require(
+                context: context,
+                accountDID: accountDID,
+                candidateIDs: fullInput.selectedImageIDs
+            )
             try turnGeneration.check(generation)
         }
         try await streamAndEmit(stream: runtime.stream(fullInput, level), trim: trim,
                                 sourceCollector: sourceCollector, proposalSink: proposalSink,
                                 postRefs: postRefs, entityRegistry: entityRegistry,
                                 continuation: continuation, generation: generation,
+                                fallbackActivityID: fallbackActivityID,
                                 validateImageAccess: {
-                                    if fullInput.image != nil {
-                                        try await imageAuthorization.require(context: context, accountDID: accountDID)
+                                    if fullInput.hasRemoteImages {
+                                        try await imageAuthorization.require(
+                                            context: context,
+                                            accountDID: accountDID,
+                                            candidateIDs: fullInput.selectedImageIDs
+                                        )
                                     }
                                 })
     }
@@ -780,6 +1065,7 @@ actor BlueskyIntelligenceAgent {
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker? = nil,
         generation: UInt64,
+        fallbackActivityID: UUID? = nil,
         validateImageAccess: @Sendable () async throws -> Void = {}
     ) async throws {
         try turnGeneration.check(generation)
@@ -868,6 +1154,9 @@ actor BlueskyIntelligenceAgent {
 
         try await validateImageAccess()
         try turnGeneration.check(generation)
+        if let fallbackActivityID {
+            continuation.yield(.toolActivity(.pccSafetyFallbackCompleted(id: fallbackActivityID)))
+        }
         continuation.yield(.completed)
     }
     private func emitActivity(
@@ -888,6 +1177,10 @@ actor BlueskyIntelligenceAgent {
         let anchor = plan.threadAnchorURI ?? (isSearch ? nil : CopilotTurnPlan.contextAnchor(for: context))
         if case .post(let uri, _, _, _, let snapshot) = context {
             for source in snapshot?.sources ?? [CopilotSource(label: "Selected post", uri: uri)] {
+                await tools.recordSource(label: source.label, uri: source.uri)
+            }
+        } else if case .thread(_, let snapshot?) = context {
+            for source in snapshot.sources {
                 await tools.recordSource(label: source.label, uri: source.uri)
             }
         }
@@ -1239,8 +1532,11 @@ actor BlueskyIntelligenceAgent {
                         options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 256)
                     )
                     return response.content.text
-                } catch let error as PrivateCloudComputeLanguageModel.Error {
-                    throw CopilotCloudTurnError(error)
+                } catch {
+                    if let mapped = CopilotCloudTurnError.mapGenerationError(error) {
+                        throw mapped
+                    }
+                    throw error
                 }
             }
         } else {
@@ -1289,8 +1585,11 @@ actor BlueskyIntelligenceAgent {
                         options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 900)
                     )
                     return response.content.posts
-                } catch let error as PrivateCloudComputeLanguageModel.Error {
-                    throw CopilotCloudTurnError(error)
+                } catch {
+                    if let mapped = CopilotCloudTurnError.mapGenerationError(error) {
+                        throw mapped
+                    }
+                    throw error
                 }
             }
         } else {
@@ -1384,8 +1683,11 @@ actor BlueskyIntelligenceAgent {
                     previousContent = latestContent
                 }
             }
-        } catch let error as PrivateCloudComputeLanguageModel.Error {
-            throw CopilotCloudTurnError(error)
+        } catch {
+            if let mapped = CopilotCloudTurnError.mapGenerationError(error) {
+                throw mapped
+            }
+            throw error
         }
 
         for source in bundle.sources {

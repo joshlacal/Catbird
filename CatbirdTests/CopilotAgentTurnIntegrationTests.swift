@@ -218,6 +218,223 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(staleEvents.allSatisfy { if case .route = $0 { return true }; return false })
   }
 
+  @Test(.enabled(if: imageSupported))
+  func pccVisionAttachesMultipleImagesWithoutDowngradingToOnDevice() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-vision.invalid")!)
+    let fixture = Fixture(cloudImageUnavailableReason: nil)
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    let context = quadImageContext()
+    let allIDs = context.imageCandidates.map(\.id)
+
+    let events = try await collect(await agent.streamTurn(
+      conversationID: UUID(),
+      accountDID: "did:plc:a",
+      prompt: "Compare all four images",
+      context: context,
+      history: [],
+      route: .privateCloudCompute,
+      selectedImageIDs: allIDs,
+      currentClient: client,
+      imageAuthorization: .init { _, _ in true }
+    ))
+
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.isEmpty, "PCC vision must not downgrade to on-device")
+    let submitted = try #require(await fixture.cloudSubmitted.first)
+    #expect(submitted.attachmentCount == 4)
+    #expect(submitted.selectedImageIDs == allIDs)
+    #expect(await fixture.cloudCounted.contains { $0 === submitted })
+    #expect(events.contains { if case .route(.privateCloudCompute) = $0 { return true }; return false })
+    #expect(!events.contains { if case .route(.onDevice) = $0 { return true }; return false })
+    #expect(events.contains { if case .completed = $0 { return true }; return false })
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccWithoutVisionStaysOnPCCWithMetadataOnlyInsteadOfHijackingToOnDevice() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-novision.invalid")!)
+    let fixture = Fixture(cloudImageUnavailableReason: "Private Cloud Compute does not support image inspection.")
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    let context = quadImageContext()
+
+    let events = try await collect(await agent.streamTurn(
+      conversationID: UUID(),
+      accountDID: "did:plc:a",
+      prompt: "Explain this post",
+      context: context,
+      history: [],
+      route: .privateCloudCompute,
+      selectedImageIDs: context.imageCandidates.map(\.id),
+      currentClient: client,
+      imageAuthorization: .init { _, _ in true }
+    ))
+
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.isEmpty, "Must stay on PCC 32K, never hijacking to on-device")
+    #expect(await fixture.loadedURLs.isEmpty, "Must not download pixels when PCC lacks vision")
+    let submitted = try #require(await fixture.cloudSubmitted.first)
+    #expect(submitted.attachmentCount == 0)
+    #expect(submitted.text.contains("Image not inspected"))
+    #expect(events.contains { if case .route(.privateCloudCompute) = $0 { return true }; return false })
+    #expect(!events.contains { if case .route(.onDevice) = $0 { return true }; return false })
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccGuardrailTriggersSingleAutoRetryOnDeviceWithoutMutatingPreference() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let suiteName = "CopilotGuardrailFallbackTest.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let pref = CopilotRoutePreference(defaults: defaults)
+    pref.setRoute(.privateCloudCompute, for: "did:plc:a")
+
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-guardrail.invalid")!)
+    let fixture = Fixture(
+      cloudStreamError: LanguageModelSession.GenerationError.guardrailViolation(.init(debugDescription: "PCC filter")),
+      cloudPartialDeltaBeforeError: "Partial cloud text"
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    let context = quadImageContext()
+    let allIDs = context.imageCandidates.map(\.id)
+
+    let events = try await collect(await agent.streamTurn(
+      conversationID: UUID(),
+      accountDID: "did:plc:a",
+      prompt: "Analyze this post",
+      context: context,
+      history: [],
+      route: .privateCloudCompute,
+      selectedImageIDs: allIDs,
+      currentClient: client,
+      imageAuthorization: .init { _, _ in true }
+    ))
+
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.count == 1)
+    // On-device fallback enforces on-device 1-image cap!
+    let onDeviceSubmitted = try #require(await fixture.submitted.first)
+    #expect(onDeviceSubmitted.attachmentCount == 1)
+    #expect(onDeviceSubmitted.selectedImageIDs == [allIDs[0]])
+
+    let sawReset = events.contains { if case .responseReset = $0 { return true }; return false }
+    let sawOnDeviceRoute = events.contains { if case .route(.onDevice) = $0 { return true }; return false }
+    let sawFallbackStart = events.contains {
+      if case .toolActivity(let act) = $0 {
+        return act.toolName == CopilotToolActivity.pccSafetyFallbackToolName
+          && act.phase == .started
+          && act.label.contains("retrying on device")
+      }
+      return false
+    }
+    let sawFallbackDone = events.contains {
+      if case .toolActivity(let act) = $0 {
+        return act.toolName == CopilotToolActivity.pccSafetyFallbackToolName && act.phase == .completed
+      }
+      return false
+    }
+    let sawCompleted = events.contains { if case .completed = $0 { return true }; return false }
+
+    #expect(sawReset)
+    #expect(sawOnDeviceRoute)
+    #expect(sawFallbackStart)
+    #expect(sawFallbackDone)
+    #expect(sawCompleted)
+    // Persisted route preference must remain PCC!
+    #expect(pref.storedRoute(for: "did:plc:a") == .privateCloudCompute)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccGuardrailWhenOnDeviceRetryAlsoFailsTerminatesAfterSingleRetryWithAccurateError() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-double-fail.invalid")!)
+
+    // Case A: Both PCC and on-device safety filters block content.
+    let safetyFixture = Fixture(
+      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
+      onDeviceStreamError: LanguageModelSession.GenerationError.guardrailViolation(.init(debugDescription: "Local filter"))
+    )
+    let safetyAgent = BlueskyIntelligenceAgent(client: client, turnHooks: safetyFixture.hooks(withCloud: true))
+    do {
+      _ = try await collect(await safetyAgent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze",
+        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
+        currentClient: client, imageAuthorization: .denied
+      ))
+      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceSafetyBlocked)")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .safetyBlockedRetryFailed(.onDeviceSafetyBlocked))
+      #expect(!error.canOfferOnDeviceRetry)
+    }
+    #expect(await safetyFixture.cloudSubmitted.count == 1)
+    #expect(await safetyFixture.submitted.count == 1)
+
+    // Case B: PCC safety filter + on-device context limit exceeded.
+    let contextFixture = Fixture(
+      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
+      onDeviceStreamError: BlueskyAgentError.contextLimitExceeded(limit: 4_096, required: 9_000)
+    )
+    let contextAgent = BlueskyIntelligenceAgent(client: client, turnHooks: contextFixture.hooks(withCloud: true))
+    do {
+      _ = try await collect(await contextAgent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze long thread",
+        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
+        currentClient: client, imageAuthorization: .denied
+      ))
+      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceContextLimitExceeded)")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .safetyBlockedRetryFailed(.onDeviceContextLimitExceeded))
+      #expect(!error.canOfferOnDeviceRetry)
+    }
+    #expect(await contextFixture.cloudSubmitted.count == 1)
+    #expect(await contextFixture.submitted.count == 1)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccGuardrailWhenOnDeviceUnavailableGoesStraightToClearError() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-no-local.invalid")!)
+    let fixture = Fixture(
+      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
+      onDeviceAvailable: false
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    do {
+      _ = try await collect(await agent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze",
+        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
+        currentClient: client, imageAuthorization: .denied
+      ))
+      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceUnavailable)")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .safetyBlockedRetryFailed(.onDeviceUnavailable))
+      #expect(!error.canOfferOnDeviceRetry)
+    }
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.isEmpty)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func nonGuardrailPCCErrorDoesNotTriggerAutoRetryOnDevice() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-network.invalid")!)
+    let fixture = Fixture(cloudStreamError: CopilotCloudTurnError.networkFailure)
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    do {
+      _ = try await collect(await agent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze",
+        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
+        currentClient: client, imageAuthorization: .denied
+      ))
+      Issue.record("Expected networkFailure without on-device auto-retry")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .networkFailure)
+      #expect(error.canOfferOnDeviceRetry)
+    }
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.isEmpty)
+  }
+
   enum Stage: String, CaseIterable, Sendable { case read, load, count, stream }
   enum Invalidation: String, CaseIterable, Sendable { case client, context, conversation }
 
@@ -234,6 +451,23 @@ struct CopilotAgentTurnIntegrationTests {
       .init(kind: .image, altText: "Second", thumbnailURL: URL(string: "https://example.invalid/second"))
     ]), quotedPosts: [], coverage: ["Metadata snapshot"])
     return .post(uri: uri, cid: "cid", authorDID: "did:plc:a", text: "Selected", evidence: snapshot)
+  }
+
+  private func quadImageContext() -> CopilotContext {
+    let uri = "at://did:plc:a/app.bsky.feed.post/quad"
+    let media: [CopilotPostEvidence.Media] = (1...4).map { idx in
+      .init(
+        kind: .image,
+        altText: "Alt \(idx)",
+        thumbnailURL: URL(string: "https://example.invalid/img\(idx)")
+      )
+    }
+    let snapshot = CopilotPostEvidence(
+      selectedPost: .init(uri: uri, cid: "cid", authorDID: "did:plc:a", text: "Quad", media: media),
+      quotedPosts: [],
+      coverage: ["Metadata snapshot"]
+    )
+    return .post(uri: uri, cid: "cid", authorDID: "did:plc:a", text: "Quad", evidence: snapshot)
   }
 
   private actor Gate {
@@ -265,36 +499,87 @@ struct CopilotAgentTurnIntegrationTests {
     nonisolated let imageCannotFit: Bool
     nonisolated let failAfterPause: Bool
     nonisolated let toolActivityAction: (@Sendable (ToolContext) async throws -> Void)?
+    nonisolated let cloudImageUnavailableReason: String?
+    nonisolated let cloudStreamError: Error?
+    nonisolated let cloudPartialDeltaBeforeError: String?
+    nonisolated let onDeviceStreamError: Error?
+    nonisolated let onDeviceAvailable: Bool
     private(set) var readClients: [ObjectIdentifier] = []
     private(set) var loadedURLs: [URL] = []
     private(set) var counted: [CopilotTurnInput] = []
     private(set) var submitted: [CopilotTurnInput] = []
+    private(set) var cloudCounted: [CopilotTurnInput] = []
+    private(set) var cloudSubmitted: [CopilotTurnInput] = []
     init(
       pausedStage: Stage? = nil,
       imageCannotFit: Bool = false,
       failAfterPause: Bool = false,
-      toolActivityAction: (@Sendable (ToolContext) async throws -> Void)? = nil
+      toolActivityAction: (@Sendable (ToolContext) async throws -> Void)? = nil,
+      cloudImageUnavailableReason: String? = nil,
+      cloudStreamError: Error? = nil,
+      cloudPartialDeltaBeforeError: String? = nil,
+      onDeviceStreamError: Error? = nil,
+      onDeviceAvailable: Bool = true
     ) {
       self.pausedStage = pausedStage
       self.imageCannotFit = imageCannotFit
       self.failAfterPause = failAfterPause
       self.toolActivityAction = toolActivityAction
+      self.cloudImageUnavailableReason = cloudImageUnavailableReason
+      self.cloudStreamError = cloudStreamError
+      self.cloudPartialDeltaBeforeError = cloudPartialDeltaBeforeError
+      self.onDeviceStreamError = onDeviceStreamError
+      self.onDeviceAvailable = onDeviceAvailable
     }
-    nonisolated func hooks() -> CopilotTurnHooks {
-      .init(runtime: .init(contextSize: 4_096, reservedTokenCount: 1_000, countsFullPrompt: true,
-        imageUnavailableReason: nil, tokenCount: { try await self.count($0) }, stream: { input in
+    nonisolated func hooks(withCloud: Bool = false) -> CopilotTurnHooks {
+      let cloudRuntime: CopilotTurnRuntime? = withCloud ? CopilotTurnRuntime(
+        contextSize: 32_768,
+        reservedTokenCount: 2_000,
+        countsFullPrompt: true,
+        imageUnavailableReason: cloudImageUnavailableReason,
+        tokenCount: { try await self.countCloud($0) },
+        stream: { input in
           AsyncThrowingStream { continuation in
             let task = Task {
               do {
-                try await self.submit(input)
-                continuation.yield("Fixture answer")
+                try await self.submitCloud(input)
+                if let partial = self.cloudPartialDeltaBeforeError {
+                  continuation.yield(partial)
+                }
+                if let cloudErr = self.cloudStreamError {
+                  throw cloudErr
+                }
+                continuation.yield("Cloud fixture answer")
                 continuation.finish()
               } catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { @Sendable _ in task.cancel() }
           }
-        }), read: { try await self.read($0, context: $1) }, loadImage: { try await self.load($0) },
-        onToolContext: toolActivityAction)
+        }
+      ) : nil
+      return .init(
+        runtime: .init(contextSize: 4_096, reservedTokenCount: 1_000, countsFullPrompt: true,
+          imageUnavailableReason: nil, tokenCount: { try await self.count($0) }, stream: { input in
+            AsyncThrowingStream { continuation in
+              let task = Task {
+                do {
+                  try await self.submit(input)
+                  if let localErr = self.onDeviceStreamError {
+                    throw localErr
+                  }
+                  continuation.yield("Fixture answer")
+                  continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+              }
+              continuation.onTermination = { @Sendable _ in task.cancel() }
+            }
+          }),
+        cloudRuntime: cloudRuntime,
+        onDeviceAvailable: onDeviceAvailable,
+        read: { try await self.read($0, context: $1) },
+        loadImage: { try await self.load($0) },
+        onToolContext: toolActivityAction
+      )
     }
     private func pause(_ stage: Stage) async throws {
       if pausedStage == stage {
@@ -324,6 +609,13 @@ struct CopilotAgentTurnIntegrationTests {
     private func submit(_ input: CopilotTurnInput) async throws {
       submitted.append(input)
       try await pause(.stream)
+    }
+    private func countCloud(_ input: CopilotTurnInput) async throws -> Int {
+      cloudCounted.append(input)
+      return 200 + input.attachmentCount * 500
+    }
+    private func submitCloud(_ input: CopilotTurnInput) async throws {
+      cloudSubmitted.append(input)
     }
     private enum FixtureError: Error { case failed }
   }

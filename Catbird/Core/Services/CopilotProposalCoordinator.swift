@@ -405,11 +405,11 @@ enum CopilotProposalCoordinator {
 
         // MARK: Thread Context Actions
         case "muteThread":
-            guard case .thread(let anchorURI) = context else { return nil }
+            guard case .thread(let anchorURI, _) = context else { return nil }
             return .muteThread(uri: anchorURI)
 
         case "unmuteThread":
-            guard case .thread(let anchorURI) = context else { return nil }
+            guard case .thread(let anchorURI, _) = context else { return nil }
             return .unmuteThread(uri: anchorURI)
 
         // MARK: Feed Context Actions
@@ -540,7 +540,7 @@ enum CopilotProposalCoordinator {
 
         case .muteThread(let uri),
              .unmuteThread(let uri):
-            guard case .thread(let anchorURI) = context, uri == anchorURI else {
+            guard case .thread(let anchorURI, _) = context, uri == anchorURI else {
                 throw CopilotProposalError.staleTarget
             }
 

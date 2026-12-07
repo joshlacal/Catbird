@@ -19,7 +19,7 @@ enum CopilotContext: Codable, Hashable, Sendable {
     case general
     case topic(name: String, description: String?, link: String)
     case post(uri: String, cid: String?, authorDID: String, text: String, evidence: CopilotPostEvidence? = nil)
-    case thread(anchorURI: String)
+    case thread(anchorURI: String, evidence: CopilotPostEvidence? = nil)
     case profile(did: String, handle: String, displayName: String?)
     case feed(uri: String?, name: String)
     case search(query: String)
@@ -30,17 +30,67 @@ enum CopilotContext: Codable, Hashable, Sendable {
     case starterPack(uri: String, name: String, creatorHandle: String? = nil)
 
     var imageCandidates: [CopilotImageCandidate] {
-        guard case .post(let uri, let cid, let authorDID, _, let evidence?) = self,
-              evidence.selectedPost.uri == uri, evidence.selectedPost.cid == cid,
-              evidence.selectedPost.authorDID == authorDID,
-              evidence.selectedPost.contentStatus == .available else { return [] }
-        return evidence.selectedPost.media.enumerated().compactMap { index, media in
-            guard media.kind == .image else { return nil }
-            return CopilotImageCandidate(
-                id: "\(uri)#\(cid ?? "unknown"):image:\(index)",
-                label: "Image \(index + 1)", thumbnailURL: media.thumbnailURL, altText: media.altText, sourceURL: media.imageURL
+        switch self {
+        case .post(let uri, let cid, let authorDID, _, let evidence?):
+            guard evidence.selectedPost.uri == uri,
+                  evidence.selectedPost.cid == cid,
+                  evidence.selectedPost.authorDID == authorDID,
+                  evidence.selectedPost.contentStatus == .available else { return [] }
+            return Self.imageCandidates(from: evidence)
+        case .thread(let anchorURI, let evidence?):
+            guard evidence.selectedPost.uri == anchorURI,
+                  evidence.selectedPost.contentStatus == .available else { return [] }
+            return Self.imageCandidates(from: evidence)
+        default:
+            return []
+        }
+    }
+
+    static func imageCandidates(from evidence: CopilotPostEvidence, maxCount: Int = 4) -> [CopilotImageCandidate] {
+        guard maxCount > 0, evidence.selectedPost.contentStatus == .available else { return [] }
+        let selected = evidence.selectedPost
+        var candidates: [CopilotImageCandidate] = []
+        candidates.reserveCapacity(maxCount)
+
+        for (index, media) in selected.media.enumerated() where media.kind == .image {
+            guard candidates.count < maxCount else { break }
+            candidates.append(
+                CopilotImageCandidate(
+                    id: "\(selected.uri)#\(selected.cid ?? "unknown"):image:\(index)",
+                    label: "Image \(index + 1)",
+                    thumbnailURL: media.thumbnailURL,
+                    altText: media.altText,
+                    sourceURL: media.imageURL,
+                    postURI: selected.uri,
+                    isQuoted: false
+                )
             )
         }
+
+        if candidates.count < maxCount {
+            var quotedNumber = 0
+            for quoted in evidence.quotedPosts where quoted.contentStatus == .available {
+                for (index, media) in quoted.media.enumerated() where media.kind == .image {
+                    guard candidates.count < maxCount else { break }
+                    guard media.imageURL != nil || media.thumbnailURL != nil else { continue }
+                    quotedNumber += 1
+                    candidates.append(
+                        CopilotImageCandidate(
+                            id: "\(quoted.uri)#\(quoted.cid ?? "unknown"):quoted:\(index)",
+                            label: "Quoted image \(quotedNumber)",
+                            thumbnailURL: media.thumbnailURL,
+                            altText: media.altText,
+                            sourceURL: media.imageURL,
+                            postURI: quoted.uri,
+                            isQuoted: true
+                        )
+                    )
+                }
+                if candidates.count >= maxCount { break }
+            }
+        }
+
+        return candidates
     }
 
     var promptDescription: String {
@@ -52,7 +102,10 @@ enum CopilotContext: Codable, Hashable, Sendable {
         case .post(let uri, let cid, let authorDID, let text, let evidence):
             if let evidence { return evidence.promptDescription }
             return "Post: \(uri)\nCID: \(cid ?? "Unavailable")\nAuthor DID: \(authorDID)\nAuthored text: \(text)"
-        case .thread(let anchorURI):
+        case .thread(let anchorURI, let evidence):
+            if let evidence {
+                return "Thread anchor: \(anchorURI)\nAnchor post evidence:\n\(evidence.promptDescription)"
+            }
             return "Thread anchor: \(anchorURI)"
         case .profile(let did, let handle, let displayName):
             return "Profile: @\(handle) (\(displayName ?? handle))\nDID: \(did)"
@@ -85,6 +138,8 @@ enum CopilotContext: Codable, Hashable, Sendable {
                 return cid1 == cid2
             }
             return true
+        case (.thread(let uri1, _), .thread(let uri2, _)):
+            return uri1 == uri2
         case (.list(let uri1, _, _), .list(let uri2, _, _)):
             return uri1 == uri2
         case (.starterPack(let uri1, _, _), .starterPack(let uri2, _, _)):
@@ -122,7 +177,7 @@ enum CopilotContext: Codable, Hashable, Sendable {
             return "topic:\(link)|\(name)"
         case .post(let uri, _, let authorDID, _, _):
             return "post:\(uri)|\(authorDID)"
-        case .thread(let anchorURI):
+        case .thread(let anchorURI, _):
             return "thread:\(anchorURI)"
         case .profile(let did, _, _):
             return "profile:\(did)"
@@ -211,19 +266,51 @@ struct CopilotImageCandidate: Codable, Hashable, Identifiable, Sendable {
     let thumbnailURL: URL?
     let altText: String?
     let sourceURL: URL?
+    let postURI: String?
+    let isQuoted: Bool
 
-    init(id: String, label: String, thumbnailURL: URL?, altText: String?, sourceURL: URL? = nil) {
+    init(
+        id: String,
+        label: String,
+        thumbnailURL: URL?,
+        altText: String?,
+        sourceURL: URL? = nil,
+        postURI: String? = nil,
+        isQuoted: Bool = false
+    ) {
         self.id = id
         self.label = label
         self.thumbnailURL = thumbnailURL
         self.altText = altText
         self.sourceURL = sourceURL
+        self.postURI = postURI
+        self.isQuoted = isQuoted
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, thumbnailURL, altText, sourceURL, postURI, isQuoted
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        thumbnailURL = try container.decodeIfPresent(URL.self, forKey: .thumbnailURL)
+        altText = try container.decodeIfPresent(String.self, forKey: .altText)
+        sourceURL = try container.decodeIfPresent(URL.self, forKey: .sourceURL)
+        postURI = try container.decodeIfPresent(String.self, forKey: .postURI)
+        isQuoted = try container.decodeIfPresent(Bool.self, forKey: .isQuoted) ?? false
     }
 }
 
 enum CopilotModelRoute: String, Codable, Sendable {
     case onDevice
     case privateCloudCompute
+}
+
+/// Records why a turn ran on a fallback route for this turn only (never mutating user preference).
+enum CopilotRouteFallbackReason: String, Codable, Hashable, Sendable {
+    case pccSafetyFilter
 }
 
 enum CopilotProposalDisposition: String, Codable, Hashable, Sendable {
@@ -504,6 +591,32 @@ struct CopilotToolActivity: Identifiable, Codable, Hashable, Sendable {
         }
         return "Loaded profile"
     }
+
+    static let pccSafetyFallbackToolName = "pcc_guardrail_fallback"
+
+    static func pccSafetyFallbackStarted(id: UUID = UUID()) -> CopilotToolActivity {
+        CopilotToolActivity(
+            id: id,
+            toolName: pccSafetyFallbackToolName,
+            phase: .started,
+            label: String(
+                localized: "PCC safety filter triggered — retrying on device…",
+                comment: "Ask Catbird live status when Private Cloud Compute safety filter triggers a single automatic retry on device."
+            )
+        )
+    }
+
+    static func pccSafetyFallbackCompleted(id: UUID) -> CopilotToolActivity {
+        CopilotToolActivity(
+            id: id,
+            toolName: pccSafetyFallbackToolName,
+            phase: .completed,
+            label: String(
+                localized: "Retried on device after PCC safety filter",
+                comment: "Ask Catbird completed step label when a turn automatically retried on device after a Private Cloud Compute safety filter block."
+            )
+        )
+    }
 }
 
 /// Lightweight transient display metadata for rich context cards, kept outside
@@ -648,14 +761,39 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
     let createdAt: Date
     var tokenCount: Int?
     var route: CopilotModelRoute?
+    var routeFallbackReason: CopilotRouteFallbackReason?
     var proposal: CopilotProposal?
     var sources: [CopilotSource]?
     var evidence: [CopilotEvidence]?
     var proposalOutcome: String?
     var selectedImageID: String?
+    var selectedImageIDs: [String]?
+    var localImageCount: Int?
     var researchSteps: [CopilotToolActivity]?
     var entities: [CopilotEntity]?
     var proposalTargetInfo: CopilotProposalTargetInfo?
+
+    var effectiveRouteFallbackReason: CopilotRouteFallbackReason? {
+        if let routeFallbackReason { return routeFallbackReason }
+        if researchSteps?.contains(where: { $0.toolName == CopilotToolActivity.pccSafetyFallbackToolName }) == true {
+            return .pccSafetyFilter
+        }
+        return nil
+    }
+
+    var attachedImageIDs: [String] {
+        if let selectedImageIDs, !selectedImageIDs.isEmpty {
+            return selectedImageIDs
+        }
+        if let selectedImageID, !selectedImageID.isEmpty {
+            return [selectedImageID]
+        }
+        return []
+    }
+
+    var totalAttachedImageCount: Int {
+        attachedImageIDs.count + max(0, localImageCount ?? 0)
+    }
 
     init(
         id: UUID = UUID(),
@@ -664,26 +802,36 @@ struct CopilotStoredTurn: Codable, Identifiable, Sendable {
         createdAt: Date = Date(),
         tokenCount: Int? = nil,
         route: CopilotModelRoute? = nil,
+        routeFallbackReason: CopilotRouteFallbackReason? = nil,
         proposal: CopilotProposal? = nil,
         sources: [CopilotSource]? = nil,
         evidence: [CopilotEvidence]? = nil,
         proposalOutcome: String? = nil,
         selectedImageID: String? = nil,
+        selectedImageIDs: [String]? = nil,
+        localImageCount: Int? = nil,
         researchSteps: [CopilotToolActivity]? = nil,
         entities: [CopilotEntity]? = nil,
         proposalTargetInfo: CopilotProposalTargetInfo? = nil
     ) {
+        let normalizedIDs = selectedImageIDs.flatMap { ids in
+            let cleaned = ids.filter { !$0.isEmpty }
+            return cleaned.isEmpty ? nil : cleaned
+        }
         self.id = id
         self.role = role
         self.text = text
         self.createdAt = createdAt
         self.tokenCount = tokenCount
         self.route = route
+        self.routeFallbackReason = routeFallbackReason
         self.proposal = proposal
         self.sources = sources
         self.evidence = evidence
         self.proposalOutcome = proposalOutcome
-        self.selectedImageID = selectedImageID
+        self.selectedImageID = selectedImageID ?? normalizedIDs?.first
+        self.selectedImageIDs = normalizedIDs
+        self.localImageCount = localImageCount.flatMap { $0 > 0 ? $0 : nil }
         self.researchSteps = researchSteps
         self.entities = entities
         self.proposalTargetInfo = proposalTargetInfo

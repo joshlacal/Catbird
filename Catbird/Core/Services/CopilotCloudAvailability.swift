@@ -45,12 +45,21 @@ struct CopilotCloudUnavailableError: LocalizedError {
 /// A Private Cloud Compute turn that could not run. These are reported to the
 /// person, never answered silently by the on-device model instead.
 enum CopilotCloudTurnError: LocalizedError, Equatable {
+  enum OnDeviceRetryFailure: Equatable, Sendable {
+    case onDeviceUnavailable
+    case onDeviceSafetyBlocked
+    case onDeviceContextLimitExceeded
+    case onDeviceFailed(String)
+  }
+
   case deviceNotEligible
   case systemNotReady
   case quotaReached(resetDate: Date?)
   case networkFailure
   case serviceUnavailable
   case unsupportedLanguage
+  case safetyBlocked
+  case safetyBlockedRetryFailed(OnDeviceRetryFailure)
 
   var errorDescription: String? {
     switch self {
@@ -75,12 +84,51 @@ enum CopilotCloudTurnError: LocalizedError, Equatable {
     case .unsupportedLanguage:
       String(localized: "Private Cloud Compute doesn't support your current language yet. Switch to On Device to continue.",
              comment: "Ask Catbird: device language is not supported by Private Cloud Compute.")
+    case .safetyBlocked:
+      String(localized: "Private Cloud Compute's safety filter blocked this content. Tap Retry On Device to analyze it locally with more permissive content settings.",
+             comment: "Ask Catbird: Private Cloud Compute safety filter blocked the prompt or thread content; suggests Retry On Device.")
+    case .safetyBlockedRetryFailed(.onDeviceUnavailable):
+      String(localized: "Private Cloud Compute's safety filter blocked this content, and the on-device model isn't available on this device.",
+             comment: "Ask Catbird: PCC safety filter blocked content and on-device fallback is unavailable.")
+    case .safetyBlockedRetryFailed(.onDeviceSafetyBlocked):
+      String(localized: "Both Private Cloud Compute and the on-device safety filter blocked this content.",
+             comment: "Ask Catbird: both PCC and on-device safety filters blocked the content.")
+    case .safetyBlockedRetryFailed(.onDeviceContextLimitExceeded):
+      String(localized: "Private Cloud Compute's safety filter blocked this content, and this conversation is too long for the on-device model's context limit. Try a shorter prompt or a new chat.",
+             comment: "Ask Catbird: PCC safety filter blocked content and automatic on-device retry hit the smaller on-device context window.")
+    case .safetyBlockedRetryFailed(.onDeviceFailed(let detail)):
+      String(localized: "Private Cloud Compute's safety filter blocked this content, and retrying on device failed: \(detail)",
+             comment: "Ask Catbird: PCC safety filter blocked content and automatic on-device retry failed with an error message.")
     }
   }
 
   var isQuota: Bool {
     if case .quotaReached = self { return true }
     return false
+  }
+
+  var isSafetyBlocked: Bool {
+    switch self {
+    case .safetyBlocked, .safetyBlockedRetryFailed:
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// False when this turn already ran on-device (or on-device is unavailable),
+  /// so the UI omits a redundant "Retry On Device" button.
+  var canOfferOnDeviceRetry: Bool {
+    if case .safetyBlockedRetryFailed = self { return false }
+    return true
+  }
+
+  /// Helper for UI recovery policies without duplicating concrete error matching.
+  static func allowsOnDeviceRetry(for error: Error?) -> Bool {
+    if let cloudError = error as? CopilotCloudTurnError {
+      return cloudError.canOfferOnDeviceRetry
+    }
+    return true
   }
 }
 
@@ -157,6 +205,68 @@ extension CopilotCloudTurnError {
     case .serviceUnavailable: self = .serviceUnavailable
     @unknown default: self = .serviceUnavailable
     }
+  }
+
+  /// Maps cloud transport errors and PCC guardrail/refusal blocks into user-facing
+  /// `CopilotCloudTurnError` values so the UI surfaces Retry On Device cleanly.
+  static func mapGenerationError(_ error: Error) -> CopilotCloudTurnError? {
+    if let cloudError = error as? CopilotCloudTurnError {
+      return cloudError
+    }
+    if let pccError = error as? PrivateCloudComputeLanguageModel.Error {
+      return CopilotCloudTurnError(pccError)
+    }
+    if let modelError = error as? LanguageModelError {
+      switch modelError {
+      case .guardrailViolation, .refusal:
+        return .safetyBlocked
+      case .unsupportedLanguageOrLocale:
+        return .unsupportedLanguage
+      default:
+        return nil
+      }
+    }
+    if let genError = error as? LanguageModelSession.GenerationError {
+      switch genError {
+      case .guardrailViolation, .refusal:
+        return .safetyBlocked
+      case .unsupportedLanguageOrLocale:
+        return .unsupportedLanguage
+      default:
+        return nil
+      }
+    }
+    return nil
+  }
+
+  static func isSafetyError(_ error: Error) -> Bool {
+    if let cloudError = error as? CopilotCloudTurnError {
+      return cloudError.isSafetyBlocked
+    }
+    if let modelError = error as? LanguageModelError {
+      switch modelError {
+      case .guardrailViolation, .refusal: return true
+      default: return false
+      }
+    }
+    if let genError = error as? LanguageModelSession.GenerationError {
+      switch genError {
+      case .guardrailViolation, .refusal: return true
+      default: return false
+      }
+    }
+    return false
+  }
+
+  static func isContextLimitError(_ error: Error) -> Bool {
+    if case BlueskyAgentError.contextLimitExceeded = error { return true }
+    if let modelError = error as? LanguageModelError, case .contextSizeExceeded = modelError {
+      return true
+    }
+    if let genError = error as? LanguageModelSession.GenerationError, case .exceededContextWindowSize = genError {
+      return true
+    }
+    return false
   }
 }
 #endif

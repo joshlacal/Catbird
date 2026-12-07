@@ -204,6 +204,163 @@ struct CopilotImageModerationTests {
     #expect(await probe.submitted.allSatisfy { $0.attachmentCount == 0 })
   }
 
+  @Test @MainActor
+  func autoAttachPolicyHonorsModerationRevealManualRemovalAndRouteCaps() throws {
+    // 1. Clean post auto-attaches permitted images; nil snapshot fails closed.
+    let clean = try LivePolicy()
+    let cleanSnapshot = try #require(clean.snapshot())
+    let candidates = clean.context.imageCandidates
+    #expect(!candidates.isEmpty)
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: candidates,
+        moderationSnapshot: nil,
+        reveal: ModerationRevealState(),
+        route: .privateCloudCompute
+      ).isEmpty
+    )
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: candidates,
+        moderationSnapshot: cleanSnapshot,
+        reveal: ModerationRevealState(),
+        route: .privateCloudCompute
+      ) == candidates.map(\.id)
+    )
+    // Manual dismissal via `×` prevents re-attaching that ID.
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: candidates,
+        moderationSnapshot: cleanSnapshot,
+        reveal: ModerationRevealState(),
+        route: .privateCloudCompute,
+        manuallyRemovedIDs: Set(candidates.map(\.id))
+      ).isEmpty
+    )
+
+    // 2. Warn-blurred post NEVER auto-attaches until explicitly revealed.
+    let warned = try LivePolicy(label: "porn", policy: F.policy(labels: ["porn": "warn"]))
+    let warnedSnapshot = try #require(warned.snapshot())
+    let revealSession = CopilotImageRevealSession()
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: warned.context.imageCandidates,
+        moderationSnapshot: warnedSnapshot,
+        revealSession: revealSession,
+        route: .privateCloudCompute
+      ).isEmpty
+    )
+    revealSession.show(warnedSnapshot)
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: warned.context.imageCandidates,
+        moderationSnapshot: warnedSnapshot,
+        revealSession: revealSession,
+        route: .privateCloudCompute
+      ) == warned.context.imageCandidates.map(\.id)
+    )
+
+    // 3. Adult-off locked post NEVER auto-attaches even after attempting reveal.
+    let locked = try LivePolicy(label: "porn", policy: F.policy(adult: false))
+    let lockedSnapshot = try #require(locked.snapshot())
+    let lockedReveal = CopilotImageRevealSession()
+    lockedReveal.show(lockedSnapshot)
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: locked.context.imageCandidates,
+        moderationSnapshot: lockedSnapshot,
+        revealSession: lockedReveal,
+        route: .privateCloudCompute
+      ).isEmpty
+    )
+  }
+
+  @Test @MainActor
+  func cleanWrapperPostNeverAutoAttachesOrAuthorizesModeratedQuotedImage() throws {
+    let quotedImage = AppBskyEmbedImages.View(images: [
+      .init(
+        thumb: URI(uriString: "https://example.test/quoted-thumb"),
+        fullsize: URI(uriString: "https://example.test/quoted-full"),
+        alt: "Moderated quoted image"
+      )
+    ])
+    let moderatedQuote = AppBskyEmbedRecord.ViewRecord(
+      uri: try ATProtocolURI(uriString: F.quotedURI),
+      cid: CIDString(CID.fromDAGCBOR(Data(F.quotedURI.utf8))),
+      author: try F.profile(did: F.quotedAuthorDID),
+      value: F.record(text: "Quoted"),
+      labels: [try F.label("porn", uri: F.quotedURI)],
+      embeds: [.appBskyEmbedImagesView(quotedImage)],
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    let post = try F.post(embed: F.imageEmbed, quote: moderatedQuote, quoteWithMedia: true)
+    let live = LivePolicy(post: post, policy: F.policy(adult: false))
+    let snapshot = try #require(live.snapshot())
+    let candidates = live.context.imageCandidates
+    #expect(candidates.count == 2)
+    let outerCandidate = try #require(candidates.first(where: { !$0.isQuoted }))
+    let quotedCandidate = try #require(candidates.first(where: { $0.isQuoted }))
+
+    #expect(snapshot.allows(candidate: outerCandidate, reveal: ModerationRevealState()))
+    #expect(!snapshot.allows(candidate: quotedCandidate, reveal: ModerationRevealState()))
+
+    let autoAttached = CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+      candidates: candidates,
+      moderationSnapshot: snapshot,
+      reveal: ModerationRevealState(),
+      route: .privateCloudCompute
+    )
+    #expect(autoAttached == [outerCandidate.id])
+
+    let grant = live.source.authorization(snapshot: snapshot, revealSession: .init())
+    #expect(grant.permitsCandidate(live.context, F.viewerDID, outerCandidate.id))
+    #expect(!grant.permitsCandidate(live.context, F.viewerDID, quotedCandidate.id))
+  }
+
+  @Test @MainActor
+  func threadAnchorSnapshotMatchesExactEvidenceAndEnforcesModeration() throws {
+    let post = try F.post(labels: [try F.label("porn")], embed: F.imageEmbed)
+    let evidence = CopilotPostEvidenceBuilder.build(post)
+    let threadContext = CopilotContext.thread(anchorURI: post.uri.uriString(), evidence: evidence)
+    let warnPolicy = F.policy(labels: ["porn": "warn"])
+    let presentation = PostModerationPresentation.make(post: post, policy: warnPolicy)
+    let snapshot = try #require(
+      CopilotImageModerationSnapshot.make(
+        context: threadContext,
+        accountDID: F.viewerDID,
+        accountRevision: 1,
+        clientID: nil,
+        post: post,
+        policy: warnPolicy,
+        revealedFilter: presentation.filterIdentity
+      )
+    )
+    #expect(!snapshot.allows(ModerationRevealState()))
+    let reveal = CopilotImageRevealSession()
+    reveal.show(snapshot)
+    #expect(
+      CopilotImageAutoAttachPolicy.autoAttachedImageIDs(
+        candidates: threadContext.imageCandidates,
+        moderationSnapshot: snapshot,
+        revealSession: reveal,
+        route: .privateCloudCompute
+      ) == threadContext.imageCandidates.map(\.id)
+    )
+
+    let wrongThread = CopilotContext.thread(anchorURI: "at://\(F.authorDID)/app.bsky.feed.post/wrong", evidence: evidence)
+    #expect(
+      CopilotImageModerationSnapshot.make(
+        context: wrongThread,
+        accountDID: F.viewerDID,
+        accountRevision: 1,
+        clientID: nil,
+        post: post,
+        policy: warnPolicy,
+        revealedFilter: presentation.filterIdentity
+      ) == nil
+    )
+  }
+
   @available(iOS 27.0, macOS 27.0, *) @MainActor
   private func run(_ live: LivePolicy, probe: Probe, authorization: CopilotImageAuthorization) async throws -> [CopilotTurnEvent] {
     let client = await ATProtoClient(baseURL: URL(string: "https://moderation-fixture.invalid")!)

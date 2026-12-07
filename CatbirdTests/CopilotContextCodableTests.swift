@@ -196,4 +196,32 @@ final class CopilotContextCodableTests: XCTestCase {
         XCTAssertFalse(post.matchesHistoryContext(thread1))
         XCTAssertFalse(thread1.matchesHistoryContext(post))
     }
+
+    func testLegacyThreadContextWithoutEvidenceDecodesAndMatchesWithEvidence() throws {
+        let legacyJSON = """
+        {
+          "thread": {
+            "anchorURI": "at://did:plc:alice/app.bsky.feed.post/123"
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(CopilotContext.self, from: Data(legacyJSON.utf8))
+        guard case .thread(let anchorURI, let evidence) = decoded else {
+            XCTFail("Expected .thread context")
+            return
+        }
+        XCTAssertEqual(anchorURI, "at://did:plc:alice/app.bsky.feed.post/123")
+        XCTAssertNil(evidence)
+
+        let postEvidence = CopilotPostEvidence(
+            selectedPost: .init(uri: anchorURI, cid: "cid1", authorDID: "did:plc:alice", text: "Anchor"),
+            quotedPosts: [],
+            coverage: []
+        )
+        let hydrated = CopilotContext.thread(anchorURI: anchorURI, evidence: postEvidence)
+        let roundTripped = try JSONDecoder().decode(CopilotContext.self, from: try JSONEncoder().encode(hydrated))
+        XCTAssertEqual(roundTripped, hydrated)
+        XCTAssertTrue(decoded.matchesHistoryContext(hydrated))
+        XCTAssertTrue(hydrated.matchesHistoryContext(decoded))
+    }
 }
