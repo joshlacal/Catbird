@@ -1,7 +1,31 @@
 #if os(iOS)
 import Foundation
+import Nuke
 import Petrel
 import UIKit
+
+// MARK: - Native Feed Cell Archetype
+
+/// Structural reuse pool for `NativeFeedPostCell` so plain text cells never retain hidden image
+/// grids, external link cards, quote cards, video layers, or parent sections across reuse.
+/// Eliminates UIKit's recursive `-[UIView(Animation) _removeAllAnimations:]` walk over dozens
+/// of dormant subviews inside `UICollectionViewCell.prepareForReuse()`.
+enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
+  case plain
+  case images
+  case external
+  case quote
+  case video
+  case reply
+
+  var reuseIdentifier: String {
+    switch self {
+    case .plain: return NativeFeedPostCell.reuseIdentifier
+    case .images, .external, .quote, .video, .reply:
+      return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
+    }
+  }
+}
 
 // MARK: - Native Feed Row Actions
 
@@ -177,6 +201,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
     let avatarURL: URL?
+    let avatarRequest: ImageRequest?
+    let avatarRequestScale: CGFloat
     let nameAttributedText: NSAttributedString?
     let handleAttributedText: NSAttributedString?
     let timeAttributedText: NSAttributedString?
@@ -193,6 +219,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       timeAccessibilityLabel: String,
       verification: VerificationBadgeKind?,
       avatarURL: URL?,
+      avatarRequest: ImageRequest? = nil,
+      avatarRequestScale: CGFloat = 0,
       nameAttributedText: NSAttributedString? = nil,
       handleAttributedText: NSAttributedString? = nil,
       timeAttributedText: NSAttributedString? = nil,
@@ -208,6 +236,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.timeAccessibilityLabel = timeAccessibilityLabel
       self.verification = verification
       self.avatarURL = avatarURL
+      self.avatarRequest = avatarRequest
+      self.avatarRequestScale = avatarRequestScale
       self.nameAttributedText = nameAttributedText
       self.handleAttributedText = handleAttributedText
       self.timeAttributedText = timeAttributedText
@@ -367,6 +397,28 @@ struct NativeFeedRowContent {
     let nameAttributedText: NSAttributedString
     let handleAttributedText: NSAttributedString
     let timeAttributedText: NSAttributedString
+    let avatarRequest: ImageRequest?
+    let avatarRequestScale: CGFloat
+
+    init(
+      authorDID: String,
+      contentAccessibilityIdentifier: String,
+      avatarAccessibilityLabel: String,
+      nameAttributedText: NSAttributedString,
+      handleAttributedText: NSAttributedString,
+      timeAttributedText: NSAttributedString,
+      avatarRequest: ImageRequest? = nil,
+      avatarRequestScale: CGFloat = 0
+    ) {
+      self.authorDID = authorDID
+      self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
+      self.avatarAccessibilityLabel = avatarAccessibilityLabel
+      self.nameAttributedText = nameAttributedText
+      self.handleAttributedText = handleAttributedText
+      self.timeAttributedText = timeAttributedText
+      self.avatarRequest = avatarRequest
+      self.avatarRequestScale = avatarRequestScale
+    }
   }
   var presentation: Presentation?
 

@@ -12,7 +12,7 @@ import UIKit
 /// drops any result that no longer belongs to the post this view shows.
 final class FeedPostAvatarView: UIView {
   private let imageView = UIImageView()
-  private let placeholderGlyph = UIImageView(image: UIImage(systemName: "person.crop.circle"))
+  private var placeholderGlyph: UIImageView?
   private var task: ImageTask?
   private var lastLaidOutSize: CGSize = .zero
   private(set) var currentRequestToken = 0
@@ -40,7 +40,7 @@ final class FeedPostAvatarView: UIView {
 
   /// The loaded avatar; `nil` while loading, after a failed load, and for authors without one.
   var displayedImage: UIImage? { imageView.image }
-  var isShowingPlaceholderGlyph: Bool { !placeholderGlyph.isHidden }
+  var isShowingPlaceholderGlyph: Bool { placeholderGlyph?.isHidden == false }
 
   private static let loadingBackground = UIColor.systemGray.withAlphaComponent(0.2)
 
@@ -50,11 +50,7 @@ final class FeedPostAvatarView: UIView {
     imageView.clipsToBounds = true
     imageView.layer.cornerCurve = .continuous
     imageView.backgroundColor = Self.loadingBackground
-    placeholderGlyph.contentMode = .scaleAspectFit
-    placeholderGlyph.tintColor = .systemGray
-    placeholderGlyph.isHidden = true
     addSubview(imageView)
-    addSubview(placeholderGlyph)
     isAccessibilityElement = true
     accessibilityTraits = .button
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
@@ -63,13 +59,26 @@ final class FeedPostAvatarView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+  private func ensurePlaceholderGlyph() -> UIImageView {
+    if let placeholderGlyph { return placeholderGlyph }
+    let view = UIImageView(image: UIImage(systemName: "person.crop.circle"))
+    view.contentMode = .scaleAspectFit
+    view.tintColor = .systemGray
+    view.frame = bounds
+    addSubview(view)
+    placeholderGlyph = view
+    return view
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     guard bounds.size != lastLaidOutSize else { return }
     lastLaidOutSize = bounds.size
     imageView.frame = bounds
     imageView.layer.cornerRadius = bounds.width / 2
-    placeholderGlyph.frame = bounds
+    if let placeholderGlyph {
+      placeholderGlyph.frame = bounds
+    }
   }
 
   // MARK: - Loading
@@ -79,7 +88,9 @@ final class FeedPostAvatarView: UIView {
     pointSize: CGFloat,
     scale: CGFloat,
     accessibilityName: String,
-    precomputedAccessibilityLabel: String? = nil
+    precomputedAccessibilityLabel: String? = nil,
+    precomputedRequest: ImageRequest? = nil,
+    precomputedScale: CGFloat = 0
   ) {
     if let precomputedAccessibilityLabel {
       deferredAccessibilityName = nil
@@ -94,22 +105,30 @@ final class FeedPostAvatarView: UIView {
     }
     currentRequestToken &+= 1
     let token = currentRequestToken
-    guard let request = ImageRequestFactory.avatar(url, pointSize: pointSize, scale: scale) else {
+    let request: ImageRequest?
+    if let precomputedRequest, url != nil, precomputedScale == 0 || precomputedScale == max(scale, 1) {
+      request = precomputedRequest
+    } else {
+      request = ImageRequestFactory.avatar(url, pointSize: pointSize, scale: scale)
+    }
+    guard let request else {
       if imageView.image != nil { imageView.image = nil }
       if imageView.backgroundColor !== UIColor.clear { imageView.backgroundColor = .clear }
-      if placeholderGlyph.isHidden { placeholderGlyph.isHidden = false }
+      let glyph = ensurePlaceholderGlyph()
+      if glyph.frame != bounds { glyph.frame = bounds }
+      if glyph.isHidden { glyph.isHidden = false }
       return
     }
-    if !placeholderGlyph.isHidden { placeholderGlyph.isHidden = true }
-    if imageView.backgroundColor !== Self.loadingBackground {
-      imageView.backgroundColor = Self.loadingBackground
-    }
+    if let placeholderGlyph, !placeholderGlyph.isHidden { placeholderGlyph.isHidden = true }
     let pipeline = ImageLoadingManager.shared.pipeline
     if let cached = pipeline.cache[request]?.image {
       if imageView.image !== cached {
         imageView.image = cached
       }
       return
+    }
+    if imageView.backgroundColor !== Self.loadingBackground {
+      imageView.backgroundColor = Self.loadingBackground
     }
     if imageView.image != nil { imageView.image = nil }
     task = pipeline.loadImage(with: request) { [weak self] result in
@@ -144,7 +163,7 @@ final class FeedPostAvatarView: UIView {
     if imageView.backgroundColor !== Self.loadingBackground {
       imageView.backgroundColor = Self.loadingBackground
     }
-    if !placeholderGlyph.isHidden {
+    if let placeholderGlyph, !placeholderGlyph.isHidden {
       placeholderGlyph.isHidden = true
     }
   }

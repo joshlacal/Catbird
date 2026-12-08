@@ -11,6 +11,7 @@ final class FeedPostReplyIndicatorView: UIView {
   private let iconView = UIImageView()
   private let label = UILabel()
   private var currentIconFont: UIFont?
+  private var appliedText: NSAttributedString?
   private var deferredAccessibilityLabel: String?
   private var lastLaidOutBounds: CGSize = .zero
   private var needsContentLayout = false
@@ -66,7 +67,8 @@ final class FeedPostReplyIndicatorView: UIView {
 
     let source = content.attributedText
     if source.length > 0, source.attribute(.font, at: 0, effectiveRange: nil) != nil {
-      if label.attributedText !== source {
+      if appliedText !== source {
+        appliedText = source
         label.attributedText = source
       }
     } else {
@@ -79,6 +81,7 @@ final class FeedPostReplyIndicatorView: UIView {
       if styled.length > 0, styled.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil {
         styled.addAttribute(.foregroundColor, value: metadataColor, range: fullRange)
       }
+      appliedText = styled
       label.attributedText = styled
     }
 

@@ -76,12 +76,26 @@ final class NativeFeedRowCoordinator {
     let canCopyLink: Bool
     /// The author's avatar (`finalAvatarURL()`).
     let avatarURL: URL?
+    /// Prebuilt Nuke avatar request for `settings.displayScale`, avoiding main-actor URL rewriting
+    /// and request construction on every cell dequeue.
+    let avatarRequest: ImageRequest?
     /// Optional repost attribution banner resolved off the main actor.
     let repost: NativeFeedRowRepostContent?
     /// Optional native embed payload resolved off the main actor.
     let embed: PreparedEmbed?
     /// Optional parent post resolved off the main actor for 2-post reply context rows.
     let parentPost: PreparedParentPost?
+
+    /// Structural reuse pool for `NativeFeedPostCell` so plain cells never retain heavy subtrees.
+    var cellArchetype: NativeFeedCellArchetype {
+      if parentPost != nil { return .reply }
+      switch embed {
+      case nil: return .plain
+      case .images: return .images
+      case .external: return .external
+      case .quote, .recordWithMedia: return .quote
+      }
+    }
 
     init(
       postID: String,
@@ -104,6 +118,7 @@ final class NativeFeedRowCoordinator {
       counts: FeedActionBarCounts,
       canCopyLink: Bool,
       avatarURL: URL?,
+      avatarRequest: ImageRequest? = nil,
       repost: NativeFeedRowRepostContent?,
       embed: PreparedEmbed?,
       parentPost: PreparedParentPost?
@@ -128,6 +143,7 @@ final class NativeFeedRowCoordinator {
       self.counts = counts
       self.canCopyLink = canCopyLink
       self.avatarURL = avatarURL
+      self.avatarRequest = avatarRequest
       self.repost = repost
       self.embed = embed
       self.parentPost = parentPost
@@ -154,6 +170,7 @@ final class NativeFeedRowCoordinator {
       counts: FeedActionBarCounts,
       canCopyLink: Bool,
       avatarURL: URL?,
+      avatarRequest: ImageRequest? = nil,
       repost: NativeFeedRowRepostContent?,
       embed: PreparedEmbed?,
       parentPost: PreparedParentPost?
@@ -165,7 +182,7 @@ final class NativeFeedRowCoordinator {
         handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
         verification: verification, pronouns: pronouns, pronounSize: pronounSize,
         replyIndicator: replyIndicator, text: text, signature: signature, counts: counts,
-        canCopyLink: canCopyLink, avatarURL: avatarURL, repost: repost, embed: embed,
+        canCopyLink: canCopyLink, avatarURL: avatarURL, avatarRequest: avatarRequest, repost: repost, embed: embed,
         parentPost: parentPost)
     }
 
@@ -190,6 +207,7 @@ final class NativeFeedRowCoordinator {
       let counts: FeedActionBarCounts
       let canCopyLink: Bool
       let avatarURL: URL?
+      let avatarRequest: ImageRequest?
       let embed: PreparedEmbed?
 
       init(
@@ -211,6 +229,7 @@ final class NativeFeedRowCoordinator {
         counts: FeedActionBarCounts,
         canCopyLink: Bool,
         avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
         embed: PreparedEmbed?
       ) {
         self.postBox = postBox
@@ -231,6 +250,7 @@ final class NativeFeedRowCoordinator {
         self.counts = counts
         self.canCopyLink = canCopyLink
         self.avatarURL = avatarURL
+        self.avatarRequest = avatarRequest
         self.embed = embed
       }
 
@@ -253,6 +273,7 @@ final class NativeFeedRowCoordinator {
         counts: FeedActionBarCounts,
         canCopyLink: Bool,
         avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
         embed: PreparedEmbed?
       ) {
         self.init(
@@ -262,7 +283,7 @@ final class NativeFeedRowCoordinator {
           handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
           verification: verification, pronouns: pronouns, pronounSize: pronounSize,
           replyIndicator: replyIndicator, text: text, counts: counts, canCopyLink: canCopyLink,
-          avatarURL: avatarURL, embed: embed)
+          avatarURL: avatarURL, avatarRequest: avatarRequest, embed: embed)
       }
     }
 
@@ -290,6 +311,7 @@ final class NativeFeedRowCoordinator {
       let indexedAt: Date
       let verification: VerificationBadgeKind?
       let avatarURL: URL?
+      let avatarRequest: ImageRequest?
       let nameAttributedText: NSAttributedString
       let handleAttributedText: NSAttributedString
       let bodyAttributedText: NSAttributedString?
@@ -315,9 +337,14 @@ final class NativeFeedRowCoordinator {
   private var posts: [String: CachedFeedViewPost] = [:]
   private var signatures: [String: FeedPostContentSignature] = [:]
   private var decisions: [String: (signature: FeedPostContentSignature, decision: Decision)] = [:]
-  /// Whether each post item's cell was last dequeued as a native cell. A reconfigure must dequeue
-  /// the same kind of cell, so items whose kind changes are reloaded instead.
-  private var dequeuedAsNative: [String: Bool] = [:]
+  private enum DequeuedCellKind: Equatable {
+    case hosted
+    case native(NativeFeedCellArchetype)
+  }
+
+  /// Which cell reuse pool each post item was last dequeued from. A reconfigure must dequeue from
+  /// the same pool, so items whose kind or native archetype changes are reloaded instead.
+  private var dequeuedCellKind: [String: DequeuedCellKind] = [:]
   /// The latest shadow-merged post per URI, from the rows' live-count streams.
   private var mergedPosts: [String: (source: AppBskyFeedDefs.PostView, displayed: AppBskyFeedDefs.PostView)] = [:]
   /// The feed items (post IDs) whose rows recorded live counts or created models for each URI;
@@ -492,7 +519,7 @@ final class NativeFeedRowCoordinator {
   /// decision cache nor a post that is not decoded affects them.
   func didApplySnapshot() {
     decisions = decisions.filter { posts[$0.key] != nil }
-    dequeuedAsNative = dequeuedAsNative.filter { posts[$0.key] != nil }
+    dequeuedCellKind = dequeuedCellKind.filter { posts[$0.key] != nil }
     pendingReconfigure = pendingReconfigure.filter { posts[$0] != nil }
     requestedCellWidths = requestedCellWidths.filter { posts[$0.key.postID] != nil }
     rowTimes = rowTimes.filter { posts[$0.key] != nil }
@@ -555,16 +582,27 @@ final class NativeFeedRowCoordinator {
     return true
   }
 
-  /// Records which kind of cell the item was dequeued as.
-  func recordDequeue(postID: String, native: Bool) {
-    dequeuedAsNative[postID] = native
+  /// Records which native reuse pool the item was dequeued from.
+  func recordDequeue(postID: String, archetype: NativeFeedCellArchetype) {
+    dequeuedCellKind[postID] = .native(archetype)
   }
 
-  /// Whether reconfiguring the item would need a different kind of cell than it has, in which case
-  /// the item must be reloaded rather than reconfigured.
+  /// Records which kind of cell the item was dequeued as.
+  func recordDequeue(postID: String, native: Bool) {
+    if native {
+      let archetype = nativeRow(forPostID: postID)?.cellArchetype ?? .plain
+      dequeuedCellKind[postID] = .native(archetype)
+    } else {
+      dequeuedCellKind[postID] = .hosted
+    }
+  }
+
+  /// Whether reconfiguring the item would need a different cell reuse pool than it has, in which
+  /// case the item must be reloaded rather than reconfigured.
   func cellKindChanges(postID: String) -> Bool {
-    guard let wasNative = dequeuedAsNative[postID] else { return false }
-    return wasNative != (nativeRow(forPostID: postID) != nil)
+    guard let previous = dequeuedCellKind[postID] else { return false }
+    let current: DequeuedCellKind = nativeRow(forPostID: postID).map { .native($0.cellArchetype) } ?? .hosted
+    return previous != current
   }
 
   /// Whether any native row has a pending reconfigure request.
@@ -646,7 +684,9 @@ final class NativeFeedRowCoordinator {
           avatarAccessibilityLabel: parent.avatarAccessibilityLabel,
           nameAttributedText: parent.nameAttributedText,
           handleAttributedText: parent.handleAttributedText,
-          timeAttributedText: pTimeAttr))
+          timeAttributedText: pTimeAttr,
+          avatarRequest: parent.avatarRequest,
+          avatarRequestScale: settings.displayScale))
     } else {
       parentContent = nil
     }
@@ -664,7 +704,8 @@ final class NativeFeedRowCoordinator {
       presentation: .init(
         authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
         avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
-        handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr))
+        handleAttributedText: row.handleAttributedText, timeAttributedText: timeAttr,
+        avatarRequest: row.avatarRequest, avatarRequestScale: settings.displayScale))
   }
 
   private func resolveEmbedContent(
@@ -681,13 +722,16 @@ final class NativeFeedRowCoordinator {
       let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
       let qTimeAttr = attributedTime(
         qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
-      return .quote(Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
+      return .quote(Self.resolvedQuoteContent(
+        quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
     case .recordWithMedia(let media, let quote):
       let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
       let qTimeAttr = attributedTime(
         qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
       return .recordWithMedia(
-        media: media, quote: Self.resolvedQuoteContent(quote, time: qTime, timeAttributedText: qTimeAttr))
+        media: media,
+        quote: Self.resolvedQuoteContent(
+          quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
     }
   }
 
@@ -706,7 +750,8 @@ final class NativeFeedRowCoordinator {
   private static func resolvedQuoteContent(
     _ quote: Row.PreparedQuote,
     time: NativeFeedRowPreparation.RowTime,
-    timeAttributedText: NSAttributedString
+    timeAttributedText: NSAttributedString,
+    scale: CGFloat
   ) -> NativeFeedRowEmbedContent.QuoteContent {
     NativeFeedRowEmbedContent.QuoteContent(
       uri: quote.uri,
@@ -717,6 +762,8 @@ final class NativeFeedRowCoordinator {
       timeAccessibilityLabel: time.accessibilityLabel,
       verification: quote.verification,
       avatarURL: quote.avatarURL,
+      avatarRequest: quote.avatarRequest,
+      avatarRequestScale: scale,
       nameAttributedText: quote.nameAttributedText,
       handleAttributedText: quote.handleAttributedText,
       timeAttributedText: timeAttributedText,
@@ -1470,7 +1517,8 @@ final class NativeFeedRowCoordinator {
       verification: mainPrepared.verification, pronouns: mainPrepared.pronouns, pronounSize: mainPrepared.pronounSize,
       replyIndicator: mainPrepared.replyIndicator, text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
-      avatarURL: mainPrepared.avatarURL, repost: repostContent, embed: mainPrepared.embed,
+      avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
+      repost: repostContent, embed: mainPrepared.embed,
       parentPost: preparedParent))
   }
 
@@ -1505,6 +1553,9 @@ final class NativeFeedRowCoordinator {
       string: handle, attributes: settings.handleHeaderAttributes)
     let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
     let preparedEmbed = post.embed.flatMap { prepareEmbed($0, settings: settings) }
+    let avatarURL = author.finalAvatarURL()
+    let avatarRequest = ImageRequestFactory.avatar(
+      avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
     return Row.PreparedParentPost(
       post: post,
       postURIString: postURIString,
@@ -1525,7 +1576,8 @@ final class NativeFeedRowCoordinator {
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
         fonts: settings.actionBarFonts),
       canCopyLink: ActionButtonViewModel.shareURL(for: post) != nil,
-      avatarURL: author.finalAvatarURL(),
+      avatarURL: avatarURL,
+      avatarRequest: avatarRequest,
       embed: preparedEmbed)
   }
 
@@ -1694,6 +1746,9 @@ final class NativeFeedRowCoordinator {
     let handleAttributedText = NSAttributedString(
       string: handle, attributes: settings.quoteHandleHeaderAttributes)
 
+    let quoteAvatarURL = author.finalAvatarURL()
+    let quoteAvatarRequest = ImageRequestFactory.avatar(
+      quoteAvatarURL, pointSize: FeedRowMetrics.quoteAvatarSize, scale: max(settings.displayScale, 1))
     return Row.PreparedQuote(
       uri: quoted.uri,
       authorDID: author.did.didString(),
@@ -1701,7 +1756,8 @@ final class NativeFeedRowCoordinator {
       handle: handle,
       indexedAt: quoted.indexedAt.date,
       verification: verification,
-      avatarURL: author.finalAvatarURL(),
+      avatarURL: quoteAvatarURL,
+      avatarRequest: quoteAvatarRequest,
       nameAttributedText: nameAttributedText,
       handleAttributedText: handleAttributedText,
       bodyAttributedText: bodyAttr,
@@ -1837,7 +1893,7 @@ extension NativeFeedRowCoordinator {
     func appendQuoteRequests(
       _ quote: Row.PreparedQuote, quoteLayout: FeedRowEmbedLayout.QuoteLayout
     ) {
-      appendIfUncached(ImageRequestFactory.avatar(
+      appendIfUncached(quote.avatarRequest ?? ImageRequestFactory.avatar(
         quote.avatarURL, pointSize: FeedRowMetrics.quoteAvatarSize, scale: safeScale))
       if let nestedImages = quote.images, let imagesLayout = quoteLayout.imagesLayout {
         appendImageGridRequests(nestedImages.images, slotFrames: imagesLayout.slotFrames)
@@ -1853,12 +1909,12 @@ extension NativeFeedRowCoordinator {
       }
     }
 
-    appendIfUncached(ImageRequestFactory.avatar(
+    appendIfUncached(row.avatarRequest ?? ImageRequestFactory.avatar(
       row.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
     appendEmbedRequests(row.embed, embedLayout: layout.embedLayout)
 
     if let parent = row.parentPost, let parentLayout = layout.parentPostLayout {
-      appendIfUncached(ImageRequestFactory.avatar(
+      appendIfUncached(parent.avatarRequest ?? ImageRequestFactory.avatar(
         parent.avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: safeScale))
       appendEmbedRequests(parent.embed, embedLayout: parentLayout.embedLayout)
     }

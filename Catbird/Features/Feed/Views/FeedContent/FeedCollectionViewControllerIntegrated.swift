@@ -1122,8 +1122,10 @@ import os
       // reuse identifier: a `CellRegistration` bridges its item to Objective-C on every dequeue,
       // and bridging a `Row` or `Void` item adds avoidable per-dequeue overhead.
       collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: Self.headerReuseIdentifier)
-      collectionView.register(
-        NativeFeedPostCell.self, forCellWithReuseIdentifier: NativeFeedPostCell.reuseIdentifier)
+      for archetype in NativeFeedCellArchetype.allCases {
+        collectionView.register(
+          NativeFeedPostCell.self, forCellWithReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype))
+      }
       // The trending interstitial is a native cell, since a hosted SwiftUI cell costs more than a
       // 120 Hz frame allows each time it scrolls in.
       collectionView.register(
@@ -1158,9 +1160,10 @@ import os
           return cell
         case .post(_, _, let id):
           if let row = self?.nativeRows.nativeRow(forPostID: id) {
-            self?.nativeRows.recordDequeue(postID: id, native: true)
+            let archetype = row.cellArchetype
+            self?.nativeRows.recordDequeue(postID: id, archetype: archetype)
             let cell = collectionView.dequeueReusableCell(
-              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier, for: indexPath)
+              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype), for: indexPath)
             if let nativeCell = cell as? NativeFeedPostCell {
               self?.configureNativeCell(nativeCell, row: row)
             }

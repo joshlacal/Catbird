@@ -15,6 +15,7 @@ final class FeedPostRepostBannerView: UIView {
   private var currentBadgePointSize: CGFloat = 0
   private var currentTypography: FeedRowTypography?
   private var currentText = ""
+  private var appliedText: NSAttributedString?
   private var needsContentLayout = false
   private var lastLaidOutBounds: CGSize = .zero
 
@@ -72,7 +73,8 @@ final class FeedPostRepostBannerView: UIView {
     }
 
     if let prebuilt = content.attributedText {
-      if label.attributedText !== prebuilt {
+      if appliedText !== prebuilt {
+        appliedText = prebuilt
         label.attributedText = prebuilt
         needsContentLayout = true
       }
@@ -82,7 +84,9 @@ final class FeedPostRepostBannerView: UIView {
         .kern: typography.secondaryBodyKerning,
         .foregroundColor: metadataColor,
       ]
-      label.attributedText = NSAttributedString(string: content.text, attributes: attrs)
+      let built = NSAttributedString(string: content.text, attributes: attrs)
+      appliedText = built
+      label.attributedText = built
       needsContentLayout = true
     }
 

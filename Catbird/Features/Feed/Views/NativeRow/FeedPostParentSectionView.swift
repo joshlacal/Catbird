@@ -191,7 +191,9 @@ final class FeedPostParentSectionView: UIView {
     avatarView.configure(
       url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
       scale: traitCollection.displayScale, accessibilityName: fallbackAvatarName,
-      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel)
+      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel,
+      precomputedRequest: content.presentation?.avatarRequest,
+      precomputedScale: content.presentation?.avatarRequestScale ?? 0)
     avatarView.onTap = avatarTapHandler
 
     headerView.configure(

@@ -24,6 +24,9 @@ final class FeedPostExternalEmbedView: UIView {
   private var currentLayout: FeedRowEmbedLayout.ExternalLayout?
   private var currentColors: NativeFeedRowCardColors = .fallback
   private var appliedColors: NativeFeedRowCardColors?
+  private var appliedNoThumbAuthorityText: NSAttributedString?
+  private var appliedTitleText: NSAttributedString?
+  private var appliedDescriptionText: NSAttributedString?
   private var cardCornerRadius: Radius = .md
   private var titleLinePlacement: AppLineHeightPlacement?
   private var descriptionLinePlacement: AppLineHeightPlacement?
@@ -222,7 +225,8 @@ final class FeedPostExternalEmbedView: UIView {
         if noThumbAuthorityLabel.isHidden { noThumbAuthorityLabel.isHidden = false }
         if noThumbIconView.tintColor !== colors.metadata { noThumbIconView.tintColor = colors.metadata }
         if noThumbIconView.frame != iconFrame { noThumbIconView.frame = iconFrame }
-        if noThumbAuthorityLabel.attributedText !== content.authorityAttributedText {
+        if appliedNoThumbAuthorityText !== content.authorityAttributedText {
+          appliedNoThumbAuthorityText = content.authorityAttributedText
           noThumbAuthorityLabel.attributedText = content.authorityAttributedText
         }
         let targetAuthFrame = captionLinePlacement?.labelFrame(textFrame: authFrame) ?? authFrame
@@ -234,7 +238,10 @@ final class FeedPostExternalEmbedView: UIView {
     }
 
     if let titleFrame = layout.titleFrame, let titleAttr = content.titleAttributedText {
-      if titleLabel.attributedText !== titleAttr { titleLabel.attributedText = titleAttr }
+      if appliedTitleText !== titleAttr {
+        appliedTitleText = titleAttr
+        titleLabel.attributedText = titleAttr
+      }
       let targetTitleFrame = titleLinePlacement?.labelFrame(textFrame: titleFrame) ?? titleFrame
       if titleLabel.frame != targetTitleFrame { titleLabel.frame = targetTitleFrame }
       if titleLabel.isHidden { titleLabel.isHidden = false }
@@ -243,7 +250,10 @@ final class FeedPostExternalEmbedView: UIView {
     }
 
     if let descFrame = layout.descriptionFrame, let descAttr = content.descriptionAttributedText {
-      if descriptionLabel.attributedText !== descAttr { descriptionLabel.attributedText = descAttr }
+      if appliedDescriptionText !== descAttr {
+        appliedDescriptionText = descAttr
+        descriptionLabel.attributedText = descAttr
+      }
       let targetDescFrame = descriptionLinePlacement?.labelFrame(textFrame: descFrame) ?? descFrame
       if descriptionLabel.frame != targetDescFrame { descriptionLabel.frame = targetDescFrame }
       if descriptionLabel.isHidden { descriptionLabel.isHidden = false }

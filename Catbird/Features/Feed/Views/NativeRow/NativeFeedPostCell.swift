@@ -139,6 +139,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// Objective-C bridging overhead on every native cell dequeue).
   static let reuseIdentifier = "NativeFeedPostCell"
 
+  static func reuseIdentifier(for archetype: NativeFeedCellArchetype) -> String {
+    archetype.reuseIdentifier
+  }
+
   /// The post text's accessibility identifier; only native rows have it.
   static let textAccessibilityIdentifier = "feedRow.native.text"
 
@@ -343,7 +347,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     avatarView.configure(
       url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
       scale: traitCollection.displayScale, accessibilityName: fallbackAvatarName,
-      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel)
+      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel,
+      precomputedRequest: content.presentation?.avatarRequest,
+      precomputedScale: content.presentation?.avatarRequestScale ?? 0)
     avatarView.onTap = avatarTapHandler
     // `content.verification` already reflects the "hide verification badges" preference.
     headerView.configure(

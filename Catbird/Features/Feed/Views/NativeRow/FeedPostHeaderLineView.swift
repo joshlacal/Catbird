@@ -24,6 +24,10 @@ final class FeedPostHeaderLineView: UIView {
   private var lastPronounsColor: UIColor?
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
+  private var appliedNameText: NSAttributedString?
+  private var appliedHandleText: NSAttributedString?
+  private var appliedTimeText: NSAttributedString?
+  private var lastTimeAccessibilityLabel: String?
 
   var nameLabelForTesting: UILabel { nameLabel }
   var handleLabelForTesting: UILabel { handleLabel }
@@ -106,7 +110,8 @@ final class FeedPostHeaderLineView: UIView {
     let resolvedName = nameAttributedText ?? NSAttributedString(
       string: displayName,
       attributes: typography.nameHeaderAttributes)
-    if nameLabel.attributedText !== resolvedName {
+    if appliedNameText !== resolvedName {
+      appliedNameText = resolvedName
       nameLabel.attributedText = resolvedName
     }
     let resolvedNameFrame = local(nameFrame, typography.nameLine)
@@ -120,7 +125,8 @@ final class FeedPostHeaderLineView: UIView {
         attributes: Self.attributes(
           font: typography.metadata, kerning: typography.kerning, color: metadataColor,
           paragraphStyle: typography.handleParagraphStyle))
-      if handleLabel.attributedText !== resolvedHandle {
+      if appliedHandleText !== resolvedHandle {
+        appliedHandleText = resolvedHandle
         handleLabel.attributedText = resolvedHandle
       }
       let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
@@ -137,10 +143,12 @@ final class FeedPostHeaderLineView: UIView {
       attributes: Self.attributes(
         font: typography.metadata, kerning: 0, color: metadataColor,
         paragraphStyle: typography.timeParagraphStyle))
-    if timeLabel.attributedText !== resolvedTime {
+    if appliedTimeText !== resolvedTime {
+      appliedTimeText = resolvedTime
       timeLabel.attributedText = resolvedTime
     }
-    if timeLabel.accessibilityLabel != timeAccessibilityLabel {
+    if lastTimeAccessibilityLabel != timeAccessibilityLabel {
+      lastTimeAccessibilityLabel = timeAccessibilityLabel
       timeLabel.accessibilityLabel = timeAccessibilityLabel
     }
     let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
