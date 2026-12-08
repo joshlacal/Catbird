@@ -73,9 +73,20 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     let parentID: String
   }
 
+  private struct ComposePromptSignature: Equatable {
+    let postURI: String
+    let postCID: String
+    let replyDisabled: Bool
+    let authorHandle: String
+    let authorDisplayName: String?
+    let authorAvatar: String?
+    let sceneContextID: ObjectIdentifier
+  }
+
   // Bottom quick reply prompt
   private let composePromptContainer = UIView()
   private var composePromptHostingController: UIHostingController<AnyView>?
+  private var renderedComposePromptSignature: ComposePromptSignature?
   private var composePromptBottomConstraint: NSLayoutConstraint?
   private var lastLoggedComposePromptInsetMismatch: CGFloat?
   private var themeObserver: UIKitStateObserver<ThemeManager>?
@@ -1183,6 +1194,21 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   private func setupComposePrompt(with post: AppBskyFeedDefs.PostView) {
+    let signature = ComposePromptSignature(
+      postURI: post.uri.uriString(),
+      postCID: post.cid.string,
+      replyDisabled: post.viewer?.replyDisabled ?? false,
+      authorHandle: post.author.handle.description,
+      authorDisplayName: post.author.displayName,
+      authorAvatar: post.author.avatar?.uriString(),
+      sceneContextID: ObjectIdentifier(sceneContext)
+    )
+    if composePromptHostingController != nil, renderedComposePromptSignature == signature {
+      composePromptContainer.isHidden = false
+      return
+    }
+    renderedComposePromptSignature = signature
+
     let promptView = ThreadComposePrompt(
       post: post,
       appState: appState,
@@ -1217,6 +1243,7 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   }
 
   private func hideComposePrompt() {
+    renderedComposePromptSignature = nil
     composePromptHostingController?.rootView = AnyView(EmptyView())
     composePromptContainer.isHidden = true
   }
