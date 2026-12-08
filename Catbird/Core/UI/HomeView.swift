@@ -23,8 +23,8 @@ struct HomeView: View {
   @State private var showsAdjacentDetail = false
   @State private var showingQuickFilter = false
   @State private var feedContext = HomeFeedContextModel()
-  @State private var homePostDates: [Date] = []
-  @State private var catchUpRefreshTick = 0
+  @State private var catchUpState: HomeCatchUpState?
+  @State private var catchUpDateCache = HomeCatchUpPostDateCache()
 
   // For logging
   private let id = "home"
@@ -85,12 +85,29 @@ struct HomeView: View {
       if oldPhase != .background && newPhase == .background {
         AskCatbirdSettings.shared.recordFeedVisit(for: appState.userDID)
       } else if newPhase == .active {
-        catchUpRefreshTick &+= 1
+        refreshCatchUpStateFromCache()
       }
     }
     .onChange(of: appState.userDID) { _, _ in
-      homePostDates = []
-      catchUpRefreshTick &+= 1
+      catchUpDateCache.dates.removeAll(keepingCapacity: false)
+      if catchUpState != nil {
+        catchUpState = nil
+      }
+    }
+    .onChange(of: AskCatbirdSettings.shared.offerCatchUpAfterTimeAway) { _, enabled in
+      if !enabled {
+        catchUpDateCache.dates.removeAll(keepingCapacity: false)
+        if catchUpState != nil {
+          catchUpState = nil
+        }
+      } else {
+        refreshCatchUpStateFromCache()
+      }
+    }
+    .onChange(of: CopilotAvailability.isAvailable) { _, _ in
+      if AskCatbirdSettings.shared.offerCatchUpAfterTimeAway {
+        refreshCatchUpStateFromCache()
+      }
     }
   }
 
@@ -147,7 +164,7 @@ struct HomeView: View {
       fetch: selectedFeed,
       path: navigationPath,
       onPostsUpdated: { posts in
-        homePostDates = posts.map(\.createdAt)
+        handlePostsUpdated(posts)
       }
     )
     .environment(\.feedHeaderView, homeCatchUpHeader)
@@ -162,26 +179,105 @@ struct HomeView: View {
     }
   }
 
-  private var homeCatchUpHeader: AnyView? {
-    _ = catchUpRefreshTick
+  private func handlePostsUpdated(_ posts: [CachedFeedViewPost]) {
+    let settings = AskCatbirdSettings.shared
+    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      if !catchUpDateCache.dates.isEmpty {
+        catchUpDateCache.dates.removeAll(keepingCapacity: false)
+      }
+      if catchUpState != nil {
+        catchUpState = nil
+      }
+      return
+    }
+    let now = Date()
+    guard let lastVisit = settings.lastFeedVisitDate(for: appState.userDID),
+          now.timeIntervalSince(lastVisit) >= AskCatbirdSettings.minimumCatchUpAbsenceInterval else {
+      if !catchUpDateCache.dates.isEmpty {
+        catchUpDateCache.dates.removeAll(keepingCapacity: false)
+      }
+      if catchUpState != nil {
+        catchUpState = nil
+      }
+      return
+    }
+    var dates: [Date] = []
+    dates.reserveCapacity(posts.count)
+    var unreadCount = 0
+    for post in posts {
+      let createdAt = post.createdAt
+      dates.append(createdAt)
+      if createdAt >= lastVisit {
+        unreadCount += 1
+      }
+    }
+    catchUpDateCache.dates = dates
+    updateCatchUpState(unreadCount: unreadCount, now: now)
+  }
+
+  private func refreshCatchUpStateFromCache() {
+    let settings = AskCatbirdSettings.shared
+    guard settings.offerCatchUpAfterTimeAway, isPublicCatchUpFeed else {
+      if !catchUpDateCache.dates.isEmpty {
+        catchUpDateCache.dates.removeAll(keepingCapacity: false)
+      }
+      if catchUpState != nil {
+        catchUpState = nil
+      }
+      return
+    }
+    let now = Date()
+    guard let lastVisit = settings.lastFeedVisitDate(for: appState.userDID),
+          now.timeIntervalSince(lastVisit) >= AskCatbirdSettings.minimumCatchUpAbsenceInterval else {
+      if catchUpState != nil {
+        catchUpState = nil
+      }
+      return
+    }
     let unreadCount = AskCatbirdCatchUpPolicy.recentPostCount(
-      in: homePostDates,
-      since: AskCatbirdSettings.shared.lastFeedVisitDate(for: appState.userDID)
+      in: catchUpDateCache.dates,
+      since: lastVisit,
+      now: now
     )
-    guard isPublicCatchUpFeed,
-          AskCatbirdCatchUpPolicy.isEligible(
-            isCopilotAvailable: CopilotAvailability.isAvailable,
-            accountDID: appState.userDID,
-            isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
-            allowsGeneralContent: appState.ageAccess.allows(.generalContent),
-            unreadCount: unreadCount
-          ) else {
+    updateCatchUpState(unreadCount: unreadCount, now: now)
+  }
+
+  private func updateCatchUpState(unreadCount: Int, now: Date) {
+    let nextState: HomeCatchUpState?
+    if isPublicCatchUpFeed,
+       AskCatbirdCatchUpPolicy.isEligible(
+         isCopilotAvailable: CopilotAvailability.isAvailable,
+         accountDID: appState.userDID,
+         isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
+         allowsGeneralContent: appState.ageAccess.allows(.generalContent),
+         unreadCount: unreadCount,
+         now: now
+       ) {
+      nextState = HomeCatchUpState(
+        accountDID: appState.userDID,
+        feed: selectedFeed,
+        feedName: currentFeedName,
+        unreadCount: unreadCount
+      )
+    } else {
+      nextState = nil
+    }
+    if catchUpState != nextState {
+      catchUpState = nextState
+    }
+  }
+
+  private var homeCatchUpHeader: AnyView? {
+    guard let state = catchUpState,
+          state.accountDID == appState.userDID,
+          !appState.isAccountSwitchSuspended,
+          appState.ageAccess.allows(.generalContent) else {
       return nil
     }
-    let accountDID = appState.userDID
-    let count = unreadCount
-    let feed = selectedFeed
-    let feedName = currentFeedName
+    let accountDID = state.accountDID
+    let count = state.unreadCount
+    let feed = state.feed
+    let feedName = state.feedName
     return AnyView(
       AskCatbirdCatchUpPill(
         title: AskCatbirdCatchUpPolicy.homeTitle(unreadCount: count),
@@ -190,7 +286,7 @@ struct HomeView: View {
                 !appState.isAccountSwitchSuspended,
                 appState.ageAccess.allows(.generalContent) else { return }
           AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
-          catchUpRefreshTick &+= 1
+          catchUpState = nil
           let copilotContext: CopilotContext
           switch feed {
           case .feed(let uri):
@@ -210,7 +306,7 @@ struct HomeView: View {
         onDismiss: {
           guard appState.userDID == accountDID, !appState.isAccountSwitchSuspended else { return }
           AskCatbirdSettings.shared.dismissCatchUp(for: accountDID)
-          catchUpRefreshTick &+= 1
+          catchUpState = nil
         }
       )
       .padding(.horizontal, Space.screenMargin)
@@ -221,6 +317,12 @@ struct HomeView: View {
 
   private func handleSelectedFeedChange(oldValue: FetchType, newValue: FetchType) {
     if oldValue != newValue {
+      if !catchUpDateCache.dates.isEmpty {
+        catchUpDateCache.dates.removeAll(keepingCapacity: false)
+      }
+      if catchUpState != nil {
+        catchUpState = nil
+      }
       // FeedView now handles its own model updates when feed changes
       logger.debug("[\(id)] Feed changed from \(oldValue.identifier) to \(newValue.identifier)")
     }
@@ -237,6 +339,20 @@ struct HomeView: View {
       "[\(id)] Navigation changed: oldCount=\(oldCount), newCount=\(newCount), isRootView=\(isRootView)"
     )
   }
+}
+
+// MARK: - Catch-Up State
+
+private struct HomeCatchUpState: Equatable {
+  let accountDID: String
+  let feed: FetchType
+  let feedName: String
+  let unreadCount: Int
+}
+
+@MainActor
+private final class HomeCatchUpPostDateCache {
+  var dates: [Date] = []
 }
 
 // MARK: - Platform Toolbar Modifiers
