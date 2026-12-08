@@ -1292,8 +1292,9 @@ struct RefinedSearchView: View {
     
     private func initializeOnAppear() {
         isTabVisible = true
-        viewModel.ensureLocalPreferencesAndStoredSearchesLoaded()
-        viewModel.loadSavedSearches()
+        if !viewModel.ensureLocalPreferencesAndStoredSearchesLoaded() {
+            viewModel.loadSavedSearches()
+        }
         viewModel.subscribeToEvents(displayScale: displayScale)
         
         if let client = appState.atProtoClient {

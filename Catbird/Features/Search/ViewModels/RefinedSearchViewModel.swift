@@ -298,8 +298,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     return suggestions
   }
 
-  public func ensureLocalPreferencesAndStoredSearchesLoaded() {
-    guard !hasLoadedLocalPreferencesAndStoredSearches else { return }
+  @discardableResult
+  public func ensureLocalPreferencesAndStoredSearchesLoaded() -> Bool {
+    guard !hasLoadedLocalPreferencesAndStoredSearches else { return false }
     hasLoadedLocalPreferencesAndStoredSearches = true
     if let prefs = try? appState.preferencesManager.getLocalPreferences() {
       self.userInterests = prefs.interests
@@ -309,6 +310,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     loadRecentSearches()
     loadRecentProfileSearches()
     loadSavedSearches()
+    return true
   }
 
   public func subscribeToEvents(displayScale: CGFloat) {
@@ -1237,9 +1239,21 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     loadSavedSearches()
   }
 
+  @ObservationIgnored private var lastLoadedSavedSearchesDID: String?
+  @ObservationIgnored private var lastLoadedSavedSearchesData: Data?
+
   public func loadSavedSearches() {
     let userDID = appState.userDID
-    savedSearches = searchHistoryManager.loadSavedSearches(for: userDID)
+    let rawData = searchHistoryManager.savedSearchesData(for: userDID)
+    if lastLoadedSavedSearchesDID == userDID, lastLoadedSavedSearchesData == rawData {
+      return
+    }
+    lastLoadedSavedSearchesDID = userDID
+    lastLoadedSavedSearchesData = rawData
+    let loaded = searchHistoryManager.decodeSavedSearches(from: rawData)
+    if savedSearches != loaded {
+      savedSearches = loaded
+    }
   }
 
   public func loadAndApplySavedSearch(
@@ -1416,6 +1430,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         appliedVideosFetchedAt = nil
         needsTrendingReload = false
         appliedHardInvalidationVersion = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+        lastLoadedSavedSearchesDID = nil
+        lastLoadedSavedSearchesData = nil
         loadRecentSearches()
         loadRecentProfileSearches()
         loadSavedSearches()
