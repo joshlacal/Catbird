@@ -61,7 +61,16 @@ struct TrendingInterstitialModel {
     let showTopics = appState.appSettings.showTrendingTopics
     let showVideos = appState.appSettings.showTrendingVideos
     let policy = appState.moderationPolicy
-    let topics = showTopics ? content.trends.prefix(6).map { topic(for: $0, appState: appState) } : []
+    let topics: [Topic]
+    if showTopics {
+      let visibleTrends = content.trends.prefix(6)
+      let artworks = appState.topicArtworks(for: visibleTrends)
+      topics = zip(visibleTrends, artworks).map { trend, artwork in
+        topic(for: trend, artwork: artwork)
+      }
+    } else {
+      topics = []
+    }
 
     var videos: [AppBskyFeedDefs.FeedViewPost] = []
     var videosState = TrendingInterstitialLayoutInput.Videos.hidden
@@ -74,14 +83,16 @@ struct TrendingInterstitialModel {
       videosState: videosState, policy: policy)
   }
 
-  private static func topic(for trend: AppBskyUnspeccedDefs.TrendView, appState: AppState) -> Topic {
+  private static func topic(
+    for trend: AppBskyUnspeccedDefs.TrendView,
+    artwork: (preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])
+  ) -> Topic {
     // One evaluation gives both the media (the SwiftUI fan reads it without actors) and the
     // participants (trend actors first, then preview authors).
-    let artwork = appState.topicArtwork(for: trend.link, actors: trend.actors)
     let categoryName = trend.category.map(TrendingTopicCategoryStyle.name(for:))
     let description = TrendingTopicPresentation.description(for: trend)
     let postCount = trend.postCount > 0 ? postCountText(trend.postCount) : nil
-    let participants = artwork.participants ?? []
+    let participants = artwork.participants
     return Topic(
       trend: trend,
       layout: .init(

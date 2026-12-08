@@ -34,13 +34,14 @@ enum TrendingTopicPreviewPolicy {
   }
 
   static func select(_ posts: [AppBskyFeedDefs.FeedViewPost], context: Context) -> TrendingTopicPreview {
+    let mutedWords = PreparedMutedWords(context.mutedWords)
     var result = TrendingTopicPreview()
     var postIDs = Set<String>()
     var authorIDs = Set<String>()
     var mediaSourceIDs = Set<String>()
     var mediaURLs = Set<URL>()
     var mediaAssets = Set<AssetIdentity>()
-    for post in posts.prefix(30) where permits(post, context: context) {
+    for post in posts.prefix(30) where permits(post, context: context, mutedWords: mutedWords) {
       let id = post.post.uri.uriString()
       guard postIDs.insert(id).inserted else { continue }
       if result.media.count < 3, let thumbnail = thumbnail(post.post.embed, record: recordEmbed(post.post.record), sourceID: id),
@@ -121,6 +122,14 @@ enum TrendingTopicPreviewPolicy {
   }
 
   static func permits(_ item: AppBskyFeedDefs.FeedViewPost, context: Context) -> Bool {
+    permits(item, context: context, mutedWords: PreparedMutedWords(context.mutedWords))
+  }
+
+  private static func permits(
+    _ item: AppBskyFeedDefs.FeedViewPost,
+    context: Context,
+    mutedWords: PreparedMutedWords
+  ) -> Bool {
     let post = item.post
     guard !context.hiddenPosts.contains(post.uri.uriString()),
           post.viewer?.threadMuted != true,
@@ -132,7 +141,7 @@ enum TrendingTopicPreviewPolicy {
       guard case .comAtprotoLabelDefsSelfLabels(let labels) = labels, labels.values.isEmpty else { return false }
     }
     guard value.reply == nil || item.reply != nil else { return false }
-    guard safeEmbed(post.embed, context: context, depth: 0) else { return false }
+    guard safeEmbed(post.embed, context: context, mutedWords: mutedWords, depth: 0) else { return false }
     if case .appBskyFeedDefsReasonRepost(let reason) = item.reason,
        !permitsAuthor(reason.by, context: context) { return false }
     if context.feedPreference?.hideReposts == true && item.reason != nil { return false }
@@ -141,7 +150,8 @@ enum TrendingTopicPreviewPolicy {
       if let minimum = context.feedPreference?.hideRepliesByLikeCount, (post.likeCount ?? 0) < minimum { return false }
       guard case .appBskyFeedDefsPostView(let parent) = reply.parent,
             case .appBskyFeedDefsPostView(let root) = reply.root,
-            safeContextPost(parent, context: context), safeContextPost(root, context: context) else { return false }
+            safeContextPost(parent, context: context, mutedWords: mutedWords),
+            safeContextPost(root, context: context, mutedWords: mutedWords) else { return false }
       if context.feedPreference?.hideRepliesByUnfollowed == true,
          !ContentFilterService.allowsReplyUnderUnfollowedFilter(
            authorDID: post.author.did.didString(),
@@ -151,18 +161,24 @@ enum TrendingTopicPreviewPolicy {
            currentUserDid: context.currentUserDID
          ) { return false }
     }
-    return !matchesMutedWord(value, author: post.author, altText: altText(post.embed), context: context)
+    guard !mutedWords.isEmpty else { return true }
+    return !matchesMutedWord(value, author: post.author, altText: altText(post.embed), mutedWords: mutedWords)
   }
 
-  private static func safeContextPost(_ post: AppBskyFeedDefs.PostView, context: Context) -> Bool {
+  private static func safeContextPost(
+    _ post: AppBskyFeedDefs.PostView,
+    context: Context,
+    mutedWords: PreparedMutedWords
+  ) -> Bool {
     guard !context.hiddenPosts.contains(post.uri.uriString()), post.viewer?.threadMuted != true, permitsAuthor(post.author, context: context),
           safeLabels(post.labels, context: context), case .knownType(let record) = post.record,
           let value = record as? AppBskyFeedPost else { return false }
     if let labels = value.labels {
       guard case .comAtprotoLabelDefsSelfLabels(let labels) = labels, labels.values.isEmpty else { return false }
     }
-    guard safeEmbed(post.embed, context: context, depth: 0) else { return false }
-    return !matchesMutedWord(value, author: post.author, altText: altText(post.embed), context: context)
+    guard safeEmbed(post.embed, context: context, mutedWords: mutedWords, depth: 0) else { return false }
+    guard !mutedWords.isEmpty else { return true }
+    return !matchesMutedWord(value, author: post.author, altText: altText(post.embed), mutedWords: mutedWords)
   }
 
   static func permitsAuthor(_ author: AppBskyActorDefs.ProfileViewBasic, context: Context) -> Bool {
@@ -219,34 +235,137 @@ enum TrendingTopicPreviewPolicy {
     return result
   }
 
-  private static func matchesMutedWord(_ post: AppBskyFeedPost, author: AppBskyActorDefs.ProfileViewBasic, altText: String, context: Context) -> Bool {
-    let tags = (post.tags ?? []) + (post.facets ?? []).flatMap { facet in
-      facet.features.compactMap { feature -> String? in
-        if case .appBskyRichtextFacetTag(let tag) = feature { return tag.tag }
-        return nil
-      }
+  /// Pre-filtered and case/diacritic-folded muted words compiled once per `select`/`permits`
+  /// evaluation so scanning up to 30 posts (plus parents, roots and quotes) avoids O(posts × words)
+  /// ICU collation, `Date()`, and `CharacterSet` allocations on the main thread.
+  private struct PreparedMutedWords {
+    struct Rule {
+      let foldedContent: String
+      let foldedTag: String
+      let matchesContent: Bool
+      let matchesTag: Bool
+      let excludesFollowing: Bool
     }
-    // Include alt text: a text-only post can still describe muted content in its attached image.
-    let text = post.text + " " + altText
-    return context.mutedWords.contains { word in
-      guard word.expiresAt.map({ $0 > Date() }) ?? true,
-            !(word.actorTarget == "exclude-following" && author.viewer?.following != nil),
-            !word.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-      let needle = word.value.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-      let matchesTag = tags.contains { $0.compare(needle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-      return (word.targets.contains("content") && (text.range(of: word.value, options: [.caseInsensitive, .diacriticInsensitive]) != nil || matchesTag))
-        || (word.targets.contains("tag") && matchesTag)
+
+    private static let hashCharacterSet = CharacterSet(charactersIn: "#")
+
+    let rules: [Rule]
+    let hasContentRules: Bool
+    let hasUnconditionalRule: Bool
+
+    var isEmpty: Bool { rules.isEmpty }
+
+    init(_ mutedWords: [MutedWord]) {
+      guard !mutedWords.isEmpty else {
+        self.rules = []
+        self.hasContentRules = false
+        self.hasUnconditionalRule = false
+        return
+      }
+      let now = Date()
+      var built: [Rule] = []
+      built.reserveCapacity(mutedWords.count)
+      var anyContent = false
+      var anyUnconditional = false
+
+      for word in mutedWords {
+        if let expiresAt = word.expiresAt, expiresAt <= now { continue }
+        guard !word.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        let matchesContent = word.targets.contains("content")
+        let matchesTag = word.targets.contains("tag")
+        guard matchesContent || matchesTag else { continue }
+
+        let foldedContent = matchesContent
+          ? word.value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+          : ""
+        let trimmedTag = word.value.trimmingCharacters(in: Self.hashCharacterSet)
+        let foldedTag = trimmedTag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let excludesFollowing = word.actorTarget == "exclude-following"
+
+        if matchesContent { anyContent = true }
+        if !excludesFollowing { anyUnconditional = true }
+
+        built.append(Rule(
+          foldedContent: foldedContent,
+          foldedTag: foldedTag,
+          matchesContent: matchesContent,
+          matchesTag: matchesTag,
+          excludesFollowing: excludesFollowing
+        ))
+      }
+
+      self.rules = built
+      self.hasContentRules = anyContent
+      self.hasUnconditionalRule = anyUnconditional
     }
   }
 
-  private static func safeEmbed(_ embed: AppBskyFeedDefs.PostViewEmbedUnion?, context: Context, depth: Int) -> Bool {
+  private static func matchesMutedWord(
+    _ post: AppBskyFeedPost,
+    author: AppBskyActorDefs.ProfileViewBasic,
+    altText: String,
+    mutedWords: PreparedMutedWords
+  ) -> Bool {
+    guard !mutedWords.isEmpty else { return false }
+    let isFollowing = author.viewer?.following != nil
+    if isFollowing && !mutedWords.hasUnconditionalRule {
+      return false
+    }
+
+    var foldedTags = Set<String>()
+    if let postTags = post.tags, !postTags.isEmpty {
+      foldedTags.reserveCapacity(postTags.count)
+      for tag in postTags {
+        foldedTags.insert(tag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+      }
+    }
+    if let facets = post.facets, !facets.isEmpty {
+      for facet in facets {
+        for feature in facet.features {
+          if case .appBskyRichtextFacetTag(let tag) = feature {
+            foldedTags.insert(tag.tag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+          }
+        }
+      }
+    }
+
+    let foldedText: String
+    if mutedWords.hasContentRules {
+      // Include alt text: a text-only post can still describe muted content in its attached image.
+      let rawText = altText.isEmpty ? post.text : (post.text + " " + altText)
+      foldedText = rawText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    } else {
+      foldedText = ""
+    }
+
+    let hasTags = !foldedTags.isEmpty
+    for rule in mutedWords.rules {
+      if rule.excludesFollowing && isFollowing { continue }
+      let matchesTag = hasTags && foldedTags.contains(rule.foldedTag)
+      if rule.matchesTag && matchesTag {
+        return true
+      }
+      if rule.matchesContent && (matchesTag || (!rule.foldedContent.isEmpty && foldedText.contains(rule.foldedContent))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private static func safeEmbed(
+    _ embed: AppBskyFeedDefs.PostViewEmbedUnion?,
+    context: Context,
+    mutedWords: PreparedMutedWords,
+    depth: Int
+  ) -> Bool {
     switch embed {
     case .appBskyEmbedRecordView(let quote):
-      return context.feedPreference?.hideQuotePosts != true && safeQuote(quote, context: context, depth: depth + 1)
+      return context.feedPreference?.hideQuotePosts != true
+        && safeQuote(quote, context: context, mutedWords: mutedWords, depth: depth + 1)
     case .appBskyEmbedRecordWithMediaView(let quote):
       return context.feedPreference?.hideQuotePosts != true
-        && safeEmbed(postEmbed(quote.media), context: context, depth: depth)
-        && safeQuote(quote.record, context: context, depth: depth + 1)
+        && safeEmbed(postEmbed(quote.media), context: context, mutedWords: mutedWords, depth: depth)
+        && safeQuote(quote.record, context: context, mutedWords: mutedWords, depth: depth + 1)
     case .appBskyEmbedGalleryView(let gallery):
       return gallery.items.allSatisfy { item in
         if case .appBskyEmbedGalleryViewImage = item { return true }
@@ -260,7 +379,12 @@ enum TrendingTopicPreviewPolicy {
     }
   }
 
-  private static func safeQuote(_ quote: AppBskyEmbedRecord.View, context: Context, depth: Int) -> Bool {
+  private static func safeQuote(
+    _ quote: AppBskyEmbedRecord.View,
+    context: Context,
+    mutedWords: PreparedMutedWords,
+    depth: Int
+  ) -> Bool {
     guard depth <= 3, case .appBskyEmbedRecordViewRecord(let record) = quote.record,
           let post = context.quotedPosts[record.uri.uriString()],
           post.uri == record.uri, post.cid == record.cid, post.author.did == record.author.did,
@@ -277,14 +401,37 @@ enum TrendingTopicPreviewPolicy {
     // A quote reply has no hydrated parent/root in getPosts, so it remains text-only.
     let embeds = record.embeds ?? []
     guard embeds.count <= 4,
-          safeEmbed(post.embed, context: context, depth: depth),
-          !matchesMutedWord(hydrated, author: post.author, altText: altText(post.embed), context: context) else { return false }
+          safeEmbed(post.embed, context: context, mutedWords: mutedWords, depth: depth) else { return false }
+
+    if !mutedWords.isEmpty {
+      guard !matchesMutedWord(hydrated, author: post.author, altText: altText(post.embed), mutedWords: mutedWords) else {
+        return false
+      }
+    }
+
+    var extraAltParts: [String] = []
     for embed in embeds {
       let embed = postEmbed(embed)
-      guard safeEmbed(embed, context: context, depth: depth),
-            !matchesMutedWord(provided, author: record.author, altText: altText(embed), context: context) else { return false }
+      guard safeEmbed(embed, context: context, mutedWords: mutedWords, depth: depth) else { return false }
+      if !mutedWords.isEmpty {
+        let embedAlt = altText(embed)
+        if !embedAlt.isEmpty {
+          extraAltParts.append(embedAlt)
+        }
+      }
     }
-    return !matchesMutedWord(provided, author: record.author, altText: "", context: context)
+
+    guard !mutedWords.isEmpty else { return true }
+    let followingDiffers = (record.author.viewer?.following != nil) != (post.author.viewer?.following != nil)
+    for embedAlt in extraAltParts {
+      guard !matchesMutedWord(provided, author: record.author, altText: embedAlt, mutedWords: mutedWords) else {
+        return false
+      }
+    }
+    if followingDiffers && extraAltParts.isEmpty {
+      return !matchesMutedWord(provided, author: record.author, altText: "", mutedWords: mutedWords)
+    }
+    return true
   }
 
   private static func altText(_ embed: AppBskyFeedDefs.PostViewEmbedUnion?) -> String {

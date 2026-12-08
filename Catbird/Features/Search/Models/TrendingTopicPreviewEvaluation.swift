@@ -28,6 +28,38 @@ extension AppState {
     actors: [AppBskyActorDefs.ProfileViewBasic]?
   ) -> (preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant]?) {
     guard let inputs = topicPreviewInputs() else { return (TrendingTopicPreview(), actors.map { _ in [] }) }
+    return evaluateTopicArtwork(for: link, actors: actors, inputs: inputs, sharedAuthorContext: nil)
+  }
+
+  /// Batch evaluation for multi-card surfaces (such as the trending interstitial) so preferences,
+  /// labelers and moderation sets are read once across all cards instead of once per card.
+  @MainActor
+  func topicArtworks(
+    for trends: ArraySlice<AppBskyUnspeccedDefs.TrendView>
+  ) -> [(preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])] {
+    guard !trends.isEmpty else { return [] }
+    guard let inputs = topicPreviewInputs() else {
+      return trends.map { _ in (TrendingTopicPreview(), []) }
+    }
+    let authorContext = topicAuthorPreviewContext(inputs.token, labelers: inputs.labelers)
+    return trends.map { trend in
+      let evaluated = evaluateTopicArtwork(
+        for: trend.link,
+        actors: trend.actors,
+        inputs: inputs,
+        sharedAuthorContext: authorContext
+      )
+      return (evaluated.preview, evaluated.participants ?? [])
+    }
+  }
+
+  @MainActor
+  private func evaluateTopicArtwork(
+    for link: String,
+    actors: [AppBskyActorDefs.ProfileViewBasic]?,
+    inputs: (labelers: String, token: TopicPreviewContextToken),
+    sharedAuthorContext: TrendingTopicPreviewPolicy.Context?
+  ) -> (preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant]?) {
     var context: TrendingTopicPreviewPolicy.Context?
     let preview = trendingTopicMediaStore.preview(key: inputs.labelers + "|" + link, token: inputs.token) {
       let built = topicPreviewContext(inputs.token, labelers: inputs.labelers)
@@ -35,9 +67,28 @@ extension AppState {
       return built
     }
     guard let actors else { return (preview, nil) }
-    let participants = TrendingTopicPreviewPolicy.participants(actors: actors, fallback: preview.participants,
-      context: context ?? topicPreviewContext(inputs.token, labelers: inputs.labelers))
+    let participantContext = context ?? sharedAuthorContext ?? topicAuthorPreviewContext(inputs.token, labelers: inputs.labelers)
+    let participants = TrendingTopicPreviewPolicy.participants(
+      actors: actors,
+      fallback: preview.participants,
+      context: participantContext
+    )
     return (preview, participants)
+  }
+
+  /// Lightweight context carrying only the author-filtering inputs needed by
+  /// `TrendingTopicPreviewPolicy.participants` so cache hits avoid rebuilding filter closures.
+  @MainActor
+  private func topicAuthorPreviewContext(
+    _ token: TopicPreviewContextToken,
+    labelers: String
+  ) -> TrendingTopicPreviewPolicy.Context {
+    TrendingTopicPreviewPolicy.Context(
+      mutedUsers: token.mutedUsers,
+      blockedUsers: token.blockedUsers,
+      contentLabelPreferences: token.contentLabelPreferences,
+      labelDefinitions: trendingTopicMediaStore.labelDefinitions(for: labelers)
+    )
   }
 
   /// Reads every moderation input once. Nil whenever previews are not permitted.
