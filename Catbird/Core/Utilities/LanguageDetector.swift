@@ -4,10 +4,11 @@ import OSLog
 
 // MARK: - Language Detection Utility
 
-class LanguageDetector {
+class LanguageDetector: @unchecked Sendable {
     private let logger = Logger(subsystem: "blue.catbird", category: "LanguageDetector")
     static let shared = LanguageDetector()
     
+    private let lock = NSLock()
     private let recognizer = NLLanguageRecognizer()
     private let minimumConfidence: Double = 0.5
     
@@ -15,6 +16,8 @@ class LanguageDetector {
     
     /// Detect the language of a given text
     func detectLanguage(for text: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
         recognizer.reset()
         recognizer.processString(text)
         
@@ -34,6 +37,8 @@ class LanguageDetector {
     
     /// Detect multiple possible languages with confidence scores
     func detectLanguages(for text: String, maxLanguages: Int = 3) -> [(language: String, confidence: Double)] {
+        lock.lock()
+        defer { lock.unlock() }
         recognizer.reset()
         recognizer.processString(text)
         

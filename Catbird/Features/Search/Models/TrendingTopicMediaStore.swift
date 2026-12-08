@@ -31,6 +31,7 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var entries: [String: Entry] = [:]
   @ObservationIgnored private var slots: [String: TopicPreviewSlot] = [:]
   @ObservationIgnored private var selections: [String: Selection] = [:]
+  @ObservationIgnored private var cachedPreparedMutedWords: (source: [MutedWord], prepared: TrendingTopicPreviewPolicy.PreparedMutedWords)?
   @ObservationIgnored private var retainedImages = TopicPreviewImageRetention<TrendingTopicImageRequests.Identity, Nuke.PlatformImage>()
   @ObservationIgnored private var entryGeneration = 0
   private(set) var revision = 0
@@ -300,6 +301,7 @@ final class TrendingTopicMediaStore {
     retainedImages.removeAll()
     entries.removeAll()
     selections.removeAll()
+    cachedPreparedMutedWords = nil
     for slot in slots.values { slot.generation += 1 }
     slots.removeAll()
   }
@@ -316,6 +318,45 @@ final class TrendingTopicMediaStore {
     var context = context
     context.quotedPosts = entries[key]?.quotedPosts ?? [:]
     return TrendingTopicPreviewPolicy.select(entries[key]?.posts ?? [], context: context)
+  }
+
+  func preparedMutedWords(
+    for mutedWords: [MutedWord],
+    now: Date = Date()
+  ) -> TrendingTopicPreviewPolicy.PreparedMutedWords {
+    if let cached = cachedPreparedMutedWords,
+       cached.source == mutedWords,
+       cached.prepared.nextExpiration.map({ now < $0 }) ?? true {
+      return cached.prepared
+    }
+    let built = TrendingTopicPreviewPolicy.PreparedMutedWords(mutedWords, now: now)
+    cachedPreparedMutedWords = (mutedWords, built)
+    return built
+  }
+
+  func cachedSelection(key: String, token: TopicPreviewContextToken) -> TrendingTopicPreview? {
+    guard let entry = entries[key],
+          let selection = selections[key],
+          selection.generation == entry.generation,
+          selection.token == token else { return nil }
+    return selection.preview
+  }
+
+  func entrySnapshot(
+    for key: String
+  ) -> (posts: [AppBskyFeedDefs.FeedViewPost], quotedPosts: [String: AppBskyFeedDefs.PostView], generation: Int)? {
+    guard let entry = entries[key] else { return nil }
+    return (entry.posts, entry.quotedPosts, entry.generation)
+  }
+
+  func storeSelectionIfCurrent(
+    key: String,
+    generation: Int,
+    token: TopicPreviewContextToken,
+    preview: TrendingTopicPreview
+  ) {
+    guard entries[key]?.generation == generation else { return }
+    selections[key] = Selection(generation: generation, token: token, preview: preview)
   }
 
   /// Render path: selects once per cached response and context token, so scrolling past a
@@ -580,8 +621,12 @@ extension AppState {
       guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended, self.userDID == viewerDID,
             self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
             self.trendingTopicMediaStore.revision == revision else { return }
-      // Re-evaluate current local decisions after awaits and before issuing any image request.
-      let artwork = self.topicArtwork(for: link, actors: actors[link] ?? [])
+      // Pre-evaluate preview selection off-main so launch warmup & scrolling hit the memoized
+      // selection cache instead of folding muted words across 30 posts on the main thread.
+      let artwork = await self.preselectTopicArtworkOffMain(for: link, actors: actors[link] ?? [])
+      guard self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended, self.userDID == viewerDID,
+            self.topicPreviewLabelers == labelers, self.topicPreviewLabelerScopeIsCurrent,
+            self.trendingTopicMediaStore.revision == revision else { return }
       self.trendingTopicMediaStore.warmImages(artwork.preview, participants: artwork.participants,
         displayScale: displayScale, owner: owner)
     }

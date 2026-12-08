@@ -23,6 +23,8 @@ enum TrendingTopicPreviewPolicy {
     var blockedUsers: Set<String> = []
     var hiddenPosts: Set<String> = []
     var mutedWords: [MutedWord] = []
+    /// Optional pre-folded muted words shared across multiple topics in a batch.
+    var preparedMutedWords: PreparedMutedWords?
     var feedPreference: FeedViewPreference?
     var currentUserDID: String = ""
     var quotedPosts: [String: AppBskyFeedDefs.PostView] = [:]
@@ -34,28 +36,50 @@ enum TrendingTopicPreviewPolicy {
   }
 
   static func select(_ posts: [AppBskyFeedDefs.FeedViewPost], context: Context) -> TrendingTopicPreview {
-    let mutedWords = PreparedMutedWords(context.mutedWords)
+    let mutedWords = context.preparedMutedWords ?? PreparedMutedWords(context.mutedWords)
     var result = TrendingTopicPreview()
     var postIDs = Set<String>()
     var authorIDs = Set<String>()
     var mediaSourceIDs = Set<String>()
     var mediaURLs = Set<URL>()
     var mediaAssets = Set<AssetIdentity>()
-    for post in posts.prefix(30) where permits(post, context: context, mutedWords: mutedWords) {
+    for post in posts.prefix(30) {
       let id = post.post.uri.uriString()
-      guard postIDs.insert(id).inserted else { continue }
-      if result.media.count < 3, let thumbnail = thumbnail(post.post.embed, record: recordEmbed(post.post.record), sourceID: id),
-         !mediaSourceIDs.contains(thumbnail.sourceID), !mediaURLs.contains(thumbnail.url),
-         !mediaAssets.contains(thumbnail.asset) {
-        mediaSourceIDs.insert(thumbnail.sourceID)
-        mediaURLs.insert(thumbnail.url)
-        mediaAssets.insert(thumbnail.asset)
-        result.media.append(.init(id: id, url: thumbnail.url))
+      let needsMedia = result.media.count < 3
+      let needsParticipant = result.participants.count < 3
+      let candidateThumbnail: Thumbnail? = (needsMedia && post.post.embed != nil)
+        ? thumbnail(post.post.embed, record: recordEmbed(post.post.record), sourceID: id)
+        : nil
+      let canAddMedia: Bool
+      if let thumb = candidateThumbnail,
+         !mediaSourceIDs.contains(thumb.sourceID),
+         !mediaURLs.contains(thumb.url),
+         !mediaAssets.contains(thumb.asset) {
+        canAddMedia = true
+      } else {
+        canAddMedia = false
       }
       let author = post.post.author
       let did = author.did.didString()
-      if result.participants.count < 3, let avatar = author.finalAvatarURL(),
-         let url = imageURL(avatar.absoluteString), authorIDs.insert(did).inserted {
+      let candidateAvatarURL: URL?
+      if needsParticipant, !authorIDs.contains(did), let avatar = author.finalAvatarURL() {
+        candidateAvatarURL = imageURL(avatar.absoluteString)
+      } else {
+        candidateAvatarURL = nil
+      }
+      // Skip expensive moderation and muted-word folding for posts that can no longer
+      // contribute either a new thumbnail or a new participant.
+      guard canAddMedia || candidateAvatarURL != nil else { continue }
+      guard !postIDs.contains(id) else { continue }
+      guard permits(post, context: context, mutedWords: mutedWords) else { continue }
+      postIDs.insert(id)
+      if canAddMedia, let thumb = candidateThumbnail {
+        mediaSourceIDs.insert(thumb.sourceID)
+        mediaURLs.insert(thumb.url)
+        mediaAssets.insert(thumb.asset)
+        result.media.append(.init(id: id, url: thumb.url))
+      }
+      if let url = candidateAvatarURL, authorIDs.insert(did).inserted {
         result.participants.append(.init(id: did, avatar: url))
         result.contributorProfiles.append(author)
       }
@@ -122,7 +146,7 @@ enum TrendingTopicPreviewPolicy {
   }
 
   static func permits(_ item: AppBskyFeedDefs.FeedViewPost, context: Context) -> Bool {
-    permits(item, context: context, mutedWords: PreparedMutedWords(context.mutedWords))
+    permits(item, context: context, mutedWords: context.preparedMutedWords ?? PreparedMutedWords(context.mutedWords))
   }
 
   private static func permits(
@@ -235,11 +259,32 @@ enum TrendingTopicPreviewPolicy {
     return result
   }
 
-  /// Pre-filtered and case/diacritic-folded muted words compiled once per `select`/`permits`
-  /// evaluation so scanning up to 30 posts (plus parents, roots and quotes) avoids O(posts × words)
-  /// ICU collation, `Date()`, and `CharacterSet` allocations on the main thread.
-  private struct PreparedMutedWords {
-    struct Rule {
+  /// Fast case+diacritic fold with `locale: nil`. Pure ASCII strings avoid
+  /// Foundation/ICU `CFStringFold` bridging (zero allocation when already lowercase).
+  fileprivate static func fold(_ text: String) -> String {
+    guard !text.isEmpty else { return "" }
+    var hasUpper = false
+    for byte in text.utf8 {
+      if byte >= 0x80 {
+        return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+      }
+      if byte >= 0x41 && byte <= 0x5A {
+        hasUpper = true
+      }
+    }
+    guard hasUpper else { return text }
+    var bytes = Array(text.utf8)
+    for index in bytes.indices where bytes[index] >= 0x41 && bytes[index] <= 0x5A {
+      bytes[index] &+= 32
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+
+  /// Pre-filtered and case/diacritic-folded muted words compiled once per batch or token
+  /// so scanning up to 30 posts (plus parents, roots and quotes) avoids O(posts × words)
+  /// ICU collation, `Date()`, and `CharacterSet` allocations.
+  struct PreparedMutedWords: Sendable {
+    struct Rule: Sendable {
       let foldedContent: String
       let foldedTag: String
       let matchesContent: Bool
@@ -252,34 +297,40 @@ enum TrendingTopicPreviewPolicy {
     let rules: [Rule]
     let hasContentRules: Bool
     let hasUnconditionalRule: Bool
+    /// Earliest future expiration date among active rules, used by caches to know when to rebuild.
+    let nextExpiration: Date?
 
     var isEmpty: Bool { rules.isEmpty }
 
-    init(_ mutedWords: [MutedWord]) {
+    init(_ mutedWords: [MutedWord], now: Date = Date()) {
       guard !mutedWords.isEmpty else {
         self.rules = []
         self.hasContentRules = false
         self.hasUnconditionalRule = false
+        self.nextExpiration = nil
         return
       }
-      let now = Date()
       var built: [Rule] = []
       built.reserveCapacity(mutedWords.count)
       var anyContent = false
       var anyUnconditional = false
+      var earliestExpiration: Date?
 
       for word in mutedWords {
-        if let expiresAt = word.expiresAt, expiresAt <= now { continue }
+        if let expiresAt = word.expiresAt {
+          if expiresAt <= now { continue }
+          if earliestExpiration == nil || expiresAt < earliestExpiration! {
+            earliestExpiration = expiresAt
+          }
+        }
         guard !word.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
         let matchesContent = word.targets.contains("content")
         let matchesTag = word.targets.contains("tag")
         guard matchesContent || matchesTag else { continue }
 
-        let foldedContent = matchesContent
-          ? word.value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-          : ""
+        let foldedContent = matchesContent ? TrendingTopicPreviewPolicy.fold(word.value) : ""
         let trimmedTag = word.value.trimmingCharacters(in: Self.hashCharacterSet)
-        let foldedTag = trimmedTag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let foldedTag = TrendingTopicPreviewPolicy.fold(trimmedTag)
         let excludesFollowing = word.actorTarget == "exclude-following"
 
         if matchesContent { anyContent = true }
@@ -297,6 +348,7 @@ enum TrendingTopicPreviewPolicy {
       self.rules = built
       self.hasContentRules = anyContent
       self.hasUnconditionalRule = anyUnconditional
+      self.nextExpiration = earliestExpiration
     }
   }
 
@@ -316,14 +368,14 @@ enum TrendingTopicPreviewPolicy {
     if let postTags = post.tags, !postTags.isEmpty {
       foldedTags.reserveCapacity(postTags.count)
       for tag in postTags {
-        foldedTags.insert(tag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+        foldedTags.insert(fold(tag))
       }
     }
     if let facets = post.facets, !facets.isEmpty {
       for facet in facets {
         for feature in facet.features {
           if case .appBskyRichtextFacetTag(let tag) = feature {
-            foldedTags.insert(tag.tag.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+            foldedTags.insert(fold(tag.tag))
           }
         }
       }
@@ -333,7 +385,7 @@ enum TrendingTopicPreviewPolicy {
     if mutedWords.hasContentRules {
       // Include alt text: a text-only post can still describe muted content in its attached image.
       let rawText = altText.isEmpty ? post.text : (post.text + " " + altText)
-      foldedText = rawText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+      foldedText = fold(rawText)
     } else {
       foldedText = ""
     }
@@ -346,6 +398,25 @@ enum TrendingTopicPreviewPolicy {
         return true
       }
       if rule.matchesContent && (matchesTag || (!rule.foldedContent.isEmpty && foldedText.contains(rule.foldedContent))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Checks additional alt text against content muted-word rules without re-folding the
+  /// enclosing post's text, tags, or facets (already checked once on the hydrated record).
+  private static func matchesMutedContentText(
+    _ text: String,
+    isFollowing: Bool,
+    mutedWords: PreparedMutedWords
+  ) -> Bool {
+    guard !text.isEmpty, mutedWords.hasContentRules else { return false }
+    if isFollowing && !mutedWords.hasUnconditionalRule { return false }
+    let foldedText = fold(text)
+    for rule in mutedWords.rules {
+      if rule.excludesFollowing && isFollowing { continue }
+      if rule.matchesContent && !rule.foldedContent.isEmpty && foldedText.contains(rule.foldedContent) {
         return true
       }
     }
@@ -422,14 +493,20 @@ enum TrendingTopicPreviewPolicy {
     }
 
     guard !mutedWords.isEmpty else { return true }
-    let followingDiffers = (record.author.viewer?.following != nil) != (post.author.viewer?.following != nil)
-    for embedAlt in extraAltParts {
-      guard !matchesMutedWord(provided, author: record.author, altText: embedAlt, mutedWords: mutedWords) else {
+    let recordIsFollowing = record.author.viewer?.following != nil
+    let followingDiffers = recordIsFollowing != (post.author.viewer?.following != nil)
+    // `provided == hydrated` was already checked against `post.author` above; only re-check
+    // `provided` once if `record.author` has a different following status, then check each
+    // extra embed alt text without re-folding `provided.text`/tags/facets.
+    if followingDiffers {
+      guard !matchesMutedWord(provided, author: record.author, altText: "", mutedWords: mutedWords) else {
         return false
       }
     }
-    if followingDiffers && extraAltParts.isEmpty {
-      return !matchesMutedWord(provided, author: record.author, altText: "", mutedWords: mutedWords)
+    for embedAlt in extraAltParts {
+      guard !matchesMutedContentText(embedAlt, isFollowing: recordIsFollowing, mutedWords: mutedWords) else {
+        return false
+      }
     }
     return true
   }
