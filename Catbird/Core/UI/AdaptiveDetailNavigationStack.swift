@@ -211,6 +211,7 @@ struct AdaptiveDetailNavigationStack<
   }
 
   var body: some View {
+    let isRegularHorizontalSizeClass = horizontalSizeClass == .regular
     let listPath = listPathRelay.update(splitsDetail: splitsDetail, backing: $path)
     HStack(spacing: 0) {
       NavigationStack(path: listPath) {
@@ -231,9 +232,12 @@ struct AdaptiveDetailNavigationStack<
       }
     }
     .onGeometryChange(for: AdaptiveDetailLayout.self) { proxy in
-      AdaptiveDetailLayout(proxy: proxy)
+      guard isRegularHorizontalSizeClass else { return AdaptiveDetailLayout() }
+      return AdaptiveDetailLayout(proxy: proxy)
     } action: { newLayout in
-      layout = newLayout
+      if layout != newLayout {
+        layout = newLayout
+      }
     }
     .onChange(of: showsDetail, initial: true) { _, isVisible in
       onDetailVisibilityChange(isVisible)

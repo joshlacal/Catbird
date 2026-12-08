@@ -65,17 +65,32 @@ extension EnvironmentValues {
 struct CompactProfileComposeToolbar: ViewModifier {
   let profileDID: String?
   let appState: AppState
+  var isProfileTabRoot: Bool = false
 
-  @Environment(\.compactProfileComposeAction) private var compose
+  @Environment(\.compactProfileComposeAction) private var explicitCompose
+  @Environment(\.mainComposeOverlayActions) private var overlayActions
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
+
+  #if os(iOS) && !targetEnvironment(macCatalyst)
+  private var resolvedComposeAction: (@MainActor () -> Void)? {
+    if let explicitCompose {
+      return explicitCompose
+    }
+    // On Profile tab root, ProfileComposeOverlayHost renders the FAB with zoom transition,
+    // so omit the redundant nav-bar compose button there. Keep it for pushed own-profile routes.
+    guard !isProfileTabRoot, let overlayActions else { return nil }
+    return { overlayActions.compose() }
+  }
   #endif
 
   func body(content: Content) -> some View {
     #if os(iOS) && !targetEnvironment(macCatalyst)
     content.toolbar {
       if horizontalSizeClass == .compact, profileDID == appState.userDID,
-        !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent), let compose {
+        !appState.userDID.isEmpty, appState.ageAccess.allows(.generalContent),
+        let compose = resolvedComposeAction {
         ToolbarItem(placement: .primaryAction) {
           // A plain glyph, like the profile's "…" menu: the bar supplies the
           // Liquid Glass, so a filled accent circle here doubles the chrome.

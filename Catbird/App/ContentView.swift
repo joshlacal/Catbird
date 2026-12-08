@@ -337,15 +337,6 @@ struct MainContentView: View {
       || hasPendingCameraCapture
   }
 
-  private var compactProfileComposeActionForCurrentRoute: (@MainActor () -> Void)? {
-    // On Profile tab root, ProfileComposeOverlayHost renders the FAB with zoom transition,
-    // so omit the redundant nav-bar compose button there. Keep it for pushed own-profile routes.
-    if selectedTab == 3 && !sceneContext.navigationManager.hasItems(in: 3) {
-      return nil
-    }
-    return openComposerResumingDraft
-  }
-
   // MARK: - Per-Account Feed Memory
 
   /// Save the currently selected feed for the current account
@@ -490,7 +481,6 @@ struct MainContentView: View {
         await manager.refresh()
       }
     ))
-    .environment(\.compactProfileComposeAction, compactProfileComposeActionForCurrentRoute)
     .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
   }
 
@@ -1253,6 +1243,7 @@ struct MainComposeOverlayView: View {
   @Environment(\.mainComposeOverlayActions) private var actions
   var selectedFeed: FetchType? = nil
   var currentFeedName: String? = nil
+  var matchedSourceID: String = "compose"
 
   var body: some View {
     #if !targetEnvironment(macCatalyst)
@@ -1328,7 +1319,8 @@ struct MainComposeOverlayView: View {
       revertDraftAction: { actions.revertDraft() },
       clearDraftAction: { actions.clearDraft() },
       askCatbirdAction: fabAskCatbirdAction,
-      askCatbirdFeedAction: fabAskCatbirdFeedAction
+      askCatbirdFeedAction: fabAskCatbirdFeedAction,
+      matchedSourceID: matchedSourceID
     )
   }
 }
@@ -1360,6 +1352,7 @@ private struct MainTabView: View {
           } else {
             sidebarSelection = newValue
             selectedTab = newTab
+            sceneContext.navigationManager.updateCurrentTab(newTab)
           }
         } else {
           sidebarSelection = newValue
@@ -1391,32 +1384,30 @@ private struct MainTabView: View {
         SearchTab()
 
         // iPadOS Sidebar-only Library Section (mirrors MacOSUnifiedSidebar)
-        TabSection("Library") {
-          Tab("Bookmarks", systemImage: "bookmark", value: MainTabSelection.bookmarks) {
-            IPadSidebarLibraryTabView(kind: .bookmarks)
-              .id("sidebar_bookmarks_\(appState.userDID)")
-          }
-          .tabPlacement(.sidebarOnly)
-          .hidden(!isRegularSidebarLayout)
-
-          Tab("Lists & Packs", systemImage: "list.bullet.rectangle", value: MainTabSelection.lists) {
-            IPadSidebarLibraryTabView(kind: .lists)
-              .id("sidebar_lists_\(appState.userDID)")
-          }
-          .tabPlacement(.sidebarOnly)
-          .hidden(!isRegularSidebarLayout)
-
-          if appState.circlesEnabled {
-            Tab("Circles", systemImage: "person.2.circle", value: MainTabSelection.circles) {
-              IPadSidebarLibraryTabView(kind: .circles)
-                .id("sidebar_circles_\(appState.userDID)")
+        if isRegularSidebarLayout {
+          TabSection("Library") {
+            Tab("Bookmarks", systemImage: "bookmark", value: MainTabSelection.bookmarks) {
+              IPadSidebarLibraryTabView(kind: .bookmarks)
+                .id("sidebar_bookmarks_\(appState.userDID)")
             }
             .tabPlacement(.sidebarOnly)
-            .hidden(!isRegularSidebarLayout)
+
+            Tab("Lists & Packs", systemImage: "list.bullet.rectangle", value: MainTabSelection.lists) {
+              IPadSidebarLibraryTabView(kind: .lists)
+                .id("sidebar_lists_\(appState.userDID)")
+            }
+            .tabPlacement(.sidebarOnly)
+
+            if appState.circlesEnabled {
+              Tab("Circles", systemImage: "person.2.circle", value: MainTabSelection.circles) {
+                IPadSidebarLibraryTabView(kind: .circles)
+                  .id("sidebar_circles_\(appState.userDID)")
+              }
+              .tabPlacement(.sidebarOnly)
+            }
           }
+          .tabPlacement(.sidebarOnly)
         }
-        .tabPlacement(.sidebarOnly)
-        .hidden(!isRegularSidebarLayout)
 
         // iPadOS Sidebar-only Pinned Feeds Section
         if isRegularSidebarLayout && !sidebarFeedStore.pinnedEntries.isEmpty {
@@ -1448,7 +1439,9 @@ private struct MainTabView: View {
       }
       .modifier(MainTabBarPlatformModifier())
       .onChange(of: selectedTab, initial: true) { _, newValue in
-        sceneContext.navigationManager.updateCurrentTab(newValue)
+        if sceneContext.navigationManager.currentTabIndex != newValue {
+          sceneContext.navigationManager.updateCurrentTab(newValue)
+        }
       }
     }
   }
@@ -1649,12 +1642,23 @@ private struct MainProfileTab: TabContent {
 private struct ProfileComposeOverlayHost: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @State private var hasMountedOverlay = false
 
   var body: some View {
-    if sceneContext.navigationManager.currentTabIndex == 3
-      && !sceneContext.navigationManager.hasItems(in: 3)
-      && appState.ageAccess.allows(.generalContent) {
-      MainComposeOverlayView()
+    let isActiveTab = sceneContext.navigationManager.currentTabIndex == 3
+    Group {
+      if (isActiveTab || hasMountedOverlay)
+        && !sceneContext.navigationManager.hasItems(in: 3)
+        && appState.ageAccess.allows(.generalContent) {
+        MainComposeOverlayView(
+          matchedSourceID: isActiveTab ? "compose" : "compose.inactive.profile"
+        )
+      }
+    }
+    .onChange(of: isActiveTab, initial: true) { _, active in
+      if active && !hasMountedOverlay {
+        hasMountedOverlay = true
+      }
     }
   }
 }

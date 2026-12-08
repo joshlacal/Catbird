@@ -106,7 +106,6 @@ private struct TabBarClearanceProbe: UIViewRepresentable {
 
   func updateUIView(_ uiView: TabBarClearanceProbeView, context: Context) {
     uiView.onCorrection = { value in correction = value }
-    uiView.setNeedsLayout()
   }
 }
 

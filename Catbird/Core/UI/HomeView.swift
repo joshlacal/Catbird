@@ -1148,10 +1148,12 @@ private struct HomeComposeOverlayHost: View {
   let currentFeedName: String
 
   var body: some View {
-    if isRootView && sceneContext.navigationManager.currentTabIndex == 0 {
+    if isRootView {
+      let isActiveTab = sceneContext.navigationManager.currentTabIndex == 0
       MainComposeOverlayView(
         selectedFeed: selectedFeed,
-        currentFeedName: currentFeedName
+        currentFeedName: currentFeedName,
+        matchedSourceID: isActiveTab ? "compose" : "compose.inactive.home"
       )
     }
   }

@@ -11,6 +11,7 @@ import SwiftUI
 
 struct ChatFAB: View {
   let newMessageAction: () -> Void
+  var matchedSourceID: String = "compose"
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.composerTransitionNamespace) private var composerNamespace
 
@@ -30,7 +31,7 @@ struct ChatFAB: View {
       }
       .frame(width: circleSize, height: circleSize)
       .contentShape(Circle())
-      .modifier(ChatFABMatchedSourceModifier(namespace: composerNamespace))
+      .modifier(ChatFABMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
     }
     .buttonStyle(.plain)
     .clipShape(Circle())
@@ -43,10 +44,11 @@ struct ChatFAB: View {
 
 private struct ChatFABMatchedSourceModifier: ViewModifier {
   let namespace: Namespace.ID?
+  let id: String
 
   @ViewBuilder func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.composerMatchedSource(namespace: namespace)
+      content.composerMatchedSource(namespace: namespace, id: id)
     } else {
       content
     }

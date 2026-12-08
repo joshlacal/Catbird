@@ -63,6 +63,7 @@ struct FAB: View {
   let clearDraftAction: (() -> Void)?
   let askCatbirdAction: (() -> Void)?
   let askCatbirdFeedAction: (name: String, action: () -> Void)?
+  let matchedSourceID: String
 
   @Environment(\.colorScheme) var colorScheme
   @Environment(\.catbirdTheme) private var theme
@@ -88,7 +89,8 @@ struct FAB: View {
     revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil,
     askCatbirdAction: (() -> Void)? = nil,
-    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil
+    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil,
+    matchedSourceID: String = "compose"
   ) {
     self.composeAction = composeAction
     self.feedsAction = feedsAction
@@ -103,6 +105,7 @@ struct FAB: View {
     self.clearDraftAction = clearDraftAction
     self.askCatbirdAction = askCatbirdAction
     self.askCatbirdFeedAction = askCatbirdFeedAction
+    self.matchedSourceID = matchedSourceID
   }
 
   static func allowsAskCatbird(
@@ -129,7 +132,7 @@ struct FAB: View {
           // The zoom source must sit on the rendered label, not on the Menu wrapper,
           // so the composer sheet performs the Liquid Glass zoom transition.
           composeButtonLabel
-            .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace))
+            .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
         } primaryAction: {
           Self.triggerTapHaptic()
           self.composeAction()
@@ -439,10 +442,11 @@ private struct FABRestOnTabBarModifier: ViewModifier {
 
 private struct FABComposerMatchedSourceModifier: ViewModifier {
   let namespace: Namespace.ID?
+  let id: String
 
   @ViewBuilder func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.composerMatchedSource(namespace: namespace)
+      content.composerMatchedSource(namespace: namespace, id: id)
     } else {
       content
     }

@@ -550,13 +550,10 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
 
   #if os(iOS)
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-  @State private var sceneWidth: CGFloat = 0
+  @State private var hasInspectorWidth = false
 
   private var usesInspector: Bool {
-    AdaptiveDetailLayout.usesCopilotInspector(
-      horizontalSizeClass: horizontalSizeClass,
-      width: sceneWidth
-    )
+    horizontalSizeClass == .regular && hasInspectorWidth
   }
 
   private var canOpenAskCatbird: Bool {
@@ -590,11 +587,18 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     #if os(iOS)
+    let isRegularHorizontalSizeClass = horizontalSizeClass == .regular
     content
-      .onGeometryChange(for: CGFloat.self) { proxy in
-        proxy.size.width
-      } action: { newWidth in
-        sceneWidth = newWidth
+      .onGeometryChange(for: Bool.self) { proxy in
+        isRegularHorizontalSizeClass
+          && AdaptiveDetailLayout.usesCopilotInspector(
+            horizontalSizeClass: .regular,
+            width: proxy.size.width
+          )
+      } action: { newValue in
+        if hasInspectorWidth != newValue {
+          hasInspectorWidth = newValue
+        }
       }
       .background {
         if canOpenAskCatbird {
