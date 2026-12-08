@@ -118,17 +118,18 @@ extension NativeFeedRowSupport {
 
 extension NativeFeedRowSupport {
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
-  /// 1–4 image grids, standard web link cards, quote post cards (including up to 4 quoted images),
-  /// and image+quote `recordWithMedia` embeds natively. Each check mirrors the condition under
+  /// 2-post expanded thread slices, 1–4 image grids, inline HLS videos & Bluesky GIFs, standard
+  /// web link cards, quote post cards (including up to 4 quoted images or web link cards), and
+  /// image/video+quote `recordWithMedia` embeds natively. Each check mirrors the condition under
   /// which the SwiftUI row shows a feature that stays hosted:
-  /// - unsupported embeds (video, gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/automated/moderated quotes)
-  /// - pin reasons, ordinary replies with missing or unsupported parents, and consolidated threads
+  /// - unsupported embeds (gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
+  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/video-bearing/moderated quotes)
+  /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter and intent states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
-  /// - reading time and the automated badge: `PostContentLayout.postHeader`
+  /// - reading time: `PostContentLayout.postHeader`
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
@@ -290,19 +291,30 @@ extension NativeFeedRowSupport {
 
     case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
       guard !moderation.concealsMedia && !moderation.media.filter else { return false }
-      guard case .appBskyEmbedImagesView(let imagesView) = recordWithMedia.media,
-            supportsImages(imagesView) else {
+      switch recordWithMedia.media {
+      case .appBskyEmbedImagesView(let imagesView):
+        guard supportsImages(imagesView) else { return false }
+      case .appBskyEmbedVideoView(let videoView):
+        guard supportsVideo(videoView) else { return false }
+      default:
         return false
       }
       return supportsQuoteRecord(recordWithMedia.record.record, policy: policy)
 
-    case .appBskyEmbedVideoView, .appBskyEmbedGalleryView, .unexpected:
+    case .appBskyEmbedVideoView(let videoView):
+      return !moderation.concealsMedia && !moderation.media.filter && supportsVideo(videoView)
+
+    case .appBskyEmbedGalleryView, .unexpected:
       return false
     }
   }
 
   private static func supportsImages(_ imagesView: AppBskyEmbedImages.View) -> Bool {
     !imagesView.images.isEmpty && imagesView.images.count <= 4
+  }
+
+  private static func supportsVideo(_ videoView: AppBskyEmbedVideo.View) -> Bool {
+    videoView.playlist.url != nil
   }
 
   /// Standard web link cards render natively. GIF providers (Tenor, Giphy, Klipy), third-party

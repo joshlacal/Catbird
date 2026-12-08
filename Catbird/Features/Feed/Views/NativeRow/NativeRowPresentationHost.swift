@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Observation
 import OSLog
 import Petrel
@@ -160,8 +161,17 @@ struct NativeRowAltTextItem: Identifiable {
   let altText: String
 }
 
+/// Fullscreen video player request presented by `NativeRowPresentationHost` when a native video
+/// embed is tapped.
+struct NativeRowFullscreenVideoRequest: Identifiable {
+  let id = UUID()
+  let player: AVPlayer
+  let model: VideoModel
+}
+
 /// What the native rows of one feed are presenting: the options-menu presentations of the post
-/// whose menu was opened last, a share sheet, the fullscreen image viewer, and alt text previews.
+/// whose menu was opened last, a share sheet, the fullscreen image viewer, alt text previews,
+/// and the fullscreen video player.
 @MainActor
 @Observable
 final class NativeRowPresentationModel {
@@ -174,6 +184,8 @@ final class NativeRowPresentationModel {
   var imageViewer: NativeRowImageViewerRequest?
   /// The alt text preview sheet currently presented from a native `ALT` badge.
   var altTextItem: NativeRowAltTextItem?
+  /// The fullscreen video player currently presented from a native video embed.
+  var fullscreenVideo: NativeRowFullscreenVideoRequest?
 
   /// Makes `models` the post whose presentations are shown. Ignored while another post's sheet or
   /// alert is up, which a menu cannot open over anyway.
@@ -200,6 +212,12 @@ final class NativeRowPresentationModel {
   func presentAltText(_ altText: String) {
     guard !altText.isEmpty else { return }
     altTextItem = NativeRowAltTextItem(altText: altText)
+  }
+
+  /// Presents `FullscreenVideoPlayerView` for a native video embed's active player.
+  func presentFullscreenVideo(player: AVPlayer, model: VideoModel) {
+    VideoCoordinator.shared.setFullscreenActive(true, for: model.id)
+    fullscreenVideo = NativeRowFullscreenVideoRequest(player: player, model: model)
   }
 
   /// Forgets the active post if it is not presenting anything, for example after it left the feed.
@@ -266,6 +284,12 @@ struct NativeRowPresentationHost: View {
     .sheet(item: $model.altTextItem) { item in
       AltTextPreviewView(altText: item.altText)
         .presentationDetents([.medium, .large])
+    }
+    .fullScreenCover(item: $model.fullscreenVideo) { request in
+      FullscreenVideoPlayerView(originalPlayer: request.player, model: request.model)
+        .onDisappear {
+          VideoCoordinator.shared.setFullscreenActive(false, for: request.model.id)
+        }
     }
     .frame(width: 0, height: 0)
     .accessibilityHidden(true)

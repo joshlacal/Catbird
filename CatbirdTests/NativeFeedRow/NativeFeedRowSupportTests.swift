@@ -111,11 +111,15 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post, moderation: moderation) == .hosted(.embed))
   }
 
-  @Test("Video embeds stay hosted")
-  func videoEmbedHosts() throws {
+  @Test("Unmoderated video embeds render natively; moderated video embeds stay hosted")
+  func videoEmbedSupport() throws {
     let post = try FeedRowTestPosts.cachedPost(
       text: "watch", langs: ["en"], embed: FeedRowTestPosts.videoEmbed())
-    #expect(classify(post) == .hosted(.embed))
+    #expect(classify(post) == .native)
+
+    let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
+    #expect(moderation.concealsMedia)
+    #expect(classify(post, moderation: moderation) == .hosted(.embed))
   }
 
   @Test("Standard web external link cards render natively")
@@ -231,7 +235,12 @@ struct NativeFeedRowSupportTests {
     let videoParent = try FeedRowTestPosts.cachedPost(
       text: "reply to video", langs: ["en"], asReply: true,
       replyParentEmbed: FeedRowTestPosts.videoEmbed())
-    #expect(classify(videoParent) == .hosted(.replyContext))
+    #expect(classify(videoParent) == .native)
+
+    let tenorParent = try FeedRowTestPosts.cachedPost(
+      text: "reply to gif", langs: ["en"], asReply: true,
+      replyParentEmbed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"))
+    #expect(classify(tenorParent) == .hosted(.replyContext))
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)

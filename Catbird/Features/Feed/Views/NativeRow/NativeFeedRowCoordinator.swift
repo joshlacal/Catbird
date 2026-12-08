@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Nuke
 import OSLog
 import Petrel
@@ -95,6 +96,7 @@ final class NativeFeedRowCoordinator {
       case .images: return .images
       case .external: return .external
       case .quote, .recordWithMedia: return .quote
+      case .video, .recordWithVideo: return .video
       }
     }
 
@@ -302,11 +304,15 @@ final class NativeFeedRowCoordinator {
       case external(NativeFeedRowEmbedContent.ExternalContent)
       case quote(PreparedQuote)
       case recordWithMedia(media: NativeFeedRowEmbedContent.ImagesContent, quote: PreparedQuote)
+      case video(NativeFeedRowEmbedContent.VideoContent)
+      case recordWithVideo(video: NativeFeedRowEmbedContent.VideoContent, quote: PreparedQuote)
 
       var quoteIndexedAt: Date? {
         switch self {
-        case .quote(let quote), .recordWithMedia(_, let quote): return quote.indexedAt
-        case .images, .external: return nil
+        case .quote(let quote), .recordWithMedia(_, let quote), .recordWithVideo(_, let quote):
+          return quote.indexedAt
+        case .images, .external, .video:
+          return nil
         }
       }
     }
@@ -414,6 +420,9 @@ final class NativeFeedRowCoordinator {
   }
   private lazy var sharedShowAltText: (String) -> Void = { [weak self] altText in
     self?.presentationModel.presentAltText(altText)
+  }
+  private lazy var sharedOpenFullscreenVideo: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
+    self?.presentationModel.presentFullscreenVideo(player: player, model: model)
   }
   private lazy var sharedActionBarForRow: (AppBskyFeedDefs.PostView, String) -> FeedActionBarActions = { [weak self] post, postID in
     self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
@@ -599,6 +608,35 @@ final class NativeFeedRowCoordinator {
     return true
   }
 
+  /// Returns an HLS `VideoModel` for prewarming if `postID` is already decided as a native row
+  /// containing a non-GIF HLS video embed. Never runs main-actor classification.
+  func cachedVideoModel(forPostID postID: String) -> VideoModel? {
+    guard let signature = signatures[postID], let entry = decisions[postID],
+          entry.signature == signature, case .native(let row) = entry.decision else {
+      return nil
+    }
+    let videoContent: NativeFeedRowEmbedContent.VideoContent?
+    switch row.embed {
+    case .video(let video), .recordWithVideo(let video, _):
+      videoContent = video
+    default:
+      switch row.parentPost?.embed {
+      case .video(let video), .recordWithVideo(let video, _):
+        videoContent = video
+      default:
+        videoContent = nil
+      }
+    }
+    guard let video = videoContent, !video.isGif else { return nil }
+    return VideoModel(
+      id: video.modelID,
+      url: video.playlistURL,
+      type: .hlsStream(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio),
+      aspectRatio: video.aspectRatio,
+      thumbnailURL: video.thumbnailURL,
+      alt: video.alt)
+  }
+
   /// Records which native reuse pool the item was dequeued from.
   func recordDequeue(postID: String, archetype: NativeFeedCellArchetype) {
     dequeuedCellKind[postID] = .native(archetype)
@@ -718,7 +756,8 @@ final class NativeFeedRowCoordinator {
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
       repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
       embed: embedContent, cardColors: settings.colors.cardColors,
-      largerAltTextBadges: settings.largerAltTextBadges, parentPost: parentContent,
+      largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
+      parentPost: parentContent,
       presentation: .init(
         authorDID: row.authorDIDString, contentAccessibilityIdentifier: row.contentAccessibilityIdentifier,
         avatarAccessibilityLabel: row.avatarAccessibilityLabel, nameAttributedText: row.nameAttributedText,
@@ -748,6 +787,16 @@ final class NativeFeedRowCoordinator {
         qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
       return .recordWithMedia(
         media: media,
+        quote: Self.resolvedQuoteContent(
+          quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
+    case .video(let video):
+      return .video(video)
+    case .recordWithVideo(let video, let quote):
+      let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
+      let qTimeAttr = attributedTime(
+        qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
+      return .recordWithVideo(
+        video: video,
         quote: Self.resolvedQuoteContent(
           quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
     }
@@ -904,6 +953,22 @@ final class NativeFeedRowCoordinator {
           mediaAspectRatio: quote.images?.aspectRatio,
           mediaCount: quote.images?.images.count ?? 0,
           external: quote.external.map(externalLayoutInput)))
+    case .video(let video):
+      return .video(aspectRatio: video.aspectRatio)
+    case .recordWithVideo(let video, let quote):
+      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
+      return .recordWithVideo(
+        videoAspectRatio: video.aspectRatio,
+        quote: .init(
+          displayName: quote.displayName,
+          handle: quote.handle,
+          timeText: qTime,
+          verificationSymbol: quote.verification?.symbolName,
+          isAutomated: quote.isAutomated,
+          text: quote.bodyAttributedText,
+          mediaAspectRatio: quote.images?.aspectRatio,
+          mediaCount: quote.images?.images.count ?? 0,
+          external: quote.external.map(externalLayoutInput)))
     }
   }
 
@@ -1014,6 +1079,7 @@ final class NativeFeedRowCoordinator {
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
       showAltText: sharedShowAltText,
+      openFullscreenVideo: sharedOpenFullscreenVideo,
       actionBar: { _ in Self.inertActionBarActions },
       optionsMenu: { _ in [] },
       layoutWidthChanged: { _, _ in },
@@ -1035,6 +1101,7 @@ final class NativeFeedRowCoordinator {
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
       showAltText: sharedShowAltText,
+      openFullscreenVideo: sharedOpenFullscreenVideo,
       actionBar: { [weak self] post in
         self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
       },
@@ -1414,7 +1481,11 @@ final class NativeFeedRowCoordinator {
       guard let self else { return }
       let fingerprint = SettingsFingerprint(appState: appState)
       guard fingerprint != self.observedFingerprint else { return }
+      let autoplayChanged = fingerprint.autoplayVideos != self.observedFingerprint?.autoplayVideos
       self.observedFingerprint = fingerprint
+      if autoplayChanged {
+        VideoCoordinator.shared.autoplayPreferenceDidChange()
+      }
       self.settingsDidChange()
     }
     if policyObserver == nil {
@@ -1490,7 +1561,7 @@ final class NativeFeedRowCoordinator {
       repostedParentAuthor = nil
     }
     let mainPrepared = preparePost(
-      item.post, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
+      item.post, postID: postID, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
     if entry.threadDisplayMode == "expanded",
@@ -1500,14 +1571,15 @@ final class NativeFeedRowCoordinator {
        let parentFeedPost = parentRecord as? AppBskyFeedPost {
       // Mirrors FeedExpandedThread: 2-post consolidated slices omit grandparentAuthor banner.
       preparedParent = preparePost(
-        sliceParentBox.post, feedPost: parentFeedPost, replyTarget: nil, settings: settings)
+        sliceParentBox.post, postID: "\(postID)-parent", feedPost: parentFeedPost, replyTarget: nil, settings: settings)
     } else if item.reason == nil,
        let reply = item.reply,
        case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
        case .knownType(let parentRecord) = parentPost.record,
        let parentFeedPost = parentRecord as? AppBskyFeedPost {
       preparedParent = preparePost(
-        parentPost, feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor, settings: settings)
+        parentPost, postID: "\(postID)-parent", feedPost: parentFeedPost, replyTarget: reply.grandparentAuthor,
+        settings: settings)
     } else {
       preparedParent = nil
     }
@@ -1566,6 +1638,7 @@ final class NativeFeedRowCoordinator {
 
   private nonisolated static func preparePost(
     _ post: AppBskyFeedDefs.PostView,
+    postID: String,
     feedPost: AppBskyFeedPost,
     replyTarget: AppBskyActorDefs.ProfileViewBasic? = nil,
     settings: Settings
@@ -1594,7 +1667,9 @@ final class NativeFeedRowCoordinator {
     let handleAttributedText = NSAttributedString(
       string: handle, attributes: settings.handleHeaderAttributes)
     let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
-    let preparedEmbed = post.embed.flatMap { prepareEmbed($0, settings: settings) }
+    let preparedEmbed = post.embed.flatMap {
+      prepareEmbed($0, postID: postID, postDate: feedPost.createdAt.date, settings: settings)
+    }
     let avatarURL = author.finalAvatarURL()
     let avatarRequest = ImageRequestFactory.avatar(
       avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
@@ -1655,6 +1730,8 @@ final class NativeFeedRowCoordinator {
 
   private nonisolated static func prepareEmbed(
     _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    postID: String,
+    postDate: Date,
     settings: Settings
   ) -> Row.PreparedEmbed? {
     switch embed {
@@ -1671,14 +1748,53 @@ final class NativeFeedRowCoordinator {
       return .quote(preparedQuote)
 
     case .appBskyEmbedRecordWithMediaView(let rwm):
-      guard case .appBskyEmbedImagesView(let imagesView) = rwm.media,
-            case .appBskyEmbedRecordViewRecord(let quoted) = rwm.record.record,
+      guard case .appBskyEmbedRecordViewRecord(let quoted) = rwm.record.record,
             let preparedQuote = prepareQuote(quoted, settings: settings) else { return nil }
-      return .recordWithMedia(media: prepareImages(imagesView), quote: preparedQuote)
+      switch rwm.media {
+      case .appBskyEmbedImagesView(let imagesView):
+        return .recordWithMedia(media: prepareImages(imagesView), quote: preparedQuote)
+      case .appBskyEmbedVideoView(let videoView):
+        guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
+        return .recordWithVideo(video: video, quote: preparedQuote)
+      default:
+        return nil
+      }
 
-    case .appBskyEmbedVideoView, .appBskyEmbedGalleryView, .unexpected:
+    case .appBskyEmbedVideoView(let videoView):
+      guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
+      return .video(video)
+
+    case .appBskyEmbedGalleryView, .unexpected:
       return nil
     }
+  }
+
+  private nonisolated static func prepareVideo(
+    _ videoView: AppBskyEmbedVideo.View,
+    postID: String,
+    postDate: Date
+  ) -> NativeFeedRowEmbedContent.VideoContent? {
+    guard let playlistURL = videoView.playlist.url else { return nil }
+    let aspectRatio: CGFloat
+    if let ar = videoView.aspectRatio, ar.width > 0, ar.height > 0 {
+      aspectRatio = min(max(CGFloat(ar.width) / CGFloat(ar.height), 0.75), 2.0)
+    } else {
+      aspectRatio = 16.0 / 9.0
+    }
+    let rawAspectRatio = videoView.aspectRatio.map {
+      VideoModel.AspectRatio(width: $0.width, height: $0.height)
+    }
+    return NativeFeedRowEmbedContent.VideoContent(
+      postID: postID,
+      modelID: "\(postID)-\(videoView.cid)",
+      cid: videoView.cid,
+      playlistURL: playlistURL,
+      thumbnailURL: videoView.thumbnail?.url,
+      aspectRatio: aspectRatio,
+      rawAspectRatio: rawAspectRatio,
+      alt: videoView.alt,
+      isGif: videoView.presentation == "gif",
+      postDate: postDate)
   }
 
   private nonisolated static func prepareImages(
@@ -1916,6 +2032,19 @@ extension NativeFeedRowCoordinator {
       case (.recordWithMedia(let media, let quote), .recordWithMedia(let mediaLayout, let quoteLayout)):
         appendImageGridRequests(media.images, slotFrames: mediaLayout.slotFrames)
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
+      case (.video(let video), .video(let videoFrame)):
+        if let thumbURL = video.thumbnailURL, videoFrame.width > 0, videoFrame.height > 0 {
+          let safeSize = CGSize(width: max(1, videoFrame.width), height: max(1, videoFrame.height))
+          appendIfUncached(ImageLoadingManager.thumbnailRequest(
+            for: thumbURL, targetSize: safeSize, contentMode: .aspectFit))
+        }
+      case (.recordWithVideo(let video, let quote), .recordWithVideo(let videoFrame, let quoteLayout)):
+        if let thumbURL = video.thumbnailURL, videoFrame.width > 0, videoFrame.height > 0 {
+          let safeSize = CGSize(width: max(1, videoFrame.width), height: max(1, videoFrame.height))
+          appendIfUncached(ImageLoadingManager.thumbnailRequest(
+            for: thumbURL, targetSize: safeSize, contentMode: .aspectFit))
+        }
+        appendQuoteRequests(quote, quoteLayout: quoteLayout)
       default:
         break
       }
@@ -2019,6 +2148,7 @@ extension NativeFeedRowCoordinator {
     let linkStyle: PostLinkPresentationStyle
     let hideBadges: Bool
     let largerAltTextBadges: Bool
+    let autoplayVideos: Bool
     /// `FeedRowMetrics.regularWidthContent(for:lineSpacingMultiplier:)` unless the horizontal size
     /// class is compact.
     let maxContentWidth: CGFloat?
@@ -2039,6 +2169,7 @@ extension NativeFeedRowCoordinator {
       linkStyle: PostLinkPresentationStyle,
       hideBadges: Bool,
       largerAltTextBadges: Bool = false,
+      autoplayVideos: Bool = true,
       maxContentWidth: CGFloat?,
       displayScale: CGFloat,
       colors: RowColors,
@@ -2051,6 +2182,7 @@ extension NativeFeedRowCoordinator {
       self.linkStyle = linkStyle
       self.hideBadges = hideBadges
       self.largerAltTextBadges = largerAltTextBadges
+      self.autoplayVideos = autoplayVideos
       self.maxContentWidth = maxContentWidth
       self.displayScale = displayScale
       self.colors = colors
@@ -2115,6 +2247,7 @@ extension NativeFeedRowCoordinator {
         && lhs.linkStyle == rhs.linkStyle
         && lhs.hideBadges == rhs.hideBadges
         && lhs.largerAltTextBadges == rhs.largerAltTextBadges
+        && lhs.autoplayVideos == rhs.autoplayVideos
         && lhs.maxContentWidth == rhs.maxContentWidth
         && lhs.displayScale == rhs.displayScale
         && lhs.colors == rhs.colors
@@ -2149,6 +2282,7 @@ extension NativeFeedRowCoordinator {
           highlightLinks: appSettings.highlightLinks, linkStyle: appSettings.linkStyle),
         hideBadges: appState.preferencesManager.hideVerificationBadges,
         largerAltTextBadges: appSettings.largerAltTextBadges,
+        autoplayVideos: appSettings.autoplayVideos,
         maxContentWidth: maxContentWidth,
         displayScale: traits.displayScale,
         colors: RowColors(
@@ -2238,7 +2372,8 @@ extension NativeFeedRowCoordinator {
       let darkPlaceholder = UIColor(darkTheme.surface(.grouped))
       let mediaPlaceholder = UIColor { $0.userInterfaceStyle == .dark ? darkPlaceholder : lightPlaceholder }
 
-      let scrimBg = UIColor(darkTheme.surface(.canvas)).withAlphaComponent(0.72)
+      let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
+      let scrimBg = videoCanvasBg.withAlphaComponent(0.72)
       let scrimFg = UIColor(darkTheme.text(.primary))
 
       cardColors = NativeFeedRowCardColors(
@@ -2250,6 +2385,7 @@ extension NativeFeedRowCoordinator {
         mediaPlaceholder: mediaPlaceholder,
         mediaBadgeBackground: scrimBg,
         mediaBadgeForeground: scrimFg,
+        videoCanvasBackground: videoCanvasBg,
         accentChrome: tintLink)
     }
 
@@ -2302,6 +2438,7 @@ extension NativeFeedRowCoordinator {
   fileprivate struct SettingsFingerprint: Equatable {
     let hideBadges: Bool
     let largerAltTextBadges: Bool
+    let autoplayVideos: Bool
     let highlightLinks: Bool
     let linkStyle: String
     let contentLanguages: [String]
@@ -2318,6 +2455,7 @@ extension NativeFeedRowCoordinator {
       let appSettings = appState.appSettings
       hideBadges = appState.preferencesManager.hideVerificationBadges
       largerAltTextBadges = appSettings.largerAltTextBadges
+      autoplayVideos = appSettings.autoplayVideos
       highlightLinks = appSettings.highlightLinks
       linkStyle = appSettings.linkStyle
       contentLanguages = appSettings.contentLanguages

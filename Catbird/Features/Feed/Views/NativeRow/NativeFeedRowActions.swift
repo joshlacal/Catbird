@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Foundation
 import Nuke
 import Petrel
@@ -57,6 +58,8 @@ struct NativeFeedRowActions {
   let openImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void
   /// A tap on an `ALT` badge on an image, presenting the alt text sheet/popover.
   let showAltText: (String) -> Void
+  /// A tap on a native video embed, presenting `FullscreenVideoPlayerView`.
+  let openFullscreenVideo: (AVPlayer, VideoModel) -> Void
   /// The reply, repost, quote, like and share handlers of the post's action bar.
   let actionBar: (AppBskyFeedDefs.PostView) -> FeedActionBarActions
   /// The options menu's items, built each time the menu opens (`PostOptionsMenuBuilder`).
@@ -83,6 +86,7 @@ struct NativeFeedRowActions {
     openLink: @escaping (URL) -> Void,
     openImages: @escaping ([AppBskyEmbedImages.ViewImage], Int) -> Void = { _, _ in },
     showAltText: @escaping (String) -> Void = { _ in },
+    openFullscreenVideo: @escaping (AVPlayer, VideoModel) -> Void = { _, _ in },
     actionBar: @escaping (AppBskyFeedDefs.PostView) -> FeedActionBarActions,
     optionsMenu: @escaping (AppBskyFeedDefs.PostView) -> [UIMenuElement],
     layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void,
@@ -97,6 +101,7 @@ struct NativeFeedRowActions {
     self.openLink = openLink
     self.openImages = openImages
     self.showAltText = showAltText
+    self.openFullscreenVideo = openFullscreenVideo
     self.actionBar = actionBar
     self.optionsMenu = optionsMenu
     self.layoutWidthChanged = layoutWidthChanged
@@ -119,6 +124,7 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
   let mediaPlaceholder: UIColor
   let mediaBadgeBackground: UIColor
   let mediaBadgeForeground: UIColor
+  let videoCanvasBackground: UIColor
   let accentChrome: UIColor
 
   static let fallback = NativeFeedRowCardColors(
@@ -130,6 +136,7 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
     mediaPlaceholder: .tertiarySystemFill,
     mediaBadgeBackground: UIColor.label.withAlphaComponent(0.7),
     mediaBadgeForeground: .systemBackground,
+    videoCanvasBackground: .secondarySystemBackground,
     accentChrome: .tintColor
   )
 }
@@ -175,6 +182,21 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case external(ExternalContent)
   case quote(QuoteContent)
   case recordWithMedia(media: ImagesContent, quote: QuoteContent)
+  case video(VideoContent)
+  case recordWithVideo(video: VideoContent, quote: QuoteContent)
+
+  struct VideoContent: Sendable {
+    let postID: String
+    let modelID: String
+    let cid: CIDString
+    let playlistURL: URL
+    let thumbnailURL: URL?
+    let aspectRatio: CGFloat
+    let rawAspectRatio: VideoModel.AspectRatio?
+    let alt: String?
+    let isGif: Bool
+    let postDate: Date
+  }
 
   struct ImagesContent: Sendable {
     let images: [AppBskyEmbedImages.ViewImage]
@@ -301,6 +323,8 @@ struct NativeFeedRowContent {
   var cardColors: NativeFeedRowCardColors
   /// Follows the "Larger alt text badges" accessibility preference.
   var largerAltTextBadges: Bool
+  /// Follows the "Autoplay Videos" preference for native video embeds.
+  var autoplayVideos: Bool
 
   /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
   struct ParentPostContent {
@@ -453,6 +477,7 @@ struct NativeFeedRowContent {
     embed: NativeFeedRowEmbedContent? = nil,
     cardColors: NativeFeedRowCardColors = .fallback,
     largerAltTextBadges: Bool = false,
+    autoplayVideos: Bool = true,
     parentPost: ParentPostContent? = nil,
     presentation: Presentation? = nil
   ) {
@@ -477,6 +502,7 @@ struct NativeFeedRowContent {
     self.embed = embed
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
+    self.autoplayVideos = autoplayVideos
     self.parentPost = parentPost
     self.presentation = presentation
   }
@@ -501,6 +527,7 @@ struct NativeFeedRowContent {
     embed: NativeFeedRowEmbedContent? = nil,
     cardColors: NativeFeedRowCardColors = .fallback,
     largerAltTextBadges: Bool = false,
+    autoplayVideos: Bool = true,
     parentPost: ParentPostContent? = nil,
     presentation: Presentation? = nil
   ) {
@@ -524,6 +551,7 @@ struct NativeFeedRowContent {
       embed: embed,
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,
+      autoplayVideos: autoplayVideos,
       parentPost: parentPost,
       presentation: presentation)
   }

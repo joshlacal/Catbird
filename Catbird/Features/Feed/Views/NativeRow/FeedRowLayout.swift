@@ -11,6 +11,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case external(ExternalInput)
   case quote(QuoteInput)
   case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
+  case video(aspectRatio: CGFloat)
+  case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
 
   struct ExternalInput: @unchecked Sendable {
     let hasThumbnail: Bool
@@ -55,18 +57,18 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
 
   var quoteTimeText: String? {
     switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote):
+    case .quote(let quote), .recordWithMedia(_, _, let quote), .recordWithVideo(_, let quote):
       return quote.timeText
-    case .images, .external:
+    case .images, .external, .video:
       return nil
     }
   }
 
   var quoteIsAutomated: Bool {
     switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote):
+    case .quote(let quote), .recordWithMedia(_, _, let quote), .recordWithVideo(_, let quote):
       return quote.isAutomated
-    case .images, .external:
+    case .images, .external, .video:
       return false
     }
   }
@@ -176,6 +178,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   case external(ExternalLayout)
   case quote(QuoteLayout)
   case recordWithMedia(media: ImagesLayout, quote: QuoteLayout)
+  case video(CGRect)
+  case recordWithVideo(videoFrame: CGRect, quote: QuoteLayout)
 
   var frame: CGRect {
     switch self {
@@ -183,6 +187,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     case .external(let external): return external.frame
     case .quote(let quote): return quote.frame
     case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
+    case .video(let videoFrame): return videoFrame
+    case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
     }
   }
 
@@ -652,7 +658,25 @@ enum FeedRowLayoutEngine {
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
       return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
+
+    case .video(let aspectRatio):
+      return .video(layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio))
+
+    case .recordWithVideo(let videoAspectRatio, let quote):
+      let videoFrame = layoutVideo(origin: origin, width: width, aspectRatio: videoAspectRatio)
+      let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
     }
+  }
+
+  /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
+  static func layoutVideo(origin: CGPoint, width: CGFloat, aspectRatio: CGFloat) -> CGRect {
+    let safeWidth = max(0, width)
+    let safeRatio = min(max(aspectRatio, 0.75), 2.0)
+    let height = safeWidth > 0 ? safeWidth / safeRatio : 0
+    return CGRect(x: origin.x, y: origin.y, width: safeWidth, height: height)
   }
 
   /// Mirrors `ViewImageGridView`: `aspectRatio` fit height and `Space.hairline` (2pt) grid gaps.

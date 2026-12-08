@@ -97,7 +97,11 @@ struct NativeFeedRowPreparationTests {
         text: "Native quote", embed: try FeedRowTestPosts.quoteEmbed(withImage: true), postKey: "nativequote"),
       try FeedRowTestPosts.cachedPost(text: "Native repost", asRepost: true, postKey: "nativerepost"),
       try FeedRowTestPosts.cachedPost(
-        text: "Hosted, with a video", embed: FeedRowTestPosts.videoEmbed(), postKey: "hosted"),
+        text: "Native video", embed: FeedRowTestPosts.videoEmbed(), postKey: "nativevideo"),
+      try FeedRowTestPosts.cachedPost(
+        text: "Hosted, with a Tenor GIF",
+        embed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"),
+        postKey: "hosted"),
     ]
   }
 
@@ -563,7 +567,10 @@ struct NativeFeedRowPreparationTests {
     defer { fixture.tearDown() }
     let decidedHere = [
       try FeedRowTestPosts.cachedPost(text: "native one", postKey: "countnative1"),
-      try FeedRowTestPosts.cachedPost(text: "embed", embed: FeedRowTestPosts.videoEmbed(), postKey: "countembed"),
+      try FeedRowTestPosts.cachedPost(
+        text: "embed",
+        embed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"),
+        postKey: "countembed"),
       try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyParentNotFound: true, postKey: "countreply"),
     ]
     let prepared = [

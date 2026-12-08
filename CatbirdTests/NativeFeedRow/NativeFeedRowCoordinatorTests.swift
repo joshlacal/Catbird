@@ -653,7 +653,18 @@ struct NativeFeedRowCoordinatorTests {
     #expect(deepContent.parentPost?.replyIndicator?.targetHandle == "grandparent.test")
     #expect(deepContent.layout.parentPostLayout?.replyIndicatorFrame != nil)
 
-    #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
+    let videoRow = try #require(fixture.coordinator.nativeRow(forPostID: video.id))
+    #expect(videoRow.cellArchetype == .video)
+    let videoContent = try #require(fixture.coordinator.content(for: videoRow, width: 402))
+    if case .video(let vid)? = videoContent.embed, case .video(let vidFrame)? = videoContent.layout.embedLayout {
+      #expect(!vid.isGif)
+      #expect(vidFrame.width > 0 && vidFrame.height > 0)
+    } else {
+      Issue.record("Expected native video embed and layout")
+    }
+    let videoPrefetches = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: videoRow, layout: videoContent.layout, scale: 3)
+    #expect(videoPrefetches.contains { $0.url?.absoluteString == "https://video.example.test/thumb.jpg" })
   }
 
   @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")
