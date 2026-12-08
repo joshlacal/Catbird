@@ -7,6 +7,7 @@ import Sentry
 
 import CoreText
 import OSLog
+import os
 import Petrel
 import PetrelCatbird
 import Security
@@ -197,6 +198,30 @@ private var shouldDeferSupportTipStartupForLocalTesting: Bool {
 
 // App-wide logger
 let logger = Logger(subsystem: "blue.catbird", category: "AppLifecycle")
+
+/// Coordinates one-time off-main registration of `PetrelCatbird` overlay lexicon decoders.
+/// `ATProtocolValueContainer.TypeDecoderFactory` guards its registry with a `Mutex`, so
+/// running registration on a `.userInitiated` worker overlaps cleanly with `ModelContainer`
+/// and Keychain bootstrap while eliminating ~8 ms of synchronous work in `CatbirdApp.init()`.
+enum CatbirdLexiconRegistration {
+  private static let taskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+  @discardableResult
+  static func startInBackground() -> Task<Void, Never> {
+    taskLock.withLock { existing in
+      if let existing { return existing }
+      let task = Task.detached(priority: .userInitiated) {
+        PetrelCatbirdLexicons.register()
+      }
+      existing = task
+      return task
+    }
+  }
+
+  static func ensureRegistered() async {
+    await startInBackground().value
+  }
+}
 
 @MainActor
 private enum MLSSceneTransitionTracker {
@@ -943,6 +968,10 @@ struct CatbirdApp: App {
     // Pre-warm the DeclaredAgeRange preflight task at App.init() so the OS query overlaps
     // with SwiftData ModelContainer opening and AuthManager restore instead of stalling FirstFeedContent.
     _ = AppleAgeRangeAdapter.shared
+    // Register blue.catbird.* / place.stream.* overlay decoders off the main thread in parallel
+    // with ModelContainer opening and Keychain auth restore; both startup gates await completion
+    // before any SwiftData or XRPC response can decode an ATProtocolValueContainer.
+    CatbirdLexiconRegistration.startInBackground()
     // Start off-main SwiftData ModelContainer opening AND auth restore concurrently at App.init()
     // so AppStateManager.waitForModelContainerReady() does not stall behind first-scene LoadingView.task.
     Task { @MainActor in
@@ -958,10 +987,6 @@ struct CatbirdApp: App {
     // and Keychain drafts that expired unclaimed.
     ChatDraftHandoff.sweepStoredDraftsInBackground()
     logger.info("🚀 CatbirdApp initializing")
-
-    // Register blue.catbird.* / place.stream.* lexicon types with Petrel's decoder registry
-    // before any responses containing custom types are decoded.
-    PetrelCatbirdLexicons.register()
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
     PetrelSentryBridge.enable()
@@ -1020,6 +1045,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     }
     inFlightModelContainerOpen = open
     let result = await open.value
+    await CatbirdLexiconRegistration.ensureRegistered()
     inFlightModelContainerOpen = nil
     appStateManager.modelContainerState = result
     if case .ready = result {

@@ -481,6 +481,7 @@ final class AppStateManager {
     // E2E mode with credentials: prioritize fresh login over saved sessions
     // This ensures deterministic test behavior regardless of keychain state
     if isE2EMode, let user = e2eUser, let pass = e2ePass {
+      await CatbirdLexiconRegistration.ensureRegistered()
       logger.info("[E2E] E2E mode with credentials - performing fresh login for: \(user)")
       do {
         // Pass PDS URL if specified (for custom domains)
@@ -510,6 +511,7 @@ final class AppStateManager {
 
     // Normal mode: Initialize auth manager (checks for saved session, attempts token refresh)
     await authManager.initialize()
+    await CatbirdLexiconRegistration.ensureRegistered()
 
     // Check if we have an authenticated session
     if case .authenticated(let userDID) = authManager.state {
