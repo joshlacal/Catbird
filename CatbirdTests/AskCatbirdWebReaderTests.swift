@@ -181,6 +181,27 @@ struct AskCatbirdInstructionsTests {
     }
   }
 
+  @Test func everyRouteKnowsTodaysDate() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    let now = Date(timeIntervalSince1970: 1_796_683_000)  // 2026-12-07 22:36:40 UTC
+    for route in [CopilotModelRoute.onDevice, .privateCloudCompute] {
+      for hasTools in [true, false] {
+        let text = AskCatbirdInstructions.text(skill: .factCheck, route: route, hasTools: hasTools, now: now, timeZone: zone)
+        #expect(text.contains("Monday, December 7, 2026"))
+        #expect(text.contains("2026-12-07"))
+        #expect(text.contains("America/New_York"))
+        #expect(text.contains("fake"))
+      }
+    }
+    let cloud = AskCatbirdInstructions.text(skill: .general, route: .privateCloudCompute, hasTools: true, now: now, timeZone: zone)
+    #expect(cloud.contains("5:36 PM"))
+    #expect(cloud.contains("UTC-05:00"))
+    // The date follows the person's zone: late evening in New York is already tomorrow in Tokyo.
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    #expect(AskCatbirdInstructions.isoDate(now, timeZone: tokyo) == "2026-12-08")
+    #expect(AskCatbirdInstructions.timeZoneDescription(tokyo, at: now) == "Asia/Tokyo, UTC+09:00")
+  }
+
   @Test func onDeviceInstructionsAreShorterForTheSmallContextWindow() {
     let device = AskCatbirdInstructions.text(skill: .factCheck, route: .onDevice, hasTools: true)
     let cloud = AskCatbirdInstructions.text(skill: .factCheck, route: .privateCloudCompute, hasTools: true)

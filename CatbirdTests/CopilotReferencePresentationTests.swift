@@ -15,7 +15,7 @@ struct CopilotReferencePresentationTests {
     let original = "Read \(postURI). Then revisit \(postURI)!"
     let rendered = CopilotReferencePresentation.render(original, sources: [source])
 
-    #expect(String(rendered.characters) == "Read Alice: A thoughtful post. Then revisit Alice: A thoughtful post!")
+    #expect(String(rendered.characters) == "Read Alice. Then revisit Alice!")
     #expect(rendered.runs.compactMap { $0.link?.absoluteString } == [postLink, postLink])
     #expect(source.uri == postURI)
   }
@@ -25,7 +25,7 @@ struct CopilotReferencePresentationTests {
     let source = CopilotSource(label: "Alice: A thoughtful post", uri: postURI)
     let rendered = CopilotReferencePresentation.render("Read [\(postURI)](\(postURI)).", sources: [source])
 
-    #expect(String(rendered.characters) == "Read Alice: A thoughtful post.")
+    #expect(String(rendered.characters) == "Read Alice.")
     #expect(rendered.runs.compactMap { $0.link?.absoluteString } == [postLink])
   }
 
@@ -48,13 +48,45 @@ struct CopilotReferencePresentationTests {
     let destination = "https://bsky.app/profile/alice.test/post/abc"
     let source = CopilotSource(label: "Alice: A thoughtful post", uri: postURI)
     let rendered = CopilotReferencePresentation.render("Read [\(postURI)](\(destination)).", sources: [source])
-    #expect(String(rendered.characters) == "Read Alice: A thoughtful post.")
+    #expect(String(rendered.characters) == "Read Alice.")
     #expect(rendered.runs.compactMap { $0.link?.absoluteString } == [destination])
 
     let profileDestination = "https://bsky.app/profile/alice.test"
     let profile = CopilotReferencePresentation.render("[did:plc:alice](\(profileDestination))", sources: [])
     #expect(String(profile.characters) == "Profile")
     #expect(profile.runs.compactMap { $0.link?.absoluteString } == [profileDestination])
+  }
+
+  @Test
+  func inlineReferencesShowWhoNotTheWholePost() {
+    let excerpt = "Letterboxd Sold to The New York Times for $330 Million Letterboxd has officially..."
+    let posts = [
+      CopilotSource(label: "@globalhublet.bsky.social: \(excerpt)", uri: postURI),
+      CopilotSource(label: "@ocanannain.bsky.social: \(excerpt)", uri: "at://did:plc:bob/app.bsky.feed.post/def")
+    ]
+    let rendered = CopilotReferencePresentation.render(
+      "Reported by \(postURI) and at://did:plc:bob/app.bsky.feed.post/def.", sources: posts
+    )
+    #expect(String(rendered.characters) == "Reported by @globalhublet.bsky.social and @ocanannain.bsky.social.")
+    #expect(rendered.runs.compactMap(\.link).count == 2)
+    // The Sources list keeps the excerpt so people can tell posts apart.
+    #expect(CopilotReferencePresentation.label(for: posts[0]).hasSuffix(excerpt))
+  }
+
+  @Test
+  func inlineLabelsDropKindPrefixesAndStayShort() {
+    #expect(CopilotReferencePresentation.inlineLabel(for: .init(label: "Profile: @alice.test", uri: "did:plc:alice")) == "@alice.test")
+    #expect(CopilotReferencePresentation.inlineLabel(for: .init(label: "Feed: Science", uri: nil)) == "Science")
+    #expect(CopilotReferencePresentation.inlineLabel(for: .init(label: "Post by @alice.test", uri: postURI)) == "@alice.test")
+    #expect(CopilotReferencePresentation.inlineLabel(for: .init(label: "Selected post", uri: postURI)) == "Selected post")
+
+    let long = CopilotReferencePresentation.inlineLabel(for: .init(
+      label: "A very long model written link label that keeps going well past the limit", uri: postURI
+    ))
+    #expect(long.count <= CopilotReferencePresentation.maxInlineLabelLength)
+    #expect(long.hasSuffix("…"))
+    #expect(!long.hasSuffix(" …"))
+    #expect(CopilotReferencePresentation.shortened("@\(String(repeating: "a", count: 60))").hasPrefix("@"))
   }
 
   @Test

@@ -3,17 +3,88 @@ import Foundation
 /// System instructions for Ask Catbird: a research-then-explain method, the
 /// trust boundary, and a task approach for the turn's skill.
 enum AskCatbirdInstructions {
-  static func text(skill: CopilotTurnPlan.Skill, route: CopilotModelRoute, hasTools: Bool) -> String {
+  /// Builds the instructions for one turn. `now` and `timeZone` are read when
+  /// the turn starts so the model always knows today's date: without it, the
+  /// model treats anything dated after its training as fictional.
+  static func text(
+    skill: CopilotTurnPlan.Skill,
+    route: CopilotModelRoute,
+    hasTools: Bool,
+    now: Date = Date(),
+    timeZone: TimeZone = .current
+  ) -> String {
     var sections: [String]
     switch route {
     case .privateCloudCompute:
-      sections = [identity, method(route: route, hasTools: hasTools), answerStyle, trust, actions]
+      sections = [
+        identity, today(now: now, timeZone: timeZone), method(route: route, hasTools: hasTools),
+        answerStyle, trust, actions
+      ]
     case .onDevice:
       // The on-device context window is 4K tokens; keep the same rules, stated tersely.
-      sections = [compactIdentity, method(route: route, hasTools: hasTools), compactAnswerStyle, trust, compactActions]
+      sections = [
+        compactIdentity, compactToday(now: now, timeZone: timeZone), method(route: route, hasTools: hasTools),
+        compactAnswerStyle, trust, compactActions
+      ]
     }
-    if let approach = approach(for: skill) { sections.insert(approach, at: 2) }
+    if let approach = approach(for: skill) { sections.insert(approach, at: 3) }
     return sections.joined(separator: "\n\n")
+  }
+
+  // MARK: - Today
+
+  /// "Monday, December 7, 2026", in English so the instructions read in one language.
+  static func longDate(_ date: Date, timeZone: TimeZone) -> String {
+    formatted(date, timeZone: timeZone, format: "EEEE, MMMM d, yyyy")
+  }
+
+  /// "2026-12-07" in the person's time zone.
+  static func isoDate(_ date: Date, timeZone: TimeZone) -> String {
+    formatted(date, timeZone: timeZone, format: "yyyy-MM-dd")
+  }
+
+  /// "America/New_York, UTC-05:00".
+  static func timeZoneDescription(_ timeZone: TimeZone, at date: Date) -> String {
+    let offset = timeZone.secondsFromGMT(for: date)
+    let sign = offset < 0 ? "-" : "+"
+    let minutes = abs(offset) / 60
+    let hours = minutes / 60
+    let remainder = minutes % 60
+    let utc = "UTC\(sign)\(hours < 10 ? "0" : "")\(hours):\(remainder < 10 ? "0" : "")\(remainder)"
+    return "\(timeZone.identifier), \(utc)"
+  }
+
+  private static func formatted(_ date: Date, timeZone: TimeZone, format: String) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = timeZone
+    formatter.dateFormat = format
+    return formatter.string(from: date)
+  }
+
+  static func today(now: Date, timeZone: TimeZone) -> String {
+    let time = formatted(now, timeZone: timeZone, format: "h:mm a")
+    return """
+    Today:
+    - It is \(longDate(now, timeZone: timeZone)) (\(isoDate(now, timeZone: timeZone))), \(time) in the person's \
+    time zone (\(timeZoneDescription(timeZone, at: now))).
+    - Your built-in knowledge ends well before today. Events, deals, products and people's roles you don't \
+    recognize may simply be newer than your training. Posts, articles and links dated up to today are current, \
+    not futuristic.
+    - Never call something fake, fictional, satire or a hoax because of its date or because it is new to you. \
+    Judge it on the sources: who reports it, whether independent outlets agree, and what the posts say. If you \
+    cannot verify it, say you could not confirm it; do not say it is false.
+    - Use today's date for timing ("yesterday", "last month") and to notice when information may be out of date.
+    """
+  }
+
+  static func compactToday(now: Date, timeZone: TimeZone) -> String {
+    """
+    Today is \(longDate(now, timeZone: timeZone)) (\(isoDate(now, timeZone: timeZone)), \(timeZone.identifier)). \
+    Your knowledge is older than today, so content dated up to today is current. Never call something fake or \
+    fictional because of its date or because you don't recognize it; if you can't verify it, say so.
+    """
   }
 
   static let compactIdentity = """
@@ -28,6 +99,7 @@ enum AskCatbirdInstructions {
   - Write Markdown: **bold** key terms, `-` bullets for separate points.
   - Cite evidence in plain words ("@alice replied…"). Separate facts, interpretation and unknowns.
   - Concise and neutral. Name posts by author and excerpt, never by AT URI, DID or CID.
+  - Link text is short: an @handle or a site name. Never put URLs or handles in backticks.
   """
 
   static let compactActions = """
@@ -76,6 +148,7 @@ enum AskCatbirdInstructions {
   - Distinguish clearly between what sources say, what is your interpretation, and what is unknown.
   - Be concise and neutral. Do not moralize or speculate about motives.
   - Refer to posts by author and a short excerpt, profiles by name or @handle, feeds by title, and web pages by site and title. Never show AT URIs, DIDs or CIDs.
+  - Keep link text short: an @handle, a site name or a few words, as in [@alice](link) or [Variety](link). Never use a post's full text or a full URL as link text, and never put URLs, domains or @handles in backticks; code formatting is only for code.
   """
 
   static var trust: String {
@@ -123,6 +196,7 @@ enum AskCatbirdInstructions {
       Task approach — check a claim:
       - State the specific claim being checked in one line.
       - Read the linked source if there is one, then look for corroboration or contradiction in posts from people with relevant expertise.
+      - Recent dates and events you don't recognize are not evidence against a claim; weigh who reports it instead.
       - Give a verdict on a clear scale (supported, partly supported, disputed, unsupported, or cannot be checked) with the reasons.
       - Say what evidence would settle it if it is unclear. Never present a guess as a verdict.
       """

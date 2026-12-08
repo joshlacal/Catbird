@@ -72,6 +72,26 @@ struct AskCatbirdMarkdownTests {
     #expect(rendered.runs.contains { $0.link?.absoluteString == "https://bsky.app/profile/did:plc:example/post/abc" })
   }
 
+  @Test func linkLikeInlineCodeReadsAsProse() {
+    let rendered = AskCatbirdMarkdown.inline("See `variety.com/2026/...` from `@sawasteland.bsky.social`, not `let x = 1`.")
+    #expect(String(rendered.characters) == "See variety.com/2026/... from @sawasteland.bsky.social, not let x = 1.")
+    let codeRuns = rendered.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+    #expect(codeRuns.map { String(rendered[$0.range].characters) } == ["let x = 1"])
+    #expect(AskCatbirdMarkdown.isLinkLike("am.jimray.net"))
+    #expect(AskCatbirdMarkdown.isLinkLike("https://example.com/a"))
+    #expect(!AskCatbirdMarkdown.isLinkLike("URLSession.shared"))
+    #expect(!AskCatbirdMarkdown.isLinkLike("foo bar.com"))
+  }
+
+  @Test func handlesOpenProfilesAndCutLinksStayUnlinked() {
+    let rendered = AskCatbirdMarkdown.inline("Ask @alice.bsky.social about example.com/2026/... today")
+    let links = rendered.runs.compactMap(\.link).map(\.absoluteString)
+    #expect(links == ["https://bsky.app/profile/alice.bsky.social"])
+    let linkedText = rendered.runs.filter { $0.link != nil }.map { String(rendered[$0.range].characters) }
+    #expect(linkedText == ["@alice.bsky.social"])
+    #expect(AskCatbirdMarkdown.profileURL(forHandle: "alice.bsky.social/post") == nil)
+  }
+
   @Test func contextLabelsKeepAuthoredAsterisks() {
     let label = CopilotReferencePresentation.contextLabel(.search(query: "*literal*"))
     #expect(label == "Search: *literal*")
