@@ -1,5 +1,5 @@
 {
-  "originHash" : "d5e8c5ae7ab5d7c42cf5c44798624f3efafab0cd29ec6a470acb0c386c2bfc31",
+  "originHash" : "a72d448746a5701109245b33deac4afd79b4471188964c79167805e25ed0341e",
   "pins" : [
     {
       "identity" : "adaptiveglyphkit",
@@ -177,7 +177,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/swift-serialization.git",
       "state" : {
-        "revision" : "52034238c1069db870d49274d25a6391b34ee7a2"
+        "revision" : "ad19e252f6ab7a2c37e7b8c3cc068e110d9c877a"
       }
     },
     {
