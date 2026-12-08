@@ -18,12 +18,15 @@ protocol NativeFeedRowPreparerDelegate: AnyObject {
   func preparationEntry(forPostID postID: String, signature: FeedPostContentSignature) -> NativeFeedRowPreparation.Entry?
   /// Stores a prepared post. Its signature is the snapshot's.
   func store(_ prepared: NativeFeedRowPreparation.Prepared)
+  /// Whether prepared batches should also compute layout-sized image prefetch requests off-main.
+  var shouldPrefetchImages: Bool { get }
   /// Called once after a batch's valid entries have been stored, so the delegate can flush
   /// batched follow-up work (such as image memory-cache prefetching).
   func didFinishStoringPreparedBatch()
 }
 
 extension NativeFeedRowPreparerDelegate {
+  var shouldPrefetchImages: Bool { false }
   func didFinishStoringPreparedBatch() {}
 }
 
@@ -47,7 +50,7 @@ final class NativeFeedRowPreparer {
   typealias Runner = @Sendable (NativeFeedRowPreparation.Batch) async -> [NativeFeedRowPreparation.Prepared]
 
   /// Posts that may wait to be prepared at once; posts asked for long ago are behind the reader.
-  static let maximumQueued = NativeFeedRowPreparation.batchSize * 6
+  static let maximumQueued = 144
 
   weak var delegate: (any NativeFeedRowPreparerDelegate)?
   /// Changes whenever prepared results stop applying. A batch of an earlier generation is dropped.
@@ -250,7 +253,8 @@ final class NativeFeedRowPreparer {
     batchCount &+= 1
     inFlight = (batchCount, Set(entries.map(\.postID)))
     return NativeFeedRowPreparation.Batch(
-      id: batchCount, generation: generation, width: width, settings: settings, entries: entries)
+      id: batchCount, generation: generation, width: width, settings: settings, entries: entries,
+      prefetchImages: delegate.shouldPrefetchImages)
   }
 
   /// Applies a batch's results that still hold.

@@ -544,6 +544,17 @@ final class NativeFeedRowCoordinator {
     return nil
   }
 
+  /// Whether `postID` is already decided as `.native` for the current snapshot's signature.
+  /// Never runs main-actor classification; used by collection view prefetching to skip duplicate
+  /// image prefetch work for rows already prefetched by `NativeFeedRowPreparation`.
+  func isCachedNativeRow(forPostID postID: String) -> Bool {
+    guard let signature = signatures[postID], let entry = decisions[postID],
+          entry.signature == signature, case .native = entry.decision else {
+      return false
+    }
+    return true
+  }
+
   /// Records which kind of cell the item was dequeued as.
   func recordDequeue(postID: String, native: Bool) {
     dequeuedAsNative[postID] = native
@@ -1735,25 +1746,23 @@ extension NativeFeedRowCoordinator {
       coordinator?.store(prepared)
     }
 
+    var shouldPrefetchImages: Bool { coordinator?.collectionView != nil }
+
     func didFinishStoringPreparedBatch() {
       coordinator?.flushPendingImagePrefetches()
     }
   }
 
-  /// Keeps a prepared post: its decision, layout and time strings, and queues its exact
-  /// display-sized image requests for off-main Nuke memory-cache warming.
+  /// Keeps a prepared post: its decision, layout and time strings, and appends the off-main
+  /// layout-sized image requests for Nuke memory-cache warming.
   fileprivate func store(_ prepared: NativeFeedRowPreparation.Prepared) {
     if decisions[prepared.postID]?.signature != prepared.signature {
       record(prepared.decision, forPostID: prepared.postID, signature: prepared.signature)
     }
     if let layout = prepared.layout {
       layoutStore.insert(layout)
-      if collectionView != nil, case .native(let row) = prepared.decision, let settings {
-        let requests = Self.imagePrefetchRequests(
-          for: row, layout: layout.layout, scale: settings.displayScale)
-        if !requests.isEmpty {
-          pendingImagePrefetchRequests.append(contentsOf: requests)
-        }
+      if collectionView != nil, !prepared.prefetchRequests.isEmpty {
+        pendingImagePrefetchRequests.append(contentsOf: prepared.prefetchRequests)
       }
     }
     if let time = prepared.time { rowTimes[prepared.postID] = time }

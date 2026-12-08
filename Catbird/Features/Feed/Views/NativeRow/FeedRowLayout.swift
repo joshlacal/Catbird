@@ -251,6 +251,42 @@ enum FeedRowLayoutEngine {
   static func textHeight(_ text: NSAttributedString, width: CGFloat, maxLines: Int? = nil) -> CGFloat {
     guard text.length > 0, width > 0 else { return 0 }
     if let maxLines, maxLines > 0 {
+      // Fast path for short clamped titles/descriptions: when a uniform font + paragraph style
+      // covers the string and its character count plausibly fits within `maxLines`, measure once
+      // with `boundingRect` and skip `CTFramesetter` whenever the height is strictly below the
+      // minimum possible height of `maxLines + 1` lines. Long strings that are likely to overflow
+      // go straight to `CTFramesetter` so they still perform at most two passes.
+      var effectiveRange = NSRange()
+      let attrs = text.attributes(at: 0, effectiveRange: &effectiveRange)
+      var premeasuredFullHeight: CGFloat?
+      if effectiveRange.length == text.length, let font = attrs[.font] as? UIFont,
+         width >= font.pointSize * 2 {
+        let maxPlausibleChars = Int(ceil(width / max(font.pointSize * 0.45, 1))) * maxLines
+        if text.length <= maxPlausibleChars {
+          let fullHeight = text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+          let para = attrs[.paragraphStyle] as? NSParagraphStyle
+          var baseLine = font.lineHeight
+          if let multiple = para?.lineHeightMultiple, multiple > 0, multiple < 1 {
+            baseLine *= multiple
+          }
+          if let minH = para?.minimumLineHeight, minH > 0 {
+            baseLine = max(baseLine, minH)
+          }
+          if let maxH = para?.maximumLineHeight, maxH > 0 {
+            baseLine = min(baseLine, maxH)
+          }
+          let spacing = max(0, para?.lineSpacing ?? 0)
+          let leadingMargin = max(0.5, max(0, font.leading) + 0.5)
+          let minOverflowHeight = CGFloat(maxLines + 1) * baseLine + CGFloat(maxLines) * spacing - leadingMargin
+          if fullHeight < minOverflowHeight {
+            return fullHeight
+          }
+          premeasuredFullHeight = fullHeight
+        }
+      }
+
       let framesetter = CTFramesetterCreateWithAttributedString(text)
       let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
       let frame = CTFramesetterCreateFrame(framesetter, CFRange(), path, nil)
@@ -275,6 +311,9 @@ enum FeedRowLayoutEngine {
         return prefix.boundingRect(
           with: CGSize(width: width, height: .greatestFiniteMagnitude),
           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+      }
+      if let premeasuredFullHeight {
+        return premeasuredFullHeight
       }
     }
     let rect = text.boundingRect(

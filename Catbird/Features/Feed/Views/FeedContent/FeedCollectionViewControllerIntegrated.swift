@@ -2211,26 +2211,32 @@ import os
       guard let client = appState.atProtoClient else { return }
       let autoplayVideos = appState.appSettings.autoplayVideos
       let policy = appState.moderationPolicy
+      let displayScale = max(collectionView.traitCollection.displayScale, 1)
 
       for indexPath in indexPaths {
         guard prefetchTasks.count < 6,
               let item = dataSource.itemIdentifier(for: indexPath),
               case .post(_, _, let id) = item,
               prefetchTasks[id] == nil,
-              let cached = postsByID[id],
-              let feedViewPostBox = try? cached.feedViewPostBox else { continue }
+              let cached = postsByID[id] else { continue }
+        // Native rows already prefetch exact layout-sized images via `NativeFeedRowPreparation`
+        // (and never render video embeds). Skip duplicate wrong-key image prefetches and per-post
+        // Task/actor hops for rows already known to be native.
+        if nativeRows.isCachedNativeRow(forPostID: id) { continue }
+        guard let feedViewPostBox = try? cached.feedViewPostBox else { continue }
 
         // A cancelled prefetch can finish after a new one for the same post was scheduled;
         // the token keeps it from removing its replacement.
         let token = UUID()
-        let task = Task { [weak self] in
+        let task = Task(priority: .utility) { [weak self] in
           defer {
             if self?.prefetchTasks[id]?.token == token {
               self?.prefetchTasks[id] = nil
             }
           }
           guard !Task.isCancelled else { return }
-          await FeedPrefetchingManager.shared.prefetchPostData(postBox: feedViewPostBox, client: client)
+          await FeedPrefetchingManager.shared.prefetchPostData(
+            postBox: feedViewPostBox, client: client, policy: policy, displayScale: displayScale)
           guard !Task.isCancelled, autoplayVideos else { return }
           if case .appBskyEmbedVideoView(let video)? = feedViewPostBox.value.post.embed,
              let url = video.playlist.url {
