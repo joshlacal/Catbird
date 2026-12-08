@@ -8,6 +8,9 @@
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS) && !targetEnvironment(simulator)
+import AVFoundation
+#endif
 #if os(iOS)
 import UIKit
 #endif
@@ -387,7 +390,7 @@ struct FAB: View {
 }
 
 /// Caches compose quick actions without invoking `UIImagePickerController` camera/media
-/// availability IPC synchronously during cold launch's first Home frame.
+/// availability IPC on `@MainActor`.
 @MainActor
 @Observable
 private final class FABCameraCapabilityCache {
@@ -409,19 +412,23 @@ private final class FABCameraCapabilityCache {
     #if os(iOS) && !targetEnvironment(simulator)
     guard !hasScheduledProbe else { return }
     hasScheduledProbe = true
-    Task { @MainActor [weak self] in
+    Task.detached(priority: .utility) {
       try? await Task.sleep(for: .seconds(1))
-      guard let self else { return }
-      let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
-      let availableCameraMediaTypes = hasCamera
-        ? Set(UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
+      // Query hardware presence & MDM restriction off-main without prompting for camera permission
+      // or blocking `@MainActor` with `UIImagePickerController` XPC IPC.
+      let isRestricted = AVCaptureDevice.authorizationStatus(for: .video) == .restricted
+      let hasCamera = !isRestricted && AVCaptureDevice.default(for: .video) != nil
+      let availableCameraMediaTypes: Set<String> = hasCamera
+        ? [UTType.image.identifier, UTType.movie.identifier]
         : []
-      let resolved = FAB.quickActions(
-        hasCamera: hasCamera,
-        availableCameraMediaTypes: availableCameraMediaTypes
-      )
-      if resolved != self.quickActions {
-        self.quickActions = resolved
+      await MainActor.run {
+        let resolved = FAB.quickActions(
+          hasCamera: hasCamera,
+          availableCameraMediaTypes: availableCameraMediaTypes
+        )
+        if resolved != FABCameraCapabilityCache.shared.quickActions {
+          FABCameraCapabilityCache.shared.quickActions = resolved
+        }
       }
     }
     #endif
