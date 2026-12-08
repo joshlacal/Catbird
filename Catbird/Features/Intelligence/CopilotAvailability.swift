@@ -27,10 +27,10 @@ enum CopilotAvailability {
 
   @MainActor static func refresh() { shared.refresh() }
   @MainActor static func setApplicationActive(_ isActive: Bool) {
-    shared.setApplicationActive(isActive)
+    shared.setApplicationActiveAsync(isActive, probe: { Self.modelStatus() })
   }
 
-  private static func modelStatus() -> Status {
+  nonisolated private static func modelStatus() -> Status {
     #if canImport(FoundationModels)
     if #available(iOS 26.0, macOS 26.0, *) {
       switch SystemLanguageModel.default.availability {
@@ -76,6 +76,9 @@ final class CopilotAvailabilityStore {
   @ObservationIgnored private let retryDelay: Duration
   @ObservationIgnored private var isApplicationActive = false
   @ObservationIgnored private var retryTask: Task<Void, Never>?
+  @ObservationIgnored private var probeTask: Task<Void, Never>?
+  @ObservationIgnored private var probeGeneration: UInt64 = 0
+  @ObservationIgnored private var asyncProbe: (@Sendable () -> CopilotAvailability.Status)?
 
   var status: CopilotAvailability.Status {
     let cached = cachedStatus
@@ -92,11 +95,18 @@ final class CopilotAvailabilityStore {
     self.retryDelay = retryDelay
   }
 
-  deinit { retryTask?.cancel() }
+  deinit {
+    retryTask?.cancel()
+    probeTask?.cancel()
+  }
 
   func setApplicationActive(_ isActive: Bool) {
     guard isActive != isApplicationActive else { return }
     isApplicationActive = isActive
+    asyncProbe = nil
+    probeGeneration &+= 1
+    probeTask?.cancel()
+    probeTask = nil
     if isActive {
       refresh()
     } else {
@@ -105,10 +115,57 @@ final class CopilotAvailabilityStore {
     }
   }
 
+  /// Updates application-active state while probing model availability off the main actor
+  /// so FoundationModels XPC does not stall cold launch or foreground transitions.
+  func setApplicationActiveAsync(
+    _ isActive: Bool,
+    probe: @escaping @Sendable () -> CopilotAvailability.Status
+  ) {
+    guard isActive != isApplicationActive else { return }
+    isApplicationActive = isActive
+    asyncProbe = isActive ? probe : nil
+    probeGeneration &+= 1
+    probeTask?.cancel()
+    probeTask = nil
+    if isActive {
+      refreshAsync(probe: probe)
+    } else {
+      retryTask?.cancel()
+      retryTask = nil
+    }
+  }
+
   func refresh() {
+    probeGeneration &+= 1
+    probeTask?.cancel()
+    probeTask = nil
     let updated: CopilotAvailability.Status = featureEnabled() ? readModelStatus() : .disabled
     if updated != cachedStatus { cachedStatus = updated }
     scheduleModelDownloadRetry()
+  }
+
+  private func refreshAsync(probe: @escaping @Sendable () -> CopilotAvailability.Status) {
+    probeGeneration &+= 1
+    let generation = probeGeneration
+    probeTask?.cancel()
+    probeTask = nil
+
+    guard featureEnabled() else {
+      if cachedStatus != .disabled { cachedStatus = .disabled }
+      scheduleModelDownloadRetry()
+      return
+    }
+
+    probeTask = Task { @MainActor [weak self] in
+      let updated = await Task.detached(priority: .utility) {
+        probe()
+      }.value
+      guard let self, !Task.isCancelled, self.probeGeneration == generation else { return }
+      self.probeTask = nil
+      let resolved: CopilotAvailability.Status = self.featureEnabled() ? updated : .disabled
+      if resolved != self.cachedStatus { self.cachedStatus = resolved }
+      self.scheduleModelDownloadRetry()
+    }
   }
 
   private func scheduleModelDownloadRetry() {
@@ -120,7 +177,11 @@ final class CopilotAvailabilityStore {
       do { try await Task.sleep(for: delay) } catch { return }
       guard let self, self.isApplicationActive else { return }
       self.retryTask = nil
-      self.refresh()
+      if let probe = self.asyncProbe {
+        self.refreshAsync(probe: probe)
+      } else {
+        self.refresh()
+      }
     }
   }
 }

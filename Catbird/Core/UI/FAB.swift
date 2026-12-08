@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 7/16/24.
 //
 
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -143,6 +144,9 @@ struct FAB: View {
       .padding(buttonInsets)
     }
     .modifier(FABRestOnTabBarModifier())
+    .task {
+      FABCameraCapabilityCache.shared.scheduleProbeIfNeeded()
+    }
     .confirmationDialog(
       clearDraftConfirmationTitle,
       isPresented: $showingClearDraftConfirmation,
@@ -273,24 +277,8 @@ struct FAB: View {
     }
   }
 
-  private static let cachedQuickActions: [FABQuickAction] = {
-    #if os(iOS)
-    let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
-    let availableCameraMediaTypes = hasCamera
-      ? Set(UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
-      : []
-    #else
-    let hasCamera = false
-    let availableCameraMediaTypes: Set<String> = []
-    #endif
-    return quickActions(
-      hasCamera: hasCamera,
-      availableCameraMediaTypes: availableCameraMediaTypes
-    )
-  }()
-
   private var availableQuickActions: [FABQuickAction] {
-    Self.cachedQuickActions
+    FABCameraCapabilityCache.shared.quickActions
   }
 
   private func perform(_ quickAction: FABQuickAction) {
@@ -391,6 +379,48 @@ struct FAB: View {
   private static func triggerTapHaptic() {
     #if os(iOS)
     PlatformHaptics.light()
+    #endif
+  }
+}
+
+/// Caches compose quick actions without invoking `UIImagePickerController` camera/media
+/// availability IPC synchronously during cold launch's first Home frame.
+@MainActor
+@Observable
+private final class FABCameraCapabilityCache {
+  static let shared = FABCameraCapabilityCache()
+
+  private(set) var quickActions: [FABQuickAction] = {
+    #if os(iOS) && !targetEnvironment(simulator)
+    FABQuickAction.productionMenuActions
+    #else
+    [.newPost, .browseDrafts]
+    #endif
+  }()
+
+  @ObservationIgnored private var hasScheduledProbe = false
+
+  private init() {}
+
+  func scheduleProbeIfNeeded() {
+    #if os(iOS) && !targetEnvironment(simulator)
+    guard !hasScheduledProbe else { return }
+    hasScheduledProbe = true
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(1))
+      guard let self else { return }
+      let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+      let availableCameraMediaTypes = hasCamera
+        ? Set(UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
+        : []
+      let resolved = FAB.quickActions(
+        hasCamera: hasCamera,
+        availableCameraMediaTypes: availableCameraMediaTypes
+      )
+      if resolved != self.quickActions {
+        self.quickActions = resolved
+      }
+    }
     #endif
   }
 }

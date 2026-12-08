@@ -699,19 +699,18 @@ struct CatbirdApp: App {
         BackgroundCacheRefreshManager.registerIfNeeded()
       }
 
-      // Request widget updates at app launch
+      // Request widget updates and submit BGTask schedules after initial launch settles
+      // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
+        if #available(iOS 13.0, *) {
+          BGTaskSchedulerManager.schedule()
+          ChatBackgroundRefreshManager.schedule()
+          BackgroundCacheRefreshManager.schedule()
+        }
         guard AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
-      }
-
-      // Schedule BGTasks now that registration happened at the beginning
-      if #available(iOS 13.0, *) {
-        BGTaskSchedulerManager.schedule()
-        ChatBackgroundRefreshManager.schedule()
-        BackgroundCacheRefreshManager.schedule()
       }
 
       return true
@@ -941,6 +940,9 @@ struct CatbirdApp: App {
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
     // transport before any client exists (and refuses to launch on an invalid config).
     _ = CatbirdGatewayConfiguration.current
+    // Pre-warm the DeclaredAgeRange preflight task at App.init() so the OS query overlaps
+    // with SwiftData ModelContainer opening and AuthManager restore instead of stalling FirstFeedContent.
+    _ = AppleAgeRangeAdapter.shared
     // Start off-main SwiftData ModelContainer opening AND auth restore concurrently at App.init()
     // so AppStateManager.waitForModelContainerReady() does not stall behind first-scene LoadingView.task.
     Task { @MainActor in
@@ -1806,17 +1808,26 @@ private extension CatbirdApp {
       return
     }
 
-#if DEBUG
+    // Configure TipKit off the main actor in parallel with auth/AppState startup so its
+    // datastore I/O never stalls launch yet finishes before onboarding/tips mount.
+    let resetTipsKey = OnboardingManager.resetTipsOnNextLaunchKey
+    let shouldResetTips = UserDefaults.standard.bool(forKey: resetTipsKey)
+    if shouldResetTips {
+      UserDefaults.standard.removeObject(forKey: resetTipsKey)
+    }
+    Task.detached(priority: .utility) {
+      #if DEBUG
       try? Tips.resetDatastore()
-#endif
-      if UserDefaults.standard.bool(forKey: OnboardingManager.resetTipsOnNextLaunchKey) {
-        UserDefaults.standard.removeObject(forKey: OnboardingManager.resetTipsOnNextLaunchKey)
+      #else
+      if shouldResetTips {
         try? Tips.resetDatastore()
       }
+      #endif
       try? Tips.configure([
         .displayFrequency(.immediate),
         .datastoreLocation(.applicationDefault)
       ])
+    }
 
     // Initialize AppStateManager (checks auth, creates AppState if authenticated)
     logger.info("Starting app initialization")
