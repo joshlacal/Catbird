@@ -32,7 +32,8 @@ struct VideoPlaybackCallerTests {
       contentVisibilityObserver: { visibleIdentity = $0.revealIdentity }
     )
     let appState = try await fixtureAppState()
-    let window = host(view.environment(appState).environment(\.scenePhase, .active))
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let window = host(view.environment(appState).environment(sceneContext).environment(\.scenePhase, .active))
     defer {
       response.complete(with: [])
       window.isHidden = true
@@ -84,7 +85,8 @@ struct VideoPlaybackCallerTests {
       contentVisibilityObserver: { visibleIdentity = $0.revealIdentity }
     )
     let appState = try await fixtureAppState()
-    let window = host(PolicyHost(box: policy, content: view.environment(appState).environment(\.scenePhase, .active)))
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let window = host(PolicyHost(box: policy, content: view.environment(appState).environment(sceneContext).environment(\.scenePhase, .active)))
     defer {
       response.complete(with: [])
       window.isHidden = true
@@ -151,7 +153,8 @@ struct VideoPlaybackCallerTests {
       contentVisibilityObserver: { visibleIdentity = $0.revealIdentity; appearances += 1 }
     )
     let appState = try await fixtureAppState()
-    let window = host(PolicyHost(box: policy, content: view.environment(appState).environment(\.scenePhase, .active)))
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let window = host(PolicyHost(box: policy, content: view.environment(appState).environment(sceneContext).environment(\.scenePhase, .active)))
     defer {
       response.complete(with: [])
       window.isHidden = true
@@ -281,6 +284,33 @@ struct VideoPlaybackCallerTests {
     #expect(preparedPlayers.count == 1)
     #expect(registeredPlayers.count == 1)
     #expect(registeredPlayers == preparedPlayers.map { ObjectIdentifier($0) })
+  }
+
+  @Test("VideoFeedView hosts safely when SceneNavigationContext is absent")
+  func videoFeedHostsSafelyWithoutSceneNavigationContext() async throws {
+    let seed = try videoPost(label: nil)
+    let players = (0..<3).map { _ in CallerFixturePlayer() }
+    let pool = VideoFeedPlayerPool(players: players, audioSession: CallerFixtureAudioSession()) { _ in
+      CallerFixtureItem()
+    }
+    let intent = VideoFeedPlaybackIntent()
+    var visibleIdentity: VideoFeedItem.RevealIdentity?
+    let view = VideoFeedView(
+      initialPost: seed,
+      playerPool: pool,
+      playbackIntent: intent,
+      feedLoader: { _ in ([], nil) },
+      contentVisibilityObserver: { visibleIdentity = $0.revealIdentity }
+    )
+    let appState = try await fixtureAppState()
+    let window = host(view.environment(appState).environment(\.scenePhase, .active))
+    defer {
+      window.isHidden = true
+      window.rootViewController = nil
+      pool.cleanup()
+    }
+    try await eventually { visibleIdentity != nil && pool.wantsPlayback }
+    #expect(visibleIdentity != nil)
   }
 
   private func fixtureAppState() async throws -> AppState {

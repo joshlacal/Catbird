@@ -122,4 +122,36 @@ struct AppStateAccentChangeTests {
     try await Task.sleep(for: .milliseconds(500))
     #expect(state.themeManager.currentAccentColor == before)
   }
+
+  @Test("PreferencesManager keeps its SwiftData container alive until AppState.cleanup detaches it")
+  func preferencesManagerKeepsContainerAliveUntilCleanupDetachesIt() async throws {
+    let accountDID = "did:plc:prefsContainerLifetime"
+    let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+    let state = AppState(userDID: accountDID, client: client)
+    defer { state.cleanup() }
+    weak var weakContainer: ModelContainer?
+
+    do {
+      let container = try ModelContainer(
+        for: AppSettingsModel.self, Preferences.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+      )
+      weakContainer = container
+      container.mainContext.insert(AppSettingsModel(accountDID: accountDID))
+      container.mainContext.insert(Preferences(accountDID: accountDID))
+      try container.mainContext.save()
+      state.initializePreferencesManager(with: container.mainContext)
+    }
+
+    // Without retaining the container alongside ModelContext, SwiftData traps on the next fetch.
+    try #require(weakContainer != nil, "Bound ModelContext must keep its ModelContainer alive")
+    let loaded = try await state.preferencesManager.loadPreferences()
+    #expect(loaded?.accountDID == accountDID)
+
+    state.cleanup()
+    await #expect(throws: PreferencesManagerError.modelContextNotInitialized) {
+      _ = try await state.preferencesManager.loadPreferences()
+    }
+    #expect(weakContainer == nil, "AppState.cleanup must release the retained ModelContainer")
+  }
 }

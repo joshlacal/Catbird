@@ -48,6 +48,7 @@ import AppKit
 
     private let logger = Logger(subsystem: "blue.catbird", category: "AppSettings")
     @ObservationIgnored private var modelContext: ModelContext?
+    @ObservationIgnored private var modelContainer: ModelContainer?
     // These are detached copies. Failed writes cannot be autosaved by the shared context.
     @ObservationIgnored private var settingsModel: AppSettingsModel? {
         // Getters observe per key, and replacing the whole model (load, account
@@ -475,6 +476,13 @@ import AppKit
         return persistPendingChanges()
     }
 
+    /// Detaches the SwiftData context and its retained container when the owning AppState cleans up.
+    @MainActor
+    func detachModelContext() {
+        modelContext = nil
+        modelContainer = nil
+    }
+
     func configure(accountDID: String) {
         guard !isLocalChangesSuspended else { return }
         guard self.accountDID != accountDID else { return }
@@ -484,6 +492,7 @@ import AppKit
         notificationDebounceTimer = nil
         self.accountDID = accountDID
         modelContext = nil
+        modelContainer = nil
         settingsModel = nil
         savedSettings = nil
         persistenceState = .unavailable
@@ -498,6 +507,7 @@ import AppKit
         notificationDebounceTimer?.invalidate()
         notificationDebounceTimer = nil
         self.modelContext = modelContext
+        self.modelContainer = modelContext.container
         isInitializing = true
         let context = ModelContext(modelContext.container)
         context.autosaveEnabled = false

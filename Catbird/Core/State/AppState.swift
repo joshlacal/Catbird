@@ -1142,6 +1142,8 @@ final class AppState {
     func cleanup() {
         logger.info("🧹 Cleaning up AppState for user: \(self.userDID)")
         _ = appSettings.suspendLocalChanges(for: userDID)
+        appSettings.detachModelContext()
+        preferencesManager.detachModelContext()
         accountServiceWork.suspend()
         ageAccess.suspend()
         feedFeedbackManager.discardPending()

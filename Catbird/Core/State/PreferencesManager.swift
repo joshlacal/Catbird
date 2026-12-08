@@ -56,6 +56,9 @@ final class PreferencesManager {
   // Core dependencies
   private weak var client: ATProtoClient?
   private var modelContext: ModelContext?
+  // SwiftData's ModelContext holds only a weak reference to its ModelContainer and traps on fetch
+  // if the container deallocates first. Retain the container for as long as the context is bound.
+  @ObservationIgnored private var modelContainer: ModelContainer?
 
   /// Injectable I/O for focused preference edits; production uses the account's ATProto client.
   struct SpecificPreferencesTransport {
@@ -169,6 +172,7 @@ final class PreferencesManager {
     self.sharedDefaults = sharedDefaults ?? UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard
     self.client = client
     self.modelContext = modelContext
+    self.modelContainer = modelContext?.container
     logger.debug("PreferencesManager initialized")
   }
 
@@ -191,8 +195,19 @@ final class PreferencesManager {
   /// Set or update the model context
   func setModelContext(_ modelContext: ModelContext) {
     self.modelContext = modelContext
+    self.modelContainer = modelContext.container
     state = .ready
     logger.debug("ModelContext set for PreferencesManager")
+  }
+
+  /// Detaches the SwiftData context and its retained container during account cleanup.
+  @MainActor
+  func detachModelContext() {
+    preferenceSessionGeneration &+= 1
+    modelContext = nil
+    modelContainer = nil
+    localRowCache = nil
+    state = .initializing
   }
 
   /// Configure the manager for a specific account

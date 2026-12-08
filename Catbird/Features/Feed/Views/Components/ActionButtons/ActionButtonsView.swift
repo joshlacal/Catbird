@@ -808,7 +808,7 @@ extension View {
 }
 
 private struct PostShareSheetModifier: ViewModifier {
-  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Binding var destination: PostShareDestination?
   let postBox: EquatableBox<AppBskyFeedDefs.PostView>
   let appState: AppState
@@ -823,10 +823,10 @@ private struct PostShareSheetModifier: ViewModifier {
         .onChange(of: destination?.sceneContext.isInvalidated) { _, isInvalidated in
           if isInvalidated == true { destination = nil }
         }
-        .onChange(of: sceneContext.accountDID) { _, _ in
+        .onChange(of: sceneContext?.accountDID) { _, _ in
           destination = nil
         }
-        .onChange(of: sceneContext.sceneID) { _, _ in
+        .onChange(of: sceneContext?.sceneID) { _, _ in
           destination = nil
         }
     }

@@ -537,7 +537,7 @@ private struct VideoFeedItemView: View {
   let onPostTap: (ATProtocolURI) -> Void
   var onPostHidden: ((String) -> Void)? = nil
   @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @State private var actions: VideoFeedPostActions?
   @State private var contextMenuViewModel: PostContextMenuViewModel?
   @State private var shareDestination: PostShareDestination?
@@ -731,7 +731,8 @@ private struct VideoFeedItemView: View {
   }
 
   private var isValidShareOrigin: Bool {
-    !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
+    guard let sceneContext else { return false }
+    return !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
   }
 
   private func actionControls(horizontal: Bool) -> some View {
@@ -758,7 +759,7 @@ private struct VideoFeedItemView: View {
         canSendViaChat: appState.isAuthenticated && isValidShareOrigin,
         shareURL: shareURL,
         onSendViaChat: {
-          guard isValidShareOrigin else { return }
+          guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
         },
         onCopyLink: {
@@ -766,14 +767,14 @@ private struct VideoFeedItemView: View {
           PostShareDestination.copyLink(url, appState: appState)
         },
         onNativeShare: {
-          guard isValidShareOrigin else { return }
+          guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
         },
         onToggleBookmark: {
           actions?.toggle(.bookmark)
         },
         onQuotePost: {
-          guard isValidShareOrigin else { return }
+          guard let sceneContext, isValidShareOrigin else { return }
           sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: item.post)
         },
         onMuteUser: {
