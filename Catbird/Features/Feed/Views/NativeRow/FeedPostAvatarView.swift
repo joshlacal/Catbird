@@ -88,13 +88,15 @@ final class FeedPostAvatarView: UIView {
       deferredAccessibilityName = accessibilityName
       cachedAccessibilityLabel = nil
     }
-    task?.cancel()
-    task = nil
+    if let task {
+      task.cancel()
+      self.task = nil
+    }
     currentRequestToken &+= 1
     let token = currentRequestToken
     guard let request = ImageRequestFactory.avatar(url, pointSize: pointSize, scale: scale) else {
       if imageView.image != nil { imageView.image = nil }
-      imageView.backgroundColor = .clear
+      if imageView.backgroundColor !== UIColor.clear { imageView.backgroundColor = .clear }
       if placeholderGlyph.isHidden { placeholderGlyph.isHidden = false }
       return
     }
@@ -131,12 +133,20 @@ final class FeedPostAvatarView: UIView {
 
   /// Cancels the in-flight request, invalidates its token and returns to the loading state.
   private func resetImage() {
-    task?.cancel()
-    task = nil
+    if let task {
+      task.cancel()
+      self.task = nil
+    }
     currentRequestToken &+= 1
-    imageView.image = nil
-    imageView.backgroundColor = Self.loadingBackground
-    placeholderGlyph.isHidden = true
+    if imageView.image != nil {
+      imageView.image = nil
+    }
+    if imageView.backgroundColor !== Self.loadingBackground {
+      imageView.backgroundColor = Self.loadingBackground
+    }
+    if !placeholderGlyph.isHidden {
+      placeholderGlyph.isHidden = true
+    }
   }
 
   // MARK: - Interaction

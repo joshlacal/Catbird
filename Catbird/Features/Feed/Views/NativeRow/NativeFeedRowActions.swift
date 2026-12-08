@@ -5,9 +5,20 @@ import UIKit
 
 // MARK: - Native Feed Row Actions
 
+/// Immutable reference box for `AppBskyFeedDefs.PostView` so copying `NativeFeedRowContent`
+/// into `NativeFeedPostCell` and releasing it in `prepareForReuse()` moves a single 8-byte
+/// pointer instead of retaining and releasing dozens of nested value fields per cell reuse.
+final class NativeFeedRowPostBox: @unchecked Sendable {
+  let post: AppBskyFeedDefs.PostView
+
+  init(_ post: AppBskyFeedDefs.PostView) {
+    self.post = post
+  }
+}
+
 /// What a native feed row does when the viewer interacts with it, and how it asks for a new
-/// layout. The feed controller builds one value per row it configures; the cell keeps it only
-/// until it is reused.
+/// layout. The feed controller can share one value across all rows using the `*ForRow` handlers
+/// (avoiding per-dequeue closure allocations), while tests may pass simple post-scoped closures.
 @MainActor
 struct NativeFeedRowActions {
   /// A tap on the row outside its controls and links, or VoiceOver's "Open post" action.
@@ -32,6 +43,11 @@ struct NativeFeedRowActions {
   /// layout or self-sizing, so the handler must schedule the reconfigure rather than lay out
   /// synchronously.
   let layoutWidthChanged: (AppBskyFeedDefs.PostView, CGFloat) -> Void
+  /// Optional shared row-ID-parameterized handlers so the coordinator allocates zero closures
+  /// per cell dequeue.
+  let actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)?
+  let optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])?
+  let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -46,6 +62,9 @@ struct NativeFeedRowActions {
     actionBar: @escaping (AppBskyFeedDefs.PostView) -> FeedActionBarActions,
     optionsMenu: @escaping (AppBskyFeedDefs.PostView) -> [UIMenuElement],
     layoutWidthChanged: @escaping (AppBskyFeedDefs.PostView, CGFloat) -> Void,
+    actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)? = nil,
+    optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
+    layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
     linkPreviewBrowser: LinkPreviewBrowsing? = nil
   ) {
     self.openPost = openPost
@@ -57,6 +76,9 @@ struct NativeFeedRowActions {
     self.actionBar = actionBar
     self.optionsMenu = optionsMenu
     self.layoutWidthChanged = layoutWidthChanged
+    self.actionBarForRow = actionBarForRow
+    self.optionsMenuForRow = optionsMenuForRow
+    self.layoutWidthChangedForRow = layoutWidthChangedForRow
     self.linkPreviewBrowser = linkPreviewBrowser
   }
 }
@@ -204,7 +226,10 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
 /// `text`, `displayName`, `handle`, `timeText`, and `verificationSymbol` equal to
 /// `verification?.symbolName`. The cell draws them at the layout's frames without measuring.
 struct NativeFeedRowContent {
-  let post: AppBskyFeedDefs.PostView
+  let postBox: NativeFeedRowPostBox
+  var post: AppBskyFeedDefs.PostView { postBox.post }
+  let postID: String?
+  let hasAppliedShadow: Bool
   let layout: FeedRowLayout
   let text: NSAttributedString
   /// The name the header shows. The avatar's VoiceOver name comes from `post.author`, as on
@@ -231,37 +256,108 @@ struct NativeFeedRowContent {
   /// The author's avatar, `post.author.finalAvatarURL()`.
   let avatarURL: URL?
   /// Optional repost attribution banner above the post.
-  var repost: NativeFeedRowRepostContent? = nil
+  var repost: NativeFeedRowRepostContent?
   /// Optional author pronouns pill shown beside display name in the header.
-  var pronouns: String? = nil
+  var pronouns: String?
   /// Optional "In reply to @handle" indicator below the header (e.g. reposted reply).
-  var replyIndicator: NativeFeedRowReplyIndicatorContent? = nil
+  var replyIndicator: NativeFeedRowReplyIndicatorContent?
   /// Optional native embed drawn below the post text.
-  var embed: NativeFeedRowEmbedContent? = nil
+  var embed: NativeFeedRowEmbedContent?
   /// Theme-aware card, border, placeholder, and badge colors.
-  var cardColors: NativeFeedRowCardColors = .fallback
+  var cardColors: NativeFeedRowCardColors
   /// Follows the "Larger alt text badges" accessibility preference.
-  var largerAltTextBadges: Bool = false
+  var largerAltTextBadges: Bool
 
   /// Resolved content for the parent post shown above the main post in a 2-post reply context row.
   struct ParentPostContent {
-    let post: AppBskyFeedDefs.PostView
+    let postBox: NativeFeedRowPostBox
+    var post: AppBskyFeedDefs.PostView { postBox.post }
+    let hasAppliedShadow: Bool
     let text: NSAttributedString
     let displayName: String
     let handle: String
     let timeText: String
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
-    var pronouns: String? = nil
-    var replyIndicator: NativeFeedRowReplyIndicatorContent? = nil
+    var pronouns: String?
+    var replyIndicator: NativeFeedRowReplyIndicatorContent?
     let actionBarState: FeedActionBarState
     let actionBarCounts: FeedActionBarCounts?
     let avatarURL: URL?
     let embed: NativeFeedRowEmbedContent?
     let presentation: Presentation?
+
+    init(
+      postBox: NativeFeedRowPostBox,
+      hasAppliedShadow: Bool = false,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      actionBarState: FeedActionBarState,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      embed: NativeFeedRowEmbedContent?,
+      presentation: Presentation?
+    ) {
+      self.postBox = postBox
+      self.hasAppliedShadow = hasAppliedShadow
+      self.text = text
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.timeAccessibilityLabel = timeAccessibilityLabel
+      self.verification = verification
+      self.pronouns = pronouns
+      self.replyIndicator = replyIndicator
+      self.actionBarState = actionBarState
+      self.actionBarCounts = actionBarCounts
+      self.avatarURL = avatarURL
+      self.embed = embed
+      self.presentation = presentation
+    }
+
+    init(
+      post: AppBskyFeedDefs.PostView,
+      hasAppliedShadow: Bool = false,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      actionBarState: FeedActionBarState,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      embed: NativeFeedRowEmbedContent?,
+      presentation: Presentation?
+    ) {
+      self.init(
+        postBox: NativeFeedRowPostBox(post),
+        hasAppliedShadow: hasAppliedShadow,
+        text: text,
+        displayName: displayName,
+        handle: handle,
+        timeText: timeText,
+        timeAccessibilityLabel: timeAccessibilityLabel,
+        verification: verification,
+        pronouns: pronouns,
+        replyIndicator: replyIndicator,
+        actionBarState: actionBarState,
+        actionBarCounts: actionBarCounts,
+        avatarURL: avatarURL,
+        embed: embed,
+        presentation: presentation)
+    }
   }
   /// Optional parent post rendered above the main post with a vertical thread line.
-  var parentPost: ParentPostContent? = nil
+  var parentPost: ParentPostContent?
 
   /// Header and accessibility values built with the row before its cell is dequeued.
   struct Presentation {
@@ -272,6 +368,99 @@ struct NativeFeedRowContent {
     let handleAttributedText: NSAttributedString
     let timeAttributedText: NSAttributedString
   }
-  var presentation: Presentation? = nil
+  var presentation: Presentation?
+
+  init(
+    postBox: NativeFeedRowPostBox,
+    postID: String? = nil,
+    hasAppliedShadow: Bool = false,
+    layout: FeedRowLayout,
+    text: NSAttributedString,
+    displayName: String,
+    handle: String,
+    timeText: String,
+    timeAccessibilityLabel: String,
+    verification: VerificationBadgeKind?,
+    actionBarState: FeedActionBarState,
+    metadataColor: UIColor,
+    actionBarCounts: FeedActionBarCounts?,
+    avatarURL: URL?,
+    repost: NativeFeedRowRepostContent? = nil,
+    pronouns: String? = nil,
+    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+    embed: NativeFeedRowEmbedContent? = nil,
+    cardColors: NativeFeedRowCardColors = .fallback,
+    largerAltTextBadges: Bool = false,
+    parentPost: ParentPostContent? = nil,
+    presentation: Presentation? = nil
+  ) {
+    self.postBox = postBox
+    self.postID = postID
+    self.hasAppliedShadow = hasAppliedShadow
+    self.layout = layout
+    self.text = text
+    self.displayName = displayName
+    self.handle = handle
+    self.timeText = timeText
+    self.timeAccessibilityLabel = timeAccessibilityLabel
+    self.verification = verification
+    self.actionBarState = actionBarState
+    self.metadataColor = metadataColor
+    self.actionBarCounts = actionBarCounts
+    self.avatarURL = avatarURL
+    self.repost = repost
+    self.pronouns = pronouns
+    self.replyIndicator = replyIndicator
+    self.embed = embed
+    self.cardColors = cardColors
+    self.largerAltTextBadges = largerAltTextBadges
+    self.parentPost = parentPost
+    self.presentation = presentation
+  }
+
+  init(
+    post: AppBskyFeedDefs.PostView,
+    layout: FeedRowLayout,
+    text: NSAttributedString,
+    displayName: String,
+    handle: String,
+    timeText: String,
+    timeAccessibilityLabel: String,
+    verification: VerificationBadgeKind?,
+    actionBarState: FeedActionBarState,
+    metadataColor: UIColor,
+    actionBarCounts: FeedActionBarCounts?,
+    avatarURL: URL?,
+    repost: NativeFeedRowRepostContent? = nil,
+    pronouns: String? = nil,
+    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+    embed: NativeFeedRowEmbedContent? = nil,
+    cardColors: NativeFeedRowCardColors = .fallback,
+    largerAltTextBadges: Bool = false,
+    parentPost: ParentPostContent? = nil,
+    presentation: Presentation? = nil
+  ) {
+    self.init(
+      postBox: NativeFeedRowPostBox(post),
+      layout: layout,
+      text: text,
+      displayName: displayName,
+      handle: handle,
+      timeText: timeText,
+      timeAccessibilityLabel: timeAccessibilityLabel,
+      verification: verification,
+      actionBarState: actionBarState,
+      metadataColor: metadataColor,
+      actionBarCounts: actionBarCounts,
+      avatarURL: avatarURL,
+      repost: repost,
+      pronouns: pronouns,
+      replyIndicator: replyIndicator,
+      embed: embed,
+      cardColors: cardColors,
+      largerAltTextBadges: largerAltTextBadges,
+      parentPost: parentPost,
+      presentation: presentation)
+  }
 }
 #endif

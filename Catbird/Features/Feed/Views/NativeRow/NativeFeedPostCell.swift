@@ -41,9 +41,21 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private var externalEmbedView: FeedPostExternalEmbedView?
   private var quoteCardView: FeedPostQuoteCardView?
   private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
+  private struct AccessibilityShape: Equatable {
+    let hasParent: Bool
+    let hasRepost: Bool
+    let hasReplyIndicator: Bool
+    let hasImageGrid: Bool
+    let hasExternalEmbed: Bool
+    let hasQuoteCard: Bool
+  }
+
   private let shadowObservation = ShadowObservation()
+  private var hasShadowObservation = false
   private var layout: FeedRowLayout?
-  private var post: AppBskyFeedDefs.PostView?
+  private var postBox: NativeFeedRowPostBox?
+  private var post: AppBskyFeedDefs.PostView? { postBox?.post }
+  private var currentPostID: String?
   private var currentPostURI: String?
   private var currentAuthorDID: String?
   private var currentReposterDID: String?
@@ -55,6 +67,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// The post's counts measured ahead of display, kept for live count updates that leave a count
   /// unchanged.
   private var barCounts: FeedActionBarCounts?
+  /// Whether the main post's displayed `barState` currently reflects a modified `PostShadow`,
+  /// so `willDisplay` skips `PostView` copies and `actionBar.apply` when no shadow exists.
+  private var hasAppliedShadow = false
+  private var lastAccessibilityShape: AccessibilityShape?
   /// The options button's own height (`UIButton`'s intrinsic height); it does not change.
   private lazy var optionsButtonIntrinsicHeight = optionsButton.intrinsicContentSize.height
   /// The last width reported through `layoutWidthChanged` for the current configuration.
@@ -91,6 +107,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   }
   private lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
     guard let self, let post = self.post, let actions = self.actions else { return [] }
+    if let postID = self.currentPostID, let handler = actions.optionsMenuForRow {
+      return handler(post, postID, false)
+    }
     return actions.optionsMenu(post)
   }
   private lazy var forwardingActionBarActions = FeedActionBarActions(
@@ -106,7 +125,12 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private func resolvedActionBarActions() -> FeedActionBarActions? {
     if let cachedActionBarActions { return cachedActionBarActions }
     guard let post, let actions else { return nil }
-    let resolved = actions.actionBar(post)
+    let resolved: FeedActionBarActions
+    if let postID = currentPostID, let handler = actions.actionBarForRow {
+      resolved = handler(post, postID)
+    } else {
+      resolved = actions.actionBar(post)
+    }
     cachedActionBarActions = resolved
     return resolved
   }
@@ -124,30 +148,49 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     return section.postURI
   }
 
-  /// Returns the source `PostView` currently displayed by this cell (main post or parent post)
-  /// matching `uri`, for coordinator-pushed shadow updates.
-  func postForShadowUpdate(uri: String) -> AppBskyFeedDefs.PostView? {
-    if currentPostURI == uri { return post }
+  /// Returns the boxed source `PostView` currently displayed by this cell (main post or parent post)
+  /// matching `uri`, avoiding value-type copies during coordinator-driven shadow updates.
+  func postBoxForShadowUpdate(uri: String) -> NativeFeedRowPostBox? {
+    if currentPostURI == uri { return postBox }
     if let section = parentSectionView, !section.isHidden, section.postURI == uri {
-      return section.post
+      return section.postBoxForShadowUpdate
     }
     return nil
   }
 
+  /// Whether the action bar for `uri` currently displays a modified `PostShadow`.
+  func hasAppliedShadow(forURI uri: String) -> Bool {
+    if currentPostURI == uri { return hasAppliedShadow }
+    if let section = parentSectionView, !section.isHidden, section.postURI == uri {
+      return section.hasAppliedShadow
+    }
+    return false
+  }
+
+  /// Returns the source `PostView` currently displayed by this cell (main post or parent post)
+  /// matching `uri`, for coordinator-pushed shadow updates.
+  func postForShadowUpdate(uri: String) -> AppBskyFeedDefs.PostView? {
+    postBoxForShadowUpdate(uri: uri)?.post
+  }
+
   /// Applies a live optimistic shadow update directly to the matching action bar without spawning
   /// per-cell async streams or relayouting the row.
-  func applyShadowUpdate(uri: String, merged: AppBskyFeedDefs.PostView) {
-    if currentPostURI == uri, var state = barState {
+  func applyShadowUpdate(uri: String, merged: AppBskyFeedDefs.PostView, hasShadow: Bool = false) {
+    if currentPostURI == uri, let existing = barState {
+      hasAppliedShadow = hasShadow
+      var state = existing
       state.likeCount = merged.likeCount ?? 0
       state.isLiked = merged.viewer?.like != nil
       state.repostCount = merged.repostCount ?? 0
       state.isReposted = merged.viewer?.repost != nil
       state.replyCount = merged.replyCount ?? 0
-      barState = state
-      actionBar.apply(state, counts: barCounts)
+      if state != existing {
+        barState = state
+        actionBar.apply(state, counts: barCounts)
+      }
     }
     if let section = parentSectionView, !section.isHidden, section.postURI == uri {
-      section.applyShadowUpdate(merged: merged)
+      section.applyShadowUpdate(merged: merged, hasShadow: hasShadow)
     }
   }
   var textViewForTesting: FeedPostTextView { textView }
@@ -205,6 +248,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     // VoiceOver reads the row in the hosted row's order: the avatar, the header line, the options
     // button that ends it, the text, then the action bar.
     contentView.accessibilityElements = [avatarView, headerView, optionsButton, textView, actionBar]
+    lastAccessibilityShape = AccessibilityShape(
+      hasParent: false, hasRepost: false, hasReplyIndicator: false,
+      hasImageGrid: false, hasExternalEmbed: false, hasQuoteCard: false)
   }
 
   @available(*, unavailable)
@@ -217,7 +263,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
   ) {
     layout = content.layout
-    post = content.post
+    postBox = content.postBox
+    currentPostID = content.postID
+    hasAppliedShadow = content.hasAppliedShadow
     let uri = content.actionBarState.postURI
     currentPostURI = uri
     currentAuthorDID = content.presentation?.authorDID ?? content.post.author.did.didString()
@@ -233,9 +281,12 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     let activeParentSection: FeedPostParentSectionView?
     if let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout {
       let section = ensureParentSectionView()
-      section.frame = parentLayout.postContainerFrame
+      if section.frame != parentLayout.postContainerFrame {
+        section.frame = parentLayout.postContainerFrame
+      }
       section.configure(
         parentContent,
+        postID: content.postID,
         layout: parentLayout,
         typography: typography,
         metadataColor: content.metadataColor,
@@ -248,7 +299,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
 
       if let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 {
         let line = ensureThreadLineView()
-        line.frame = lineFrame
+        if line.frame != lineFrame { line.frame = lineFrame }
         if line.isHidden { line.isHidden = false }
       } else if let line = threadLineView, !line.isHidden {
         line.isHidden = true
@@ -310,7 +361,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     let activeReplyIndicator: FeedPostReplyIndicatorView?
     if let indicator = content.replyIndicator, let indicatorFrame = content.layout.replyIndicatorFrame {
       let view = ensureReplyIndicatorView()
-      view.frame = indicatorFrame
+      if view.frame != indicatorFrame { view.frame = indicatorFrame }
       view.configure(indicator, typography: typography, metadataColor: content.metadataColor)
       view.onTap = replyIndicatorTapHandler
       if view.isHidden { view.isHidden = false }
@@ -329,76 +380,114 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
     // Optional native embeds (1–4 images, external link card, quote card, or recordWithMedia).
-    let activeEmbedViews = configureEmbed(
+    let activeEmbedFlags = configureEmbed(
       content.embed,
       layout: content.layout.embedLayout,
       typography: typography,
       colors: content.cardColors,
       largerAltTextBadges: content.largerAltTextBadges)
 
-    actionBar.actions = forwardingActionBarActions
+    if actionBar.actions == nil {
+      actionBar.actions = forwardingActionBarActions
+    }
     barState = content.actionBarState
     barCounts = content.actionBarCounts
     actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
-    optionsButton.makeItems = optionsMenuProvider
+    if optionsButton.makeItems == nil {
+      optionsButton.makeItems = optionsMenuProvider
+    }
 
-    // Update VoiceOver reading order. When a repost banner or parent post sits above the main
-    // post, place `post.<uri>` on `postAccessibilityContainer` (framed to `layout.postContainerFrame`)
-    // so each post keeps its exact hosted `PostView` container bounds.
-    var postElements: [UIView] = [avatarView, headerView, optionsButton]
-    if let activeReplyIndicator {
-      postElements.append(activeReplyIndicator)
-    }
-    postElements.append(textView)
-    if !activeEmbedViews.isEmpty {
-      postElements.append(contentsOf: activeEmbedViews)
-    }
-    postElements.append(actionBar)
+    // Update VoiceOver reading order. Only rebuild the bridged `accessibilityElements` array when
+    // the active optional subview shape actually changes from the previous configuration.
+    let shape = AccessibilityShape(
+      hasParent: activeParentSection != nil,
+      hasRepost: activeRepostBanner != nil,
+      hasReplyIndicator: activeReplyIndicator != nil,
+      hasImageGrid: activeEmbedFlags.hasImageGrid,
+      hasExternalEmbed: activeEmbedFlags.hasExternalEmbed,
+      hasQuoteCard: activeEmbedFlags.hasQuoteCard)
+    let shapeChanged = shape != lastAccessibilityShape
 
     if let activeParentSection {
-      postAccessibilityContainer.frame = content.layout.postContainerFrame
+      if postAccessibilityContainer.frame != content.layout.postContainerFrame {
+        postAccessibilityContainer.frame = content.layout.postContainerFrame
+      }
       postAccessibilityContainer.accessibilityIdentifier = postIdentifier
-      postAccessibilityContainer.accessibilityElements = postElements
-      postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
       if postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = false }
-      contentView.accessibilityIdentifier = nil
-      contentView.accessibilityElements = [activeParentSection, postAccessibilityContainer]
+      if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
+      if shapeChanged {
+        postAccessibilityContainer.accessibilityElements = buildPostAccessibilityElements(
+          replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
+        postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
+        contentView.accessibilityElements = [activeParentSection, postAccessibilityContainer]
+      }
     } else if let activeRepostBanner {
-      postAccessibilityContainer.frame = content.layout.postContainerFrame
+      if postAccessibilityContainer.frame != content.layout.postContainerFrame {
+        postAccessibilityContainer.frame = content.layout.postContainerFrame
+      }
       postAccessibilityContainer.accessibilityIdentifier = postIdentifier
-      postAccessibilityContainer.accessibilityElements = postElements
-      postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
       if postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = false }
-      contentView.accessibilityIdentifier = nil
-      contentView.accessibilityElements = [activeRepostBanner, postAccessibilityContainer]
+      if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
+      if shapeChanged {
+        postAccessibilityContainer.accessibilityElements = buildPostAccessibilityElements(
+          replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
+        postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
+        contentView.accessibilityElements = [activeRepostBanner, postAccessibilityContainer]
+      }
     } else {
-      if !postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = true }
-      postAccessibilityContainer.accessibilityIdentifier = nil
-      postAccessibilityContainer.accessibilityElements = nil
+      if !postAccessibilityContainer.isHidden {
+        postAccessibilityContainer.isHidden = true
+        postAccessibilityContainer.accessibilityIdentifier = nil
+        postAccessibilityContainer.accessibilityElements = nil
+      }
       contentView.accessibilityIdentifier = postIdentifier
-      contentView.accessibilityElements = postElements
+      if shapeChanged {
+        contentView.accessibilityElements = buildPostAccessibilityElements(
+          replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
+      }
     }
+    lastAccessibilityShape = shape
 
     // Live like/repost counts. When the coordinator drives shadow updates directly (`shadowUpdates == nil`),
-    // zero Tasks or AsyncStreams are allocated during scrolling; tests or standalone hosts may still
-    // pass a per-cell stream.
+    // zero Tasks, AsyncStreams, or Mutex acquisitions happen during scrolling; tests or standalone
+    // hosts may still pass a per-cell stream.
     if let shadowUpdates {
+      hasShadowObservation = true
       shadowObservation.replace(with: Task { [weak self] in
         for await merged in await shadowUpdates(uri) {
-          guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
+          guard !Task.isCancelled, let self, self.currentPostURI == uri, let existing = self.barState else { return }
+          self.hasAppliedShadow = true
+          var state = existing
           state.likeCount = merged.likeCount ?? 0
           state.isLiked = merged.viewer?.like != nil
           state.repostCount = merged.repostCount ?? 0
           state.isReposted = merged.viewer?.repost != nil
           state.replyCount = merged.replyCount ?? 0
-          self.barState = state
-          self.actionBar.apply(state, counts: self.barCounts)
+          if state != existing {
+            self.barState = state
+            self.actionBar.apply(state, counts: self.barCounts)
+          }
         }
       })
-    } else {
+    } else if hasShadowObservation {
+      hasShadowObservation = false
       shadowObservation.replace(with: nil)
     }
     setNeedsLayout()
+  }
+
+  private func buildPostAccessibilityElements(
+    replyIndicator: FeedPostReplyIndicatorView?,
+    embedFlags: (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool)
+  ) -> [UIView] {
+    var postElements: [UIView] = [avatarView, headerView, optionsButton]
+    if let replyIndicator { postElements.append(replyIndicator) }
+    postElements.append(textView)
+    if embedFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
+    if embedFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
+    if embedFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
+    postElements.append(actionBar)
+    return postElements
   }
 
   private func configureEmbed(
@@ -407,39 +496,38 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors,
     largerAltTextBadges: Bool
-  ) -> [UIView] {
-    var active: [UIView] = []
+  ) -> (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool) {
     switch (embed, layout) {
     case (.images(let imgContent)?, .images(let imgLayout)?):
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = imgContent.images
-      grid.frame = imgLayout.frame
+      if grid.frame != imgLayout.frame { grid.frame = imgLayout.frame }
       grid.configure(
         images: imgContent.images, layout: imgLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
-      active.append(grid)
+      return (true, false, false)
 
     case (.external(let extContent)?, .external(let extLayout)?):
       hideImageGridIfNeeded()
       hideQuoteCardIfNeeded()
       let card = ensureExternalEmbedView()
-      card.frame = extLayout.frame
+      if card.frame != extLayout.frame { card.frame = extLayout.frame }
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
       card.onOpenLink = externalLinkHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      active.append(card)
+      return (false, true, false)
 
     case (.quote(let quoteContent)?, .quote(let quoteLayout)?):
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       let card = ensureQuoteCardView()
-      card.frame = quoteLayout.frame
+      if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
@@ -449,14 +537,14 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenLink = externalLinkHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      active.append(card)
+      return (false, false, true)
 
     case (.recordWithMedia(let mediaContent, let quoteContent)?,
           .recordWithMedia(let mediaLayout, let quoteLayout)?):
       hideExternalEmbedIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = mediaContent.images
-      grid.frame = mediaLayout.frame
+      if grid.frame != mediaLayout.frame { grid.frame = mediaLayout.frame }
       grid.configure(
         images: mediaContent.images, layout: mediaLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
@@ -465,7 +553,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if grid.isHidden { grid.isHidden = false }
 
       let card = ensureQuoteCardView()
-      card.frame = quoteLayout.frame
+      if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
@@ -475,16 +563,14 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenLink = externalLinkHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-
-      active.append(grid)
-      active.append(card)
+      return (true, false, true)
 
     default:
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
+      return (false, false, false)
     }
-    return active
   }
 
   private func ensureRepostBannerView() -> FeedPostRepostBannerView {
@@ -574,31 +660,54 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// reuse is cleared with `clearContent()`.
   override func prepareForReuse() {
     super.prepareForReuse()
-    shadowObservation.replace(with: nil)
+    if hasShadowObservation {
+      hasShadowObservation = false
+      shadowObservation.replace(with: nil)
+    }
     avatarView.prepareForReuse()
-    repostBannerView?.prepareForReuse()
-    repostBannerView?.isHidden = true
-    replyIndicatorView?.prepareForReuse()
-    replyIndicatorView?.isHidden = true
-    parentSectionView?.prepareForReuse()
-    parentSectionView?.isHidden = true
-    threadLineView?.isHidden = true
-    imageGridView?.prepareForReuse()
-    imageGridView?.isHidden = true
-    externalEmbedView?.prepareForReuse()
-    externalEmbedView?.isHidden = true
-    quoteCardView?.prepareForReuse()
-    quoteCardView?.isHidden = true
+    if let banner = repostBannerView, !banner.isHidden {
+      banner.prepareForReuse()
+      banner.isHidden = true
+    }
+    if let indicator = replyIndicatorView, !indicator.isHidden {
+      indicator.prepareForReuse()
+      indicator.isHidden = true
+    }
+    if let section = parentSectionView, !section.isHidden {
+      section.prepareForReuse()
+      section.isHidden = true
+    }
+    if let line = threadLineView, !line.isHidden {
+      line.isHidden = true
+    }
+    if let grid = imageGridView, !grid.isHidden {
+      grid.prepareForReuse()
+      grid.isHidden = true
+    }
+    if let external = externalEmbedView, !external.isHidden {
+      external.prepareForReuse()
+      external.isHidden = true
+    }
+    if let quote = quoteCardView, !quote.isHidden {
+      quote.prepareForReuse()
+      quote.isHidden = true
+    }
     textView.onOpenLink = nil
     textView.linkPreviewBrowser = nil
     actionBar.actions = nil
     cachedActionBarActions = nil
     optionsButton.makeItems = nil
-    contentView.accessibilityIdentifier = nil
-    postAccessibilityContainer.isHidden = true
-    postAccessibilityContainer.accessibilityIdentifier = nil
-    postAccessibilityContainer.accessibilityElements = nil
-    post = nil
+    if contentView.accessibilityIdentifier != nil {
+      contentView.accessibilityIdentifier = nil
+    }
+    if !postAccessibilityContainer.isHidden {
+      postAccessibilityContainer.isHidden = true
+      postAccessibilityContainer.accessibilityIdentifier = nil
+      postAccessibilityContainer.accessibilityElements = nil
+      lastAccessibilityShape = nil
+    }
+    postBox = nil
+    currentPostID = nil
     currentPostURI = nil
     currentAuthorDID = nil
     currentReposterDID = nil
@@ -608,6 +717,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     actions = nil
     barState = nil
     barCounts = nil
+    hasAppliedShadow = false
     reportedMismatchWidth = nil
   }
 
@@ -676,42 +786,53 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     super.layoutSubviews()
     guard let layout else { return }
     if let parentLayout = layout.parentPostLayout, let parentSectionView, !parentSectionView.isHidden {
-      parentSectionView.frame = parentLayout.postContainerFrame
-      if let lineFrame = layout.threadLineFrame, let threadLineView, !threadLineView.isHidden {
+      if parentSectionView.frame != parentLayout.postContainerFrame {
+        parentSectionView.frame = parentLayout.postContainerFrame
+      }
+      if let lineFrame = layout.threadLineFrame, let threadLineView, !threadLineView.isHidden,
+         threadLineView.frame != lineFrame {
         threadLineView.frame = lineFrame
       }
-      postAccessibilityContainer.frame = layout.postContainerFrame
+      if postAccessibilityContainer.frame != layout.postContainerFrame {
+        postAccessibilityContainer.frame = layout.postContainerFrame
+      }
     } else if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
-      repostBannerView.frame = bannerFrame
-      postAccessibilityContainer.frame = layout.postContainerFrame
+      if repostBannerView.frame != bannerFrame {
+        repostBannerView.frame = bannerFrame
+      }
+      if postAccessibilityContainer.frame != layout.postContainerFrame {
+        postAccessibilityContainer.frame = layout.postContainerFrame
+      }
     }
-    avatarView.frame = layout.avatarFrame
-    headerView.frame = contentView.bounds
-    if let indicatorFrame = layout.replyIndicatorFrame, let replyIndicatorView, !replyIndicatorView.isHidden {
+    if avatarView.frame != layout.avatarFrame { avatarView.frame = layout.avatarFrame }
+    if headerView.frame != contentView.bounds { headerView.frame = contentView.bounds }
+    if let indicatorFrame = layout.replyIndicatorFrame, let replyIndicatorView, !replyIndicatorView.isHidden,
+       replyIndicatorView.frame != indicatorFrame {
       replyIndicatorView.frame = indicatorFrame
     }
-    textView.frame = layout.textFrame
+    if textView.frame != layout.textFrame { textView.frame = layout.textFrame }
     if let embedLayout = layout.embedLayout {
       switch embedLayout {
       case .images(let images):
-        imageGridView?.frame = images.frame
+        if let imageGridView, imageGridView.frame != images.frame { imageGridView.frame = images.frame }
       case .external(let external):
-        externalEmbedView?.frame = external.frame
+        if let externalEmbedView, externalEmbedView.frame != external.frame { externalEmbedView.frame = external.frame }
       case .quote(let quote):
-        quoteCardView?.frame = quote.frame
+        if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
       case .recordWithMedia(let media, let quote):
-        imageGridView?.frame = media.frame
-        quoteCardView?.frame = quote.frame
+        if let imageGridView, imageGridView.frame != media.frame { imageGridView.frame = media.frame }
+        if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
       }
     }
-    actionBar.frame = layout.actionBarFrame
-    optionsGlyph.frame = layout.optionsButtonFrame
+    if actionBar.frame != layout.actionBarFrame { actionBar.frame = layout.actionBarFrame }
+    if optionsGlyph.frame != layout.optionsButtonFrame { optionsGlyph.frame = layout.optionsButtonFrame }
     // The hosted row overlays the padded glyph with this button, which SwiftUI sizes to the glyph's
     // width and the button's intrinsic height: the touch area reaches a few points above and below.
     let glyph = layout.optionsButtonFrame
     let buttonHeight = max(glyph.height, optionsButtonIntrinsicHeight)
-    optionsButton.frame = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
-    divider.frame = layout.dividerFrame
+    let optionsButtonFrame = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
+    if optionsButton.frame != optionsButtonFrame { optionsButton.frame = optionsButtonFrame }
+    if divider.frame != layout.dividerFrame { divider.frame = layout.dividerFrame }
     if !isAwaitingHorizontalSafeAreaPropagation {
       checkLayoutWidth(contentView.bounds.width)
     }
@@ -721,13 +842,17 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// not computed for: its frames would run past a narrower cell or leave a wider one partly
   /// empty. Zero widths (a cell not sized yet) are ignored.
   private func checkLayoutWidth(_ width: CGFloat) {
-    guard let layout, let post, let actions, width > 0 else { return }
+    guard let layout, let postBox, let actions, width > 0 else { return }
     let tolerance = 1 / max(traitCollection.displayScale, 1)
     guard abs(width - layout.width) > tolerance, reportedMismatchWidth != width else { return }
     reportedMismatchWidth = width
     nativeRowLogger.fault(
       "Native feed row sized to \(Double(width), privacy: .public) pt with a layout for \(Double(layout.width), privacy: .public) pt")
-    actions.layoutWidthChanged(post, width)
+    if let postID = currentPostID, let handler = actions.layoutWidthChangedForRow {
+      handler(postID, width)
+    } else {
+      actions.layoutWidthChanged(postBox.post, width)
+    }
   }
 
   // MARK: - Opening the Post

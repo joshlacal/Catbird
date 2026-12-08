@@ -13,6 +13,7 @@ import UIKit
 final class FeedPostImageGridView: UIView {
   private let slots: [ImageSlotView]
   private var activeCount = 0
+  private var accessibilityElementCount = -1
   private var currentImages: [AppBskyEmbedImages.ViewImage] = []
   private var currentLayout: FeedRowEmbedLayout.ImagesLayout?
 
@@ -81,15 +82,15 @@ final class FeedPostImageGridView: UIView {
     activeCount = count
     let altFont = largerAltTextBadges ? typography.altBadgeLarge : typography.altBadgeRegular
     let altInset: CGFloat = count == 1 ? Space.sm : Space.xs
-    var visibleElements: [UIView] = []
-    visibleElements.reserveCapacity(count)
 
     for index in 0..<slots.count {
       let slot = slots[index]
       if index < count {
         let image = images[index]
         let slotFrame = layout.slotFrames[index]
-        slot.frame = slotFrame
+        if slot.frame != slotFrame {
+          slot.frame = slotFrame
+        }
         if slot.isHidden { slot.isHidden = false }
         slot.configure(
           image: image,
@@ -101,33 +102,44 @@ final class FeedPostImageGridView: UIView {
           altInset: altInset,
           colors: colors
         )
-        visibleElements.append(slot)
       } else {
         if !slot.isHidden {
-          slot.isHidden = true
           slot.prepareForReuse()
+          slot.isHidden = true
         }
       }
     }
-    accessibilityElements = visibleElements
+    if accessibilityElementCount != count || accessibilityElements == nil {
+      accessibilityElementCount = count
+      accessibilityElements = count > 0 ? Array(slots[0..<count]) : []
+    }
   }
 
   func prepareForReuse() {
+    let previousCount = activeCount
     onSelectImage = nil
     onShowAltText = nil
     currentImages = []
     currentLayout = nil
     activeCount = 0
-    for slot in slots {
+    for index in 0..<previousCount {
+      let slot = slots[index]
       slot.prepareForReuse()
       if !slot.isHidden { slot.isHidden = true }
     }
-    accessibilityElements = nil
   }
 
   // MARK: - Pooled Image Slot
 
   private final class ImageSlotView: UIView {
+    private struct AltTitleSizeKey: Hashable {
+      let title: String
+      let fontName: String
+      let pointSizeBits: UInt64
+    }
+
+    @MainActor private static var altTitleSizeCache: [AltTitleSizeKey: CGSize] = [:]
+
     private let index: Int
     private let imageView = UIImageView()
     private let errorGlyph = UIImageView(image: UIImage(systemName: "photo"))
@@ -136,6 +148,10 @@ final class FeedPostImageGridView: UIView {
     private var requestToken = 0
     private var altInset: CGFloat = Space.xs
     private var largerAltBadge = false
+    private var lastAltFont: UIFont?
+    private var lastAltTitleColor: UIColor?
+    private var lastLaidOutBounds: CGSize = .zero
+    private var needsBadgeLayout = false
     private var slotIndex = 0
     private var slotTotalCount = 0
     private var trimmedAltText: String?
@@ -230,6 +246,7 @@ final class FeedPostImageGridView: UIView {
       altInset: CGFloat,
       colors: NativeFeedRowCardColors
     ) {
+      let altParamsChanged = self.largerAltBadge != largerAltBadge || self.altInset != altInset
       self.largerAltBadge = largerAltBadge
       self.altInset = altInset
 
@@ -249,18 +266,32 @@ final class FeedPostImageGridView: UIView {
         if !altButton.isHidden { altButton.isHidden = true }
       } else {
         trimmedAltText = trimmedAlt
-        if altButton.titleLabel?.font !== altFont {
+        var badgeLayoutChanged = altParamsChanged
+        if lastAltFont !== altFont {
+          lastAltFont = altFont
           altButton.titleLabel?.font = altFont
+          badgeLayoutChanged = true
         }
-        altButton.setTitleColor(colors.mediaBadgeForeground, for: .normal)
+        if lastAltTitleColor !== colors.mediaBadgeForeground {
+          lastAltTitleColor = colors.mediaBadgeForeground
+          altButton.setTitleColor(colors.mediaBadgeForeground, for: .normal)
+        }
         if altButton.backgroundColor !== colors.mediaBadgeBackground {
           altButton.backgroundColor = colors.mediaBadgeBackground
         }
-        if altButton.isHidden { altButton.isHidden = false }
+        if altButton.isHidden {
+          altButton.isHidden = false
+          badgeLayoutChanged = true
+        }
+        if badgeLayoutChanged {
+          needsBadgeLayout = true
+        }
       }
 
-      task?.cancel()
-      task = nil
+      if let task {
+        task.cancel()
+        self.task = nil
+      }
       requestToken &+= 1
       let token = requestToken
       if !errorGlyph.isHidden { errorGlyph.isHidden = true }
@@ -268,7 +299,7 @@ final class FeedPostImageGridView: UIView {
       guard let thumbURL = URL(string: image.thumb.uriString()),
             targetSize.width > 0, targetSize.height > 0 else {
         if imageView.image != nil { imageView.image = nil }
-        setNeedsLayout()
+        if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }
         return
       }
 
@@ -276,7 +307,7 @@ final class FeedPostImageGridView: UIView {
       let request = ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: safeSize)
       if let cached = ImageLoadingManager.cachedImage(for: request) {
         if imageView.image !== cached { imageView.image = cached }
-        setNeedsLayout()
+        if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }
         return
       }
 
@@ -289,50 +320,84 @@ final class FeedPostImageGridView: UIView {
           if !self.errorGlyph.isHidden { self.errorGlyph.isHidden = true }
         case .failure:
           self.imageView.image = nil
-          if self.errorGlyph.isHidden { self.errorGlyph.isHidden = false }
+          if self.errorGlyph.isHidden {
+            self.errorGlyph.isHidden = false
+            self.setNeedsLayout()
+          }
         }
       }
-      setNeedsLayout()
+      if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }
     }
 
     func prepareForReuse() {
-      task?.cancel()
-      task = nil
+      if let task {
+        task.cancel()
+        self.task = nil
+      }
       requestToken &+= 1
-      imageView.image = nil
+      if imageView.image != nil { imageView.image = nil }
       if !errorGlyph.isHidden { errorGlyph.isHidden = true }
       if !altButton.isHidden { altButton.isHidden = true }
       isConfigured = false
       trimmedAltText = nil
+      needsBadgeLayout = false
     }
 
     override func layoutSubviews() {
       super.layoutSubviews()
-      imageView.frame = bounds
+      let boundsChanged = bounds.size != lastLaidOutBounds
+      lastLaidOutBounds = bounds.size
+      if imageView.frame != bounds {
+        imageView.frame = bounds
+      }
       if !errorGlyph.isHidden {
         let side = min(bounds.width, bounds.height) * 0.3
-        errorGlyph.frame = CGRect(
+        let target = CGRect(
           x: (bounds.width - side) / 2,
           y: (bounds.height - side) / 2,
           width: side,
           height: side
         )
+        if errorGlyph.frame != target { errorGlyph.frame = target }
       }
-      if !altButton.isHidden {
+      if !altButton.isHidden, boundsChanged || needsBadgeLayout {
+        needsBadgeLayout = false
         let padH: CGFloat = largerAltBadge ? Space.sm : Space.xs
         let padV: CGFloat = largerAltBadge ? Space.xs : Space.hairline
         let minSide = AltTextBadgeMetrics.side(isLarge: largerAltBadge)
-        let titleSize = altButton.titleLabel?.intrinsicContentSize ?? .zero
+        let titleSize = cachedAltTitleSize()
         let w = max(minSide, ceil(titleSize.width) + padH * 2)
         let h = ceil(titleSize.height) + padV * 2
-        altButton.frame = CGRect(
+        let target = CGRect(
           x: max(altInset, bounds.width - altInset - w),
           y: max(altInset, bounds.height - altInset - h),
           width: w,
           height: h
         )
-        altButton.applyCatbirdCapsuleRadius()
+        if altButton.frame != target {
+          altButton.frame = target
+          altButton.applyCatbirdCapsuleRadius()
+        }
       }
+    }
+
+    private func cachedAltTitleSize() -> CGSize {
+      guard let font = lastAltFont ?? altButton.titleLabel?.font else {
+        return altButton.titleLabel?.intrinsicContentSize ?? .zero
+      }
+      let title = altButton.currentTitle ?? ""
+      let key = AltTitleSizeKey(
+        title: title, fontName: font.fontName, pointSizeBits: Double(font.pointSize).bitPattern)
+      if let hit = Self.altTitleSizeCache[key] {
+        return hit
+      }
+      let measured = altButton.titleLabel?.intrinsicContentSize ?? .zero
+      guard measured.width > 0, measured.height > 0 else { return measured }
+      if Self.altTitleSizeCache.count >= 32 {
+        Self.altTitleSizeCache.removeAll(keepingCapacity: true)
+      }
+      Self.altTitleSizeCache[key] = measured
+      return measured
     }
 
     /// Effective hit target for the ALT button in slot coordinates, guaranteed to be at least

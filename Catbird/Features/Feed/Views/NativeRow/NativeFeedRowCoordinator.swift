@@ -50,7 +50,8 @@ final class NativeFeedRowCoordinator {
   /// builds it, so a row decided off the main actor can be handed to it.
   final class Row: @unchecked Sendable {
     let postID: String
-    let post: AppBskyFeedDefs.PostView
+    let postBox: NativeFeedRowPostBox
+    var post: AppBskyFeedDefs.PostView { postBox.post }
     let postURIString: String
     let authorDIDString: String
     let contentAccessibilityIdentifier: String
@@ -84,7 +85,7 @@ final class NativeFeedRowCoordinator {
 
     init(
       postID: String,
-      post: AppBskyFeedDefs.PostView,
+      postBox: NativeFeedRowPostBox,
       postURIString: String,
       authorDIDString: String,
       contentAccessibilityIdentifier: String,
@@ -108,7 +109,7 @@ final class NativeFeedRowCoordinator {
       parentPost: PreparedParentPost?
     ) {
       self.postID = postID
-      self.post = post
+      self.postBox = postBox
       self.postURIString = postURIString
       self.authorDIDString = authorDIDString
       self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
@@ -132,9 +133,46 @@ final class NativeFeedRowCoordinator {
       self.parentPost = parentPost
     }
 
+    convenience init(
+      postID: String,
+      post: AppBskyFeedDefs.PostView,
+      postURIString: String,
+      authorDIDString: String,
+      contentAccessibilityIdentifier: String,
+      avatarAccessibilityLabel: String,
+      createdAt: Date,
+      displayName: String,
+      handle: String,
+      nameAttributedText: NSAttributedString,
+      handleAttributedText: NSAttributedString,
+      verification: VerificationBadgeKind?,
+      pronouns: String? = nil,
+      pronounSize: CGSize? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      text: NSAttributedString,
+      signature: FeedPostContentSignature,
+      counts: FeedActionBarCounts,
+      canCopyLink: Bool,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent?,
+      embed: PreparedEmbed?,
+      parentPost: PreparedParentPost?
+    ) {
+      self.init(
+        postID: postID, postBox: NativeFeedRowPostBox(post), postURIString: postURIString,
+        authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,
+        avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
+        handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
+        verification: verification, pronouns: pronouns, pronounSize: pronounSize,
+        replyIndicator: replyIndicator, text: text, signature: signature, counts: counts,
+        canCopyLink: canCopyLink, avatarURL: avatarURL, repost: repost, embed: embed,
+        parentPost: parentPost)
+    }
+
     /// Clock-independent parent post payload resolved in `decide`.
     final class PreparedParentPost: @unchecked Sendable {
-      let post: AppBskyFeedDefs.PostView
+      let postBox: NativeFeedRowPostBox
+      var post: AppBskyFeedDefs.PostView { postBox.post }
       let postURIString: String
       let authorDIDString: String
       let contentAccessibilityIdentifier: String
@@ -155,6 +193,48 @@ final class NativeFeedRowCoordinator {
       let embed: PreparedEmbed?
 
       init(
+        postBox: NativeFeedRowPostBox,
+        postURIString: String,
+        authorDIDString: String,
+        contentAccessibilityIdentifier: String,
+        avatarAccessibilityLabel: String,
+        createdAt: Date,
+        displayName: String,
+        handle: String,
+        nameAttributedText: NSAttributedString,
+        handleAttributedText: NSAttributedString,
+        verification: VerificationBadgeKind?,
+        pronouns: String? = nil,
+        pronounSize: CGSize? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        text: NSAttributedString,
+        counts: FeedActionBarCounts,
+        canCopyLink: Bool,
+        avatarURL: URL?,
+        embed: PreparedEmbed?
+      ) {
+        self.postBox = postBox
+        self.postURIString = postURIString
+        self.authorDIDString = authorDIDString
+        self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
+        self.avatarAccessibilityLabel = avatarAccessibilityLabel
+        self.createdAt = createdAt
+        self.displayName = displayName
+        self.handle = handle
+        self.nameAttributedText = nameAttributedText
+        self.handleAttributedText = handleAttributedText
+        self.verification = verification
+        self.pronouns = pronouns
+        self.pronounSize = pronounSize
+        self.replyIndicator = replyIndicator
+        self.text = text
+        self.counts = counts
+        self.canCopyLink = canCopyLink
+        self.avatarURL = avatarURL
+        self.embed = embed
+      }
+
+      convenience init(
         post: AppBskyFeedDefs.PostView,
         postURIString: String,
         authorDIDString: String,
@@ -175,25 +255,14 @@ final class NativeFeedRowCoordinator {
         avatarURL: URL?,
         embed: PreparedEmbed?
       ) {
-        self.post = post
-        self.postURIString = postURIString
-        self.authorDIDString = authorDIDString
-        self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
-        self.avatarAccessibilityLabel = avatarAccessibilityLabel
-        self.createdAt = createdAt
-        self.displayName = displayName
-        self.handle = handle
-        self.nameAttributedText = nameAttributedText
-        self.handleAttributedText = handleAttributedText
-        self.verification = verification
-        self.pronouns = pronouns
-        self.pronounSize = pronounSize
-        self.replyIndicator = replyIndicator
-        self.text = text
-        self.counts = counts
-        self.canCopyLink = canCopyLink
-        self.avatarURL = avatarURL
-        self.embed = embed
+        self.init(
+          postBox: NativeFeedRowPostBox(post), postURIString: postURIString,
+          authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,
+          avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
+          handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
+          verification: verification, pronouns: pronouns, pronounSize: pronounSize,
+          replyIndicator: replyIndicator, text: text, counts: counts, canCopyLink: canCopyLink,
+          avatarURL: avatarURL, embed: embed)
       }
     }
 
@@ -310,6 +379,16 @@ final class NativeFeedRowCoordinator {
   private lazy var sharedShowAltText: (String) -> Void = { [weak self] altText in
     self?.presentationModel.presentAltText(altText)
   }
+  private lazy var sharedActionBarForRow: (AppBskyFeedDefs.PostView, String) -> FeedActionBarActions = { [weak self] post, postID in
+    self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
+  }
+  private lazy var sharedOptionsMenuForRow: (AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement] = { [weak self] post, postID, isParentPost in
+    self?.optionsMenu(for: post, postID: postID, isParentPost: isParentPost) ?? []
+  }
+  private lazy var sharedLayoutWidthChangedForRow: (String, CGFloat) -> Void = { [weak self] postID, width in
+    self?.cellWidthChanged(postID: postID, to: width)
+  }
+  private var cachedSharedActions: NativeFeedRowActions?
   /// How many decisions were made on the main actor, because no preparation had made them yet.
   private(set) var mainActorDecisionCount = 0
   /// How the current feed's posts render, for the device's reason distribution.
@@ -370,6 +449,7 @@ final class NativeFeedRowCoordinator {
       restartShadowObserver()
       startObservingSettings()
     }
+    if sceneChanged { cachedSharedActions = nil }
     if accountChanged || sceneChanged { refreshPresentationHost() }
   }
 
@@ -519,20 +599,24 @@ final class NativeFeedRowCoordinator {
         for: row, width: width, timeText: time.text, quoteTimeText: quoteTime?.text,
         parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text, settings: settings))
     preparer.markConfigured(postID: row.postID, signature: row.signature, width: width)
-    let displayed = liveDisplayedPost(for: row.post, uri: row.postURIString)
+    let mainBar = resolvedActionBarState(
+      for: row.postBox, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings)
     let timeAttr = attributedTime(time.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
     let embedContent = row.embed.map { resolveEmbedContent($0, quoteTime: quoteTime, settings: settings) }
 
     let parentContent: NativeFeedRowContent.ParentPostContent?
     if let parent = row.parentPost, let pTime = parentTime {
-      let parentDisplayed = liveDisplayedPost(for: parent.post, uri: parent.postURIString)
+      let parentBar = resolvedActionBarState(
+        for: parent.postBox, postURIString: parent.postURIString,
+        canCopyLink: parent.canCopyLink, settings: settings)
       let pTimeAttr = attributedTime(
         pTime.text, in: &timeAttributedStrings, attributes: settings.timeHeaderAttributes)
       let parentEmbedContent = parent.embed.map {
         resolveEmbedContent($0, quoteTime: parentQuoteTime, settings: settings)
       }
       parentContent = NativeFeedRowContent.ParentPostContent(
-        post: parent.post,
+        postBox: parent.postBox,
+        hasAppliedShadow: parentBar.hasShadow,
         text: parent.text,
         displayName: parent.displayName,
         handle: parent.handle,
@@ -541,9 +625,7 @@ final class NativeFeedRowCoordinator {
         verification: parent.verification,
         pronouns: parent.pronouns,
         replyIndicator: parent.replyIndicator,
-        actionBarState: actionBarState(
-          for: parentDisplayed, postURIString: parent.postURIString,
-          canCopyLink: parent.canCopyLink, settings: settings),
+        actionBarState: parentBar.state,
         actionBarCounts: parent.counts,
         avatarURL: parent.avatarURL,
         embed: parentEmbedContent,
@@ -559,11 +641,11 @@ final class NativeFeedRowCoordinator {
     }
 
     return NativeFeedRowContent(
-      post: row.post, layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
+      postBox: row.postBox, postID: row.postID, hasAppliedShadow: mainBar.hasShadow,
+      layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
       timeText: time.text, timeAccessibilityLabel: time.accessibilityLabel,
       verification: row.verification,
-      actionBarState: actionBarState(
-        for: displayed, postURIString: row.postURIString, canCopyLink: row.canCopyLink, settings: settings),
+      actionBarState: mainBar.state,
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
       repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
       embed: embedContent, cardColors: settings.colors.cardColors,
@@ -744,6 +826,33 @@ final class NativeFeedRowCoordinator {
     }
   }
 
+  /// Builds the action bar state for `postBox`, borrowing its stored `PostView` in place on the
+  /// common unshadowed path instead of copying the multi-KB struct by value.
+  private func resolvedActionBarState(
+    for postBox: NativeFeedRowPostBox,
+    postURIString: String,
+    canCopyLink: Bool,
+    settings: Settings
+  ) -> (state: FeedActionBarState, hasShadow: Bool) {
+    if let shadow = appState.postShadowManager.getShadow(forUri: postURIString), shadow.hasModifications {
+      let merged = appState.postShadowManager.mergeShadow(post: postBox.post)
+      return (
+        actionBarState(for: merged, postURIString: postURIString, canCopyLink: canCopyLink, settings: settings),
+        true
+      )
+    }
+    return (
+      FeedActionBarState(
+        postURI: postURIString, replyCount: postBox.post.replyCount ?? 0,
+        isReplyDisabled: postBox.post.viewer?.replyDisabled ?? false, repostCount: postBox.post.repostCount ?? 0,
+        isReposted: postBox.post.viewer?.repost != nil, isQuoteDisabled: postBox.post.viewer?.embeddingDisabled ?? false,
+        likeCount: postBox.post.likeCount ?? 0, isLiked: postBox.post.viewer?.like != nil,
+        isShareEnabled: isValidShareOrigin, canSendViaChat: appState.isAuthenticated,
+        canCopyLink: canCopyLink, reduceMotion: settings.reduceMotion, fonts: settings.actionBarFonts),
+      false
+    )
+  }
+
   /// The action bar's state for `post`, the row's post or its shadow-merged copy (same author and
   /// URI, so the row's share link applies).
   private func actionBarState(
@@ -812,6 +921,28 @@ final class NativeFeedRowCoordinator {
   }
 
   // MARK: - Actions
+
+  /// Shared actions value reused across every native cell dequeue (zero per-row closure
+  /// allocations). Relies on `NativeFeedRowContent.postID` being populated by `content(for:width:)`.
+  func sharedActions() -> NativeFeedRowActions {
+    if let cachedSharedActions { return cachedSharedActions }
+    let built = NativeFeedRowActions(
+      openPost: sharedOpenPost,
+      openPostURI: sharedOpenPostURI,
+      openProfile: sharedOpenProfile,
+      openLink: sharedOpenLink,
+      openImages: sharedOpenImages,
+      showAltText: sharedShowAltText,
+      actionBar: { _ in Self.inertActionBarActions },
+      optionsMenu: { _ in [] },
+      layoutWidthChanged: { _, _ in },
+      actionBarForRow: sharedActionBarForRow,
+      optionsMenuForRow: sharedOptionsMenuForRow,
+      layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
+      linkPreviewBrowser: sceneContext.urlHandler)
+    cachedSharedActions = built
+    return built
+  }
 
   func actions(for row: Row) -> NativeFeedRowActions {
     let postID = row.postID
@@ -1031,11 +1162,24 @@ final class NativeFeedRowCoordinator {
 
   /// A cell dequeued early may have missed an engagement update while it was off screen.
   func refreshActionBars(for cell: NativeFeedPostCell) {
-    if let uri = cell.postURI, let post = cell.postForShadowUpdate(uri: uri) {
-      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
+    let manager = appState.postShadowManager
+    if let uri = cell.postURI {
+      refreshActionBar(for: cell, uri: uri, manager: manager)
     }
-    if let uri = cell.parentPostURI, let post = cell.postForShadowUpdate(uri: uri) {
-      cell.applyShadowUpdate(uri: uri, merged: liveDisplayedPost(for: post, uri: uri))
+    if let uri = cell.parentPostURI {
+      refreshActionBar(for: cell, uri: uri, manager: manager)
+    }
+  }
+
+  private func refreshActionBar(
+    for cell: NativeFeedPostCell, uri: String, manager: PostShadowManager
+  ) {
+    if let shadow = manager.getShadow(forUri: uri), shadow.hasModifications {
+      guard let box = cell.postBoxForShadowUpdate(uri: uri) else { return }
+      cell.applyShadowUpdate(uri: uri, merged: manager.mergeShadow(post: box.post), hasShadow: true)
+    } else if cell.hasAppliedShadow(forURI: uri) {
+      guard let box = cell.postBoxForShadowUpdate(uri: uri) else { return }
+      cell.applyShadowUpdate(uri: uri, merged: box.post, hasShadow: false)
     }
   }
 
@@ -1044,11 +1188,13 @@ final class NativeFeedRowCoordinator {
       mergedPosts.removeAll()
       guard let visibleCells = collectionView?.visibleCells else { return }
       for case let cell as NativeFeedPostCell in visibleCells {
-        if let mainURI = cell.postURI, let mainSource = cell.postForShadowUpdate(uri: mainURI) {
-          cell.applyShadowUpdate(uri: mainURI, merged: mainSource)
+        if let mainURI = cell.postURI, cell.hasAppliedShadow(forURI: mainURI),
+           let mainBox = cell.postBoxForShadowUpdate(uri: mainURI) {
+          cell.applyShadowUpdate(uri: mainURI, merged: mainBox.post, hasShadow: false)
         }
-        if let parentURI = cell.parentPostURI, let parentSource = cell.postForShadowUpdate(uri: parentURI) {
-          cell.applyShadowUpdate(uri: parentURI, merged: parentSource)
+        if let parentURI = cell.parentPostURI, cell.hasAppliedShadow(forURI: parentURI),
+           let parentBox = cell.postBoxForShadowUpdate(uri: parentURI) {
+          cell.applyShadowUpdate(uri: parentURI, merged: parentBox.post, hasShadow: false)
         }
       }
       return
@@ -1062,12 +1208,12 @@ final class NativeFeedRowCoordinator {
     guard let visibleCells = collectionView?.visibleCells else { return }
     let manager = appState.postShadowManager
     for case let cell as NativeFeedPostCell in visibleCells {
-      guard let source = cell.postForShadowUpdate(uri: uri) else { continue }
-      let merged = hasModifications ? manager.mergeShadow(post: source) : source
+      guard let box = cell.postBoxForShadowUpdate(uri: uri) else { continue }
+      let merged = hasModifications ? manager.mergeShadow(post: box.post) : box.post
       if hasModifications {
-        mergedPosts[uri] = (source, merged)
+        mergedPosts[uri] = (box.post, merged)
       }
-      cell.applyShadowUpdate(uri: uri, merged: merged)
+      cell.applyShadowUpdate(uri: uri, merged: merged, hasShadow: hasModifications)
     }
   }
 
@@ -1303,7 +1449,7 @@ final class NativeFeedRowCoordinator {
     }
 
     return .native(Row(
-      postID: postID, post: mainPrepared.post, postURIString: mainPrepared.postURIString,
+      postID: postID, postBox: mainPrepared.postBox, postURIString: mainPrepared.postURIString,
       authorDIDString: mainPrepared.authorDIDString,
       contentAccessibilityIdentifier: mainPrepared.contentAccessibilityIdentifier,
       avatarAccessibilityLabel: mainPrepared.avatarAccessibilityLabel,

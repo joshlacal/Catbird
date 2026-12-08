@@ -2022,7 +2022,7 @@ import os
       }
       updateDiagnostics?.postConfigurations += 1
       cell.configure(
-        content, typography: typography, actions: nativeRows.actions(for: row),
+        content, typography: typography, actions: nativeRows.sharedActions(),
         shadowUpdates: nil)
 
       annotateNativeCell(cell, postURI: row.postURIString)
@@ -2077,7 +2077,7 @@ import os
           let content = nativeRows.content(for: row, width: width)
         else { continue }
         cell.configure(
-          content, typography: typography, actions: nativeRows.actions(for: row),
+          content, typography: typography, actions: nativeRows.sharedActions(),
           shadowUpdates: nil)
       }
     }

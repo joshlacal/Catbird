@@ -23,6 +23,7 @@ final class FeedPostExternalEmbedView: UIView {
   private var currentURL: URL?
   private var currentLayout: FeedRowEmbedLayout.ExternalLayout?
   private var currentColors: NativeFeedRowCardColors = .fallback
+  private var appliedColors: NativeFeedRowCardColors?
   private var cardCornerRadius: Radius = .md
   private var titleLinePlacement: AppLineHeightPlacement?
   private var descriptionLinePlacement: AppLineHeightPlacement?
@@ -149,12 +150,17 @@ final class FeedPostExternalEmbedView: UIView {
     descriptionLinePlacement = typography.subheadlineLine
     captionLinePlacement = typography.captionLine
 
-    backgroundColor = colors.cardSurface
-    layer.borderWidth = colors.cardBorderWidth
-    applyBorderColor()
+    if appliedColors != colors {
+      appliedColors = colors
+      backgroundColor = colors.cardSurface
+      layer.borderWidth = colors.cardBorderWidth
+      applyBorderColor()
+    }
 
-    task?.cancel()
-    task = nil
+    if let task {
+      task.cancel()
+      self.task = nil
+    }
     requestToken &+= 1
     let token = requestToken
 
@@ -163,14 +169,24 @@ final class FeedPostExternalEmbedView: UIView {
       if !noThumbIconView.isHidden { noThumbIconView.isHidden = true }
       if !noThumbAuthorityLabel.isHidden { noThumbAuthorityLabel.isHidden = true }
 
-      thumbnailContainer.frame = thumbFrame
-      thumbnailImageView.frame = thumbnailContainer.bounds
-      thumbnailContainer.backgroundColor = colors.mediaPlaceholder
-      thumbAuthorityPill.backgroundColor = colors.mediaBadgeBackground
+      if thumbnailContainer.frame != thumbFrame {
+        thumbnailContainer.frame = thumbFrame
+      }
+      if thumbnailImageView.frame != thumbnailContainer.bounds {
+        thumbnailImageView.frame = thumbnailContainer.bounds
+      }
+      if thumbnailContainer.backgroundColor !== colors.mediaPlaceholder {
+        thumbnailContainer.backgroundColor = colors.mediaPlaceholder
+      }
+      if thumbAuthorityPill.backgroundColor !== colors.mediaBadgeBackground {
+        thumbAuthorityPill.backgroundColor = colors.mediaBadgeBackground
+      }
       if thumbAuthorityLabel.font !== typography.caption {
         thumbAuthorityLabel.font = typography.caption
       }
-      thumbAuthorityLabel.textColor = colors.mediaBadgeForeground
+      if thumbAuthorityLabel.textColor !== colors.mediaBadgeForeground {
+        thumbAuthorityLabel.textColor = colors.mediaBadgeForeground
+      }
       if thumbAuthorityLabel.text != content.authority {
         thumbAuthorityLabel.text = content.authority
       }
@@ -204,10 +220,13 @@ final class FeedPostExternalEmbedView: UIView {
       if let iconFrame = layout.noThumbIconFrame, let authFrame = layout.noThumbAuthorityFrame {
         if noThumbIconView.isHidden { noThumbIconView.isHidden = false }
         if noThumbAuthorityLabel.isHidden { noThumbAuthorityLabel.isHidden = false }
-        noThumbIconView.tintColor = colors.metadata
-        noThumbIconView.frame = iconFrame
-        noThumbAuthorityLabel.attributedText = content.authorityAttributedText
-        noThumbAuthorityLabel.frame = captionLinePlacement?.labelFrame(textFrame: authFrame) ?? authFrame
+        if noThumbIconView.tintColor !== colors.metadata { noThumbIconView.tintColor = colors.metadata }
+        if noThumbIconView.frame != iconFrame { noThumbIconView.frame = iconFrame }
+        if noThumbAuthorityLabel.attributedText !== content.authorityAttributedText {
+          noThumbAuthorityLabel.attributedText = content.authorityAttributedText
+        }
+        let targetAuthFrame = captionLinePlacement?.labelFrame(textFrame: authFrame) ?? authFrame
+        if noThumbAuthorityLabel.frame != targetAuthFrame { noThumbAuthorityLabel.frame = targetAuthFrame }
       } else {
         if !noThumbIconView.isHidden { noThumbIconView.isHidden = true }
         if !noThumbAuthorityLabel.isHidden { noThumbAuthorityLabel.isHidden = true }
@@ -215,16 +234,18 @@ final class FeedPostExternalEmbedView: UIView {
     }
 
     if let titleFrame = layout.titleFrame, let titleAttr = content.titleAttributedText {
-      titleLabel.attributedText = titleAttr
-      titleLabel.frame = titleLinePlacement?.labelFrame(textFrame: titleFrame) ?? titleFrame
+      if titleLabel.attributedText !== titleAttr { titleLabel.attributedText = titleAttr }
+      let targetTitleFrame = titleLinePlacement?.labelFrame(textFrame: titleFrame) ?? titleFrame
+      if titleLabel.frame != targetTitleFrame { titleLabel.frame = targetTitleFrame }
       if titleLabel.isHidden { titleLabel.isHidden = false }
     } else if !titleLabel.isHidden {
       titleLabel.isHidden = true
     }
 
     if let descFrame = layout.descriptionFrame, let descAttr = content.descriptionAttributedText {
-      descriptionLabel.attributedText = descAttr
-      descriptionLabel.frame = descriptionLinePlacement?.labelFrame(textFrame: descFrame) ?? descFrame
+      if descriptionLabel.attributedText !== descAttr { descriptionLabel.attributedText = descAttr }
+      let targetDescFrame = descriptionLinePlacement?.labelFrame(textFrame: descFrame) ?? descFrame
+      if descriptionLabel.frame != targetDescFrame { descriptionLabel.frame = targetDescFrame }
       if descriptionLabel.isHidden { descriptionLabel.isHidden = false }
     } else if !descriptionLabel.isHidden {
       descriptionLabel.isHidden = true
@@ -237,14 +258,18 @@ final class FeedPostExternalEmbedView: UIView {
   }
 
   func prepareForReuse() {
-    task?.cancel()
-    task = nil
+    if let task {
+      task.cancel()
+      self.task = nil
+    }
     requestToken &+= 1
     currentURL = nil
     currentLayout = nil
     onOpenLink = nil
     linkPreviewBrowser = nil
-    thumbnailImageView.image = nil
+    if thumbnailImageView.image != nil {
+      thumbnailImageView.image = nil
+    }
     a11yTitle = nil
     a11yDescription = nil
     a11yAuthority = nil
@@ -267,13 +292,19 @@ final class FeedPostExternalEmbedView: UIView {
     let labelH = ceil(typography.caption.lineHeight)
     let pillW = labelW + padH * 2
     let pillH = labelH + padV * 2
-    thumbAuthorityPill.frame = CGRect(
+    let pillFrame = CGRect(
       x: inset,
       y: max(inset, containerBounds.height - inset - pillH),
       width: pillW,
       height: pillH
     )
-    thumbAuthorityLabel.frame = CGRect(x: padH, y: padV, width: labelW, height: labelH)
+    if thumbAuthorityPill.frame != pillFrame {
+      thumbAuthorityPill.frame = pillFrame
+    }
+    let labelFrame = CGRect(x: padH, y: padV, width: labelW, height: labelH)
+    if thumbAuthorityLabel.frame != labelFrame {
+      thumbAuthorityLabel.frame = labelFrame
+    }
   }
 
   @objc private func cardTapped() {
