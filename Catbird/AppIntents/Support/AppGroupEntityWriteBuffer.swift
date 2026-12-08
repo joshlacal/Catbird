@@ -19,7 +19,10 @@ import OSLog
 
 enum AppGroupEntityWrites {
   /// How long a buffer waits after its most recent write before flushing.
-  static let flushDelay: TimeInterval = 1.5
+  /// Long enough that continuous feed scrolling does not repeatedly trigger
+  /// mid-scroll App Group encodes; lifecycle notifications still flush immediately
+  /// before Siri/Shortcuts or background suspension can read the App Group.
+  static let flushDelay: TimeInterval = 5.0
 
   /// Notifications that flush synchronously, before the process can be suspended.
   static var lifecycleNotifications: [Notification.Name] {
@@ -54,6 +57,11 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
   private var scheduledFlush: DispatchWorkItem?
   /// Serializes flushes so a lifecycle flush never interleaves with a timer flush.
   private let flushLock = NSLock()
+  /// Leaf lock caching the last decoded App Group blob so unchanged flushes and reads
+  /// do not re-run `JSONDecoder` over up to 200 persisted entities.
+  private let cacheLock = NSLock()
+  private var cachedStoredRawData: Data?
+  private var cachedStoredEntries: [Entry]?
   private var lifecycleObservers: [NSObjectProtocol] = []
 
   init(
@@ -92,8 +100,25 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
     let batch = merge(fresh, over: [])
     guard !batch.isEmpty else { return }
 
-    let work = DispatchWorkItem { [weak self] in self?.flush() }
     lock.lock()
+    if pending.isEmpty && inFlight.isEmpty {
+      let currentRawData = defaults.data(forKey: storageKey)
+      cacheLock.lock()
+      let alreadyStoredAtPrefix: Bool
+      if let currentRawData,
+         cachedStoredRawData == currentRawData,
+         let cached = cachedStoredEntries {
+        alreadyStoredAtPrefix = cached.starts(with: batch)
+      } else {
+        alreadyStoredAtPrefix = false
+      }
+      cacheLock.unlock()
+      if alreadyStoredAtPrefix {
+        lock.unlock()
+        return
+      }
+    }
+    let work = DispatchWorkItem { [weak self] in self?.flush() }
     pending = merge(batch, over: pending)
     scheduledFlush?.cancel()
     scheduledFlush = work
@@ -133,7 +158,12 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
     let merged = merge(batch, over: stored)
     if merged != stored {
       do {
-        defaults.set(try encode(merged), forKey: storageKey)
+        let encoded = try encode(merged)
+        defaults.set(encoded, forKey: storageKey)
+        cacheLock.lock()
+        cachedStoredRawData = encoded
+        cachedStoredEntries = merged
+        cacheLock.unlock()
       } catch {
         logger.error("Failed to encode \(self.storageKey, privacy: .public): \(error.localizedDescription)")
       }
@@ -159,12 +189,34 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
     inFlight = []
     lock.unlock()
     defaults.removeObject(forKey: storageKey)
+    cacheLock.lock()
+    cachedStoredRawData = nil
+    cachedStoredEntries = nil
+    cacheLock.unlock()
   }
 
   private func storedEntries() -> [Entry] {
-    guard let data = defaults.data(forKey: storageKey) else { return [] }
+    guard let data = defaults.data(forKey: storageKey) else {
+      cacheLock.lock()
+      cachedStoredRawData = nil
+      cachedStoredEntries = nil
+      cacheLock.unlock()
+      return []
+    }
+    cacheLock.lock()
+    if cachedStoredRawData == data, let cached = cachedStoredEntries {
+      cacheLock.unlock()
+      return cached
+    }
+    cacheLock.unlock()
+
     do {
-      return try decode(data)
+      let decoded = try decode(data)
+      cacheLock.lock()
+      cachedStoredRawData = data
+      cachedStoredEntries = decoded
+      cacheLock.unlock()
+      return decoded
     } catch {
       logger.error("Failed to decode \(self.storageKey, privacy: .public): \(error.localizedDescription)")
       return []
