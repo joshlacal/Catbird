@@ -49,6 +49,7 @@ final class ComposerDraftManager {
   @ObservationIgnored private var testingDraftImageStores: DraftImageTestingStores?
   #endif
   private var hasMigratedLegacyDrafts = false
+  @ObservationIgnored private var loadedAccountDID: String?
   private let logger = Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
 
   init(appState: AppState? = nil) {
@@ -72,6 +73,7 @@ final class ComposerDraftManager {
     draftSyncService = nil
     draftSyncIssue = nil
     self.modelContext = modelContext
+    loadedAccountDID = nil
     draftPersistence = DraftPersistence(modelContext: modelContext)
     reloadSavedDrafts()
   }
@@ -102,7 +104,14 @@ final class ComposerDraftManager {
   #endif
 
   func setModelContext(_ context: ModelContext) {
+    // Idempotency guard: AppStateManager and CatbirdApp.handleSceneAppear both wire
+    // container.mainContext during launch; avoid rebuilding DraftSyncService and running
+    // redundant SwiftData main-context draft fetches when already bound to this context.
+    if modelContext === context, draftPersistence != nil {
+      return
+    }
     modelContext = context
+    loadedAccountDID = nil
     let persistence = DraftPersistence(modelContext: context)
     draftPersistence = persistence
     draftSyncService = DraftSyncService(
@@ -114,10 +123,12 @@ final class ComposerDraftManager {
         return ownedDID
       }
     )
-    Task { [weak self] in
+    Task(priority: .utility) { [weak self] in
       guard let self else { return }
       await self.migrateLegacyDraftsIfNeeded()
-      await self.loadSavedDrafts()
+      if !self.draftsLoaded || self.loadedAccountDID != self.currentAccountDID {
+        await self.loadSavedDrafts()
+      }
     }
   }
 
@@ -133,7 +144,7 @@ final class ComposerDraftManager {
     // and at launch the account is already authenticated when this runs, so the
     // first remote draft sync would otherwise wait for the next auth change.
     let authStates = AppStateManager.shared.authentication.currentAndFutureStates
-    accountObservation = Task { [weak self] in
+    accountObservation = Task(priority: .utility) { [weak self] in
       var lastDID: String?
       for await state in authStates {
         guard !Task.isCancelled, let self else { return }
@@ -141,7 +152,9 @@ final class ComposerDraftManager {
         lastDID = state.userDID
         self.draftSyncService?.cancelPendingWork()
         // Saved rows and scene recovery retain their immutable account owner.
-        await self.loadSavedDrafts()
+        if !self.draftsLoaded || self.loadedAccountDID != self.currentAccountDID {
+          await self.loadSavedDrafts()
+        }
         await self.performRemoteSync()
       }
     }
@@ -488,17 +501,20 @@ final class ComposerDraftManager {
     guard let persistence = draftPersistence else {
       savedDrafts = []
       draftsLoaded = false
+      loadedAccountDID = nil
       return
     }
     guard let accountDID = currentAccountDID else {
       savedDrafts = []
       draftsLoaded = true
+      loadedAccountDID = nil
       return
     }
     do {
       let models = try persistence.fetchDrafts(for: accountDID)
       normalizeLegacySessionRecovery(in: models, persistence: persistence)
       savedDrafts = models.map(DraftPostViewModel.init)
+      loadedAccountDID = accountDID
       draftsLoaded = true
     } catch {
       draftSyncIssue = error.localizedDescription

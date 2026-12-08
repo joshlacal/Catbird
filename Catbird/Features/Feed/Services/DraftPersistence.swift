@@ -121,13 +121,16 @@ final class DraftPersistence {
         return try modelContainer.mainContext.fetch(FetchDescriptor(predicate: predicate))
     }
 
+    private static let syncMetadataDecoder = JSONDecoder()
+    private static let syncMetadataEncoder = JSONEncoder()
+
     func syncState(for model: DraftPost) throws -> DraftSyncState {
         guard let data = model.syncMetadata else { return DraftSyncState() }
-        return try JSONDecoder().decode(DraftSyncState.self, from: data)
+        return try Self.syncMetadataDecoder.decode(DraftSyncState.self, from: data)
     }
 
     func saveSyncState(_ state: DraftSyncState, for model: DraftPost) throws {
-        model.syncMetadata = try JSONEncoder().encode(state)
+        model.syncMetadata = try Self.syncMetadataEncoder.encode(state)
         try modelContainer.mainContext.save()
     }
 
