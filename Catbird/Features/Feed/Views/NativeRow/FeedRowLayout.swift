@@ -20,10 +20,43 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   }
 
   struct QuoteInput: @unchecked Sendable {
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let verificationSymbol: String?
     let text: NSAttributedString?
     let mediaAspectRatio: CGFloat?
     let mediaCount: Int
-    var external: ExternalInput? = nil
+    var external: ExternalInput?
+
+    init(
+      displayName: String = "",
+      handle: String = "",
+      timeText: String = "",
+      verificationSymbol: String? = nil,
+      text: NSAttributedString?,
+      mediaAspectRatio: CGFloat?,
+      mediaCount: Int,
+      external: ExternalInput? = nil
+    ) {
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.verificationSymbol = verificationSymbol
+      self.text = text
+      self.mediaAspectRatio = mediaAspectRatio
+      self.mediaCount = mediaCount
+      self.external = external
+    }
+  }
+
+  var quoteTimeText: String? {
+    switch self {
+    case .quote(let quote), .recordWithMedia(_, _, let quote):
+      return quote.timeText
+    case .images, .external:
+      return nil
+    }
   }
 }
 
@@ -159,6 +192,10 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     /// All sub-frames below are in local coordinates of `frame`.
     let avatarFrame: CGRect
     let headerFrame: CGRect
+    let nameFrame: CGRect
+    let badgeFrame: CGRect?
+    let handleFrame: CGRect?
+    let timeFrame: CGRect
     let textFrame: CGRect?
     /// Nested 1–4 image grid frame in local coordinates of `frame`, if present.
     let imagesLayout: ImagesLayout?
@@ -661,7 +698,10 @@ enum FeedRowLayoutEngine {
     let innerWidth = max(0, width - pad * 2)
 
     // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }
-    let qHeaderTextHeight = pixelCeil(typography.quoteHeaderHeight, scale: displayScale)
+    let qLineHeight = max(
+      typography.quoteNameLine?.height(lines: 1) ?? typography.quoteName.lineHeight,
+      typography.quoteMetadataLine?.height(lines: 1) ?? typography.quoteMetadata.lineHeight)
+    let qHeaderTextHeight = pixelCeil(max(qLineHeight, typography.quoteSeparatorLineHeight), scale: displayScale)
     let headerRowHeight = max(m.quoteAvatarSize, qHeaderTextHeight)
 
     let avatarY = pad + (headerRowHeight - m.quoteAvatarSize) / 2
@@ -669,8 +709,35 @@ enum FeedRowLayoutEngine {
 
     let headerTextX = avatarFrame.maxX + m.quoteHeaderSpacing
     let headerTextY = pad + (headerRowHeight - qHeaderTextHeight) / 2
-    let headerFrame = CGRect(
-      x: headerTextX, y: headerTextY, width: max(0, pad + innerWidth - headerTextX), height: qHeaderTextHeight)
+    let headerWidth = max(0, pad + innerWidth - headerTextX)
+    let headerFrame = CGRect(x: headerTextX, y: headerTextY, width: headerWidth, height: qHeaderTextHeight)
+
+    let timeWidth = typography.singleLineQuoteMetadataZeroKernWidth("·  " + input.timeText)
+    let timeGap = m.headerSpacing
+    let available = max(0, pad + innerWidth - headerTextX - timeWidth - timeGap)
+    let badgeSide = input.verificationSymbol == nil ? 0 : ceil(typography.quoteMetadata.pointSize * 0.85)
+    let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
+    let nameWidth = min(typography.singleLineQuoteNameWidth(input.displayName), max(0, available - badgeSpace))
+    let nameFrame = CGRect(x: headerTextX, y: headerTextY, width: nameWidth, height: qLineHeight)
+    var cursorX = nameFrame.maxX
+    var badgeFrame: CGRect?
+    if badgeSide > 0 {
+      let badge = CGRect(
+        x: cursorX + 4, y: headerTextY + (qLineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
+      badgeFrame = badge
+      cursorX = badge.maxX
+    }
+    let handleIdeal = typography.singleLineQuoteHandleWidth(input.handle)
+    let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
+    let handleRoom = available - (cursorX - headerTextX) - handleGap
+    var handleFrame: CGRect?
+    if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
+      let handle = CGRect(
+        x: cursorX + handleGap, y: headerTextY, width: min(handleIdeal, handleRoom), height: qLineHeight)
+      handleFrame = handle
+      cursorX = handle.maxX
+    }
+    let timeFrame = CGRect(x: cursorX + timeGap, y: headerTextY, width: timeWidth, height: qLineHeight)
 
     var cursorY = pad + headerRowHeight
 
@@ -711,6 +778,10 @@ enum FeedRowLayoutEngine {
       frame: frame,
       avatarFrame: avatarFrame,
       headerFrame: headerFrame,
+      nameFrame: nameFrame,
+      badgeFrame: badgeFrame,
+      handleFrame: handleFrame,
+      timeFrame: timeFrame,
       textFrame: textFrame,
       imagesLayout: imagesLayout,
       externalLayout: externalLayout)

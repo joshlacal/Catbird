@@ -34,6 +34,8 @@ final class FeedRowLayoutStore {
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
     let hasRepostBanner: Bool
+    /// Changes with the clock for a quoted post's header time.
+    let quoteTimeText: String?
     /// Whether the row renders a native parent post above the main post.
     let hasParentPost: Bool
     /// Changes with the clock for the parent post's header time.
@@ -42,6 +44,8 @@ final class FeedRowLayoutStore {
     let parentVerificationSymbol: String?
     let parentPronounSize: CGSize?
     let parentHasReplyIndicator: Bool
+    /// Changes with the clock for a quoted post embedded inside the parent post.
+    let parentQuoteTimeText: String?
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -57,11 +61,13 @@ final class FeedRowLayoutStore {
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
       hasRepostBanner = input.hasRepostBanner
+      quoteTimeText = input.embed?.quoteTimeText
       hasParentPost = input.parentPost != nil
       parentTimeText = input.parentPost?.timeText
       parentVerificationSymbol = input.parentPost?.verificationSymbol
       parentPronounSize = input.parentPost?.pronounSize
       parentHasReplyIndicator = input.parentPost?.hasReplyIndicator ?? false
+      parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
     }
   }
 

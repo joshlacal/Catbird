@@ -1,26 +1,45 @@
 #if os(iOS)
 import Petrel
-import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Quote Card View
 
-/// Quoted post card for native feed rows (`app.bsky.embed.record#view` with
+/// Pure UIKit quoted post card for native feed rows (`app.bsky.embed.record#view` with
 /// `viewRecord`, and the quote half of `recordWithMedia#view`).
 /// Mirrors `RecordEmbedView.quotedPostView` with `.catbirdCard(.embed)` surface & border tokens,
 /// 20pt circular avatar, secondary-scaled author header line, quoted body text, optional nested
-/// 1–4 image grid (`FeedPostImageGridView`), and tap-to-open-quoted-post routing.
+/// 1–4 image grid (`FeedPostImageGridView`) or nested link card, and tap-to-open-quoted-post routing.
 final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private let avatarView = FeedPostAvatarView()
-  private let header = FeedMetadataHost()
+  private let nameLabel = UILabel()
+  private let badgeView = UIImageView()
+  private let handleLabel = UILabel()
+  private let timeLabel = UILabel()
   private let bodyLabel = UILabel()
   private var imagesView: FeedPostImageGridView?
   private var externalView: FeedPostExternalEmbedView?
 
+  private var badgeKind: VerificationBadgeKind?
+  private var badgeSymbolSide: CGFloat = 0
   private var currentURI: ATProtocolURI?
   private var currentColors: NativeFeedRowCardColors = .fallback
+  private var appliedColors: NativeFeedRowCardColors?
+  private var currentQuotedImages: [AppBskyEmbedImages.ViewImage]?
+  private var lastHasNestedMedia = false
+  private var lastHasNestedExternal = false
   private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
   private let accessibilityContainerView = QuoteCardAccessibilityElementView()
+
+  private lazy var nestedImageSelectHandler: (Int) -> Void = { [weak self] index in
+    guard let self, let images = self.currentQuotedImages else { return }
+    self.onSelectQuotedImage?(images, index)
+  }
+  private lazy var nestedAltTextHandler: (String) -> Void = { [weak self] alt in
+    self?.onShowAltText?(alt)
+  }
+  private lazy var nestedExternalLinkHandler: (URL) -> Void = { [weak self] url in
+    self?.onOpenLink?(url)
+  }
 
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
@@ -32,6 +51,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   }
 
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
+  var nameLabelForTesting: UILabel { nameLabel }
   var bodyLabelForTesting: UILabel { bodyLabel }
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
   var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
@@ -52,9 +72,20 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     avatarView.isAccessibilityElement = false
     addSubview(avatarView)
 
-    header.isUserInteractionEnabled = false
-    header.accessibilityElementsHidden = true
-    addSubview(header)
+    for label in [nameLabel, handleLabel, timeLabel] {
+      label.numberOfLines = 1
+      label.isAccessibilityElement = false
+      addSubview(label)
+    }
+    nameLabel.lineBreakMode = .byTruncatingTail
+    handleLabel.lineBreakMode = .byTruncatingTail
+    handleLabel.isHidden = true
+    timeLabel.lineBreakMode = .byClipping
+
+    badgeView.contentMode = .scaleAspectFit
+    badgeView.isAccessibilityElement = false
+    badgeView.isHidden = true
+    addSubview(badgeView)
 
     bodyLabel.numberOfLines = 0
     bodyLabel.lineBreakMode = .byWordWrapping
@@ -93,12 +124,16 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   ) {
     currentURI = content.uri
     currentColors = colors
+    if appliedColors != colors {
+      appliedColors = colors
+      backgroundColor = colors.cardSurface
+      layer.borderWidth = colors.cardBorderWidth
+      applyBorderColor()
+    }
 
-    backgroundColor = colors.cardSurface
-    layer.borderWidth = colors.cardBorderWidth
-    applyBorderColor()
-
-    avatarView.frame = layout.avatarFrame
+    if avatarView.frame != layout.avatarFrame {
+      avatarView.frame = layout.avatarFrame
+    }
     avatarView.configure(
       url: content.avatarURL,
       pointSize: FeedRowMetrics.quoteAvatarSize,
@@ -106,29 +141,87 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       accessibilityName: content.displayName.isEmpty ? content.handle : content.displayName
     )
 
-    header.frame = layout.headerFrame
-    header.setContent {
-      typography.secondary.styled(
-        PostHeaderView(
-          displayName: content.displayName, handle: String(content.handle.drop(while: { $0 == "@" })),
-          timeText: content.timeText, accessibleTime: content.timeAccessibilityLabel,
-          verificationKind: content.verification, metadataColor: Color(uiColor: colors.metadata))
-          .textScale(.secondary)
-          .foregroundStyle(Color(uiColor: colors.text))
-      )
-      .frame(maxWidth: .infinity, alignment: .leading)
+    let resolvedNameAttr = content.nameAttributedText ?? NSAttributedString(
+      string: content.displayName,
+      attributes: Self.quoteHeaderAttributes(
+        font: typography.quoteName, kerning: typography.quoteNameExtraTracking,
+        color: colors.text, paragraphStyle: typography.quoteNameParagraphStyle))
+    if nameLabel.attributedText !== resolvedNameAttr {
+      nameLabel.attributedText = resolvedNameAttr
+    }
+    let resolvedNameFrame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
+    if nameLabel.frame != resolvedNameFrame {
+      nameLabel.frame = resolvedNameFrame
+    }
+
+    if let badgeFrame = layout.badgeFrame, let verification = content.verification {
+      if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
+        badgeKind = verification
+        badgeSymbolSide = badgeFrame.height
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgeFrame.height)
+      }
+      if badgeView.tintColor !== colors.accentChrome {
+        badgeView.tintColor = colors.accentChrome
+      }
+      if badgeView.frame != badgeFrame {
+        badgeView.frame = badgeFrame
+      }
+      if badgeView.isHidden { badgeView.isHidden = false }
+    } else if !badgeView.isHidden {
+      badgeView.isHidden = true
+    }
+
+    if let handleFrame = layout.handleFrame {
+      let resolvedHandleAttr = content.handleAttributedText ?? NSAttributedString(
+        string: content.handle,
+        attributes: Self.quoteHeaderAttributes(
+          font: typography.quoteMetadata,
+          kerning: typography.kerning + typography.quoteMetadataExtraTracking,
+          color: colors.metadata,
+          paragraphStyle: typography.quoteHandleParagraphStyle))
+      if handleLabel.attributedText !== resolvedHandleAttr {
+        handleLabel.attributedText = resolvedHandleAttr
+      }
+      let resolvedHandleFrame = typography.quoteMetadataLine?.labelFrame(textFrame: handleFrame) ?? handleFrame
+      if handleLabel.frame != resolvedHandleFrame {
+        handleLabel.frame = resolvedHandleFrame
+      }
+      if handleLabel.isHidden { handleLabel.isHidden = false }
+    } else if !handleLabel.isHidden {
+      handleLabel.isHidden = true
+    }
+
+    let resolvedTimeAttr = content.timeAttributedText ?? NSAttributedString(
+      string: "·  " + content.timeText,
+      attributes: Self.quoteHeaderAttributes(
+        font: typography.quoteMetadata, kerning: typography.quoteMetadataExtraTracking,
+        color: colors.metadata, paragraphStyle: typography.quoteTimeParagraphStyle))
+    if timeLabel.attributedText !== resolvedTimeAttr {
+      timeLabel.attributedText = resolvedTimeAttr
+    }
+    let resolvedTimeFrame = typography.quoteMetadataLine?.labelFrame(textFrame: layout.timeFrame) ?? layout.timeFrame
+    if timeLabel.frame != resolvedTimeFrame {
+      timeLabel.frame = resolvedTimeFrame
     }
 
     if let textFrame = layout.textFrame, let bodyAttr = content.bodyAttributedText {
-      bodyLabel.attributedText = bodyAttr
-      bodyLabel.frame = typography.bodyLine?.labelFrame(textFrame: textFrame) ?? textFrame
+      if bodyLabel.attributedText !== bodyAttr {
+        bodyLabel.attributedText = bodyAttr
+      }
+      let resolvedBodyFrame = typography.bodyLine?.labelFrame(textFrame: textFrame) ?? textFrame
+      if bodyLabel.frame != resolvedBodyFrame {
+        bodyLabel.frame = resolvedBodyFrame
+      }
       if bodyLabel.isHidden { bodyLabel.isHidden = false }
     } else if !bodyLabel.isHidden {
       bodyLabel.isHidden = true
     }
 
-    var a11yElements: [Any] = [accessibilityContainerView]
+    var hasMedia = false
     if let imagesContent = content.images, let imagesLayout = layout.imagesLayout {
+      hasMedia = true
+      currentQuotedImages = imagesContent.images
       let grid: FeedPostImageGridView
       if let existing = imagesView {
         grid = existing
@@ -139,7 +232,9 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         imagesView = created
         grid = created
       }
-      grid.frame = imagesLayout.frame
+      if grid.frame != imagesLayout.frame {
+        grid.frame = imagesLayout.frame
+      }
       if grid.isHidden { grid.isHidden = false }
       grid.configure(
         images: imagesContent.images,
@@ -148,19 +243,19 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         colors: colors,
         largerAltTextBadges: largerAltTextBadges
       )
-      grid.onSelectImage = { [weak self] index in
-        self?.onSelectQuotedImage?(imagesContent.images, index)
+      grid.onSelectImage = nestedImageSelectHandler
+      grid.onShowAltText = nestedAltTextHandler
+    } else {
+      currentQuotedImages = nil
+      if let existing = imagesView, !existing.isHidden {
+        existing.prepareForReuse()
+        existing.isHidden = true
       }
-      grid.onShowAltText = { [weak self] alt in
-        self?.onShowAltText?(alt)
-      }
-      a11yElements.append(grid)
-    } else if let existing = imagesView, !existing.isHidden {
-      existing.prepareForReuse()
-      existing.isHidden = true
     }
 
+    var hasExternal = false
     if let extContent = content.external, let extLayout = layout.externalLayout {
+      hasExternal = true
       let card: FeedPostExternalEmbedView
       if let existing = externalView {
         card = existing
@@ -171,14 +266,13 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         externalView = created
         card = created
       }
-      card.frame = extLayout.frame
+      if card.frame != extLayout.frame {
+        card.frame = extLayout.frame
+      }
       if card.isHidden { card.isHidden = false }
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
-      card.onOpenLink = { [weak self] url in
-        self?.onOpenLink?(url)
-      }
+      card.onOpenLink = nestedExternalLinkHandler
       card.linkPreviewBrowser = linkPreviewBrowser
-      a11yElements.append(card)
     } else if let existing = externalView, !existing.isHidden {
       existing.prepareForReuse()
       existing.isHidden = true
@@ -189,34 +283,56 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       authorTitle: authorTitle,
       timeAccessibilityLabel: content.timeAccessibilityLabel,
       bodyText: content.bodyAttributedText?.string)
-    accessibilityContainerView.frame = CGRect(
+    let a11yFrame = CGRect(
       x: 0, y: 0, width: layout.frame.width,
       height: layout.imagesLayout?.frame.minY ?? layout.externalLayout?.frame.minY ?? layout.frame.height
     )
-    accessibilityElements = a11yElements
+    if accessibilityContainerView.frame != a11yFrame {
+      accessibilityContainerView.frame = a11yFrame
+    }
+    if accessibilityElements == nil || lastHasNestedMedia != hasMedia || lastHasNestedExternal != hasExternal {
+      lastHasNestedMedia = hasMedia
+      lastHasNestedExternal = hasExternal
+      var a11yElements: [Any] = [accessibilityContainerView]
+      if hasMedia, let imagesView { a11yElements.append(imagesView) }
+      if hasExternal, let externalView { a11yElements.append(externalView) }
+      accessibilityElements = a11yElements
+    }
   }
 
   func prepareForReuse() {
     currentURI = nil
+    currentQuotedImages = nil
     onOpenQuotedPost = nil
     onSelectQuotedImage = nil
     onShowAltText = nil
     onOpenLink = nil
     avatarView.prepareForReuse()
-    if let imagesView {
+    if let imagesView, !imagesView.isHidden {
       imagesView.prepareForReuse()
-      if !imagesView.isHidden { imagesView.isHidden = true }
+      imagesView.isHidden = true
     }
-    if let externalView {
+    if let externalView, !externalView.isHidden {
       externalView.prepareForReuse()
-      if !externalView.isHidden { externalView.isHidden = true }
+      externalView.isHidden = true
     }
     accessibilityContainerView.resetAccessibility()
+    lastHasNestedMedia = false
+    lastHasNestedExternal = false
     accessibilityElements = nil
   }
 
   private func applyBorderColor() {
     layer.borderColor = currentColors.cardBorder.resolvedColor(with: traitCollection).cgColor
+  }
+
+  private static func quoteHeaderAttributes(
+    font: UIFont, kerning: CGFloat, color: UIColor, paragraphStyle: NSParagraphStyle?
+  ) -> [NSAttributedString.Key: Any] {
+    if let paragraphStyle {
+      return [.font: font, .kern: kerning, .foregroundColor: color, .paragraphStyle: paragraphStyle]
+    }
+    return [.font: font, .kern: kerning, .foregroundColor: color]
   }
 
   /// Let taps inside nested quoted media or link cards reach their own views instead of opening

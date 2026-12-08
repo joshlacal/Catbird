@@ -91,19 +91,9 @@ extension NativeFeedRowSupport {
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
-    let pronounSize: CGSize?
-    let parentPronounSize: CGSize?
-
     @MainActor
-    init(_ cached: CachedFeedViewPost, typography: FeedMetadataTypography? = nil) {
+    init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
-      pronounSize = typography?.pronounSize(itemBox?.value.post.author.pronouns)
-      if let itemBox, itemBox.value.reason == nil,
-         case .appBskyFeedDefsPostView(let parent) = itemBox.value.reply?.parent {
-        parentPronounSize = typography?.pronounSize(parent.author.pronouns)
-      } else {
-        parentPronounSize = nil
-      }
       threadDisplayMode = cached.threadDisplayMode
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID

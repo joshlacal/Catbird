@@ -1,5 +1,4 @@
 #if os(iOS)
-import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Header Line View
@@ -19,7 +18,10 @@ final class FeedPostHeaderLineView: UIView {
   private let timeLabel = UILabel()
   private let badgeView = UIImageView()
   private var pronounsPill: UIView?
-  private var pronounsLabel: FeedMetadataHost?
+  private var pronounsLabel: UILabel?
+  private var lastPronounsText: String?
+  private var lastPronounsTypographyKey: Int?
+  private var lastPronounsColor: UIColor?
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
 
@@ -101,30 +103,50 @@ final class FeedPostHeaderLineView: UIView {
       return line?.labelFrame(textFrame: frame) ?? frame
     }
 
-    nameLabel.attributedText = nameAttributedText ?? NSAttributedString(
+    let resolvedName = nameAttributedText ?? NSAttributedString(
       string: displayName,
       attributes: typography.nameHeaderAttributes)
-    nameLabel.frame = local(nameFrame, typography.nameLine)
+    if nameLabel.attributedText !== resolvedName {
+      nameLabel.attributedText = resolvedName
+    }
+    let resolvedNameFrame = local(nameFrame, typography.nameLine)
+    if nameLabel.frame != resolvedNameFrame {
+      nameLabel.frame = resolvedNameFrame
+    }
 
     if let handleFrame {
-      handleLabel.attributedText = handleAttributedText ?? NSAttributedString(
+      let resolvedHandle = handleAttributedText ?? NSAttributedString(
         string: handle,
         attributes: Self.attributes(
           font: typography.metadata, kerning: typography.kerning, color: metadataColor,
           paragraphStyle: typography.handleParagraphStyle))
-      handleLabel.frame = local(handleFrame, typography.metadataLine)
+      if handleLabel.attributedText !== resolvedHandle {
+        handleLabel.attributedText = resolvedHandle
+      }
+      let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
+      if handleLabel.frame != resolvedHandleFrame {
+        handleLabel.frame = resolvedHandleFrame
+      }
       if handleLabel.isHidden { handleLabel.isHidden = false }
     } else if !handleLabel.isHidden {
       handleLabel.isHidden = true
     }
 
-    timeLabel.attributedText = timeAttributedText ?? NSAttributedString(
+    let resolvedTime = timeAttributedText ?? NSAttributedString(
       string: "·  " + timeText,
       attributes: Self.attributes(
         font: typography.metadata, kerning: 0, color: metadataColor,
         paragraphStyle: typography.timeParagraphStyle))
-    timeLabel.accessibilityLabel = timeAccessibilityLabel
-    timeLabel.frame = local(timeFrame, typography.metadataLine)
+    if timeLabel.attributedText !== resolvedTime {
+      timeLabel.attributedText = resolvedTime
+    }
+    if timeLabel.accessibilityLabel != timeAccessibilityLabel {
+      timeLabel.accessibilityLabel = timeAccessibilityLabel
+    }
+    let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
+    if timeLabel.frame != resolvedTimeFrame {
+      timeLabel.frame = resolvedTimeFrame
+    }
 
     if let badgeFrame, let verification, !hideVerificationBadges {
       if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
@@ -134,7 +156,10 @@ final class FeedPostHeaderLineView: UIView {
           systemName: verification.symbolName, pointSize: badgeFrame.height)
         badgeView.accessibilityLabel = verification.accessibilityLabel
       }
-      badgeView.frame = local(badgeFrame, nil)
+      let resolvedBadgeFrame = local(badgeFrame, nil)
+      if badgeView.frame != resolvedBadgeFrame {
+        badgeView.frame = resolvedBadgeFrame
+      }
       if badgeView.isHidden { badgeView.isHidden = false }
     } else if !badgeView.isHidden {
       badgeView.isHidden = true
@@ -142,20 +167,37 @@ final class FeedPostHeaderLineView: UIView {
 
     if let pronounsFrame, let pronouns, !pronouns.isEmpty {
       let (pill, label) = ensurePronounsPill()
-      pill.frame = local(pronounsFrame, nil)
-      label.setContent {
-        typography.secondary.pronounText(pronouns, color: Color(uiColor: metadataColor))
+      let resolvedPillFrame = local(pronounsFrame, nil)
+      if pill.frame != resolvedPillFrame {
+        pill.frame = resolvedPillFrame
       }
-      label.accessibilityLabel = pronouns
+      if lastPronounsText != pronouns
+        || lastPronounsTypographyKey != typography.generationKey
+        || lastPronounsColor !== metadataColor {
+        lastPronounsText = pronouns
+        lastPronounsTypographyKey = typography.generationKey
+        lastPronounsColor = metadataColor
+        label.attributedText = NSAttributedString(
+          string: pronouns,
+          attributes: [
+            .font: typography.secondaryBody,
+            .kern: typography.secondaryBodyKerning,
+            .foregroundColor: metadataColor.withAlphaComponent(0.9),
+          ])
+        label.accessibilityLabel = pronouns
+      }
       let padH = FeedRowMetrics.pronounsHorizontalPadding
       let padTop = FeedRowMetrics.pronounsTopPadding
       let padBottom = FeedRowMetrics.pronounsBottomPadding
-      label.frame = CGRect(
+      let labelFrame = CGRect(
         x: padH,
         y: padTop,
         width: max(0, pill.bounds.width - padH * 2),
         height: max(0, pill.bounds.height - padTop - padBottom)
       )
+      if label.frame != labelFrame {
+        label.frame = labelFrame
+      }
       if pill.isHidden {
         pill.isHidden = false
         accessibilityElements = [nameLabel, badgeView, label, handleLabel, timeLabel]
@@ -166,7 +208,7 @@ final class FeedPostHeaderLineView: UIView {
     }
   }
 
-  private func ensurePronounsPill() -> (UIView, FeedMetadataHost) {
+  private func ensurePronounsPill() -> (UIView, UILabel) {
     if let pronounsPill, let pronounsLabel {
       return (pronounsPill, pronounsLabel)
     }
@@ -177,7 +219,9 @@ final class FeedPostHeaderLineView: UIView {
     pill.isUserInteractionEnabled = false
     pill.isHidden = true
 
-    let label = FeedMetadataHost()
+    let label = UILabel()
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
     label.isAccessibilityElement = true
     pill.addSubview(label)
     addSubview(pill)
