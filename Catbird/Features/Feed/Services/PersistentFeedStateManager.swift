@@ -80,13 +80,37 @@ actor PersistentFeedStateManager {
     private static var _shared: PersistentFeedStateManager?
     private static let lock = NSLock()
 
+    /// Constructs `PersistentFeedStateManager` strictly off the main thread so SwiftData's
+    /// `DefaultSerialModelExecutor` binds to a private background serial queue instead of
+    /// pinning every `loadFeedBundle`/`saveFeedRecords` call to the main thread.
+    private nonisolated static func makeBackgroundInstance(
+        modelContainer: ModelContainer
+    ) -> PersistentFeedStateManager {
+        guard Thread.isMainThread else {
+            return PersistentFeedStateManager(modelContainer: modelContainer)
+        }
+        final class InstanceBox: @unchecked Sendable {
+            var value: PersistentFeedStateManager?
+        }
+        let box = InstanceBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.value = PersistentFeedStateManager(modelContainer: modelContainer)
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return box.value!
+    }
+
     nonisolated static var shared: PersistentFeedStateManager {
         get {
             lock.lock()
-            defer { lock.unlock() }
             if let existing = _shared {
+                lock.unlock()
                 return existing
             }
+            lock.unlock()
+
             let schema = Schema([
                 PersistedScrollPosition.self,
                 PersistedFeedState.self,
@@ -102,11 +126,10 @@ actor PersistentFeedStateManager {
                 isStoredInMemoryOnly: true,
                 cloudKitDatabase: .none
             )
+            let instance: PersistentFeedStateManager
             do {
                 let container = try ModelContainer(for: schema, configurations: [config])
-                let instance = PersistentFeedStateManager(modelContainer: container)
-                _shared = instance
-                return instance
+                instance = makeBackgroundInstance(modelContainer: container)
             } catch {
                 let minSchema = Schema([
                     PersistedScrollPosition.self,
@@ -121,22 +144,39 @@ actor PersistentFeedStateManager {
                 )
                 do {
                     let container = try ModelContainer(for: minSchema, configurations: [minConfig])
-                    let instance = PersistentFeedStateManager(modelContainer: container)
-                    _shared = instance
-                    return instance
+                    instance = makeBackgroundInstance(modelContainer: container)
                 } catch let minimalError {
                     fatalError("PersistentFeedStateManager: in-memory fallback failed (\(minimalError)) after full schema failed (\(error))")
                 }
             }
+            lock.lock()
+            defer { lock.unlock() }
+            if let existing = _shared {
+                return existing
+            }
+            _shared = instance
+            return instance
         }
     }
 
-    nonisolated static func initialize(with container: ModelContainer) {
+    /// Initializes the shared manager off the main thread. Safe to call directly from a
+    /// detached background task before any scene accesses `.shared`.
+    nonisolated static func initializeOffMain(with container: ModelContainer) {
         lock.lock()
-        defer { lock.unlock() }
+        let alreadyInitialized = _shared != nil
+        lock.unlock()
+        guard !alreadyInitialized else { return }
+
+        let instance = makeBackgroundInstance(modelContainer: container)
+        lock.lock()
         if _shared == nil {
-            _shared = PersistentFeedStateManager(modelContainer: container)
+            _shared = instance
         }
+        lock.unlock()
+    }
+
+    nonisolated static func initialize(with container: ModelContainer) {
+        initializeOffMain(with: container)
         Task { @MainActor in
             DatabaseActorProvider.initialize(with: container)
         }

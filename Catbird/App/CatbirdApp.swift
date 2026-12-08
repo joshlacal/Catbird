@@ -1041,7 +1041,17 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     }
     logger.info("📦 Requesting off-main ModelContainer initialization")
     let open = Task.detached(priority: .userInitiated) {
-      CatbirdSwiftDataStore.openWithRecovery()
+      let state = CatbirdSwiftDataStore.openWithRecovery()
+      if let container = state.container {
+        // Instantiate SwiftData @ModelActors off the main thread so DefaultSerialModelExecutor
+        // binds to a background serial queue rather than pinning feed/DB I/O to the main thread.
+        PersistentFeedStateManager.initializeOffMain(with: container)
+        let dbActor = DatabaseModelActor(modelContainer: container)
+        await MainActor.run {
+          DatabaseActorProvider.register(dbActor)
+        }
+      }
+      return state
     }
     inFlightModelContainerOpen = open
     let result = await open.value
@@ -1661,9 +1671,12 @@ private extension CatbirdApp {
     }
 
     if #available(iOS 26.0, macOS 26.0, *) {
-      let store = AppModelStore(modelContainer: container)
-      Task { @MainActor in
-        self.appState?.setModelStore(store)
+      let appStateManager = self.appStateManager
+      Task.detached(priority: .userInitiated) {
+        let store = AppModelStore(modelContainer: container)
+        await MainActor.run {
+          appStateManager.lifecycle.appState?.setModelStore(store)
+        }
       }
     }
 
