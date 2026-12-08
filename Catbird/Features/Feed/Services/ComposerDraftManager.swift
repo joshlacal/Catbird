@@ -23,6 +23,7 @@ final class ComposerDraftManager {
   @ObservationIgnored private var modelContext: ModelContext?
   @ObservationIgnored private var draftSyncService: DraftSyncService?
   @ObservationIgnored private var accountObservation: Task<Void, Never>?
+  @ObservationIgnored private var deferredLaunchLoadTask: Task<Void, Never>?
   private struct SavedDraftClaimKey: Hashable {
     let accountDID: String
     let id: UUID
@@ -69,6 +70,8 @@ final class ComposerDraftManager {
   func configureForTesting(modelContext: ModelContext) {
     accountObservation?.cancel()
     accountObservation = nil
+    deferredLaunchLoadTask?.cancel()
+    deferredLaunchLoadTask = nil
     draftSyncService?.cancelPendingWork()
     draftSyncService = nil
     draftSyncIssue = nil
@@ -123,8 +126,13 @@ final class ComposerDraftManager {
         return ownedDID
       }
     )
-    Task(priority: .utility) { [weak self] in
-      guard let self else { return }
+    deferredLaunchLoadTask?.cancel()
+    deferredLaunchLoadTask = Task(priority: .utility) { [weak self] in
+      // Defer launch SwiftData draft hydration past initial feed settlement so
+      // `DraftPersistence.fetchDrafts` never contends with the cold-launch frame.
+      // Composer and Drafts UI call `ensureDraftsLoaded()` / `loadSavedDrafts()` if opened sooner.
+      try? await Task.sleep(for: .milliseconds(1500))
+      guard !Task.isCancelled, let self else { return }
       await self.migrateLegacyDraftsIfNeeded()
       if !self.draftsLoaded || self.loadedAccountDID != self.currentAccountDID {
         await self.loadSavedDrafts()
@@ -140,17 +148,29 @@ final class ComposerDraftManager {
     if ProcessInfo.processInfo.arguments.contains("--social-actions-ui-fixture") { return }
     #endif
     guard appState != nil else { return }
+    if loadedAccountDID != currentAccountDID {
+      savedDrafts = []
+      draftsLoaded = false
+      loadedAccountDID = nil
+    }
     // Start from the current state: each subscription only sees later changes,
     // and at launch the account is already authenticated when this runs, so the
     // first remote draft sync would otherwise wait for the next auth change.
     let authStates = AppStateManager.shared.authentication.currentAndFutureStates
     accountObservation = Task(priority: .utility) { [weak self] in
       var lastDID: String?
+      var isInitialEmission = true
       for await state in authStates {
         guard !Task.isCancelled, let self else { return }
         guard state.userDID != lastDID else { continue }
+        let deferInitialLaunch = isInitialEmission
+        isInitialEmission = false
         lastDID = state.userDID
         self.draftSyncService?.cancelPendingWork()
+        if deferInitialLaunch {
+          try? await Task.sleep(for: .milliseconds(1500))
+          guard !Task.isCancelled else { return }
+        }
         // Saved rows and scene recovery retain their immutable account owner.
         if !self.draftsLoaded || self.loadedAccountDID != self.currentAccountDID {
           await self.loadSavedDrafts()
@@ -158,7 +178,15 @@ final class ComposerDraftManager {
         await self.performRemoteSync()
       }
     }
-    reloadSavedDrafts()
+  }
+
+  /// Ensures saved drafts for the current account are loaded immediately when a
+  /// draft-consuming UI (composer or drafts browser) opens before the deferred launch load runs.
+  func ensureDraftsLoaded() {
+    guard draftPersistence != nil else { return }
+    if !draftsLoaded || loadedAccountDID != currentAccountDID {
+      reloadSavedDrafts()
+    }
   }
 
   private var currentAccountDID: String? { appState?.userDID ?? testingAccountDID }

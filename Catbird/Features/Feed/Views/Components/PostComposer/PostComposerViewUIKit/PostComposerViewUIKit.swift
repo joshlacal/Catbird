@@ -186,6 +186,7 @@ struct PostComposerViewUIKit: View {
     .id(editingSession.sceneID)
     .interactiveDismissDisabled(hasPendingMediaIntent || isSubmitting)
     .task {
+      appState.composerDraftManager.ensureDraftsLoaded()
       guard viewModel == nil else { 
         pcUIKitLogger.debug("PostComposerViewUIKit: Task skipped, viewModel already exists")
         return 
