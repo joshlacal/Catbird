@@ -200,6 +200,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let timeText: String
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
+    let isAutomated: Bool
     let avatarURL: URL?
     let avatarRequest: ImageRequest?
     let avatarRequestScale: CGFloat
@@ -218,6 +219,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       timeText: String,
       timeAccessibilityLabel: String,
       verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
       avatarURL: URL?,
       avatarRequest: ImageRequest? = nil,
       avatarRequestScale: CGFloat = 0,
@@ -235,6 +237,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.timeText = timeText
       self.timeAccessibilityLabel = timeAccessibilityLabel
       self.verification = verification
+      self.isAutomated = isAutomated
       self.avatarURL = avatarURL
       self.avatarRequest = avatarRequest
       self.avatarRequestScale = avatarRequestScale
@@ -276,6 +279,7 @@ struct NativeFeedRowContent {
   /// passes `hideVerificationBadges: false` to the header because the preference is already
   /// applied here.
   let verification: VerificationBadgeKind?
+  let isAutomated: Bool
   let actionBarState: FeedActionBarState
   /// The handle, time and options glyph colour: the theme's secondary text colour, as the hosted
   /// row's header uses (`Color.adaptiveText(style: .secondary)`).
@@ -309,6 +313,7 @@ struct NativeFeedRowContent {
     let timeText: String
     let timeAccessibilityLabel: String
     let verification: VerificationBadgeKind?
+    let isAutomated: Bool
     var pronouns: String?
     var replyIndicator: NativeFeedRowReplyIndicatorContent?
     let actionBarState: FeedActionBarState
@@ -326,6 +331,7 @@ struct NativeFeedRowContent {
       timeText: String,
       timeAccessibilityLabel: String,
       verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
       pronouns: String? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
       actionBarState: FeedActionBarState,
@@ -342,6 +348,7 @@ struct NativeFeedRowContent {
       self.timeText = timeText
       self.timeAccessibilityLabel = timeAccessibilityLabel
       self.verification = verification
+      self.isAutomated = isAutomated
       self.pronouns = pronouns
       self.replyIndicator = replyIndicator
       self.actionBarState = actionBarState
@@ -360,6 +367,7 @@ struct NativeFeedRowContent {
       timeText: String,
       timeAccessibilityLabel: String,
       verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
       pronouns: String? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
       actionBarState: FeedActionBarState,
@@ -377,6 +385,7 @@ struct NativeFeedRowContent {
         timeText: timeText,
         timeAccessibilityLabel: timeAccessibilityLabel,
         verification: verification,
+        isAutomated: isAutomated,
         pronouns: pronouns,
         replyIndicator: replyIndicator,
         actionBarState: actionBarState,
@@ -433,6 +442,7 @@ struct NativeFeedRowContent {
     timeText: String,
     timeAccessibilityLabel: String,
     verification: VerificationBadgeKind?,
+    isAutomated: Bool = false,
     actionBarState: FeedActionBarState,
     metadataColor: UIColor,
     actionBarCounts: FeedActionBarCounts?,
@@ -456,6 +466,7 @@ struct NativeFeedRowContent {
     self.timeText = timeText
     self.timeAccessibilityLabel = timeAccessibilityLabel
     self.verification = verification
+    self.isAutomated = isAutomated
     self.actionBarState = actionBarState
     self.metadataColor = metadataColor
     self.actionBarCounts = actionBarCounts
@@ -479,6 +490,7 @@ struct NativeFeedRowContent {
     timeText: String,
     timeAccessibilityLabel: String,
     verification: VerificationBadgeKind?,
+    isAutomated: Bool = false,
     actionBarState: FeedActionBarState,
     metadataColor: UIColor,
     actionBarCounts: FeedActionBarCounts?,
@@ -501,6 +513,7 @@ struct NativeFeedRowContent {
       timeText: timeText,
       timeAccessibilityLabel: timeAccessibilityLabel,
       verification: verification,
+      isAutomated: isAutomated,
       actionBarState: actionBarState,
       metadataColor: metadataColor,
       actionBarCounts: actionBarCounts,

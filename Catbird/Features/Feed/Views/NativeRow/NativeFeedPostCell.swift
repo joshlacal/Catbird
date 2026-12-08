@@ -356,7 +356,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       content.layout, displayName: content.displayName, handle: content.handle, timeText: content.timeText,
       timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
       typography: typography, metadataColor: content.metadataColor, originX: 0, hideVerificationBadges: false,
-      pronouns: content.pronouns,
+      isAutomated: content.isAutomated, pronouns: content.pronouns,
       nameAttributedText: content.presentation?.nameAttributedText,
       handleAttributedText: content.presentation?.handleAttributedText,
       timeAttributedText: content.presentation?.timeAttributedText)

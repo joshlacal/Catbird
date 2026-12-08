@@ -13,6 +13,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private let avatarView = FeedPostAvatarView()
   private let nameLabel = UILabel()
   private let badgeView = UIImageView()
+  private var automationBadgeView: UIImageView?
+  private var automationBadgeSide: CGFloat = 0
   private let handleLabel = UILabel()
   private let timeLabel = UILabel()
   private let bodyLabel = UILabel()
@@ -179,6 +181,23 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       badgeView.isHidden = true
     }
 
+    if let automationBadgeFrame = layout.automationBadgeFrame, content.isAutomated {
+      let badge = ensureAutomationBadgeView()
+      if automationBadgeSide != automationBadgeFrame.height {
+        automationBadgeSide = automationBadgeFrame.height
+        badge.image = NativeRowSymbolCache.automationBadgeImage(side: automationBadgeFrame.height)
+      }
+      if badge.tintColor !== colors.metadata {
+        badge.tintColor = colors.metadata
+      }
+      if badge.frame != automationBadgeFrame {
+        badge.frame = automationBadgeFrame
+      }
+      if badge.isHidden { badge.isHidden = false }
+    } else if let badge = automationBadgeView, !badge.isHidden {
+      badge.isHidden = true
+    }
+
     if let handleFrame = layout.handleFrame {
       let resolvedHandleAttr = content.handleAttributedText ?? NSAttributedString(
         string: content.handle,
@@ -291,6 +310,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     let authorTitle = content.displayName.isEmpty ? content.handle : content.displayName
     accessibilityContainerView.configureAccessibility(
       authorTitle: authorTitle,
+      isAutomated: content.isAutomated,
       timeAccessibilityLabel: content.timeAccessibilityLabel,
       bodyText: content.bodyAttributedText?.string)
     let a11yFrame = CGRect(
@@ -330,6 +350,17 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     lastHasNestedMedia = false
     lastHasNestedExternal = false
     accessibilityElements = nil
+  }
+
+  private func ensureAutomationBadgeView() -> UIImageView {
+    if let automationBadgeView { return automationBadgeView }
+    let view = UIImageView()
+    view.contentMode = .scaleAspectFit
+    view.isAccessibilityElement = false
+    view.isHidden = true
+    addSubview(view)
+    automationBadgeView = view
+    return view
   }
 
   private func applyBorderColor() {
@@ -379,12 +410,16 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
 private final class QuoteCardAccessibilityElementView: UIView {
   var onActivate: (() -> Bool)?
   private var authorTitle: String?
+  private var isAutomated = false
   private var timeAccessibilityLabel: String?
   private var bodyText: String?
   private var cachedLabel: String?
 
-  func configureAccessibility(authorTitle: String, timeAccessibilityLabel: String, bodyText: String?) {
+  func configureAccessibility(
+    authorTitle: String, isAutomated: Bool = false, timeAccessibilityLabel: String, bodyText: String?
+  ) {
     self.authorTitle = authorTitle
+    self.isAutomated = isAutomated
     self.timeAccessibilityLabel = timeAccessibilityLabel
     self.bodyText = bodyText
     self.cachedLabel = nil
@@ -392,6 +427,7 @@ private final class QuoteCardAccessibilityElementView: UIView {
 
   func resetAccessibility() {
     authorTitle = nil
+    isAutomated = false
     timeAccessibilityLabel = nil
     bodyText = nil
     cachedLabel = nil
@@ -401,8 +437,9 @@ private final class QuoteCardAccessibilityElementView: UIView {
     get {
       if let cachedLabel { return cachedLabel }
       guard let authorTitle, let timeAccessibilityLabel else { return nil }
+      let attributedAuthor = isAutomated ? "\(authorTitle), \(AutomationBadge.accessibilityLabel)" : authorTitle
       let prefix = String(
-        localized: "Quoted post by \(authorTitle), \(timeAccessibilityLabel)",
+        localized: "Quoted post by \(attributedAuthor), \(timeAccessibilityLabel)",
         comment: "VoiceOver prefix for a quoted post card"
       )
       let resolved: String

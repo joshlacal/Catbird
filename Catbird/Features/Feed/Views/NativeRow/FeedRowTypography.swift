@@ -21,6 +21,50 @@ enum NativeRowSymbolCache {
 
   private static var byPointSize: [PointSizeKey: UIImage] = [:]
   private static var byFont: [FontKey: UIImage] = [:]
+  private static var automationBadges: [Int: UIImage] = [:]
+
+  /// Renders the monochrome `RobotHeadShape` (`VerificationBadgeView.swift`) as a template `UIImage`
+  /// cached once per half-point side length so automated-account rows stay pure UIKit.
+  static func automationBadgeImage(side: CGFloat) -> UIImage {
+    let resolvedSide = max(1, side)
+    let key = Int((resolvedSide * 2).rounded())
+    if let hit = automationBadges[key] { return hit }
+    let size = CGSize(width: resolvedSide, height: resolvedSide)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let rendered = renderer.image { context in
+      let cg = context.cgContext
+      func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+        CGRect(x: x * resolvedSide, y: y * resolvedSide, width: w * resolvedSide, height: h * resolvedSide)
+      }
+      let path = CGMutablePath()
+      path.addRoundedRect(
+        in: box(0.17, 0.30, 0.66, 0.58),
+        cornerWidth: resolvedSide * 0.12,
+        cornerHeight: resolvedSide * 0.12)
+      path.addRect(box(0.46, 0.17, 0.08, 0.13))
+      path.addEllipse(in: box(0.43, 0.03, 0.14, 0.14))
+      path.addRoundedRect(
+        in: box(0.04, 0.46, 0.13, 0.24),
+        cornerWidth: resolvedSide * 0.04,
+        cornerHeight: resolvedSide * 0.04)
+      path.addRoundedRect(
+        in: box(0.83, 0.46, 0.13, 0.24),
+        cornerWidth: resolvedSide * 0.04,
+        cornerHeight: resolvedSide * 0.04)
+      path.addEllipse(in: box(0.31, 0.47, 0.11, 0.11))
+      path.addEllipse(in: box(0.58, 0.47, 0.11, 0.11))
+      path.addRoundedRect(
+        in: box(0.35, 0.71, 0.30, 0.06),
+        cornerWidth: resolvedSide * 0.02,
+        cornerHeight: resolvedSide * 0.02)
+      cg.setFillColor(gray: 0, alpha: 1)
+      cg.addPath(path)
+      cg.fillPath(using: .evenOdd)
+    }.withRenderingMode(.alwaysTemplate)
+    if automationBadges.count >= 32 { automationBadges.removeAll(keepingCapacity: true) }
+    automationBadges[key] = rendered
+    return rendered
+  }
 
   static func image(systemName: String, pointSize: CGFloat) -> UIImage? {
     let key = PointSizeKey(name: systemName, pointSize: pointSize)
@@ -203,6 +247,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let separatorLineHeight: CGFloat
   /// The line height of a quote card header's "·" separator under `.textScale(.secondary)`.
   let quoteSeparatorLineHeight: CGFloat
+  /// Scaled square side length of `AutomationBadgeView` (`@ScaledMetric(13, relativeTo: .body)`).
+  let automationBadgeSide: CGFloat
   /// Changes whenever any input above changes; part of every layout cache key.
   let generationKey: Int
 
@@ -251,6 +297,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     optionsGlyphSize: CGSize,
     separatorLineHeight: CGFloat,
     quoteSeparatorLineHeight: CGFloat? = nil,
+    automationBadgeSide: CGFloat = 13,
     generationKey: Int,
     secondaryBodyResolved: SecondaryTextScaleFont.Resolved? = nil,
     quoteNameResolved: SecondaryTextScaleFont.Resolved? = nil,
@@ -325,6 +372,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       resolvedQuoteNameLine?.height(lines: 1) ?? resolvedQuoteName.font.lineHeight,
       resolvedQuoteMetaLine?.height(lines: 1) ?? resolvedQuoteMetadata.font.lineHeight)
     self.quoteHeaderHeight = max(quoteLineHeight, resolvedQuoteSepHeight)
+    self.automationBadgeSide = automationBadgeSide
     self.generationKey = generationKey
 
     let bodyPara = NSMutableParagraphStyle()
@@ -495,6 +543,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       && lhs.quoteSeparatorLineHeight == rhs.quoteSeparatorLineHeight
       && lhs.replyLineHeight == rhs.replyLineHeight
       && lhs.quoteHeaderHeight == rhs.quoteHeaderHeight
+      && lhs.automationBadgeSide == rhs.automationBadgeSide
   }
 
   /// `contentSize` is the feed's trait collection's, which `FontManager` caps at the app's Dynamic
@@ -551,6 +600,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       separatorLineHeight: Self.separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
       quoteSeparatorLineHeight: Self.quoteSeparatorLineHeight(
         contentSize: contentSize, lineHeightFactor: lineHeightFactor),
+      automationBadgeSide: Self.automationBadgeSide(contentSize: contentSize),
       generationKey: key,
       fontManager: fontManager)
     cache = resolved
@@ -594,6 +644,12 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       ?? secondary.lineHeight
   }
 
+  /// Scaled side length of `AutomationBadgeView` (`@ScaledMetric(wrappedValue: 13, relativeTo: .body)`).
+  static func automationBadgeSide(contentSize: UIContentSizeCategory) -> CGFloat {
+    let traits = UITraitCollection(preferredContentSizeCategory: contentSize)
+    return UIFontMetrics(forTextStyle: .body).scaledValue(for: 13, compatibleWith: traits)
+  }
+
   /// The size of the ellipsis glyph drawn with `optionsGlyphConfiguration(contentSize:)`.
   static func optionsGlyphSize(contentSize: UIContentSizeCategory) -> CGSize {
     UIImage(systemName: "ellipsis", withConfiguration: optionsGlyphConfiguration(contentSize: contentSize))?.size
@@ -628,6 +684,7 @@ extension FeedRowTypography {
       separatorLineHeight: Self.separatorLineHeight(contentSize: contentSize, lineHeightFactor: lineHeightFactor),
       quoteSeparatorLineHeight: Self.quoteSeparatorLineHeight(
         contentSize: contentSize, lineHeightFactor: lineHeightFactor),
+      automationBadgeSide: Self.automationBadgeSide(contentSize: contentSize),
       generationKey: generationKey,
       fontManager: fontManager)
   }

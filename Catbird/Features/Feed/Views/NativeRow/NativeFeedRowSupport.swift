@@ -87,6 +87,10 @@ extension NativeFeedRowSupport {
     let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
     var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
     let threadDisplayMode: String?
+    /// For 2-post `expanded` slices produced by `FeedTuner`, holds the 2 slice posts `[parent, child]`
+    /// so they render natively in `NativeFeedPostCell` with identical geometry to `FeedExpandedThread`.
+    let twoPostSliceParentBox: NativeFeedRowPostBox?
+    let twoPostSliceChildURI: ATProtocolURI?
     let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
@@ -95,6 +99,14 @@ extension NativeFeedRowSupport {
     init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
       threadDisplayMode = cached.threadDisplayMode
+      if cached.threadDisplayMode == "expanded",
+         let items = cached.sliceItems, items.count == 2 {
+        twoPostSliceParentBox = NativeFeedRowPostBox(items[0].post)
+        twoPostSliceChildURI = items[1].post.uri
+      } else {
+        twoPostSliceParentBox = nil
+        twoPostSliceChildURI = nil
+      }
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
       isSmartFilterPending = cached.isSmartFilterPending
@@ -148,10 +160,22 @@ extension NativeFeedRowSupport {
         return .hosted(.reason)
       }
     }
-    if let mode = entry.threadDisplayMode, mode == "expanded" || mode == "collapsed" {
-      return .hosted(.threadSlice)
+    if let mode = entry.threadDisplayMode {
+      if mode == "collapsed" {
+        return .hosted(.threadSlice)
+      }
+      if mode == "expanded" {
+        // 2-post expanded slices (`FeedTuner` parent + reply pair) render identically to a
+        // standard 2-post native reply row (`parentPost` with `replyIndicator == nil` + main post).
+        guard item.reason == nil,
+              let parentBox = entry.twoPostSliceParentBox,
+              entry.twoPostSliceChildURI == item.post.uri,
+              supportsParentPost(parentBox.post, settings: settings, policy: policy) else {
+          return .hosted(.threadSlice)
+        }
+      }
     }
-    if let reply = item.reply {
+    if entry.threadDisplayMode != "expanded", let reply = item.reply {
       if item.reason == nil {
         // Standard 2-post reply row (including optional grandparent "In reply to @handle" banner
         // on the parent post). Non-post or unsupported parents remain hosted.
@@ -195,9 +219,10 @@ extension NativeFeedRowSupport {
       parentModeration = PostModerationPresentation.make(
         post: parentPost, policy: policy, surface: .contentList, listFilterExemptDID: nil)
     } else {
-      // Without a policy, conservatively keep any labeled parent post hosted.
+      // Without a policy, conservatively keep any moderation-labeled parent post hosted
+      // (excluding self-declared "bot" labels, which render natively as an automation badge).
       if !(parentPost.labels ?? []).isEmpty
-          || !(parentPost.author.labels ?? []).isEmpty
+          || hasNonAutomationAuthorLabels(parentPost.author.labels, authorDID: parentPost.author.did)
           || !PostModerationPresentation.recordSelfLabelValues(parentPost.record).isEmpty {
         return false
       }
@@ -240,9 +265,6 @@ extension NativeFeedRowSupport {
       return .readingTime
     }
     if feedPost.tags?.isEmpty == false { return .tags }
-    if AutomationBadge.isSelfDeclared(labels: postView.author.labels, authorDID: postView.author.did) {
-      return .automated
-    }
     return nil
   }
 
@@ -346,9 +368,6 @@ extension NativeFeedRowSupport {
     if quoted.author.viewer?.muted == true { return false }
     if quoted.author.viewer?.blockedBy == true { return false }
     if BlockRelationship(viewer: quoted.author.viewer).direction != .unknown { return false }
-    if AutomationBadge.isSelfDeclared(labels: quoted.author.labels, authorDID: quoted.author.did) {
-      return false
-    }
     guard case .knownType(let value) = quoted.value, value is AppBskyFeedPost else {
       return false
     }
@@ -359,7 +378,8 @@ extension NativeFeedRowSupport {
         return false
       }
     } else {
-      if !(quoted.labels ?? []).isEmpty || !(quoted.author.labels ?? []).isEmpty
+      if !(quoted.labels ?? []).isEmpty
+          || hasNonAutomationAuthorLabels(quoted.author.labels, authorDID: quoted.author.did)
           || !PostModerationPresentation.recordSelfLabelValues(quoted.value).isEmpty {
         return false
       }
@@ -379,6 +399,15 @@ extension NativeFeedRowSupport {
   }
 
   // MARK: - Conditions
+
+  /// Whether `labels` contain any author label other than a self-declared automation `"bot"`
+  /// label (which renders natively as an automation badge rather than a moderation label).
+  private static func hasNonAutomationAuthorLabels(
+    _ labels: [ComAtprotoLabelDefs.Label]?,
+    authorDID: DID
+  ) -> Bool {
+    labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
+  }
 
   /// `Post` enriches facet features Petrel does not model (`blue.moji.richtext.facet`)
   /// into inline emoji images. `FeedPostTextBuilder` copies only link runs, so a

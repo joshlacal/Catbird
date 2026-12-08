@@ -64,6 +64,7 @@ final class NativeFeedRowCoordinator {
     let handleAttributedText: NSAttributedString
     /// `nil` for a blank display name and when badges are hidden, as on the hosted row.
     let verification: VerificationBadgeKind?
+    let isAutomated: Bool
     let pronouns: String?
     let pronounSize: CGSize?
     let replyIndicator: NativeFeedRowReplyIndicatorContent?
@@ -110,6 +111,7 @@ final class NativeFeedRowCoordinator {
       nameAttributedText: NSAttributedString,
       handleAttributedText: NSAttributedString,
       verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
       pronouns: String? = nil,
       pronounSize: CGSize? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
@@ -135,6 +137,7 @@ final class NativeFeedRowCoordinator {
       self.nameAttributedText = nameAttributedText
       self.handleAttributedText = handleAttributedText
       self.verification = verification
+      self.isAutomated = isAutomated
       self.pronouns = pronouns
       self.pronounSize = pronounSize
       self.replyIndicator = replyIndicator
@@ -162,6 +165,7 @@ final class NativeFeedRowCoordinator {
       nameAttributedText: NSAttributedString,
       handleAttributedText: NSAttributedString,
       verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
       pronouns: String? = nil,
       pronounSize: CGSize? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
@@ -180,7 +184,7 @@ final class NativeFeedRowCoordinator {
         authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,
         avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
         handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
-        verification: verification, pronouns: pronouns, pronounSize: pronounSize,
+        verification: verification, isAutomated: isAutomated, pronouns: pronouns, pronounSize: pronounSize,
         replyIndicator: replyIndicator, text: text, signature: signature, counts: counts,
         canCopyLink: canCopyLink, avatarURL: avatarURL, avatarRequest: avatarRequest, repost: repost, embed: embed,
         parentPost: parentPost)
@@ -200,6 +204,7 @@ final class NativeFeedRowCoordinator {
       let nameAttributedText: NSAttributedString
       let handleAttributedText: NSAttributedString
       let verification: VerificationBadgeKind?
+      let isAutomated: Bool
       let pronouns: String?
       let pronounSize: CGSize?
       let replyIndicator: NativeFeedRowReplyIndicatorContent?
@@ -222,6 +227,7 @@ final class NativeFeedRowCoordinator {
         nameAttributedText: NSAttributedString,
         handleAttributedText: NSAttributedString,
         verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
         pronouns: String? = nil,
         pronounSize: CGSize? = nil,
         replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
@@ -243,6 +249,7 @@ final class NativeFeedRowCoordinator {
         self.nameAttributedText = nameAttributedText
         self.handleAttributedText = handleAttributedText
         self.verification = verification
+        self.isAutomated = isAutomated
         self.pronouns = pronouns
         self.pronounSize = pronounSize
         self.replyIndicator = replyIndicator
@@ -266,6 +273,7 @@ final class NativeFeedRowCoordinator {
         nameAttributedText: NSAttributedString,
         handleAttributedText: NSAttributedString,
         verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
         pronouns: String? = nil,
         pronounSize: CGSize? = nil,
         replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
@@ -281,7 +289,7 @@ final class NativeFeedRowCoordinator {
           authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,
           avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
           handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
-          verification: verification, pronouns: pronouns, pronounSize: pronounSize,
+          verification: verification, isAutomated: isAutomated, pronouns: pronouns, pronounSize: pronounSize,
           replyIndicator: replyIndicator, text: text, counts: counts, canCopyLink: canCopyLink,
           avatarURL: avatarURL, avatarRequest: avatarRequest, embed: embed)
       }
@@ -310,6 +318,7 @@ final class NativeFeedRowCoordinator {
       let handle: String
       let indexedAt: Date
       let verification: VerificationBadgeKind?
+      let isAutomated: Bool
       let avatarURL: URL?
       let avatarRequest: ImageRequest?
       let nameAttributedText: NSAttributedString
@@ -504,6 +513,14 @@ final class NativeFeedRowCoordinator {
           models.refresh(post: post, displayed: displayedPost(uri: uri, fallback: post), appState: appState)
           break
         }
+        if cached.threadDisplayMode == "expanded",
+           itemBox.value.reason == nil,
+           let sliceItems = cached.sliceItems, sliceItems.count == 2,
+           sliceItems[0].post.uri.uriString() == uri, sliceItems[0].post.cid == models.cid {
+          let sliceParent = sliceItems[0].post
+          models.refresh(post: sliceParent, displayed: displayedPost(uri: uri, fallback: sliceParent), appState: appState)
+          break
+        }
         if case .appBskyFeedDefsPostView(let parentPost) = itemBox.value.reply?.parent,
            parentPost.uri.uriString() == uri, parentPost.cid == models.cid {
           models.refresh(post: parentPost, displayed: displayedPost(uri: uri, fallback: parentPost), appState: appState)
@@ -672,6 +689,7 @@ final class NativeFeedRowCoordinator {
         timeText: pTime.text,
         timeAccessibilityLabel: pTime.accessibilityLabel,
         verification: parent.verification,
+        isAutomated: parent.isAutomated,
         pronouns: parent.pronouns,
         replyIndicator: parent.replyIndicator,
         actionBarState: parentBar.state,
@@ -695,7 +713,7 @@ final class NativeFeedRowCoordinator {
       postBox: row.postBox, postID: row.postID, hasAppliedShadow: mainBar.hasShadow,
       layout: layout, text: row.text, displayName: row.displayName, handle: row.handle,
       timeText: time.text, timeAccessibilityLabel: time.accessibilityLabel,
-      verification: row.verification,
+      verification: row.verification, isAutomated: row.isAutomated,
       actionBarState: mainBar.state,
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
       repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
@@ -761,6 +779,7 @@ final class NativeFeedRowCoordinator {
       timeText: time.text,
       timeAccessibilityLabel: time.accessibilityLabel,
       verification: quote.verification,
+      isAutomated: quote.isAutomated,
       avatarURL: quote.avatarURL,
       avatarRequest: quote.avatarRequest,
       avatarRequestScale: scale,
@@ -823,6 +842,7 @@ final class NativeFeedRowCoordinator {
         handle: parent.handle,
         timeText: pTime,
         verificationSymbol: parent.verification?.symbolName,
+        isAutomated: parent.isAutomated,
         pronounSize: parent.pronounSize,
         hasReplyIndicator: parent.replyIndicator != nil,
         text: parent.text,
@@ -830,7 +850,8 @@ final class NativeFeedRowCoordinator {
     }
     return FeedRowLayoutInput(
       postID: row.postID, width: width, typography: settings.typography, displayName: row.displayName,
-      handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName, text: row.text,
+      handle: row.handle, timeText: timeText, verificationSymbol: row.verification?.symbolName,
+      isAutomated: row.isAutomated, text: row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
       displayScale: settings.displayScale, pronounSize: row.pronounSize,
       hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
@@ -863,6 +884,7 @@ final class NativeFeedRowCoordinator {
         handle: quote.handle,
         timeText: qTime,
         verificationSymbol: quote.verification?.symbolName,
+        isAutomated: quote.isAutomated,
         text: quote.bodyAttributedText,
         mediaAspectRatio: quote.images?.aspectRatio,
         mediaCount: quote.images?.images.count ?? 0,
@@ -877,6 +899,7 @@ final class NativeFeedRowCoordinator {
           handle: quote.handle,
           timeText: qTime,
           verificationSymbol: quote.verification?.symbolName,
+          isAutomated: quote.isAutomated,
           text: quote.bodyAttributedText,
           mediaAspectRatio: quote.images?.aspectRatio,
           mediaCount: quote.images?.images.count ?? 0,
@@ -1184,6 +1207,12 @@ final class NativeFeedRowCoordinator {
       return (fallback, false)
     }
     if currentBox.value.post.uri == fallback.uri { return (currentBox.value.post, false) }
+    if cached.threadDisplayMode == "expanded",
+       currentBox.value.reason == nil,
+       let sliceItems = cached.sliceItems, sliceItems.count == 2,
+       sliceItems[0].post.uri == fallback.uri {
+      return (sliceItems[0].post, true)
+    }
     if case .appBskyFeedDefsPostView(let parentPost) = currentBox.value.reply?.parent,
        parentPost.uri == fallback.uri {
       return (parentPost, true)
@@ -1325,7 +1354,11 @@ final class NativeFeedRowCoordinator {
     guard let cached = posts[postID], let itemBox = try? cached.feedViewPostBox else { return false }
     let matchesMain = itemBox.value.post == source
     let matchesParent: Bool
-    if case .appBskyFeedDefsPostView(let parentPost) = itemBox.value.reply?.parent {
+    if cached.threadDisplayMode == "expanded",
+       itemBox.value.reason == nil,
+       let sliceItems = cached.sliceItems, sliceItems.count == 2 {
+      matchesParent = sliceItems[0].post == source
+    } else if case .appBskyFeedDefsPostView(let parentPost) = itemBox.value.reply?.parent {
       matchesParent = parentPost == source
     } else {
       matchesParent = false
@@ -1460,7 +1493,15 @@ final class NativeFeedRowCoordinator {
       item.post, feedPost: feedPost, replyTarget: repostedParentAuthor, settings: settings)
 
     let preparedParent: Row.PreparedParentPost?
-    if item.reason == nil,
+    if entry.threadDisplayMode == "expanded",
+       item.reason == nil,
+       let sliceParentBox = entry.twoPostSliceParentBox,
+       case .knownType(let parentRecord) = sliceParentBox.post.record,
+       let parentFeedPost = parentRecord as? AppBskyFeedPost {
+      // Mirrors FeedExpandedThread: 2-post consolidated slices omit grandparentAuthor banner.
+      preparedParent = preparePost(
+        sliceParentBox.post, feedPost: parentFeedPost, replyTarget: nil, settings: settings)
+    } else if item.reason == nil,
        let reply = item.reply,
        case .appBskyFeedDefsPostView(let parentPost) = reply.parent,
        case .knownType(let parentRecord) = parentPost.record,
@@ -1514,7 +1555,8 @@ final class NativeFeedRowCoordinator {
       createdAt: mainPrepared.createdAt, displayName: mainPrepared.displayName,
       handle: mainPrepared.handle, nameAttributedText: mainPrepared.nameAttributedText,
       handleAttributedText: mainPrepared.handleAttributedText,
-      verification: mainPrepared.verification, pronouns: mainPrepared.pronouns, pronounSize: mainPrepared.pronounSize,
+      verification: mainPrepared.verification, isAutomated: mainPrepared.isAutomated,
+      pronouns: mainPrepared.pronouns, pronounSize: mainPrepared.pronounSize,
       replyIndicator: mainPrepared.replyIndicator, text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
@@ -1569,6 +1611,7 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: handleAttributedText,
       verification: isBlank
         ? nil : VerificationBadge.kind(for: author.verification, did: author.did, hideBadges: settings.hideBadges),
+      isAutomated: AutomationBadge.isSelfDeclared(labels: author.labels, authorDID: author.did),
       pronouns: resolvedPronouns, pronounSize: resolvedPronounSize,
       replyIndicator: replyIndicator,
       text: text,
@@ -1756,6 +1799,7 @@ final class NativeFeedRowCoordinator {
       handle: handle,
       indexedAt: quoted.indexedAt.date,
       verification: verification,
+      isAutomated: AutomationBadge.isSelfDeclared(labels: author.labels, authorDID: author.did),
       avatarURL: quoteAvatarURL,
       avatarRequest: quoteAvatarRequest,
       nameAttributedText: nameAttributedText,

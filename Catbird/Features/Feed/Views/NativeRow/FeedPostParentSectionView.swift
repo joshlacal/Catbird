@@ -197,12 +197,13 @@ final class FeedPostParentSectionView: UIView {
     avatarView.onTap = avatarTapHandler
 
     headerView.configure(
-      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, pronounsFrame: layout.pronounsFrame,
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame,
+      automationBadgeFrame: layout.automationBadgeFrame, pronounsFrame: layout.pronounsFrame,
       handleFrame: layout.handleFrame, timeFrame: layout.timeFrame, displayName: content.displayName,
       handle: content.handle, timeText: content.timeText,
       timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
-      pronouns: content.pronouns, typography: typography, metadataColor: metadataColor,
-      origin: origin, hideVerificationBadges: false,
+      isAutomated: content.isAutomated, pronouns: content.pronouns, typography: typography,
+      metadataColor: metadataColor, origin: origin, hideVerificationBadges: false,
       nameAttributedText: content.presentation?.nameAttributedText,
       handleAttributedText: content.presentation?.handleAttributedText,
       timeAttributedText: content.presentation?.timeAttributedText)

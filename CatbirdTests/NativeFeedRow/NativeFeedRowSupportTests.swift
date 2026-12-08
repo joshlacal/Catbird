@@ -235,7 +235,7 @@ struct NativeFeedRowSupportTests {
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)
-    #expect(classify(botParent) == .hosted(.replyContext))
+    #expect(classify(botParent) == .native)
   }
 
   @Test("Standard reposts and reposted replies render natively")
@@ -469,10 +469,10 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .native)
   }
 
-  @Test("Self-declared automated accounts are hosted")
-  func automatedHosts() throws {
+  @Test("Self-declared automated accounts render natively")
+  func automatedAreNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], selfDeclaredBot: true)
-    #expect(classify(post) == .hosted(.automated))
+    #expect(classify(post) == .native)
   }
 }
 #endif
