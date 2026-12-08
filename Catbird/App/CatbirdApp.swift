@@ -1897,17 +1897,37 @@ private extension CatbirdApp {
   }
 
   /// Picks up where the static launch screen leaves off: the same 250pt
-  /// bird, centered on the system background, now as the live 3D spinner,
-  /// with a caption below it.
+  /// bird, centered on the system background, upgrading to the live 3D
+  /// spinner only if startup stays on the loading screen past initial frame
+  /// rendering so authenticated cold launches skip RealityKit/Metal boot.
   struct LoadingView: View {
+    @State private var showLiveBird = false
+
     var body: some View {
-      BirdSpinner(size: LaunchScreen.birdSize)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { LaunchScreenCaption() }
-        // The launch screen centres its image on the whole screen, not the
-        // safe area; do the same, or the bird drops 14pt on the hand-off.
-        .ignoresSafeArea()
-        .background(Color.systemBackground)
+      Group {
+        if showLiveBird {
+          BirdSpinner(size: LaunchScreen.birdSize)
+        } else {
+          Image("LaunchIcon")
+            .resizable()
+            .scaledToFit()
+            .frame(width: LaunchScreen.birdSize, height: LaunchScreen.birdSize)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Loading", comment: "Accessibility label for the launch loading screen."))
+            .accessibilityAddTraits(.updatesFrequently)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .overlay { LaunchScreenCaption() }
+      // The launch screen centres its image on the whole screen, not the
+      // safe area; do the same, or the bird drops 14pt on the hand-off.
+      .ignoresSafeArea()
+      .background(Color.systemBackground)
+      .task {
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        showLiveBird = true
+      }
     }
   }
 

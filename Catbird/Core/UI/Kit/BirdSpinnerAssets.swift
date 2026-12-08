@@ -31,6 +31,40 @@ enum BirdSpinnerAssets {
   /// Name of the beak's entity in the model.
   static let beakName = "Beak"
 
+  /// Starts loading the 3D model and both studio IBL environments concurrently
+  /// so their off-main work overlaps instead of serializing across awaits.
+  /// Settles all three tasks before rethrowing so failed sibling tasks are cleared
+  /// on the first failure instead of burning extra install retry attempts.
+  static func loadInstallResources() async throws -> (
+    bird: Entity,
+    studio: EnvironmentResource,
+    beak: EnvironmentResource
+  ) {
+    if templateTask == nil {
+      templateTask = Task { try await loadTemplate() }
+    }
+    if environmentTask == nil {
+      environmentTask = Task { try await BirdSpinnerLighting.makeEnvironment() }
+    }
+    if beakEnvironmentTask == nil {
+      beakEnvironmentTask = Task { try await BirdSpinnerLighting.makeEnvironment(look: .beak) }
+    }
+
+    var firstError: Error?
+    var loadedBird: Entity?
+    var loadedStudio: EnvironmentResource?
+    var loadedBeak: EnvironmentResource?
+
+    do { loadedBird = try await makeBird() } catch { firstError = firstError ?? error }
+    do { loadedStudio = try await studioEnvironment() } catch { firstError = firstError ?? error }
+    do { loadedBeak = try await beakEnvironment() } catch { firstError = firstError ?? error }
+
+    guard let loadedBird, let loadedStudio, let loadedBeak else {
+      throw firstError ?? CocoaError(.featureUnsupported)
+    }
+    return (loadedBird, loadedStudio, loadedBeak)
+  }
+
   /// A fresh clone of the bird, normalised to 1 unit tall, centred on the
   /// origin, Y up, beak toward +Z.
   static func makeBird() async throws -> Entity {

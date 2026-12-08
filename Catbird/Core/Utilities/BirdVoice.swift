@@ -60,6 +60,7 @@ enum BirdVoice {
 
   private static let logger = Logger(subsystem: "blue.catbird", category: "BirdVoice")
   private static var soundIDs: [Sound: SystemSoundID] = [:]
+  private static var prepareTask: Task<Void, Never>?
   private static var throttle = BirdVoiceThrottle()
   private static var lastPeep: Sound?
 
@@ -87,10 +88,37 @@ enum BirdVoice {
     return next
   }
 
-  /// Loads every sound ahead of the first play so the first peep is not late.
+  /// Loads every sound ahead of the first play on a background task so the first
+  /// peep is not late without blocking the main actor on AudioToolbox file I/O.
   static func prepare() {
-    guard isEnabled else { return }
-    for sound in Sound.allCases { _ = soundID(for: sound) }
+    guard isEnabled, prepareTask == nil else { return }
+    let entries: [(Sound, URL)] = Sound.allCases.compactMap { sound in
+      guard soundIDs[sound] == nil, let url = sound.url else { return nil }
+      return (sound, url)
+    }
+    guard !entries.isEmpty else { return }
+    prepareTask = Task.detached(priority: .utility) {
+      var loaded: [(Sound, SystemSoundID)] = []
+      loaded.reserveCapacity(entries.count)
+      for (sound, url) in entries {
+        var soundID: SystemSoundID = 0
+        let status = AudioServicesCreateSystemSoundID(url as CFURL, &soundID)
+        if status == kAudioServicesNoError {
+          loaded.append((sound, soundID))
+        }
+      }
+      let results = loaded
+      await MainActor.run {
+        Self.prepareTask = nil
+        for (sound, soundID) in results {
+          if Self.soundIDs[sound] == nil {
+            Self.soundIDs[sound] = soundID
+          } else {
+            AudioServicesDisposeSystemSoundID(soundID)
+          }
+        }
+      }
+    }
   }
 
   // MARK: - Internals

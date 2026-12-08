@@ -450,9 +450,10 @@ final class BirdSpinnerMotion {
     do {
       // Require BOTH the model AND its studio IBL environments to succeed so we
       // never fade out `LaunchIcon` over an unlit/black or missing 3D bird.
-      loadedBird = try await BirdSpinnerAssets.makeBird()
-      studioEnv = try await BirdSpinnerAssets.studioEnvironment()
-      beakEnv = try await BirdSpinnerAssets.beakEnvironment()
+      let resources = try await BirdSpinnerAssets.loadInstallResources()
+      loadedBird = resources.bird
+      studioEnv = resources.studio
+      beakEnv = resources.beak
     } catch {
       Self.logger.error("BirdSpinner install deferred: \(error.localizedDescription, privacy: .public)")
       onInstallFailed?()

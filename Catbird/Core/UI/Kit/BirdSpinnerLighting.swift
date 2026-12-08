@@ -170,6 +170,9 @@ enum BirdSpinnerLighting {
 
   @MainActor
   static func makeEnvironment(look: Look = .body) async throws -> EnvironmentResource {
-    try await EnvironmentResource(equirectangular: makeImage(look: look), withName: look.name)
+    let image = try await Task.detached(priority: .userInitiated) {
+      try Self.makeImage(look: look)
+    }.value
+    return try await EnvironmentResource(equirectangular: image, withName: look.name)
   }
 }
