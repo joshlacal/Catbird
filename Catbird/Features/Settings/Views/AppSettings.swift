@@ -1327,7 +1327,8 @@ import AppKit
         themeManager.applyTheme(
             theme: themeSettings.theme,
             darkThemeMode: themeSettings.darkThemeMode,
-            accentColor: savedAccentColor
+            accentColor: savedAccentColor,
+            isInitialBootstrap: true
         )
 
         // Keep the legacy global backup aligned with the active account so early launch
@@ -1375,7 +1376,7 @@ import AppKit
         
         logger.info("Applying initial font and accessibility settings: style=\(currentSettings.fontStyle), size=\(currentSettings.fontSize), spacing=\(currentSettings.lineSpacing), bold=\(currentSettings.boldText), contrast=\(currentSettings.increaseContrast), scale=\(currentSettings.displayScale)")
         
-        fontManager.applyAllFontSettings(from: currentSettings)
+        fontManager.applyAllFontSettings(from: currentSettings, notify: false)
     }
 }
 

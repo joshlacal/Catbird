@@ -105,9 +105,16 @@ enum NavigationFontConfig {
 
     /// Creates the custom large title font with Core Text variations and FontManager integration
     static func createLargeTitleFont(fontManager: FontManager) -> UIFont {
-        // Check cache validity first to avoid expensive Core Text operations
-        if isCacheValid(for: fontManager), let cached = cachedLargeTitleFont {
-            return cached
+        // Check cache validity first to avoid expensive Core Text operations.
+        // Clear BOTH cached fonts on mismatch so updating validation in one getter
+        // can never leave the sibling font stale for the rest of the session.
+        if isCacheValid(for: fontManager) {
+            if let cached = cachedLargeTitleFont {
+                return cached
+            }
+        } else {
+            cachedTitleFont = nil
+            cachedLargeTitleFont = nil
         }
 
         let baseLargeTitleSize = largeTitleBaseSize
@@ -167,9 +174,16 @@ enum NavigationFontConfig {
     
     /// Creates the custom title font with Core Text variations and FontManager integration
     static func createTitleFont(fontManager: FontManager) -> UIFont {
-        // Check cache validity first to avoid expensive Core Text operations
-        if isCacheValid(for: fontManager), let cached = cachedTitleFont {
-            return cached
+        // Check cache validity first to avoid expensive Core Text operations.
+        // Clear BOTH cached fonts on mismatch so updating validation in one getter
+        // can never leave the sibling font stale for the rest of the session.
+        if isCacheValid(for: fontManager) {
+            if let cached = cachedTitleFont {
+                return cached
+            }
+        } else {
+            cachedTitleFont = nil
+            cachedLargeTitleFont = nil
         }
 
         let baseTitleSize: CGFloat = 17
