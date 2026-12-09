@@ -28,6 +28,10 @@ struct ProfileHeader: View {
 
     private static let bioLinkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private static let bioHandleRegex = try? NSRegularExpression(pattern: "(?<![\\w@])@[A-Za-z0-9][A-Za-z0-9.-]*", options: [.caseInsensitive])
+
+    static func validatedWebsiteURL(from rawWebsite: String?) -> URL? {
+        URLSchemePolicy.validatedWebURL(from: rawWebsite)
+    }
     /// What the Follow button shows. It flips on tap; `viewModel.followWrites` keeps it from
     /// flipping back while the write and the AppView catch up.
     @State private var localIsFollowing = false
@@ -739,15 +743,14 @@ struct ProfileHeader: View {
             }
 
             // Website
-            if let website = profile.website {
-                let urlString = website.uriString()
+            if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
+                let urlString = websiteURL.absoluteString
                 Button {
-                    if let url = URL(string: urlString) {
-                        #if os(iOS)
-                        UIApplication.shared.open(url)
-                        #elseif os(macOS)
-                        NSWorkspace.shared.open(url)
-                        #endif
+                    switch sceneContext.urlHandler.outcome(for: websiteURL) {
+                    case .openInSystem:
+                        PlatformApplication.open(websiteURL)
+                    case .handled, .discarded:
+                        break
                     }
                 } label: {
                     HStack(spacing: 4) {

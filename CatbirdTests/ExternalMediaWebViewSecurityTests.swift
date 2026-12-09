@@ -114,4 +114,89 @@ struct ExternalMediaWebViewSecurityTests {
     #expect(bandcampEmbed.host == "bandcamp.com")
     #expect(bandcampEmbed.absoluteString.contains("EmbeddedPlayer/url="))
   }
+
+  // MARK: - URLSchemePolicy & WebView/ProfileHeader scheme enforcement (Stitch a3983055 / f229c1ba)
+
+  @Test("URLSchemePolicy.isValidatedWebURL accepts http/https with host and rejects unsafe or oversized URLs")
+  func urlSchemePolicyValidatedWebURL() throws {
+    #expect(URLSchemePolicy.isValidatedWebURL(try #require(URL(string: "https://example.com/path?a=1"))))
+    #expect(URLSchemePolicy.isValidatedWebURL(try #require(URL(string: "HTTP://example.com:8080/ok"))))
+
+    let disallowed = [
+      "https:///missing-host",
+      "catbird://oauth/callback?code=123",
+      "blue.catbird://e2e/reset",
+      "bluesky://profile/alice.bsky.social",
+      "tel:+15551234567",
+      "mailto:user@example.com",
+      "sms:+15551234567",
+      "file:///etc/passwd",
+      "smb://fileserver/share",
+      "javascript:alert(1)",
+      "data:text/html,<h1>x</h1>",
+      "about:blank"
+    ]
+    for raw in disallowed {
+      let url = try #require(URL(string: raw))
+      #expect(!URLSchemePolicy.isValidatedWebURL(url), "Expected \(raw) to be rejected")
+    }
+
+    let oversized = "https://example.com/" + String(repeating: "a", count: URLSchemePolicy.maxWebURLLength)
+    #expect(URLSchemePolicy.validatedWebURL(from: oversized) == nil)
+  }
+
+  @Test("ExternalMediaWebView navigation policy cancels all disallowed schemes across frame, link, popup, and error taps", arguments: [
+    "catbird://oauth/callback?code=1",
+    "blue.catbird://e2e/cmd",
+    "bluesky://profile/alice.bsky.social",
+    "tel:+15551234567",
+    "mailto:test@example.com",
+    "sms:+15551234567",
+    "file:///tmp/secret",
+    "smb://nas/share",
+    "javascript:alert(1)",
+    "data:text/html,hi"
+  ])
+  func webViewNavigationCancelsDisallowedSchemes(_ raw: String) throws {
+    let url = try #require(URL(string: raw))
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: url, isMainFrame: true, navigationType: .other) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: url, isMainFrame: false, navigationType: .other) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: url, isMainFrame: true, navigationType: .linkActivated) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: url, isMainFrame: false, navigationType: .linkActivated) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.decidePopup(url: url) == .cancel)
+    #expect(!ExternalMediaWebViewNavigationPolicy.shouldOpenErrorFallbackURL(url))
+  }
+
+  @Test("ExternalMediaWebView navigation policy allows web/about frames and opens validated links/popups externally")
+  func webViewNavigationAllowsValidWebAndAboutFrames() throws {
+    let httpsURL = try #require(URL(string: "https://www.youtube.com/embed/dQw4w9WgXcQ"))
+    let httpURL = try #require(URL(string: "http://example.com/article"))
+    let aboutBlank = try #require(URL(string: "about:blank"))
+    let aboutSrcdoc = try #require(URL(string: "about:srcdoc"))
+
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: httpsURL, isMainFrame: true, navigationType: .other) == .allowInWebView)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: httpURL, isMainFrame: false, navigationType: .other) == .allowInWebView)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: aboutBlank, isMainFrame: true, navigationType: .other) == .allowInWebView)
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: aboutSrcdoc, isMainFrame: false, navigationType: .other) == .allowInWebView)
+
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: httpsURL, isMainFrame: true, navigationType: .linkActivated) == .openInSystemBrowser(httpsURL))
+    #expect(ExternalMediaWebViewNavigationPolicy.decideNavigation(url: aboutBlank, isMainFrame: true, navigationType: .linkActivated) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.decidePopup(url: httpsURL) == .openInSystemBrowser(httpsURL))
+    #expect(ExternalMediaWebViewNavigationPolicy.decidePopup(url: aboutBlank) == .cancel)
+    #expect(ExternalMediaWebViewNavigationPolicy.shouldOpenErrorFallbackURL(httpsURL))
+    #expect(!ExternalMediaWebViewNavigationPolicy.shouldOpenErrorFallbackURL(aboutBlank))
+  }
+
+  @Test("ProfileHeader rejects non-web website schemes and accepts valid web URLs")
+  func profileHeaderWebsiteValidation() {
+    #expect(ProfileHeader.validatedWebsiteURL(from: "https://catbird.blue")?.absoluteString == "https://catbird.blue")
+    #expect(ProfileHeader.validatedWebsiteURL(from: "http://example.com/about")?.absoluteString == "http://example.com/about")
+    #expect(ProfileHeader.validatedWebsiteURL(from: "catbird://oauth/callback") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: "bluesky://profile/alice.bsky.social") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: "tel:+15551234567") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: "javascript:alert(1)") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: "file:///etc/passwd") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: "") == nil)
+    #expect(ProfileHeader.validatedWebsiteURL(from: nil) == nil)
+  }
 }

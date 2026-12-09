@@ -143,6 +143,49 @@ extension ExternalMediaWebView: NSViewRepresentable {
 }
 #endif
 
+// MARK: - Navigation Policy
+
+enum ExternalMediaWebViewNavigationDecision: Equatable, Sendable {
+    case allowInWebView
+    case openInSystemBrowser(URL)
+    case cancel
+}
+
+enum ExternalMediaWebViewNavigationPolicy {
+    static func isAllowedInWebViewURL(_ url: URL) -> Bool {
+        if URLSchemePolicy.isValidatedWebURL(url) {
+            return true
+        }
+        let normalized = url.absoluteString.lowercased()
+        return normalized == "about:blank" || normalized == "about:srcdoc"
+    }
+
+    static func decideNavigation(
+        url: URL?,
+        isMainFrame: Bool,
+        navigationType: WKNavigationType
+    ) -> ExternalMediaWebViewNavigationDecision {
+        guard let url else { return .cancel }
+        if navigationType == .linkActivated {
+            return URLSchemePolicy.isValidatedWebURL(url) ? .openInSystemBrowser(url) : .cancel
+        }
+        // Main-frame and subframe loads are restricted to validated web URLs and inline about frames.
+        _ = isMainFrame
+        return isAllowedInWebViewURL(url) ? .allowInWebView : .cancel
+    }
+
+    static func decidePopup(url: URL?) -> ExternalMediaWebViewNavigationDecision {
+        guard let url, URLSchemePolicy.isValidatedWebURL(url) else {
+            return .cancel
+        }
+        return .openInSystemBrowser(url)
+    }
+
+    static func shouldOpenErrorFallbackURL(_ url: URL) -> Bool {
+        URLSchemePolicy.isValidatedWebURL(url)
+    }
+}
+
 // MARK: - Coordinator
 
 extension ExternalMediaWebView {
@@ -183,38 +226,31 @@ extension ExternalMediaWebView {
         }
         
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            // Allow all embed content and user interactions within the frame
-            if navigationAction.targetFrame?.isMainFrame == false {
-                // Always allow iframe content (embeds)
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            let decision = ExternalMediaWebViewNavigationPolicy.decideNavigation(
+                url: navigationAction.request.url,
+                isMainFrame: isMainFrame,
+                navigationType: navigationAction.navigationType
+            )
+            switch decision {
+            case .allowInWebView:
                 decisionHandler(.allow)
-            } else if navigationAction.navigationType == .other {
-                // Allow initial load and programmatic navigation
-                decisionHandler(.allow)
-            } else if navigationAction.navigationType == .linkActivated {
-                // Handle external link clicks by opening in Safari
-                if let url = navigationAction.request.url {
-                    #if os(iOS)
-                    UIApplication.shared.open(url)
-                    #elseif os(macOS)
-                    NSWorkspace.shared.open(url)
-                    #endif
-                }
+            case .openInSystemBrowser(let url):
+                // Open directly in the system browser, bypassing URLHandler so untrusted embeds
+                // cannot trigger OAuth callbacks or internal ExternalURLIntent deep links.
+                PlatformApplication.open(url)
                 decisionHandler(.cancel)
-            } else {
-                // Allow other types of navigation (like user interactions within embeds)
-                decisionHandler(.allow)
+            case .cancel:
+                decisionHandler(.cancel)
             }
         }
         
         // Handle popup windows (some embeds need this)
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            // Open popup content in Safari instead
-            if let url = navigationAction.request.url {
-                #if os(iOS)
-                UIApplication.shared.open(url)
-                #elseif os(macOS)
-                NSWorkspace.shared.open(url)
-                #endif
+            if case .openInSystemBrowser(let url) = ExternalMediaWebViewNavigationPolicy.decidePopup(
+                url: navigationAction.request.url
+            ) {
+                PlatformApplication.open(url)
             }
             return nil
         }
@@ -560,11 +596,8 @@ struct EmbeddedMediaWebView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.gray.opacity(0.1))
         .onTapGesture {
-            #if os(iOS)
-            UIApplication.shared.open(url)
-            #elseif os(macOS)
-            NSWorkspace.shared.open(url)
-            #endif
+            guard ExternalMediaWebViewNavigationPolicy.shouldOpenErrorFallbackURL(url) else { return }
+            PlatformApplication.open(url)
         }
     }
 }
@@ -610,14 +643,8 @@ enum ExternalMediaType: Equatable {
     }
 
     static func isAllowedWebMediaURL(_ url: URL, matchingDomain domain: String? = nil) -> Bool {
-        guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(),
-              !host.isEmpty else {
-            return false
-        }
-        let raw = url.absoluteString
-        guard !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+        guard URLSchemePolicy.isValidatedWebURL(url),
+              let host = url.host?.lowercased() else {
             return false
         }
         if let domain {
