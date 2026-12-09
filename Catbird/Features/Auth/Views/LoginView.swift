@@ -55,7 +55,7 @@ struct LoginView: View {
     
     // MARK: - State
     @State private var handle = ""
-    /// The address typed for "Another Provider" on the create-account step.
+    /// The address typed for "Another Account Host" on the create-account step.
     @State private var pdsURL = ""
     /// Where a new account will be created. Bluesky is preselected.
     @State private var providerChoice: AccountProviderChoice = .featured(.bluesky)
@@ -280,7 +280,7 @@ struct LoginView: View {
                             signupProviderSection(geometry: geometry)
                         }
 
-                        // Provider address field (when "Another Provider" is chosen)
+                        // Account host address field (when "Another Account Host" is chosen)
                         if authMode == .advanced {
                             advancedPDSField(geometry: geometry)
                         }
@@ -916,7 +916,7 @@ struct LoginView: View {
         }
     }
 
-    /// The provider choices on the create-account step. Choosing "Another Provider"
+    /// The provider choices on the create-account step. Choosing "Another Account Host"
     /// reveals the address field below them.
     private func signupProviderSection(geometry: GeometryProxy) -> some View {
         AccountProviderPicker(selection: providerSelection, isDisabled: isLoggingIn)
@@ -1042,16 +1042,18 @@ struct LoginView: View {
     // MARK: - View Functions
     
     private func advancedPDSField(geometry: GeometryProxy) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             Group {
 #if os(iOS)
                 ValidatingTextField(
                     text: $pdsURL,
-                    prompt: String(localized: "Provider address, like https://bsky.social", comment: "Placeholder in custom PDS server address text field."),
+                    prompt: String(localized: "Host address, like https://bsky.social", comment: "Placeholder in custom account host address text field."),
                     icon: "link",
-                    label: String(localized: "Server Address", comment: "Accessibility label for custom PDS server address text field."),
+                    label: String(localized: "Host Address", comment: "Accessibility label for custom account host address text field."),
                     validationError: validationError,
                     isDisabled: isLoggingIn,
+                    shape: .rounded(.xl),
+                    elevation: .raised,
                     keyboardType: .URL,
                     textContentType: .URL,
                     submitLabel: .go,
@@ -1062,11 +1064,13 @@ struct LoginView: View {
 #elseif os(macOS)
                 ValidatingTextField(
                     text: $pdsURL,
-                    prompt: String(localized: "Provider address, like https://bsky.social", comment: "Placeholder in custom PDS server address text field."),
+                    prompt: String(localized: "Host address, like https://bsky.social", comment: "Placeholder in custom account host address text field."),
                     icon: "link",
-                    label: String(localized: "Server Address", comment: "Accessibility label for custom PDS server address text field."),
+                    label: String(localized: "Host Address", comment: "Accessibility label for custom account host address text field."),
                     validationError: validationError,
                     isDisabled: isLoggingIn,
+                    shape: .rounded(.xl),
+                    elevation: .raised,
                     submitLabel: .go,
                     onSubmit: {
                         handleAdvancedSignup()

@@ -2,8 +2,10 @@
 //  CatbirdTextField.swift
 //  Catbird
 //
-//  Single-line text input and search field aligned with docs/brand/08-components/text-field.md.
-//  Features continuous Radius.sm corners, CatbirdTheme surfaces/borders, animated focus ring,
+//  Single-line text input and search field aligned with Catbird design tokens.
+//  Features smooth continuous rounding (Radius.lg default, configurable up to Radius.xl /
+//  Radius.capsule for concentric hero contexts), ControlHeight.lg presence with generous
+//  Space.lg x Space.md padding, CatbirdTheme elevated surfaces/borders, animated focus ring,
 //  inline semantic danger validation message, and >=44pt clear button hit target.
 //
 
@@ -11,6 +13,14 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
+
+/// Corner silhouette for `CatbirdTextField`.
+/// Defaults to `.rounded(.lg)` (16pt continuous squircle) and supports `.rounded(.xl)`
+/// or `.capsule` to stay concentric with rounded glass cards and capsule CTAs.
+enum CatbirdTextFieldShape: Equatable, Sendable {
+  case rounded(Radius)
+  case capsule
+}
 
 struct CatbirdTextField: View {
   @Binding var text: String
@@ -22,6 +32,8 @@ struct CatbirdTextField: View {
   var isDisabled: Bool
   var isSecure: Bool
   var autocorrectionDisabled: Bool
+  var shape: CatbirdTextFieldShape
+  var elevation: Elevation
   #if os(iOS)
   var keyboardType: UIKeyboardType
   var textContentType: UITextContentType?
@@ -47,6 +59,8 @@ struct CatbirdTextField: View {
     isDisabled: Bool = false,
     isSecure: Bool = false,
     autocorrectionDisabled: Bool = false,
+    shape: CatbirdTextFieldShape = .rounded(.lg),
+    elevation: Elevation = .flat,
     keyboardType: UIKeyboardType = .default,
     textContentType: UITextContentType? = nil,
     autocapitalization: TextInputAutocapitalization? = nil,
@@ -61,6 +75,8 @@ struct CatbirdTextField: View {
     self.isDisabled = isDisabled
     self.isSecure = isSecure
     self.autocorrectionDisabled = autocorrectionDisabled
+    self.shape = shape
+    self.elevation = elevation
     self.keyboardType = keyboardType
     self.textContentType = textContentType
     self.autocapitalization = autocapitalization
@@ -77,6 +93,8 @@ struct CatbirdTextField: View {
     isDisabled: Bool = false,
     isSecure: Bool = false,
     autocorrectionDisabled: Bool = false,
+    shape: CatbirdTextFieldShape = .rounded(.lg),
+    elevation: Elevation = .flat,
     submitLabel: SubmitLabel = .done,
     onSubmit: (() -> Void)? = nil
   ) {
@@ -88,6 +106,8 @@ struct CatbirdTextField: View {
     self.isDisabled = isDisabled
     self.isSecure = isSecure
     self.autocorrectionDisabled = autocorrectionDisabled
+    self.shape = shape
+    self.elevation = elevation
     self.submitLabel = submitLabel
     self.onSubmit = onSubmit
   }
@@ -100,7 +120,7 @@ struct CatbirdTextField: View {
     if isFocused {
       return theme.accentChrome
     }
-    return theme.border(increased ? .prominent : .subtle)
+    return theme.border(.prominent)
   }
 
   private var borderWidth: CGFloat {
@@ -111,18 +131,22 @@ struct CatbirdTextField: View {
     if hasError {
       return theme.semantic(.danger)
     }
-    if isFocused && text.isEmpty {
+    if isFocused {
       return theme.accentChrome
     }
     return theme.text(.secondary)
   }
 
+  private var focusHaloColor: Color {
+    (hasError ? theme.semantic(.danger) : theme.accentChrome).opacity(0.28)
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: Space.xs) {
-      HStack(spacing: Space.sm) {
+      HStack(spacing: Space.md) {
         if let leadingSystemImage {
           Image(systemName: leadingSystemImage)
-            .catbirdSymbol(.row)
+            .catbirdSymbol(.row, weight: .medium)
             .foregroundStyle(leadingIconColor)
             .frame(minWidth: AvatarSize.xs)
             .accessibilityHidden(true)
@@ -152,30 +176,25 @@ struct CatbirdTextField: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .padding(.trailing, -Space.md)
+          .padding(.trailing, -Space.sm)
+          .padding(.vertical, -Space.md)
           .accessibilityLabel("Clear Text")
         }
       }
-      .padding(.horizontal, Space.md)
-      .frame(minHeight: ControlHeight.minHitTarget)
-      .background(
-        Radius.sm.shape
-          .fill(theme.surface(isFocused ? .elevated : .card))
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, Space.md)
+      .frame(minHeight: ControlHeight.lg)
+      .modifier(
+        CatbirdTextFieldChromeModifier(
+          shape: shape,
+          fillColor: theme.surface(.elevated),
+          borderColor: borderColor,
+          borderWidth: borderWidth,
+          focusHaloColor: focusHaloColor,
+          isFocused: isFocused
+        )
       )
-      .overlay {
-        Radius.sm.shape
-          .strokeBorder(borderColor, lineWidth: borderWidth)
-      }
-      .overlay {
-        if isFocused {
-          Radius.sm.shape
-            .stroke(
-              (hasError ? theme.semantic(.danger) : theme.accentChrome).opacity(0.25),
-              lineWidth: 2
-            )
-            .padding(-Space.hairline)
-        }
-      }
+      .catbirdElevation(elevation)
       .opacity(isDisabled ? 0.45 : 1)
       .disabled(isDisabled)
       .catbirdAnimation(MotionIntent.instant, value: isFocused)
@@ -191,7 +210,7 @@ struct CatbirdTextField: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(theme.semantic(.danger))
-        .padding(.horizontal, Space.xs)
+        .padding(.horizontal, Space.sm)
         .accessibilityElement(children: .combine)
       }
     }
@@ -199,10 +218,11 @@ struct CatbirdTextField: View {
 
   @ViewBuilder private var inputField: some View {
     let fieldLabel = label ?? prompt
+    let promptText = Text(prompt).foregroundStyle(theme.text(.secondary))
     if isSecure {
-      SecureField(fieldLabel, text: $text, prompt: Text(prompt))
+      SecureField(fieldLabel, text: $text, prompt: promptText)
     } else {
-      TextField(fieldLabel, text: $text, prompt: Text(prompt))
+      TextField(fieldLabel, text: $text, prompt: promptText)
     }
   }
 
@@ -222,6 +242,40 @@ struct CatbirdTextField: View {
     #if os(iOS)
     PlatformHaptics.light()
     #endif
+  }
+}
+
+private struct CatbirdTextFieldChromeModifier: ViewModifier {
+  let shape: CatbirdTextFieldShape
+  let fillColor: Color
+  let borderColor: Color
+  let borderWidth: CGFloat
+  let focusHaloColor: Color
+  let isFocused: Bool
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    switch shape {
+    case .rounded(let radius):
+      applyChrome(to: content, using: radius.shape)
+    case .capsule:
+      applyChrome(to: content, using: Radius.capsule)
+    }
+  }
+
+  private func applyChrome<S: InsettableShape>(to content: Content, using insettableShape: S) -> some View {
+    content
+      .background(insettableShape.fill(fillColor))
+      .overlay {
+        insettableShape.strokeBorder(borderColor, lineWidth: borderWidth)
+      }
+      .overlay {
+        if isFocused {
+          insettableShape
+            .stroke(focusHaloColor, lineWidth: 2)
+            .padding(-Space.hairline)
+        }
+      }
   }
 }
 
