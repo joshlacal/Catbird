@@ -7,11 +7,11 @@
     },
     "PetrelCatbird": {
       "repository": "joshlacal/PetrelCatbird",
-      "revision": "b96892d1c1b38d5c419a678b1007c3cad8af2875"
+      "revision": "8a91d7280496a33fe8be2d2d096230d788d28d45"
     },
     "CatbirdMLSCore": {
       "repository": "joshlacal/CatbirdMLSCore",
-      "revision": "3c3457f4224cc328e52b78394da7406728a1d8f8"
+      "revision": "e4160f0f4cb4837ad0fffa01e3b6a6800baa661a"
     }
   },
   "nativeArtifact": {
