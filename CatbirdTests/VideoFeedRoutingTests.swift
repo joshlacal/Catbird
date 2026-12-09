@@ -22,7 +22,7 @@ struct VideoFeedRoutingTests {
       Issue.record("Selected post must travel with the video destination")
       return
     }
-    #expect(carriedPost == selected)
+    #expect(carriedPost.post == selected)
   }
 
   @Test("Zoom routes preserve the selected post and distinguish their source section")
@@ -51,7 +51,7 @@ struct VideoFeedRoutingTests {
       Issue.record("Zoom route must carry the selected video and its source")
       return
     }
-    #expect(carriedPost == selected)
+    #expect(carriedPost?.post == selected)
     #expect(carriedSource === launchSource)
     #expect(carriedSource.sourceID == selected.uri.uriString())
     #expect(carriedSource.namespace == namespace)

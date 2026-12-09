@@ -8,7 +8,7 @@ import SwiftUI
 
 public struct PostInteractionSettingsView: View {
   @Environment(\.dismiss) private var dismiss
-  @ObservationIgnored @Environment(AppState.self) private var appState
+  @Environment(AppState.self) private var appState
 
   private var externalBinding: Binding<PostInteractionSettingsState>?
   private let post: AppBskyFeedDefs.PostView?

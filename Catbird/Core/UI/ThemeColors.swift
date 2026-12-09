@@ -965,10 +965,8 @@ struct CatbirdThemeColors: Sendable, Equatable {
       isHighContrast: isHighContrast
     )
   }
-}
-
-private struct CatbirdThemeKey: EnvironmentKey {
-  static let defaultValue = CatbirdThemeColors.resolve(
+  /// Shared default theme backing `EnvironmentValues.catbirdTheme` when no explicit theme is injected.
+  static let environmentDefault = CatbirdThemeColors.resolve(
     colorScheme: .light,
     darkThemeMode: .dim,
     accent: .catbird,
@@ -977,10 +975,7 @@ private struct CatbirdThemeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-  var catbirdTheme: CatbirdThemeColors {
-    get { self[CatbirdThemeKey.self] }
-    set { self[CatbirdThemeKey.self] = newValue }
-  }
+  @Entry var catbirdTheme: CatbirdThemeColors = .environmentDefault
 }
 
 // MARK: - Theme Color System (Legacy Bridges Backed by Brand.color)

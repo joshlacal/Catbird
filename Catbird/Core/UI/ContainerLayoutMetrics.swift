@@ -23,15 +23,8 @@ enum ContainerLayoutMetrics {
   }
 }
 
-private struct ContainerViewportSizeKey: EnvironmentKey {
-  static let defaultValue: CGSize? = nil
-}
-
 extension EnvironmentValues {
-  var containerViewportSize: CGSize? {
-    get { self[ContainerViewportSizeKey.self] }
-    set { self[ContainerViewportSizeKey.self] = newValue }
-  }
+  @Entry var containerViewportSize: CGSize? = nil
 }
 
 #if os(iOS)

@@ -210,8 +210,7 @@ private extension View {
   }
 }
 
-#Preview {
-    @ObservationIgnored @Previewable @ObservationIgnored @Environment(AppState.self) var appState
+#Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
     HStack {
         MediaItemView(
             item: {
@@ -239,5 +238,4 @@ private extension View {
         )
     }
     .padding()
-    .previewLayout(.sizeThatFits)
 }

@@ -1504,15 +1504,8 @@ struct DirectFontModifier: ViewModifier {
 
 // MARK: - Environment Key
 
-private struct FontManagerKey: EnvironmentKey {
-    static let defaultValue = FontManager.environmentDefault
-}
-
 extension EnvironmentValues {
-    var fontManager: FontManager {
-        get { self[FontManagerKey.self] }
-        set { self[FontManagerKey.self] = newValue }
-    }
+    @Entry var fontManager: FontManager = .environmentDefault
 }
 
 // MARK: - View Extensions

@@ -7,16 +7,9 @@ import SwiftUI
 /// Draws `sky_blobs_fragment` (SkyShader.metal). The sky is soft, so it renders at
 /// half resolution and 30fps; with `animated == false` (Reduce Motion) it draws a
 /// single still frame and only redraws when SwiftUI updates the view.
-/// Environment key to pause sky animation (e.g. when covered by modal sheets).
-private struct SkyAnimationPausedKey: EnvironmentKey {
-  static let defaultValue: Bool = false
-}
-
 extension EnvironmentValues {
-  var skyAnimationPaused: Bool {
-    get { self[SkyAnimationPausedKey.self] }
-    set { self[SkyAnimationPausedKey.self] = newValue }
-  }
+  /// Environment key to pause sky animation (e.g. when covered by modal sheets).
+  @Entry var skyAnimationPaused = false
 }
 
 struct SkyView {

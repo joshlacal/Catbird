@@ -80,18 +80,11 @@ enum ConcentricCornerRadius {
 
 // MARK: - SwiftUI Environment & Card Chrome
 
-private struct EmbedCornerRadiusKey: EnvironmentKey {
-  static let defaultValue: Radius = ConcentricCornerRadius.standaloneEmbed
-}
-
 extension EnvironmentValues {
   /// Concentric `.continuous` corner radius for the current embed card or media surface.
   /// Top-level embeds inherit `Radius.md` (`12pt`); quote containers (`Radius.lg`, `16pt`)
   /// propagate `Radius.sm` (`8pt`) to every nested embed inside them.
-  var embedCornerRadius: Radius {
-    get { self[EmbedCornerRadiusKey.self] }
-    set { self[EmbedCornerRadiusKey.self] = newValue }
-  }
+  @Entry var embedCornerRadius: Radius = ConcentricCornerRadius.standaloneEmbed
 }
 
 private struct ConcentricEmbedCardModifier: ViewModifier {

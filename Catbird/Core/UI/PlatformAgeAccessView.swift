@@ -73,15 +73,8 @@ extension View {
   }
 }
 
-private struct PlatformAgePresenterKey: EnvironmentKey {
-  static let defaultValue: PlatformAgeScenePresenter? = nil
-}
-
 private extension EnvironmentValues {
-  var platformAgePresenter: PlatformAgeScenePresenter? {
-    get { self[PlatformAgePresenterKey.self] }
-    set { self[PlatformAgePresenterKey.self] = newValue }
-  }
+  @Entry var platformAgePresenter: PlatformAgeScenePresenter? = nil
 }
 
 private struct PlatformAgeAccessNotice: View {

@@ -1,14 +1,7 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    private struct AdultContentEnabledKey: EnvironmentKey {
-        static let defaultValue = false
-    }
-
-    var adultContentEnabled: Bool {
-        get { self[AdultContentEnabledKey.self] }
-        set { self[AdultContentEnabledKey.self] = newValue }
-    }
+    @Entry var adultContentEnabled = false
 }
 
 private struct AppStateThemeEnvironmentModifier: ViewModifier {

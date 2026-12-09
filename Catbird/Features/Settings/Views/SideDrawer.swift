@@ -521,18 +521,11 @@ enum SideDrawerConstants {
 
 // MARK: - Environment Key
 
-private struct InSideDrawerKey: EnvironmentKey {
-  static let defaultValue: Bool = false
-}
-
 extension EnvironmentValues {
   /// True when a view is being rendered inside the side drawer's overlay
   /// surface. Child views can use this to opt out of their own opaque
   /// backgrounds so the drawer's Liquid Glass / material remains visible.
-  var inSideDrawer: Bool {
-    get { self[InSideDrawerKey.self] }
-    set { self[InSideDrawerKey.self] = newValue }
-  }
+  @Entry var inSideDrawer = false
 }
 
 #if os(iOS)

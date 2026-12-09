@@ -1,36 +1,15 @@
 import SwiftUI
 
-private struct ChatTranscriptTopInsetKey: EnvironmentKey {
-  static let defaultValue: CGFloat = 0
-}
-
-private struct ChatTranscriptTopBannerInsetKey: EnvironmentKey {
-  static let defaultValue: CGFloat = 0
-}
-
-private struct ChatTranscriptBottomInsetKey: EnvironmentKey {
-  static let defaultValue: CGFloat = 0
-}
-
 extension EnvironmentValues {
   /// Extra top clearance below the navigation bar safe area reserved for
   /// hanging header chrome (such as `ChatConversationHeader`'s name capsule).
-  var chatTranscriptTopInset: CGFloat {
-    get { self[ChatTranscriptTopInsetKey.self] }
-    set { self[ChatTranscriptTopInsetKey.self] = newValue }
-  }
+  @Entry var chatTranscriptTopInset: CGFloat = 0
 
   /// Extra top clearance below the navigation bar safe area reserved for
   /// banners layered above the transcript (removal, recovery, invite, upload).
-  var chatTranscriptTopBannerInset: CGFloat {
-    get { self[ChatTranscriptTopBannerInsetKey.self] }
-    set { self[ChatTranscriptTopBannerInsetKey.self] = newValue }
-  }
+  @Entry var chatTranscriptTopBannerInset: CGFloat = 0
 
-  var chatTranscriptBottomInset: CGFloat {
-    get { self[ChatTranscriptBottomInsetKey.self] }
-    set { self[ChatTranscriptBottomInsetKey.self] = newValue }
-  }
+  @Entry var chatTranscriptBottomInset: CGFloat = 0
 }
 
 /// SwiftUI owns navigation and keyboard avoidance. Only the measured footer is

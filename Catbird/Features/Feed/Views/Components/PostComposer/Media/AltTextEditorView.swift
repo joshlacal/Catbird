@@ -557,8 +557,7 @@ actor VisionFeatureExtractor {
     }
 }
 
-#Preview {
-    @ObservationIgnored @Previewable @ObservationIgnored @Environment(AppState.self) var appState
+#Preview(traits: .catbirdEnvironment) {
     AltTextEditorView(
         altText: "A sample alt text",
         image: Image(systemName: "photo"),

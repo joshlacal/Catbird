@@ -209,15 +209,8 @@ final class FeedGeneratorInfoCache {
 
 // MARK: - Environment
 
-struct FeedInteractionTargetKey: EnvironmentKey {
-  static let defaultValue: FeedInteractionTarget? = nil
-}
-
 extension EnvironmentValues {
   /// Set only by feed cells whose feed accepts feedback. Posts shown anywhere
   /// else (profiles, search, hashtags, threads) see nil and send nothing.
-  var feedInteractionTarget: FeedInteractionTarget? {
-    get { self[FeedInteractionTargetKey.self] }
-    set { self[FeedInteractionTargetKey.self] = newValue }
-  }
+  @Entry var feedInteractionTarget: FeedInteractionTarget? = nil
 }

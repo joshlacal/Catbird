@@ -268,8 +268,7 @@ private final class DroppedImageDataCollector: @unchecked Sendable {
 }
 #endif
 
-#Preview {
-    @ObservationIgnored @Previewable @ObservationIgnored @Environment(AppState.self) var appState
+#Preview(traits: .catbirdEnvironment) {
     MediaGalleryView(
         mediaItems: .constant([
             {

@@ -53,7 +53,7 @@ struct LinkAnimationEnhancer {
     
     @MainActor
     @Observable
-    final class LinkAnimationStateManager: ObservableObject {
+    final class LinkAnimationStateManager {
         private let logger = Logger(subsystem: "blue.catbird", category: "LinkAnimation.State")
         
         // MARK: - State Properties
@@ -230,7 +230,7 @@ struct AnimatedLinkModifier: ViewModifier {
 
 @available(iOS 16.0, macOS 13.0, *)
 struct LinkCreationDialogContainer<Content: View>: View {
-    @StateObject private var animationManager = LinkAnimationEnhancer.LinkAnimationStateManager()
+    @State private var animationManager = LinkAnimationEnhancer.LinkAnimationStateManager()
     @Environment(\.dismiss) private var dismiss
     
     let content: Content

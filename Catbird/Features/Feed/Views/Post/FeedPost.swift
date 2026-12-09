@@ -337,15 +337,8 @@ extension FeedPost {
 }
 
 // MARK: - FeedPost Environment Value
-struct FeedPostIDKey: EnvironmentKey {
-  static let defaultValue: String? = nil
-}
-
 extension EnvironmentValues {
-  var feedPostID: String? {
-    get { self[FeedPostIDKey.self] }
-    set { self[FeedPostIDKey.self] = newValue }
-  }
+  @Entry var feedPostID: String? = nil
 }
 
 #Preview("FeedPost") {

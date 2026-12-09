@@ -1215,15 +1215,8 @@ final class MainComposeOverlayActions {
   var clearDraft: () -> Void = {}
 }
 
-private struct MainComposeOverlayActionsKey: EnvironmentKey {
-  static let defaultValue: MainComposeOverlayActions? = nil
-}
-
 extension EnvironmentValues {
-  var mainComposeOverlayActions: MainComposeOverlayActions? {
-    get { self[MainComposeOverlayActionsKey.self] }
-    set { self[MainComposeOverlayActionsKey.self] = newValue }
-  }
+  @Entry var mainComposeOverlayActions: MainComposeOverlayActions? = nil
 }
 
 private struct MainComposeOverlayEnvironmentModifier: ViewModifier {

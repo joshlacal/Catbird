@@ -1414,16 +1414,9 @@ struct AuthorAvatarColumn: View {
 }
 
 // MARK: - PostID Environment
-private struct ReadOnlyPostPreviewKey: EnvironmentKey {
-  static let defaultValue = false
-}
-
 extension EnvironmentValues {
   /// Rendering policy for discovery previews, including nested quote/media views.
-  var isReadOnlyPostPreview: Bool {
-    get { self[ReadOnlyPostPreviewKey.self] }
-    set { self[ReadOnlyPostPreviewKey.self] = newValue }
-  }
+  @Entry var isReadOnlyPostPreview = false
 }
 
 private struct PostEntityContextModifier: ViewModifier {
@@ -1440,15 +1433,8 @@ private struct PostEntityContextModifier: ViewModifier {
   }
 }
 
-struct PostIDKey: EnvironmentKey {
-  static let defaultValue: String = ""
-}
-
 extension EnvironmentValues {
-  var postID: String {
-    get { self[PostIDKey.self] }
-    set { self[PostIDKey.self] = newValue }
-  }
+  @Entry var postID = ""
 }
 
 // MARK: - PostViewError

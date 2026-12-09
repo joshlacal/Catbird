@@ -19,7 +19,13 @@ extension PreviewContainer {
 
 // MARK: - Usage Examples
 //
-// Fixture-backed (zero credentials, zero network — recommended):
+// Reusable PreviewModifier trait (iOS 18+ / macOS 15+, zero credentials, zero network — recommended):
+//
+//   #Preview("MyView — fixtures", traits: .catbirdEnvironment) {
+//     MyView()
+//   }
+//
+// Fixture-backed view modifier (zero credentials, zero network):
 //
 //   #Preview("MyView — fixtures") {
 //     MyView()

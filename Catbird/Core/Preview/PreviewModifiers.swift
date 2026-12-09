@@ -1,15 +1,7 @@
 import SwiftUI
 import Petrel
 
-// MARK: - Environment Keys
-
-struct PreviewModeKey: EnvironmentKey {
-  static let defaultValue: Bool = false
-}
-
-struct PreviewNetworkModeKey: EnvironmentKey {
-  static let defaultValue: PreviewNetworkMode = .real
-}
+// MARK: - Environment Values
 
 enum PreviewNetworkMode: String, Sendable {
   case real     // Use actual Bluesky API
@@ -19,15 +11,54 @@ enum PreviewNetworkMode: String, Sendable {
 
 extension EnvironmentValues {
   /// Indicates if the view is running in preview mode
-  var isPreviewMode: Bool {
-    get { self[PreviewModeKey.self] }
-    set { self[PreviewModeKey.self] = newValue }
-  }
+  @Entry var isPreviewMode = false
 
   /// Controls network behavior in previews
-  var previewNetworkMode: PreviewNetworkMode {
-    get { self[PreviewNetworkModeKey.self] }
-    set { self[PreviewNetworkModeKey.self] = newValue }
+  @Entry var previewNetworkMode: PreviewNetworkMode = .real
+}
+
+// MARK: - PreviewModifier (iOS 18+ / macOS 15+)
+
+/// Reusable SwiftUI `PreviewModifier` that prepares a shared offline fixture-backed
+/// `AppState` once and injects Catbird's full preview environment hierarchy
+/// (`AppState`, `SceneNavigationContext`, `AppStateManager`, theme, fonts, and toasts).
+///
+/// Usage:
+/// ```swift
+/// #Preview(traits: .catbirdEnvironment) {
+///   MyView()
+/// }
+/// ```
+@available(iOS 18.0, macOS 15.0, *)
+struct CatbirdPreviewEnvironment: PreviewModifier {
+  let networkMode: PreviewNetworkMode
+
+  init(networkMode: PreviewNetworkMode = .mock) {
+    self.networkMode = networkMode
+  }
+
+  static func makeSharedContext() async throws -> AppState {
+    await PreviewContainer.fixtureAppState()
+  }
+
+  func body(content: Content, context: AppState) -> some View {
+    content
+      .modifier(AuthenticatedPreviewModifier(appState: context, networkMode: networkMode))
+  }
+}
+
+@available(iOS 18.0, macOS 15.0, *)
+extension PreviewTrait where T == Preview.ViewTraits {
+  /// Injects Catbird's offline fixture-backed preview environment (`CatbirdPreviewEnvironment`).
+  @MainActor
+  static var catbirdEnvironment: Self {
+    .modifier(CatbirdPreviewEnvironment())
+  }
+
+  /// Injects Catbird's fixture-backed preview environment with an explicit `PreviewNetworkMode`.
+  @MainActor
+  static func catbirdEnvironment(mode: PreviewNetworkMode) -> Self {
+    .modifier(CatbirdPreviewEnvironment(networkMode: mode))
   }
 }
 

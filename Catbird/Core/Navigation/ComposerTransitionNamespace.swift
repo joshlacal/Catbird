@@ -9,15 +9,8 @@
 
 import SwiftUI
 
-private struct ComposerTransitionNamespaceKey: EnvironmentKey {
-  static let defaultValue: Namespace.ID? = nil
-}
-
 extension EnvironmentValues {
-  var composerTransitionNamespace: Namespace.ID? {
-    get { self[ComposerTransitionNamespaceKey.self] }
-    set { self[ComposerTransitionNamespaceKey.self] = newValue }
-  }
+  @Entry var composerTransitionNamespace: Namespace.ID? = nil
 }
 
 extension View {

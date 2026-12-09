@@ -234,8 +234,7 @@ struct VideoPickerView: View {
     }
 }
 
-#Preview {
-    @ObservationIgnored @Previewable @ObservationIgnored @Environment(AppState.self) var appState
+#Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
     VideoPickerView(
         videoItem: .constant({
             var item = PostComposerViewModel.MediaItem()
@@ -249,5 +248,4 @@ struct VideoPickerView: View {
         onEditAlt: { _ in }
     )
     .padding()
-    .previewLayout(.sizeThatFits)
 }

@@ -35,7 +35,7 @@ struct ExternalEmbedView: View {
     @State private var pendingConsentProvider: ExternalMediaProvider?
     @State private var consentSaveFailed = false
     @Environment(\.appSettings) private var appSettings
-    @ObservationIgnored @Environment(AppState.self) private var appState
+    @Environment(AppState.self) private var appState
     @Environment(\.openURL) private var openURL
     @Environment(\.containerViewportSize) private var containerViewportSize
     @Environment(\.displayScale) private var displayScale

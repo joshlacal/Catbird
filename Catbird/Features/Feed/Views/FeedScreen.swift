@@ -627,15 +627,8 @@ struct FeedHeaderInjector: ViewModifier {
   }
 }
 
-enum FeedHeaderEnvironmentKey: EnvironmentKey {
-  static var defaultValue: AnyView? = nil
-}
-
 extension EnvironmentValues {
-  var feedHeaderView: AnyView? {
-    get { self[FeedHeaderEnvironmentKey.self] }
-    set { self[FeedHeaderEnvironmentKey.self] = newValue }
-  }
+  @Entry var feedHeaderView: AnyView? = nil
 }
 
 #Preview("FeedScreen") {

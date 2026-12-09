@@ -352,10 +352,6 @@ struct ModerationMediaGate<Content: View>: View {
 
 // MARK: - Reveal subject
 
-private struct ModerationRevealSubjectKey: EnvironmentKey {
-  static let defaultValue = ""
-}
-
 extension EnvironmentValues {
   /// The AT URI of the post whose moderation a gate shows, set where a post is
   /// rendered: `PostView`, the thread anchor and a quote card. Body and media
@@ -363,10 +359,7 @@ extension EnvironmentValues {
   /// survives cell reuse and applies wherever the same post appears again.
   /// When it is empty a gate uses `\.postID`, and keeps its reveal in view
   /// state only when that is empty too.
-  var moderationRevealSubject: String {
-    get { self[ModerationRevealSubjectKey.self] }
-    set { self[ModerationRevealSubjectKey.self] = newValue }
-  }
+  @Entry var moderationRevealSubject = ""
 }
 
 // MARK: - Reveal helpers

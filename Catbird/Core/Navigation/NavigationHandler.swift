@@ -201,12 +201,12 @@ struct NavigationHandler {
     case .videoFeed:
       VideoFeedView(path: path)
         .id("videoFeed")
-    case .videoFeedStartingAt(let post):
-      VideoFeedView(initialPost: post, path: path)
-        .id("videoFeed-\(post.uri.uriString())")
-    case .videoFeedZoom(let post, let source):
-      VideoFeedView(initialPost: post, path: path)
-        .id("videoFeed-\(post?.uri.uriString() ?? "thevids")")
+    case .videoFeedStartingAt(let postRef):
+      VideoFeedView(initialPost: postRef.post, path: path)
+        .id("videoFeed-\(postRef.post.uri.uriString())")
+    case .videoFeedZoom(let postRef, let source):
+      VideoFeedView(initialPost: postRef?.post, path: path)
+        .id("videoFeed-\(postRef?.post.uri.uriString() ?? "thevids")")
         .videoFeedZoomDestination(source)
 
     case .settings(let route):

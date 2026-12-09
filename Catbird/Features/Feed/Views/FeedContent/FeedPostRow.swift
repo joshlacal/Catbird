@@ -11,15 +11,8 @@ import SwiftUI
 import Petrel
 import os
 
-private struct InvalidateFeedRowHeightKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
-
 extension EnvironmentValues {
-    var invalidateFeedRowHeight: (() -> Void)? {
-        get { self[InvalidateFeedRowHeightKey.self] }
-        set { self[InvalidateFeedRowHeightKey.self] = newValue }
-    }
+    @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
 }
 
 /// A feed post row that works with FeedPostViewModel for persistent state management

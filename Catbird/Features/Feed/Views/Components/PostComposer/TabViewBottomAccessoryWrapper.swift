@@ -15,7 +15,7 @@ import Petrel
 
 @available(iOS 26.0, *)
 struct TabViewBottomAccessoryWrapper: View {
-  @ObservationIgnored @Environment(AppState.self) private var appState
+  @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
   @State private var showingFullComposer = false
   @State private var composerInitialClaim: ComposerDraftClaim?

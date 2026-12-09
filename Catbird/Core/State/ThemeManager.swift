@@ -979,13 +979,6 @@ extension View {
 
 // MARK: - Environment Values
 
-private struct ThemeManagerKey: EnvironmentKey {
-    static let defaultValue: ThemeManager? = nil
-}
-
 extension EnvironmentValues {
-    var themeManager: ThemeManager? {
-        get { self[ThemeManagerKey.self] }
-        set { self[ThemeManagerKey.self] = newValue }
-    }
+    @Entry var themeManager: ThemeManager? = nil
 }

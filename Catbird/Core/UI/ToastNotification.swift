@@ -13,6 +13,9 @@ import SwiftUI
 
 @Observable
 final class ToastManager {
+  /// Shared default instance backing `EnvironmentValues.toastManager` when no explicit manager is injected.
+  static let environmentDefault = ToastManager()
+
   private let logger = Logger(subsystem: "blue.catbird", category: "Toast")
 
   var currentToast: ToastItem?
@@ -203,15 +206,8 @@ extension View {
 
 // MARK: - Environment Key
 
-private struct ToastManagerKey: EnvironmentKey {
-  static let defaultValue = ToastManager()
-}
-
 extension EnvironmentValues {
-  var toastManager: ToastManager {
-    get { self[ToastManagerKey.self] }
-    set { self[ToastManagerKey.self] = newValue }
-  }
+  @Entry var toastManager: ToastManager = .environmentDefault
 }
 
 // MARK: - Helper Extensions

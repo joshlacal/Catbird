@@ -1,21 +1,9 @@
 import SwiftUI
 
 #if DEBUG
-private struct FeedPreferenceLoadObserverKey: EnvironmentKey {
-  static let defaultValue: FeedPreferenceEditor.DebugLoadObserver? = nil
-}
-private struct FeedPreferenceEditorFactoryKey: EnvironmentKey {
-  static let defaultValue: (@MainActor (AppState) -> FeedPreferenceEditor)? = nil
-}
 extension EnvironmentValues {
-  var feedPreferenceLoadObserver: FeedPreferenceEditor.DebugLoadObserver? {
-    get { self[FeedPreferenceLoadObserverKey.self] }
-    set { self[FeedPreferenceLoadObserverKey.self] = newValue }
-  }
-  var feedPreferenceEditorFactory: (@MainActor (AppState) -> FeedPreferenceEditor)? {
-    get { self[FeedPreferenceEditorFactoryKey.self] }
-    set { self[FeedPreferenceEditorFactoryKey.self] = newValue }
-  }
+  @Entry var feedPreferenceLoadObserver: FeedPreferenceEditor.DebugLoadObserver? = nil
+  @Entry var feedPreferenceEditorFactory: (@MainActor (AppState) -> FeedPreferenceEditor)? = nil
 }
 #endif
 

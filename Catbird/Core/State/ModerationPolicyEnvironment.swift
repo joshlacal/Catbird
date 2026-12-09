@@ -6,15 +6,8 @@ extension Notification.Name {
   static let moderationPolicyDidChange = Notification.Name("ModerationPolicyDidChange")
 }
 
-private struct ModerationPolicyKey: EnvironmentKey {
-  static let defaultValue = ModerationPolicy.failClosed
-}
-
 extension EnvironmentValues {
   /// The signed-in account's moderation policy. Views outside an `AppState` environment get the
   /// fail-closed policy.
-  var moderationPolicy: ModerationPolicy {
-    get { self[ModerationPolicyKey.self] }
-    set { self[ModerationPolicyKey.self] = newValue }
-  }
+  @Entry var moderationPolicy: ModerationPolicy = .failClosed
 }

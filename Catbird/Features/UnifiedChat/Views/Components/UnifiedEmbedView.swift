@@ -7,16 +7,9 @@ import Petrel
 import SwiftUI
 
 #if DEBUG
-private struct ChatPresentationFixtureRecordsKey: EnvironmentKey {
-  static let defaultValue: [String: AppBskyEmbedRecord.ViewRecordUnion] = [:]
-}
-
 extension EnvironmentValues {
   /// Explicit local presentation fixtures supply resolved records without account services.
-  var chatPresentationFixtureRecords: [String: AppBskyEmbedRecord.ViewRecordUnion] {
-    get { self[ChatPresentationFixtureRecordsKey.self] }
-    set { self[ChatPresentationFixtureRecordsKey.self] = newValue }
-  }
+  @Entry var chatPresentationFixtureRecords: [String: AppBskyEmbedRecord.ViewRecordUnion] = [:]
 }
 
 @MainActor @Observable

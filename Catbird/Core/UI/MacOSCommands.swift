@@ -55,15 +55,8 @@ struct MacOSWindowActions {
   let canUseAskCatbird: Bool
 }
 
-private struct MacOSWindowActionsKey: FocusedValueKey {
-  typealias Value = MacOSWindowActions
-}
-
 extension FocusedValues {
-  var macOSWindowActions: MacOSWindowActions? {
-    get { self[MacOSWindowActionsKey.self] }
-    set { self[MacOSWindowActionsKey.self] = newValue }
-  }
+  @Entry var macOSWindowActions: MacOSWindowActions?
 }
 
 // MARK: - Settings Window Route Coordinator

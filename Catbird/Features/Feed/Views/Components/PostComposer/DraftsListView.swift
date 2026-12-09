@@ -883,9 +883,7 @@ private struct DraftThumbnail: View {
   }
 }
 
-#Preview {
-  @ObservationIgnored @Previewable @ObservationIgnored @Environment(AppState.self) var appState
-  if case .authenticated(let appState) = AppStateManager.shared.lifecycle {
-    DraftsListView(appState: appState)
-  }
+#Preview(traits: .catbirdEnvironment) {
+  @Previewable @Environment(AppState.self) var appState
+  DraftsListView(appState: appState)
 }

@@ -3,18 +3,11 @@ import SwiftUI
 
 // MARK: - Local Navigation
 
-/// List screens normally push through the tab's `NavigationPath`. Inside Settings, whose stack
-/// only accepts settings targets, they instead push with view-based destinations so every screen
-/// stays inside the Settings sheet.
-private struct ListsUseLocalNavigationKey: EnvironmentKey {
-  static let defaultValue = false
-}
-
 extension EnvironmentValues {
-  var listsUseLocalNavigation: Bool {
-    get { self[ListsUseLocalNavigationKey.self] }
-    set { self[ListsUseLocalNavigationKey.self] = newValue }
-  }
+  /// List screens normally push through the tab's `NavigationPath`. Inside Settings, whose stack
+  /// only accepts settings targets, they instead push with view-based destinations so every screen
+  /// stays inside the Settings sheet.
+  @Entry var listsUseLocalNavigation = false
 }
 
 /// The list screens reachable with local navigation.

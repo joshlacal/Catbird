@@ -89,12 +89,8 @@ struct SettingsNavigationRow: View {
     }
 }
 
-private struct SettingsFocusCoordinatorKey: EnvironmentKey { static let defaultValue: SettingsFocusCoordinator? = nil }
 private extension EnvironmentValues {
-    var settingsFocusCoordinator: SettingsFocusCoordinator? {
-        get { self[SettingsFocusCoordinatorKey.self] }
-        set { self[SettingsFocusCoordinatorKey.self] = newValue }
-    }
+    @Entry var settingsFocusCoordinator: SettingsFocusCoordinator? = nil
 }
 
 struct SettingsFocusedForm<Content: View>: View {
@@ -187,15 +183,8 @@ final class SettingsDraftGuard {
     var resolve: ((Bool) async -> Bool)?
 }
 
-private struct SettingsDraftGuardKey: EnvironmentKey {
-    static let defaultValue: SettingsDraftGuard? = nil
-}
-
 extension EnvironmentValues {
-    var settingsDraftGuard: SettingsDraftGuard? {
-        get { self[SettingsDraftGuardKey.self] }
-        set { self[SettingsDraftGuardKey.self] = newValue }
-    }
+    @Entry var settingsDraftGuard: SettingsDraftGuard? = nil
 }
 
 @MainActor enum SettingsAccountBoundary {
