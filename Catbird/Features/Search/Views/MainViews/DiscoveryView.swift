@@ -156,7 +156,13 @@ private struct DiscoveryTrendingTopicsContainer: View {
             onSeeAll: {
                 showAllTrendingTopics = true
             },
-            maxItems: 5
+            maxItems: 5,
+            clusterTrends: viewModel.clusterTrends,
+            isClusterTrendsAvailable: viewModel.isClusterTrendsAvailable,
+            selectedSource: viewModel.selectedTrendSource,
+            onSelectSource: { source in
+                viewModel.selectedTrendSource = source
+            }
         )
     }
 }

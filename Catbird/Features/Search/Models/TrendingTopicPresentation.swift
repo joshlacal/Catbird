@@ -8,7 +8,48 @@ import Petrel
 /// invocation from discovery's hot path.
 enum TrendingTopicPresentation {
     static func description(for topic: AppBskyUnspeccedDefs.TrendView) -> String? {
-        guard let rawDescription = topic.description else { return nil }
+        normalizedDescription(topic.description)
+    }
+
+    static func description(for trend: ClusterTrendItem) -> String? {
+        normalizedDescription(trend.description) ?? normalizedDescription(trend.summary)
+    }
+
+    static func matchesMutedText(
+        _ mutedText: String,
+        topic: AppBskyUnspeccedDefs.TrendView
+    ) -> Bool {
+        matchesMutedText(
+            mutedText,
+            fields: [
+                topic.topic,
+                topic.displayName,
+                topic.category,
+                description(for: topic),
+            ]
+        )
+    }
+
+    static func matchesMutedText(
+        _ mutedText: String,
+        clusterTrend: ClusterTrendItem
+    ) -> Bool {
+        matchesMutedText(
+            mutedText,
+            fields: [
+                clusterTrend.resolvedDisplayName,
+                clusterTrend.label,
+                clusterTrend.signalKey,
+                clusterTrend.communityLabel,
+                clusterTrend.sceneSlug,
+                clusterTrend.category,
+                description(for: clusterTrend),
+            ]
+        )
+    }
+
+    private static func normalizedDescription(_ rawDescription: String?) -> String? {
+        guard let rawDescription else { return nil }
 
         let withoutMarkup = rawDescription.replacingOccurrences(
             of: "<[^>]+>",
@@ -22,21 +63,13 @@ enum TrendingTopicPresentation {
         return normalized.isEmpty ? nil : normalized
     }
 
-    static func matchesMutedText(
-        _ mutedText: String,
-        topic: AppBskyUnspeccedDefs.TrendView
-    ) -> Bool {
+    private static func matchesMutedText(_ mutedText: String, fields: [String?]) -> Bool {
         let needle = mutedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return false }
 
-        let searchableText = [
-            topic.topic,
-            topic.displayName,
-            topic.category,
-            description(for: topic),
-        ]
-        .compactMap { $0 }
-        .joined(separator: " ")
+        let searchableText = fields
+            .compactMap { $0 }
+            .joined(separator: " ")
 
         return searchableText.range(
             of: needle,
