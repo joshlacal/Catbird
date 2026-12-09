@@ -74,7 +74,8 @@ enum PostEntityCache {
   /// on one suite would race and drop each other's writes.
   static func upsert(
     _ views: [AppBskyFeedDefs.PostView],
-    defaults: UserDefaults? = appGroupDefaults
+    defaults: UserDefaults? = appGroupDefaults,
+    promoteUnchanged: Bool = true
   ) {
     guard let defaults else { return }
     // Only the first `capacity` distinct posts can survive the trim, so a
@@ -88,7 +89,7 @@ enum PostEntityCache {
       newEntries.append(entry)
     }
     guard !newEntries.isEmpty else { return }
-    buffers.buffer(for: defaults).enqueue(newEntries)
+    buffers.buffer(for: defaults).enqueue(newEntries, promoteUnchanged: promoteUnchanged)
   }
 
   /// Returns PostEntity instances for the given AT URI identifiers from the
