@@ -29,8 +29,24 @@ enum SecondaryTextScaleFont {
     let descriptorHash: Int
   }
 
+  private struct PersistedMeasurement: Codable {
+    let targetSize: Double
+    let wght: Double?
+    let opsz: Double?
+    let suffixWeightRaw: Double?
+    let extraTracking: Double
+  }
+
+  private struct PersistedStore: Codable {
+    let osVersion: String
+    var entries: [String: PersistedMeasurement]
+  }
+
+  private static let defaultsKey = "catbird.secondaryTextScaleFont.v1"
   private static var cache: [CacheKey: Resolved] = [:]
   private static let cacheLimit = 64
+  private static var persistedStore: PersistedStore?
+  private static var didLoadPersistedStore = false
 
   static func resolve(
     from base: UIFont,
@@ -46,12 +62,29 @@ enum SecondaryTextScaleFont {
     if let hit = cache[key] {
       return hit
     }
-    let resolved = measure(
+
+    let pKey = persistentKey(for: base, baseRoleSize: baseRoleSize, textStyle: textStyle)
+    let resolved: Resolved
+    if let persisted = loadPersistedMeasurement(forKey: pKey) {
+      resolved = buildResolved(
+        from: persisted,
+        base: base,
+        fontManager: fontManager,
+        baseRoleSize: baseRoleSize,
+        textStyle: textStyle
+      )
+    } else if let measured = measure(
       base: base,
       fontManager: fontManager,
       baseRoleSize: baseRoleSize,
       textStyle: textStyle
-    )
+    ) {
+      savePersistedMeasurement(measured.measurement, forKey: pKey)
+      resolved = measured.resolved
+    } else {
+      resolved = Resolved(font: base.withSize(base.pointSize * 0.85), extraTracking: 0)
+    }
+
     if cache.count >= cacheLimit {
       cache.removeAll(keepingCapacity: true)
     }
@@ -59,18 +92,105 @@ enum SecondaryTextScaleFont {
     return resolved
   }
 
-  private static func measure(
+  private static func persistentKey(
+    for base: UIFont,
+    baseRoleSize: CGFloat,
+    textStyle: UIFont.TextStyle
+  ) -> String {
+    let desc = base.fontDescriptor
+    let family = (desc.object(forKey: .family) as? String) ?? ""
+    let face = (desc.object(forKey: .face) as? String) ?? ""
+    let traits = desc.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+    let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
+    let symbolic = desc.symbolicTraits.rawValue
+    return "\(base.fontName)|\(Double(base.pointSize).bitPattern)|\(family)|\(face)|\(weight.bitPattern)|\(symbolic)|\(Double(baseRoleSize).bitPattern)|\(textStyle.rawValue)"
+  }
+
+  private static func currentOSVersionKey() -> String {
+    ProcessInfo.processInfo.operatingSystemVersionString
+  }
+
+  private static func ensurePersistedStoreLoaded() -> PersistedStore {
+    let currentOS = currentOSVersionKey()
+    if didLoadPersistedStore, let store = persistedStore, store.osVersion == currentOS {
+      return store
+    }
+    didLoadPersistedStore = true
+    if let data = UserDefaults.standard.data(forKey: defaultsKey),
+       let decoded = try? JSONDecoder().decode(PersistedStore.self, from: data),
+       decoded.osVersion == currentOS {
+      persistedStore = decoded
+      return decoded
+    }
+    let fresh = PersistedStore(osVersion: currentOS, entries: [:])
+    persistedStore = fresh
+    return fresh
+  }
+
+  private static func loadPersistedMeasurement(forKey key: String) -> PersistedMeasurement? {
+    ensurePersistedStoreLoaded().entries[key]
+  }
+
+  private static func savePersistedMeasurement(_ measurement: PersistedMeasurement, forKey key: String) {
+    var store = ensurePersistedStoreLoaded()
+    if store.entries.count >= cacheLimit {
+      store.entries.removeAll(keepingCapacity: true)
+    }
+    store.entries[key] = measurement
+    persistedStore = store
+    if let data = try? JSONEncoder().encode(store) {
+      UserDefaults.standard.set(data, forKey: defaultsKey)
+    }
+  }
+
+  private static func buildResolved(
+    from measurement: PersistedMeasurement,
     base: UIFont,
     fontManager: FontManager?,
     baseRoleSize: CGFloat,
     textStyle: UIFont.TextStyle
   ) -> Resolved {
+    let targetSize = CGFloat(measurement.targetSize)
+    var variations: [NSNumber: NSNumber] = [:]
+    if let wght = measurement.wght {
+      variations[NSNumber(value: 0x7767_6874 as UInt32)] = NSNumber(value: wght)  // 'wght'
+    }
+    if let opsz = measurement.opsz {
+      variations[NSNumber(value: 0x6F70_737A as UInt32)] = NSNumber(value: opsz)  // 'opsz'
+    }
+
+    let resolvedFont: UIFont
+    if !variations.isEmpty {
+      let descriptor = CTFontDescriptorCreateWithAttributes(
+        [kCTFontVariationAttribute: variations] as CFDictionary
+      )
+      resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, descriptor) as UIFont
+    } else if let suffixWeightRaw = measurement.suffixWeightRaw {
+      let weighted = AppUIFont.font(
+        fontManager ?? .environmentDefault,
+        size: baseRoleSize,
+        weight: UIFont.Weight(rawValue: CGFloat(suffixWeightRaw)),
+        textStyle: textStyle
+      )
+      resolvedFont = weighted.withSize(targetSize)
+    } else {
+      resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, nil) as UIFont
+    }
+    return Resolved(font: resolvedFont, extraTracking: CGFloat(measurement.extraTracking))
+  }
+
+  private static func measure(
+    base: UIFont,
+    fontManager: FontManager?,
+    baseRoleSize: CGFloat,
+    textStyle: UIFont.TextStyle
+  ) -> (resolved: Resolved, measurement: PersistedMeasurement)? {
     let data = NSMutableData()
     var mediaBox = CGRect(x: 0, y: 0, width: 300, height: 60)
     guard let consumer = CGDataConsumer(data: data),
           let pdfContext = CGContext(consumer: consumer, mediaBox: &mediaBox, nil)
     else {
-      return Resolved(font: base.withSize(base.pointSize * 0.85), extraTracking: 0)
+      return nil
     }
 
     let glyphRenderer = ImageRenderer(
@@ -90,38 +210,16 @@ enum SecondaryTextScaleFont {
           let document = CGPDFDocument(provider),
           let page = document.page(at: 1)
     else {
-      return Resolved(font: base.withSize(base.pointSize * 0.85), extraTracking: 0)
+      return nil
     }
 
     let rawFontName = extractBaseFontName(from: page)
     let effectiveSize = extractEffectiveFontSize(from: page)
     let targetSize = effectiveSize > 1 ? effectiveSize : base.pointSize * 0.85
 
-    var variations: [NSNumber: NSNumber] = [:]
-    if let wght = parseFixedPointHex(prefix: "_wght", in: rawFontName) {
-      variations[NSNumber(value: 0x7767_6874 as UInt32)] = NSNumber(value: wght)  // 'wght'
-    }
-    if let opsz = parseFixedPointHex(prefix: "_opsz", in: rawFontName) {
-      variations[NSNumber(value: 0x6F70_737A as UInt32)] = NSNumber(value: opsz)  // 'opsz'
-    }
-
-    let resolvedFont: UIFont
-    if !variations.isEmpty {
-      let descriptor = CTFontDescriptorCreateWithAttributes(
-        [kCTFontVariationAttribute: variations] as CFDictionary
-      )
-      resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, descriptor) as UIFont
-    } else if let suffixWeight = staticWeightSuffix(in: rawFontName) {
-      let weighted = AppUIFont.font(
-        fontManager ?? .environmentDefault,
-        size: baseRoleSize,
-        weight: suffixWeight,
-        textStyle: textStyle
-      )
-      resolvedFont = weighted.withSize(targetSize)
-    } else {
-      resolvedFont = CTFontCreateCopyWithAttributes(base as CTFont, targetSize, nil, nil) as UIFont
-    }
+    let wght = parseFixedPointHex(prefix: "_wght", in: rawFontName)
+    let opsz = parseFixedPointHex(prefix: "_opsz", in: rawFontName)
+    let suffixWeight = (wght == nil && opsz == nil) ? staticWeightSuffix(in: rawFontName) : nil
 
     // Calibrate any per-character optical tracking delta against SwiftUI's secondary layout once.
     let probeCount = 80
@@ -137,10 +235,32 @@ enum SecondaryTextScaleFont {
     probeRenderer.render { size, _ in
       referenceWidth = size.width
     }
+
+    let preliminaryMeasurement = PersistedMeasurement(
+      targetSize: Double(targetSize),
+      wght: wght,
+      opsz: opsz,
+      suffixWeightRaw: suffixWeight.map { Double($0.rawValue) },
+      extraTracking: 0
+    )
+    let resolvedFont = buildResolved(
+      from: preliminaryMeasurement,
+      base: base,
+      fontManager: fontManager,
+      baseRoleSize: baseRoleSize,
+      textStyle: textStyle
+    ).font
     let rawWidth = (probeText as NSString).size(withAttributes: [.font: resolvedFont]).width
     let delta = referenceWidth > 0 ? (referenceWidth - rawWidth) / CGFloat(probeCount) : 0
     let extraTracking: CGFloat = abs(delta) > 0.03 ? delta : 0
-    return Resolved(font: resolvedFont, extraTracking: extraTracking)
+    let finalMeasurement = PersistedMeasurement(
+      targetSize: Double(targetSize),
+      wght: wght,
+      opsz: opsz,
+      suffixWeightRaw: suffixWeight.map { Double($0.rawValue) },
+      extraTracking: Double(extraTracking)
+    )
+    return (Resolved(font: resolvedFont, extraTracking: extraTracking), finalMeasurement)
   }
 
   private static func extractBaseFontName(from page: CGPDFPage) -> String {
