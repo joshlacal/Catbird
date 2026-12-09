@@ -1094,6 +1094,7 @@
 			baseConfigurationReference = 21CB7E1A2F8A000100A1B2C3 /* Telemetry.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					CatbirdClassicGlass,
 					CatbirdClassic,
 					CatbirdMidnight,
 					CatbirdSunrise,
@@ -1195,6 +1196,7 @@
 			baseConfigurationReference = 21CB7E1A2F8A000100A1B2C3 /* Telemetry.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					CatbirdClassicGlass,
 					CatbirdClassic,
 					CatbirdMidnight,
 					CatbirdSunrise,
