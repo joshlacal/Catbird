@@ -242,6 +242,7 @@ struct CatbirdSendMessageSchemaIntent {
     "Send Catbird Message",
     comment: "Messages App Schema intent title for sending an encrypted Catbird chat message."
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Destination")
   var destination: CatbirdMessagesDestination
@@ -285,6 +286,27 @@ struct CatbirdSendMessageSchemaIntent {
     let target = try await MessagesSchemaRuntime.resolveDestination(
       recipients: recipients, coordinator: coordinator, directory: directory)
     try await IntentClientProvider.shared.requireCoveredUse(for: directory.currentUserDID)
+
+    let recipientDisplay: String
+    switch target {
+    case .existing(let conversationID):
+      let convoModel = directory.conversations.first { $0.conversationID == conversationID }
+      recipientDisplay = convoModel.map { directory.title(for: $0) }
+        ?? recipients.map(\.displayName).joined(separator: ", ")
+    case .recipientDraft(let draft):
+      recipientDisplay = recipients.first?.displayName ?? draft.recipientDID
+    }
+    // Encrypted messages cannot be silently recalled if Siri mishears the recipient or text.
+    try await requestConfirmation(
+      actionName: .send,
+      dialog: IntentDialog(
+        LocalizedStringResource(
+          "Send “\(text)” to \(recipientDisplay)?",
+          comment: "Confirmation prompt before sending an encrypted Catbird chat message; first placeholder is message text, second is recipient or conversation name."
+        )
+      )
+    )
+
     let finalConvoId: String
     let sentMessageID: String
     let sentAt: Date
@@ -418,6 +440,7 @@ struct CatbirdEditSentMessageSchemaIntent {
     "Edit Catbird Message",
     comment: "Messages App Schema intent title for editing a previously sent Catbird chat message."
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Message")
   var message: CatbirdMessagesMessageEntity
@@ -463,6 +486,7 @@ struct CatbirdUnsendMessageSchemaIntent {
     "Unsend Catbird Message",
     comment: "Messages App Schema intent title for unsending a Catbird chat message."
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Message")
   var message: CatbirdMessagesMessageEntity
@@ -495,6 +519,7 @@ struct CatbirdSetMessageReadStatusSchemaIntent {
     "Set Catbird Message Read Status",
     comment: "Messages App Schema intent title for marking a Catbird chat message read or unread."
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Message")
   var message: CatbirdMessagesMessageEntity

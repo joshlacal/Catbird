@@ -64,6 +64,7 @@ struct CreatePostIntent: AppIntent {
       comment: "App Intent description for Create Post."
     )
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(
     title: LocalizedStringResource(

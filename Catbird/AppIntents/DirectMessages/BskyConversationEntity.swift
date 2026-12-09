@@ -60,9 +60,24 @@ struct BskyConversationEntity: AppEntity {
   }
 
   var displayRepresentation: DisplayRepresentation {
-    DisplayRepresentation(
+    let subtitle: LocalizedStringResource?
+    if unreadCount > 0 {
+      subtitle = LocalizedStringResource(
+        "\(unreadCount) unread",
+        comment: "Unread count subtitle for a Bluesky direct-message conversation in Siri and Shortcuts."
+      )
+    } else if !memberHandles.isEmpty {
+      let handles = memberHandles.map { "@\($0)" }.joined(separator: ", ")
+      subtitle = LocalizedStringResource(
+        "\(handles)",
+        comment: "Participant handles subtitle for a Bluesky direct-message conversation in Siri and Shortcuts."
+      )
+    } else {
+      subtitle = nil
+    }
+    return DisplayRepresentation(
       title: "\(title)",
-      subtitle: lastMessagePreview.map { "\($0)" }
+      subtitle: subtitle
     )
   }
 }
@@ -71,46 +86,29 @@ struct BskyConversationEntity: AppEntity {
 struct BskyConversationQuery: EntityQuery, EntityStringQuery {
   init() {}
 
-  /// A conversation ID belongs to exactly one account, but saved shortcuts hand
-  /// back only the ID — including conversations picked under a non-active
-  /// account. Resolve against the active account first, then the other
-  /// signed-in accounts for anything it can't see.
-  func entities(for identifiers: [String]) async throws -> [BskyConversationEntity] {
-    let activeDID = IntentAccountResolver.activeDID()
-    let otherDIDs = AccountEntityQuery.allAccounts().map(\.id).filter { $0 != activeDID }
-    let candidateDIDs = [activeDID].compactMap { $0 } + otherDIDs
-    guard !candidateDIDs.isEmpty else { throw IntentError.notSignedIn }
+  /// Resolve conversation identifiers strictly against the active account so
+  /// Shortcuts/Siri queries never probe conversations across other signed-in accounts.
+  static func candidateAccountDIDs(activeDID: String? = IntentAccountResolver.activeDID()) -> [String] {
+    activeDID.map { [$0] } ?? []
+  }
 
+  func entities(for identifiers: [String]) async throws -> [BskyConversationEntity] {
+    guard let activeDID = Self.candidateAccountDIDs().first else {
+      throw IntentError.notSignedIn
+    }
+    guard !identifiers.isEmpty else { return [] }
+
+    let client = try await IntentClientProvider.shared.client(for: activeDID)
+    let currentDID = try await client.getDid()
     var results: [BskyConversationEntity] = []
-    var unresolved = identifiers
-    for did in candidateDIDs where !unresolved.isEmpty {
-      let client: ATProtoClient
-      do {
-        client = try await IntentClientProvider.shared.client(for: did)
-      } catch let error as IntentError {
-        // A required age check must surface its Open Catbird retry message.
-        // Other account failures still allow the existing account search.
-        if case .serviceUnavailable = error { throw error }
-        continue
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        continue
+    for identifier in identifiers {
+      let response = try? await client.chat.bsky.convo.getConvo(
+        input: ChatBskyConvoGetConvo.Parameters(convoId: identifier))
+      if let response, (200..<300).contains(response.responseCode),
+        let convo = response.data?.convo
+      {
+        results.append(BskyConversationEntity(from: convo, currentUserDID: currentDID))
       }
-      guard let currentDID = try? await client.getDid() else { continue }
-      var stillUnresolved: [String] = []
-      for identifier in unresolved {
-        let response = try? await client.chat.bsky.convo.getConvo(
-          input: ChatBskyConvoGetConvo.Parameters(convoId: identifier))
-        if let response, (200..<300).contains(response.responseCode),
-          let convo = response.data?.convo
-        {
-          results.append(BskyConversationEntity(from: convo, currentUserDID: currentDID))
-        } else {
-          stillUnresolved.append(identifier)
-        }
-      }
-      unresolved = stillUnresolved
     }
     return results
   }

@@ -25,6 +25,7 @@ struct SendDirectMessageIntent: AppIntent {
       comment: "App Intent description for Send Direct Message."
     )
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(
     title: LocalizedStringResource(
@@ -141,6 +142,7 @@ struct GetConversationsIntent: AppIntent {
       comment: "App Intent description for Get Conversations."
     )
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(
     title: LocalizedStringResource(
@@ -204,6 +206,7 @@ struct GetUnreadDMCountIntent: AppIntent {
       comment: "App Intent description for Unread Message Count."
     )
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(
     title: LocalizedStringResource(
@@ -252,6 +255,7 @@ struct MarkConversationReadIntent: AppIntent {
       comment: "App Intent description for Mark Conversation Read."
     )
   )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(
     title: LocalizedStringResource(
