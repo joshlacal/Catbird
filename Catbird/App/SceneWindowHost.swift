@@ -383,6 +383,13 @@ struct SceneNavigationHost<Content: View>: View {
           .environment(appStateManager)
           .environment(context)
       }
+      .sheet(isPresented: $context.showingAccountSwitcher) {
+        AccountSwitcherView()
+          .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
+          .environment(context)
+          .catbirdSheetChrome(detents: [.medium, .large])
+      }
       .modifier(
         SceneCopilotPresentationModifier(
           appState: appState,

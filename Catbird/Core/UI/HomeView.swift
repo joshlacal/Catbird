@@ -408,115 +408,21 @@ private struct HomeNavigationToolbarModifier: ViewModifier {
             fetchType: selectedFeed,
             feedTitle: currentFeedName,
             model: feedContext,
-            navigationPath: navigationPath
+            navigationPath: navigationPath,
+            onOpenQuickFilters: onOpenQuickFilter
           )
         }
       }
 
       ToolbarItem(placement: .primaryAction) {
-        HomeQuickFilterToolbarButton(action: onOpenQuickFilter)
-      }
-
-      ToolbarItem(placement: .primaryAction) {
-        SettingsAvatarToolbarButton(action: onOpenSettings)
+        SettingsAvatarToolbarButton(
+          onOpenFeeds: showsLeadingDrawerButton ? onOpenDrawer : nil,
+          onOpenQuickFilters: onOpenQuickFilter,
+          action: onOpenSettings
+        )
       }
     }
     #endif
-  }
-}
-
-// MARK: - Badged Quick Filter Toolbar Button
-
-/// Toolbar button opening `QuickFilterSheet` with a live badge reflecting active local filters,
-/// synced Bluesky `feedViewPref` filters, and reading language filtering.
-struct HomeQuickFilterToolbarButton: View {
-  @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var catbirdTheme
-
-  let action: () -> Void
-
-  @State private var activeFilterCount: Int = 0
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: Space.xs) {
-        Image(
-          systemName: activeFilterCount > 0
-            ? "line.3.horizontal.decrease.circle.fill"
-            : "line.3.horizontal.decrease.circle"
-        )
-        .foregroundStyle(activeFilterCount > 0 ? catbirdTheme.accentChrome : catbirdTheme.text(.secondary))
-
-        if activeFilterCount > 0 {
-          CatbirdBadge(Text(activeFilterCount, format: .number), tone: .accent)
-            .monospacedDigit()
-        }
-      }
-    }
-    .accessibilityLabel("Filter feed")
-    .accessibilityValue(
-      activeFilterCount > 0
-        ? String(localized: "\(activeFilterCount) active", comment: "Accessibility value showing number of active feed filters.")
-        : String(localized: "None active", comment: "Accessibility value when no feed filters are active.")
-    )
-    .accessibilityHint("Opens quick filter options")
-    .accessibilityIdentifier("home.quickFilter")
-    .task(id: appState.userDID) {
-      refreshActiveFilterCount()
-    }
-    .onChange(of: appState.feedFilterSettings.activeFilterSignature) { _, _ in
-      refreshActiveFilterCount()
-    }
-    .onChange(of: appState.appSettings.hideNonPreferredLanguages) { _, _ in
-      refreshActiveFilterCount()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FeedFiltersChanged"))) { _ in
-      refreshActiveFilterCount()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LanguagePreferencesChanged"))) { _ in
-      refreshActiveFilterCount()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("AppSettingsChanged"))) { _ in
-      refreshActiveFilterCount()
-    }
-  }
-
-  private func refreshActiveFilterCount() {
-    let local = appState.feedFilterSettings
-    let synced = (try? appState.preferencesManager.getLocalPreferences())?.feedViewPref
-
-    var count = 0
-    if local.isFilterEnabled(name: "Hide Reposts") || synced?.hideReposts == true {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Hide Replies") || synced?.hideReplies == true {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Hide Quote Posts") || synced?.hideQuotePosts == true {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Hide Link Posts") {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Only Text Posts") {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Only Media Posts") {
-      count += 1
-    }
-    if local.isFilterEnabled(name: "Filter by Language") || appState.appSettings.hideNonPreferredLanguages {
-      count += 1
-    }
-    if let threshold = synced?.hideRepliesByLikeCount, threshold > 0 {
-      count += 1
-    }
-    if local.hideReplyGatedPosts {
-      count += 1
-    }
-
-    if activeFilterCount != count {
-      activeFilterCount = count
-    }
   }
 }
 
@@ -752,10 +658,29 @@ struct HomeFeedContextMenuButton: View {
   let feedTitle: String
   @Bindable var model: HomeFeedContextModel
   let navigationPath: Binding<NavigationPath>
+  var onOpenQuickFilters: (() -> Void)? = nil
 
   var body: some View {
     Menu {
       menuItems
+      if let onOpenQuickFilters {
+        Divider()
+        let activeCount = QuickFilterSheet.activeFilterCount(in: appState)
+        Button(action: onOpenQuickFilters) {
+          Label(
+            "Quick Filters",
+            systemImage: activeCount > 0
+              ? "line.3.horizontal.decrease.circle.fill"
+              : "line.3.horizontal.decrease.circle"
+          )
+          if activeCount > 0 {
+            Text(
+              "\(activeCount) active",
+              comment: "Subtitle in feed options menu showing how many feed quick filters are active."
+            )
+          }
+        }
+      }
     } label: {
       Image(systemName: "ellipsis.circle")
     }

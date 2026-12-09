@@ -66,6 +66,44 @@ struct QuickFilterSheet: View {
     return false
   }
 
+  /// Counts active local quick filters, synced Bluesky `feedViewPref` filters,
+  /// reading-language filtering, and reply-gated post filtering.
+  @MainActor
+  static func activeFilterCount(in appState: AppState) -> Int {
+    let local = appState.feedFilterSettings
+    let synced = syncedFeedViewPreference(for: appState)
+
+    var count = 0
+    if local.isFilterEnabled(name: "Hide Reposts") || synced?.hideReposts == true {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Hide Replies") || synced?.hideReplies == true {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Hide Quote Posts") || synced?.hideQuotePosts == true {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Hide Link Posts") {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Only Text Posts") {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Only Media Posts") {
+      count += 1
+    }
+    if local.isFilterEnabled(name: "Filter by Language") || appState.appSettings.hideNonPreferredLanguages {
+      count += 1
+    }
+    if let threshold = synced?.hideRepliesByLikeCount, threshold > 0 {
+      count += 1
+    }
+    if local.hideReplyGatedPosts {
+      count += 1
+    }
+    return count
+  }
+
   var body: some View {
     NavigationStack {
       ScrollView {

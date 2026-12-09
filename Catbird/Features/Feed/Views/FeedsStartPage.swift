@@ -1513,69 +1513,64 @@ struct FeedsStartPage: View {
 
   // (Drawer-level close/search/bookmarks moved to ContentView native toolbar)
 
+  private func openCurrentUserProfile() {
+    let userDID = appState.userDID
+    sceneContext.navigationManager.navigate(to: .profile(userDID))
+    isDrawerOpen = false
+  }
+
+  private func openAccountSwitcherFromHeader() {
+    #if os(iOS)
+    PlatformHaptics.rigid()
+    #endif
+    isShowingAccountSwitcher = true
+  }
+
   @ViewBuilder
   private func accountHeaderView(topInset: CGFloat) -> some View {
-    VStack(spacing: 0) {
-      // Keep the concentric clip inside the stretch transform, and preserve
-      // the safe-area reflection behind the drawer's native top controls.
-      FeedBannerArtwork(topInset: topInset) {
-        bannerImageView
-      }
-      .modifier(DrawerBannerInset())
-      .flexibleHeaderContent(height: bannerHeight + topInset)
-      .background(inSideDrawer ? Color.clear : Color.accentColor.opacity(0.05))
+    Button(action: openCurrentUserProfile) {
+      VStack(spacing: 0) {
+        // Keep the concentric clip inside the stretch transform, and preserve
+        // the safe-area reflection behind the drawer's native top controls.
+        FeedBannerArtwork(topInset: topInset) {
+          bannerImageView
+        }
+        .modifier(DrawerBannerInset())
+        .flexibleHeaderContent(height: bannerHeight + topInset)
+        .background(inSideDrawer ? Color.clear : Color.accentColor.opacity(0.05))
 
-      HStack(spacing: Space.sm) {
-        Button {
-          let userDID = appState.userDID
-          sceneContext.navigationManager.navigate(to: .profile(userDID))
-          isDrawerOpen = false
-        } label: {
-          FeedsAccountIdentity(
-            displayName: profile?.displayName,
-            handle: profile?.handle.description,
-            avatarSize: avatarSize
-          ) {
-            accountAvatar
-          }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onLongPressGesture {
-          #if os(iOS)
-          PlatformHaptics.rigid()
-          #endif
-          isShowingAccountSwitcher = true
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("My Profile")
-        .accessibilityValue(profile?.displayName ?? profile?.handle.description ?? "Your account")
-        .accessibilityHint("Double tap to view your profile. Long press to switch accounts.")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Switch account") {
-          isShowingAccountSwitcher = true
-        }
-
-        CatbirdIconButton(
-          systemImage: "chevron.up.chevron.down",
-          label: Text("Switch Account", comment: "Accessibility label for the account switcher button in the Feeds drawer header"),
-          kind: .quiet,
-          size: .md
+        FeedsAccountIdentity(
+          displayName: profile?.displayName,
+          handle: profile?.handle.description,
+          avatarSize: avatarSize
         ) {
-          isShowingAccountSwitcher = true
+          accountAvatar
         }
-        .accessibilityIdentifier("feeds.accountSwitcher")
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, Space.md)
+        .padding(.bottom, Space.sm)
+        .background(
+          inSideDrawer
+            ? Color.clear
+            : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
+        )
       }
-      .padding(.horizontal, horizontalPadding)
-      .padding(.top, Space.md)
-      .padding(.bottom, Space.sm)
-      .background(
-        inSideDrawer
-          ? Color.clear
-          : Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)
-      )
+      .frame(maxWidth: drawerWidth)
+      .contentShape(Rectangle())
     }
-    .frame(maxWidth: drawerWidth)
+    .buttonStyle(.plain)
+    .highPriorityGesture(
+      LongPressGesture().onEnded { _ in
+        openAccountSwitcherFromHeader()
+      }
+    )
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("My Profile")
+    .accessibilityValue(profile?.displayName ?? profile?.handle.description ?? "Your account")
+    .accessibilityHint("Double tap to view your profile. Long press to switch accounts.")
+    .accessibilityAddTraits(.isButton)
+    .accessibilityAction(named: "Switch account", openAccountSwitcherFromHeader)
+    .accessibilityIdentifier("feeds.profileHeader")
   }
 
   @ViewBuilder

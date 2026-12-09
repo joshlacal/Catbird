@@ -40,7 +40,7 @@ struct ProfileTabSelector: View {
 
   @ViewBuilder
   private var pickerContent: some View {
-    #if os(iOS) && compiler(>=6.2)
+    #if os(iOS)
     if #available(iOS 26.0, *) {
       FloatingGlassSegmentedControl(
         segments: sections.map { section in
