@@ -224,6 +224,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     if let videoEmbedView, !videoEmbedView.isHidden {
       videoEmbedView.didEnterViewport(appSettings: appSettings)
     }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didEnterViewport(appSettings: appSettings)
+    }
     if let parentSectionView, !parentSectionView.isHidden {
       parentSectionView.didEnterViewport(appSettings: appSettings)
     }
@@ -232,6 +235,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   func didLeaveViewport() {
     if let videoEmbedView, !videoEmbedView.isHidden {
       videoEmbedView.didLeaveViewport()
+    }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didLeaveViewport()
     }
     if let parentSectionView, !parentSectionView.isHidden {
       parentSectionView.didLeaveViewport()
@@ -570,11 +576,12 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, false)
@@ -597,11 +604,12 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (true, false, true, false)
@@ -635,14 +643,40 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, true)
+
+    case (.recordWithExternal(let extContent, let quoteContent)?,
+          .recordWithExternal(let extLayout, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let extCard = ensureExternalEmbedView()
+      if extCard.frame != extLayout.frame { extCard.frame = extLayout.frame }
+      extCard.configure(extContent, layout: extLayout, typography: typography, colors: colors)
+      extCard.onOpenLink = externalLinkHandler
+      extCard.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if extCard.isHidden { extCard.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, true, true, false)
 
     default:
       hideImageGridIfNeeded()
@@ -940,6 +974,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         if let videoEmbedView, videoEmbedView.frame != videoFrame { videoEmbedView.frame = videoFrame }
       case .recordWithVideo(let videoFrame, let quote):
         if let videoEmbedView, videoEmbedView.frame != videoFrame { videoEmbedView.frame = videoFrame }
+        if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
+      case .recordWithExternal(let external, let quote):
+        if let externalEmbedView, externalEmbedView.frame != external.frame { externalEmbedView.frame = external.frame }
         if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
       }
     }

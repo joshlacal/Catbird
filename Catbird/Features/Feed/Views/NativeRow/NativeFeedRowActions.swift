@@ -184,6 +184,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case recordWithMedia(media: ImagesContent, quote: QuoteContent)
   case video(VideoContent)
   case recordWithVideo(video: VideoContent, quote: QuoteContent)
+  case recordWithExternal(external: ExternalContent, quote: QuoteContent)
 
   struct VideoContent: Sendable {
     let postID: String
@@ -232,6 +233,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let bodyAttributedText: NSAttributedString?
     let images: ImagesContent?
     let external: ExternalContent?
+    let video: VideoContent?
 
     init(
       uri: ATProtocolURI,
@@ -250,7 +252,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       timeAttributedText: NSAttributedString? = nil,
       bodyAttributedText: NSAttributedString?,
       images: ImagesContent?,
-      external: ExternalContent? = nil
+      external: ExternalContent? = nil,
+      video: VideoContent? = nil
     ) {
       self.uri = uri
       self.authorDID = authorDID
@@ -269,6 +272,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.bodyAttributedText = bodyAttributedText
       self.images = images
       self.external = external
+      self.video = video
     }
   }
 }

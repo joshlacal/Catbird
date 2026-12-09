@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Petrel
 import UIKit
 
@@ -20,6 +21,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private let bodyLabel = UILabel()
   private var imagesView: FeedPostImageGridView?
   private var externalView: FeedPostExternalEmbedView?
+  private var videoView: FeedPostVideoEmbedView?
 
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
@@ -33,6 +35,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var currentQuotedImages: [AppBskyEmbedImages.ViewImage]?
   private var lastHasNestedMedia = false
   private var lastHasNestedExternal = false
+  private var lastHasNestedVideo = false
   private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
   private let accessibilityContainerView = QuoteCardAccessibilityElementView()
 
@@ -46,11 +49,15 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private lazy var nestedExternalLinkHandler: (URL) -> Void = { [weak self] url in
     self?.onOpenLink?(url)
   }
+  private lazy var nestedFullscreenVideoHandler: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
+    self?.onOpenFullscreenVideo?(player, model)
+  }
 
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
   var onShowAltText: ((String) -> Void)?
   var onOpenLink: ((URL) -> Void)?
+  var onOpenFullscreenVideo: ((AVPlayer, VideoModel) -> Void)?
   /// Where the nested link card's long-press preview comes from.
   weak var linkPreviewBrowser: LinkPreviewBrowsing? {
     didSet { externalView?.linkPreviewBrowser = linkPreviewBrowser }
@@ -61,6 +68,19 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var bodyLabelForTesting: UILabel { bodyLabel }
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
   var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
+  var videoViewForTesting: FeedPostVideoEmbedView? { videoView }
+
+  func didEnterViewport(appSettings: AppSettings) {
+    if let videoView, !videoView.isHidden {
+      videoView.didEnterViewport(appSettings: appSettings)
+    }
+  }
+
+  func didLeaveViewport() {
+    if let videoView, !videoView.isHidden {
+      videoView.didLeaveViewport()
+    }
+  }
 
   var accessibilityContainerViewForTesting: UIView { accessibilityContainerView }
 
@@ -126,7 +146,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     layout: FeedRowEmbedLayout.QuoteLayout,
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors,
-    largerAltTextBadges: Bool
+    largerAltTextBadges: Bool,
+    autoplayVideos: Bool = true
   ) {
     currentURI = content.uri
     currentColors = colors
@@ -307,6 +328,32 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       existing.isHidden = true
     }
 
+    var hasVideo = false
+    if let videoContent = content.video, let videoFrame = layout.videoFrame {
+      hasVideo = true
+      let video: FeedPostVideoEmbedView
+      if let existing = videoView {
+        video = existing
+      } else {
+        let created = FeedPostVideoEmbedView()
+        created.setCornerRadius(Self.nestedEmbedRadius)
+        addSubview(created)
+        videoView = created
+        video = created
+      }
+      if video.frame != videoFrame {
+        video.frame = videoFrame
+      }
+      if video.isHidden { video.isHidden = false }
+      video.configure(
+        videoContent, targetSize: videoFrame.size, typography: typography,
+        colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
+      video.onOpenFullscreenVideo = nestedFullscreenVideoHandler
+    } else if let existing = videoView, !existing.isHidden {
+      existing.prepareForReuse()
+      existing.isHidden = true
+    }
+
     let authorTitle = content.displayName.isEmpty ? content.handle : content.displayName
     accessibilityContainerView.configureAccessibility(
       authorTitle: authorTitle,
@@ -315,17 +362,25 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       bodyText: content.bodyAttributedText?.string)
     let a11yFrame = CGRect(
       x: 0, y: 0, width: layout.frame.width,
-      height: layout.imagesLayout?.frame.minY ?? layout.externalLayout?.frame.minY ?? layout.frame.height
+      height: layout.imagesLayout?.frame.minY
+        ?? layout.externalLayout?.frame.minY
+        ?? layout.videoFrame?.minY
+        ?? layout.frame.height
     )
     if accessibilityContainerView.frame != a11yFrame {
       accessibilityContainerView.frame = a11yFrame
     }
-    if accessibilityElements == nil || lastHasNestedMedia != hasMedia || lastHasNestedExternal != hasExternal {
+    if accessibilityElements == nil
+      || lastHasNestedMedia != hasMedia
+      || lastHasNestedExternal != hasExternal
+      || lastHasNestedVideo != hasVideo {
       lastHasNestedMedia = hasMedia
       lastHasNestedExternal = hasExternal
+      lastHasNestedVideo = hasVideo
       var a11yElements: [Any] = [accessibilityContainerView]
       if hasMedia, let imagesView { a11yElements.append(imagesView) }
       if hasExternal, let externalView { a11yElements.append(externalView) }
+      if hasVideo, let videoView { a11yElements.append(videoView) }
       accessibilityElements = a11yElements
     }
   }
@@ -337,6 +392,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     onSelectQuotedImage = nil
     onShowAltText = nil
     onOpenLink = nil
+    onOpenFullscreenVideo = nil
     avatarView.prepareForCellReuse()
     if let imagesView, !imagesView.isHidden {
       imagesView.prepareForReuse()
@@ -346,9 +402,14 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       externalView.prepareForReuse()
       externalView.isHidden = true
     }
+    if let videoView, !videoView.isHidden {
+      videoView.prepareForReuse()
+      videoView.isHidden = true
+    }
     accessibilityContainerView.resetAccessibility()
     lastHasNestedMedia = false
     lastHasNestedExternal = false
+    lastHasNestedVideo = false
     accessibilityElements = nil
   }
 
@@ -356,6 +417,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     avatarView.prepareForReuse()
     imagesView?.clearImages()
     externalView?.clearImages()
+    videoView?.clearImages()
   }
 
   private func ensureAutomationBadgeView() -> UIImageView {
@@ -391,6 +453,9 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       return false
     }
     if let externalView, !externalView.isHidden, externalView.frame.contains(pt) {
+      return false
+    }
+    if let videoView, !videoView.isHidden, videoView.frame.contains(pt) {
       return false
     }
     return true

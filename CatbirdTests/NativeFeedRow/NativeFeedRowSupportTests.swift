@@ -161,7 +161,7 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .hosted(.embed))
   }
 
-  @Test("Standard quote posts (with 0, image, or web link embed) and image+quote recordWithMedia render natively")
+  @Test("Standard quote posts (with 0, image, video, web link, or nested recordWithMedia) and recordWithMedia render natively")
   func quoteAndRecordWithMediaAreNative() throws {
     let plainQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed())
@@ -175,20 +175,20 @@ struct NativeFeedRowSupportTests {
       text: "quoting link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true))
     #expect(classify(externalQuote) == .native)
 
+    let videoQuote = try FeedRowTestPosts.cachedPost(
+      text: "quoting video", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withVideo: true))
+    #expect(classify(videoQuote) == .native)
+
     let rwm = try FeedRowTestPosts.cachedPost(
       text: "media + quote", langs: ["en"], embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2))
     #expect(classify(rwm) == .native)
   }
 
-  @Test("Muted, blocked, video-bearing, or non-post quotes stay hosted")
+  @Test("Muted, blocked, or non-post quotes stay hosted")
   func unsupportedQuotesHost() throws {
     let muted = try FeedRowTestPosts.cachedPost(
       text: "muted", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(mutedAuthor: true))
     #expect(classify(muted) == .hosted(.embed))
-
-    let videoQuote = try FeedRowTestPosts.cachedPost(
-      text: "vid", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withVideo: true))
-    #expect(classify(videoQuote) == .hosted(.embed))
 
     let notFound = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedRecordView(
       AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewNotFound(

@@ -296,6 +296,8 @@ extension NativeFeedRowSupport {
         guard supportsImages(imagesView) else { return false }
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
+      case .appBskyEmbedExternalView(let externalView):
+        guard supportsExternal(externalView.external, policy: policy) else { return false }
       default:
         return false
       }
@@ -403,6 +405,20 @@ extension NativeFeedRowSupport {
         guard supportsImages(imagesView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
         guard supportsExternal(externalView.external, policy: policy) else { return false }
+      case .appBskyEmbedVideoView(let videoView):
+        guard supportsVideo(videoView) else { return false }
+      case .appBskyEmbedRecordWithMediaView(let nestedRWM):
+        // Mirrors `RecordEmbedView.swift:569-613`: quoted `recordWithMedia` renders only its media.
+        switch nestedRWM.media {
+        case .appBskyEmbedImagesView(let imagesView):
+          guard supportsImages(imagesView) else { return false }
+        case .appBskyEmbedExternalView(let externalView):
+          guard supportsExternal(externalView.external, policy: policy) else { return false }
+        case .appBskyEmbedVideoView(let videoView):
+          guard supportsVideo(videoView) else { return false }
+        default:
+          return false
+        }
       default:
         return false
       }

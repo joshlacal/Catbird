@@ -95,7 +95,7 @@ final class NativeFeedRowCoordinator {
       case nil: return .plain
       case .images: return .images
       case .external: return .external
-      case .quote, .recordWithMedia: return .quote
+      case .quote, .recordWithMedia, .recordWithExternal: return .quote
       case .video, .recordWithVideo: return .video
       }
     }
@@ -306,10 +306,12 @@ final class NativeFeedRowCoordinator {
       case recordWithMedia(media: NativeFeedRowEmbedContent.ImagesContent, quote: PreparedQuote)
       case video(NativeFeedRowEmbedContent.VideoContent)
       case recordWithVideo(video: NativeFeedRowEmbedContent.VideoContent, quote: PreparedQuote)
+      case recordWithExternal(external: NativeFeedRowEmbedContent.ExternalContent, quote: PreparedQuote)
 
       var quoteIndexedAt: Date? {
         switch self {
-        case .quote(let quote), .recordWithMedia(_, let quote), .recordWithVideo(_, let quote):
+        case .quote(let quote), .recordWithMedia(_, let quote),
+             .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
           return quote.indexedAt
         case .images, .external, .video:
           return nil
@@ -332,6 +334,7 @@ final class NativeFeedRowCoordinator {
       let bodyAttributedText: NSAttributedString?
       let images: NativeFeedRowEmbedContent.ImagesContent?
       let external: NativeFeedRowEmbedContent.ExternalContent?
+      let video: NativeFeedRowEmbedContent.VideoContent?
     }
   }
 
@@ -615,18 +618,17 @@ final class NativeFeedRowCoordinator {
           entry.signature == signature, case .native(let row) = entry.decision else {
       return nil
     }
-    let videoContent: NativeFeedRowEmbedContent.VideoContent?
-    switch row.embed {
-    case .video(let video), .recordWithVideo(let video, _):
-      videoContent = video
-    default:
-      switch row.parentPost?.embed {
+    func extractVideo(from embed: Row.PreparedEmbed?) -> NativeFeedRowEmbedContent.VideoContent? {
+      switch embed {
       case .video(let video), .recordWithVideo(let video, _):
-        videoContent = video
-      default:
-        videoContent = nil
+        return video
+      case .quote(let quote), .recordWithMedia(_, let quote), .recordWithExternal(_, let quote):
+        return quote.video
+      case .images, .external, nil:
+        return nil
       }
     }
+    let videoContent = extractVideo(from: row.embed) ?? extractVideo(from: row.parentPost?.embed)
     guard let video = videoContent, !video.isGif else { return nil }
     return VideoModel(
       id: video.modelID,
@@ -799,6 +801,14 @@ final class NativeFeedRowCoordinator {
         video: video,
         quote: Self.resolvedQuoteContent(
           quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
+    case .recordWithExternal(let external, let quote):
+      let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
+      let qTimeAttr = attributedTime(
+        qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
+      return .recordWithExternal(
+        external: external,
+        quote: Self.resolvedQuoteContent(
+          quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
     }
   }
 
@@ -837,7 +847,8 @@ final class NativeFeedRowCoordinator {
       timeAttributedText: timeAttributedText,
       bodyAttributedText: quote.bodyAttributedText,
       images: quote.images,
-      external: quote.external)
+      external: quote.external,
+      video: quote.video)
   }
 
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
@@ -917,6 +928,24 @@ final class NativeFeedRowCoordinator {
       descriptionText: external.descriptionAttributedText)
   }
 
+  private nonisolated static func quoteLayoutInput(
+    _ quote: Row.PreparedQuote,
+    quoteTimeText: String?
+  ) -> FeedRowEmbedLayoutInput.QuoteInput {
+    let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
+    return .init(
+      displayName: quote.displayName,
+      handle: quote.handle,
+      timeText: qTime,
+      verificationSymbol: quote.verification?.symbolName,
+      isAutomated: quote.isAutomated,
+      text: quote.bodyAttributedText,
+      mediaAspectRatio: quote.images?.aspectRatio,
+      mediaCount: quote.images?.images.count ?? 0,
+      external: quote.external.map(externalLayoutInput),
+      videoAspectRatio: quote.video?.aspectRatio)
+  }
+
   private nonisolated static func embedLayoutInput(
     _ prepared: Row.PreparedEmbed,
     quoteTimeText: String?
@@ -927,48 +956,22 @@ final class NativeFeedRowCoordinator {
     case .external(let external):
       return .external(externalLayoutInput(external))
     case .quote(let quote):
-      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
-      return .quote(.init(
-        displayName: quote.displayName,
-        handle: quote.handle,
-        timeText: qTime,
-        verificationSymbol: quote.verification?.symbolName,
-        isAutomated: quote.isAutomated,
-        text: quote.bodyAttributedText,
-        mediaAspectRatio: quote.images?.aspectRatio,
-        mediaCount: quote.images?.images.count ?? 0,
-        external: quote.external.map(externalLayoutInput)))
+      return .quote(quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     case .recordWithMedia(let media, let quote):
-      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .recordWithMedia(
         mediaAspectRatio: media.aspectRatio,
         mediaCount: media.images.count,
-        quote: .init(
-          displayName: quote.displayName,
-          handle: quote.handle,
-          timeText: qTime,
-          verificationSymbol: quote.verification?.symbolName,
-          isAutomated: quote.isAutomated,
-          text: quote.bodyAttributedText,
-          mediaAspectRatio: quote.images?.aspectRatio,
-          mediaCount: quote.images?.images.count ?? 0,
-          external: quote.external.map(externalLayoutInput)))
+        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     case .video(let video):
       return .video(aspectRatio: video.aspectRatio)
     case .recordWithVideo(let video, let quote):
-      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
       return .recordWithVideo(
         videoAspectRatio: video.aspectRatio,
-        quote: .init(
-          displayName: quote.displayName,
-          handle: quote.handle,
-          timeText: qTime,
-          verificationSymbol: quote.verification?.symbolName,
-          isAutomated: quote.isAutomated,
-          text: quote.bodyAttributedText,
-          mediaAspectRatio: quote.images?.aspectRatio,
-          mediaCount: quote.images?.images.count ?? 0,
-          external: quote.external.map(externalLayoutInput)))
+        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
+    case .recordWithExternal(let external, let quote):
+      return .recordWithExternal(
+        external: externalLayoutInput(external),
+        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     }
   }
 
@@ -1744,18 +1747,25 @@ final class NativeFeedRowCoordinator {
 
     case .appBskyEmbedRecordView(let recordView):
       guard case .appBskyEmbedRecordViewRecord(let quoted) = recordView.record,
-            let preparedQuote = prepareQuote(quoted, settings: settings) else { return nil }
+            let preparedQuote = prepareQuote(quoted, postID: postID, postDate: postDate, settings: settings) else {
+        return nil
+      }
       return .quote(preparedQuote)
 
     case .appBskyEmbedRecordWithMediaView(let rwm):
       guard case .appBskyEmbedRecordViewRecord(let quoted) = rwm.record.record,
-            let preparedQuote = prepareQuote(quoted, settings: settings) else { return nil }
+            let preparedQuote = prepareQuote(quoted, postID: postID, postDate: postDate, settings: settings) else {
+        return nil
+      }
       switch rwm.media {
       case .appBskyEmbedImagesView(let imagesView):
         return .recordWithMedia(media: prepareImages(imagesView), quote: preparedQuote)
       case .appBskyEmbedVideoView(let videoView):
         guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
         return .recordWithVideo(video: video, quote: preparedQuote)
+      case .appBskyEmbedExternalView(let externalView):
+        guard let external = prepareExternal(externalView.external, settings: settings) else { return nil }
+        return .recordWithExternal(external: external, quote: preparedQuote)
       default:
         return nil
       }
@@ -1859,6 +1869,8 @@ final class NativeFeedRowCoordinator {
 
   private nonisolated static func prepareQuote(
     _ quoted: AppBskyEmbedRecord.ViewRecord,
+    postID: String,
+    postDate: Date,
     settings: Settings
   ) -> Row.PreparedQuote? {
     guard case .knownType(let value) = quoted.value, let feedPost = value as? AppBskyFeedPost else {
@@ -1889,12 +1901,26 @@ final class NativeFeedRowCoordinator {
 
     var nestedImages: NativeFeedRowEmbedContent.ImagesContent?
     var nestedExternal: NativeFeedRowEmbedContent.ExternalContent?
+    var nestedVideo: NativeFeedRowEmbedContent.VideoContent?
     if let embeds = quoted.embeds, embeds.count == 1 {
       switch embeds[0] {
       case .appBskyEmbedImagesView(let imagesView) where !imagesView.images.isEmpty:
         nestedImages = prepareImages(imagesView)
       case .appBskyEmbedExternalView(let externalView):
         nestedExternal = prepareExternal(externalView.external, settings: settings)
+      case .appBskyEmbedVideoView(let videoView):
+        nestedVideo = prepareVideo(videoView, postID: "\(postID)-quote", postDate: postDate)
+      case .appBskyEmbedRecordWithMediaView(let nestedRWM):
+        switch nestedRWM.media {
+        case .appBskyEmbedImagesView(let imagesView) where !imagesView.images.isEmpty:
+          nestedImages = prepareImages(imagesView)
+        case .appBskyEmbedExternalView(let externalView):
+          nestedExternal = prepareExternal(externalView.external, settings: settings)
+        case .appBskyEmbedVideoView(let videoView):
+          nestedVideo = prepareVideo(videoView, postID: "\(postID)-quote", postDate: postDate)
+        default:
+          break
+        }
       default:
         break
       }
@@ -1922,7 +1948,8 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: handleAttributedText,
       bodyAttributedText: bodyAttr,
       images: nestedImages,
-      external: nestedExternal)
+      external: nestedExternal,
+      video: nestedVideo)
   }
 }
 
@@ -2045,6 +2072,15 @@ extension NativeFeedRowCoordinator {
             for: thumbURL, targetSize: safeSize, contentMode: .aspectFit))
         }
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
+      case (.recordWithExternal(let external, let quote), .recordWithExternal(let extLayout, let quoteLayout)):
+        if extLayout.thumbnailFrame != nil, let thumbURL = external.thumbURL {
+          appendIfUncached(ImageRequestFactory.image(
+            thumbURL,
+            pointSize: CGSize(width: 400, height: 210),
+            scale: safeScale,
+            contentMode: .aspectFill))
+        }
+        appendQuoteRequests(quote, quoteLayout: quoteLayout)
       default:
         break
       }
@@ -2079,6 +2115,14 @@ extension NativeFeedRowCoordinator {
           pointSize: CGSize(width: 400, height: 210),
           scale: safeScale,
           contentMode: .aspectFill))
+      }
+      if let nestedVideo = quote.video,
+         let thumbURL = nestedVideo.thumbnailURL,
+         let videoFrame = quoteLayout.videoFrame,
+         videoFrame.width > 0, videoFrame.height > 0 {
+        let safeSize = CGSize(width: max(1, videoFrame.width), height: max(1, videoFrame.height))
+        appendIfUncached(ImageLoadingManager.thumbnailRequest(
+          for: thumbURL, targetSize: safeSize, contentMode: .aspectFit))
       }
     }
 

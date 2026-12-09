@@ -141,11 +141,17 @@ final class FeedPostParentSectionView: UIView {
     if let videoEmbedView, !videoEmbedView.isHidden {
       videoEmbedView.didEnterViewport(appSettings: appSettings)
     }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didEnterViewport(appSettings: appSettings)
+    }
   }
 
   func didLeaveViewport() {
     if let videoEmbedView, !videoEmbedView.isHidden {
       videoEmbedView.didLeaveViewport()
+    }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didLeaveViewport()
     }
   }
 
@@ -415,6 +421,11 @@ final class FeedPostParentSectionView: UIView {
         if let videoEmbedView, videoEmbedView.frame != videoTarget { videoEmbedView.frame = videoTarget }
         let quoteTarget = local(quote.frame)
         if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
+      case .recordWithExternal(let external, let quote):
+        let extTarget = local(external.frame)
+        if let externalEmbedView, externalEmbedView.frame != extTarget { externalEmbedView.frame = extTarget }
+        let quoteTarget = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
       }
     }
     let actionBarTarget = local(layout.actionBarFrame)
@@ -504,11 +515,12 @@ final class FeedPostParentSectionView: UIView {
       if card.frame != target { card.frame = target }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, false)
@@ -533,11 +545,12 @@ final class FeedPostParentSectionView: UIView {
       if card.frame != quoteTarget { card.frame = quoteTarget }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (true, false, true, false)
@@ -574,14 +587,42 @@ final class FeedPostParentSectionView: UIView {
       if card.frame != quoteTarget { card.frame = quoteTarget }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, true)
+
+    case (.recordWithExternal(let extContent, let quoteContent)?,
+          .recordWithExternal(let extLayout, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let extCard = ensureExternalEmbedView()
+      let extTarget = local(extLayout.frame)
+      if extCard.frame != extTarget { extCard.frame = extTarget }
+      extCard.configure(extContent, layout: extLayout, typography: typography, colors: colors)
+      extCard.onOpenLink = externalLinkHandler
+      extCard.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if extCard.isHidden { extCard.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      let quoteTarget = local(quoteLayout.frame)
+      if card.frame != quoteTarget { card.frame = quoteTarget }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, true, true, false)
 
     default:
       hideImageGridIfNeeded()

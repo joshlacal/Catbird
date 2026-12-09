@@ -13,6 +13,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
   case video(aspectRatio: CGFloat)
   case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
+  case recordWithExternal(external: ExternalInput, quote: QuoteInput)
 
   struct ExternalInput: @unchecked Sendable {
     let hasThumbnail: Bool
@@ -31,6 +32,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let mediaAspectRatio: CGFloat?
     let mediaCount: Int
     var external: ExternalInput?
+    var videoAspectRatio: CGFloat?
 
     init(
       displayName: String = "",
@@ -41,7 +43,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       text: NSAttributedString?,
       mediaAspectRatio: CGFloat?,
       mediaCount: Int,
-      external: ExternalInput? = nil
+      external: ExternalInput? = nil,
+      videoAspectRatio: CGFloat? = nil
     ) {
       self.displayName = displayName
       self.handle = handle
@@ -52,12 +55,14 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       self.mediaAspectRatio = mediaAspectRatio
       self.mediaCount = mediaCount
       self.external = external
+      self.videoAspectRatio = videoAspectRatio
     }
   }
 
   var quoteTimeText: String? {
     switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote), .recordWithVideo(_, let quote):
+    case .quote(let quote), .recordWithMedia(_, _, let quote),
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
       return quote.timeText
     case .images, .external, .video:
       return nil
@@ -66,7 +71,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
 
   var quoteIsAutomated: Bool {
     switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote), .recordWithVideo(_, let quote):
+    case .quote(let quote), .recordWithMedia(_, _, let quote),
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
       return quote.isAutomated
     case .images, .external, .video:
       return false
@@ -180,6 +186,7 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   case recordWithMedia(media: ImagesLayout, quote: QuoteLayout)
   case video(CGRect)
   case recordWithVideo(videoFrame: CGRect, quote: QuoteLayout)
+  case recordWithExternal(external: ExternalLayout, quote: QuoteLayout)
 
   var frame: CGRect {
     switch self {
@@ -189,6 +196,7 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
     case .video(let videoFrame): return videoFrame
     case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
+    case .recordWithExternal(let external, let quote): return external.frame.union(quote.frame)
     }
   }
 
@@ -225,6 +233,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let imagesLayout: ImagesLayout?
     /// Nested web link card frame in local coordinates of `frame`, if present.
     let externalLayout: ExternalLayout?
+    /// Nested inline video/GIF frame in local coordinates of `frame`, if present.
+    let videoFrame: CGRect?
   }
 }
 
@@ -668,6 +678,14 @@ enum FeedRowLayoutEngine {
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
       return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
+
+    case .recordWithExternal(let external, let quote):
+      let externalLayout = layoutExternal(
+        external, origin: origin, width: width, displayScale: displayScale)
+      let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithExternal(external: externalLayout, quote: quoteLayout)
     }
   }
 
@@ -886,12 +904,14 @@ enum FeedRowLayoutEngine {
 
     let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
     let externalLayout: FeedRowEmbedLayout.ExternalLayout?
+    let videoFrame: CGRect?
     if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutImages(
         origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: aspectRatio, count: input.mediaCount)
       imagesLayout = nested
       externalLayout = nil
+      videoFrame = nil
       cursorY = nested.frame.maxY
     } else if let extInput = input.external {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
@@ -899,10 +919,19 @@ enum FeedRowLayoutEngine {
         extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, displayScale: displayScale)
       imagesLayout = nil
       externalLayout = nested
+      videoFrame = nil
       cursorY = nested.frame.maxY
+    } else if let videoRatio = input.videoAspectRatio {
+      cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+      let nested = layoutVideo(origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: videoRatio)
+      imagesLayout = nil
+      externalLayout = nil
+      videoFrame = nested
+      cursorY = nested.maxY
     } else {
       imagesLayout = nil
       externalLayout = nil
+      videoFrame = nil
     }
 
     let totalHeight = cursorY + pad
@@ -918,7 +947,8 @@ enum FeedRowLayoutEngine {
       timeFrame: timeFrame,
       textFrame: textFrame,
       imagesLayout: imagesLayout,
-      externalLayout: externalLayout)
+      externalLayout: externalLayout,
+      videoFrame: videoFrame)
   }
 }
 #endif
