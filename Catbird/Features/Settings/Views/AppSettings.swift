@@ -1,3 +1,4 @@
+import CatbirdMacros
 import Foundation
 import SwiftUI
 import SwiftData
@@ -81,78 +82,36 @@ import AppKit
 
     // MARK: - Per-Key Observation Helpers
 
-    private func getSetting<T>(_ keyPath: KeyPath<AppSettings, T>, _ modelKeyPath: KeyPath<AppSettingsModel, T>, default defaultValue: T) -> T {
+    private func getSetting<T>(
+        _ keyPath: KeyPath<AppSettings, T>,
+        _ modelKeyPath: KeyPath<AppSettingsModel, T>,
+        default defaultValue: @autoclosure () -> T
+    ) -> T {
         access(keyPath: keyPath)
         access(keyPath: \.settingsModelRevision)
-        return settingsModel?[keyPath: modelKeyPath] ?? defaultValue
+        if let settingsModel {
+            return settingsModel[keyPath: modelKeyPath]
+        }
+        return defaultValue()
     }
 
-    private func setSetting<T: Equatable>(_ keyPath: KeyPath<AppSettings, T>, _ modelKeyPath: ReferenceWritableKeyPath<AppSettingsModel, T>, _ newValue: T, default defaultValue: T) {
+    private func setSetting<T: Equatable>(
+        _ keyPath: KeyPath<AppSettings, T>,
+        _ modelKeyPath: ReferenceWritableKeyPath<AppSettingsModel, T>,
+        _ newValue: T,
+        default defaultValue: @autoclosure () -> T,
+        alwaysSave: Bool = false
+    ) {
         guard canEditPersistedSettings else { return }
-        let current = settingsModel?[keyPath: modelKeyPath] ?? defaultValue
-        guard current != newValue else { return }
-        withMutation(keyPath: keyPath) {
-            settingsModel?[keyPath: modelKeyPath] = newValue
+        let current = settingsModel?[keyPath: modelKeyPath] ?? defaultValue()
+        if current != newValue {
+            withMutation(keyPath: keyPath) {
+                settingsModel?[keyPath: modelKeyPath] = newValue
+            }
+        } else if !alwaysSave {
+            return
         }
         saveChanges()
-    }
-
-    private func updateModelIfChanged(from source: AppSettingsModel, into target: AppSettingsModel) {
-        func sync<T: Equatable>(_ keyPath: KeyPath<AppSettings, T>, _ modelKeyPath: ReferenceWritableKeyPath<AppSettingsModel, T>) {
-            if target[keyPath: modelKeyPath] != source[keyPath: modelKeyPath] {
-                withMutation(keyPath: keyPath) {
-                    target[keyPath: modelKeyPath] = source[keyPath: modelKeyPath]
-                }
-            }
-        }
-        sync(\.theme, \.theme)
-        sync(\.darkThemeMode, \.darkThemeMode)
-        sync(\.accentColor, \.accentColor)
-        sync(\.fontStyle, \.fontStyle)
-        sync(\.fontSize, \.fontSize)
-        sync(\.lineSpacing, \.lineSpacing)
-        sync(\.letterSpacing, \.letterSpacing)
-        sync(\.dynamicTypeEnabled, \.dynamicTypeEnabled)
-        sync(\.maxDynamicTypeSize, \.maxDynamicTypeSize)
-        sync(\.requireAltText, \.requireAltText)
-        sync(\.largerAltTextBadges, \.largerAltTextBadges)
-        sync(\.disableHaptics, \.disableHaptics)
-        sync(\.reduceMotion, \.reduceMotion)
-        sync(\.prefersCrossfade, \.prefersCrossfade)
-        sync(\.increaseContrast, \.increaseContrast)
-        sync(\.boldText, \.boldText)
-        sync(\.displayScale, \.displayScale)
-        sync(\.showReadingTimeEstimates, \.showReadingTimeEstimates)
-        sync(\.highlightLinks, \.highlightLinks)
-        sync(\.linkStyle, \.linkStyle)
-        sync(\.confirmBeforeActions, \.confirmBeforeActions)
-        sync(\.longPressDuration, \.longPressDuration)
-        sync(\.shakeToUndo, \.shakeToUndo)
-        sync(\.enableViaAttribution, \.enableViaAttribution)
-        sync(\.sensitiveContentScanningEnabled, \.sensitiveContentScanningEnabled)
-        sync(\.autoplayVideos, \.autoplayVideos)
-        sync(\.useInAppBrowser, \.useInAppBrowser)
-        sync(\.showTrendingTopics, \.showTrendingTopics)
-        sync(\.showTrendingVideos, \.showTrendingVideos)
-        sync(\.threadSortOrder, \.threadSortOrder)
-        sync(\.prioritizeFollowedUsers, \.prioritizeFollowedUsers)
-        sync(\.threadedReplies, \.threadedReplies)
-        sync(\.showHiddenPosts, \.showHiddenPosts)
-        sync(\.showSavedFeedSamples, \.showSavedFeedSamples)
-        sync(\.useWebViewEmbeds, \.useWebViewEmbeds)
-        sync(\.appLanguage, \.appLanguage)
-        sync(\.primaryLanguage, \.primaryLanguage)
-        if target.contentLanguages != source.contentLanguages {
-            withMutation(keyPath: \.contentLanguages) {
-                target.contentLanguages = source.contentLanguages
-            }
-        }
-        sync(\.hideNonPreferredLanguages, \.hideNonPreferredLanguages)
-        sync(\.showLanguageIndicators, \.showLanguageIndicators)
-        sync(\.loggedOutVisibility, \.loggedOutVisibility)
-        if target.externalMediaConsents != source.externalMediaConsents {
-            target.externalMediaConsents = source.externalMediaConsents
-        }
     }
 
     var canEditPersistedSettings: Bool {
@@ -303,6 +262,14 @@ import AppKit
         bool(String(localized: "Hide Other Languages"), \.hideNonPreferredLanguages)
         bool(String(localized: "Show Language Indicators"), \.showLanguageIndicators)
         bool(String(localized: "Logged-out Visibility"), \.loggedOutVisibility)
+        if pending.mlsMessageRetentionDays != savedSettings.mlsMessageRetentionDays {
+            changes.append(
+                String(
+                    localized: "Message Retention: \(pending.mlsMessageRetentionDays) days",
+                    comment: "Pending MLS message retention summary — variable is days."
+                )
+            )
+        }
         changes.append(contentsOf: (pendingEffects[accountDID] ?? [:]).sorted { $0.key < $1.key }.compactMap { $0.value.description })
         return changes.isEmpty ? String(localized: "Your selected settings are waiting to be saved.", comment: "Fallback description when settings have pending changes.") : changes.joined(separator: "\n")
     }
@@ -837,6 +804,16 @@ import AppKit
         
         return (theme: savedTheme, darkThemeMode: savedDarkMode)
     }
+
+    /// Load accent color from UserDefaults if SwiftData is not available
+    private func loadAccentColorFromUserDefaults() -> String {
+        AppSettingsModel.stringValue(
+            for: "accentColor",
+            accountDID: accountScopedDefaultsDID,
+            defaults: standardDefaults,
+            includeLegacyFallback: shouldUseRuntimeLegacyFallback
+        ) ?? "default"
+    }
     
     /// Load font settings from UserDefaults if SwiftData is not available
     private func loadFontSettingsFromUserDefaults() -> (fontStyle: String, fontSize: String, lineSpacing: String, letterSpacing: String, dynamicTypeEnabled: Bool, maxDynamicTypeSize: String) {
@@ -867,327 +844,6 @@ import AppKit
             useWebViewEmbeds: savedUseWebViewEmbeds,
             placeholder: ()
         )
-    }
-    // MARK: - Computed Properties
-    
-    // Appearance
-    var theme: String {
-        get { 
-            access(keyPath: \.theme)
-            access(keyPath: \.settingsModelRevision)
-            if let theme = settingsModel?.theme {
-                return theme
-            }
-            return loadThemeSettingsFromUserDefaults().theme
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.theme ?? loadThemeSettingsFromUserDefaults().theme
-            guard current != newValue else { return }
-            withMutation(keyPath: \.theme) {
-                settingsModel?.theme = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var darkThemeMode: String {
-        get {
-            access(keyPath: \.darkThemeMode)
-            access(keyPath: \.settingsModelRevision)
-            if let darkMode = settingsModel?.darkThemeMode {
-                return darkMode
-            }
-            return loadThemeSettingsFromUserDefaults().darkThemeMode
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.darkThemeMode ?? loadThemeSettingsFromUserDefaults().darkThemeMode
-            guard current != newValue else { return }
-            withMutation(keyPath: \.darkThemeMode) {
-                settingsModel?.darkThemeMode = newValue
-            }
-            saveChanges()
-        }
-    }
-
-    var accentColor: String {
-        get {
-            access(keyPath: \.accentColor)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.accentColor
-            }
-            return AppSettingsModel.stringValue(
-                for: "accentColor",
-                accountDID: accountScopedDefaultsDID,
-                defaults: standardDefaults,
-                includeLegacyFallback: shouldUseRuntimeLegacyFallback
-            ) ?? "default"
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.accentColor ?? "default"
-            guard current != newValue else { return }
-            withMutation(keyPath: \.accentColor) {
-                settingsModel?.accentColor = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var fontStyle: String {
-        get { 
-            access(keyPath: \.fontStyle)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.fontStyle
-            }
-            return loadFontSettingsFromUserDefaults().fontStyle
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.fontStyle ?? loadFontSettingsFromUserDefaults().fontStyle
-            guard current != newValue else { return }
-            withMutation(keyPath: \.fontStyle) {
-                settingsModel?.fontStyle = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var fontSize: String {
-        get { 
-            access(keyPath: \.fontSize)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.fontSize
-            }
-            return loadFontSettingsFromUserDefaults().fontSize
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.fontSize ?? loadFontSettingsFromUserDefaults().fontSize
-            guard current != newValue else { return }
-            withMutation(keyPath: \.fontSize) {
-                settingsModel?.fontSize = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var lineSpacing: String {
-        get { 
-            access(keyPath: \.lineSpacing)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.lineSpacing
-            }
-            return loadFontSettingsFromUserDefaults().lineSpacing
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.lineSpacing ?? loadFontSettingsFromUserDefaults().lineSpacing
-            guard current != newValue else { return }
-            withMutation(keyPath: \.lineSpacing) {
-                settingsModel?.lineSpacing = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var letterSpacing: String {
-        get { 
-            access(keyPath: \.letterSpacing)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.letterSpacing
-            }
-            return loadFontSettingsFromUserDefaults().letterSpacing
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.letterSpacing ?? loadFontSettingsFromUserDefaults().letterSpacing
-            guard current != newValue else { return }
-            withMutation(keyPath: \.letterSpacing) {
-                settingsModel?.letterSpacing = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var dynamicTypeEnabled: Bool {
-        get { 
-            access(keyPath: \.dynamicTypeEnabled)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.dynamicTypeEnabled
-            }
-            return loadFontSettingsFromUserDefaults().dynamicTypeEnabled
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.dynamicTypeEnabled ?? loadFontSettingsFromUserDefaults().dynamicTypeEnabled
-            guard current != newValue else { return }
-            withMutation(keyPath: \.dynamicTypeEnabled) {
-                settingsModel?.dynamicTypeEnabled = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    var maxDynamicTypeSize: String {
-        get { 
-            access(keyPath: \.maxDynamicTypeSize)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.maxDynamicTypeSize
-            }
-            return loadFontSettingsFromUserDefaults().maxDynamicTypeSize
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.maxDynamicTypeSize ?? loadFontSettingsFromUserDefaults().maxDynamicTypeSize
-            guard current != newValue else { return }
-            withMutation(keyPath: \.maxDynamicTypeSize) {
-                settingsModel?.maxDynamicTypeSize = newValue
-            }
-            saveChanges()
-        }
-    }
-    
-    // Accessibility
-    var requireAltText: Bool {
-        get { getSetting(\.requireAltText, \.requireAltText, default: defaults.requireAltText) }
-        set { setSetting(\.requireAltText, \.requireAltText, newValue, default: defaults.requireAltText) }
-    }
-    
-    var largerAltTextBadges: Bool {
-        get { getSetting(\.largerAltTextBadges, \.largerAltTextBadges, default: defaults.largerAltTextBadges) }
-        set { setSetting(\.largerAltTextBadges, \.largerAltTextBadges, newValue, default: defaults.largerAltTextBadges) }
-    }
-    
-    var disableHaptics: Bool {
-        get { getSetting(\.disableHaptics, \.disableHaptics, default: defaults.disableHaptics) }
-        set { setSetting(\.disableHaptics, \.disableHaptics, newValue, default: defaults.disableHaptics) }
-    }
-
-    // Motion Settings
-    var reduceMotion: Bool {
-        get { getSetting(\.reduceMotion, \.reduceMotion, default: defaults.reduceMotion) }
-        set { setSetting(\.reduceMotion, \.reduceMotion, newValue, default: defaults.reduceMotion) }
-    }
-    
-    var prefersCrossfade: Bool {
-        get { getSetting(\.prefersCrossfade, \.prefersCrossfade, default: defaults.prefersCrossfade) }
-        set { setSetting(\.prefersCrossfade, \.prefersCrossfade, newValue, default: defaults.prefersCrossfade) }
-    }
-    
-    // Display Settings
-    var increaseContrast: Bool {
-        get { getSetting(\.increaseContrast, \.increaseContrast, default: defaults.increaseContrast) }
-        set { setSetting(\.increaseContrast, \.increaseContrast, newValue, default: defaults.increaseContrast) }
-    }
-    
-    var boldText: Bool {
-        get { getSetting(\.boldText, \.boldText, default: defaults.boldText) }
-        set { setSetting(\.boldText, \.boldText, newValue, default: defaults.boldText) }
-    }
-    
-    var displayScale: Double {
-        get { getSetting(\.displayScale, \.displayScale, default: defaults.displayScale) }
-        set { setSetting(\.displayScale, \.displayScale, newValue, default: defaults.displayScale) }
-    }
-    
-    // Reading Settings
-    var showReadingTimeEstimates: Bool {
-        get { getSetting(\.showReadingTimeEstimates, \.showReadingTimeEstimates, default: defaults.showReadingTimeEstimates) }
-        set { setSetting(\.showReadingTimeEstimates, \.showReadingTimeEstimates, newValue, default: defaults.showReadingTimeEstimates) }
-    }
-    
-    var highlightLinks: Bool {
-        get { getSetting(\.highlightLinks, \.highlightLinks, default: defaults.highlightLinks) }
-        set { setSetting(\.highlightLinks, \.highlightLinks, newValue, default: defaults.highlightLinks) }
-    }
-    
-    var linkStyle: String {
-        get { getSetting(\.linkStyle, \.linkStyle, default: defaults.linkStyle) }
-        set { setSetting(\.linkStyle, \.linkStyle, newValue, default: defaults.linkStyle) }
-    }
-    
-    // Interaction Settings
-    var confirmBeforeActions: Bool {
-        get { getSetting(\.confirmBeforeActions, \.confirmBeforeActions, default: defaults.confirmBeforeActions) }
-        set { setSetting(\.confirmBeforeActions, \.confirmBeforeActions, newValue, default: defaults.confirmBeforeActions) }
-    }
-    
-    var longPressDuration: Double {
-        get { getSetting(\.longPressDuration, \.longPressDuration, default: defaults.longPressDuration) }
-        set { setSetting(\.longPressDuration, \.longPressDuration, newValue, default: defaults.longPressDuration) }
-    }
-    
-    var shakeToUndo: Bool {
-        get { getSetting(\.shakeToUndo, \.shakeToUndo, default: defaults.shakeToUndo) }
-        set { setSetting(\.shakeToUndo, \.shakeToUndo, newValue, default: defaults.shakeToUndo) }
-    }
-    
-    // Attribution Settings
-    var enableViaAttribution: Bool {
-        get { getSetting(\.enableViaAttribution, \.enableViaAttribution, default: defaults.enableViaAttribution) }
-        set { setSetting(\.enableViaAttribution, \.enableViaAttribution, newValue, default: defaults.enableViaAttribution) }
-    }
-    
-    // Content and Media
-    var sensitiveContentScanningEnabled: Bool {
-        get { getSetting(\.sensitiveContentScanningEnabled, \.sensitiveContentScanningEnabled, default: defaults.sensitiveContentScanningEnabled) }
-        set { setSetting(\.sensitiveContentScanningEnabled, \.sensitiveContentScanningEnabled, newValue, default: defaults.sensitiveContentScanningEnabled) }
-    }
-
-    var autoplayVideos: Bool {
-        get { getSetting(\.autoplayVideos, \.autoplayVideos, default: defaults.autoplayVideos) }
-        set { setSetting(\.autoplayVideos, \.autoplayVideos, newValue, default: defaults.autoplayVideos) }
-    }
-    
-    var useInAppBrowser: Bool {
-        get { getSetting(\.useInAppBrowser, \.useInAppBrowser, default: defaults.useInAppBrowser) }
-        set { setSetting(\.useInAppBrowser, \.useInAppBrowser, newValue, default: defaults.useInAppBrowser) }
-    }
-    
-    var showTrendingTopics: Bool {
-        get { getSetting(\.showTrendingTopics, \.showTrendingTopics, default: defaults.showTrendingTopics) }
-        set { setSetting(\.showTrendingTopics, \.showTrendingTopics, newValue, default: defaults.showTrendingTopics) }
-    }
-    
-    var showTrendingVideos: Bool {
-        get { getSetting(\.showTrendingVideos, \.showTrendingVideos, default: defaults.showTrendingVideos) }
-        set { setSetting(\.showTrendingVideos, \.showTrendingVideos, newValue, default: defaults.showTrendingVideos) }
-    }
-    
-    // Thread Preferences
-    var threadSortOrder: String {
-        get { getSetting(\.threadSortOrder, \.threadSortOrder, default: defaults.threadSortOrder) }
-        set { setSetting(\.threadSortOrder, \.threadSortOrder, newValue, default: defaults.threadSortOrder) }
-    }
-    
-    var prioritizeFollowedUsers: Bool {
-        get { getSetting(\.prioritizeFollowedUsers, \.prioritizeFollowedUsers, default: defaults.prioritizeFollowedUsers) }
-        set { setSetting(\.prioritizeFollowedUsers, \.prioritizeFollowedUsers, newValue, default: defaults.prioritizeFollowedUsers) }
-    }
-    
-    var threadedReplies: Bool {
-        get { getSetting(\.threadedReplies, \.threadedReplies, default: defaults.threadedReplies) }
-        set { setSetting(\.threadedReplies, \.threadedReplies, newValue, default: defaults.threadedReplies) }
-    }
-    
-    var showHiddenPosts: Bool {
-        get { getSetting(\.showHiddenPosts, \.showHiddenPosts, default: defaults.showHiddenPosts) }
-        set { setSetting(\.showHiddenPosts, \.showHiddenPosts, newValue, default: defaults.showHiddenPosts) }
-    }
-    
-    // Feed Preferences
-    var showSavedFeedSamples: Bool {
-        get { getSetting(\.showSavedFeedSamples, \.showSavedFeedSamples, default: defaults.showSavedFeedSamples) }
-        set { setSetting(\.showSavedFeedSamples, \.showSavedFeedSamples, newValue, default: defaults.showSavedFeedSamples) }
     }
     // MARK: - External Media Preferences
     func externalMediaConsent(for provider: ExternalMediaProvider) -> ExternalMediaConsent {
@@ -1222,88 +878,23 @@ import AppKit
         }
         return .undecided
     }
-    
-    // WebView Embeds
-    var useWebViewEmbeds: Bool {
-        get { 
-            access(keyPath: \.useWebViewEmbeds)
-            access(keyPath: \.settingsModelRevision)
-            if let settingsModel = settingsModel {
-                return settingsModel.useWebViewEmbeds
-            }
-            return loadWebViewSettingsFromUserDefaults().useWebViewEmbeds
-        }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.useWebViewEmbeds ?? loadWebViewSettingsFromUserDefaults().useWebViewEmbeds
-            guard current != newValue else { return }
-            withMutation(keyPath: \.useWebViewEmbeds) {
-                settingsModel?.useWebViewEmbeds = newValue
-            }
-            saveChanges()
-        }
-    }
 
-    // Languages
-    var appLanguage: String {
-        get { getSetting(\.appLanguage, \.appLanguage, default: defaults.appLanguage) }
-        set { setSetting(\.appLanguage, \.appLanguage, newValue, default: defaults.appLanguage) }
-    }
-    
-    var primaryLanguage: String {
-        get { getSetting(\.primaryLanguage, \.primaryLanguage, default: defaults.primaryLanguage) }
-        set { setSetting(\.primaryLanguage, \.primaryLanguage, newValue, default: defaults.primaryLanguage) }
-    }
-    
-    var contentLanguages: [String] {
-        get { getSetting(\.contentLanguages, \.contentLanguages, default: defaults.contentLanguages) }
-        set { setSetting(\.contentLanguages, \.contentLanguages, newValue, default: defaults.contentLanguages) }
-    }
-    
-    var hideNonPreferredLanguages: Bool {
-        get { getSetting(\.hideNonPreferredLanguages, \.hideNonPreferredLanguages, default: defaults.hideNonPreferredLanguages) }
-        set {
-            guard canEditPersistedSettings else { return }
-            let current = settingsModel?.hideNonPreferredLanguages ?? defaults.hideNonPreferredLanguages
-            if current != newValue {
-                withMutation(keyPath: \.hideNonPreferredLanguages) {
-                    settingsModel?.hideNonPreferredLanguages = newValue
-                }
-            }
-            saveChanges()
-        }
-    }
-    var showLanguageIndicators: Bool {
-        get { getSetting(\.showLanguageIndicators, \.showLanguageIndicators, default: defaults.showLanguageIndicators) }
-        set { setSetting(\.showLanguageIndicators, \.showLanguageIndicators, newValue, default: defaults.showLanguageIndicators) }
-    }
-    
-    // Privacy
-    var loggedOutVisibility: Bool {
-        get { getSetting(\.loggedOutVisibility, \.loggedOutVisibility, default: defaults.loggedOutVisibility) }
-        set { setSetting(\.loggedOutVisibility, \.loggedOutVisibility, newValue, default: defaults.loggedOutVisibility) }
-    }
-
-    // Developer Settings
-    
-    
     // MARK: - Public Methods
-    
+
     /// Reset only the visual choices managed by Appearance, preserving accessibility and account data.
     func resetAppearanceToDefaults() {
-        guard canEditPersistedSettings else { return }
-        settingsModel?.resetAppearanceToDefaults()
+        guard canEditPersistedSettings, let settingsModel else { return }
+        let reset = snapshot(settingsModel, accountDID: accountDID ?? "")
+        reset.resetAppearanceToDefaults()
+        updateModelIfChanged(from: reset, into: settingsModel)
         saveChanges()
     }
 
     /// Reset all settings to defaults
     func resetToDefaults() {
         guard canEditPersistedSettings, let settingsModel else { return }
-        // Keep the existing broad-reset exclusions without its eager UserDefaults writes.
         let reset = AppSettingsModel()
-        reset.letterSpacing = settingsModel.letterSpacing
-        reset.sensitiveContentScanningEnabled = settingsModel.sensitiveContentScanningEnabled
-        AppSettingsModel.copySettings(from: reset, to: settingsModel)
+        updateModelIfChanged(from: reset, into: settingsModel)
         saveChanges()
     }
     
@@ -1319,11 +910,7 @@ import AppKit
         
         logger.info("Applying initial theme settings from UserDefaults: theme=\(themeSettings.theme), darkMode=\(themeSettings.darkThemeMode)")
         
-        let savedAccentColor = AppSettingsModel.stringValue(
-            for: "accentColor",
-            accountDID: accountScopedDefaultsDID,
-            defaults: standardDefaults
-        ) ?? "default"
+        let savedAccentColor = loadAccentColorFromUserDefaults()
         themeManager.applyTheme(
             theme: themeSettings.theme,
             darkThemeMode: themeSettings.darkThemeMode,
@@ -1380,16 +967,87 @@ import AppKit
     }
 }
 
-// MARK: - AppState Extension
-extension AppState {
-    struct AppSettingsKey: EnvironmentKey {
-        static let defaultValue = AppSettings()
-    }
+// MARK: - Tracked Settings
+
+@AppSettingsSync(modelType: AppSettingsModel.self, untrackedSyncKeys: ["externalMediaConsents"])
+extension AppSettings: AppSettingsModelSchemaProtocol {
+    // Appearance
+    @TrackedSetting(fallback: .theme) var theme: String
+    @TrackedSetting(fallback: .theme) var darkThemeMode: String
+    @TrackedSetting(fallback: .accentColor) var accentColor: String
+    @TrackedSetting(fallback: .font) var fontStyle: String
+    @TrackedSetting(fallback: .font) var fontSize: String
+    @TrackedSetting(fallback: .font) var lineSpacing: String
+    @TrackedSetting(fallback: .font) var letterSpacing: String
+    @TrackedSetting(fallback: .font) var dynamicTypeEnabled: Bool
+    @TrackedSetting(fallback: .font) var maxDynamicTypeSize: String
+
+    // Accessibility
+    @TrackedSetting var requireAltText: Bool
+    @TrackedSetting var largerAltTextBadges: Bool
+    @TrackedSetting var disableHaptics: Bool
+
+    // Motion Settings
+    @TrackedSetting var reduceMotion: Bool
+    @TrackedSetting var prefersCrossfade: Bool
+
+    // Display Settings
+    @TrackedSetting var increaseContrast: Bool
+    @TrackedSetting var boldText: Bool
+    @TrackedSetting var displayScale: Double
+
+    // Reading Settings
+    @TrackedSetting var showReadingTimeEstimates: Bool
+    @TrackedSetting var highlightLinks: Bool
+    @TrackedSetting var linkStyle: String
+
+    // Interaction Settings
+    @TrackedSetting var confirmBeforeActions: Bool
+    @TrackedSetting var longPressDuration: Double
+    @TrackedSetting var shakeToUndo: Bool
+
+    // Attribution Settings
+    @TrackedSetting var enableViaAttribution: Bool
+
+    // Content and Media
+    @TrackedSetting var sensitiveContentScanningEnabled: Bool
+    @TrackedSetting var autoplayVideos: Bool
+    @TrackedSetting var useInAppBrowser: Bool
+    @TrackedSetting var showTrendingTopics: Bool
+    @TrackedSetting var showTrendingVideos: Bool
+
+    // Thread Preferences
+    @TrackedSetting var threadSortOrder: String
+    @TrackedSetting var prioritizeFollowedUsers: Bool
+    @TrackedSetting var threadedReplies: Bool
+    @TrackedSetting var showHiddenPosts: Bool
+
+    // Feed Preferences
+    @TrackedSetting var showSavedFeedSamples: Bool
+
+    // WebView Embeds
+    @TrackedSetting(fallback: .webView) var useWebViewEmbeds: Bool
+
+    // Languages
+    @TrackedSetting var appLanguage: String
+    @TrackedSetting var primaryLanguage: String
+    @TrackedSetting var contentLanguages: [String]
+    @TrackedSetting(alwaysSave: true) var hideNonPreferredLanguages: Bool
+    @TrackedSetting var showLanguageIndicators: Bool
+
+    // Privacy
+    @TrackedSetting var loggedOutVisibility: Bool
+
+    // MLS Chat
+    @TrackedSetting var mlsMessageRetentionDays: Int
+}
+
+// MARK: - Environment
+
+private enum AppSettingsEnvironmentDefault {
+    static let value = AppSettings()
 }
 
 extension EnvironmentValues {
-    var appSettings: AppSettings {
-        get { self[AppState.AppSettingsKey.self] }
-        set { self[AppState.AppSettingsKey.self] = newValue }
-    }
+    @Entry var appSettings: AppSettings = AppSettingsEnvironmentDefault.value
 }

@@ -21,6 +21,7 @@
 		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
+		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
 		218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A4300B678A00215DE7 /* BluemojiKit */; };
 		218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 218B7A8B2D70B1AE0053987F /* LazyPager */; };
@@ -372,6 +373,7 @@
 				217ECDA92EB4268100BD113B /* Mantis in Frameworks */,
 				218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */,
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
+				21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -531,6 +533,7 @@
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
 				218866A1300B61AC00215DE7 /* CatbirdBrand */,
 				218866A4300B678A00215DE7 /* BluemojiKit */,
+				21A0C1AA300D000200000002 /* CatbirdMacros */,
 			);
 			productName = Catbird;
 			productReference = 21EBFE092EB53D9300E707B6 /* Catbird.app */;
@@ -714,6 +717,7 @@
 				21A0C1AA300D0001000000A1 /* XCLocalSwiftPackageReference "../Petrel" */,
 				21A0C1AA300D0001000000A2 /* XCLocalSwiftPackageReference "../PetrelCatbird" */,
 				21A0C1AA300D0001000000A3 /* XCLocalSwiftPackageReference "../CatbirdMLSCore" */,
+				21A0C1AA300D0001000000A4 /* XCLocalSwiftPackageReference "Packages/CatbirdMacros" */,
 				218866A0300B61AC00215DE7 /* XCRemoteSwiftPackageReference "CatbirdBrand" */,
 				218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */,
 			);
@@ -1764,6 +1768,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../CatbirdMLSCore;
 		};
+		21A0C1AA300D0001000000A4 /* XCLocalSwiftPackageReference "Packages/CatbirdMacros" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CatbirdMacros;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1895,6 +1903,10 @@
 		2188669E300B606F00215DE7 /* CatbirdMLSCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdMLSCore;
+		};
+		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdMacros;
 		};
 		218866A1300B61AC00215DE7 /* CatbirdBrand */ = {
 			isa = XCSwiftPackageProductDependency;

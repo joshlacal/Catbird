@@ -1,3 +1,4 @@
+import CatbirdMacros
 import Foundation
 import OrderedCollections
 import os
@@ -29,44 +30,39 @@ enum SystemFeedTypes {
   }
 }
 
-/// Feed and trending rows read these JSON-backed preferences per render; decode only when the stored JSON changes.
-private final class PreferenceDecodeCache<Value: Sendable>: Sendable {
-  private let state = OSAllocatedUnfairLock<(raw: String, value: Value)?>(initialState: nil)
-
-  func value(for raw: String, decode: (String) -> Value) -> Value {
-    if let cached = state.withLock({ $0 }), cached.raw == raw { return cached.value }
-    let value = decode(raw)
-    state.withLock { $0 = (raw, value) }
-    return value
-  }
-}
-
-private let feedViewPrefCache = PreferenceDecodeCache<FeedViewPreference?>()
-private let mutedWordsCache = PreferenceDecodeCache<[MutedWord]>()
-private let labelersCache = PreferenceDecodeCache<[LabelerPreference]>()
-private let contentLabelPrefsCache = PreferenceDecodeCache<[ContentLabelPreference]>()
-private let nuxStatesCache = PreferenceDecodeCache<[NuxState]>()
-
 @Model
 final class Preferences {
   // Per-account scoping — used for local DB filtering only, not sent to server
   var accountDID: String = ""
 
-  // Store arrays as JSON strings
+  // Store arrays as JSON strings (all 14 JSON columns cached via @CachedJSON + Petrel JSONCoders)
+  @CachedJSON([String].self, default: [])
   private var pinnedFeedsData: String
+  @CachedJSON([String].self, default: [])
   private var savedFeedsData: String
 
   // New preference storage
+  @CachedJSON([ContentLabelPreference].self, default: [])
   private var contentLabelPrefsData: String = "[]"
+  @CachedJSON(ThreadViewPreference?.self)
   private var threadViewPrefData: String = "{}"
+  @CachedJSON(FeedViewPreference?.self)
   private var feedViewPrefData: String = "{}"
+  @CachedJSON([MutedWord].self, default: [])
   private var mutedWordsData: String = "[]"
+  @CachedJSON([String].self, default: [])
   private var hiddenPostsData: String = "[]"
+  @CachedJSON([LabelerPreference].self, default: [])
   private var labelersData: String = "[]"
+  @CachedJSON([NuxState].self, default: [])
   private var nuxStatesData: String = "[]"
+  @CachedJSON([String].self, default: [])
   private var interestsData: String = "[]"
+  @CachedJSON([String].self, default: [])
   private var queuedNudgesData: String = "[]"
+  @CachedJSON(AppBskyActorDefs.PostInteractionSettingsPref?.self, as: "postInteractionSettingsPref")
   private var postInteractionSettingsData: String = "{}"
+  @CachedJSON(AppBskyActorDefs.VerificationPrefs?.self)
   private var verificationPrefsData: String = "{}"
 
   // Simple properties
@@ -76,185 +72,8 @@ final class Preferences {
   var activeProgressGuide: String?
   // Language preferences
   var primaryLanguage: String = "en"
+  @CachedJSON([String].self, default: ["en"], emptyJSON: "[\"en\"]")
   private var contentLanguagesData: String = "[\"en\"]"
-
-  // Computed properties for accessing as arrays
-  var pinnedFeeds: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(pinnedFeedsData.utf8))) ?? []
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        pinnedFeedsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var savedFeeds: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(savedFeedsData.utf8))) ?? []
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        savedFeedsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  // New computed properties
-  var contentLabelPrefs: [ContentLabelPreference] {
-    get {
-      contentLabelPrefsCache.value(for: contentLabelPrefsData) { raw in
-        (try? JSONDecoder().decode([ContentLabelPreference].self, from: Data(raw.utf8))) ?? []
-      }
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        contentLabelPrefsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var threadViewPref: ThreadViewPreference? {
-    get {
-      guard threadViewPrefData != "{}" else { return nil }
-      return try? JSONDecoder().decode(
-        ThreadViewPreference.self, from: Data(threadViewPrefData.utf8))
-    }
-    set {
-      if let value = newValue, let data = try? JSONEncoder().encode(value) {
-        threadViewPrefData = String(data: data, encoding: .utf8) ?? "{}"
-      } else {
-        threadViewPrefData = "{}"
-      }
-    }
-  }
-
-  var feedViewPref: FeedViewPreference? {
-    get {
-      feedViewPrefCache.value(for: feedViewPrefData) { raw in
-        guard raw != "{}" else { return nil }
-        return try? JSONDecoder().decode(FeedViewPreference.self, from: Data(raw.utf8))
-      }
-    }
-    set {
-      if let value = newValue, let data = try? JSONEncoder().encode(value) {
-        feedViewPrefData = String(data: data, encoding: .utf8) ?? "{}"
-      } else {
-        feedViewPrefData = "{}"
-      }
-    }
-  }
-
-  var mutedWords: [MutedWord] {
-    get {
-      mutedWordsCache.value(for: mutedWordsData) { raw in
-        (try? JSONDecoder().decode([MutedWord].self, from: Data(raw.utf8))) ?? []
-      }
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        mutedWordsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var hiddenPosts: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(hiddenPostsData.utf8))) ?? []
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        hiddenPostsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var labelers: [LabelerPreference] {
-    get {
-      labelersCache.value(for: labelersData) { raw in
-        (try? JSONDecoder().decode([LabelerPreference].self, from: Data(raw.utf8))) ?? []
-      }
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        labelersData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var nuxStates: [NuxState] {
-    get {
-      nuxStatesCache.value(for: nuxStatesData) { raw in
-        (try? JSONDecoder().decode([NuxState].self, from: Data(raw.utf8))) ?? []
-      }
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        nuxStatesData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var interests: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(interestsData.utf8))) ?? []
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        interestsData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-
-  var queuedNudges: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(queuedNudgesData.utf8))) ?? []
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        queuedNudgesData = String(data: data, encoding: .utf8) ?? "[]"
-      }
-    }
-  }
-  
-  var contentLanguages: [String] {
-    get {
-      return (try? JSONDecoder().decode([String].self, from: Data(contentLanguagesData.utf8))) ?? ["en"]
-    }
-    set {
-      if let data = try? JSONEncoder().encode(newValue) {
-        contentLanguagesData = String(data: data, encoding: .utf8) ?? "[\"en\"]"
-      }
-    }
-  }
-  var postInteractionSettingsPref: AppBskyActorDefs.PostInteractionSettingsPref? {
-    get {
-      guard postInteractionSettingsData != "{}" && !postInteractionSettingsData.isEmpty else { return nil }
-      return try? JSONDecoder().decode(AppBskyActorDefs.PostInteractionSettingsPref.self, from: Data(postInteractionSettingsData.utf8))
-    }
-    set {
-      if let value = newValue, let data = try? JSONEncoder().encode(value) {
-        postInteractionSettingsData = String(data: data, encoding: .utf8) ?? "{}"
-      } else {
-        postInteractionSettingsData = "{}"
-      }
-    }
-  }
-
-  var verificationPrefs: AppBskyActorDefs.VerificationPrefs? {
-    get {
-      guard verificationPrefsData != "{}" && !verificationPrefsData.isEmpty else { return nil }
-      return try? JSONDecoder().decode(AppBskyActorDefs.VerificationPrefs.self, from: Data(verificationPrefsData.utf8))
-    }
-    set {
-      if let value = newValue, let data = try? JSONEncoder().encode(value) {
-        verificationPrefsData = String(data: data, encoding: .utf8) ?? "{}"
-      } else {
-        verificationPrefsData = "{}"
-      }
-    }
-  }
 
   // Initialize with all the preferences
   /// A detached value copy for restoring an in-memory managed row after save failure.
@@ -371,6 +190,12 @@ final class Preferences {
     self.interests = interests
     self.primaryLanguage = primaryLanguage
     self.contentLanguages = contentLanguages
+    if let postInteractionSettingsPref {
+      self.postInteractionSettingsPref = postInteractionSettingsPref
+    }
+    if let verificationPrefs {
+      self.verificationPrefs = verificationPrefs
+    }
 
     // Ensure timeline feed is present
     //    ensureTimelineFeed()

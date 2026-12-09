@@ -1,0 +1,281 @@
+import SwiftDiagnostics
+import SwiftSyntax
+import SwiftSyntaxBuilder
+import SwiftSyntaxMacros
+
+public struct TrackedSettingMacro: AccessorMacro {
+  private enum FallbackKind: String {
+    case modelDefault
+    case theme
+    case accentColor
+    case font
+    case webView
+  }
+
+  public static func expansion(
+    of node: AttributeSyntax,
+    providingAccessorsOf declaration: some DeclSyntaxProtocol,
+    in context: some MacroExpansionContext
+  ) throws -> [AccessorDeclSyntax] {
+    guard let varDecl = declaration.as(VariableDeclSyntax.self),
+          varDecl.bindingSpecifier.tokenKind == .keyword(.var)
+    else {
+      emitMacroError(
+        "@TrackedSetting can only be applied to a 'var' property.",
+        id: "tracked-setting-not-var",
+        at: declaration,
+        in: context
+      )
+      return []
+    }
+
+    guard varDecl.bindings.count == 1,
+          let binding = varDecl.bindings.first,
+          let propertyName = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
+    else {
+      emitMacroError(
+        "@TrackedSetting requires a single named property binding.",
+        id: "tracked-setting-single-binding",
+        at: declaration,
+        in: context
+      )
+      return []
+    }
+
+    if binding.accessorBlock != nil {
+      emitMacroError(
+        "@TrackedSetting cannot be applied to a property that already defines accessors.",
+        id: "tracked-setting-existing-accessors",
+        at: declaration,
+        in: context
+      )
+      return []
+    }
+
+    var fallback: FallbackKind = .modelDefault
+    var alwaysSave = false
+
+    if let arguments = node.arguments?.as(LabeledExprListSyntax.self) {
+      for arg in arguments {
+        switch arg.label?.text {
+        case "fallback":
+          guard let memberAccess = arg.expression.as(MemberAccessExprSyntax.self),
+                let parsed = FallbackKind(rawValue: memberAccess.declName.baseName.text)
+          else {
+            emitMacroError(
+              "Unsupported fallback value '\(arg.expression.trimmedDescription)'. Expected .modelDefault, .theme, .accentColor, .font, or .webView.",
+              id: "tracked-setting-invalid-fallback",
+              at: arg.expression,
+              in: context
+            )
+            return []
+          }
+          fallback = parsed
+
+        case "alwaysSave":
+          guard let boolLit = arg.expression.as(BooleanLiteralExprSyntax.self) else {
+            emitMacroError(
+              "'alwaysSave' must be a boolean literal.",
+              id: "tracked-setting-invalid-always-save",
+              at: arg.expression,
+              in: context
+            )
+            return []
+          }
+          alwaysSave = boolLit.literal.tokenKind == .keyword(.true)
+
+        default:
+          break
+        }
+      }
+    }
+
+    let getDefaultExpr: String
+    let setDefaultExpr: String
+    switch fallback {
+    case .modelDefault:
+      getDefaultExpr = "defaults.\(propertyName)"
+      setDefaultExpr = "defaults.\(propertyName)"
+    case .theme:
+      getDefaultExpr = "loadThemeSettingsFromUserDefaults().\(propertyName)"
+      setDefaultExpr = "loadThemeSettingsFromUserDefaults().\(propertyName)"
+    case .accentColor:
+      getDefaultExpr = "loadAccentColorFromUserDefaults()"
+      setDefaultExpr = "defaults.\(propertyName)"
+    case .font:
+      getDefaultExpr = "loadFontSettingsFromUserDefaults().\(propertyName)"
+      setDefaultExpr = "loadFontSettingsFromUserDefaults().\(propertyName)"
+    case .webView:
+      getDefaultExpr = "loadWebViewSettingsFromUserDefaults().\(propertyName)"
+      setDefaultExpr = "loadWebViewSettingsFromUserDefaults().\(propertyName)"
+    }
+
+    let getter: AccessorDeclSyntax = """
+      get {
+          getSetting(\\.\(raw: propertyName), \\.\(raw: propertyName), default: \(raw: getDefaultExpr))
+      }
+      """
+
+    let setter: AccessorDeclSyntax
+    if alwaysSave {
+      setter = """
+        set {
+            setSetting(\\.\(raw: propertyName), \\.\(raw: propertyName), newValue, default: \(raw: setDefaultExpr), alwaysSave: true)
+        }
+        """
+    } else {
+      setter = """
+        set {
+            setSetting(\\.\(raw: propertyName), \\.\(raw: propertyName), newValue, default: \(raw: setDefaultExpr))
+        }
+        """
+    }
+
+    return [getter, setter]
+  }
+}
+
+public struct AppSettingsSyncMacro: MemberMacro {
+  public static func expansion(
+    of node: AttributeSyntax,
+    providingMembersOf declaration: some DeclGroupSyntax,
+    conformingTo protocols: [TypeSyntax],
+    in context: some MacroExpansionContext
+  ) throws -> [DeclSyntax] {
+    let targetTypeName: String
+    if let extensionDecl = declaration.as(ExtensionDeclSyntax.self) {
+      targetTypeName = extensionDecl.extendedType.trimmedDescription
+    } else if let classDecl = declaration.as(ClassDeclSyntax.self) {
+      targetTypeName = classDecl.name.text
+    } else {
+      emitMacroError(
+        "@AppSettingsSync can only be applied to a class or extension.",
+        id: "sync-invalid-target",
+        at: node,
+        in: context
+      )
+      return []
+    }
+
+    var modelTypeName: String?
+    var untrackedSyncKeys: [String] = []
+
+    if let arguments = node.arguments?.as(LabeledExprListSyntax.self) {
+      for arg in arguments {
+        switch arg.label?.text {
+        case "modelType":
+          guard let memberAccess = arg.expression.as(MemberAccessExprSyntax.self),
+                memberAccess.declName.baseName.text == "self",
+                let base = memberAccess.base
+          else {
+            emitMacroError(
+              "'modelType' must be a metatype literal such as 'AppSettingsModel.self'.",
+              id: "sync-invalid-model-type",
+              at: arg.expression,
+              in: context
+            )
+            return []
+          }
+          modelTypeName = base.trimmedDescription
+
+        case "untrackedSyncKeys":
+          guard let arrayExpr = arg.expression.as(ArrayExprSyntax.self) else {
+            emitMacroError(
+              "'untrackedSyncKeys' must be an array of string literals.",
+              id: "sync-invalid-untracked-keys",
+              at: arg.expression,
+              in: context
+            )
+            return []
+          }
+          for element in arrayExpr.elements {
+            guard let stringLit = element.expression.as(StringLiteralExprSyntax.self),
+                  stringLit.segments.count == 1,
+                  let seg = stringLit.segments.first?.as(StringSegmentSyntax.self)
+            else {
+              emitMacroError(
+                "'untrackedSyncKeys' elements must be static string literals.",
+                id: "sync-invalid-untracked-key-element",
+                at: element.expression,
+                in: context
+              )
+              return []
+            }
+            untrackedSyncKeys.append(seg.content.text)
+          }
+
+        default:
+          break
+        }
+      }
+    }
+
+    guard let modelType = modelTypeName else {
+      emitMacroError(
+        "@AppSettingsSync requires a 'modelType:' argument.",
+        id: "sync-missing-model-type",
+        at: node,
+        in: context
+      )
+      return []
+    }
+
+    var trackedNames: [String] = []
+    for member in declaration.memberBlock.members {
+      guard let varDecl = member.decl.as(VariableDeclSyntax.self) else { continue }
+      let hasTrackedAttribute = varDecl.attributes.contains { attrElement in
+        guard case .attribute(let attr) = attrElement else { return false }
+        let name = attr.attributeName.trimmedDescription
+        return name == "TrackedSetting" || name.hasSuffix(".TrackedSetting")
+      }
+      guard hasTrackedAttribute else { continue }
+      for binding in varDecl.bindings {
+        if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+          trackedNames.append(name)
+        }
+      }
+    }
+
+    var bodyLines: [String] = [
+      """
+      func sync<T: Equatable>(
+          _ keyPath: KeyPath<\(targetTypeName), T>,
+          _ modelKeyPath: ReferenceWritableKeyPath<\(modelType), T>
+      ) {
+          if target[keyPath: modelKeyPath] != source[keyPath: modelKeyPath] {
+              withMutation(keyPath: keyPath) {
+                  target[keyPath: modelKeyPath] = source[keyPath: modelKeyPath]
+              }
+          }
+      }
+      """
+    ]
+
+    for name in trackedNames {
+      bodyLines.append("sync(\\.\(name), \\.\(name))")
+    }
+
+    for key in untrackedSyncKeys {
+      bodyLines.append(
+        """
+        if target.\(key) != source.\(key) {
+            target.\(key) = source.\(key)
+        }
+        """
+      )
+    }
+
+    let indentedBody = bodyLines
+      .joined(separator: "\n")
+      .split(separator: "\n", omittingEmptySubsequences: false)
+      .map { $0.isEmpty ? "" : "    " + $0 }
+      .joined(separator: "\n")
+
+    let method: DeclSyntax = """
+      fileprivate func updateModelIfChanged(from source: \(raw: modelType), into target: \(raw: modelType)) {
+      \(raw: indentedBody)
+      }
+      """
+    return [method]
+  }
+}
