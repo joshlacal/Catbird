@@ -4,7 +4,6 @@
 //
 
 import Nuke
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -137,17 +136,16 @@ public struct TrendingVideosSection: View {
           if let coverTitle {
             coveredThumbnail(title: coverTitle)
           } else if let url = thumbnailURL {
-            LazyImage(request: TrendingTopicImageRequests.request(url,
-              size: CGSize(width: cardWidth, height: presentation.thumbnailHeight), displayScale: displayScale, priority: .normal)) { state in
-              if let image = state.image {
-                image.resizable().scaledToFill()
-              } else if state.isLoading {
-                Color.secondary.opacity(0.12)
-              } else {
-                fallbackThumbnail
-              }
+            TrendingVideoThumbnailImage(
+              request: TrendingTopicImageRequests.request(
+                url,
+                size: CGSize(width: cardWidth, height: presentation.thumbnailHeight),
+                displayScale: displayScale,
+                priority: .normal
+              )
+            ) {
+              fallbackThumbnail
             }
-            .pipeline(ImageLoadingManager.shared.pipeline)
           } else {
             fallbackThumbnail
           }
@@ -267,5 +265,64 @@ public struct TrendingVideosSection: View {
           .appFont(AppTextRole.title2)
           .foregroundStyle(.secondary)
       }
+  }
+}
+
+/// Flicker-free thumbnail loader for Trending Videos cards: renders Nuke memory hits synchronously
+/// on frame 0 and retains the loaded bitmap across navigation returns instead of resetting on appear.
+private struct TrendingVideoThumbnailImage<Fallback: View>: View {
+  @Environment(\.catbirdTheme) private var theme
+  let request: ImageRequest
+  @ViewBuilder let fallback: () -> Fallback
+
+  @State private var loadedIdentity: TrendingTopicImageRequests.Identity?
+  @State private var loadedImage: Nuke.PlatformImage?
+  @State private var didFail = false
+
+  var body: some View {
+    let identity = TrendingTopicImageRequests.identity(request)
+    let displayImage: Nuke.PlatformImage? = if let cached = ImageLoadingManager.cachedImage(for: request) {
+      cached
+    } else if loadedIdentity == identity {
+      loadedImage
+    } else {
+      nil
+    }
+
+    Group {
+      if let displayImage {
+        Image(platformImage: displayImage)
+          .resizable()
+          .scaledToFill()
+      } else if didFail && loadedIdentity == identity {
+        fallback()
+      } else {
+        theme.surface(.elevated)
+      }
+    }
+    .task(id: identity) {
+      if let cached = ImageLoadingManager.cachedImage(for: request) {
+        loadedIdentity = identity
+        loadedImage = cached
+        didFail = false
+        return
+      }
+      if loadedIdentity == identity, loadedImage != nil {
+        return
+      }
+      didFail = false
+      do {
+        let response = try await ImageLoadingManager.shared.pipeline.imageTask(with: request).response
+        guard !Task.isCancelled, !response.container.isPreview else { return }
+        loadedIdentity = identity
+        loadedImage = response.image
+        didFail = false
+      } catch is CancellationError {
+        return
+      } catch {
+        loadedIdentity = identity
+        didFail = true
+      }
+    }
   }
 }

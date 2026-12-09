@@ -111,8 +111,9 @@ final class ChatComposerView: UIView {
   var hasLockedRecording = false
   var hasCancelledRecording = false
 
-  static let controlSize = ControlHeight.sm
-  private static let padding = Space.xs
+  static let controlSize = ControlHeight.sm - Space.xs
+  private static let verticalPadding = Space.xs
+  private static let horizontalPadding = Space.sm
 
   // MARK: - Init
 
@@ -200,7 +201,8 @@ final class ChatComposerView: UIView {
   }
 
   private func setUpConstraints() {
-    let padding = Self.padding
+    let verticalPadding = Self.verticalPadding
+    let horizontalPadding = Self.horizontalPadding
     let content = glassView.contentView
     textHeightConstraint = textView.heightAnchor.constraint(equalToConstant: minimumTextHeight)
     textHeightConstraint.priority = .required - 1
@@ -220,10 +222,10 @@ final class ChatComposerView: UIView {
       glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.md),
       glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
 
-      columnStack.topAnchor.constraint(equalTo: content.topAnchor, constant: padding),
-      columnStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: padding),
-      columnStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -padding),
-      columnStack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -padding),
+      columnStack.topAnchor.constraint(equalTo: content.topAnchor, constant: verticalPadding),
+      columnStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: horizontalPadding),
+      columnStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -horizontalPadding),
+      columnStack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -verticalPadding),
 
       // Rows share the typed text's leading edge and the send control's trailing edge.
       rowsStack.topAnchor.constraint(equalTo: rowsContainer.topAnchor),
@@ -245,8 +247,8 @@ final class ChatComposerView: UIView {
       placeholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: textView.trailingAnchor),
       placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: ChatComposerEditorMetrics.textInset),
 
-      voicePanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: padding),
-      voicePanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -padding),
+      voicePanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: horizontalPadding),
+      voicePanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -horizontalPadding),
       voicePanel.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
 
       counterLabel.topAnchor.constraint(equalTo: counterRow.topAnchor),
@@ -277,7 +279,7 @@ final class ChatComposerView: UIView {
     let inset = ChatComposerEditorMetrics.controlBottomInset(
       singleLineHeight: minimumTextHeight, controlSize: Self.controlSize)
     for constraint in controlInsetConstraints { constraint.constant = -inset }
-    let symbol = UIImage.SymbolConfiguration(pointSize: IconSize.sm, weight: .semibold)
+    let symbol = UIImage.SymbolConfiguration(pointSize: CatbirdButtonSize.sm.iconGlyphSize, weight: .semibold)
     for button in [attachButton, sendButton, voiceButton] {
       var config = button.configuration
       config?.preferredSymbolConfigurationForImage = symbol

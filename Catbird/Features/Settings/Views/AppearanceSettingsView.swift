@@ -182,25 +182,24 @@ struct AccentColorPicker: View {
 
 struct FontPreviewRow: View {
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
       Text("Font Preview")
         .appFont(AppTextRole.subheadline)
         .foregroundStyle(.secondary)
-      GroupBox {
-        VStack(alignment: .leading, spacing: 12) {
-          Text("Catbird for Bluesky")
-            .appFont(AppTextRole.headline)
-          Text("A preview of Catbird’s post typography, including your text-size and readability choices.")
-            .appFont(AppTextRole.body)
-          Text("@username · 21h")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
+      CompactPostCard(
+        avatarURL: nil,
+        displayName: "Catbird",
+        handle: "catbird.blue",
+        text: String(localized: "A preview of Catbird’s post typography, including your text-size and readability choices.", comment: "Sample text shown in the font preview card."),
+        did: "did:plc:catbird-font-preview",
+        lineLimit: 4
+      ) {
+        Text(verbatim: "21h")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
       }
     }
-    .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
   }
 }
 
@@ -210,8 +209,10 @@ struct ColorSchemePreview: View {
   let systemIsDark: Bool
   var accentColorKey: String = "default"
 
-  private var accent: Color {
-    (AccentColorOption(rawValue: accentColorKey) ?? .catbird).color
+  @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+  private var accentOption: AccentColorOption {
+    AccentColorOption(rawValue: accentColorKey) ?? .catbird
   }
 
   var isDarkMode: Bool {
@@ -226,14 +227,16 @@ struct ColorSchemePreview: View {
   }
 
   var isBlackMode: Bool {
-    return isDarkMode && darkThemeMode == "black"
+    isDarkMode && darkThemeMode == "black"
   }
 
-  /// The app's resolved theme colors for the previewed appearance and dark-mode style.
+  /// The app's resolved theme colors for the previewed appearance, dark-mode style, accent palette, and contrast.
   private var previewTheme: CatbirdThemeColors {
     CatbirdThemeColors.resolve(
       colorScheme: isDarkMode ? .dark : .light,
-      darkThemeMode: isBlackMode ? .black : .dim
+      darkThemeMode: isBlackMode ? .black : .dim,
+      accent: accentOption,
+      isHighContrast: colorSchemeContrast == .increased
     )
   }
 
@@ -250,48 +253,221 @@ struct ColorSchemePreview: View {
     previewTheme.text(.primary)
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Text("Preview")
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
-
-      VStack(alignment: .leading, spacing: 12) {
-        Label {
-          Text(verbatim: "@username")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(textColor)
-        } icon: {
-          Circle().fill(accent).frame(width: 32, height: 32)
-        }
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Post content")
-            .appFont(AppTextRole.headline)
-          Text("This is how your timeline colors will look with these settings.")
-            .appFont(AppTextRole.body)
-        }
-        .foregroundStyle(textColor)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackgroundColor, in: Radius.sm.shape)
-        Label("128 likes", systemImage: "heart")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(textColor)
-      }
-      .padding()
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(backgroundColor, in: Radius.md.shape)
-
-      let themeLabel = isDarkMode
-        ? (isBlackMode
-          ? String(localized: "True Black", comment: "Dark theme style option.")
-          : String(localized: "Dim", comment: "Dark theme style option."))
-        : String(localized: "Light", comment: "Light theme option.")
-      Text("Current Theme: \(themeLabel)", comment: "Theme preview caption — variable is the localized theme name.")
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
+  private var themeLabel: String {
+    if isDarkMode {
+      return isBlackMode
+        ? String(localized: "True Black", comment: "Dark theme style option.")
+        : String(localized: "Dim", comment: "Dark theme style option.")
     }
-    .padding(.vertical, 8)
+    return String(localized: "Light", comment: "Light theme option.")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      AppearanceLivePreviewSurface(themeLabel: themeLabel)
+        .environment(\.catbirdTheme, previewTheme)
+        .environment(\.colorScheme, isDarkMode ? .dark : .light)
+        .tint(previewTheme.accentChrome)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+          String(
+            localized: "App appearance preview using \(themeLabel) theme and \(accentOption.displayName) accent",
+            comment: "Accessibility label summarizing the live appearance preview."
+          )
+        )
+
+      Text(
+        "Current Theme: \(themeLabel) · \(accentOption.displayName)",
+        comment: "Theme preview caption — first variable is the localized theme name, second is the accent palette name."
+      )
+      .appFont(AppTextRole.caption)
+      .foregroundStyle(.secondary)
+    }
+    .padding(.vertical, Space.sm)
+  }
+}
+
+/// Live preview composed strictly from shared Catbird Kit components so users see how the real app
+/// responds to theme, Light/Dim/True Black surfaces, accent palette, and typography settings.
+private struct AppearanceLivePreviewSurface: View {
+  let themeLabel: String
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      feedChromeHeader
+      CatbirdHairline(extent: .fullWidth)
+      samplePostRow
+    }
+    .padding(Space.lg)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(catbirdTheme.surface(.canvas))
+    .catbirdClip(.lg)
+    .overlay {
+      Radius.lg.shape
+        .strokeBorder(
+          catbirdTheme.border(catbirdTheme.isHighContrast ? .prominent : .subtle),
+          lineWidth: 1
+        )
+    }
+  }
+
+  private var feedChromeHeader: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.sm) {
+        CatbirdChip(
+          title: Text("Following", comment: "Sample feed chip label in appearance preview."),
+          isSelected: true,
+          size: .sm
+        )
+        CatbirdChip(
+          title: Text("Discover", comment: "Sample feed chip label in appearance preview."),
+          isSelected: false,
+          size: .sm
+        )
+        Spacer(minLength: Space.xs)
+        CatbirdBadge(Text(themeLabel), tone: .accent)
+      }
+
+      VStack(alignment: .leading, spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
+          CatbirdChip(
+            title: Text("Following", comment: "Sample feed chip label in appearance preview."),
+            isSelected: true,
+            size: .sm
+          )
+          CatbirdBadge(Text(themeLabel), tone: .accent)
+        }
+        CatbirdChip(
+          title: Text("Discover", comment: "Sample feed chip label in appearance preview."),
+          isSelected: false,
+          size: .sm
+        )
+      }
+    }
+  }
+
+  private var samplePostRow: some View {
+    HStack(alignment: .top, spacing: Space.md) {
+      CatbirdAvatar(
+        url: nil,
+        displayName: "Catbird",
+        handle: "catbird.blue",
+        size: AvatarSize.md,
+        did: "did:plc:catbird-appearance-preview"
+      )
+
+      VStack(alignment: .leading, spacing: Space.sm) {
+        authorLine
+
+        postBodyText
+
+        CompactPostCard(
+          avatarURL: nil,
+          displayName: "Skyline",
+          handle: "skyline.bsky.social",
+          text: String(
+            localized: "Cards, borders, and typography adapt live across Light, Dim, and True Black.",
+            comment: "Sample embedded quote text in appearance preview."
+          ),
+          did: "did:plc:skyline-appearance-preview",
+          lineLimit: 2
+        ) {
+          Text(verbatim: "14m")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.tertiary))
+        }
+
+        engagementBar
+        actionButtonsRow
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  private var authorLine: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.xs) {
+        EmbeddedAuthorNameView(name: "Catbird")
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+        Text(verbatim: "@catbird.blue")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .lineLimit(1)
+        Text(verbatim: "· 2m")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.tertiary))
+          .lineLimit(1)
+      }
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        EmbeddedAuthorNameView(name: "Catbird")
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+        Text(verbatim: "@catbird.blue · 2m")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .lineLimit(1)
+      }
+    }
+  }
+
+  private var postBodyText: some View {
+    let tag = Text(verbatim: "#Catbird")
+      .foregroundStyle(catbirdTheme.accentText)
+    return Text(
+      "Timeline colors, links like \(tag), and controls update live with your appearance settings.",
+      comment: "Sample timeline post body shown inside App Appearance preview."
+    )
+    .appFont(AppTextRole.body)
+    .foregroundStyle(catbirdTheme.text(.primary))
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var engagementBar: some View {
+    HStack(spacing: Space.lg) {
+      engagementStat(systemImage: "bubble.left", count: "12", color: catbirdTheme.text(.secondary))
+      engagementStat(systemImage: "arrow.2.squarepath", count: "8", color: catbirdTheme.text(.secondary))
+      engagementStat(systemImage: "heart.fill", count: "128", color: catbirdTheme.semantic(.danger))
+    }
+    .padding(.top, Space.xs)
+  }
+
+  private func engagementStat(systemImage: String, count: String, color: Color) -> some View {
+    HStack(spacing: Space.xs) {
+      Image(systemName: systemImage)
+        .catbirdSymbol(.compact)
+      Text(verbatim: count)
+        .appFont(AppTextRole.footnote)
+    }
+    .foregroundStyle(color)
+  }
+
+  private var actionButtonsRow: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.sm) {
+        FollowButton(state: .notFollowing, size: .compact) {}
+        Button {
+        } label: {
+          Text("Reply", comment: "Sample tonal button label in appearance preview.")
+        }
+        .buttonStyle(.catbird(.tonal, size: .sm))
+      }
+
+      VStack(alignment: .leading, spacing: Space.sm) {
+        FollowButton(state: .notFollowing, size: .compact) {}
+        Button {
+        } label: {
+          Text("Reply", comment: "Sample tonal button label in appearance preview.")
+        }
+        .buttonStyle(.catbird(.tonal, size: .sm))
+      }
+    }
   }
 }
 

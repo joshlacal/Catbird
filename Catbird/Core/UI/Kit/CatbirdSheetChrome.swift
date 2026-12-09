@@ -13,20 +13,38 @@ private struct CatbirdSheetChromeModifier: ViewModifier {
   let dragIndicator: Visibility
   let cornerRadius: Radius
   let usesGroupedBackground: Bool
+  let prefersLiquidGlass: Bool
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private var backgroundColor: Color {
     theme.surface(usesGroupedBackground ? .grouped : .canvas)
   }
 
+  private var usesNativeLiquidGlass: Bool {
+    guard prefersLiquidGlass, !theme.isTrueBlack, !reduceTransparency else { return false }
+    if #available(iOS 26.0, macOS 26.0, *) {
+      return true
+    }
+    return false
+  }
+
+  @ViewBuilder
   func body(content: Content) -> some View {
-    content
-      .background(backgroundColor)
-      .presentationDetents(detents)
-      .presentationDragIndicator(dragIndicator)
-      .presentationCornerRadius(cornerRadius.value)
-      .presentationBackground(backgroundColor)
+    if usesNativeLiquidGlass {
+      content
+        .presentationDetents(detents)
+        .presentationDragIndicator(dragIndicator)
+        .presentationCornerRadius(cornerRadius.value)
+    } else {
+      content
+        .background(backgroundColor)
+        .presentationDetents(detents)
+        .presentationDragIndicator(dragIndicator)
+        .presentationCornerRadius(cornerRadius.value)
+        .presentationBackground(backgroundColor)
+    }
   }
 }
 
@@ -59,19 +77,23 @@ private struct CatbirdSheetToolbarModifier: ViewModifier {
 
 extension View {
   /// Apply standardized Catbird sheet presentation chrome (theme-aware background, detents,
-  /// drag indicator, and continuous corner radius).
+  /// drag indicator, and continuous corner radius). Set `prefersLiquidGlass` to preserve iOS/macOS 26
+  /// native Liquid Glass sheets in Light/Dim while automatically falling back to opaque `catbirdTheme`
+  /// surfaces in True Black, Reduce Transparency, or pre-26 OS versions.
   func catbirdSheetChrome(
     detents: Set<PresentationDetent> = [.large],
     dragIndicator: Visibility = .visible,
     cornerRadius: Radius = .xl,
-    usesGroupedBackground: Bool = false
+    usesGroupedBackground: Bool = false,
+    prefersLiquidGlass: Bool = false
   ) -> some View {
     modifier(
       CatbirdSheetChromeModifier(
         detents: detents,
         dragIndicator: dragIndicator,
         cornerRadius: cornerRadius,
-        usesGroupedBackground: usesGroupedBackground
+        usesGroupedBackground: usesGroupedBackground,
+        prefersLiquidGlass: prefersLiquidGlass
       )
     )
   }

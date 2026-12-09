@@ -9,21 +9,61 @@ struct SmartFiltersManagementView: View {
   @State private var rules: [FeedFilterRule] = []
   @State private var actorNamesByDID: [String: String] = [:]
   @State private var editingRule: FeedFilterRule?
+  @State private var isCreatingFilter = false
   @State private var errorMessage: String?
   @State private var undoToast: SmartFilterUndoToast?
   @State private var undoDismissTask: Task<Void, Never>?
 
   init() {}
 
+  private var activeRuleCount: Int {
+    rules.filter(\.isEnabled).count
+  }
+
   var body: some View {
     Group {
       if rules.isEmpty {
         CatbirdEmptyState(
           "No Smart Filters Yet",
-          message: "Smart Filters let you hide or collapse specific kinds of posts in Home. Create one from any profile or through Ask Catbird."
-        )
+          message: "Smart Filters run locally on this device to hide or collapse matching posts (replies, reposts, quotes, topics, or tones) in your Home feed."
+        ) {
+          Button {
+            isCreatingFilter = true
+          } label: {
+            Label("Create Smart Filter", systemImage: "plus")
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+          .accessibilityIdentifier("smartFilters.empty.createButton")
+        }
       } else {
         List {
+          Section {
+            VStack(alignment: .leading, spacing: Space.xs) {
+              HStack(spacing: Space.sm) {
+                Text("Home Feed Filtering")
+                  .appFont(AppTextRole.subheadline.weight(.semibold))
+                  .foregroundStyle(theme.text(.primary))
+                Spacer(minLength: Space.xs)
+                if !IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled {
+                  CatbirdBadge(Text("Disabled"), tone: .warning)
+                } else if activeRuleCount > 0 {
+                  CatbirdBadge(
+                    Text("Active · \(activeRuleCount) of \(rules.count)", comment: "Badge showing how many Smart Filters are active in Home"),
+                    systemImage: "checkmark.circle.fill",
+                    tone: .success
+                  )
+                } else {
+                  CatbirdBadge(Text("All Paused"), tone: .neutral)
+                }
+              }
+              Text("Enabled rules run locally on this device and hide or collapse matching posts in your Home feed. Tap any rule to edit or toggle it on and off.")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, Space.xs)
+          }
+
           if let errorMessage {
             Section {
               CatbirdNotice(tone: .error, message: Text(verbatim: errorMessage))
@@ -73,7 +113,7 @@ struct SmartFiltersManagementView: View {
               }
             }
           } footer: {
-            Text("Smart Filters run locally and apply to your Home feed.")
+            Text("Smart Filters run locally and apply to your Home feed. You can also create account-specific filters from any profile or through Ask Catbird.")
               .appFont(AppTextRole.footnote)
               .foregroundStyle(theme.text(.tertiary))
           }
@@ -83,6 +123,16 @@ struct SmartFiltersManagementView: View {
     }
     .navigationTitle("Smart Filters")
     .modifier(SmartFiltersInlineTitleModifier())
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Button {
+          isCreatingFilter = true
+        } label: {
+          Label("Create Smart Filter", systemImage: "plus")
+        }
+        .accessibilityIdentifier("smartFilters.toolbar.createButton")
+      }
+    }
     .overlay(alignment: .bottom) {
       if let toast = undoToast {
         HStack(spacing: Space.md) {
@@ -122,6 +172,21 @@ struct SmartFiltersManagementView: View {
       )
       .environment(appState)
     }
+    .sheet(isPresented: $isCreatingFilter) {
+      SmartFilterEditorSheet(
+        targetActorDID: appState.userDID,
+        actorName: String(localized: "All accounts in Home", comment: "Scope label when creating a Home-wide Smart Filter from Settings"),
+        allowsTargetSelection: true,
+        onSaved: { created in
+          showUndoToast(
+            message: String(localized: "Smart Filter active in Home.", comment: "Toast shown after creating a Smart Filter from Settings"),
+            kind: .saved(updated: created, previous: nil)
+          )
+          Task { await reloadRules() }
+        }
+      )
+      .environment(appState)
+    }
     .task(id: appState.userDID) {
       await reloadRules()
     }
@@ -141,10 +206,7 @@ struct SmartFiltersManagementView: View {
       return resolved
     }
     if actorDID == appState.userDID {
-      if let handle = appState.currentUserProfile?.handle.description {
-        return "@\(handle)"
-      }
-      return String(localized: "Home feed", comment: "Fallback scope label when a Smart Filter targets the current account")
+      return String(localized: "All accounts in Home", comment: "Scope label when a Smart Filter targets all accounts in the Home feed")
     }
     return actorDID
   }
@@ -278,6 +340,12 @@ private struct SmartFilterRuleRow: View {
 
           FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
             CatbirdBadge(
+              rule.isEnabled
+                ? Text(LocalizedStringResource("Active", comment: "Badge showing a Smart Filter is currently active in Home"))
+                : Text(LocalizedStringResource("Paused", comment: "Badge showing a Smart Filter is currently disabled")),
+              tone: rule.isEnabled ? .success : .neutral
+            )
+            CatbirdBadge(
               Text(
                 rule.effectiveAction == .hide
                   ? LocalizedStringResource("Hide", comment: "Badge showing a Smart Filter hides posts")
@@ -286,12 +354,6 @@ private struct SmartFilterRuleRow: View {
               tone: rule.effectiveAction == .hide ? .warning : .info
             )
             CatbirdBadge(Text(verbatim: actorName), tone: .neutral)
-            if !rule.isEnabled {
-              CatbirdBadge(
-                Text(LocalizedStringResource("Paused", comment: "Badge showing a Smart Filter is currently disabled")),
-                tone: .neutral
-              )
-            }
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -165,12 +165,34 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private(set) var isPendingRequest = false
   private(set) var hasResolvedConsent = false
   private(set) var directRequestCapabilities: RequestCapabilities?
+  private(set) var hasLoadedMemberRoster = false
+  private(set) var otherActiveMemberCount = 0
+
+  /// True once the member roster has loaded and no other active member is in the
+  /// conversation yet (e.g., a newly created solo group or a group whose invitees
+  /// still need to join via invite link). `mls-ds` rejects sends with `RecipientNotReady`
+  /// until at least one other active member leaf exists.
+  var isWaitingForGroupMembers: Bool {
+    hasResolvedConsent
+      && !isPendingRequest
+      && !isRemovedFromGroup
+      && hasLoadedMemberRoster
+      && otherActiveMemberCount == 0
+      && conversationRecoveryState == .healthy
+      && leavePresentation == .none
+  }
 
   var composerPlaceholder: String {
     if isRemovedFromGroup {
       return String(
         localized: "You’re no longer in this group",
         comment: "Composer state bar copy when the local user has been removed from an encrypted group"
+      )
+    }
+    if isWaitingForGroupMembers {
+      return String(
+        localized: "Waiting for someone to join…",
+        comment: "Composer placeholder in an encrypted group before any other member has joined"
       )
     }
     return SendBlockedNotice.composerPlaceholder(for: conversationRecoveryState, leave: leavePresentation)
@@ -325,6 +347,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let candidate = root.isEmpty ? did : root
       guard !candidate.isEmpty, candidate != currentUserRootDID else { continue }
       others.insert(candidate)
+    }
+    if !memberDIDs.isEmpty {
+      hasLoadedMemberRoster = true
+      otherActiveMemberCount = others.count
     }
     let isGroup = others.count > 1
     if isGroupConversation != isGroup { isGroupConversation = isGroup }
@@ -1359,6 +1385,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       isRemovedFromGroup = removed
       directRequestCapabilities = nil
       conversationRecoveryState = removed ? .deviceRemoved : .healthy
+      if let loadedMembers, !loadedMembers.isEmpty {
+        updateMembers(loadedMembers)
+      }
     } else {
       isRemovedFromGroup = false
       isPendingRequest = false
@@ -1694,6 +1723,15 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   func retryFailedSend(pendingID: String) async {
     guard canRetryFailedSends else { return }
     guard let pending = takeFailedPendingSend(id: pendingID) else { return }
+    if let coordinator = activeCoordinator {
+      // Catch up read-only conversation entries and roster before retrying so that
+      // newly joined members or epoch advances are reflected prior to re-encrypting
+      // (never calls force_rejoin).
+      await syncCurrentConversationAfterSendFailure(using: coordinator)
+      if let members = try? await coordinator.listMembers(conversationId: conversationId), !members.isEmpty {
+        updateMembers(members)
+      }
+    }
     await submitMessage(
       text: pending.text,
       embed: pending.embed,
@@ -1706,21 +1744,30 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     embed: MLSEmbedData?,
     clientMessageID: String = UUID().uuidString.lowercased()
   ) async {
-    if isSendBlockedByRecovery {
+    if isSendBlockedByRecovery || isWaitingForGroupMembers {
       let pendingID = beginPendingSend(
         text: trimmedText,
         embed: embed,
         clientMessageID: clientMessageID
       )
-      let blockedReason: String = isRemovedFromGroup
-        ? String(
+      let blockedReason: String
+      if isRemovedFromGroup {
+        blockedReason = String(
           localized: "You were removed from this group and can no longer send messages.",
           comment: "Failed message status when attempting to send after being removed from a group"
         )
-        : String(
+      } else if isWaitingForGroupMembers {
+        blockedReason = ChatFailureMessage.text(forServiceCode: "RecipientNotReady")
+          ?? String(
+            localized: "Waiting for another member to join before messages can be sent.",
+            comment: "Failed message status when sending before any other member has joined an encrypted group"
+          )
+      } else {
+        blockedReason = String(
           localized: "Sending is paused while this conversation's secure session is restored.",
           comment: "Error status when sending an encrypted message is paused during MLS session recovery"
         )
+      }
       failPendingSend(id: pendingID, reason: blockedReason)
       return
     }
@@ -1806,9 +1853,15 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       rebuildVisibleMessages()
     } catch {
       self.error = error
+      logger.error(
+        "MLS send failed conversation=\(self.conversationId, privacy: .public) error=\(String(describing: error), privacy: .public)"
+      )
       var reason = ChatFailureMessage.text(for: error, context: .sendMessage)
-      if Self.isStaleCoordinatesOrRemovalError(error) {
+      if Self.isStaleCoordinatesOrRemovalError(error) || ChatFailureMessage.isRecipientNotReady(error) {
         await syncCurrentConversationAfterSendFailure(using: coordinator)
+        if let members = try? await coordinator.listMembers(conversationId: conversationId), !members.isEmpty {
+          updateMembers(members)
+        }
       }
       await refreshRecoveryState()
       if isRemovedFromGroup {

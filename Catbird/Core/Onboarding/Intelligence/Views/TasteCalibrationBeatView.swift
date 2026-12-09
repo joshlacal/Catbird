@@ -59,14 +59,38 @@ struct TasteCalibrationBeatView: View {
         .appFont(AppTextRole.title2.weight(.bold))
         .foregroundStyle(theme.text(.primary))
 
-      Text("Choose a daily posting pace, mute frequent reposters, or compare neighboring groups.")
+      Text("These settings shape the suggested accounts in Feeds & Accounts and take effect once you save—nothing changes in your existing Home feed until you commit.")
         .appFont(AppTextRole.subheadline)
         .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
   private var rhythmControlsCard: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text("Current Tuning Status")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.secondary))
+
+        FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
+          CatbirdBadge(
+            Text("Pace: \(viewModel.activePaceTitle)", comment: "Badge showing currently selected daily feed pace."),
+            systemImage: "metronome.fill",
+            tone: .accent
+          )
+          CatbirdBadge(
+            viewModel.originalsOnlyForHeavyReposters
+              ? Text("Repost Filter: On", comment: "Badge showing repost filter is currently enabled.")
+              : Text("Repost Filter: Off", comment: "Badge showing repost filter is currently disabled."),
+            systemImage: "arrow.2.squarepath",
+            tone: viewModel.originalsOnlyForHeavyReposters ? .success : .neutral
+          )
+        }
+      }
+
+      CatbirdHairline(extent: .fullWidth)
+
       VStack(alignment: .leading, spacing: Space.sm) {
         CatbirdSectionHeader("Daily Feed Pace")
 
@@ -99,6 +123,12 @@ struct TasteCalibrationBeatView: View {
           .accessibilityIdentifier("intel.pace.lively")
         }
 
+        Text(viewModel.activePaceExplanation)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.primary))
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("intel.pace.explanation")
+
         if let paceFootnote = viewModel.paceFootnote {
           Text(paceFootnote)
             .appFont(AppTextRole.caption)
@@ -126,10 +156,17 @@ struct TasteCalibrationBeatView: View {
             Text("Mute Reposts from Frequent Sharers")
               .appFont(AppTextRole.subheadline.weight(.semibold))
               .foregroundStyle(theme.text(.primary))
+            CatbirdBadge(
+              viewModel.originalsOnlyForHeavyReposters
+                ? Text("On", comment: "Badge showing repost filter toggle is active.")
+                : Text("Off", comment: "Badge showing repost filter toggle is off."),
+              tone: viewModel.originalsOnlyForHeavyReposters ? .success : .neutral
+            )
           }
-          Text("Hides reposts from accounts with high repost volume while keeping their original posts.")
+          Text(viewModel.repostFilterStatusExplanation)
             .appFont(AppTextRole.caption)
             .foregroundStyle(theme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
         }
       }
       .accessibilityIdentifier("intel.calibration.repostTamer")

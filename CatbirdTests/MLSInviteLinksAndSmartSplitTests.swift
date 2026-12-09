@@ -443,6 +443,73 @@ struct MLSInviteLinksAndSmartSplitTests {
       #expect(image.height >= 200)
     }
   }
+
+  @Test("DM check status separates unknown network failures from confirmed closed DMs")
+  func dmCheckStatusUnknownVsClosed() {
+    #expect(MLSInviteDMCheckStatus(canMessageResult: true) == .available)
+    #expect(MLSInviteDMCheckStatus(canMessageResult: false) == .closed)
+    #expect(MLSInviteDMCheckStatus(canMessageResult: nil) == .unknown)
+
+    #expect(MLSInviteDMCheckStatus.available.allowsDirectSendAttempt == true)
+    #expect(MLSInviteDMCheckStatus.unknown.allowsDirectSendAttempt == true)
+    #expect(MLSInviteDMCheckStatus.closed.allowsDirectSendAttempt == false)
+    #expect(MLSInviteDMCheckStatus.checking.allowsDirectSendAttempt == false)
+
+    let plan = MLSInviteRoutingPlan.make(
+      scopedDIDs: ["did:plc:a", "did:plc:b", "did:plc:c"],
+      dmStatusByDID: [
+        "did:plc:a": .available,
+        "did:plc:b": .unknown,
+        "did:plc:c": .closed,
+      ]
+    )
+    #expect(plan == .perContactDM(messageableDIDs: ["did:plc:a"], fallbackDIDs: ["did:plc:b", "did:plc:c"]))
+  }
+
+  @Test("Solo group invite banner store honors explicit dismissal and restores on fresh link")
+  @MainActor
+  func soloGroupInviteBannerStoreDismissalLifecycle() {
+    let store = MLSSoloGroupInviteBannerStore()
+    let convoID = "test-solo-convo-\(UUID().uuidString)"
+    let link = InviteLinkInfo(
+      inviteLinkId: "invite-1",
+      conversationId: convoID,
+      sequencerDid: "did:web:chat.catbird.blue",
+      generation: 0,
+      createdSeq: 1,
+      createdByDid: "did:plc:owner",
+      createdByDeviceId: "dev-1",
+      inviteKeyId: "key-1",
+      mode: .open,
+      allowedDids: nil,
+      maxUses: nil,
+      useCount: 0,
+      expiresAt: nil,
+      status: "active",
+      createdAt: "2026-12-09T00:00:00Z",
+      revokedAt: nil,
+      revokedByDid: nil,
+      replacedByInviteLinkId: nil,
+      inviteUrl: "https://catbird.blue/join#\(Self.goldenDidWebFragment)"
+    )
+
+    store.restoreIfNotDismissed(link, for: convoID)
+    #expect(store.link(for: convoID)?.inviteUrl == link.inviteUrl)
+    #expect(store.isDismissed(convoID) == false)
+
+    store.dismiss(for: convoID)
+    #expect(store.link(for: convoID) == nil)
+    #expect(store.isDismissed(convoID) == true)
+
+    // Refreshing metadata must not resurrect a banner the user explicitly dismissed.
+    store.restoreIfNotDismissed(link, for: convoID)
+    #expect(store.link(for: convoID) == nil)
+
+    // Storing a newly minted link clears dismissal and displays the banner again.
+    store.store(link, for: convoID)
+    #expect(store.link(for: convoID)?.inviteUrl == link.inviteUrl)
+    #expect(store.isDismissed(convoID) == false)
+  }
 }
 
 private extension Data {

@@ -413,4 +413,120 @@ struct BirdMotionCoreTests {
     #expect(core.clock == frozenClock)
     #expect(!core.isAutoSleepyLoaf)
   }
+
+  // MARK: - Render Stage Budget & Lifecycle Policy (#6)
+
+  @Test("iPhone single-stage budget evicts covered empty state for LoginView and promotes back on dismiss")
+  func singleStageBudgetEvictsAndPromotesCleanly() {
+    var policy = BirdSpinnerRenderBudgetPolicy(baseCapacity: 1)
+    let emptyStateID = UUID()
+    let loginSheetID = UUID()
+
+    let first = policy.requestStage(id: emptyStateID, order: 1)
+    #expect(first.activated == [emptyStateID])
+    #expect(first.evicted.isEmpty)
+    #expect(policy.activeStageIDs == [emptyStateID])
+
+    // Presenting LoginView sheet over an empty state evicts the covered stage so
+    // only one CoreRE/ARView engine exists on iPhone.
+    let second = policy.requestStage(id: loginSheetID, order: 2)
+    #expect(second.activated == [loginSheetID])
+    #expect(second.evicted == [emptyStateID])
+    #expect(policy.activeStageIDs == [loginSheetID])
+    #expect(policy.waitingStageIDs == [emptyStateID])
+
+    // Dismissing LoginView releases its lease and automatically promotes the
+    // still-visible empty state back to live 3D.
+    let dismiss = policy.releaseStage(id: loginSheetID)
+    #expect(dismiss.activated == [emptyStateID])
+    #expect(policy.activeStageIDs == [emptyStateID])
+    #expect(policy.waitingStageIDs.isEmpty)
+  }
+
+  @Test("Background to foreground restoration preserves topmost presentation order regardless of callback sequence")
+  func foregroundRestorePreservesTopmostOrder() {
+    var policy = BirdSpinnerRenderBudgetPolicy(baseCapacity: 1)
+    let backgroundTabID = UUID()
+    let foregroundSheetID = UUID()
+
+    _ = policy.requestStage(id: backgroundTabID, order: 1)
+    _ = policy.requestStage(id: foregroundSheetID, order: 2)
+
+    // Both release on .background
+    _ = policy.releaseStage(id: backgroundTabID)
+    _ = policy.releaseStage(id: foregroundSheetID)
+    #expect(policy.activeStageIDs.isEmpty)
+
+    // Even if foreground sheet restores first and covered tab restores second,
+    // the older covered tab must NOT evict the newer foreground sheet.
+    let sheetRestore = policy.requestStage(id: foregroundSheetID, order: 2)
+    #expect(sheetRestore.activated == [foregroundSheetID])
+
+    let tabRestore = policy.requestStage(id: backgroundTabID, order: 1)
+    #expect(tabRestore.activated.isEmpty)
+    #expect(tabRestore.evicted.isEmpty)
+    #expect(policy.activeStageIDs == [foregroundSheetID])
+    #expect(policy.waitingStageIDs == [backgroundTabID])
+  }
+
+  @Test("Memory warning clamps multi-stage capacity to 1, purges asset cache, and recovers on foreground active")
+  func memoryWarningClampsAndRecovers() {
+    var policy = BirdSpinnerRenderBudgetPolicy(baseCapacity: 2)
+    let sidebarID = UUID()
+    let detailID = UUID()
+
+    _ = policy.requestStage(id: sidebarID, order: 1)
+    _ = policy.requestStage(id: detailID, order: 2)
+    #expect(policy.activeStageIDs == [sidebarID, detailID])
+
+    let warning = policy.handleMemoryWarning()
+    #expect(policy.isMemoryConstrained)
+    #expect(policy.effectiveCapacity == 1)
+    #expect(warning.shouldPurgeAssetCache)
+    #expect(warning.evicted == [sidebarID])
+    #expect(policy.activeStageIDs == [detailID])
+    #expect(policy.waitingStageIDs == [sidebarID])
+
+    // Returning to active foreground clears transient clamp and promotes the waiting pane.
+    let recovery = policy.handleForegroundActive()
+    #expect(!policy.isMemoryConstrained)
+    #expect(policy.effectiveCapacity == 2)
+    #expect(recovery.activated == [sidebarID])
+    #expect(policy.activeStageIDs == [sidebarID, detailID])
+  }
+
+  @Test("Debug minimum capacity expands for playground and trims back on exit")
+  func debugMinimumCapacityExpandsAndTrims() {
+    var policy = BirdSpinnerRenderBudgetPolicy(baseCapacity: 1)
+    _ = policy.setDebugMinimumCapacity(4)
+    #expect(policy.effectiveCapacity == 4)
+
+    let ids = (1...4).map { _ in UUID() }
+    for (idx, id) in ids.enumerated() {
+      let decision = policy.requestStage(id: id, order: UInt64(idx + 1))
+      #expect(decision.activated == [id])
+      #expect(decision.evicted.isEmpty)
+    }
+    #expect(policy.activeStageIDs.count == 4)
+
+    let exit = policy.setDebugMinimumCapacity(nil)
+    #expect(policy.effectiveCapacity == 1)
+    #expect(exit.evicted.count == 3)
+    #expect(policy.activeStageIDs == [ids[3]])
+  }
+
+  @Test("Reveal gate requires settled frames in a valid viewport and retry backoff is bounded")
+  func revealGateAndRetryBackoffPolicy() {
+    #expect(!BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(renderedFrames: 0, hasValidViewport: true, isPaused: false))
+    #expect(!BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(renderedFrames: 1, hasValidViewport: true, isPaused: false))
+    #expect(!BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(renderedFrames: 3, hasValidViewport: false, isPaused: false))
+    #expect(!BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(renderedFrames: 3, hasValidViewport: true, isPaused: true))
+    #expect(BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(renderedFrames: 2, hasValidViewport: true, isPaused: false))
+
+    #expect(BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: 0) == 250)
+    #expect(BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: 1) == 500)
+    #expect(BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: 2) == 1_000)
+    #expect(BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: 3) == nil)
+    #expect(BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: -1) == nil)
+  }
 }

@@ -14,21 +14,21 @@ final class ChatComposerVoicePanel: UIView {
 
   // Recording
   let recordingStack = UIStackView()
-  private let recordingCancelButton = UIButton(type: .system)
+  private let recordingCancelButton = ChatComposerHitButton(type: .system)
   private let recordingDot = UIView()
   private let durationLabel = UILabel()
   private let lockIcon = UIImageView(image: UIImage(systemName: "lock.fill"))
   private let slideHint = UIStackView()
   private let slideHintLabel = UILabel()
-  private let stopButton = UIButton(type: .system)
+  private let stopButton = ChatComposerHitButton(type: .system)
 
   // Preview
   let previewStack = UIStackView()
-  private let discardButton = UIButton(type: .system)
-  private let playButton = UIButton(type: .system)
+  private let discardButton = ChatComposerHitButton(type: .system)
+  private let playButton = ChatComposerHitButton(type: .system)
   private let waveformView = ComposerWaveformView()
   private let previewDurationLabel = UILabel()
-  private let previewSendButton = UIButton(type: .system)
+  private let previewSendButton = ChatComposerHitButton(type: .system)
 
   private var player: AVAudioPlayer?
   private var displayLink: CADisplayLink?
@@ -74,11 +74,12 @@ final class ChatComposerVoicePanel: UIView {
   }
 
   private static func iconButton(
-    _ button: UIButton, systemImage: String, foreground: UIColor, background: UIColor?, label: String
+    _ button: ChatComposerHitButton, systemImage: String, foreground: UIColor, background: UIColor?, label: String
   ) {
     var config = background == nil ? UIButton.Configuration.plain() : UIButton.Configuration.filled()
     config.image = UIImage(systemName: systemImage)
-    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: IconSize.sm, weight: .semibold)
+    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+      pointSize: CatbirdButtonSize.sm.iconGlyphSize, weight: .semibold)
     config.baseForegroundColor = foreground
     if let background { config.baseBackgroundColor = background }
     config.cornerStyle = .capsule
@@ -87,8 +88,8 @@ final class ChatComposerVoicePanel: UIView {
     button.accessibilityLabel = label
     button.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
-      button.widthAnchor.constraint(equalToConstant: ControlHeight.minHitTarget),
-      button.heightAnchor.constraint(equalToConstant: ControlHeight.minHitTarget)
+      button.widthAnchor.constraint(equalToConstant: ChatComposerView.controlSize),
+      button.heightAnchor.constraint(equalToConstant: ChatComposerView.controlSize)
     ])
   }
 

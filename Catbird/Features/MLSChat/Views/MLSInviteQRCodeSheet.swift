@@ -14,6 +14,7 @@ struct MLSInviteQRCodeSheet: View {
   var restrictedByAllowlist: Bool = false
 
   @State private var didCopyLink = false
+  @State private var copyResetTask: Task<Void, Never>?
 
   private var qrCGImage: CGImage? {
     Self.generateQRCode(from: inviteURLString)
@@ -65,6 +66,12 @@ struct MLSInviteQRCodeSheet: View {
             Button {
               PlatformApplication.copyToClipboard(inviteURLString)
               didCopyLink = true
+              copyResetTask?.cancel()
+              copyResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                didCopyLink = false
+              }
             } label: {
               Label(
                 didCopyLink
@@ -77,7 +84,9 @@ struct MLSInviteQRCodeSheet: View {
             .accessibilityIdentifier("mlsInviteQR.copyButton")
 
             if let shareURL = URL(string: inviteURLString) {
-              ShareLink(item: shareURL) {
+              Button {
+                PlatformApplication.presentSharing(items: [shareURL], from: nil)
+              } label: {
                 Label("Share Invite Link", systemImage: "square.and.arrow.up")
               }
               .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
@@ -90,6 +99,10 @@ struct MLSInviteQRCodeSheet: View {
       .navigationTitle(Text("Group QR Code", comment: "Navigation bar title for encrypted group QR code sheet"))
       .modifier(QRInlineTitleModifier())
       .catbirdSheetToolbar(cancelTitle: "Done", onCancel: { dismiss() })
+      .onDisappear {
+        copyResetTask?.cancel()
+        copyResetTask = nil
+      }
     }
     .catbirdSheetChrome(detents: [.large])
   }

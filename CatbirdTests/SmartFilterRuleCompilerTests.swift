@@ -38,4 +38,33 @@ final class SmartFilterRuleCompilerTests: XCTestCase {
             )
         )
     }
+
+    func testCompilesQuotesPronounTopicAndHomeWideRepostRules() throws {
+        let quotesRule = try SmartFilterRuleCompiler.compileDeterministically(
+            "Hide his quotes",
+            accountDID: "did:plc:me",
+            targetActorDID: "did:plc:alice"
+        )
+        XCTAssertEqual(quotesRule.postKinds, [.quote])
+        XCTAssertEqual(quotesRule.action, .hide)
+
+        let topicRule = try SmartFilterRuleCompiler.compileDeterministically(
+            "Hide posts about sports from him",
+            accountDID: "did:plc:me",
+            targetActorDID: "did:plc:alice"
+        )
+        XCTAssertEqual(
+            topicRule.semanticGroups,
+            [SemanticPredicateGroup(alternatives: [.topic("sports")])]
+        )
+
+        let homeWideRepostRule = try SmartFilterRuleCompiler.compileDeterministically(
+            "Hide reposts",
+            accountDID: "did:plc:me",
+            targetActorDID: "did:plc:me"
+        )
+        XCTAssertEqual(homeWideRepostRule.targetActorDID, "did:plc:me")
+        XCTAssertEqual(homeWideRepostRule.postKinds, [.repost])
+        XCTAssertEqual(homeWideRepostRule.actorRoles, [.repostActor])
+    }
 }

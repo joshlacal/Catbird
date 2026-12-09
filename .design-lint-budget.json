@@ -205,7 +205,7 @@
       "raw_color" : 16,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
-      "raw_spacing" : 20,
+      "raw_spacing" : 19,
       "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_corner_radius" : 1
     },
@@ -509,14 +509,6 @@
       "swiftlint.no_legacy_material" : 1,
       "swiftlint.no_raw_system_font_size" : 4
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerAccessoryBar.swift" : {
-      "raw_animation" : 1,
-      "raw_corner_radius" : 1,
-      "raw_font" : 2,
-      "raw_spacing" : 4,
-      "swiftlint.no_raw_corner_radius" : 1,
-      "swiftlint.no_raw_system_font_size" : 2
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerChipsStrip.swift" : {
       "legacy_material" : 1,
       "off_grid_spacing" : 4,
@@ -673,8 +665,8 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift" : {
       "legacy_design_tokens" : 3,
-      "raw_animation" : 3,
-      "raw_color" : 5,
+      "raw_animation" : 2,
+      "raw_color" : 3,
       "raw_font" : 1,
       "raw_spacing" : 12,
       "swiftlint.no_legacy_design_tokens" : 3,
@@ -1419,7 +1411,6 @@
       "legacy_material" : 1,
       "off_grid_spacing" : 4,
       "raw_animation" : 1,
-      "raw_font" : 1,
       "raw_spacing" : 8,
       "swiftlint.no_legacy_material" : 1
     },
@@ -1480,7 +1471,7 @@
     },
     "Catbird/Features/Search/Views/Sections/TrendingVideosSection.swift" : {
       "legacy_design_tokens" : 10,
-      "raw_color" : 5,
+      "raw_color" : 4,
       "raw_corner_radius" : 1,
       "raw_spacing" : 3,
       "swiftlint.no_legacy_design_tokens" : 10,
@@ -1509,11 +1500,11 @@
       "raw_spacing" : 2
     },
     "Catbird/Features/Settings/Views/AdvancedSettingsView.swift" : {
-      "raw_spacing" : 4
+      "raw_spacing" : 2
     },
     "Catbird/Features/Settings/Views/AppearanceSettingsView.swift" : {
       "raw_color" : 1,
-      "raw_spacing" : 10
+      "raw_spacing" : 1
     },
     "Catbird/Features/Settings/Views/AutomationLabelSettingsView.swift" : {
       "off_grid_spacing" : 1,
@@ -1655,22 +1646,22 @@
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 213,
-    "raw_animation" : 181,
-    "raw_color" : 910,
-    "raw_corner_radius" : 225,
-    "raw_font" : 398,
-    "raw_spacing" : 1464,
+    "raw_animation" : 179,
+    "raw_color" : 907,
+    "raw_corner_radius" : 224,
+    "raw_font" : 395,
+    "raw_spacing" : 1448,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 51,
     "swiftlint.no_hardcoded_blue" : 10,
     "swiftlint.no_legacy_design_tokens" : 171,
     "swiftlint.no_legacy_material" : 34,
-    "swiftlint.no_raw_corner_radius" : 142,
-    "swiftlint.no_raw_system_font_size" : 97,
+    "swiftlint.no_raw_corner_radius" : 141,
+    "swiftlint.no_raw_system_font_size" : 95,
     "swiftlint.no_raw_system_text_style_font" : 9,
     "swiftlint.no_raw_text_style_font" : 155,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4363
+  "totalViolations" : 4335
 }

@@ -6,6 +6,7 @@ import OSLog
 
 public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     case `default` = "Default"
+    case classicGlass = "CatbirdClassicGlass"
     case classic = "CatbirdClassic"
     case midnight = "CatbirdMidnight"
     case sunrise = "CatbirdSunrise"
@@ -19,6 +20,8 @@ public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .default:
             return String(localized: "Default", comment: "Default Catbird app icon choice.")
+        case .classicGlass:
+            return String(localized: "Liquid Glass Classic", comment: "Original Liquid Glass Icon Composer Catbird app icon choice.")
         case .classic:
             return String(localized: "Classic", comment: "Classic Catbird app icon choice.")
         case .midnight:
@@ -37,7 +40,9 @@ public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     public var subtitle: String {
         switch self {
         case .default:
-            return String(localized: "Catbird blue glass", comment: "Subtitle for the Default Catbird app icon.")
+            return String(localized: "3D Catbird on blue", comment: "Subtitle for the Default Catbird app icon.")
+        case .classicGlass:
+            return String(localized: "Original Liquid Glass mark", comment: "Subtitle for the Liquid Glass Classic Catbird app icon.")
         case .classic:
             return String(localized: "Original illustrated mark", comment: "Subtitle for the Classic Catbird app icon.")
         case .midnight:
@@ -56,6 +61,7 @@ public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     public var alternateIconName: String? {
         switch self {
         case .default: return nil
+        case .classicGlass: return "CatbirdClassicGlass"
         case .classic: return "CatbirdClassic"
         case .midnight: return "CatbirdMidnight"
         case .sunrise: return "CatbirdSunrise"
@@ -69,6 +75,7 @@ public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     var previewImageName: String {
         switch self {
         case .default: return "AppIconPreviewDefault"
+        case .classicGlass: return "AppIconPreviewClassicGlass"
         case .classic: return "AppIconPreviewClassic"
         case .midnight: return "AppIconPreviewMidnight"
         case .sunrise: return "AppIconPreviewSunrise"
@@ -76,6 +83,11 @@ public enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
         case .chirp: return "AppIconPreviewChirp"
         case .sleepy: return "AppIconPreviewSleepy"
         }
+    }
+
+    /// True when the preview image already carries Apple's Icon Composer Liquid Glass squircle mask and specular rim.
+    var previewIncludesLiquidGlassMask: Bool {
+        self == .classicGlass
     }
 
     /// The choice matching the icon currently on the Home Screen.
@@ -159,16 +171,23 @@ struct AppIconSettingsView: View {
 
     @ViewBuilder
     private func iconPreview(for choice: AppIconChoice) -> some View {
-        Image(choice.previewImageName)
+        let base = Image(choice.previewImageName)
             .resizable()
             .scaledToFit()
             .frame(width: AvatarSize.lg, height: AvatarSize.lg)
-            .catbirdClip(.sm)
-            .overlay(
-                Radius.sm.shape
-                    .strokeBorder(theme.border(.subtle), lineWidth: 1)
-            )
-            .accessibilityHidden(true)
+
+        if choice.previewIncludesLiquidGlassMask {
+            base
+                .accessibilityHidden(true)
+        } else {
+            base
+                .catbirdClip(.md)
+                .overlay(
+                    Radius.md.shape
+                        .strokeBorder(theme.border(.subtle), lineWidth: 1)
+                )
+                .accessibilityHidden(true)
+        }
     }
 
     @MainActor

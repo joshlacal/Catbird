@@ -476,7 +476,7 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: Space.lg) {
+        LazyVStack(alignment: .leading, spacing: Space.xl) {
           if context != .general {
             AskCatbirdContextCard(
               context: context,
@@ -527,9 +527,9 @@ struct AskCatbirdTranscript<ProposalContent: View>: View {
           }
           Color.clear.frame(height: 1).id("conversation-bottom")
         }
-        .padding(.horizontal, Space.lg)
+        .padding(.horizontal, Space.screenMargin)
         .padding(.top, Space.md)
-        .padding(.bottom, Space.lg)
+        .padding(.bottom, Space.xl)
         .catbirdMeasure(.prose)
       }
       .scrollDismissesKeyboard(.interactively)
@@ -652,7 +652,81 @@ struct AskCatbirdContextCard: View {
     .accessibilityIdentifier("ask-catbird-context")
   }
 
+  private var isPostOrThreadContext: Bool {
+    switch context {
+    case .post, .thread:
+      return true
+    default:
+      return false
+    }
+  }
+
+  private var normalizedPostHandle: String {
+    if let subtitle = presentation.subtitle {
+      let cleaned = AskCatbirdEntityModeration.normalizedHandle(subtitle)
+      if !cleaned.isEmpty { return cleaned }
+    }
+    if let author = presentation.author, author.hasPrefix("@") {
+      return AskCatbirdEntityModeration.normalizedHandle(author)
+    }
+    return ""
+  }
+
   private func cardInterior(showChevron: Bool) -> some View {
+    Group {
+      if isPostOrThreadContext, !normalizedPostHandle.isEmpty {
+        CompactPostCard(
+          avatarURL: presentation.avatarURL,
+          displayName: primaryHeading,
+          handle: normalizedPostHandle,
+          text: presentation.excerpt,
+          imageURL: permittedThumbnailURL,
+          did: presentation.did,
+          lineLimit: isTextExpanded ? 100 : 2,
+          showsChrome: false
+        ) {
+          postContextFooter(showChevron: showChevron)
+        }
+      } else {
+        standardContextInterior(showChevron: showChevron)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+    .catbirdCard(.embed)
+    .contentShape(Radius.md.shape)
+  }
+
+  @ViewBuilder
+  private func postContextFooter(showChevron: Bool) -> some View {
+    let metaParts = [presentation.countLabel, presentation.attachmentSummary]
+      .compactMap { $0 }
+      .filter { !$0.isEmpty }
+    let hasMeta = !metaParts.isEmpty
+    let hasExtraImages = permittedImageCandidates.count > 1
+    if hasMeta || hasExtraImages || showChevron {
+      HStack(spacing: Space.xs) {
+        if hasMeta {
+          Text(metaParts.joined(separator: " · "))
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.tertiary))
+            .lineLimit(1)
+        }
+        if hasExtraImages {
+          CatbirdBadge(Text(verbatim: "+\(permittedImageCandidates.count - 1)"), tone: .neutral)
+        }
+        Spacer(minLength: 0)
+        if showChevron {
+          Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+            .appFont(AppTextRole.caption2.weight(.semibold))
+            .foregroundStyle(theme.text(.tertiary))
+            .accessibilityHidden(true)
+        }
+      }
+      .padding(.top, Space.hairline)
+    }
+  }
+
+  private func standardContextInterior(showChevron: Bool) -> some View {
     HStack(alignment: .top, spacing: Space.sm) {
       leadingIdentity
       VStack(alignment: .leading, spacing: Space.hairline) {
@@ -730,12 +804,6 @@ struct AskCatbirdContextCard: View {
       }
     }
     .padding(Space.md)
-    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-    .background(theme.surface(.card), in: Radius.lg.shape)
-    .overlay {
-      Radius.lg.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
-    }
-    .contentShape(Radius.lg.shape)
   }
 
   @ViewBuilder
@@ -1097,7 +1165,7 @@ struct AskCatbirdEmptyState: View {
   }
 
   private func starterPill(_ starter: AskCatbirdStarterPrompt) -> some View {
-    let pillShape = dynamicTypeSize.isAccessibilitySize ? Radius.lg.shape : Radius.xl.shape
+    let pillRadius: Radius = dynamicTypeSize.isAccessibilitySize ? .lg : .xl
     return Button {
       handleStarter(starter)
     } label: {
@@ -1115,11 +1183,8 @@ struct AskCatbirdEmptyState: View {
       .padding(.horizontal, Space.md)
       .padding(.vertical, Space.sm)
       .frame(minHeight: ControlHeight.minHitTarget)
-      .background(theme.surface(.card), in: pillShape)
-      .overlay {
-        pillShape.strokeBorder(theme.border(.subtle), lineWidth: 1)
-      }
-      .contentShape(pillShape)
+      .catbirdCard(.embed, radius: pillRadius)
+      .contentShape(pillRadius.shape)
     }
     .buttonStyle(.plain)
     .contextMenu {
@@ -1718,10 +1783,7 @@ struct AskCatbirdTurnView: View {
       .foregroundStyle(theme.text(.secondary))
       .padding(.horizontal, Space.sm)
       .padding(.vertical, Space.xs)
-      .background(theme.surface(.card), in: Radius.capsule)
-      .overlay {
-        Radius.capsule.strokeBorder(theme.border(.subtle), lineWidth: 1)
-      }
+      .catbirdCard(.embed, radius: .xl)
       .frame(minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
     }
@@ -1776,6 +1838,56 @@ struct AskCatbirdTurnView: View {
 
 // MARK: - Sources
 
+private enum AskCatbirdSourcePresentation {
+  struct Descriptor: Equatable, Sendable {
+    let symbol: String
+    let subtitle: String?
+  }
+
+  static func describe(_ source: CopilotSource) -> Descriptor {
+    guard let raw = source.uri?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return Descriptor(symbol: "doc.text", subtitle: nil)
+    }
+    if raw.hasPrefix("did:") {
+      return Descriptor(
+        symbol: "person.crop.circle",
+        subtitle: String(localized: "Bluesky profile", comment: "Subtitle for a profile citation in Ask Catbird sources.")
+      )
+    }
+    if raw.hasPrefix("at://"), let atURI = try? ATProtocolURI(uriString: raw) {
+      switch atURI.collection {
+      case "app.bsky.feed.post":
+        return Descriptor(
+          symbol: "text.bubble",
+          subtitle: String(localized: "Bluesky post", comment: "Subtitle for a post citation in Ask Catbird sources.")
+        )
+      case "app.bsky.feed.generator":
+        return Descriptor(
+          symbol: "number",
+          subtitle: String(localized: "Custom feed", comment: "Subtitle for a feed citation in Ask Catbird sources.")
+        )
+      case "app.bsky.graph.list":
+        return Descriptor(
+          symbol: "list.bullet.rectangle",
+          subtitle: String(localized: "List", comment: "Subtitle for a list citation in Ask Catbird sources.")
+        )
+      case "app.bsky.graph.starterpack":
+        return Descriptor(
+          symbol: "person.3",
+          subtitle: String(localized: "Starter pack", comment: "Subtitle for a starter pack citation in Ask Catbird sources.")
+        )
+      default:
+        return Descriptor(symbol: "link", subtitle: nil)
+      }
+    }
+    if let url = URL(string: raw), let host = url.host, !host.isEmpty {
+      let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+      return Descriptor(symbol: "safari", subtitle: cleanHost)
+    }
+    return Descriptor(symbol: "link", subtitle: nil)
+  }
+}
+
 private struct AskCatbirdSourcesInlineList: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.catbirdTheme) private var theme
@@ -1785,30 +1897,51 @@ private struct AskCatbirdSourcesInlineList: View {
   var body: some View {
     VStack(spacing: 0) {
       ForEach(sources, id: \.self) { source in
+        let descriptor = AskCatbirdSourcePresentation.describe(source)
+        let hasURI = source.uri?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         Button {
-          guard source.uri?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
+          guard hasURI else { return }
           onSource(source)
         } label: {
-          HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-            Image(systemName: "arrow.up.right.square")
-              .appFont(AppTextRole.caption)
+          HStack(alignment: .center, spacing: Space.sm) {
+            Image(systemName: descriptor.symbol)
+              .appFont(AppTextRole.caption.weight(.semibold))
               .foregroundStyle(theme.accentText)
+              .frame(width: AvatarSize.xs, height: AvatarSize.xs)
+              .background(theme.surface(.elevated), in: Radius.xs.shape)
               .accessibilityHidden(true)
-            Text(CopilotReferencePresentation.label(for: source))
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(theme.text(.primary))
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-              .multilineTextAlignment(.leading)
-              .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text(CopilotReferencePresentation.label(for: source))
+                .appFont(AppTextRole.footnote.weight(.medium))
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                .multilineTextAlignment(.leading)
+
+              if let subtitle = descriptor.subtitle, !subtitle.isEmpty {
+                Text(verbatim: subtitle)
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.text(.tertiary))
+                  .lineLimit(1)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if hasURI {
+              Image(systemName: "arrow.up.right")
+                .appFont(AppTextRole.caption2.weight(.semibold))
+                .foregroundStyle(theme.text(.tertiary))
+                .accessibilityHidden(true)
+            }
           }
           .padding(.vertical, Space.sm)
           .frame(minHeight: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(source.uri?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
+        .disabled(!hasURI)
         .accessibilityLabel("Source: \(CopilotReferencePresentation.label(for: source))")
-        .accessibilityHint(source.uri?.isEmpty == false ? "Opens source details" : "No source link available")
+        .accessibilityHint(hasURI ? "Opens source details" : "No source link available")
         if source != sources.last {
           CatbirdHairline(extent: .fullWidth)
         }
@@ -1816,10 +1949,7 @@ private struct AskCatbirdSourcesInlineList: View {
     }
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.xs)
-    .background(theme.surface(.card), in: Radius.md.shape)
-    .overlay {
-      Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
-    }
+    .catbirdCard(.embed)
     .accessibilityIdentifier("ask-catbird-sources")
   }
 }
@@ -1845,10 +1975,7 @@ struct AskCatbirdSourcesView: View {
         .foregroundStyle(theme.text(.secondary))
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs)
-        .background(theme.surface(.card), in: Radius.capsule)
-        .overlay {
-          Radius.capsule.strokeBorder(theme.border(.subtle), lineWidth: 1)
-        }
+        .catbirdCard(.embed, radius: .xl)
         .frame(minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
       }
@@ -2354,8 +2481,7 @@ struct AskCatbirdProposalCard: View {
       }
       .padding(Space.md)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(theme.surface(.card))
-      .catbirdClip(.md)
+      .catbirdCard(.embed)
     }
   }
 
@@ -2381,7 +2507,10 @@ struct AskCatbirdProposalCard: View {
           CatbirdBadge("Non-followed only", tone: .neutral)
         }
         if let expiresAt {
-          CatbirdBadge(Text(expiresAt, style: .relative), tone: .neutral)
+          CatbirdBadge(
+            Text(verbatim: AskCatbirdTimestampFormatting.expiryLabel(until: expiresAt)),
+            tone: .neutral
+          )
         }
       }
     }

@@ -5,22 +5,32 @@ import os
 struct CompiledSmartFilterRules: Sendable {
     let rules: [FeedFilterRule]
     let rulesByActor: [String: [FeedFilterRule]]
+    /// Enabled Home-wide rules targeting `accountDID` (all non-self accounts in Home).
+    let homeWideRules: [FeedFilterRule]
 
     static let empty = CompiledSmartFilterRules(rules: [])
 
     var isEmpty: Bool { rules.isEmpty }
+    var hasActiveRules: Bool { !rulesByActor.isEmpty || !homeWideRules.isEmpty }
 
     init(rules: [FeedFilterRule]) {
         self.rules = rules
         if rules.isEmpty {
             self.rulesByActor = [:]
+            self.homeWideRules = []
         } else {
             var grouped: [String: [FeedFilterRule]] = [:]
             grouped.reserveCapacity(rules.count)
+            var homeWide: [FeedFilterRule] = []
             for rule in rules where rule.isEnabled {
-                grouped[rule.targetActorDID, default: []].append(rule)
+                if rule.targetActorDID == rule.accountDID {
+                    homeWide.append(rule)
+                } else {
+                    grouped[rule.targetActorDID, default: []].append(rule)
+                }
             }
             self.rulesByActor = grouped
+            self.homeWideRules = homeWide
         }
     }
 }

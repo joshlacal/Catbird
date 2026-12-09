@@ -117,6 +117,9 @@ struct MLSGroupInviteSettingsSection: View {
   @State private var isMutating = false
   @State private var errorMessage: String?
   @State private var didCopyURL = false
+  @State private var copiedScopedLinkID: String?
+  @State private var copyFeedbackResetTask: Task<Void, Never>?
+  @State private var dmShareLink: MLSInviteRoutingLink?
   @State private var showingQRCode = false
   @State private var showingResetConfirmation = false
   @State private var showingModeRotationConfirmation = false
@@ -214,8 +217,7 @@ struct MLSGroupInviteSettingsSection: View {
           .padding(.vertical, Space.xs)
 
           Button {
-            PlatformApplication.copyToClipboard(inviteUrl)
-            didCopyURL = true
+            copyLinkURL(inviteUrl)
           } label: {
             Label(
               didCopyURL
@@ -226,10 +228,22 @@ struct MLSGroupInviteSettingsSection: View {
           }
           .accessibilityIdentifier("mlsGroupSettings.copyLink")
 
+          if let routingLink = MLSInviteRoutingLink(link) {
+            Button {
+              dmShareLink = routingLink
+            } label: {
+              Label("Send via Bluesky DM", systemImage: "paperplane.fill")
+            }
+            .accessibilityIdentifier("mlsGroupSettings.sendViaBlueskyDM")
+          }
+
           if let shareURL = URL(string: inviteUrl) {
-            ShareLink(item: shareURL) {
+            Button {
+              PlatformApplication.presentSharing(items: [shareURL], from: nil)
+            } label: {
               Label("Share Invite Link", systemImage: "square.and.arrow.up")
             }
+            .accessibilityIdentifier("mlsGroupSettings.shareLink")
           }
 
           Button {
@@ -331,6 +345,17 @@ struct MLSGroupInviteSettingsSection: View {
       expiryPreset = nil
       maxUsesPreset = nil
     }
+    .sheet(item: $dmShareLink) { routingLink in
+      MLSSoloSendViaBlueskySheet(
+        groupTitle: resolvedTitle,
+        inviteLink: routingLink
+      )
+      .applyAppStateEnvironment(appState)
+    }
+    .onDisappear {
+      copyFeedbackResetTask?.cancel()
+      copyFeedbackResetTask = nil
+    }
     .confirmationDialog(
       "Reset Invite Link?",
       isPresented: $showingResetConfirmation,
@@ -395,13 +420,29 @@ struct MLSGroupInviteSettingsSection: View {
           Spacer()
 
           if let url = link.inviteUrl {
+            let isCopied = copiedScopedLinkID == link.inviteLinkId
             CatbirdIconButton(
-              systemImage: "doc.on.doc",
-              label: Text("Copy Private Invite Link", comment: "Accessibility label for copying a private invite link"),
+              systemImage: isCopied ? "checkmark" : "doc.on.doc",
+              label: Text(
+                isCopied
+                  ? String(localized: "Copied Private Invite Link", comment: "Accessibility label after copying a private invite link")
+                  : String(localized: "Copy Private Invite Link", comment: "Accessibility label for copying a private invite link")
+              ),
               kind: .tonal,
               size: .sm
             ) {
-              PlatformApplication.copyToClipboard(url)
+              copyLinkURL(url, scopedLinkID: link.inviteLinkId)
+            }
+
+            if let routingLink = MLSInviteRoutingLink(link) {
+              CatbirdIconButton(
+                systemImage: "paperplane.fill",
+                label: Text("Send Private Invite via Bluesky DM", comment: "Accessibility label for sending a scoped invite link via Bluesky DM"),
+                kind: .tonal,
+                size: .sm
+              ) {
+                dmShareLink = routingLink
+              }
             }
           }
 
@@ -446,6 +487,29 @@ struct MLSGroupInviteSettingsSection: View {
   }
 
   // MARK: - Coordinator Mutations
+
+  @MainActor
+  private func copyLinkURL(_ url: String, scopedLinkID: String? = nil) {
+    PlatformApplication.copyToClipboard(url)
+    if let scopedLinkID {
+      copiedScopedLinkID = scopedLinkID
+    } else {
+      didCopyURL = true
+    }
+    appState.toastManager.show(
+      ToastItem(
+        message: String(localized: "Invite link copied", comment: "Toast shown after copying a group invite link"),
+        icon: "checkmark.circle.fill"
+      )
+    )
+    copyFeedbackResetTask?.cancel()
+    copyFeedbackResetTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled else { return }
+      didCopyURL = false
+      copiedScopedLinkID = nil
+    }
+  }
 
   @MainActor
   private func rotateGeneralLink(_ link: InviteLinkInfo, mode: InviteLinkModeDto? = nil) async {
@@ -754,10 +818,12 @@ struct MLSSoloGroupInviteHeroBanner: View {
   let groupTitle: String
   let inviteURLString: String
   let mode: InviteLinkModeDto
+  var onCopyFeedback: (() -> Void)? = nil
   var onSendViaBlueskyDM: () -> Void
   var onDismiss: () -> Void
 
   @State private var didCopy = false
+  @State private var copyResetTask: Task<Void, Never>?
   @State private var showingQR = false
 
   var body: some View {
@@ -791,6 +857,13 @@ struct MLSSoloGroupInviteHeroBanner: View {
         Button {
           PlatformApplication.copyToClipboard(inviteURLString)
           didCopy = true
+          onCopyFeedback?()
+          copyResetTask?.cancel()
+          copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            didCopy = false
+          }
         } label: {
           Label(
             didCopy
@@ -802,7 +875,9 @@ struct MLSSoloGroupInviteHeroBanner: View {
         .buttonStyle(.catbird(.primary, size: .sm, fullWidth: true))
 
         if let url = URL(string: inviteURLString) {
-          ShareLink(item: url) {
+          Button {
+            PlatformApplication.presentSharing(items: [url], from: nil)
+          } label: {
             Label("Share", systemImage: "square.and.arrow.up")
           }
           .buttonStyle(.catbird(.tonal, size: .sm, fullWidth: true))
@@ -829,6 +904,10 @@ struct MLSSoloGroupInviteHeroBanner: View {
         inviteURLString: inviteURLString,
         mode: mode
       )
+    }
+    .onDisappear {
+      copyResetTask?.cancel()
+      copyResetTask = nil
     }
     .accessibilityIdentifier("mlsThread.soloInviteBanner")
   }
@@ -918,21 +997,23 @@ struct MLSSoloSendViaBlueskySheet: View {
         confirmDisabled: selectedDIDs.isEmpty,
         onConfirm: { showingRouting = true }
       )
+      .navigationDestination(isPresented: $showingRouting) {
+        MLSInviteRoutingSheet(
+          groupTitle: groupTitle,
+          inviteLink: inviteLink,
+          directMembers: [],
+          recipients: selectedParticipants,
+          embeddedInNavigationStack: true,
+          openGroupButtonTitle: String(localized: "Done", comment: "Finishes sending an invite link via Bluesky DM"),
+          onOpenGroup: {
+            showingRouting = false
+            dismiss()
+          }
+        )
+        .applyAppStateEnvironment(appState)
+      }
     }
     .catbirdSheetChrome(detents: [.large])
-    .sheet(isPresented: $showingRouting) {
-      MLSInviteRoutingSheet(
-        groupTitle: groupTitle,
-        inviteLink: inviteLink,
-        directMembers: [],
-        recipients: selectedParticipants,
-        onOpenGroup: {
-          showingRouting = false
-          dismiss()
-        }
-      )
-      .applyAppStateEnvironment(appState)
-    }
   }
 }
 

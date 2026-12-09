@@ -157,5 +157,22 @@ struct TrendingTopicResolvedImageTests {
     NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
     #expect(store.image(for: request) == nil, "Background transition clears retained stills")
   }
+
+  @Test("Media store retains resolved thumbnails across the 15-minute preview window")
+  func storeRetainsImagesAcrossPreviewTTL() {
+    #expect(TrendingTopicMediaStore.retainedImageLifetime >= 600)
+    #expect(TrendingTopicMediaStore.retainedImageCountLimit >= 72)
+
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    var retention = TopicPreviewImageRetention<String, String>(
+      countLimit: TrendingTopicMediaStore.retainedImageCountLimit,
+      costLimit: TrendingTopicMediaStore.retainedImageCostLimit,
+      lifetime: TrendingTopicMediaStore.retainedImageLifetime
+    )
+    retention.insert("still", for: "topic-card-1", cost: 160_000, now: start)
+    #expect(retention.value(for: "topic-card-1", now: start.addingTimeInterval(600)) == "still")
+    #expect(retention.value(for: "topic-card-1", now: start.addingTimeInterval(899)) == "still")
+    #expect(retention.value(for: "topic-card-1", now: start.addingTimeInterval(900)) == nil)
+  }
 }
 #endif
