@@ -653,7 +653,36 @@ struct NativeFeedRowCoordinatorTests {
     #expect(deepContent.parentPost?.replyIndicator?.targetHandle == "grandparent.test")
     #expect(deepContent.layout.parentPostLayout?.replyIndicatorFrame != nil)
 
-    #expect(fixture.coordinator.nativeRow(forPostID: video.id) == nil)
+    let videoRow = try #require(fixture.coordinator.nativeRow(forPostID: video.id))
+    #expect(videoRow.cellArchetype == .video)
+    let videoContent = try #require(fixture.coordinator.content(for: videoRow, width: 402))
+    if case .video(let vid)? = videoContent.embed, case .video(let vidFrame)? = videoContent.layout.embedLayout {
+      #expect(!vid.isGif)
+      #expect(vidFrame.width > 0 && vidFrame.height > 0)
+    } else {
+      Issue.record("Expected native video embed and layout")
+    }
+    let videoPrefetches = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: videoRow, layout: videoContent.layout, scale: 3)
+    #expect(videoPrefetches.contains { $0.url?.absoluteString == "https://video.example.test/thumb.jpg" })
+
+    let gallery = try FeedRowTestPosts.cachedPost(
+      text: "gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 6), postKey: "p2-gallery")
+    fixture.show([gallery])
+    let galleryRow = try #require(fixture.coordinator.nativeRow(forPostID: gallery.id))
+    #expect(galleryRow.cellArchetype == .gallery)
+    let galleryContent = try #require(fixture.coordinator.content(for: galleryRow, width: 402))
+    if case .galleryCarousel(let g)? = galleryContent.embed,
+       case .galleryCarousel(let gFrame)? = galleryContent.layout.embedLayout {
+      #expect(g.images.count == 6)
+      #expect(gFrame.height == FeedPostGalleryCarouselView.compactCarouselHeight)
+    } else {
+      Issue.record("Expected native gallery carousel embed and layout")
+    }
+    let galleryPrefetches = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: galleryRow, layout: galleryContent.layout, scale: 3)
+    #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-0.jpg" })
+    #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-3.jpg" })
   }
 
   @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")

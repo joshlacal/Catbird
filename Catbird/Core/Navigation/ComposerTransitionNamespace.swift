@@ -23,11 +23,13 @@ extension EnvironmentValues {
 extension View {
   /// Tags this view as the source of the composer zoom transition when the
   /// shared namespace is available (iOS 26+ only). No-ops otherwise.
+  /// Passing a distinct inactive `id` lets resident tab FABs yield the `"compose"`
+  /// source without swapping view branches or tearing down their Liquid Glass chrome.
   @ViewBuilder
-  func composerMatchedSource(namespace: Namespace.ID?) -> some View {
+  func composerMatchedSource(namespace: Namespace.ID?, id: String = "compose") -> some View {
     #if os(iOS)
     if #available(iOS 26.0, *), let ns = namespace {
-      self.matchedTransitionSource(id: "compose", in: ns)
+      self.matchedTransitionSource(id: id, in: ns)
     } else {
       self
     }

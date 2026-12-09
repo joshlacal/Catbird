@@ -80,13 +80,37 @@ actor PersistentFeedStateManager {
     private static var _shared: PersistentFeedStateManager?
     private static let lock = NSLock()
 
+    /// Constructs `PersistentFeedStateManager` strictly off the main thread so SwiftData's
+    /// `DefaultSerialModelExecutor` binds to a private background serial queue instead of
+    /// pinning every `loadFeedBundle`/`saveFeedRecords` call to the main thread.
+    private nonisolated static func makeBackgroundInstance(
+        modelContainer: ModelContainer
+    ) -> PersistentFeedStateManager {
+        guard Thread.isMainThread else {
+            return PersistentFeedStateManager(modelContainer: modelContainer)
+        }
+        final class InstanceBox: @unchecked Sendable {
+            var value: PersistentFeedStateManager?
+        }
+        let box = InstanceBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.value = PersistentFeedStateManager(modelContainer: modelContainer)
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return box.value!
+    }
+
     nonisolated static var shared: PersistentFeedStateManager {
         get {
             lock.lock()
-            defer { lock.unlock() }
             if let existing = _shared {
+                lock.unlock()
                 return existing
             }
+            lock.unlock()
+
             let schema = Schema([
                 PersistedScrollPosition.self,
                 PersistedFeedState.self,
@@ -102,11 +126,10 @@ actor PersistentFeedStateManager {
                 isStoredInMemoryOnly: true,
                 cloudKitDatabase: .none
             )
+            let instance: PersistentFeedStateManager
             do {
                 let container = try ModelContainer(for: schema, configurations: [config])
-                let instance = PersistentFeedStateManager(modelContainer: container)
-                _shared = instance
-                return instance
+                instance = makeBackgroundInstance(modelContainer: container)
             } catch {
                 let minSchema = Schema([
                     PersistedScrollPosition.self,
@@ -121,22 +144,39 @@ actor PersistentFeedStateManager {
                 )
                 do {
                     let container = try ModelContainer(for: minSchema, configurations: [minConfig])
-                    let instance = PersistentFeedStateManager(modelContainer: container)
-                    _shared = instance
-                    return instance
+                    instance = makeBackgroundInstance(modelContainer: container)
                 } catch let minimalError {
                     fatalError("PersistentFeedStateManager: in-memory fallback failed (\(minimalError)) after full schema failed (\(error))")
                 }
             }
+            lock.lock()
+            defer { lock.unlock() }
+            if let existing = _shared {
+                return existing
+            }
+            _shared = instance
+            return instance
         }
     }
 
-    nonisolated static func initialize(with container: ModelContainer) {
+    /// Initializes the shared manager off the main thread. Safe to call directly from a
+    /// detached background task before any scene accesses `.shared`.
+    nonisolated static func initializeOffMain(with container: ModelContainer) {
         lock.lock()
-        defer { lock.unlock() }
+        let alreadyInitialized = _shared != nil
+        lock.unlock()
+        guard !alreadyInitialized else { return }
+
+        let instance = makeBackgroundInstance(modelContainer: container)
+        lock.lock()
         if _shared == nil {
-            _shared = PersistentFeedStateManager(modelContainer: container)
+            _shared = instance
         }
+        lock.unlock()
+    }
+
+    nonisolated static func initialize(with container: ModelContainer) {
+        initializeOffMain(with: container)
         Task { @MainActor in
             DatabaseActorProvider.initialize(with: container)
         }
@@ -267,9 +307,11 @@ actor PersistentFeedStateManager {
         existingById[post.id] = post
       }
 
+      var deleted = 0
       for post in existingFeedPosts where !newPostIds.contains(post.id) {
         modelContext.delete(post)
         existingById.removeValue(forKey: post.id)
+        deleted += 1
       }
 
       var updated = 0
@@ -277,8 +319,12 @@ actor PersistentFeedStateManager {
       // Scoped query contract for identity tests: post.feedType == currentFeedId && post.id == postId
       for record in uniqueRecords {
         if let existing = existingById[record.id] {
-          existing.update(fromRecord: record)
-          updated += 1
+          // Skip mutating unchanged managed objects so SwiftData/SQLite does not rewrite
+          // identical rows or trigger unnecessary main-context merge notifications.
+          if !recordMatchesExisting(record, existing: existing) {
+            existing.update(fromRecord: record)
+            updated += 1
+          }
         } else {
           let detachedRow = CachedFeedViewPost(record: record)
           modelContext.insert(detachedRow)
@@ -288,11 +334,23 @@ actor PersistentFeedStateManager {
       }
 
       let postIds = uniqueRecords.map(\.id)
+      let resolvedCursor = cursor ?? existingCursor
+      let now = Date()
       if let primaryState = existingStates.first {
+        let extraCount = existingStates.count - 1
+        let stateUnchanged = extraCount == 0
+          && primaryState.postIds == postIds
+          && primaryState.totalPostCount == postIds.count
+          && primaryState.cursor == resolvedCursor
+        if deleted == 0 && updated == 0 && inserted == 0 && stateUnchanged
+            && !primaryState.isStale && now.timeIntervalSince(primaryState.timestamp) < 15 {
+          logger.debug("Skipped no-op feed save for \(feedIdentifier) (\(uniqueRecords.count) unchanged posts)")
+          return
+        }
         primaryState.postIds = postIds
         primaryState.totalPostCount = postIds.count
-        primaryState.timestamp = Date()
-        primaryState.cursor = cursor ?? existingCursor
+        primaryState.timestamp = now
+        primaryState.cursor = resolvedCursor
         for extra in existingStates.dropFirst() {
           modelContext.delete(extra)
         }
@@ -300,16 +358,32 @@ actor PersistentFeedStateManager {
         let feedState = PersistedFeedState(
           feedIdentifier: feedIdentifier,
           postIds: postIds,
-          cursor: cursor ?? existingCursor
+          cursor: resolvedCursor
         )
         modelContext.insert(feedState)
       }
 
       try modelContext.save()
-      logger.debug("Saved \(uniqueRecords.count) posts for feed \(feedIdentifier) (updated: \(updated), inserted: \(inserted))")
+      logger.debug("Saved \(uniqueRecords.count) posts for feed \(feedIdentifier) (updated: \(updated), inserted: \(inserted), deleted: \(deleted))")
     } catch {
       logger.error("Failed to save feed data for \(feedIdentifier): \(error)")
     }
+  }
+
+  private func recordMatchesExisting(_ record: CachedFeedRecord, existing: CachedFeedViewPost) -> Bool {
+    existing.feedType == record.feedType
+      && existing.cursor == record.cursor
+      && existing.createdAt == record.createdAt
+      && existing.feedOrder == record.feedOrder
+      && existing.threadDisplayMode == record.threadDisplayMode
+      && existing.threadPostCount == record.threadPostCount
+      && existing.threadHiddenCount == record.threadHiddenCount
+      && existing.isPartOfThread == record.isPartOfThread
+      && existing.isIncompleteThread == record.isIncompleteThread
+      && existing.isRepost == record.isRepost
+      && existing.repostIndexedAt == record.repostIndexedAt
+      && existing.serializedPost == record.serializedPost
+      && existing.serializedSliceItems == record.serializedSliceItems
   }
 
   /// Updates only the timestamp and cursor for a feed state without touching posts

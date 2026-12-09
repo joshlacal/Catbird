@@ -133,8 +133,12 @@ final class FeedsStartPageViewModel {
       await updateCaches()
     }
 
-    // If we still have issues, try to repair server preferences
-    if feedGenerators.isEmpty && hasLoadedFeedsAtLeastOnce {
+    // Only attempt server preference repair if custom generator feeds exist in preferences
+    // yet failed to resolve into `feedGenerators` (timeline/list-only accounts legitimately have none).
+    let hasExpectedFeedGenerators = (_cachedPinnedFeeds + _cachedSavedFeeds).contains {
+      $0.contains("/app.bsky.feed.generator/")
+    }
+    if feedGenerators.isEmpty && hasExpectedFeedGenerators && hasLoadedFeedsAtLeastOnce {
       logger.info("⚠️ Feed generators still empty after loading, repairing preferences...")
       try? await appState.preferencesManager.repairPreferences()
       await loadFeedsIfNeeded(forceRefresh: true)

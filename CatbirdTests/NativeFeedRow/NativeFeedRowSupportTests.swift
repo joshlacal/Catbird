@@ -111,11 +111,29 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post, moderation: moderation) == .hosted(.embed))
   }
 
-  @Test("Video embeds stay hosted")
-  func videoEmbedHosts() throws {
+  @Test("Unmoderated video embeds render natively; moderated video embeds stay hosted")
+  func videoEmbedSupport() throws {
     let post = try FeedRowTestPosts.cachedPost(
       text: "watch", langs: ["en"], embed: FeedRowTestPosts.videoEmbed())
-    #expect(classify(post) == .hosted(.embed))
+    #expect(classify(post) == .native)
+
+    let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
+    #expect(moderation.concealsMedia)
+    #expect(classify(post, moderation: moderation) == .hosted(.embed))
+  }
+
+  @Test("Unmoderated gallery embeds (grid and carousel) render natively; moderated galleries stay hosted")
+  func galleryEmbedSupport() throws {
+    let smallGallery = try FeedRowTestPosts.cachedPost(
+      text: "small gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 3))
+    #expect(classify(smallGallery) == .native)
+
+    let carouselGallery = try FeedRowTestPosts.cachedPost(
+      text: "big gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 9))
+    #expect(classify(carouselGallery) == .native)
+
+    let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
+    #expect(classify(carouselGallery, moderation: moderation) == .hosted(.embed))
   }
 
   @Test("Standard web external link cards render natively")
@@ -157,7 +175,7 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .hosted(.embed))
   }
 
-  @Test("Standard quote posts (with 0, image, or web link embed) and image+quote recordWithMedia render natively")
+  @Test("Standard quote posts (with 0, image, video, web link, or nested recordWithMedia) and recordWithMedia render natively")
   func quoteAndRecordWithMediaAreNative() throws {
     let plainQuote = try FeedRowTestPosts.cachedPost(
       text: "quoting", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed())
@@ -171,20 +189,20 @@ struct NativeFeedRowSupportTests {
       text: "quoting link", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withExternal: true))
     #expect(classify(externalQuote) == .native)
 
+    let videoQuote = try FeedRowTestPosts.cachedPost(
+      text: "quoting video", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withVideo: true))
+    #expect(classify(videoQuote) == .native)
+
     let rwm = try FeedRowTestPosts.cachedPost(
       text: "media + quote", langs: ["en"], embed: try FeedRowTestPosts.recordWithMediaEmbed(imageCount: 2))
     #expect(classify(rwm) == .native)
   }
 
-  @Test("Muted, blocked, video-bearing, or non-post quotes stay hosted")
+  @Test("Muted, blocked, or non-post quotes stay hosted")
   func unsupportedQuotesHost() throws {
     let muted = try FeedRowTestPosts.cachedPost(
       text: "muted", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(mutedAuthor: true))
     #expect(classify(muted) == .hosted(.embed))
-
-    let videoQuote = try FeedRowTestPosts.cachedPost(
-      text: "vid", langs: ["en"], embed: try FeedRowTestPosts.quoteEmbed(withVideo: true))
-    #expect(classify(videoQuote) == .hosted(.embed))
 
     let notFound = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedRecordView(
       AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewNotFound(
@@ -231,11 +249,16 @@ struct NativeFeedRowSupportTests {
     let videoParent = try FeedRowTestPosts.cachedPost(
       text: "reply to video", langs: ["en"], asReply: true,
       replyParentEmbed: FeedRowTestPosts.videoEmbed())
-    #expect(classify(videoParent) == .hosted(.replyContext))
+    #expect(classify(videoParent) == .native)
+
+    let tenorParent = try FeedRowTestPosts.cachedPost(
+      text: "reply to gif", langs: ["en"], asReply: true,
+      replyParentEmbed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"))
+    #expect(classify(tenorParent) == .hosted(.replyContext))
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)
-    #expect(classify(botParent) == .hosted(.replyContext))
+    #expect(classify(botParent) == .native)
   }
 
   @Test("Standard reposts and reposted replies render natively")
@@ -469,10 +492,10 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post) == .native)
   }
 
-  @Test("Self-declared automated accounts are hosted")
-  func automatedHosts() throws {
+  @Test("Self-declared automated accounts render natively")
+  func automatedAreNative() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "x", langs: ["en"], selfDeclaredBot: true)
-    #expect(classify(post) == .hosted(.automated))
+    #expect(classify(post) == .native)
   }
 }
 #endif

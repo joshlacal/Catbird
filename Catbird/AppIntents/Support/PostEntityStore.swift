@@ -34,7 +34,7 @@ actor PostEntityStore {
 
   func store(_ view: AppBskyFeedDefs.PostView) {
     storeInMemory(view)
-    PostEntityCache.upsert([view], defaults: defaults)
+    PostEntityCache.upsert([view], defaults: defaults, promoteUnchanged: false)
   }
 
   private func storeInMemory(_ view: AppBskyFeedDefs.PostView) {
@@ -53,7 +53,7 @@ actor PostEntityStore {
     }
     // Mirror into the shared app group so App Intents extension processes
     // (Siri, Shortcuts) can resolve entities without a network round trip.
-    PostEntityCache.upsert(newViews, defaults: defaults)
+    PostEntityCache.upsert(newViews, defaults: defaults, promoteUnchanged: false)
   }
 
   /// Writes buffered App Group entries now instead of after the coalescing delay.

@@ -812,7 +812,17 @@ struct NativeFeedPostCellTests {
     #expect(standaloneExternal.authorityPillForTesting.layer.cornerCurve == .continuous)
 
     // Standalone image grid: 12pt .continuous outer container, 0pt inner slots.
+    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
     let standaloneGrid = FeedPostImageGridView()
+    guard case .appBskyEmbedImagesView(let singleImg) = FeedRowTestPosts.imagesEmbed(count: 1) else {
+      Issue.record("Expected single image embed")
+      return
+    }
+    let standaloneGridLayout = FeedRowLayoutEngine.layoutImages(
+      origin: .zero, width: 320, aspectRatio: 4.0 / 3.0, count: 1)
+    standaloneGrid.configure(
+      images: singleImg.images, layout: standaloneGridLayout, typography: typography,
+      colors: .fallback, largerAltTextBadges: false)
     #expect(standaloneGrid.layer.cornerRadius == Radius.md.value)
     #expect(standaloneGrid.layer.cornerCurve == .continuous)
     #expect(standaloneGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
@@ -821,7 +831,6 @@ struct NativeFeedPostCellTests {
     // and nested image grid (8pt, 0pt inner slots).
     let recorder = ActionRecorder()
     let base = try NativeFeedRowTestFactory.content(text: "quoting link")
-    let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
     let quoteURI = try ATProtocolURI(uriString: "at://did:plc:quoted/app.bsky.feed.post/q-nested")
     let linkURL = try #require(URL(string: "https://www.gimp.org/news/2026/11/"))
     let thumbURL = try #require(URL(string: "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:quoted/thumb@jpeg"))

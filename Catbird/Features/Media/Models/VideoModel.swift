@@ -61,7 +61,7 @@ import SwiftUI
     }
   }
 
-  struct AspectRatio: Equatable {
+  struct AspectRatio: Equatable, Sendable {
     let width: Int
     let height: Int
   }

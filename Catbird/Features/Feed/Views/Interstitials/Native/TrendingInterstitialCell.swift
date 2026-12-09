@@ -177,91 +177,78 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   /// model, text measurement and symbol images) while the feed is idle after trending content
   /// arrives, so the first scroll past the row stays within a frame.
   static func prepare(_ configuration: Configuration, width: CGFloat, traits: UITraitCollection) {
+    _ = prepareResolved(configuration, width: width, traits: traits)
+  }
+
+  private static func prepareResolved(
+    _ configuration: Configuration,
+    width: CGFloat,
+    traits: UITraitCollection
+  ) -> (typography: TrendingInterstitialTypography, model: TrendingInterstitialModel, layout: TrendingInterstitialLayout)? {
     let typography = TrendingInterstitialTypography.resolved(
       fontManager: configuration.appState.fontManager, traits: traits)
     let model = TrendingInterstitialModel.make(content: configuration.content, appState: configuration.appState)
-    guard model.hasContent, width > 0 else { return }
-    _ = TrendingInterstitialLayoutCache.layout(for: model.layoutInput(width: width, typography: typography))
+    guard model.hasContent, width > 0 else { return nil }
+    let layout = TrendingInterstitialLayoutCache.layout(for: model.layoutInput(width: width, typography: typography))
     TrendingSymbolCache.prepare(typography: typography, categories: model.topics.map { ($0.symbol, $0.tint) })
+    return (typography, model, layout)
   }
 
-  /// Resolves UIKit construction, symbol rasterization and label backing stores as well as the
-  /// model/layout caches. The caller gates this to idle time once per process. This cell is never
-  /// attached to a window, so it cannot become a zoom source or start topic-preview prefetching.
+  /// Applies an already-resolved model and typography to an offscreen warmup cell without
+  /// rebuilding the model a second time, installing observation tracking, or starting preview fetches.
+  private func configurePrepared(
+    _ configuration: Configuration,
+    model: TrendingInterstitialModel,
+    typography: TrendingInterstitialTypography
+  ) {
+    self.configuration = configuration
+    let darkThemeMode = configuration.appState.themeManager.darkThemeMode
+    appliedDarkThemeMode = darkThemeMode
+    contentView.backgroundColor = TrendingInterstitialColors.background(darkThemeMode: darkThemeMode)
+    self.typography = typography
+    self.model = model
+    self.modelGeneration += 1
+    appliedDirection = nil
+    setNeedsLayout()
+  }
+
+  /// Pre-warms typography, layout caches, symbol images, and the initially-visible viewport cards
+  /// while the feed is idle once per process. Avoids rebuilding the model twice, constructing
+  /// offscreen carousel cards beyond the initial viewport, or forcing synchronous CPU `display()`
+  /// rasterization on the main thread. This cell is never attached to a window, so it cannot become
+  /// a zoom source or start topic-preview prefetching.
   @discardableResult
   static func prepareFirstDisplay(_ configuration: Configuration, width: CGFloat, traits: UITraitCollection) -> Int {
-    prepare(configuration, width: width, traits: traits)
-    let cell = TrendingInterstitialCell(frame: CGRect(x: 0, y: 0, width: width, height: 1))
+    guard let prepared = prepareResolved(configuration, width: width, traits: traits) else { return 0 }
+    let cell = TrendingInterstitialCell(frame: CGRect(x: 0, y: 0, width: width, height: prepared.layout.height))
     cell.allowsImageLoading = false
     cell.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
     cell.traitOverrides.displayScale = traits.displayScale
     cell.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
     cell.traitOverrides.legibilityWeight = traits.legibilityWeight
     cell.traitOverrides.layoutDirection = traits.layoutDirection
-    cell.configure(configuration)
-    for index in 0..<cell.model.videos.count {
-      _ = cell.videoCard(at: index)
-    }
-    let height = cell.systemLayoutSizeFitting(
-      CGSize(width: width, height: 0), withHorizontalFittingPriority: .required,
-      verticalFittingPriority: .fittingSizeLevel).height
-    cell.frame.size.height = height
+    cell.configurePrepared(configuration, model: prepared.model, typography: prepared.typography)
     cell.layoutIfNeeded()
-    func display(_ layer: CALayer) {
-      layer.displayIfNeeded()
-      layer.sublayers?.forEach(display)
+
+    let startedRequests = cell.startedImageRequestCountForTesting
+
+    // Move the initially-visible cards laid out for the viewport into shared indexed pools
+    // so live dequeue reuses them directly with zero allocation on the first scroll frame.
+    for (index, card) in cell.visibleTopicCards {
+      card.removeFromSuperview()
+      card.isHidden = true
+      Self.sharedTopicCardsByIndex[index] = card
     }
-    display(cell.layer)
+    cell.visibleTopicCards.removeAll()
 
-    // Pre-warm cards into shared indexed pools so live dequeue reuses exactly matching cards with zero allocation and zero re-render
-    if let typography = cell.typography, let layout = cell.appliedLayout {
-      let images = TrendingTopicImages(appState: configuration.appState, displayScale: traits.displayScale, allowsImageLoading: false)
-      let reduceMotion = UIAccessibility.isReduceMotionEnabled
-      let topicSize = layout.topicCardSize
-      let totalTopics = min(cell.model.topics.count, layout.topicCards.count)
-      for index in 0..<totalTopics {
-        let card: TrendingTopicCardView
-        if let visible = cell.visibleTopicCards[index] {
-          card = visible
-          card.removeFromSuperview()
-        } else {
-          card = cell.makeTopicCard()
-          let x = layout.topicCardX[index]
-          card.frame = CGRect(x: x, y: 0, width: topicSize.width, height: topicSize.height)
-          card.apply(
-            cell.model.topics[index], layout: layout.topicCards[index], size: topicSize, typography: typography,
-            isRightToLeft: false, reduceMotion: reduceMotion, images: images)
-          display(card.layer)
-        }
-        card.isHidden = true
-        Self.sharedTopicCardsByIndex[index] = card
-      }
-      cell.visibleTopicCards.removeAll()
-
-      let videoSize = layout.videoCardSize
-      let totalVideos = min(cell.model.videos.count, layout.videoCardX.count)
-      for index in 0..<totalVideos {
-        let card: TrendingVideoCardView
-        if let visible = cell.visibleVideoCards[index] {
-          card = visible
-          card.removeFromSuperview()
-        } else {
-          card = cell.makeVideoCard()
-          let x = layout.videoCardX[index]
-          card.frame = CGRect(x: x, y: 0, width: videoSize.width, height: videoSize.height)
-          card.apply(
-            cell.videoCard(at: index), layout: layout.videoCard, size: videoSize, typography: typography,
-            isRightToLeft: false, policy: cell.model.policy, displayScale: traits.displayScale,
-            allowsImageLoading: false)
-          display(card.layer)
-        }
-        card.isHidden = true
-        Self.sharedVideoCardsByIndex[index] = card
-      }
-      cell.visibleVideoCards.removeAll()
+    for (index, card) in cell.visibleVideoCards {
+      card.removeFromSuperview()
+      card.isHidden = true
+      Self.sharedVideoCardsByIndex[index] = card
     }
+    cell.visibleVideoCards.removeAll()
 
-    return cell.startedImageRequestCountForTesting
+    return startedRequests
   }
 
   var startedImageRequestCountForTesting: Int {

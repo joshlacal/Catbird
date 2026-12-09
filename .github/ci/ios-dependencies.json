@@ -3,15 +3,15 @@
   "packages": {
     "Petrel": {
       "repository": "joshlacal/Petrel",
-      "revision": "671c5fba79ba35c217d997dc8699ac75c22e0708"
+      "revision": "423534bacbb420da7a1d9c82734b68222227680e"
     },
     "PetrelCatbird": {
       "repository": "joshlacal/PetrelCatbird",
-      "revision": "2033f20e7eacd062e4815f772b0704320fec0e01"
+      "revision": "382e7ead861ffb7cec13ef1dff8c343549217e98"
     },
     "CatbirdMLSCore": {
       "repository": "joshlacal/CatbirdMLSCore",
-      "revision": "93b3f3f987e565b96658df4d2135e103498aa248"
+      "revision": "54337323cf62bb45f10abba30724286b2939165c"
     }
   },
   "nativeArtifact": {

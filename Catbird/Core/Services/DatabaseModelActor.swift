@@ -529,12 +529,28 @@ final class DatabaseActorProvider {
     
     let actor: DatabaseModelActor
     
+    init(actor: DatabaseModelActor) {
+        self.actor = actor
+    }
+
     init(modelContainer: ModelContainer) {
         self.actor = DatabaseModelActor(modelContainer: modelContainer)
+    }
+
+    /// Registers a `DatabaseModelActor` constructed off the main thread so its
+    /// SwiftData `DefaultSerialModelExecutor` binds to a background serial queue.
+    static func register(_ actor: DatabaseModelActor) {
+        guard shared == nil else { return }
+        shared = DatabaseActorProvider(actor: actor)
     }
     
     static func initialize(with container: ModelContainer) {
         guard shared == nil else { return }
-        shared = DatabaseActorProvider(modelContainer: container)
+        Task.detached(priority: .userInitiated) {
+            let actor = DatabaseModelActor(modelContainer: container)
+            await MainActor.run {
+                DatabaseActorProvider.register(actor)
+            }
+        }
     }
 }

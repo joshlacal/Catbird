@@ -333,16 +333,6 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
           }
         }
       }
-      .task(id: isEnabled) {
-        // Lazily pre-mount FeedsStartPage on compact width after launch and initial feed frames settle,
-        // preventing a frame drop on the first pan gesture while keeping cold launch lean.
-        guard isEnabled else { return }
-        try? await Task.sleep(for: .milliseconds(600))
-        guard !Task.isCancelled, isEnabled else { return }
-        if !hasEverOpened {
-          hasEverOpened = true
-        }
-      }
   }
 }
 

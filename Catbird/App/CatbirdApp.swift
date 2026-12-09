@@ -7,6 +7,7 @@ import Sentry
 
 import CoreText
 import OSLog
+import os
 import Petrel
 import PetrelCatbird
 import Security
@@ -197,6 +198,30 @@ private var shouldDeferSupportTipStartupForLocalTesting: Bool {
 
 // App-wide logger
 let logger = Logger(subsystem: "blue.catbird", category: "AppLifecycle")
+
+/// Coordinates one-time off-main registration of `PetrelCatbird` overlay lexicon decoders.
+/// `ATProtocolUnknown.Registry` guards its registry with a `Mutex`, so
+/// running registration on a `.userInitiated` worker overlaps cleanly with `ModelContainer`
+/// and Keychain bootstrap while eliminating ~8 ms of synchronous work in `CatbirdApp.init()`.
+enum CatbirdLexiconRegistration {
+  private static let taskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+  @discardableResult
+  static func startInBackground() -> Task<Void, Never> {
+    taskLock.withLock { existing in
+      if let existing { return existing }
+      let task = Task.detached(priority: .userInitiated) {
+        PetrelCatbirdLexicons.register()
+      }
+      existing = task
+      return task
+    }
+  }
+
+  static func ensureRegistered() async {
+    await startInBackground().value
+  }
+}
 
 @MainActor
 private enum MLSSceneTransitionTracker {
@@ -699,19 +724,18 @@ struct CatbirdApp: App {
         BackgroundCacheRefreshManager.registerIfNeeded()
       }
 
-      // Request widget updates at app launch
+      // Request widget updates and submit BGTask schedules after initial launch settles
+      // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
+        if #available(iOS 13.0, *) {
+          BGTaskSchedulerManager.schedule()
+          ChatBackgroundRefreshManager.schedule()
+          BackgroundCacheRefreshManager.schedule()
+        }
         guard AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
-      }
-
-      // Schedule BGTasks now that registration happened at the beginning
-      if #available(iOS 13.0, *) {
-        BGTaskSchedulerManager.schedule()
-        ChatBackgroundRefreshManager.schedule()
-        BackgroundCacheRefreshManager.schedule()
       }
 
       return true
@@ -941,6 +965,13 @@ struct CatbirdApp: App {
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
     // transport before any client exists (and refuses to launch on an invalid config).
     _ = CatbirdGatewayConfiguration.current
+    // Pre-warm the DeclaredAgeRange preflight task at App.init() so the OS query overlaps
+    // with SwiftData ModelContainer opening and AuthManager restore instead of stalling FirstFeedContent.
+    _ = AppleAgeRangeAdapter.shared
+    // Register blue.catbird.* / place.stream.* overlay decoders off the main thread in parallel
+    // with ModelContainer opening and Keychain auth restore; both startup gates await completion
+    // before any SwiftData or XRPC response can decode an ATProtocolUnknown.
+    CatbirdLexiconRegistration.startInBackground()
     // Start off-main SwiftData ModelContainer opening AND auth restore concurrently at App.init()
     // so AppStateManager.waitForModelContainerReady() does not stall behind first-scene LoadingView.task.
     Task { @MainActor in
@@ -956,10 +987,6 @@ struct CatbirdApp: App {
     // and Keychain drafts that expired unclaimed.
     ChatDraftHandoff.sweepStoredDraftsInBackground()
     logger.info("🚀 CatbirdApp initializing")
-
-    // Register blue.catbird.* / place.stream.* lexicon types with Petrel's decoder registry
-    // before any responses containing custom types are decoded.
-    PetrelCatbirdLexicons.register()
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
     PetrelSentryBridge.enable()
@@ -1014,10 +1041,21 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
     }
     logger.info("📦 Requesting off-main ModelContainer initialization")
     let open = Task.detached(priority: .userInitiated) {
-      CatbirdSwiftDataStore.openWithRecovery()
+      let state = CatbirdSwiftDataStore.openWithRecovery()
+      if let container = state.container {
+        // Instantiate SwiftData @ModelActors off the main thread so DefaultSerialModelExecutor
+        // binds to a background serial queue rather than pinning feed/DB I/O to the main thread.
+        PersistentFeedStateManager.initializeOffMain(with: container)
+        let dbActor = DatabaseModelActor(modelContainer: container)
+        await MainActor.run {
+          DatabaseActorProvider.register(dbActor)
+        }
+      }
+      return state
     }
     inFlightModelContainerOpen = open
     let result = await open.value
+    await CatbirdLexiconRegistration.ensureRegistered()
     inFlightModelContainerOpen = nil
     appStateManager.modelContainerState = result
     if case .ready = result {
@@ -1633,9 +1671,12 @@ private extension CatbirdApp {
     }
 
     if #available(iOS 26.0, macOS 26.0, *) {
-      let store = AppModelStore(modelContainer: container)
-      Task { @MainActor in
-        self.appState?.setModelStore(store)
+      let appStateManager = self.appStateManager
+      Task.detached(priority: .userInitiated) {
+        let store = AppModelStore(modelContainer: container)
+        await MainActor.run {
+          appStateManager.lifecycle.appState?.setModelStore(store)
+        }
       }
     }
 
@@ -1806,17 +1847,26 @@ private extension CatbirdApp {
       return
     }
 
-#if DEBUG
+    // Configure TipKit off the main actor in parallel with auth/AppState startup so its
+    // datastore I/O never stalls launch yet finishes before onboarding/tips mount.
+    let resetTipsKey = OnboardingManager.resetTipsOnNextLaunchKey
+    let shouldResetTips = UserDefaults.standard.bool(forKey: resetTipsKey)
+    if shouldResetTips {
+      UserDefaults.standard.removeObject(forKey: resetTipsKey)
+    }
+    Task.detached(priority: .utility) {
+      #if DEBUG
       try? Tips.resetDatastore()
-#endif
-      if UserDefaults.standard.bool(forKey: OnboardingManager.resetTipsOnNextLaunchKey) {
-        UserDefaults.standard.removeObject(forKey: OnboardingManager.resetTipsOnNextLaunchKey)
+      #else
+      if shouldResetTips {
         try? Tips.resetDatastore()
       }
+      #endif
       try? Tips.configure([
         .displayFrequency(.immediate),
         .datastoreLocation(.applicationDefault)
       ])
+    }
 
     // Initialize AppStateManager (checks auth, creates AppState if authenticated)
     logger.info("Starting app initialization")
@@ -1838,7 +1888,7 @@ private extension CatbirdApp {
     Task { @MainActor in
       let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
       if let appLanguage = defaults?.string(forKey: "appLanguage") {
-        AppLanguageManager.shared.applyLanguage(appLanguage)
+        AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
         logger.info("Applied saved language preference: \(appLanguage)")
       }
     }
@@ -1897,17 +1947,37 @@ private extension CatbirdApp {
   }
 
   /// Picks up where the static launch screen leaves off: the same 250pt
-  /// bird, centered on the system background, now as the live 3D spinner,
-  /// with a caption below it.
+  /// bird, centered on the system background, upgrading to the live 3D
+  /// spinner only if startup stays on the loading screen past initial frame
+  /// rendering so authenticated cold launches skip RealityKit/Metal boot.
   struct LoadingView: View {
+    @State private var showLiveBird = false
+
     var body: some View {
-      BirdSpinner(size: LaunchScreen.birdSize)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { LaunchScreenCaption() }
-        // The launch screen centres its image on the whole screen, not the
-        // safe area; do the same, or the bird drops 14pt on the hand-off.
-        .ignoresSafeArea()
-        .background(Color.systemBackground)
+      Group {
+        if showLiveBird {
+          BirdSpinner(size: LaunchScreen.birdSize)
+        } else {
+          Image("LaunchIcon")
+            .resizable()
+            .scaledToFit()
+            .frame(width: LaunchScreen.birdSize, height: LaunchScreen.birdSize)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Loading", comment: "Accessibility label for the launch loading screen."))
+            .accessibilityAddTraits(.updatesFrequently)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .overlay { LaunchScreenCaption() }
+      // The launch screen centres its image on the whole screen, not the
+      // safe area; do the same, or the bird drops 14pt on the hand-off.
+      .ignoresSafeArea()
+      .background(Color.systemBackground)
+      .task {
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        showLiveBird = true
+      }
     }
   }
 

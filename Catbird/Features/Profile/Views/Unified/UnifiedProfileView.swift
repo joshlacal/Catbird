@@ -409,10 +409,10 @@ struct UnifiedProfileView: View {
 
     // Blocking and muting come from the profile's viewer state, so the mute list is
     // scanned only for list-muted profiles (see directMuteState).
+    // Own-profile sign-out refreshes MLS device approval on demand inside `beginSignOut`,
+    // so opening the Profile tab does not block on an eager MLS FFI/network check.
     if let profile = viewModel.profile, !viewModel.isCurrentUser {
       await applyRelationshipState(from: profile)
-    } else if viewModel.isCurrentUser {
-      await signOutPreflight.refreshApprovalState(using: appState)
     }
 
     viewModel.endOpenSignpostIfNothingToShow()
@@ -810,7 +810,13 @@ struct UnifiedProfileView: View {
   @ViewBuilder
   private func profileViewConfiguration(contentMaxWidth: CGFloat) -> some View {
     profilePresentationConfiguration(contentMaxWidth: contentMaxWidth)
-      .modifier(CompactProfileComposeToolbar(profileDID: loadedProfile?.did.didString(), appState: appState))
+      .modifier(
+        CompactProfileComposeToolbar(
+          profileDID: loadedProfile?.did.didString(),
+          appState: appState,
+          isProfileTabRoot: isProfileTabRoot
+        )
+      )
       .toolbar {
         if let profile = loadedProfile {
           ToolbarItem(placement: .principal) {

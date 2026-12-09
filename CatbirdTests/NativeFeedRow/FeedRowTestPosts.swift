@@ -146,6 +146,20 @@ enum FeedRowTestPosts {
     return .appBskyEmbedImagesView(AppBskyEmbedImages.View(images: images))
   }
 
+  static func galleryEmbed(count: Int = 6) -> AppBskyFeedDefs.PostViewEmbedUnion {
+    let items = (0..<count).map { index in
+      AppBskyEmbedGallery.ViewItemsUnion.appBskyEmbedGalleryViewImage(
+        AppBskyEmbedGallery.ViewImage(
+          thumbnail: URI(uriString: "https://cdn.example.test/gallery-thumb-\(index).jpg"),
+          fullsize: URI(uriString: "https://cdn.example.test/gallery-full-\(index).jpg"),
+          alt: index == 0 ? "Gallery photo 1" : "",
+          aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 1080, height: 1350)
+        )
+      )
+    }
+    return .appBskyEmbedGalleryView(AppBskyEmbedGallery.View(items: items))
+  }
+
   static func videoEmbed() -> AppBskyFeedDefs.PostViewEmbedUnion {
     .appBskyEmbedVideoView(
       AppBskyEmbedVideo.View(

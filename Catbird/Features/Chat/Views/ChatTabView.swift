@@ -80,6 +80,7 @@ struct ChatTabView: View {
   @State private var mlsPollCycleCount: Int = 0
   @State private var coordinatorAccountDID: String?
   @State private var isTabVisible = false
+  @State private var hasAppearedInSession = false
   fileprivate let logger = Logger(subsystem: "blue.catbird", category: "ChatUI")
   @State private var mlsConversationPrompt: MLSConversationPrompt?
   @State private var deviceApproval = DeviceApprovalModel()
@@ -144,6 +145,7 @@ struct ChatTabView: View {
         consumeNavigationRequests()
       }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
+      guard isTabVisible else { return }
       resetUnifiedListForCurrentAccountIfNeeded()
       guard coordinatorAccountDID == appState.userDID else { return }
       coordinator.blueskyConversations = newValue
@@ -231,9 +233,12 @@ struct ChatTabView: View {
     #if !targetEnvironment(macCatalyst)
     .overlay(alignment: .bottomTrailing) {
       if shouldShowChatFAB {
-        ChatFAB(newMessageAction: {
-          showingNewMessageSheet = true
-        })
+        ChatFAB(
+          newMessageAction: {
+            showingNewMessageSheet = true
+          },
+          matchedSourceID: isTabVisible ? "compose" : "compose.inactive.chat"
+        )
         .nuxNudge(id: .groupChatsAnnouncement)
         .padding(.bottom, 20)
         .padding(.trailing, 20)
@@ -367,7 +372,7 @@ struct ChatTabView: View {
     // A conversation that moves (new message, send) slides to its new place.
     .catbirdAnimation(Motion.enter, value: coordinator.conversations.map(\.id))
     .scrollContentBackground(.hidden)
-    .modifier(DeviceApprovalTracking(model: deviceApproval))
+    .modifier(DeviceApprovalTracking(model: deviceApproval, isActive: isTabVisible))
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
     .onChange(of: searchText) { _, newValue in
@@ -685,8 +690,10 @@ struct ChatTabView: View {
 
   /// The floating New Message button only shows over the bare list; split
   /// layouts use the sidebar toolbar button so it never covers the composer.
+  /// Once mounted after the first Messages visit, keep it resident across tab
+  /// switches so Liquid Glass chrome and tab-bar clearance probes aren't rebuilt.
   private var shouldShowChatFAB: Bool {
-    guard isTabVisible, !shouldUseSplitView else { return false }
+    guard (isTabVisible || hasAppearedInSession), !shouldUseSplitView else { return false }
     return selectedConvoId == nil && chatNavigationPath.wrappedValue.isEmpty
   }
 
@@ -714,6 +721,7 @@ struct ChatTabView: View {
 
   private func handleOnAppear() {
     isTabVisible = true
+    hasAppearedInSession = true
     appState.chatManager.setChatTabVisible(true)
     resetUnifiedListForCurrentAccountIfNeeded()
 
@@ -808,18 +816,24 @@ struct ChatTabView: View {
           chatNavigationPath.wrappedValue = NavigationPath()
         }
       }
+      // Hidden tabs reload in `handleOnAppear()` when selected; don't fetch or
+      // start an orphaned MLS polling loop while Messages isn't on screen.
+      guard isTabVisible else { return }
       await appState.chatManager.loadConversations(refresh: true)
+      guard isTabVisible else { return }
       if mlsChatEnabledForCurrentAccount {
         await loadMLSConversations()
+        guard isTabVisible else { return }
         startMLSPolling()
       }
     }
   }
 
   private func handleScenePhaseChange(from oldPhase: ScenePhase, to newPhase: ScenePhase) {
-    // Only react when transitioning into the active phase; ignore inactive/background.
+    // Only react when transitioning into the active phase while Messages is on screen;
+    // hidden tabs reconcile in `handleOnAppear()` when opened.
     guard newPhase == .active, oldPhase != .active else { return }
-    guard mlsChatEnabledForCurrentAccount else { return }
+    guard isTabVisible, mlsChatEnabledForCurrentAccount else { return }
     Task {
       // The notification extension can update the local projection while the app is backgrounded.
       // AppState owns foreground network reconciliation for the account.

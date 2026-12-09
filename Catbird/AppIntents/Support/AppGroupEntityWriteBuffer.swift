@@ -19,7 +19,10 @@ import OSLog
 
 enum AppGroupEntityWrites {
   /// How long a buffer waits after its most recent write before flushing.
-  static let flushDelay: TimeInterval = 1.5
+  /// Long enough that continuous feed scrolling does not repeatedly trigger
+  /// mid-scroll App Group encodes; lifecycle notifications still flush immediately
+  /// before Siri/Shortcuts or background suspension can read the App Group.
+  static let flushDelay: TimeInterval = 15.0
 
   /// Notifications that flush synchronously, before the process can be suspended.
   static var lifecycleNotifications: [Notification.Name] {
@@ -54,6 +57,11 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
   private var scheduledFlush: DispatchWorkItem?
   /// Serializes flushes so a lifecycle flush never interleaves with a timer flush.
   private let flushLock = NSLock()
+  /// Leaf lock caching the last decoded App Group blob so unchanged flushes and reads
+  /// do not re-run `JSONDecoder` over up to 200 persisted entities.
+  private let cacheLock = NSLock()
+  private var cachedStoredRawData: Data?
+  private var cachedStoredEntries: [Entry]?
   private var lifecycleObservers: [NSObjectProtocol] = []
 
   init(
@@ -88,13 +96,100 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
 
   /// Buffers `fresh` ahead of everything already known, keeping the first copy of
   /// each ID, and schedules a flush `flushDelay` after this, the latest write.
-  func enqueue(_ fresh: [Entry]) {
+  ///
+  /// When `promoteUnchanged` is `false`, entries already present with identical
+  /// fields inside the buffer's live `capacity` window (unless they would be
+  /// pushed out of the tail by accompanying changed entries) do not trigger a
+  /// redundant MRU-reorder flush.
+  func enqueue(_ fresh: [Entry], promoteUnchanged: Bool = true) {
     let batch = merge(fresh, over: [])
     guard !batch.isEmpty else { return }
 
-    let work = DispatchWorkItem { [weak self] in self?.flush() }
     lock.lock()
-    pending = merge(batch, over: pending)
+    let validStored: [Entry]
+    if (pending.isEmpty && inFlight.isEmpty) || !promoteUnchanged {
+      cacheLock.lock()
+      let cachedRaw = cachedStoredRawData
+      let cachedEntries = cachedStoredEntries
+      cacheLock.unlock()
+
+      if let cachedEntries,
+         let currentRawData = defaults.data(forKey: storageKey),
+         cachedRaw == currentRawData {
+        validStored = cachedEntries
+      } else {
+        validStored = []
+      }
+    } else {
+      validStored = []
+    }
+
+    if pending.isEmpty && inFlight.isEmpty && !validStored.isEmpty && validStored.starts(with: batch) {
+      lock.unlock()
+      return
+    }
+
+    let toEnqueue: [Entry]
+    if !promoteUnchanged {
+      let buffered = merge(pending, over: inFlight)
+      let effective = merge(buffered, over: validStored)
+      if !effective.isEmpty {
+        var effectiveIndexByID: [String: Int] = [:]
+        effectiveIndexByID.reserveCapacity(effective.count)
+        for (index, entry) in effective.enumerated() {
+          effectiveIndexByID[entryID(entry)] = index
+        }
+
+        var changedCount = 0
+        var includeFlags: [Bool] = []
+        includeFlags.reserveCapacity(batch.count)
+        for entry in batch {
+          let isUnchanged: Bool
+          if let idx = effectiveIndexByID[entryID(entry)], effective[idx] == entry {
+            isUnchanged = true
+          } else {
+            isUnchanged = false
+            changedCount += 1
+          }
+          includeFlags.append(!isUnchanged)
+        }
+
+        if changedCount == 0 {
+          lock.unlock()
+          return
+        }
+
+        // Keep every changed item plus any unchanged item near the tail whose index in
+        // `effective` would be pushed past `capacity - 1` by prepending the kept entries.
+        var keptCount = changedCount
+        var grew = true
+        while grew {
+          grew = false
+          let safeTail = capacity - keptCount
+          for i in batch.indices where !includeFlags[i] {
+            if let idx = effectiveIndexByID[entryID(batch[i])], idx >= safeTail {
+              includeFlags[i] = true
+              keptCount += 1
+              grew = true
+            }
+          }
+        }
+
+        var filtered: [Entry] = []
+        filtered.reserveCapacity(keptCount)
+        for (entry, keep) in zip(batch, includeFlags) where keep {
+          filtered.append(entry)
+        }
+        toEnqueue = filtered
+      } else {
+        toEnqueue = batch
+      }
+    } else {
+      toEnqueue = batch
+    }
+
+    let work = DispatchWorkItem { [weak self] in self?.flush() }
+    pending = merge(toEnqueue, over: pending)
     scheduledFlush?.cancel()
     scheduledFlush = work
     lock.unlock()
@@ -133,7 +228,12 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
     let merged = merge(batch, over: stored)
     if merged != stored {
       do {
-        defaults.set(try encode(merged), forKey: storageKey)
+        let encoded = try encode(merged)
+        defaults.set(encoded, forKey: storageKey)
+        cacheLock.lock()
+        cachedStoredRawData = encoded
+        cachedStoredEntries = merged
+        cacheLock.unlock()
       } catch {
         logger.error("Failed to encode \(self.storageKey, privacy: .public): \(error.localizedDescription)")
       }
@@ -159,12 +259,34 @@ final class AppGroupEntityWriteBuffer<Entry: Codable & Equatable & Sendable>: @u
     inFlight = []
     lock.unlock()
     defaults.removeObject(forKey: storageKey)
+    cacheLock.lock()
+    cachedStoredRawData = nil
+    cachedStoredEntries = nil
+    cacheLock.unlock()
   }
 
   private func storedEntries() -> [Entry] {
-    guard let data = defaults.data(forKey: storageKey) else { return [] }
+    guard let data = defaults.data(forKey: storageKey) else {
+      cacheLock.lock()
+      cachedStoredRawData = nil
+      cachedStoredEntries = nil
+      cacheLock.unlock()
+      return []
+    }
+    cacheLock.lock()
+    if cachedStoredRawData == data, let cached = cachedStoredEntries {
+      cacheLock.unlock()
+      return cached
+    }
+    cacheLock.unlock()
+
     do {
-      return try decode(data)
+      let decoded = try decode(data)
+      cacheLock.lock()
+      cachedStoredRawData = data
+      cachedStoredEntries = decoded
+      cacheLock.unlock()
+      return decoded
     } catch {
       logger.error("Failed to decode \(self.storageKey, privacy: .public): \(error.localizedDescription)")
       return []

@@ -12,6 +12,7 @@ struct PlatformAgeProtectedContent<ProtectedContent: View>: View, Equatable {
   let safetyTarget: String?
   let identityKey: String?
   private let content: () -> ProtectedContent
+  @State private var hasActiveNoticeSheet = false
 
   init(
     operation: AgeRestrictedOperation,
@@ -41,12 +42,20 @@ struct PlatformAgeProtectedContent<ProtectedContent: View>: View, Equatable {
       else { Color.clear }
     }
     .overlay {
-      // Keep this presentation host alive so a safety sheet is not torn down
-      // when a passive requirement refresh changes content access.
-      PlatformAgeAccessNotice(operation: operation, safetyTarget: safetyTarget)
+      // Mount the presentation host only while access is withheld or a safety/settings
+      // sheet presented from it is still open, avoiding an always-on hidden ProgressView
+      // and UIViewControllerRepresentable on every tab and pushed destination.
+      if !allowed || hasActiveNoticeSheet {
+        PlatformAgeAccessNotice(
+          operation: operation,
+          safetyTarget: safetyTarget,
+          isVisible: !allowed,
+          hasActiveSheet: $hasActiveNoticeSheet
+        )
         .opacity(allowed ? 0 : 1)
         .allowsHitTesting(!allowed)
         .accessibilityHidden(allowed)
+      }
     }
   }
 }
@@ -81,6 +90,8 @@ private struct PlatformAgeAccessNotice: View {
   @Environment(\.openWindow) private var openWindow
   let operation: AgeRestrictedOperation
   let safetyTarget: String?
+  let isVisible: Bool
+  @Binding var hasActiveSheet: Bool
   @State private var showingSafetyTools = false
   @State private var settingsRequest: SceneSettingsRequest?
   #if os(iOS)
@@ -120,7 +131,9 @@ private struct PlatformAgeAccessNotice: View {
 
   var body: some View {
     Group {
-      if showsPendingIndicator {
+      if !isVisible {
+        Color.clear
+      } else if showsPendingIndicator {
         ProgressView()
           .accessibilityLabel("Loading")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -159,18 +172,43 @@ private struct PlatformAgeAccessNotice: View {
       }
     }
     .accessibilityIdentifier("platform_age_access_notice")
-    .background { originAnchor }
+    .background {
+      if isVisible {
+        originAnchor
+      }
+    }
     .sheet(isPresented: $showingSafetyTools) {
       PlatformAgeSafetyToolsView(initialTarget: safetyTarget)
     }
     .sheet(item: $settingsRequest) { request in
       SettingsView(initialTarget: request.route.target)
     }
+    .onChange(of: showingSafetyTools) { _, _ in
+      syncHasActiveSheet()
+    }
+    .onChange(of: settingsRequest != nil) { _, _ in
+      syncHasActiveSheet()
+    }
+    .onDisappear {
+      if hasActiveSheet {
+        hasActiveSheet = false
+      }
+    }
+  }
+
+  private func syncHasActiveSheet() {
+    let active = showingSafetyTools || settingsRequest != nil
+    if hasActiveSheet != active {
+      hasActiveSheet = active
+    }
   }
 
   private var safetyLinks: some View {
     VStack(spacing: Space.md) {
-      Button("Report or Block") { showingSafetyTools = true }
+      Button("Report or Block") {
+        hasActiveSheet = true
+        showingSafetyTools = true
+      }
       Button("Moderation Settings") { openSettings(route: .moderation) }
       Button("Blocked Accounts") {
         openSettings(route: SettingsRoute(target: .init(screen: .blockedAccounts)))
@@ -190,6 +228,7 @@ private struct PlatformAgeAccessNotice: View {
     MacOSSettingsRouteCoordinator.shared.request(route)
     openWindow(id: "settings")
     #else
+    hasActiveSheet = true
     settingsRequest = SceneSettingsRequest(route: route)
     #endif
   }
@@ -453,12 +492,24 @@ private struct PlatformAgePresenterAnchor: UIViewControllerRepresentable {
   }
 
   static func dismantleUIViewController(_ controller: PlatformAgeAnchorController, coordinator: ()) {
+    controller.cancelPendingAttach()
     controller.attached(nil)
+  }
+}
+
+private final class PlatformAgeAnchorView: UIView {
+  var onWindowChange: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    onWindowChange?()
   }
 }
 
 private final class PlatformAgeAnchorController: UIViewController {
   var attached: @MainActor (UIViewController?) -> Void
+  private weak var lastAttachedWindow: UIWindow?
+  private var pendingAttachTask: Task<Void, Never>?
 
   init(attached: @escaping @MainActor (UIViewController?) -> Void) {
     self.attached = attached
@@ -468,20 +519,55 @@ private final class PlatformAgeAnchorController: UIViewController {
   required init?(coder: NSCoder) { return nil }
 
   override func loadView() {
-    view = UIView(frame: .zero)
-    view.isUserInteractionEnabled = false
+    let anchorView = PlatformAgeAnchorView(frame: .zero)
+    anchorView.isUserInteractionEnabled = false
+    anchorView.onWindowChange = { [weak self] in
+      self?.scheduleAttachIfWindowChanged()
+    }
+    view = anchorView
   }
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    notifyAttachedIfWindowChanged()
+  }
+
+  func cancelPendingAttach() {
+    pendingAttachTask?.cancel()
+    pendingAttachTask = nil
+    lastAttachedWindow = nil
+  }
+
+  private func notifyAttachedIfWindowChanged() {
+    guard let window = viewIfLoaded?.window else {
+      lastAttachedWindow = nil
+      return
+    }
+    guard lastAttachedWindow !== window else { return }
+    lastAttachedWindow = window
     attached(self)
   }
 
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    Task { @MainActor [weak self] in
-      guard let self, self.viewIfLoaded?.window != nil else { return }
-      self.attached(self)
+  private func scheduleAttachIfWindowChanged() {
+    guard let window = viewIfLoaded?.window else {
+      let wasAttached = lastAttachedWindow != nil
+      cancelPendingAttach()
+      guard wasAttached else { return }
+      pendingAttachTask = Task { @MainActor [weak self] in
+        guard let self else { return }
+        self.pendingAttachTask = nil
+        if self.viewIfLoaded?.window == nil {
+          self.attached(nil)
+        }
+      }
+      return
+    }
+    guard lastAttachedWindow !== window else { return }
+    pendingAttachTask?.cancel()
+    pendingAttachTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.pendingAttachTask = nil
+      self.notifyAttachedIfWindowChanged()
     }
   }
 }

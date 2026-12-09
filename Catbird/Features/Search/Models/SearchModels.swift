@@ -93,7 +93,7 @@ public struct RecentSearchEntry: Codable, Identifiable, Equatable, Sendable {
 }
 
 /// Model for saved searches
-public struct SavedSearch: Codable, Identifiable, Sendable {
+public struct SavedSearch: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
     public let query: String
@@ -272,14 +272,23 @@ public final class SearchHistoryManager: @unchecked Sendable {
         }
     }
     
-    /// Load saved searches
-    public func loadSavedSearches(for userDID: String?) -> [SavedSearch] {
-        let key = savedSearchesKey(for: userDID)
-        guard let data = userDefaults?.data(forKey: key),
+    /// Raw encoded bytes for the account's saved searches, allowing callers to skip redundant JSON decoding.
+    public func savedSearchesData(for userDID: String?) -> Data? {
+        userDefaults?.data(forKey: savedSearchesKey(for: userDID))
+    }
+
+    /// Decode and sort saved searches from raw UserDefaults bytes.
+    public func decodeSavedSearches(from data: Data?) -> [SavedSearch] {
+        guard let data,
               let savedSearches = try? JSONDecoder().decode([SavedSearch].self, from: data) else {
             return []
         }
         return savedSearches.sorted { $0.lastUsed > $1.lastUsed }
+    }
+
+    /// Load saved searches
+    public func loadSavedSearches(for userDID: String?) -> [SavedSearch] {
+        decodeSavedSearches(from: savedSearchesData(for: userDID))
     }
     
     /// Delete a saved search

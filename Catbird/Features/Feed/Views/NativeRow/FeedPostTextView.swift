@@ -36,6 +36,7 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
 
   var attributedText: NSAttributedString? {
     didSet {
+      guard attributedText !== oldValue else { return }
       label.attributedText = attributedText
       cachedHitTestLayout = nil
       cachedLinkRuns = nil

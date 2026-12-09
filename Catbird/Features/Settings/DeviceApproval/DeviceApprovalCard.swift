@@ -116,20 +116,32 @@ struct DeviceApprovalCard: View {
 /// reloads when the app comes back, publishes a queued restore, and presents the restore
 /// and Devices screens the card opens.
 struct DeviceApprovalTracking: ViewModifier {
+  private struct TrackingKey: Equatable {
+    let accountDID: String
+    let isActive: Bool
+  }
+
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: DeviceApprovalModel
+  var isActive: Bool = true
+
+  private var activeTrackingKey: TrackingKey {
+    TrackingKey(accountDID: appState.userDID, isActive: isActive)
+  }
 
   func body(content: Content) -> some View {
     content
-      .task(id: appState.userDID) {
+      .task(id: activeTrackingKey) {
+        guard isActive else { return }
         await model.refresh(appState: appState)
       }
-      .task(id: model.selfApprovalKey(accountDID: appState.userDID)) {
+      .task(id: isActive ? model.selfApprovalKey(accountDID: appState.userDID) : "inactive") {
+        guard isActive else { return }
         await model.waitForSelfApproval(appState: appState)
       }
       .onChange(of: scenePhase) { _, phase in
-        guard phase == .active else { return }
+        guard phase == .active, isActive else { return }
         Task { @MainActor in
           await model.refresh(appState: appState)
           await model.finishQueuedRestore(appState: appState)

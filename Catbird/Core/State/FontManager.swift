@@ -671,7 +671,10 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     // MARK: - Methods
     
-    /// Apply font settings from AppSettings
+    /// Apply font settings from AppSettings.
+    /// Pass `notify: false` during initial `AppState.init` bootstrap before views mount so a
+    /// delayed `FontChanged` notification does not wipe feed row-height caches or trigger a
+    /// redundant 20-item `FeedSnapshot` reconfigure and second `NavFontApply` right after launch.
     func applyFontSettings(
         fontStyle: String,
         fontSize: String,
@@ -679,7 +682,8 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         letterSpacing: String,
         dynamicTypeEnabled: Bool,
         maxDynamicTypeSize: String,
-        effectiveBoldText: Bool = false
+        effectiveBoldText: Bool = false,
+        notify: Bool = true
     ) {
         // Skip if settings haven't changed to prevent infinite loops
         if fontStyle == currentFontStyle &&
@@ -747,16 +751,56 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         
         // Also remove an earlier override when system scaling is turned off.
         applyDynamicTypeConstraints()
-        
-        // Post notification for any components that need manual updates
-        Task { @MainActor in
-            NotificationCenter.default.post(name: NSNotification.Name("FontChanged"), object: nil)
-            self.logger.debug("Posted FontChanged notification")
+
+        if notify {
+            // Post notification for any components that need manual updates
+            Task { @MainActor in
+                NotificationCenter.default.post(name: NSNotification.Name("FontChanged"), object: nil)
+                self.logger.debug("Posted FontChanged notification")
+            }
+        } else {
+            // Keep the navigation bar appearance proxy synced with account-scoped font
+            // settings on bootstrap without firing a post-mount FontChanged storm.
+            #if os(iOS)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    let proxy = UINavigationBar.appearance()
+                    let standard = proxy.standardAppearance
+                    if NavigationFontConfig.applyFonts(to: standard, fontManager: self) {
+                        proxy.standardAppearance = standard
+                    }
+                    if let scrollEdge = proxy.scrollEdgeAppearance {
+                        if NavigationFontConfig.applyFonts(to: scrollEdge, fontManager: self) {
+                            proxy.scrollEdgeAppearance = scrollEdge
+                        }
+                    } else {
+                        let scrollEdge = UINavigationBarAppearance()
+                        if #available(iOS 26.0, *) {
+                            scrollEdge.configureWithTransparentBackground()
+                        } else {
+                            scrollEdge.configureWithDefaultBackground()
+                        }
+                        NavigationFontConfig.applyFonts(to: scrollEdge, fontManager: self)
+                        proxy.scrollEdgeAppearance = scrollEdge
+                    }
+                    if let compact = proxy.compactAppearance {
+                        if NavigationFontConfig.applyFonts(to: compact, fontManager: self) {
+                            proxy.compactAppearance = compact
+                        }
+                    } else {
+                        let compact = UINavigationBarAppearance()
+                        compact.configureWithOpaqueBackground()
+                        NavigationFontConfig.applyFonts(to: compact, fontManager: self)
+                        proxy.compactAppearance = compact
+                    }
+                }
+            }
+            #endif
         }
     }
     
     /// Apply font settings from AppSettings with accessibility features
-    func applyAllFontSettings(from appSettings: AppSettingsModel) {
+    func applyAllFontSettings(from appSettings: AppSettingsModel, notify: Bool = true) {
         #if os(iOS)
         let systemBold = UIAccessibility.isBoldTextEnabled
         #else
@@ -770,7 +814,8 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
             letterSpacing: appSettings.letterSpacing,
             dynamicTypeEnabled: appSettings.dynamicTypeEnabled,
             maxDynamicTypeSize: appSettings.maxDynamicTypeSize,
-            effectiveBoldText: effectiveBold
+            effectiveBoldText: effectiveBold,
+            notify: notify
         )
     }
     

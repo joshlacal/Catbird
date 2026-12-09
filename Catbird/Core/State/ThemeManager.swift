@@ -229,7 +229,14 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     ///   - theme: user selected theme (light/dark/system)
     ///   - darkThemeMode: dim/black preference
     ///   - forceImmediateNavigationTypography: when true, navigation title fonts are applied right away to avoid the initial width flicker before the debounced pass runs
-    func applyTheme(theme: String, darkThemeMode: String, accentColor: String = "default", forceImmediateNavigationTypography: Bool = false) {
+    ///   - isInitialBootstrap: when true (during `AppState.init` before views mount), applies window and appearance proxies synchronously without firing a 100ms-delayed `ThemeChanged` / `NavFontApply` storm mid-launch
+    func applyTheme(
+        theme: String,
+        darkThemeMode: String,
+        accentColor: String = "default",
+        forceImmediateNavigationTypography: Bool = false,
+        isInitialBootstrap: Bool = false
+    ) {
         let newAccent = AccentColorOption(rawValue: accentColor) ?? .catbird
         let accentChanged = newAccent != currentAccentColor
         if accentChanged {
@@ -285,6 +292,28 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
             }
         }
         ThemeColorCache.shared.invalidateTheme(theme)
+
+        if isInitialBootstrap {
+            #if os(iOS)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    let appearance = UIToolbarAppearance()
+                    appearance.configureWithTransparentBackground()
+                    UIToolbar.appearance().standardAppearance = appearance
+                    UIToolbar.appearance().scrollEdgeAppearance = appearance
+                }
+            }
+            #endif
+            if !appliedWindowsSynchronously {
+                themeApplyTask?.cancel()
+                themeApplyTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(themeApplyDebounceInterval * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    await applyToAllWindows()
+                }
+            }
+            return
+        }
 
         // Invalidate font cache when theme changes (fonts may need regeneration)
         NavigationFontConfig.invalidateCache()

@@ -36,7 +36,7 @@ actor ProfileEntityStore {
 
   func store(_ entity: ProfileEntity) {
     storeInMemory(entity)
-    persisted?.enqueue([PersistedProfileEntity(entity)])
+    persisted?.enqueue([PersistedProfileEntity(entity)], promoteUnchanged: false)
   }
 
   private func storeInMemory(_ entity: ProfileEntity) {
@@ -52,7 +52,7 @@ actor ProfileEntityStore {
     for entity in newEntities {
       storeInMemory(entity)
     }
-    persisted?.enqueue(newEntities.map(PersistedProfileEntity.init))
+    persisted?.enqueue(newEntities.map(PersistedProfileEntity.init), promoteUnchanged: false)
   }
 
   func entities(for identifiers: [String]) -> [ProfileEntity] {

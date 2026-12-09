@@ -5,8 +5,12 @@
 //  Created by Josh LaCalamito on 7/16/24.
 //
 
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS) && !targetEnvironment(simulator)
+import AVFoundation
+#endif
 #if os(iOS)
 import UIKit
 #endif
@@ -62,6 +66,7 @@ struct FAB: View {
   let clearDraftAction: (() -> Void)?
   let askCatbirdAction: (() -> Void)?
   let askCatbirdFeedAction: (name: String, action: () -> Void)?
+  let matchedSourceID: String
 
   @Environment(\.colorScheme) var colorScheme
   @Environment(\.catbirdTheme) private var theme
@@ -87,7 +92,8 @@ struct FAB: View {
     revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil,
     askCatbirdAction: (() -> Void)? = nil,
-    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil
+    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil,
+    matchedSourceID: String = "compose"
   ) {
     self.composeAction = composeAction
     self.feedsAction = feedsAction
@@ -102,6 +108,7 @@ struct FAB: View {
     self.clearDraftAction = clearDraftAction
     self.askCatbirdAction = askCatbirdAction
     self.askCatbirdFeedAction = askCatbirdFeedAction
+    self.matchedSourceID = matchedSourceID
   }
 
   static func allowsAskCatbird(
@@ -128,7 +135,7 @@ struct FAB: View {
           // The zoom source must sit on the rendered label, not on the Menu wrapper,
           // so the composer sheet performs the Liquid Glass zoom transition.
           composeButtonLabel
-            .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace))
+            .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
         } primaryAction: {
           Self.triggerTapHaptic()
           self.composeAction()
@@ -143,6 +150,9 @@ struct FAB: View {
       .padding(buttonInsets)
     }
     .modifier(FABRestOnTabBarModifier())
+    .task {
+      FABCameraCapabilityCache.shared.scheduleProbeIfNeeded()
+    }
     .confirmationDialog(
       clearDraftConfirmationTitle,
       isPresented: $showingClearDraftConfirmation,
@@ -273,24 +283,8 @@ struct FAB: View {
     }
   }
 
-  private static let cachedQuickActions: [FABQuickAction] = {
-    #if os(iOS)
-    let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
-    let availableCameraMediaTypes = hasCamera
-      ? Set(UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
-      : []
-    #else
-    let hasCamera = false
-    let availableCameraMediaTypes: Set<String> = []
-    #endif
-    return quickActions(
-      hasCamera: hasCamera,
-      availableCameraMediaTypes: availableCameraMediaTypes
-    )
-  }()
-
   private var availableQuickActions: [FABQuickAction] {
-    Self.cachedQuickActions
+    FABCameraCapabilityCache.shared.quickActions
   }
 
   private func perform(_ quickAction: FABQuickAction) {
@@ -395,6 +389,52 @@ struct FAB: View {
   }
 }
 
+/// Caches compose quick actions without invoking `UIImagePickerController` camera/media
+/// availability IPC on `@MainActor`.
+@MainActor
+@Observable
+private final class FABCameraCapabilityCache {
+  static let shared = FABCameraCapabilityCache()
+
+  private(set) var quickActions: [FABQuickAction] = {
+    #if os(iOS) && !targetEnvironment(simulator)
+    FABQuickAction.productionMenuActions
+    #else
+    [.newPost, .browseDrafts]
+    #endif
+  }()
+
+  @ObservationIgnored private var hasScheduledProbe = false
+
+  private init() {}
+
+  func scheduleProbeIfNeeded() {
+    #if os(iOS) && !targetEnvironment(simulator)
+    guard !hasScheduledProbe else { return }
+    hasScheduledProbe = true
+    Task.detached(priority: .utility) {
+      try? await Task.sleep(for: .seconds(1))
+      // Query hardware presence & MDM restriction off-main without prompting for camera permission
+      // or blocking `@MainActor` with `UIImagePickerController` XPC IPC.
+      let isRestricted = AVCaptureDevice.authorizationStatus(for: .video) == .restricted
+      let hasCamera = !isRestricted && AVCaptureDevice.default(for: .video) != nil
+      let availableCameraMediaTypes: Set<String> = hasCamera
+        ? [UTType.image.identifier, UTType.movie.identifier]
+        : []
+      await MainActor.run {
+        let resolved = FAB.quickActions(
+          hasCamera: hasCamera,
+          availableCameraMediaTypes: availableCameraMediaTypes
+        )
+        if resolved != FABCameraCapabilityCache.shared.quickActions {
+          FABCameraCapabilityCache.shared.quickActions = resolved
+        }
+      }
+    }
+    #endif
+  }
+}
+
 private struct FABRestOnTabBarModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
@@ -409,10 +449,11 @@ private struct FABRestOnTabBarModifier: ViewModifier {
 
 private struct FABComposerMatchedSourceModifier: ViewModifier {
   let namespace: Namespace.ID?
+  let id: String
 
   @ViewBuilder func body(content: Content) -> some View {
     if #available(iOS 26.0, macOS 26.0, *) {
-      content.composerMatchedSource(namespace: namespace)
+      content.composerMatchedSource(namespace: namespace, id: id)
     } else {
       content
     }

@@ -87,24 +87,26 @@ extension NativeFeedRowSupport {
     let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
     var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
     let threadDisplayMode: String?
+    /// For 2-post `expanded` slices produced by `FeedTuner`, holds the 2 slice posts `[parent, child]`
+    /// so they render natively in `NativeFeedPostCell` with identical geometry to `FeedExpandedThread`.
+    let twoPostSliceParentBox: NativeFeedRowPostBox?
+    let twoPostSliceChildURI: ATProtocolURI?
     let intentHiddenRuleText: String?
     let smartFilterCollapseRuleID: String?
     let isSmartFilterPending: Bool
 
-    let pronounSize: CGSize?
-    let parentPronounSize: CGSize?
-
     @MainActor
-    init(_ cached: CachedFeedViewPost, typography: FeedMetadataTypography? = nil) {
+    init(_ cached: CachedFeedViewPost) {
       itemBox = try? cached.feedViewPostBox
-      pronounSize = typography?.pronounSize(itemBox?.value.post.author.pronouns)
-      if let itemBox, itemBox.value.reason == nil,
-         case .appBskyFeedDefsPostView(let parent) = itemBox.value.reply?.parent {
-        parentPronounSize = typography?.pronounSize(parent.author.pronouns)
-      } else {
-        parentPronounSize = nil
-      }
       threadDisplayMode = cached.threadDisplayMode
+      if cached.threadDisplayMode == "expanded",
+         let items = cached.sliceItems, items.count == 2 {
+        twoPostSliceParentBox = NativeFeedRowPostBox(items[0].post)
+        twoPostSliceChildURI = items[1].post.uri
+      } else {
+        twoPostSliceParentBox = nil
+        twoPostSliceChildURI = nil
+      }
       intentHiddenRuleText = cached.intentHiddenRuleText
       smartFilterCollapseRuleID = cached.smartFilterCollapseRuleID
       isSmartFilterPending = cached.isSmartFilterPending
@@ -116,17 +118,19 @@ extension NativeFeedRowSupport {
 
 extension NativeFeedRowSupport {
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
-  /// 1–4 image grids, standard web link cards, quote post cards (including up to 4 quoted images),
-  /// and image+quote `recordWithMedia` embeds natively. Each check mirrors the condition under
-  /// which the SwiftUI row shows a feature that stays hosted:
-  /// - unsupported embeds (video, gallery, Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/automated/moderated quotes)
-  /// - pin reasons, ordinary replies with missing or unsupported parents, and consolidated threads
+  /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
+  /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
+  /// (including up to 4 quoted images/gallery photos, web link cards, videos, and nested
+  /// `recordWithMedia`), and image/gallery/video/web-link+quote `recordWithMedia` embeds natively.
+  /// Each check mirrors the condition under which the SwiftUI row shows a feature that stays hosted:
+  /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
+  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated/5+-gallery quotes)
+  /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter and intent states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
   /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
-  /// - reading time and the automated badge: `PostContentLayout.postHeader`
+  /// - reading time: `PostContentLayout.postHeader`
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
@@ -158,10 +162,22 @@ extension NativeFeedRowSupport {
         return .hosted(.reason)
       }
     }
-    if let mode = entry.threadDisplayMode, mode == "expanded" || mode == "collapsed" {
-      return .hosted(.threadSlice)
+    if let mode = entry.threadDisplayMode {
+      if mode == "collapsed" {
+        return .hosted(.threadSlice)
+      }
+      if mode == "expanded" {
+        // 2-post expanded slices (`FeedTuner` parent + reply pair) render identically to a
+        // standard 2-post native reply row (`parentPost` with `replyIndicator == nil` + main post).
+        guard item.reason == nil,
+              let parentBox = entry.twoPostSliceParentBox,
+              entry.twoPostSliceChildURI == item.post.uri,
+              supportsParentPost(parentBox.post, settings: settings, policy: policy) else {
+          return .hosted(.threadSlice)
+        }
+      }
     }
-    if let reply = item.reply {
+    if entry.threadDisplayMode != "expanded", let reply = item.reply {
       if item.reason == nil {
         // Standard 2-post reply row (including optional grandparent "In reply to @handle" banner
         // on the parent post). Non-post or unsupported parents remain hosted.
@@ -204,9 +220,10 @@ extension NativeFeedRowSupport {
       parentModeration = PostModerationPresentation.make(
         post: parentPost, policy: policy, surface: .contentList, listFilterExemptDID: nil)
     } else {
-      // Without a policy, conservatively keep any labeled parent post hosted.
+      // Without a policy, conservatively keep any moderation-labeled parent post hosted
+      // (excluding self-declared "bot" labels, which render natively as an automation badge).
       if !(parentPost.labels ?? []).isEmpty
-          || !(parentPost.author.labels ?? []).isEmpty
+          || hasNonAutomationAuthorLabels(parentPost.author.labels, authorDID: parentPost.author.did)
           || !PostModerationPresentation.recordSelfLabelValues(parentPost.record).isEmpty {
         return false
       }
@@ -249,9 +266,6 @@ extension NativeFeedRowSupport {
       return .readingTime
     }
     if feedPost.tags?.isEmpty == false { return .tags }
-    if AutomationBadge.isSelfDeclared(labels: postView.author.labels, authorDID: postView.author.did) {
-      return .automated
-    }
     return nil
   }
 
@@ -277,19 +291,49 @@ extension NativeFeedRowSupport {
 
     case .appBskyEmbedRecordWithMediaView(let recordWithMedia):
       guard !moderation.concealsMedia && !moderation.media.filter else { return false }
-      guard case .appBskyEmbedImagesView(let imagesView) = recordWithMedia.media,
-            supportsImages(imagesView) else {
+      switch recordWithMedia.media {
+      case .appBskyEmbedImagesView(let imagesView):
+        guard supportsImages(imagesView) else { return false }
+      case .appBskyEmbedGalleryView(let galleryView):
+        guard supportsGallery(galleryView) else { return false }
+      case .appBskyEmbedVideoView(let videoView):
+        guard supportsVideo(videoView) else { return false }
+      case .appBskyEmbedExternalView(let externalView):
+        guard supportsExternal(externalView.external, policy: policy) else { return false }
+      default:
         return false
       }
       return supportsQuoteRecord(recordWithMedia.record.record, policy: policy)
 
-    case .appBskyEmbedVideoView, .appBskyEmbedGalleryView, .unexpected:
+    case .appBskyEmbedVideoView(let videoView):
+      return !moderation.concealsMedia && !moderation.media.filter && supportsVideo(videoView)
+
+    case .appBskyEmbedGalleryView(let galleryView):
+      return !moderation.concealsMedia && !moderation.media.filter && supportsGallery(galleryView)
+
+    case .unexpected:
       return false
     }
   }
 
   private static func supportsImages(_ imagesView: AppBskyEmbedImages.View) -> Bool {
     !imagesView.images.isEmpty && imagesView.images.count <= 4
+  }
+
+  private static func supportsGallery(
+    _ galleryView: AppBskyEmbedGallery.View,
+    maxItems: Int? = nil
+  ) -> Bool {
+    guard !galleryView.items.isEmpty else { return false }
+    if let maxItems, galleryView.items.count > maxItems { return false }
+    return galleryView.items.allSatisfy {
+      if case .appBskyEmbedGalleryViewImage = $0 { return true }
+      return false
+    }
+  }
+
+  private static func supportsVideo(_ videoView: AppBskyEmbedVideo.View) -> Bool {
+    videoView.playlist.url != nil
   }
 
   /// Standard web link cards render natively. GIF providers (Tenor, Giphy, Klipy), third-party
@@ -355,9 +399,6 @@ extension NativeFeedRowSupport {
     if quoted.author.viewer?.muted == true { return false }
     if quoted.author.viewer?.blockedBy == true { return false }
     if BlockRelationship(viewer: quoted.author.viewer).direction != .unknown { return false }
-    if AutomationBadge.isSelfDeclared(labels: quoted.author.labels, authorDID: quoted.author.did) {
-      return false
-    }
     guard quoted.value.decoded(AppBskyFeedPost.self) != nil else {
       return false
     }
@@ -368,7 +409,8 @@ extension NativeFeedRowSupport {
         return false
       }
     } else {
-      if !(quoted.labels ?? []).isEmpty || !(quoted.author.labels ?? []).isEmpty
+      if !(quoted.labels ?? []).isEmpty
+          || hasNonAutomationAuthorLabels(quoted.author.labels, authorDID: quoted.author.did)
           || !PostModerationPresentation.recordSelfLabelValues(quoted.value).isEmpty {
         return false
       }
@@ -378,8 +420,26 @@ extension NativeFeedRowSupport {
       switch embeds[0] {
       case .appBskyEmbedImagesView(let imagesView):
         guard supportsImages(imagesView) else { return false }
+      case .appBskyEmbedGalleryView(let galleryView):
+        guard supportsGallery(galleryView, maxItems: 4) else { return false }
       case .appBskyEmbedExternalView(let externalView):
         guard supportsExternal(externalView.external, policy: policy) else { return false }
+      case .appBskyEmbedVideoView(let videoView):
+        guard supportsVideo(videoView) else { return false }
+      case .appBskyEmbedRecordWithMediaView(let nestedRWM):
+        // Mirrors `RecordEmbedView.swift:569-613`: quoted `recordWithMedia` renders only its media.
+        switch nestedRWM.media {
+        case .appBskyEmbedImagesView(let imagesView):
+          guard supportsImages(imagesView) else { return false }
+        case .appBskyEmbedGalleryView(let galleryView):
+          guard supportsGallery(galleryView, maxItems: 4) else { return false }
+        case .appBskyEmbedExternalView(let externalView):
+          guard supportsExternal(externalView.external, policy: policy) else { return false }
+        case .appBskyEmbedVideoView(let videoView):
+          guard supportsVideo(videoView) else { return false }
+        default:
+          return false
+        }
       default:
         return false
       }
@@ -388,6 +448,15 @@ extension NativeFeedRowSupport {
   }
 
   // MARK: - Conditions
+
+  /// Whether `labels` contain any author label other than a self-declared automation `"bot"`
+  /// label (which renders natively as an automation badge rather than a moderation label).
+  private static func hasNonAutomationAuthorLabels(
+    _ labels: [ComAtprotoLabelDefs.Label]?,
+    authorDID: DID
+  ) -> Bool {
+    labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
+  }
 
   /// `Post` enriches facet features Petrel does not model (`blue.moji.richtext.facet`)
   /// into inline emoji images. `FeedPostTextBuilder` copies only link runs, so a

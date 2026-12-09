@@ -13,6 +13,9 @@ import OSLog
 struct ThreadView: View {
     @Environment(AppState.self) private var appState: AppState
     @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     let postURI: ATProtocolURI
     @Binding var path: NavigationPath
     let visibilityContext: PostVisibilityContext
@@ -42,8 +45,13 @@ struct ThreadView: View {
                 appState: appState,
                 visibilityContext: visibilityContext,
                 onAnchorPostChanged: { loaded in
+                    let changed = anchorPost?.uri != loaded?.uri
+                        || anchorPost?.cid != loaded?.cid
+                        || anchorPost?.replyCount != loaded?.replyCount
                     anchorPost = loaded
-                    updateInspectorOffer()
+                    if supportsInspectorOffer && changed {
+                        updateInspectorOffer()
+                    }
                 }
             )
             #elseif os(macOS)
@@ -52,8 +60,13 @@ struct ThreadView: View {
                 path: $path,
                 visibilityContext: visibilityContext,
                 onAnchorPostChanged: { loaded in
+                    let changed = anchorPost?.uri != loaded?.uri
+                        || anchorPost?.cid != loaded?.cid
+                        || anchorPost?.replyCount != loaded?.replyCount
                     anchorPost = loaded
-                    updateInspectorOffer()
+                    if supportsInspectorOffer && changed {
+                        updateInspectorOffer()
+                    }
                 }
             )
             #endif
@@ -79,6 +92,9 @@ struct ThreadView: View {
             }
         }
         .onChange(of: circleUnavailable) { _, _ in
+            updateInspectorOffer()
+        }
+        .onChange(of: supportsInspectorOffer) { _, _ in
             updateInspectorOffer()
         }
         .toolbar {
@@ -187,10 +203,22 @@ struct ThreadView: View {
         }
     }
 
+    private var supportsInspectorOffer: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .regular
+        #else
+        true
+        #endif
+    }
+
     private func updateInspectorOffer() {
-        if visibilityContext == .public && !circleUnavailable {
-            sceneContext?.inspectorOfferedContext = (threadCopilotContext, threadCopilotPreview)
-        } else {
+        if supportsInspectorOffer {
+            if visibilityContext == .public && !circleUnavailable {
+                sceneContext?.inspectorOfferedContext = (threadCopilotContext, threadCopilotPreview)
+            } else {
+                sceneContext?.inspectorOfferedContext = nil
+            }
+        } else if sceneContext?.inspectorOfferedContext?.context.matchesHistoryContext(.thread(anchorURI: postURI.uriString())) == true {
             sceneContext?.inspectorOfferedContext = nil
         }
     }

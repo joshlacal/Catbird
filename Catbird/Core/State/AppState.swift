@@ -1272,8 +1272,6 @@ final class AppState {
         accountServiceWork.start { [self] in
             await notificationManager.updateClient(client)
         }
-        graphManager = GraphManager(atProtoClient: client)
-        blockedAuthorHydrator = makeBlockedAuthorHydrator()
         listManager.updateClient(client)
         listManager.updateAppState(self)
 

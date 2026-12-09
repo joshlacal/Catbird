@@ -17,10 +17,21 @@ final class DraftPersistence {
     private let logger = Logger(subsystem: "blue.catbird", category: "DraftPersistence")
     private let modelContainer: ModelContainer
     
-    /// Actor for database operations (lazy initialized)
-    private lazy var databaseActor: DatabaseModelActor = {
-        DatabaseModelActor(modelContainer: modelContainer)
-    }()
+    /// Actor for background database operations, constructed off-main so SwiftData's
+    /// `DefaultSerialModelExecutor` never pins to the main thread.
+    private var cachedDatabaseActor: DatabaseModelActor?
+
+    private func resolvedDatabaseActor() async -> DatabaseModelActor {
+        if let existing = cachedDatabaseActor {
+            return existing
+        }
+        let container = modelContainer
+        let actor = await Task.detached(priority: .userInitiated) {
+            DatabaseModelActor(modelContainer: container)
+        }.value
+        cachedDatabaseActor = actor
+        return actor
+    }
     
     init(modelContext: ModelContext) {
         // Extract the container from the context to create our own actor
@@ -56,6 +67,7 @@ final class DraftPersistence {
     
     func deleteDraft(id: UUID) async throws {
         logger.info("🗑️ deleteDraft (async) - ID: \(id.uuidString)")
+        let databaseActor = await resolvedDatabaseActor()
         let referencedVideoURLs = try await databaseActor.deleteDraft(id: id)
         await removeOwnedCapturedVideos(referencedBy: referencedVideoURLs)
     }
@@ -72,6 +84,7 @@ final class DraftPersistence {
         modifiedDate: Date
     ) async throws {
         logger.info("🔄 migrateLegacyDraft (async) - ID: \(id.uuidString)")
+        let databaseActor = await resolvedDatabaseActor()
         try await databaseActor.migrateLegacyDraft(
             id: id,
             draft: draft,
@@ -121,13 +134,16 @@ final class DraftPersistence {
         return try modelContainer.mainContext.fetch(FetchDescriptor(predicate: predicate))
     }
 
+    private static let syncMetadataDecoder = JSONDecoder()
+    private static let syncMetadataEncoder = JSONEncoder()
+
     func syncState(for model: DraftPost) throws -> DraftSyncState {
         guard let data = model.syncMetadata else { return DraftSyncState() }
-        return try JSONDecoder().decode(DraftSyncState.self, from: data)
+        return try Self.syncMetadataDecoder.decode(DraftSyncState.self, from: data)
     }
 
     func saveSyncState(_ state: DraftSyncState, for model: DraftPost) throws {
-        model.syncMetadata = try JSONEncoder().encode(state)
+        model.syncMetadata = try Self.syncMetadataEncoder.encode(state)
         try modelContainer.mainContext.save()
     }
 

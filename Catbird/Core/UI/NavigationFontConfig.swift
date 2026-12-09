@@ -105,9 +105,16 @@ enum NavigationFontConfig {
 
     /// Creates the custom large title font with Core Text variations and FontManager integration
     static func createLargeTitleFont(fontManager: FontManager) -> UIFont {
-        // Check cache validity first to avoid expensive Core Text operations
-        if isCacheValid(for: fontManager), let cached = cachedLargeTitleFont {
-            return cached
+        // Check cache validity first to avoid expensive Core Text operations.
+        // Clear BOTH cached fonts on mismatch so updating validation in one getter
+        // can never leave the sibling font stale for the rest of the session.
+        if isCacheValid(for: fontManager) {
+            if let cached = cachedLargeTitleFont {
+                return cached
+            }
+        } else {
+            cachedTitleFont = nil
+            cachedLargeTitleFont = nil
         }
 
         let baseLargeTitleSize = largeTitleBaseSize
@@ -167,9 +174,16 @@ enum NavigationFontConfig {
     
     /// Creates the custom title font with Core Text variations and FontManager integration
     static func createTitleFont(fontManager: FontManager) -> UIFont {
-        // Check cache validity first to avoid expensive Core Text operations
-        if isCacheValid(for: fontManager), let cached = cachedTitleFont {
-            return cached
+        // Check cache validity first to avoid expensive Core Text operations.
+        // Clear BOTH cached fonts on mismatch so updating validation in one getter
+        // can never leave the sibling font stale for the rest of the session.
+        if isCacheValid(for: fontManager) {
+            if let cached = cachedTitleFont {
+                return cached
+            }
+        } else {
+            cachedTitleFont = nil
+            cachedLargeTitleFont = nil
         }
 
         let baseTitleSize: CGFloat = 17
@@ -270,8 +284,10 @@ enum NavigationFontConfig {
         }
     }
     
-    /// Apply custom fonts to a navigation bar appearance with FontManager integration
-    static func applyFonts(to appearance: UINavigationBarAppearance, fontManager: FontManager) {
+    /// Apply custom fonts to a navigation bar appearance with FontManager integration.
+    /// Returns `true` when title or large-title attributes actually changed.
+    @discardableResult
+    static func applyFonts(to appearance: UINavigationBarAppearance, fontManager: FontManager) -> Bool {
         // Get the custom fonts with FontManager integration
         let titleFont = createTitleFont(fontManager: fontManager)
         let largeTitleFont = createLargeTitleFont(fontManager: fontManager)
@@ -279,7 +295,7 @@ enum NavigationFontConfig {
         let currentTitleFont = appearance.titleTextAttributes[.font] as? UIFont
         let currentLargeTitleFont = appearance.largeTitleTextAttributes[.font] as? UIFont
         if currentTitleFont == titleFont && currentLargeTitleFont == largeTitleFont {
-            return
+            return false
         }
         
         // Update title attributes while preserving other attributes
@@ -292,6 +308,7 @@ enum NavigationFontConfig {
         largeTitleAttrs[.font] = largeTitleFont
         largeTitleAttrs[.kern] = CGFloat(displayRole.trackingEm) * largeTitleFont.pointSize  // Brand.type.display trackingEm
         appearance.largeTitleTextAttributes = largeTitleAttrs
+        return true
     }
     
     /// Apply custom fonts to a navigation bar appearance (legacy method for backward compatibility)
@@ -384,18 +401,24 @@ enum NavigationFontConfig {
     /// Apply fonts to a specific navigation bar instance (for UIKit views) with FontManager integration
     static func applyFonts(to navigationBar: UINavigationBar, fontManager: FontManager) {
         // Apply fonts to all appearances of this specific navigation bar
-        applyFonts(to: navigationBar.standardAppearance, fontManager: fontManager)
+        var didChange = applyFonts(to: navigationBar.standardAppearance, fontManager: fontManager)
         
         if let scrollEdge = navigationBar.scrollEdgeAppearance {
-            applyFonts(to: scrollEdge, fontManager: fontManager)
+            if applyFonts(to: scrollEdge, fontManager: fontManager) {
+                didChange = true
+            }
         }
         
         if let compact = navigationBar.compactAppearance {
-            applyFonts(to: compact, fontManager: fontManager)
+            if applyFonts(to: compact, fontManager: fontManager) {
+                didChange = true
+            }
         }
         
-        // Force the navigation bar to update
-        navigationBar.setNeedsLayout()
+        // Only trigger relayout when an appearance attribute actually changed
+        if didChange {
+            navigationBar.setNeedsLayout()
+        }
     }
     
     /// Apply fonts to a specific navigation bar instance (for UIKit views) - legacy method

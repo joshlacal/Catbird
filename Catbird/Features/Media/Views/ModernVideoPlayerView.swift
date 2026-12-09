@@ -348,14 +348,14 @@ struct ModernVideoPlayerView: View {
   private var videoPoster: some View {
     Color.black.overlay {
       if let thumbnailURL = model.thumbnailURL {
-        let posterSize = CGSize(width: 600, height: 600 / max(model.aspectRatio, 0.5))
-        let request = ImageRequestFactory.image(
-          thumbnailURL,
-          pointSize: posterSize,
-          scale: displayScale,
+        let clampedRatio = min(max(model.aspectRatio, 0.75), 2.0)
+        let posterSize = CGSize(width: 380, height: 380 / clampedRatio)
+        let request = ImageLoadingManager.thumbnailRequest(
+          for: thumbnailURL,
+          targetSize: posterSize,
           contentMode: .aspectFit
         )
-        if let request, let cached = ImageLoadingManager.cachedImage(for: request) {
+        if let cached = ImageLoadingManager.cachedImage(for: request) {
           Image(platformImage: cached)
             .resizable()
             .scaledToFit()
@@ -654,17 +654,16 @@ private final class PlayerSetupFlight {
 struct VideoThumbnailView: View {
   let thumbnailURL: URL
   let aspectRatio: CGFloat
-  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
-    let thumbSize = CGSize(width: 600, height: 600 / max(aspectRatio, 0.5))
-    let request = ImageRequestFactory.image(
-      thumbnailURL,
-      pointSize: thumbSize,
-      scale: displayScale,
+    let clampedRatio = min(max(aspectRatio, 0.75), 2.0)
+    let thumbSize = CGSize(width: 380, height: 380 / clampedRatio)
+    let request = ImageLoadingManager.thumbnailRequest(
+      for: thumbnailURL,
+      targetSize: thumbSize,
       contentMode: .aspectFill
     )
-    if let request, let cached = ImageLoadingManager.cachedImage(for: request) {
+    if let cached = ImageLoadingManager.cachedImage(for: request) {
       Image(platformImage: cached)
         .resizable()
         .aspectRatio(contentMode: .fill)
