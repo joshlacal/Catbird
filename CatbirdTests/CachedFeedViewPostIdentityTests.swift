@@ -137,14 +137,16 @@ struct CachedFeedViewPostIdentityTests {
   @MainActor
   func fetchedCacheValidatesStoredBytes() throws {
     let counter = DecodeCounter()
+    let root = try makeFeedViewPost(rkey: "fetched-root")
     let first = try makeFeedViewPost(rkey: "fetched-first", debug: countingDebugValue(counter))
     let second = try makeFeedViewPost(rkey: "fetched-second", debug: countingDebugValue(counter))
+    let rootItem = try sliceItem(root)
     let firstItem = try sliceItem(first)
     let secondItem = try sliceItem(second)
     let container = try makeInMemoryContainer()
     let writer = ModelContext(container)
     let saved = try #require(CachedFeedViewPost(
-      from: FeedSlice(items: [firstItem], rootUri: firstItem.id, feedPostUri: firstItem.id),
+      from: FeedSlice(items: [rootItem, firstItem], rootUri: rootItem.id, feedPostUri: firstItem.id),
       feedType: "timeline"
     ))
     writer.insert(saved)
@@ -155,9 +157,9 @@ struct CachedFeedViewPostIdentityTests {
     #expect(fetched !== saved)
     counter.reset()
     #expect(try fetched.feedViewPost.post.uri == first.post.uri)
-    #expect(fetched.sliceItems?.map(\.id) == [firstItem.id])
+    #expect(fetched.sliceItems?.map(\.id) == [rootItem.id, firstItem.id])
     #expect(try fetched.feedViewPost.post.uri == first.post.uri)
-    #expect(fetched.sliceItems?.map(\.id) == [firstItem.id])
+    #expect(fetched.sliceItems?.map(\.id) == [rootItem.id, firstItem.id])
     #expect(counter.value == 2)
 
     fetched.serializedPost = try JSONEncoder().encode(second)
@@ -192,13 +194,15 @@ struct CachedFeedViewPostIdentityTests {
   @MainActor
   func sameInstanceUpsertPreservesCaches() throws {
     let counter = DecodeCounter()
+    let root = try makeFeedViewPost(rkey: "same-instance-root")
     let entry = try makeFeedViewPost(rkey: "same-instance", debug: countingDebugValue(counter))
+    let rootItem = try sliceItem(root)
     let item = try sliceItem(entry)
-    let slice = FeedSlice(items: [item], rootUri: item.id, feedPostUri: item.id)
+    let slice = FeedSlice(items: [rootItem, item], rootUri: rootItem.id, feedPostUri: item.id)
     let cached = try #require(CachedFeedViewPost(from: slice, feedType: "timeline"))
     cached.update(from: cached)
     #expect(try cached.feedViewPost.post.uri == entry.post.uri)
-    #expect(cached.sliceItems?.map(\.id) == [item.id])
+    #expect(cached.sliceItems?.map(\.id) == [rootItem.id, item.id])
     #expect(counter.value == 0)
   }
 

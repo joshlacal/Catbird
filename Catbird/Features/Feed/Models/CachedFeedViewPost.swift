@@ -431,8 +431,13 @@ final class CachedFeedViewPost: Identifiable {
             box: EquatableBox(feedViewPost),
             sourceData: prepared.serializedPost
         )
-        self._cachedSliceItems = slice.items
-        self._cachedSliceItemsData = prepared.serializedSliceItems
+        if slice.items.count > 1 {
+            self._cachedSliceItems = slice.items
+            self._cachedSliceItemsData = prepared.serializedSliceItems
+        } else {
+            self._cachedSliceItems = nil
+            self._cachedSliceItemsData = nil
+        }
         self._hasDecodedSliceItems = true
     }
 
@@ -541,6 +546,17 @@ final class CachedFeedViewPost: Identifiable {
         (try? resolvedMemo())?.postURIString
     }
 
+    /// Whether this row's thread display mode renders `sliceItems`.
+    /// Standard and unspecified rows never display slice items.
+    var usesSliceItems: Bool {
+        threadDisplayMode == "expanded" || threadDisplayMode == "collapsed"
+    }
+
+    /// Test-only inspection hook verifying that standard rows never trigger `sliceItems` JSON decoding.
+    var hasDecodedSliceItemsForTesting: Bool {
+        _hasDecodedSliceItems
+    }
+
     /// Reconstructs the slice items for thread rendering
     var sliceItems: [FeedSliceItem]? {
         let data = serializedSliceItems
@@ -555,13 +571,25 @@ final class CachedFeedViewPost: Identifiable {
 
     /// Computed property to check if this cached post represents a thread slice
     var isThreadSlice: Bool {
+        guard serializedSliceItems != nil else { return false }
+        if let mode = threadDisplayMode, mode != "expanded" && mode != "collapsed" {
+            return false
+        }
         return (sliceItems?.count ?? 0) > 1
     }
 
     /// Computed property to get the thread slice representation
     var threadSlice: FeedSlice? {
-        guard let items = sliceItems, !items.isEmpty else { return nil }
         guard let memo = try? resolvedMemo() else { return nil }
+        let items: [FeedSliceItem]
+        if (usesSliceItems || (threadDisplayMode == nil && serializedSliceItems != nil)),
+           let decoded = sliceItems, !decoded.isEmpty {
+            items = decoded
+        } else if let mainPost = memo.mainFeedPost {
+            items = [FeedSliceItem(post: memo.box.value.post, record: mainPost)]
+        } else {
+            return nil
+        }
         let box = memo.box
 
         let rootUri: String
@@ -686,13 +714,14 @@ struct PreparedFeedSlice: Sendable {
             feedContext: slice.feedContext,
             reqId: slice.reqId
         )
+        let shouldEncodeSliceItems = slice.items.count > 1
         do {
             if let encoder {
                 self.serializedPost = try encoder.encode(feedViewPost)
-                self.serializedSliceItems = try? encoder.encode(slice.items)
+                self.serializedSliceItems = shouldEncodeSliceItems ? (try? encoder.encode(slice.items)) : nil
             } else {
                 self.serializedPost = try CachedFeedJSONCodecPool.encode(feedViewPost)
-                self.serializedSliceItems = try? CachedFeedJSONCodecPool.encode(slice.items)
+                self.serializedSliceItems = shouldEncodeSliceItems ? (try? CachedFeedJSONCodecPool.encode(slice.items)) : nil
             }
         } catch {
             cachedPostLogger.error("Failed to encode feedViewPost: \(error)")
@@ -771,12 +800,13 @@ struct CachedFeedRecord: Sendable, Identifiable {
 }
 
 extension CachedFeedViewPost {
-    func asRecord() -> CachedFeedRecord {
-        CachedFeedRecord(
+    func asRecord(normalizeStandardSliceItems: Bool = false) -> CachedFeedRecord {
+        let normalizedSliceItems = (normalizeStandardSliceItems && !usesSliceItems) ? nil : serializedSliceItems
+        return CachedFeedRecord(
             id: id,
             feedType: feedType,
             serializedPost: serializedPost,
-            serializedSliceItems: serializedSliceItems,
+            serializedSliceItems: normalizedSliceItems,
             cursor: cursor,
             cachedAt: cachedAt,
             createdAt: createdAt,

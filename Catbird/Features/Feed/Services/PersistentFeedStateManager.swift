@@ -571,9 +571,12 @@ actor PersistentFeedStateManager {
 
       for post in cappedOrderedPosts {
         if let box = try? post.feedViewPostBox {
-          let slices = post.sliceItems
+          // Only multi-post threads ("expanded"/"collapsed") render slice items;
+          // normalize legacy v4 standard rows to nil so restore skips JSON decode
+          // and main-thread signature hashing avoids redundant payload work.
+          let slices = post.usesSliceItems ? post.sliceItems : nil
           let detached = CachedFeedViewPost(
-            record: post.asRecord(),
+            record: post.asRecord(normalizeStandardSliceItems: true),
             postBox: box,
             sliceItems: slices
           )

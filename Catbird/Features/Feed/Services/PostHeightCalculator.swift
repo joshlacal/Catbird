@@ -716,9 +716,10 @@ extension PostHeightCalculator.ThreadContext {
             displayMode = .standard
         }
         
-        // Convert slice items if present
+        // Convert slice items only for multi-post thread display modes so standard rows
+        // never decode legacy serializedSliceItems payloads during height estimation.
         var sliceItems: [ThreadSliceItem]? = nil
-        if let cachedSliceItems = cachedPost.sliceItems {
+        if displayMode != .standard, let cachedSliceItems = cachedPost.sliceItems {
             sliceItems = cachedSliceItems.map { cachedSliceItem in
                 ThreadSliceItem(
                     post: cachedSliceItem.post,
