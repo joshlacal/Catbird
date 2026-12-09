@@ -6,9 +6,8 @@ enum IntelligenceFeatureFlags {
     private static let defaults = UserDefaults.standard
 
     static var copilotEnabled: Bool { value("copilot", default: true) }
-    // Lite defers these features without overwriting saved opt-ins or account rules.
-    static var smartFilterStructuralRulesEnabled: Bool { false }
-    static var smartFilterSemanticRulesEnabled: Bool { false }
+    static var smartFilterStructuralRulesEnabled: Bool { value("smartFilters.structural", default: true) }
+    static var smartFilterSemanticRulesEnabled: Bool { value("smartFilters.semantic", default: true) }
     static var privateCloudComputeEnabled: Bool { value("copilot.pcc", default: true) }
     static var intentControlsEnabled: Bool {
         get { false }

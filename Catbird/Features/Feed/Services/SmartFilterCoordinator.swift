@@ -34,9 +34,10 @@ actor SmartFilterCoordinator {
         scheduleSemanticWork: Bool = false
     ) -> [String: FeedFilterDecision] {
         let compiled = ruleStore.compiledRules(for: accountDID)
-        guard !compiled.rulesByActor.isEmpty else { return [:] }
+        guard compiled.hasActiveRules else { return [:] }
 
         let rulesByActor = compiled.rulesByActor
+        let homeWideRules = compiled.homeWideRules
         var decisions: [String: FeedFilterDecision] = [:]
         decisions.reserveCapacity(min(slices.count, 32))
 
@@ -51,18 +52,14 @@ actor SmartFilterCoordinator {
             // Fast skip before constructing FeedFilterCandidate or extracting alt text
             let authorRules = rulesByActor[authorDID]
             let repostRules = repostActorDID.flatMap { rulesByActor[$0] }
-            guard authorRules != nil || repostRules != nil else { continue }
+            let hasHomeWide = !homeWideRules.isEmpty && authorDID != accountDID
+            guard authorRules != nil || repostRules != nil || hasHomeWide else { continue }
 
-            let relevantRules: [FeedFilterRule]
-            if let aRules = authorRules, let rRules = repostRules {
-                relevantRules = aRules + rRules
-            } else if let aRules = authorRules {
-                relevantRules = aRules
-            } else if let rRules = repostRules {
-                relevantRules = rRules
-            } else {
-                continue
-            }
+            var relevantRules: [FeedFilterRule] = []
+            if let aRules = authorRules { relevantRules.append(contentsOf: aRules) }
+            if let rRules = repostRules { relevantRules.append(contentsOf: rRules) }
+            if hasHomeWide { relevantRules.append(contentsOf: homeWideRules) }
+            guard !relevantRules.isEmpty else { continue }
 
             guard let candidate = Self.candidate(from: slice, authorDID: authorDID, repostActorDID: repostActorDID) else {
                 continue

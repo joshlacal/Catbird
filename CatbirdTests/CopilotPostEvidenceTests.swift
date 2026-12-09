@@ -225,6 +225,88 @@ struct CopilotPostEvidenceTests {
     #expect(evidence.selectedPost.authorAvatarURL?.absoluteString == "https://cdn.bsky.app/img/avatar/plain/did:plc:example/bafk@jpeg")
   }
 
+  @Test
+  func searchPostFilterExcludesMutedBlockedAndModeratedPostsAndSanitizesSevereProfanity() throws {
+    let mutedAuthor = try AppBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: "did:plc:muted1"),
+      handle: Handle(handleString: "muted.bsky.social"),
+      displayName: "Muted",
+      viewer: .init(muted: true)
+    )
+    let blockedAuthor = try AppBskyActorDefs.ProfileViewBasic(
+      did: DID(didString: "did:plc:blocked1"),
+      handle: Handle(handleString: "blocked.bsky.social"),
+      displayName: "Blocked",
+      viewer: .init(blockedBy: true)
+    )
+    let mutedPost = try AppBskyFeedDefs.PostView(
+      uri: uri("muted"), cid: CIDString(cid()), author: mutedAuthor,
+      record: .record(AppBskyFeedPost(text: "Rubio update", createdAt: timestamp)),
+      indexedAt: timestamp
+    )
+    let blockedPost = try AppBskyFeedDefs.PostView(
+      uri: uri("blocked"), cid: CIDString(cid()), author: blockedAuthor,
+      record: .record(AppBskyFeedPost(text: "Rubio update", createdAt: timestamp)),
+      indexedAt: timestamp
+    )
+    let labeledPost = try AppBskyFeedDefs.PostView(
+      uri: uri("labeled"), cid: CIDString(cid()), author: author(),
+      record: .record(AppBskyFeedPost(text: "Graphic news clip", createdAt: timestamp)),
+      indexedAt: timestamp,
+      labels: [.init(
+        src: DID(didString: "did:plc:labeler"),
+        uri: URI(uriString: uriString("labeled")),
+        val: "graphic-media",
+        cts: timestamp
+      )]
+    )
+    let negatedLabelPost = try AppBskyFeedDefs.PostView(
+      uri: uri("negated"), cid: CIDString(cid()), author: author(),
+      record: .record(AppBskyFeedPost(text: "Rubio press conference summary", createdAt: timestamp)),
+      indexedAt: timestamp,
+      labels: [.init(
+        src: DID(didString: "did:plc:labeler"),
+        uri: URI(uriString: uriString("negated")),
+        val: "graphic-media",
+        neg: true,
+        cts: timestamp
+      )]
+    )
+    let selfLabeledPost = try AppBskyFeedDefs.PostView(
+      uri: uri("selflabeled"), cid: CIDString(cid()), author: author(),
+      record: .record(AppBskyFeedPost(
+        text: "Adult content",
+        labels: .comAtprotoLabelDefsSelfLabels(.init(values: [.init(val: "porn")])),
+        createdAt: timestamp
+      )),
+      indexedAt: timestamp
+    )
+    let profanePoliticalPost = try AppBskyFeedDefs.PostView(
+      uri: uri("profane"), cid: CIDString(cid()), author: author(),
+      record: .record(AppBskyFeedPost(
+        text: "What a fucking mess in the Senate Rubio hearing today",
+        createdAt: timestamp
+      )),
+      indexedAt: timestamp
+    )
+
+    let filtered = AskCatbirdSearchPostFilter.filterVisibleSearchPosts(
+      [mutedPost, blockedPost, labeledPost, selfLabeledPost, negatedLabelPost, profanePoliticalPost],
+      limit: 5
+    )
+    #expect(filtered.filteredCount == 4)
+    #expect(filtered.posts.map { $0.uri.uriString() } == [uriString("negated"), uriString("profane")])
+
+    let sanitizedList = AskCatbirdToolPostFormatter.list([profanePoliticalPost], sanitizeSensitiveLanguage: true)
+    #expect(!sanitizedList.lowercased().contains("fucking"))
+    #expect(sanitizedList.contains("[expletive]"))
+    #expect(sanitizedList.contains("Senate Rubio hearing"))
+
+    // Default formatting leaves non-search posts untouched.
+    let unsanitizedList = AskCatbirdToolPostFormatter.list([profanePoliticalPost])
+    #expect(unsanitizedList.contains("fucking"))
+  }
+
   private func cid() throws -> CID {
     try CID.parse("bafyreie5cvw4ly5exbmswkevvohgmc4uh5u5axhmxj3apcgu5wmlmj7x7i")
   }

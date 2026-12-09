@@ -345,6 +345,82 @@ struct CopilotAgentTurnIntegrationTests {
   }
 
   @Test(.enabled(if: imageSupported))
+  func pccSafetyFallbackPreservesCollectedSearchEvidenceAndSynthesizesBareTopicalQuery() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    actor TurnCounter {
+      var count = 0
+      func next() -> Int {
+        count += 1
+        return count
+      }
+    }
+    let counter = TurnCounter()
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-safety-carryover.invalid")!)
+    let fixture = Fixture(
+      toolActivityAction: { toolContext in
+        guard await counter.next() == 1 else { return }
+        await toolContext.recordSource(label: "@reporter.bsky.social", uri: "at://did:plc:rep/app.bsky.feed.post/rubio1")
+        _ = try await toolContext.read("search_posts") {
+          """
+          {"posts":[{"id":"p1","author":"@reporter.bsky.social","text":"Rubio Senate foreign policy briefing sparked fucking intense debate over trade tariffs."}]}
+          """
+        }
+      },
+      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
+      cloudPartialDeltaBeforeError: "Marco Rubio is currently..."
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+
+    let events = try await collect(await agent.streamTurn(
+      conversationID: UUID(),
+      accountDID: "did:plc:a",
+      prompt: "Rubio",
+      context: .search(query: "Rubio"),
+      history: [],
+      route: .privateCloudCompute,
+      currentClient: client
+    ))
+
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.count == 1)
+    let onDeviceSubmitted = try #require(await fixture.submitted.first)
+    #expect(onDeviceSubmitted.text.contains("Summarize what people on Bluesky are currently saying about \"Rubio\""))
+    #expect(onDeviceSubmitted.text.contains("Never dump raw quotes"))
+    #expect(onDeviceSubmitted.text.contains("standalone answer"))
+    #expect(onDeviceSubmitted.text.contains("Rubio Senate foreign policy briefing"))
+    #expect(!onDeviceSubmitted.text.lowercased().contains("fucking"))
+    #expect(onDeviceSubmitted.text.contains("[expletive]"))
+    #expect(events.contains { if case .responseReset = $0 { return true }; return false })
+    #expect(events.contains { if case .completed = $0 { return true }; return false })
+  }
+
+  @Test(.enabled(if: supported))
+  func safetyFallbackPromptStructuresBareTopicalQueriesAndPreservesQuestions() {
+    guard #available(iOS 26.0, macOS 26.0, *) else { return }
+    let bare = BlueskyIntelligenceAgent.makeSafetyFallbackPrompt(
+      originalPrompt: "Rubio",
+      context: .search(query: "Rubio"),
+      hasCarryoverEvidence: true,
+      hadMidStreamBlock: true
+    )
+    #expect(bare.contains("Summarize what people on Bluesky are currently saying about \"Rubio\""))
+    #expect(bare.contains("source bundle first"))
+    #expect(bare.contains("standalone answer"))
+    #expect(bare.contains("Never dump raw quotes"))
+
+    let question = BlueskyIntelligenceAgent.makeSafetyFallbackPrompt(
+      originalPrompt: "Why is Rubio trending today?",
+      context: .general,
+      hasCarryoverEvidence: false,
+      hadMidStreamBlock: false
+    )
+    #expect(question.hasPrefix("Why is Rubio trending today?"))
+    #expect(!question.contains("source bundle first"))
+    #expect(!question.contains("standalone answer"))
+    #expect(question.contains("Never dump raw quotes"))
+  }
+
+  @Test(.enabled(if: imageSupported))
   func pccGuardrailWhenOnDeviceRetryAlsoFailsTerminatesAfterSingleRetryWithAccurateError() async throws {
     guard #available(iOS 27.0, macOS 27.0, *) else { return }
     let client = await ATProtoClient(baseURL: URL(string: "https://pcc-double-fail.invalid")!)

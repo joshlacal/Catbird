@@ -331,15 +331,20 @@ final class AskCatbirdEntityRegistry: Sendable {
   /// Seeds verified entities retained from earlier turns in the same conversation.
   func seed(fromHistory turns: [CopilotStoredTurn]) {
     for turn in turns {
-      for entity in turn.entities ?? [] {
-        if entity.kind == .list, entity.viewerState?.isCuratedList != true { continue }
-        var sanitized = entity
-        if sanitized.moderationLabels?.isEmpty == false {
-          sanitized.thumbnailURL = nil
-        }
-        let assignedRef: String? = sanitized.kind == .post ? postRefs.ref(for: sanitized.id) : nil
-        _ = store(sanitized, assignedRef: assignedRef)
+      seed(entities: turn.entities ?? [])
+    }
+  }
+
+  /// Seeds verified Petrel entities (e.g., from conversation history or a PCC safety-fallback handoff).
+  func seed(entities: [CopilotEntity]) {
+    for entity in entities {
+      if entity.kind == .list, entity.viewerState?.isCuratedList != true { continue }
+      var sanitized = entity
+      if sanitized.moderationLabels?.isEmpty == false {
+        sanitized.thumbnailURL = nil
       }
+      let assignedRef: String? = sanitized.kind == .post ? postRefs.ref(for: sanitized.id) : nil
+      _ = store(sanitized, assignedRef: assignedRef)
     }
   }
 

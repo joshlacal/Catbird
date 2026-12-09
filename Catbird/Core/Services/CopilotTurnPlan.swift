@@ -304,6 +304,10 @@ struct CopilotTurnPlan: Equatable, Sendable {
       return .feedOverview
     case .topic:
       return .catchUp
+    case .search(let query):
+      if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isBareGreeting(command) {
+        return .catchUp
+      }
     case .notifications, .bookmarks:
       return .personalCatchUp
     default:
@@ -343,6 +347,10 @@ struct CopilotTurnPlan: Equatable, Sendable {
         preferred += [.getTimeline, .getTrends, .searchPosts, .fetchThread]
       } else if case .feed(let uri, _) = context, uri == nil {
         preferred += [.getTimeline, .getTrends, .searchPosts, .fetchThread]
+      } else if case .search(let query) = context,
+                !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                !matches(command, #"\b(?:catch me up|trending|what'?s trending|what did i miss|today on bluesky)\b"#) {
+        preferred += [.searchPosts, .searchProfiles, .fetchThread, .getTrends]
       } else {
         preferred += [.getTrends, .searchPosts, .fetchThread]
       }
@@ -380,7 +388,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
       case .post, .thread: preferred += [.fetchThread, .getQuotes, .getProfile]
       case .profile: preferred += [.getProfile, .getAuthorPosts]
       case .feed: preferred += [.getFeedPosts, .searchFeeds]
-      case .general: preferred += [.getTimeline, .searchPosts, .getTrends, .getNotifications, .getBookmarks, .searchProfiles]
+      case .general: preferred += [.searchPosts, .searchProfiles, .getTrends, .getTimeline, .getNotifications, .getBookmarks]
       default: preferred += [.searchPosts, .searchProfiles, .findGroups, .getTrends]
       }
     }
@@ -434,6 +442,10 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
   private static func matches(_ value: String, _ pattern: String) -> Bool {
     value.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  private static func isBareGreeting(_ command: String) -> Bool {
+    matches(command, #"^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)[!.,?]*$"#)
   }
 
   private static func threadAnchor(command: String, context: CopilotContext) -> String? {
@@ -609,18 +621,27 @@ struct CopilotTurnPlan: Equatable, Sendable {
         "hide": "hidePost", "unhide": "unhidePost", "report": "reportPost", "delete": "deletePost"
       ])
     case .profile(_, let handle, _):
-      return action(command, targets: [
-        "this", "them", "this profile", "this account", "this user", "this person", "this author",
-        "@" + normalized(handle)
+      let normalizedHandle = normalized(handle)
+      let actorActions = action(command, targets: [
+        "this", "them", "him", "her", "this profile", "this account", "this user", "this person",
+        "this author", "this guy", "this creator", "@" + normalizedHandle, normalizedHandle
       ], verbs: [
         "follow": "followActor", "unfollow": "unfollowActor", "mute": "muteActor",
         "unmute": "unmuteActor", "block": "blockActor", "unblock": "unblockActor",
         "report": "reportActor"
-      ])
+      ], allowsTemporaryMuteDuration: true)
+      if !actorActions.isEmpty {
+        return actorActions
+      }
+      if smartFiltersEnabled,
+         isDirectProfileSmartFilterRequest(command, attachedHandle: normalizedHandle) {
+        return ["createSmartFilter"]
+      }
+      return []
     case .thread:
       return action(command, targets: ["this", "it", "this thread", "the thread", "this conversation"], verbs: [
         "mute": "muteThread", "unmute": "unmuteThread"
-      ])
+      ], allowsTemporaryMuteDuration: true)
     case .feed(let uri?, _) where !uri.isEmpty:
       return action(command, targets: ["this", "it", "this feed", "the feed"], verbs: [
         "save": "saveFeed", "unsave": "unsaveFeed", "pin": "pinFeed", "unpin": "unpinFeed"
@@ -647,7 +668,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
       "report": "reportActor"
     ]
     for (verb, token) in actorVerbs {
-      if plain == "\(verb) @\(handle)" {
+      let candidate = verb == "mute" ? stripTemporaryMuteModifier(from: plain) : plain
+      if candidate == "\(verb) @\(handle)" {
         return ActionAuthorization(
           actions: [token],
           targetScope: .discoveredAllowed,
@@ -972,14 +994,51 @@ struct CopilotTurnPlan: Equatable, Sendable {
     return true
   }
 
-  private static func action(_ command: String, targets: [String], verbs: [String: String]) -> Set<String> {
+  private static func action(
+    _ command: String,
+    targets: [String],
+    verbs: [String: String],
+    allowsTemporaryMuteDuration: Bool = false
+  ) -> Set<String> {
     // Exact simple requests keep quoted instructions, questions, different named
     // targets, and multi-action requests out of the proposal tool's authority.
     let plain = command.replacingOccurrences(of: #"(?:,? please)?[.!?]*$"#, with: "", options: .regularExpression)
     for (verb, token) in verbs {
-      if targets.contains(where: { plain == "\(verb) \($0)" }) { return [token] }
+      let candidate = (allowsTemporaryMuteDuration && verb == "mute")
+        ? stripTemporaryMuteModifier(from: plain)
+        : plain
+      if targets.contains(where: { candidate == "\(verb) \($0)" }) { return [token] }
     }
     return []
+  }
+
+  /// Strips safe, bounded temporary duration qualifiers on explicit mute requests
+  /// (e.g., "mute him for 5 minutes", "mute them temporarily", "temporarily mute this account").
+  private static func stripTemporaryMuteModifier(from plain: String) -> String {
+    var result = plain
+      .replacingOccurrences(of: #"^(?:temporarily|briefly)\s+"#, with: "", options: .regularExpression)
+    result = result.replacingOccurrences(
+      of: #"\s+(?:temporarily|briefly|for\s+(?:now|a\s+(?:bit|while|sec|second|min|minute|day|week|month|few\s+(?:seconds?|secs?|minutes?|mins?|hours?|days?))|an\s+hour|\d+\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w))|until\s+(?:later|tonight|tomorrow))$"#,
+      with: "",
+      options: .regularExpression
+    )
+    return result.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Authorizes natural-language per-account Smart Filter requests when viewing a profile
+  /// (e.g. "Hide his reposts", "Mute replies from this person", "Collapse angry posts from them").
+  private static func isDirectProfileSmartFilterRequest(_ command: String, attachedHandle: String) -> Bool {
+    let handles = extractLiteralHandles(in: command)
+    if let other = handles.first(where: { $0 != attachedHandle }), !other.isEmpty {
+      return false
+    }
+    guard matches(command, #"^(?:hide|collapse|mute|filter(?:\s+out)?)\s+"#) else { return false }
+    // Ensure a multi-action compound like "mute him and block him" never enters Smart Filter routing.
+    guard !matches(command, #"\b(?:block|unblock|follow|unfollow|report|delete)\b"#) else { return false }
+    return matches(
+      command,
+      #"\b(?:reposts?|replies|quote(?:\s+posts?)?|quotes|angry|anger|hostile|hostility|contempt|distress|sad|fear|insult\w*|conflict|fighting|sarcas\w*|solicit\w*|talking\s+about|posts?\s+about|discussion\s+of)\b"#
+    )
   }
 }
 

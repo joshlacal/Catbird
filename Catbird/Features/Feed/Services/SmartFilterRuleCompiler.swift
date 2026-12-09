@@ -44,7 +44,9 @@ enum SmartFilterRuleCompiler {
             roles = [.repostActor]
             kinds.insert(.repost)
         }
-        if normalized.contains("quote post") || normalized.contains("quotes from") {
+        if normalized.contains("quote post")
+            || normalized.contains("quotes from")
+            || normalized.range(of: #"\bquotes?\b"#, options: .regularExpression) != nil {
             kinds.insert(.quote)
         }
         if normalized.contains("repl") {
@@ -131,7 +133,13 @@ enum SmartFilterRuleCompiler {
             )
         }
 
-        if rule.actorRoles == [.repostActor] {
+        if rule.targetActorDID == rule.accountDID {
+            if rule.actorRoles == [.repostActor] {
+                lines.append(String(localized: "Applies to: Reposts from anyone in Home", comment: "Smart Filter Home-wide repost actor role description"))
+            } else {
+                lines.append(String(localized: "Applies to: Posts from any account in Home (excluding your own)", comment: "Smart Filter Home-wide actor role description"))
+            }
+        } else if rule.actorRoles == [.repostActor] {
             lines.append(String(localized: "Applies when: Reposted by this account", comment: "Smart Filter actor role description"))
         } else {
             lines.append(String(localized: "Applies when: Written by this account", comment: "Smart Filter actor role description"))
@@ -254,7 +262,10 @@ enum SmartFilterRuleCompiler {
         guard let marker = patterns.first(where: { lowered.contains($0) }),
               let range = lowered.range(of: marker) else { return nil }
         var topic = String(text[range.upperBound...])
-        for suffix in [" from this person", " from them", " by this person"] {
+        for suffix in [
+            " from this person", " from this account", " from this user", " from them",
+            " from him", " from her", " by this person", " by this account"
+        ] {
             if let suffixRange = topic.lowercased().range(of: suffix) {
                 topic = String(topic[..<suffixRange.lowerBound])
             }

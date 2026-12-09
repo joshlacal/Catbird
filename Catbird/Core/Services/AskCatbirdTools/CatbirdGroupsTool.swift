@@ -52,12 +52,14 @@ struct CatbirdGroupsTool: Tool {
     }
 
     let shown = Array(groups.prefix(limit))
-    let handles = await handlesByDID(shown.flatMap { $0.sampleAccountDids.prefix(3) })
+    let profilesByDID = await profilesByDID(shown.flatMap { $0.sampleAccountDids.prefix(5) })
     var lines = ["Catbird groups for \"\(topic)\":"]
     for group in shown {
       var line = "• \(ToolFormatter.sanitize(group.title, limit: 80)) (\(group.sceneTitle), \(group.eligibleCount) accounts)"
       line += "\n  \(ToolFormatter.sanitize(group.description, limit: 220))"
-      let examples = group.sampleAccountDids.prefix(3).compactMap { handles[$0.didString()] }
+      let hydrated = group.sampleAccountDids.prefix(5).compactMap { profilesByDID[$0.didString()] }
+      let ranked = CommunityMemberRelevanceClassifier.filterAndRankProfiles(hydrated, for: group)
+      let examples = ranked.prefix(3).map(\.handle)
       if !examples.isEmpty {
         line += "\n  For example: " + examples.map { "@\($0)" }.joined(separator: ", ")
       }
@@ -71,14 +73,24 @@ struct CatbirdGroupsTool: Tool {
     )
   }
 
-  private func handlesByDID(_ dids: [DID]) async -> [String: String] {
-    let actors = dids.compactMap { try? ATIdentifier(string: $0.didString()) }
+  private func profilesByDID(_ dids: [DID]) async -> [String: HydratedRecommendedProfile] {
+    var seen = Set<String>()
+    let unique = dids.filter { seen.insert($0.didString()).inserted }
+    let actors = unique.compactMap { try? ATIdentifier(string: $0.didString()) }
     guard !actors.isEmpty,
           let (code, output) = try? await context.client.app.bsky.actor.getProfiles(input: .init(actors: Array(actors.prefix(25)))),
           (200...299).contains(code), let profiles = output?.profiles else { return [:] }
-    var out: [String: String] = [:]
+    var out: [String: HydratedRecommendedProfile] = [:]
     for profile in profiles {
-      out[profile.did.didString()] = profile.handle.description
+      let did = profile.did.didString()
+      let display = (profile.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      out[did] = HydratedRecommendedProfile(
+        did: did,
+        handle: profile.handle.description,
+        displayName: display.isEmpty ? profile.handle.description : display,
+        bio: (profile.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+        followersCount: profile.followersCount
+      )
     }
     return out
   }
