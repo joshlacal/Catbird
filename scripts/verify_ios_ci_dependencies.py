@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / ".github/ci/ios-dependencies.json"
 RESOLVED = ROOT / "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
+LOCAL_PACKAGES = {"catbirdmacros": Path("Packages/CatbirdMacros")}
 
 
 def require(condition, message):
@@ -56,6 +57,12 @@ def checkouts(expected, reports):
     project = (ROOT / "Catbird.xcodeproj/project.pbxproj").read_text()
     paths = set(re.findall(r"relativePath = \.\./([^;]+);", project))
     require(paths == NAMES, f"Project sibling paths differ from the manifest: {paths}")
+    local_refs = set(re.findall(r'isa = XCLocalSwiftPackageReference;\s*relativePath = "?([^";]+)"?;', project))
+    expected_local_refs = {f"../{name}" for name in NAMES} | {str(rel) for rel in LOCAL_PACKAGES.values()}
+    require(local_refs == expected_local_refs, f"Project local package paths differ from expected set: {local_refs}")
+    for identity, rel in LOCAL_PACKAGES.items():
+        path = ROOT / rel
+        require(path.is_dir() and path.resolve() == path and (path / "Package.swift").is_file(), f"Missing or invalid in-repo package {identity}: {path}")
     checked = {}
     for name, package in expected["packages"].items():
         path = ROOT.parent / name
@@ -107,12 +114,15 @@ def resolved(expected, reports, packages):
             path = ROOT.parent / siblings[identity]
             require(package["kind"] == "fileSystem" and Path(package["location"]) == path, f"Wrong sibling resolution: {identity}")
             require(command("git", "-C", str(path), "rev-parse", "HEAD") == expected["packages"][siblings[identity]]["revision"], f"Sibling moved during resolution: {identity}")
+        elif identity in LOCAL_PACKAGES:
+            path = ROOT / LOCAL_PACKAGES[identity]
+            require(package["kind"] == "fileSystem" and Path(package["location"]) == path, f"Wrong in-repo package resolution: {identity}")
         else:
             require(identity in pins and package["kind"] == "remoteSourceControl", f"Unpinned dependency: {identity}")
             require(package["location"].removesuffix(".git") == pins[identity]["location"].removesuffix(".git"), f"Unexpected repository: {identity}")
             checkout = packages / "checkouts" / dependency["subpath"]
             require(command("git", "-C", str(checkout), "rev-parse", "HEAD") == pins[identity]["state"]["revision"], f"Wrong resolved revision: {identity}")
-    require(seen == set(pins) | set(siblings), "Resolved graph is incomplete")
+    require(seen == set(pins) | set(siblings) | set(LOCAL_PACKAGES), "Resolved graph is incomplete")
     ffi = [artifact for artifact in state["artifacts"] if artifact["packageRef"]["identity"] == "catbirdmlscore" and artifact["targetName"] == "CatbirdMLSFFI"]
     require(len(ffi) == 1, "Expected exactly one resolved MLS native artifact")
     require(ffi[0]["source"] == {"type": "remote", **expected["nativeArtifact"]}, "Resolved native artifact drifted")
