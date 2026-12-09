@@ -173,11 +173,11 @@
       }
     },
     {
-      "identity" : "swift-serialization",
+      "identity" : "swift-serialization-simd",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/joshlacal/swift-serialization.git",
+      "location" : "https://github.com/joshlacal/swift-serialization-simd.git",
       "state" : {
-        "revision" : "ad19e252f6ab7a2c37e7b8c3cc068e110d9c877a"
+        "revision" : "5bab2c4cb1590a2fd40a568d9114cdd4c4cbe05f"
       }
     },
     {
