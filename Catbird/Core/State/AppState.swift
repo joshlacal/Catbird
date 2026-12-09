@@ -1627,9 +1627,11 @@ final class AppState {
             mailboxEnrolled: { [weak coordinator] in
                 // I9: a failed or impossible check throws (→ `.checkFailed`,
                 // Create stops); only a successful read can say "not enrolled".
+                // `CatbirdMlsClient::open()` always populates a deterministic
+                // `mailboxSpaceUri`, so `archiveEstablished` is the authoritative check.
                 guard let coordinator else { throw CircleError.clientNotInitialized }
                 let status = try await coordinator.labyrinthStatus()
-                return !status.mailboxSpaceUri.isEmpty
+                return status.archiveEstablished
             }
         )
         return circleEncryptionCache.value(for: coordinator) { context }

@@ -1579,12 +1579,31 @@ final class ChatManager: StateInvalidationSubscriber {
   }
 
   /// Cached-first messageability check for list rows; `nil` means unknown.
+  /// Pass `forceRefresh: true` for interactive invite flows so a stale cached `false`
+  /// cannot permanently hide Send, and treat an existing 1:1 conversation as messageable.
   @MainActor
-  func canMessage(members: [String]) async -> Bool? {
-    if let cached = availabilityCache[Self.availabilityKey(for: members)] {
+  func canMessage(members: [String], forceRefresh: Bool = false) async -> Bool? {
+    let targetSet = Set(members.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+    if targetSet.count == 2 {
+      let hasExistingDirect = conversations.contains { convo in
+        guard !convo.isGroupConversation else { return false }
+        let convoDIDs = Set(convo.members.map { $0.did.didString().lowercased() })
+        return convoDIDs == targetSet
+      }
+      if hasExistingDirect {
+        availabilityCache[Self.availabilityKey(for: members)] = true
+        return true
+      }
+    }
+    if !forceRefresh, let cached = availabilityCache[Self.availabilityKey(for: members)] {
       return cached
     }
-    return await checkConversationAvailability(members: members).canChat
+    let result = await checkConversationAvailability(members: members)
+    if result.existingConvo != nil {
+      availabilityCache[Self.availabilityKey(for: members)] = true
+      return true
+    }
+    return result.canChat
   }
 
   private static func availabilityKey(for members: [String]) -> String {

@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import Foundation
 import Observation
 import OSLog
@@ -52,6 +53,39 @@ enum CircleManagementCopy {
   }
   static var encryptionUnavailableHint: String {
     String(localized: "Encrypted Circles need encrypted features turned on.", comment: "Hint explaining why encrypted Circles cannot be created or upgraded yet.")
+  }
+  static var archiveNotEnrolledHint: String {
+    String(
+      localized: "Set up Encrypted Chat Backups to create encrypted Circles. Until then, new Circles are created as standard private Circles.",
+      comment: "Hint explaining how to enable encrypted Circles when the account's encrypted backup archive is not established yet."
+    )
+  }
+  static var archiveNotEnrolledUpgradeHint: String {
+    String(
+      localized: "Set up Encrypted Chat Backups to upgrade this Circle to end-to-end encryption.",
+      comment: "Hint explaining how to enable encrypted Circle upgrades when the account's encrypted backup archive is not established yet."
+    )
+  }
+  static var setupEncryptedBackupsCTA: String {
+    String(localized: "Set Up Encrypted Backups", comment: "Button title opening Encrypted Chat Backups setup from the Circle create or settings screen.")
+  }
+  static var directoryIncompleteHint: String {
+    String(
+      localized: "Your encryption directory is still syncing across services. Try again in a moment, or open Encrypted Chat Backups to verify setup.",
+      comment: "Guidance shown when encrypted Circle member verification hits a DirectoryIncomplete error."
+    )
+  }
+
+  /// User-facing guidance explaining why encrypted Circles are unavailable for `availability`.
+  static func availabilityHint(for availability: CircleEncryptionAvailability, flow: CircleEligibilityFlow) -> String {
+    switch availability {
+    case .notEnrolled:
+      return flow == .upgrade ? archiveNotEnrolledUpgradeHint : archiveNotEnrolledHint
+    case .checkFailed:
+      return encryptionCheckFailed
+    case .noEncryptionContext, .serviceUnsupported, .available:
+      return encryptionUnavailableHint
+    }
   }
   static var consentNotAccepted: String {
     String(
@@ -194,6 +228,12 @@ final class CircleManagementViewModel {
   /// a dry run excluded (they are left out of an encrypted create).
   private(set) var createEncrypted = false
   private(set) var createIneligible: [(did: DID, reason: String)] = []
+  /// Failure from the pre-create eligibility check, if any (cleared on success
+  /// or when member selection changes).
+  private(set) var createEligibilityFailure: CircleEligibilityFailure?
+  /// Actionable detail when `createEligibilityFailure` matches a recoverable
+  /// directory-sync issue (e.g. `DirectoryIncomplete`).
+  private(set) var createEligibilityDetail: String?
   /// True while a history-toggle write is in flight (writes are serialized).
   private(set) var isWritingHistorySetting = false
   /// New Space of an unfinished upgrade (resumed by `upgradeToEncrypted`).
@@ -372,12 +412,17 @@ final class CircleManagementViewModel {
     }
     var createMembers = finalDIDs
     if availability.isAvailable && !finalDIDs.isEmpty {
-      switch await eligibleMembers(finalDIDs, flow: .create) {
+      let outcome = await checkEligibleMembers(finalDIDs, flow: .create)
+      switch outcome.eligibility {
       case .checkFailed(let failure):
+        createEligibilityFailure = failure
+        createEligibilityDetail = outcome.directoryIncomplete ? CircleManagementCopy.directoryIncompleteHint : nil
         let message = CircleManagementCopy.eligibilityFailure(failure, flow: .create)
         state = .failed(message: message)
         throw CircleError.invalidParameter(message)
       case .checked(let eligible, let ineligible):
+        createEligibilityFailure = nil
+        createEligibilityDetail = nil
         createMembers = eligible
         createIneligible = ineligible
       }
@@ -733,25 +778,46 @@ final class CircleManagementViewModel {
 
   private static let eligibilityLogger = Logger(subsystem: "blue.catbird", category: "CircleEligibility")
 
+  /// Identifies a `DirectoryIncomplete` unavailability error surfaced from Rust
+  /// FFI (`CircleCryptoError.unavailable`), used to show clearer sync guidance
+  /// without altering `CircleEligibilityFailure`'s type-only classification.
+  nonisolated static func isDirectoryIncompleteError(_ error: any Error) -> Bool {
+    guard case CircleCryptoError.unavailable(let message) = error else { return false }
+    let lower = message.lowercased()
+    return lower.contains("directory") && lower.contains("incomplete")
+  }
+
   /// Dry-run wrap (nothing written). A failed check is `.checkFailed`, never
   /// "everyone ineligible". Every failure is logged: the UI copy is generic,
   /// so the log is the only place the underlying error survives.
   func eligibleMembers(_ dids: [DID], flow: CircleEligibilityFlow) async -> CircleUpgradeEligibility {
+    await checkEligibleMembers(dids, flow: flow).eligibility
+  }
+
+  private func checkEligibleMembers(
+    _ dids: [DID],
+    flow: CircleEligibilityFlow
+  ) async -> (eligibility: CircleUpgradeEligibility, directoryIncomplete: Bool) {
     do {
       let result = try await service.eligibility(circle: circle, dids: dids)
-      return .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) })
+      return (
+        .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) }),
+        false
+      )
     } catch {
       let failure = CircleEligibilityFailure(error)
+      let directoryIncomplete = Self.isDirectoryIncompleteError(error)
       Self.eligibilityLogger.error(
         """
         Circles: member check failed flow=\(flow.rawValue, privacy: .public) \
         class=\(failure.rawValue, privacy: .public) \
         type=\(String(describing: type(of: error)), privacy: .public) \
         members=\(dids.count, privacy: .public) \
+        directoryIncomplete=\(directoryIncomplete, privacy: .public) \
         error=\(String(describing: error), privacy: .private)
         """
       )
-      return .checkFailed(failure)
+      return (.checkFailed(failure), directoryIncomplete)
     }
   }
 
@@ -768,13 +834,23 @@ final class CircleManagementViewModel {
     let availability = await service.encryptionAvailability()
     encryptionAvailability = availability
     createEncrypted = availability.isAvailable
-    guard availability.isAvailable, !memberDIDs.isEmpty,
-          case .checked(_, let ineligible) = await eligibleMembers(memberDIDs, flow: .create)
-    else {
+    createEligibilityFailure = nil
+    createEligibilityDetail = nil
+    guard availability.isAvailable, !memberDIDs.isEmpty else {
       createIneligible = []
       return
     }
-    createIneligible = ineligible
+    let outcome = await checkEligibleMembers(memberDIDs, flow: .create)
+    switch outcome.eligibility {
+    case .checked(_, let ineligible):
+      createIneligible = ineligible
+    case .checkFailed(let failure):
+      createIneligible = []
+      createEligibilityFailure = failure
+      if outcome.directoryIncomplete {
+        createEligibilityDetail = CircleManagementCopy.directoryIncompleteHint
+      }
+    }
   }
 
   /// D17 upgrade (owner, plaintext Circle), resuming an unfinished one if any:
