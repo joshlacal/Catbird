@@ -46,7 +46,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$simulator_id" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/mls-tests.xcresult" \
             -only-testing:CatbirdTests/MLSSendBlockingTests \
@@ -75,7 +75,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEBUG_INFORMATION_FORMAT=dwarf \
             | tee validation/device-build.log
           python3 scripts/verify_mls_published_dependencies.py resolved

@@ -197,7 +197,7 @@ jobs:
             -resultBundlePath "$VALIDATION_DIR/keychain-tests.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -jobs 3 \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdTests/KeychainAccessGroupPrefixCacheTests \

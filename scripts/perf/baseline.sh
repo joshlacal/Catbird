@@ -118,6 +118,7 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     -configuration Release \
     -destination "id=$DEVICE_UDID" \
     -derivedDataPath "$DERIVED_DATA" \
+    -skipMacroValidation \
     ENABLE_CODE_COVERAGE=NO \
     CLANG_COVERAGE_MAPPING=NO \
     CLANG_ENABLE_CODE_COVERAGE=NO \

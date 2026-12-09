@@ -165,7 +165,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -jobs 3 \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \
@@ -189,7 +189,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier1-snapshots.xcresult" \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdTests/DesignConsistencySnapshotTests \
@@ -219,7 +219,7 @@ jobs:
             -destination "${{ steps.sim.outputs.destination }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -resultBundlePath "$VISUAL_QA_DIR/logs/tier2-catalog-ui.xcresult" \
             -parallel-testing-enabled NO \
             -only-testing:CatbirdUITests/CatbirdDesignCatalogUITests \
