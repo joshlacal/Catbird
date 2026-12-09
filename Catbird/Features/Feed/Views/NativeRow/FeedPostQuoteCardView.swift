@@ -337,7 +337,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     onSelectQuotedImage = nil
     onShowAltText = nil
     onOpenLink = nil
-    avatarView.prepareForReuse()
+    avatarView.prepareForCellReuse()
     if let imagesView, !imagesView.isHidden {
       imagesView.prepareForReuse()
       imagesView.isHidden = true
@@ -350,6 +350,12 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     lastHasNestedMedia = false
     lastHasNestedExternal = false
     accessibilityElements = nil
+  }
+
+  func clearImages() {
+    avatarView.prepareForReuse()
+    imagesView?.clearImages()
+    externalView?.clearImages()
   }
 
   private func ensureAutomationBadgeView() -> UIImageView {

@@ -323,7 +323,7 @@ final class FeedPostParentSectionView: UIView {
       hasShadowObservation = false
       shadowObservation.replace(with: nil)
     }
-    avatarView.prepareForReuse()
+    avatarView.prepareForCellReuse()
     if let indicator = replyIndicatorView, !indicator.isHidden {
       indicator.prepareForReuse()
       indicator.isHidden = true
@@ -367,6 +367,11 @@ final class FeedPostParentSectionView: UIView {
 
   func clearContent() {
     textView.attributedText = nil
+    avatarView.prepareForReuse()
+    imageGridView?.clearImages()
+    externalEmbedView?.clearImages()
+    quoteCardView?.clearImages()
+    videoEmbedView?.clearImages()
   }
 
   override func layoutSubviews() {

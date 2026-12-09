@@ -113,7 +113,7 @@ final class FeedPostImageGridView: UIView {
         )
       } else {
         if !slot.isHidden {
-          slot.prepareForReuse()
+          slot.prepareForReuse(clearImage: true)
           slot.isHidden = true
         }
       }
@@ -133,8 +133,15 @@ final class FeedPostImageGridView: UIView {
     activeCount = 0
     for index in 0..<min(previousCount, slots.count) {
       let slot = slots[index]
-      slot.prepareForReuse()
+      slot.prepareForReuse(clearImage: false)
       if !slot.isHidden { slot.isHidden = true }
+    }
+  }
+
+  /// Releases decoded image references for an unconfigured reused cell (`clearContent()`).
+  func clearImages() {
+    for slot in slots {
+      slot.prepareForReuse(clearImage: true)
     }
   }
 
@@ -355,13 +362,13 @@ final class FeedPostImageGridView: UIView {
       if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }
     }
 
-    func prepareForReuse() {
+    func prepareForReuse(clearImage: Bool = false) {
       if let task {
         task.cancel()
         self.task = nil
       }
       requestToken &+= 1
-      if imageView.image != nil { imageView.image = nil }
+      if clearImage, imageView.image != nil { imageView.image = nil }
       if let errorGlyph, !errorGlyph.isHidden { errorGlyph.isHidden = true }
       if let altButton, !altButton.isHidden { altButton.isHidden = true }
       isConfigured = false

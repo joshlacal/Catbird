@@ -277,13 +277,17 @@ final class FeedPostExternalEmbedView: UIView {
     currentLayout = nil
     onOpenLink = nil
     linkPreviewBrowser = nil
-    if thumbnailImageView.image != nil {
-      thumbnailImageView.image = nil
-    }
     a11yTitle = nil
     a11yDescription = nil
     a11yAuthority = nil
     cachedAccessibilityLabel = nil
+  }
+
+  /// Releases decoded thumbnail references for an unconfigured reused cell (`clearContent()`).
+  func clearImages() {
+    if thumbnailImageView.image != nil {
+      thumbnailImageView.image = nil
+    }
   }
 
   private func applyBorderColor() {

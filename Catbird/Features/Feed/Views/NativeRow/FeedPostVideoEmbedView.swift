@@ -267,7 +267,6 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     }
     posterToken &+= 1
     detachPlayer(preserveIfEngaged: true)
-    if posterImageView.image != nil { posterImageView.image = nil }
     if let muteButton, !muteButton.isHidden { muteButton.isHidden = true }
     if let playOverlayView, !playOverlayView.isHidden { playOverlayView.isHidden = true }
     if let gifBadgeLabel, !gifBadgeLabel.isHidden { gifBadgeLabel.isHidden = true }
@@ -276,6 +275,11 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     videoModel = nil
     onOpenFullscreenVideo = nil
     appSettingsRef = nil
+  }
+
+  /// Releases decoded poster references for an unconfigured reused cell (`clearContent()`).
+  func clearImages() {
+    if posterImageView.image != nil { posterImageView.image = nil }
   }
 
   // MARK: - Layout

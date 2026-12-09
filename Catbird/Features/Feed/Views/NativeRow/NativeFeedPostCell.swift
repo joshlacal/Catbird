@@ -32,8 +32,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private let divider = UIView()
   /// Mirrors hosted `PostView`'s accessibility container frame (`post.<uri>`) when a repost
   /// banner or parent post sits above the main post, so VoiceOver and UI tests observe the exact
-  /// `PostView` bounds.
-  private let postAccessibilityContainer = UIView()
+  /// `PostView` bounds. Allocated lazily so standard posts avoid an unused view/layer during
+  /// cell init and `prepareForReuse()`.
+  private var postAccessibilityContainer: UIView?
   private var repostBannerView: FeedPostRepostBannerView?
   private var replyIndicatorView: FeedPostReplyIndicatorView?
   private var parentSectionView: FeedPostParentSectionView?
@@ -246,11 +247,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     directionalLayoutMargins = .zero
     backgroundConfiguration = .clear()
     selectedBackgroundView = nil
-    for view in [postAccessibilityContainer, avatarView, headerView, textView, actionBar, optionsGlyph, optionsButton, divider] as [UIView] {
+    for view in [avatarView, headerView, textView, actionBar, optionsGlyph, optionsButton, divider] as [UIView] {
       contentView.addSubview(view)
     }
-    postAccessibilityContainer.isUserInteractionEnabled = false
-    postAccessibilityContainer.isHidden = true
     optionsGlyph.contentMode = .center
     textView.accessibilityIdentifier = Self.textAccessibilityIdentifier
     // The hosted row draws the glyph in the environment's font, the system body style.
@@ -443,36 +442,38 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     let shapeChanged = shape != lastAccessibilityShape
 
     if let activeParentSection {
-      if postAccessibilityContainer.frame != content.layout.postContainerFrame {
-        postAccessibilityContainer.frame = content.layout.postContainerFrame
+      let container = ensurePostAccessibilityContainer()
+      if container.frame != content.layout.postContainerFrame {
+        container.frame = content.layout.postContainerFrame
       }
-      postAccessibilityContainer.accessibilityIdentifier = postIdentifier
-      if postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = false }
+      container.accessibilityIdentifier = postIdentifier
+      if container.isHidden { container.isHidden = false }
       if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
       if shapeChanged {
-        postAccessibilityContainer.accessibilityElements = buildPostAccessibilityElements(
+        container.accessibilityElements = buildPostAccessibilityElements(
           replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
-        postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
-        contentView.accessibilityElements = [activeParentSection, postAccessibilityContainer]
+        container.accessibilityCustomActions = contentView.accessibilityCustomActions
+        contentView.accessibilityElements = [activeParentSection, container]
       }
     } else if let activeRepostBanner {
-      if postAccessibilityContainer.frame != content.layout.postContainerFrame {
-        postAccessibilityContainer.frame = content.layout.postContainerFrame
+      let container = ensurePostAccessibilityContainer()
+      if container.frame != content.layout.postContainerFrame {
+        container.frame = content.layout.postContainerFrame
       }
-      postAccessibilityContainer.accessibilityIdentifier = postIdentifier
-      if postAccessibilityContainer.isHidden { postAccessibilityContainer.isHidden = false }
+      container.accessibilityIdentifier = postIdentifier
+      if container.isHidden { container.isHidden = false }
       if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
       if shapeChanged {
-        postAccessibilityContainer.accessibilityElements = buildPostAccessibilityElements(
+        container.accessibilityElements = buildPostAccessibilityElements(
           replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
-        postAccessibilityContainer.accessibilityCustomActions = contentView.accessibilityCustomActions
-        contentView.accessibilityElements = [activeRepostBanner, postAccessibilityContainer]
+        container.accessibilityCustomActions = contentView.accessibilityCustomActions
+        contentView.accessibilityElements = [activeRepostBanner, container]
       }
     } else {
-      if !postAccessibilityContainer.isHidden {
-        postAccessibilityContainer.isHidden = true
-        postAccessibilityContainer.accessibilityIdentifier = nil
-        postAccessibilityContainer.accessibilityElements = nil
+      if let container = postAccessibilityContainer, !container.isHidden {
+        container.isHidden = true
+        container.accessibilityIdentifier = nil
+        container.accessibilityElements = nil
       }
       contentView.accessibilityIdentifier = postIdentifier
       if shapeChanged {
@@ -678,13 +679,23 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     return view
   }
 
+  private func ensurePostAccessibilityContainer() -> UIView {
+    if let postAccessibilityContainer { return postAccessibilityContainer }
+    let view = UIView()
+    view.isUserInteractionEnabled = false
+    view.isHidden = true
+    contentView.insertSubview(view, at: 0)
+    postAccessibilityContainer = view
+    return view
+  }
+
   private func ensureThreadLineView() -> UIView {
     if let threadLineView { return threadLineView }
     let view = UIView()
     view.backgroundColor = .systemGray4
     view.isUserInteractionEnabled = false
     view.isAccessibilityElement = false
-    contentView.insertSubview(view, belowSubview: postAccessibilityContainer)
+    contentView.insertSubview(view, at: 0)
     threadLineView = view
     return view
   }
@@ -758,7 +769,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       hasShadowObservation = false
       shadowObservation.replace(with: nil)
     }
-    avatarView.prepareForReuse()
+    avatarView.prepareForCellReuse()
     if let banner = repostBannerView, !banner.isHidden {
       banner.prepareForReuse()
       banner.isHidden = true
@@ -798,10 +809,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     if contentView.accessibilityIdentifier != nil {
       contentView.accessibilityIdentifier = nil
     }
-    if !postAccessibilityContainer.isHidden {
-      postAccessibilityContainer.isHidden = true
-      postAccessibilityContainer.accessibilityIdentifier = nil
-      postAccessibilityContainer.accessibilityElements = nil
+    if let container = postAccessibilityContainer, !container.isHidden {
+      container.isHidden = true
+      container.accessibilityIdentifier = nil
+      container.accessibilityElements = nil
       lastAccessibilityShape = nil
     }
     postBox = nil
@@ -823,6 +834,11 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// shows a post it no longer belongs to.
   func clearContent() {
     textView.attributedText = nil
+    avatarView.prepareForReuse()
+    imageGridView?.clearImages()
+    externalEmbedView?.clearImages()
+    quoteCardView?.clearImages()
+    videoEmbedView?.clearImages()
     parentSectionView?.clearContent()
   }
 
@@ -891,15 +907,15 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
          threadLineView.frame != lineFrame {
         threadLineView.frame = lineFrame
       }
-      if postAccessibilityContainer.frame != layout.postContainerFrame {
-        postAccessibilityContainer.frame = layout.postContainerFrame
+      if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
+        container.frame = layout.postContainerFrame
       }
     } else if let bannerFrame = layout.repostBannerFrame, let repostBannerView, !repostBannerView.isHidden {
       if repostBannerView.frame != bannerFrame {
         repostBannerView.frame = bannerFrame
       }
-      if postAccessibilityContainer.frame != layout.postContainerFrame {
-        postAccessibilityContainer.frame = layout.postContainerFrame
+      if let container = postAccessibilityContainer, container.frame != layout.postContainerFrame {
+        container.frame = layout.postContainerFrame
       }
     }
     if avatarView.frame != layout.avatarFrame { avatarView.frame = layout.avatarFrame }

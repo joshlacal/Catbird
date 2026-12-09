@@ -122,6 +122,9 @@ final class FeedPostAvatarView: UIView {
     if let placeholderGlyph, !placeholderGlyph.isHidden { placeholderGlyph.isHidden = true }
     let pipeline = ImageLoadingManager.shared.pipeline
     if let cached = pipeline.cache[request]?.image {
+      if imageView.backgroundColor !== Self.loadingBackground {
+        imageView.backgroundColor = Self.loadingBackground
+      }
       if imageView.image !== cached {
         imageView.image = cached
       }
@@ -145,6 +148,23 @@ final class FeedPostAvatarView: UIView {
 
   func prepareForReuse() {
     resetImage()
+    onTap = nil
+    deferredAccessibilityName = nil
+    cachedAccessibilityLabel = nil
+  }
+
+  /// Lightweight reuse reset for `NativeFeedPostCell` / `FeedPostParentSectionView` /
+  /// `FeedPostQuoteCardView`: cancels in-flight Nuke loads, invalidates the request token, and
+  /// drops closures without clearing `imageView.image = nil` (which triggers a redundant
+  /// `CALayer.contents` + `invalidateIntrinsicContentSize` cycle right before `configure` sets the
+  /// cached image). On a cache miss or `url == nil`, `configure` clears `imageView.image = nil`
+  /// synchronously before starting an async load so stale avatars never flash.
+  func prepareForCellReuse() {
+    if let task {
+      task.cancel()
+      self.task = nil
+    }
+    currentRequestToken &+= 1
     onTap = nil
     deferredAccessibilityName = nil
     cachedAccessibilityLabel = nil
