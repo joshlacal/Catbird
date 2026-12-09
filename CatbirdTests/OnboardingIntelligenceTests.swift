@@ -513,6 +513,9 @@ struct OnboardingIntelligenceTests {
   func explorerWarmStartPickBoostAndSearch() async throws {
     let mock = MockIntelligenceService()
     let vm = SceneOnboardingViewModel(service: mock, mode: .newAccountOnboarding)
+    // Keep the search deterministic: the default expander uses the on-device model when
+    // available, whose rewrites would overwrite `mock.lastSearchQuery`.
+    vm.queryExpander = { _ in [] }
 
     await vm.loadInitialCatalog()
     #expect(vm.totalCommunitiesCount == 1016)
