@@ -43,6 +43,7 @@ final class AutoPausingWKWebView: WKWebView {
 extension ExternalMediaWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
 
         // Configure for embedded content with better interactivity
         configuration.allowsInlineMediaPlayback = true
@@ -100,6 +101,7 @@ extension ExternalMediaWebView: UIViewRepresentable {
 extension ExternalMediaWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
 
         // Configure for embedded content
         // Note: Some iOS-specific properties don't exist on macOS
@@ -224,9 +226,11 @@ struct EmbeddedMediaWebView: View {
     let embedType: ExternalMediaType
     let shouldBlur: Bool
     private let youtubeHTML: String?
+    private let resolvedEmbedURL: URL?
+    private let isYouTubeEmbed: Bool
     @State private var isBlurred: Bool
-    @State private var isLoading = true
-    @State private var hasError = false
+    @State private var isLoading: Bool
+    @State private var hasError: Bool
     @State private var hasLoadedOnce = false
     @Environment(\.embedCornerRadius) private var embedCornerRadius
     
@@ -235,20 +239,27 @@ struct EmbeddedMediaWebView: View {
         self.embedType = embedType
         self.shouldBlur = shouldBlur
         self._isBlurred = State(initialValue: shouldBlur)
+        let embedURL = Self.buildEmbedURL(for: embedType)
+        self.resolvedEmbedURL = embedURL
         switch embedType {
         case .youtube(let videoId), .youtubeShorts(let videoId):
+            self.isYouTubeEmbed = true
             self.youtubeHTML = Self.youtubePlayerHTML(videoId: videoId)
         default:
+            self.isYouTubeEmbed = false
             self.youtubeHTML = nil
         }
+        let hasInvalidPayload = embedURL == nil || (self.isYouTubeEmbed && self.youtubeHTML == nil)
+        self._isLoading = State(initialValue: !hasInvalidPayload)
+        self._hasError = State(initialValue: hasInvalidPayload)
     }
     
     var body: some View {
         ZStack {
-            if hasError {
+            if hasError || resolvedEmbedURL == nil || (isYouTubeEmbed && youtubeHTML == nil) {
                 errorView
-            } else {
-                webViewContent
+            } else if let embedURL = resolvedEmbedURL {
+                webViewContent(embedURL: embedURL)
                     .blur(radius: isBlurred ? 60 : 0)
                     .overlay(
                         Group {
@@ -259,7 +270,7 @@ struct EmbeddedMediaWebView: View {
                     )
             }
             
-            if isLoading && !hasLoadedOnce {
+            if isLoading && !hasLoadedOnce && !hasError {
                 loadingView
             }
         }
@@ -267,7 +278,7 @@ struct EmbeddedMediaWebView: View {
         .catbirdClip(embedCornerRadius)
     }
     
-    private var webViewContent: some View {
+    private func webViewContent(embedURL: URL) -> some View {
         ExternalMediaWebView(
             url: embedURL,
             shouldBlur: shouldBlur,
@@ -284,13 +295,17 @@ struct EmbeddedMediaWebView: View {
     }
     
 
-    private static func youtubePlayerHTML(videoId: String) -> String {
-        """
+    static func youtubePlayerHTML(videoId: String) -> String? {
+        guard ExternalMediaType.isValidYouTubeVideoId(videoId) else {
+            return nil
+        }
+        return """
         <!DOCTYPE html>
         <html>
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://s.ytimg.com; style-src 'unsafe-inline'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; child-src https://www.youtube.com https://www.youtube-nocookie.com; img-src https://i.ytimg.com https://*.ytimg.com; base-uri 'none'; form-action 'none'; object-src 'none'">
         <style>
         *{margin:0;padding:0;box-sizing:border-box}
         html,body{width:100%;height:100%;overflow:hidden;background:#000}
@@ -299,14 +314,17 @@ struct EmbeddedMediaWebView: View {
         </style>
         </head>
         <body>
-        <div id="player"></div>
+        <div id="player" data-video-id="\(videoId)"></div>
         <script src="https://www.youtube.com/iframe_api"></script>
         <script>
         function onYouTubeIframeAPIReady(){
+          var playerEl=document.getElementById('player');
+          var videoId=playerEl?playerEl.dataset.videoId:'';
+          if(!/^[A-Za-z0-9_-]{11}$/.test(videoId)){return;}
           new YT.Player('player',{
             width:'100%',
             height:'100%',
-            videoId:'\(videoId)',
+            videoId:videoId,
             playerVars:{
               playsinline:1,
               autoplay:0,
@@ -330,40 +348,123 @@ struct EmbeddedMediaWebView: View {
         """
     }
 
-    private var embedURL: URL {
+    private var embedURL: URL? {
+        Self.buildEmbedURL(for: embedType)
+    }
+
+    static func buildEmbedURL(for embedType: ExternalMediaType) -> URL? {
         switch embedType {
-        case .youtube(let videoId):
-            return URL(string: "https://youtube.catbird.blue?v=\(videoId)&autoplay=0&playsinline=1")!
-        case .youtubeShorts(let videoId):
-            return URL(string: "https://youtube.catbird.blue?v=\(videoId)&autoplay=0&playsinline=1")!
+        case .youtube(let videoId), .youtubeShorts(let videoId):
+            guard ExternalMediaType.isValidYouTubeVideoId(videoId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "youtube.catbird.blue"
+            components.queryItems = [
+                URLQueryItem(name: "v", value: videoId),
+                URLQueryItem(name: "autoplay", value: "0"),
+                URLQueryItem(name: "playsinline", value: "1")
+            ]
+            return components.url
         case .vimeo(let videoId):
-            return URL(string: "https://player.vimeo.com/video/\(videoId)")!
+            guard ExternalMediaType.isValidVimeoVideoId(videoId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "player.vimeo.com"
+            components.path = "/video/\(videoId)"
+            return components.url
         case .twitch(let channelOrVideo):
-            if channelOrVideo.contains("videos/") {
-                let videoId = channelOrVideo.replacingOccurrences(of: "videos/", with: "")
-                return URL(string: "https://player.twitch.tv/?video=\(videoId)&parent=catbird.app")!
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "player.twitch.tv"
+            components.path = "/"
+            if channelOrVideo.hasPrefix("videos/") {
+                let videoId = String(channelOrVideo.dropFirst("videos/".count))
+                guard ExternalMediaType.isValidTwitchVideoId(videoId) else { return nil }
+                components.queryItems = [
+                    URLQueryItem(name: "video", value: videoId),
+                    URLQueryItem(name: "parent", value: "catbird.app")
+                ]
             } else {
-                return URL(string: "https://player.twitch.tv/?channel=\(channelOrVideo)&parent=catbird.app")!
+                guard ExternalMediaType.isValidTwitchChannel(channelOrVideo) else { return nil }
+                components.queryItems = [
+                    URLQueryItem(name: "channel", value: channelOrVideo),
+                    URLQueryItem(name: "parent", value: "catbird.app")
+                ]
             }
+            return components.url
         case .spotify(let contentType, let contentId):
-            return URL(string: "https://open.spotify.com/embed/\(contentType.rawValue)/\(contentId)")!
+            guard ExternalMediaType.isValidSpotifyContentId(contentId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "open.spotify.com"
+            components.path = "/embed/\(contentType.rawValue)/\(contentId)"
+            return components.url
         case .appleMusic(let contentType, let contentId):
+            guard ExternalMediaType.isValidAppleMusicContentId(contentId) else { return nil }
             // Apple Music uses MusicKit embeds
-            return URL(string: "https://embed.music.apple.com/\(contentType.rawValue)/\(contentId)")!
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "embed.music.apple.com"
+            components.path = "/\(contentType.rawValue)/\(contentId)"
+            return components.url
         case .soundcloud(let trackUrl):
-            let encodedUrl = trackUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            return URL(string: "https://w.soundcloud.com/player/?url=\(encodedUrl)&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false")!
+            guard let parsed = URL(string: trackUrl),
+                  ExternalMediaType.isAllowedWebMediaURL(parsed, matchingDomain: "soundcloud.com") else {
+                return nil
+            }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "w.soundcloud.com"
+            components.path = "/player/"
+            components.queryItems = [
+                URLQueryItem(name: "url", value: parsed.absoluteString),
+                URLQueryItem(name: "auto_play", value: "false"),
+                URLQueryItem(name: "hide_related", value: "true"),
+                URLQueryItem(name: "show_comments", value: "false"),
+                URLQueryItem(name: "show_user", value: "true"),
+                URLQueryItem(name: "show_reposts", value: "false")
+            ]
+            return components.url
         case .giphy(let gifId):
-            return URL(string: "https://giphy.com/embed/\(gifId)")!
+            guard ExternalMediaType.isValidGiphyId(gifId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "giphy.com"
+            components.path = "/embed/\(gifId)"
+            return components.url
         case .tenor(let gifId):
-            return URL(string: "https://tenor.com/embed/\(gifId)")!
+            guard ExternalMediaType.isValidTenorId(gifId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "tenor.com"
+            components.path = "/embed/\(gifId)"
+            return components.url
         case .flickr(let photoId):
-            return URL(string: "https://live.staticflickr.com/embed/\(photoId)")!
+            guard ExternalMediaType.isValidFlickrId(photoId) else { return nil }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "live.staticflickr.com"
+            components.path = "/embed/\(photoId)"
+            return components.url
         case .bandcamp(let trackOrAlbumUrl):
-            let encodedUrl = trackOrAlbumUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            return URL(string: "https://bandcamp.com/EmbeddedPlayer/url=\(encodedUrl)/size=large/bgcol=ffffff/linkcol=0687f5/tracklist=false/artwork=small/transparent=true/") ?? URL(string: "https://bandcamp.com/EmbeddedPlayer/url=\(encodedUrl)")!
+            guard let parsed = URL(string: trackOrAlbumUrl),
+                  ExternalMediaType.isAllowedWebMediaURL(parsed, matchingDomain: "bandcamp.com"),
+                  let encodedUrl = parsed.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.bandcampPathSegmentAllowed) else {
+                return nil
+            }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "bandcamp.com"
+            components.percentEncodedPath = "/EmbeddedPlayer/url=\(encodedUrl)/size=large/bgcol=ffffff/linkcol=0687f5/tracklist=false/artwork=small/transparent=true/"
+            return components.url
         }
     }
+
+    private static let bandcampPathSegmentAllowed: CharacterSet = {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return allowed
+    }()
     
     private var embedHeight: CGFloat {
         switch embedType {
@@ -504,186 +605,307 @@ enum ExternalMediaType: Equatable {
         case song, album, playlist, artist
     }
     
+    static func hostMatches(_ host: String, domain: String) -> Bool {
+        host == domain || host.hasSuffix(".\(domain)")
+    }
+
+    static func isAllowedWebMediaURL(_ url: URL, matchingDomain domain: String? = nil) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        let raw = url.absoluteString
+        guard !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            return false
+        }
+        if let domain {
+            return hostMatches(host, domain: domain)
+        }
+        return true
+    }
+
+    static func isValidYouTubeVideoId(_ id: String) -> Bool {
+        guard id.count == 11 else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "_"
+                || scalar == "-"
+        }
+    }
+
+    static func isValidVimeoVideoId(_ id: String) -> Bool {
+        guard (4...20).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { $0 >= "0" && $0 <= "9" }
+    }
+
+    static func isValidTwitchVideoId(_ id: String) -> Bool {
+        guard (1...20).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { $0 >= "0" && $0 <= "9" }
+    }
+
+    static func isValidTwitchChannel(_ channel: String) -> Bool {
+        guard (1...32).contains(channel.count) else { return false }
+        return channel.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "_"
+        }
+    }
+
+    static func isValidSpotifyContentId(_ id: String) -> Bool {
+        guard (1...64).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+        }
+    }
+
+    static func isValidAppleMusicContentId(_ id: String) -> Bool {
+        guard (1...64).contains(id.count), !id.contains("..") else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "."
+                || scalar == "_"
+                || scalar == "-"
+        }
+    }
+
+    static func isValidGiphyId(_ id: String) -> Bool {
+        guard (4...64).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+        }
+    }
+
+    static func isValidTenorId(_ id: String) -> Bool {
+        guard (3...64).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "_"
+                || scalar == "-"
+        }
+    }
+
+    static func isValidFlickrId(_ id: String) -> Bool {
+        guard (3...32).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+        }
+    }
+
+    private static func pathSegments(from components: URLComponents) -> [String] {
+        components.path.split(separator: "/").map(String.init)
+    }
+
     static func detect(from url: URL) -> ExternalMediaType? {
-        let host = url.host?.lowercased() ?? ""
-        let path = url.path
-        
-        if host.contains("youtube.com") || host.contains("youtu.be") {
-            if let videoId = extractYouTubeVideoId(from: url) {
-                if path.contains("/shorts/") {
-                    return .youtubeShorts(videoId: videoId)
-                } else {
-                    return .youtube(videoId: videoId)
-                }
+        guard isAllowedWebMediaURL(url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        let segments = pathSegments(from: components)
+
+        if hostMatches(host, domain: "youtube.com") || hostMatches(host, domain: "youtu.be") {
+            if let (videoId, isShorts) = extractYouTubeVideo(from: components, host: host, segments: segments) {
+                return isShorts ? .youtubeShorts(videoId: videoId) : .youtube(videoId: videoId)
             }
-        } else if host.contains("vimeo.com") {
-            if let videoId = extractVimeoVideoId(from: url) {
+        } else if hostMatches(host, domain: "vimeo.com") {
+            if let videoId = extractVimeoVideoId(from: segments) {
                 return .vimeo(videoId: videoId)
             }
-        } else if host.contains("twitch.tv") {
-            if let channelOrVideo = extractTwitchInfo(from: url) {
+        } else if hostMatches(host, domain: "twitch.tv") {
+            if let channelOrVideo = extractTwitchInfo(from: segments) {
                 return .twitch(channelOrVideo: channelOrVideo)
             }
-        } else if host.contains("spotify.com") {
-            if let (contentType, contentId) = extractSpotifyContent(from: url) {
+        } else if hostMatches(host, domain: "spotify.com") {
+            if let (contentType, contentId) = extractSpotifyContent(from: segments) {
                 return .spotify(contentType: contentType, contentId: contentId)
             }
-        } else if host.contains("music.apple.com") {
-            if let (contentType, contentId) = extractAppleMusicContent(from: url) {
+        } else if hostMatches(host, domain: "music.apple.com") {
+            if let (contentType, contentId) = extractAppleMusicContent(from: segments) {
                 return .appleMusic(contentType: contentType, contentId: contentId)
             }
-        } else if host.contains("soundcloud.com") {
+        } else if hostMatches(host, domain: "soundcloud.com") {
             return .soundcloud(trackUrl: url.absoluteString)
-        } else if host.contains("giphy.com") {
-            if let gifId = extractGiphyId(from: url) {
+        } else if hostMatches(host, domain: "giphy.com") {
+            if let gifId = extractGiphyId(from: segments) {
                 return .giphy(gifId: gifId)
             }
-        } else if host.contains("tenor.com") {
-            if let gifId = extractTenorId(from: url) {
+        } else if hostMatches(host, domain: "tenor.com") {
+            if let gifId = extractTenorId(from: host, segments: segments) {
                 return .tenor(gifId: gifId)
             }
-        } else if host.contains("flickr.com") {
-            if let photoId = extractFlickrId(from: url) {
+        } else if hostMatches(host, domain: "flickr.com") || hostMatches(host, domain: "flic.kr") {
+            if let photoId = extractFlickrId(from: host, segments: segments) {
                 return .flickr(photoId: photoId)
             }
-        } else if host.hasSuffix(".bandcamp.com") || host == "bandcamp.com" {
-            if path.contains("/album/") || path.contains("/track/") {
+        } else if hostMatches(host, domain: "bandcamp.com") {
+            if segments.contains("album") || segments.contains("track") {
                 return .bandcamp(url: url.absoluteString)
             }
         }
-        
+
         return nil
     }
-    
-    private static func extractYouTubeVideoId(from url: URL) -> String? {
-        let urlString = url.absoluteString
-        
-        // Standard YouTube URL
-        if let range = urlString.range(of: "v=") {
-            let startIndex = range.upperBound
-            let substring = urlString[startIndex...]
-            let endIndex = substring.firstIndex(of: "&") ?? substring.endIndex
-            return String(substring[..<endIndex])
-        }
-        
-        // YouTube Shorts URL
-        if let range = urlString.range(of: "/shorts/") {
-            let startIndex = range.upperBound
-            let substring = urlString[startIndex...]
-            let endIndex = substring.firstIndex(of: "?") ?? substring.endIndex
-            return String(substring[..<endIndex])
-        }
-        
-        // youtu.be URL
-        if url.host?.contains("youtu.be") == true {
-            return String(url.path.dropFirst()) // Remove leading slash
-        }
-        
-        return nil
-    }
-    
-    private static func extractVimeoVideoId(from url: URL) -> String? {
-        let pathComponents = url.pathComponents
-        for component in pathComponents {
-            if component.allSatisfy({ $0.isNumber }) && component.count > 3 {
-                return component
+
+    private static func extractYouTubeVideo(
+        from components: URLComponents,
+        host: String,
+        segments: [String]
+    ) -> (videoId: String, isShorts: Bool)? {
+        if hostMatches(host, domain: "youtu.be") {
+            guard segments.count == 1,
+                  let candidate = segments.first,
+                  isValidYouTubeVideoId(candidate) else {
+                return nil
             }
+            return (candidate, false)
+        }
+
+        if segments.count >= 2, segments[0] == "shorts" {
+            let candidate = segments[1]
+            guard isValidYouTubeVideoId(candidate) else { return nil }
+            return (candidate, true)
+        }
+
+        if let candidate = components.queryItems?.first(where: { $0.name == "v" })?.value,
+           isValidYouTubeVideoId(candidate) {
+            return (candidate, false)
+        }
+
+        return nil
+    }
+
+    private static func extractVimeoVideoId(from segments: [String]) -> String? {
+        for segment in segments where isValidVimeoVideoId(segment) {
+            return segment
         }
         return nil
     }
-    
-    private static func extractTwitchInfo(from url: URL) -> String? {
-        let path = url.path
-        if path.contains("/videos/") {
-            return path.replacingOccurrences(of: "/", with: "")
-        } else {
-            // Extract channel name
-            let pathComponents = url.pathComponents.filter { !$0.isEmpty && $0 != "/" }
-            return pathComponents.first
+
+    private static func extractTwitchInfo(from segments: [String]) -> String? {
+        if let videosIndex = segments.firstIndex(of: "videos"),
+           videosIndex + 1 < segments.count {
+            let videoId = segments[videosIndex + 1]
+            guard isValidTwitchVideoId(videoId) else { return nil }
+            return "videos/\(videoId)"
         }
+        if let channel = segments.first, isValidTwitchChannel(channel) {
+            return channel
+        }
+        return nil
     }
-    
-    private static func extractSpotifyContent(from url: URL) -> (SpotifyContentType, String)? {
-        let components = url.pathComponents
-        
-        for (index, component) in components.enumerated() {
-            if let contentType = SpotifyContentType(rawValue: component),
-               index + 1 < components.count {
-                let contentId = components[index + 1].split(separator: "?").first.map(String.init) ?? components[index + 1]
+
+    private static func extractSpotifyContent(from segments: [String]) -> (SpotifyContentType, String)? {
+        for (index, segment) in segments.enumerated() {
+            if let contentType = SpotifyContentType(rawValue: segment),
+               index + 1 < segments.count {
+                let contentId = segments[index + 1]
+                guard isValidSpotifyContentId(contentId) else { return nil }
                 return (contentType, contentId)
             }
         }
         return nil
     }
-    
-    private static func extractAppleMusicContent(from url: URL) -> (AppleMusicContentType, String)? {
-        let components = url.pathComponents
-        
+
+    private static func extractAppleMusicContent(from segments: [String]) -> (AppleMusicContentType, String)? {
         // Apple Music URLs: https://music.apple.com/us/song/song-name/id123456789
-        for (index, component) in components.enumerated() {
-            if let contentType = AppleMusicContentType(rawValue: component),
-               index + 2 < components.count {
-                let contentId = components[index + 2].replacingOccurrences(of: "id", with: "")
+        for (index, segment) in segments.enumerated() {
+            if let contentType = AppleMusicContentType(rawValue: segment),
+               index + 2 < segments.count {
+                let rawId = segments[index + 2]
+                let contentId = rawId.hasPrefix("id") ? String(rawId.dropFirst(2)) : rawId
+                guard isValidAppleMusicContentId(contentId) else { return nil }
                 return (contentType, contentId)
             }
         }
         return nil
     }
-    
-    private static func extractGiphyId(from url: URL) -> String? {
-        let path = url.path
-        
+
+    private static func extractGiphyId(from segments: [String]) -> String? {
         // GIPHY URLs: https://giphy.com/gifs/gif-name-ABC123
         // or https://media.giphy.com/media/ABC123/giphy.gif
-        if path.contains("/gifs/") {
-            let components = path.split(separator: "/")
-            return components.last?.split(separator: "-").last.map(String.init)
-        } else if path.contains("/media/") {
-            let components = path.split(separator: "/")
-            if let mediaIndex = components.firstIndex(of: "media"),
-               mediaIndex + 1 < components.count {
-                return String(components[mediaIndex + 1])
+        if let gifsIndex = segments.firstIndex(of: "gifs"),
+           gifsIndex + 1 < segments.count {
+            let slug = segments[gifsIndex + 1]
+            guard let candidate = slug.split(separator: "-").last.map(String.init),
+                  isValidGiphyId(candidate) else {
+                return nil
             }
+            return candidate
+        }
+        if let mediaIndex = segments.firstIndex(of: "media"),
+           mediaIndex + 1 < segments.count {
+            let candidate = segments[mediaIndex + 1]
+            guard isValidGiphyId(candidate) else { return nil }
+            return candidate
         }
         return nil
     }
-    
-    private static func extractTenorId(from url: URL) -> String? {
-        let path = url.path
-        
+
+    private static func extractTenorId(from host: String, segments: [String]) -> String? {
         // Tenor URLs: https://tenor.com/view/gif-name-123456789
         // or https://media.tenor.com/ABC123/video.mp4
-        if path.contains("/view/") {
-            let components = path.split(separator: "/")
-            return components.last?.split(separator: "-").last.map(String.init)
-        } else if path.contains("media.tenor.com") {
-            let components = path.split(separator: "/")
-            return components.first.map(String.init)
+        if let viewIndex = segments.firstIndex(of: "view"),
+           viewIndex + 1 < segments.count {
+            let slug = segments[viewIndex + 1]
+            guard let candidate = slug.split(separator: "-").last.map(String.init),
+                  isValidTenorId(candidate) else {
+                return nil
+            }
+            return candidate
+        }
+        if host == "media.tenor.com",
+           let candidate = segments.first,
+           isValidTenorId(candidate) {
+            return candidate
         }
         return nil
     }
-    
-    private static func extractFlickrId(from url: URL) -> String? {
-        let path = url.path
-        
+
+    private static func extractFlickrId(from host: String, segments: [String]) -> String? {
         // Flickr URLs: https://www.flickr.com/photos/username/123456789/
         // or https://flic.kr/p/ABC123
-        if path.contains("/photos/") {
-            let components = path.split(separator: "/")
-            if let photosIndex = components.firstIndex(of: "photos"),
-               photosIndex + 2 < components.count {
-                return String(components[photosIndex + 2])
+        if let photosIndex = segments.firstIndex(of: "photos"),
+           photosIndex + 2 < segments.count {
+            let candidate = segments[photosIndex + 2]
+            guard (4...24).contains(candidate.count),
+                  candidate.unicodeScalars.allSatisfy({ $0 >= "0" && $0 <= "9" }) else {
+                return nil
             }
-        } else if url.host?.contains("flic.kr") == true {
-            let components = path.split(separator: "/")
-            return components.last.map(String.init)
+            return candidate
+        }
+        if hostMatches(host, domain: "flic.kr"),
+           segments.count >= 2,
+           segments[0] == "p" {
+            let candidate = segments[1]
+            guard isValidFlickrId(candidate) else { return nil }
+            return candidate
         }
         return nil
     }
-    
+
     // Legacy method for compatibility
     private static func extractSpotifyTrackId(from url: URL) -> String? {
-        if let (contentType, contentId) = extractSpotifyContent(from: url),
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        if let (contentType, contentId) = extractSpotifyContent(from: pathSegments(from: components)),
            contentType == .track {
             return contentId
         }
