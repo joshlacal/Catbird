@@ -3,6 +3,104 @@ import SwiftData
 import Petrel
 import OSLog
 import CryptoKit
+import Darwin
+
+/// Sendable result returned after writing and hashing a CAR backup off `@MainActor`.
+struct BackupWriteResult: Sendable, Equatable {
+  let fileURL: URL
+  let fileSize: Int64
+  let sha256Hex: String
+}
+
+/// Specific verification failures reported by `BackupFileIOActor`.
+enum BackupVerificationFailure: Error, Equatable, Sendable {
+  case fileNotFound
+  case sizeMismatch(expected: Int64, actual: Int64)
+  case hashMismatch
+}
+
+/// Dedicated background actor owning all backup filesystem and CryptoKit operations
+/// so CAR writes, deletions, and chunked SHA-256 verification never block `@MainActor`.
+actor BackupFileIOActor {
+  static let defaultChunkSize = 256 * 1024 // 256 KiB
+
+  /// Reports whether the current execution is on the main thread (used by unit tests).
+  func isRunningOnMainThread() -> Bool {
+    pthread_main_np() != 0
+  }
+
+  /// Creates `directory` if needed, writes `data` atomically to `filename`,
+  /// and computes the lowercase hex SHA-256 digest off `@MainActor`.
+  func writeAndHashBackup(
+    data: Data,
+    toDirectory directory: URL,
+    filename: String
+  ) throws -> BackupWriteResult {
+    try Task.checkCancellation()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let fileURL = directory.appendingPathComponent(filename)
+    try data.write(to: fileURL, options: [.atomic])
+    try Task.checkCancellation()
+
+    let digest = SHA256.hash(data: data)
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return BackupWriteResult(
+      fileURL: fileURL,
+      fileSize: Int64(data.count),
+      sha256Hex: hex
+    )
+  }
+
+  /// Verifies file existence, byte size, and streaming SHA-256 digest in bounded chunks.
+  func verifyBackupFile(
+    at fileURL: URL,
+    expectedSize: Int64,
+    expectedHash: String,
+    chunkSize: Int = BackupFileIOActor.defaultChunkSize
+  ) throws {
+    try Task.checkCancellation()
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: fileURL.path) else {
+      throw BackupVerificationFailure.fileNotFound
+    }
+
+    let attributes = try fileManager.attributesOfItem(atPath: fileURL.path)
+    let actualSize = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+    guard actualSize == expectedSize else {
+      throw BackupVerificationFailure.sizeMismatch(expected: expectedSize, actual: actualSize)
+    }
+
+    let handle = try FileHandle(forReadingFrom: fileURL)
+    defer { try? handle.close() }
+
+    let effectiveChunkSize = max(1, chunkSize)
+    var hasher = SHA256()
+    while true {
+      try Task.checkCancellation()
+      guard let chunk = try handle.read(upToCount: effectiveChunkSize), !chunk.isEmpty else {
+        break
+      }
+      hasher.update(data: chunk)
+    }
+
+    let digest = hasher.finalize()
+    let actualHash = digest.map { String(format: "%02x", $0) }.joined()
+    guard actualHash == expectedHash else {
+      throw BackupVerificationFailure.hashMismatch
+    }
+  }
+
+  /// Removes a backup file on disk if it exists. Returns `true` when a file was deleted.
+  func removeBackupFile(at fileURL: URL) throws -> Bool {
+    try Task.checkCancellation()
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: fileURL.path) else {
+      return false
+    }
+    try fileManager.removeItem(at: fileURL)
+    return true
+  }
+}
 
 /// Manages local backup operations for user data.
 /// Initialized per-account with a specific userDID and ATProtoClient.
@@ -24,6 +122,9 @@ final class BackupManager {
 
   /// Actor for thread-safe backup record persistence
   private let backupActor: BackupModelActor
+
+  /// Background actor for CAR file writes, deletions, and streaming SHA-256 verification
+  private let fileIOActor = BackupFileIOActor()
 
   /// Optional repository parsing service for auto-parse after backup
   private weak var repositoryParsingService: RepositoryParsingService?
@@ -80,9 +181,14 @@ final class BackupManager {
   /// Checks configuration and performs an automatic backup if the interval has elapsed
   @MainActor
   func checkAndPerformAutoBackupIfNeeded(userHandle: String? = nil) async {
+    guard !isBackingUp else {
+      logger.debug("Skipping automatic backup check because a backup is already in progress")
+      return
+    }
     do {
       let config = try await getBackupConfiguration()
-      guard config.autoBackupEnabled,
+      guard !isBackingUp,
+            config.autoBackupEnabled,
             config.needsAutomaticBackup,
             config.canCreateNewBackup else {
         return
@@ -120,8 +226,7 @@ final class BackupManager {
   /// Deletes a backup record and its file
   func deleteBackup(_ record: BackupRecord) async throws {
     let fileURL = record.fullFileURL
-    if FileManager.default.fileExists(atPath: fileURL.path) {
-      try FileManager.default.removeItem(at: fileURL)
+    if try await fileIOActor.removeBackupFile(at: fileURL) {
       logger.debug("Deleted backup file: \(fileURL.path)")
     }
 
@@ -138,25 +243,28 @@ final class BackupManager {
     record.status = .verifying
 
     let fileURL = record.fullFileURL
-    guard FileManager.default.fileExists(atPath: fileURL.path) else {
+    let expectedSize = record.fileSize
+    let expectedHash = record.carDataHash
+
+    do {
+      try await fileIOActor.verifyBackupFile(
+        at: fileURL,
+        expectedSize: expectedSize,
+        expectedHash: expectedHash
+      )
+    } catch BackupVerificationFailure.fileNotFound {
       record.status = .corrupted
+      record.isIntegrityValid = false
       record.errorMessage = "Backup file not found"
       throw BackupError.backupFileNotFound
-    }
-
-    let data = try Data(contentsOf: fileURL)
-
-    guard data.count == record.fileSize else {
+    } catch BackupVerificationFailure.sizeMismatch {
       record.status = .corrupted
+      record.isIntegrityValid = false
       record.errorMessage = "File size mismatch"
       throw BackupError.integrityCheckFailed
-    }
-
-    let hash = SHA256.hash(data: data)
-    let hashString = hash.compactMap { String(format: "%02x", $0) }.joined()
-
-    guard hashString == record.carDataHash else {
+    } catch BackupVerificationFailure.hashMismatch {
       record.status = .corrupted
+      record.isIntegrityValid = false
       record.errorMessage = "Hash verification failed"
       throw BackupError.integrityCheckFailed
     }
@@ -206,9 +314,7 @@ final class BackupManager {
     }
 
     do {
-      // Create backup directory if needed
       let backupsDir = getBackupsDirectory()
-      try FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true)
 
       backupProgress = 0.1
       backupStatusMessage = String(localized: "Fetching repository data...", comment: "Progress status while downloading repository CAR data.")
@@ -225,31 +331,28 @@ final class BackupManager {
       backupProgress = 0.5
       backupStatusMessage = String(localized: "Processing backup data...", comment: "Progress status while writing downloaded repository CAR file.")
 
-      // Generate filename
+      // Generate filename and write/hash CAR data off @MainActor
       let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
       let filename = "backup-\(userHandle)-\(timestamp).car"
-      let backupURL = backupsDir.appendingPathComponent(filename)
-
-      // Write CAR data to file
       let carData = data.data
-      try carData.write(to: backupURL)
+      let writeResult = try await fileIOActor.writeAndHashBackup(
+        data: carData,
+        toDirectory: backupsDir,
+        filename: filename
+      )
 
       backupProgress = 0.8
       backupStatusMessage = String(localized: "Creating backup record...", comment: "Progress status while saving backup metadata.")
-
-      // Calculate hash
-      let hash = SHA256.hash(data: carData)
-      let hashString = hash.compactMap { String(format: "%02x", $0) }.joined()
 
       // Create backup record
       let record = BackupRecord(
         userDID: userDID,
         userHandle: userHandle,
         filePath: "Backups/\(filename)",
-        fileSize: Int64(carData.count),
-        carDataHash: hashString,
+        fileSize: writeResult.fileSize,
+        carDataHash: writeResult.sha256Hex,
         status: .completed,
-        repositorySize: Int64(carData.count)
+        repositorySize: writeResult.fileSize
       )
 
       // Save via actor for thread safety

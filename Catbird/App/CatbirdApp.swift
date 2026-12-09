@@ -1807,7 +1807,9 @@ private extension CatbirdApp {
       return
     }
     if let backupManager = appState.backupManager {
-      await backupManager.checkAndPerformAutoBackupIfNeeded()
+      Task(priority: .utility) {
+        await backupManager.checkAndPerformAutoBackupIfNeeded()
+      }
     }
     logger.info("✅ [RESUME] MLS coordinator resumed and UI state refreshed")
   }

@@ -1,6 +1,8 @@
 import Testing
 import Foundation
 import SwiftData
+import CryptoKit
+import Petrel
 @testable import Catbird
 
 @Suite("Backup System Tests")
@@ -275,6 +277,140 @@ struct BackupManagerTests {
     #expect(BackupStatus.verified.color == "green")
     #expect(BackupStatus.failed.color == "red")
     #expect(BackupStatus.corrupted.color == "red")
+  }
+
+  // MARK: - BackupFileIOActor & Off-Main-Actor Tests (Stitch 97dfd7b9 / e81cb21f)
+
+  private func makeTempDirectory() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("catbird-backup-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  @Test("BackupFileIOActor executes off the main thread even when awaited from MainActor")
+  @MainActor
+  func testFileIOActorRunsOffMainThread() async {
+    let ioActor = BackupFileIOActor()
+    let ranOnMain = await ioActor.isRunningOnMainThread()
+    #expect(!ranOnMain)
+  }
+
+  @Test("BackupFileIOActor writes atomically and computes exact SHA-256 parity")
+  func testWriteAndHashParity() async throws {
+    let dir = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let payload = Data((0..<4096).map { UInt8($0 & 0xFF) })
+    let expectedHash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+    let ioActor = BackupFileIOActor()
+
+    let nestedDir = dir.appendingPathComponent("NestedBackups", isDirectory: true)
+    let result = try await ioActor.writeAndHashBackup(
+      data: payload,
+      toDirectory: nestedDir,
+      filename: "repo.car"
+    )
+
+    #expect(result.fileSize == Int64(payload.count))
+    #expect(result.sha256Hex == expectedHash)
+    #expect(result.fileURL == nestedDir.appendingPathComponent("repo.car"))
+    #expect(try Data(contentsOf: result.fileURL) == payload)
+  }
+
+  @Test("BackupFileIOActor verifies multi-chunk streaming SHA-256 and handles removeBackupFile")
+  func testMultiChunkStreamingVerificationAndRemoval() async throws {
+    let dir = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    // 10 KiB payload hashed with a 137-byte chunk size forces ~75 streaming read iterations.
+    let payload = Data((0..<10_240).map { UInt8(($0 * 31) & 0xFF) })
+    let ioActor = BackupFileIOActor()
+    let writeResult = try await ioActor.writeAndHashBackup(
+      data: payload,
+      toDirectory: dir,
+      filename: "stream.car"
+    )
+
+    try await ioActor.verifyBackupFile(
+      at: writeResult.fileURL,
+      expectedSize: writeResult.fileSize,
+      expectedHash: writeResult.sha256Hex,
+      chunkSize: 137
+    )
+
+    let deletedFirst = try await ioActor.removeBackupFile(at: writeResult.fileURL)
+    #expect(deletedFirst == true)
+    #expect(!FileManager.default.fileExists(atPath: writeResult.fileURL.path))
+
+    let deletedSecond = try await ioActor.removeBackupFile(at: writeResult.fileURL)
+    #expect(deletedSecond == false)
+  }
+
+  @Test("BackupFileIOActor reports missing file, size mismatch, and hash mismatch errors")
+  func testVerificationFailureModes() async throws {
+    let dir = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let ioActor = BackupFileIOActor()
+    let missingURL = dir.appendingPathComponent("does-not-exist.car")
+    await #expect(throws: BackupVerificationFailure.fileNotFound) {
+      try await ioActor.verifyBackupFile(at: missingURL, expectedSize: 16, expectedHash: "abc")
+    }
+
+    let payload = Data("backup-payload-contents".utf8)
+    let writeResult = try await ioActor.writeAndHashBackup(
+      data: payload,
+      toDirectory: dir,
+      filename: "mismatch.car"
+    )
+
+    await #expect(throws: BackupVerificationFailure.sizeMismatch(expected: 999, actual: Int64(payload.count))) {
+      try await ioActor.verifyBackupFile(
+        at: writeResult.fileURL,
+        expectedSize: 999,
+        expectedHash: writeResult.sha256Hex
+      )
+    }
+
+    await #expect(throws: BackupVerificationFailure.hashMismatch) {
+      try await ioActor.verifyBackupFile(
+        at: writeResult.fileURL,
+        expectedSize: writeResult.fileSize,
+        expectedHash: String(repeating: "0", count: 64),
+        chunkSize: 7
+      )
+    }
+  }
+
+  @Test("BackupManager re-entrant auto-backup guard exits early while isBackingUp is true")
+  @MainActor
+  func testReentrantAutoBackupGuard() async throws {
+    let schema = Schema([BackupRecord.self, BackupConfiguration.self])
+    let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    let container = try ModelContainer(for: schema, configurations: [config])
+    let client = await ATProtoClient(baseURL: try #require(URL(string: "https://backup-fixture.invalid")))
+    let manager = BackupManager(
+      userDID: "did:plc:backupguardtest",
+      client: client,
+      modelContainer: container
+    )
+
+    // Enable auto-backup in the in-memory store so an unguarded call would attempt performBackup().
+    let backupConfig = BackupConfiguration(
+      userDID: "did:plc:backupguardtest",
+      autoBackupEnabled: true,
+      lastAutoBackupDate: nil
+    )
+    try await manager.updateBackupConfiguration(backupConfig)
+
+    manager.isBackingUp = true
+    manager.backupStatusMessage = "Sentinel in-progress"
+    await manager.checkAndPerformAutoBackupIfNeeded(userHandle: "guard.bsky.social")
+
+    #expect(manager.isBackingUp == true)
+    #expect(manager.backupStatusMessage == "Sentinel in-progress")
+    #expect(manager.lastBackupError == nil)
   }
 
 }
