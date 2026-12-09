@@ -189,18 +189,91 @@ enum AskCatbirdMarkdown {
         attributed[run.range].link = nil
       }
     }
+    // Models wrap domains, URLs and @handles in backticks. In code style they read
+    // as a different typeface mid-sentence, so they render as ordinary prose.
+    var linkLikeCode: [Range<AttributedString.Index>] = []
+    for run in attributed.runs {
+      guard let intent = run.inlinePresentationIntent, intent.contains(.code),
+            isLinkLike(String(attributed[run.range].characters)) else { continue }
+      linkLikeCode.append(run.range)
+    }
+    for range in linkLikeCode {
+      let remaining = attributed[range].inlinePresentationIntent?.subtracting(.code)
+      attributed[range].inlinePresentationIntent = remaining?.isEmpty == false ? remaining : nil
+    }
     let plain = String(attributed.characters)
+    let whole = NSRange(plain.startIndex..., in: plain)
+    // An @handle opens the profile in Catbird, not the handle's web domain.
+    for match in handlePattern?.matches(in: plain, range: whole) ?? [] {
+      guard let range = Range(match.range, in: plain),
+            let destination = profileURL(forHandle: String(plain[range].dropFirst())) else { continue }
+      link(range, to: destination, in: &attributed, plain: plain)
+    }
     guard let detector = linkDetector else { return attributed }
-    for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+    for match in detector.matches(in: plain, range: whole) {
       guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
             let range = Range(match.range, in: plain),
-            let lower = AttributedString.Index(range.lowerBound, within: attributed),
-            let upper = AttributedString.Index(range.upperBound, within: attributed),
-            attributed[lower..<upper].runs.allSatisfy({ $0.link == nil }) else { continue }
-      attributed[lower..<upper].link = url
+            !isTruncated(plain, range: range),
+            range.lowerBound == plain.startIndex || plain[plain.index(before: range.lowerBound)] != "@" else { continue }
+      link(range, to: url, in: &attributed, plain: plain)
     }
     return attributed
   }
+
+  /// Links a range of the plain text unless part of it is already a link.
+  private static func link(
+    _ range: Range<String.Index>, to destination: URL, in attributed: inout AttributedString, plain: String
+  ) {
+    guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+          let upper = AttributedString.Index(range.upperBound, within: attributed),
+          attributed[lower..<upper].runs.allSatisfy({ $0.link == nil }) else { return }
+    attributed[lower..<upper].link = destination
+  }
+
+  /// Whether inline code holds only a web address, domain or @handle, optionally
+  /// cut short with an ellipsis, rather than code.
+  static func isLinkLike(_ text: String) -> Bool {
+    var candidate = text.trimmingCharacters(in: .whitespaces)
+    guard !candidate.isEmpty, !candidate.contains(where: \.isWhitespace) else { return false }
+    if candidate.hasPrefix("@") {
+      return profileURL(forHandle: String(candidate.dropFirst())) != nil
+    }
+    for ellipsis in ["...", "…"] where candidate.hasSuffix(ellipsis) {
+      candidate.removeLast(ellipsis.count)
+    }
+    while candidate.hasSuffix("/") { candidate.removeLast() }
+    guard !candidate.isEmpty, let detector = linkDetector else { return false }
+    let whole = NSRange(candidate.startIndex..., in: candidate)
+    return detector.matches(in: candidate, range: whole).contains { match in
+      match.range == whole && ["http", "https"].contains(match.url?.scheme?.lowercased() ?? "")
+    }
+  }
+
+  /// A link that runs into an ellipsis was cut short, so opening it would go to the wrong page.
+  private static func isTruncated(_ text: String, range: Range<String.Index>) -> Bool {
+    let matched = text[range]
+    let rest = text[range.upperBound...]
+    return matched.hasSuffix("…") || matched.hasSuffix("...") || rest.hasPrefix("…") || rest.hasPrefix("...")
+  }
+
+  /// The Bluesky profile for a handle such as `alice.bsky.social`, or nil when
+  /// the text is not a bare handle.
+  static func profileURL(forHandle handle: String) -> URL? {
+    let lowered = handle.lowercased()
+    let labels = lowered.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2,
+          labels.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") }),
+          labels.last?.first?.isLetter == true,
+          lowered.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "." || $0 == "-" }) else {
+      return nil
+    }
+    return URL(string: "https://bsky.app/profile/\(lowered)")
+  }
+
+  /// "@alice.bsky.social" not preceded by a word character, so email addresses don't match.
+  private static let handlePattern = try? NSRegularExpression(
+    pattern: "(?<![A-Za-z0-9_.@])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+  )
 
   private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
