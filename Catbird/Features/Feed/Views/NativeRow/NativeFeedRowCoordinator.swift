@@ -97,6 +97,7 @@ final class NativeFeedRowCoordinator {
       case .external: return .external
       case .quote, .recordWithMedia, .recordWithExternal: return .quote
       case .video, .recordWithVideo: return .video
+      case .galleryCarousel, .recordWithGallery: return .gallery
       }
     }
 
@@ -307,13 +308,16 @@ final class NativeFeedRowCoordinator {
       case video(NativeFeedRowEmbedContent.VideoContent)
       case recordWithVideo(video: NativeFeedRowEmbedContent.VideoContent, quote: PreparedQuote)
       case recordWithExternal(external: NativeFeedRowEmbedContent.ExternalContent, quote: PreparedQuote)
+      case galleryCarousel(NativeFeedRowEmbedContent.ImagesContent)
+      case recordWithGallery(gallery: NativeFeedRowEmbedContent.ImagesContent, quote: PreparedQuote)
 
       var quoteIndexedAt: Date? {
         switch self {
         case .quote(let quote), .recordWithMedia(_, let quote),
-             .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
+             .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+             .recordWithGallery(_, let quote):
           return quote.indexedAt
-        case .images, .external, .video:
+        case .images, .external, .video, .galleryCarousel:
           return nil
         }
       }
@@ -622,9 +626,10 @@ final class NativeFeedRowCoordinator {
       switch embed {
       case .video(let video), .recordWithVideo(let video, _):
         return video
-      case .quote(let quote), .recordWithMedia(_, let quote), .recordWithExternal(_, let quote):
+      case .quote(let quote), .recordWithMedia(_, let quote), .recordWithExternal(_, let quote),
+           .recordWithGallery(_, let quote):
         return quote.video
-      case .images, .external, nil:
+      case .images, .external, .galleryCarousel, nil:
         return nil
       }
     }
@@ -809,6 +814,16 @@ final class NativeFeedRowCoordinator {
         external: external,
         quote: Self.resolvedQuoteContent(
           quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
+    case .galleryCarousel(let gallery):
+      return .galleryCarousel(gallery)
+    case .recordWithGallery(let gallery, let quote):
+      let qTime = quoteTime ?? NativeFeedRowPreparation.RowTime(createdAt: quote.indexedAt)
+      let qTimeAttr = attributedTime(
+        qTime.text, in: &quoteTimeAttributedStrings, attributes: settings.quoteTimeHeaderAttributes)
+      return .recordWithGallery(
+        gallery: gallery,
+        quote: Self.resolvedQuoteContent(
+          quote, time: qTime, timeAttributedText: qTimeAttr, scale: settings.displayScale))
     }
   }
 
@@ -893,10 +908,17 @@ final class NativeFeedRowCoordinator {
     for row: Row, width: CGFloat, timeText: String, quoteTimeText: String? = nil,
     parentTimeText: String? = nil, parentQuoteTimeText: String? = nil, settings: Settings
   ) -> FeedRowLayoutInput {
-    let embedInput = row.embed.map { Self.embedLayoutInput($0, quoteTimeText: quoteTimeText) }
+    let carouselHeight = settings.maxContentWidth != nil
+      ? FeedPostGalleryCarouselView.regularCarouselHeight
+      : FeedPostGalleryCarouselView.compactCarouselHeight
+    let embedInput = row.embed.map {
+      Self.embedLayoutInput($0, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight)
+    }
     let parentInput = row.parentPost.map { parent -> FeedRowLayoutInput.ParentPostInput in
       let pTime = parentTimeText ?? shortTimeAgoString(from: parent.createdAt)
-      let pEmbed = parent.embed.map { Self.embedLayoutInput($0, quoteTimeText: parentQuoteTimeText) }
+      let pEmbed = parent.embed.map {
+        Self.embedLayoutInput($0, quoteTimeText: parentQuoteTimeText, carouselHeight: carouselHeight)
+      }
       return FeedRowLayoutInput.ParentPostInput(
         displayName: parent.displayName,
         handle: parent.handle,
@@ -948,7 +970,8 @@ final class NativeFeedRowCoordinator {
 
   private nonisolated static func embedLayoutInput(
     _ prepared: Row.PreparedEmbed,
-    quoteTimeText: String?
+    quoteTimeText: String?,
+    carouselHeight: CGFloat
   ) -> FeedRowEmbedLayoutInput {
     switch prepared {
     case .images(let images):
@@ -971,6 +994,12 @@ final class NativeFeedRowCoordinator {
     case .recordWithExternal(let external, let quote):
       return .recordWithExternal(
         external: externalLayoutInput(external),
+        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
+    case .galleryCarousel:
+      return .galleryCarousel(height: carouselHeight)
+    case .recordWithGallery(_, let quote):
+      return .recordWithGallery(
+        galleryHeight: carouselHeight,
         quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     }
   }
@@ -1760,6 +1789,18 @@ final class NativeFeedRowCoordinator {
       switch rwm.media {
       case .appBskyEmbedImagesView(let imagesView):
         return .recordWithMedia(media: prepareImages(imagesView), quote: preparedQuote)
+      case .appBskyEmbedGalleryView(let galleryView):
+        let mapped = prepareGalleryImages(galleryView)
+        guard !mapped.isEmpty else { return nil }
+        if mapped.count <= 4 {
+          let aspectRatio = ViewImageGridView.layoutAspectRatio(for: mapped)
+          return .recordWithMedia(
+            media: NativeFeedRowEmbedContent.ImagesContent(images: mapped, aspectRatio: aspectRatio),
+            quote: preparedQuote)
+        }
+        return .recordWithGallery(
+          gallery: NativeFeedRowEmbedContent.ImagesContent(images: mapped, aspectRatio: 1),
+          quote: preparedQuote)
       case .appBskyEmbedVideoView(let videoView):
         guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
         return .recordWithVideo(video: video, quote: preparedQuote)
@@ -1774,8 +1815,30 @@ final class NativeFeedRowCoordinator {
       guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
       return .video(video)
 
-    case .appBskyEmbedGalleryView, .unexpected:
+    case .appBskyEmbedGalleryView(let galleryView):
+      let mapped = prepareGalleryImages(galleryView)
+      guard !mapped.isEmpty else { return nil }
+      if mapped.count <= 4 {
+        let aspectRatio = ViewImageGridView.layoutAspectRatio(for: mapped)
+        return .images(NativeFeedRowEmbedContent.ImagesContent(images: mapped, aspectRatio: aspectRatio))
+      }
+      return .galleryCarousel(NativeFeedRowEmbedContent.ImagesContent(images: mapped, aspectRatio: 1))
+
+    case .unexpected:
       return nil
+    }
+  }
+
+  private nonisolated static func prepareGalleryImages(
+    _ galleryView: AppBskyEmbedGallery.View
+  ) -> [AppBskyEmbedImages.ViewImage] {
+    galleryView.items.compactMap { item in
+      guard case .appBskyEmbedGalleryViewImage(let img) = item else { return nil }
+      return AppBskyEmbedImages.ViewImage(
+        thumb: img.thumbnail,
+        fullsize: img.fullsize,
+        alt: img.alt,
+        aspectRatio: img.aspectRatio)
     }
   }
 
@@ -1906,6 +1969,12 @@ final class NativeFeedRowCoordinator {
       switch embeds[0] {
       case .appBskyEmbedImagesView(let imagesView) where !imagesView.images.isEmpty:
         nestedImages = prepareImages(imagesView)
+      case .appBskyEmbedGalleryView(let galleryView):
+        let mapped = prepareGalleryImages(galleryView)
+        if !mapped.isEmpty, mapped.count <= 4 {
+          nestedImages = NativeFeedRowEmbedContent.ImagesContent(
+            images: mapped, aspectRatio: ViewImageGridView.layoutAspectRatio(for: mapped))
+        }
       case .appBskyEmbedExternalView(let externalView):
         nestedExternal = prepareExternal(externalView.external, settings: settings)
       case .appBskyEmbedVideoView(let videoView):
@@ -1914,6 +1983,12 @@ final class NativeFeedRowCoordinator {
         switch nestedRWM.media {
         case .appBskyEmbedImagesView(let imagesView) where !imagesView.images.isEmpty:
           nestedImages = prepareImages(imagesView)
+        case .appBskyEmbedGalleryView(let galleryView):
+          let mapped = prepareGalleryImages(galleryView)
+          if !mapped.isEmpty, mapped.count <= 4 {
+            nestedImages = NativeFeedRowEmbedContent.ImagesContent(
+              images: mapped, aspectRatio: ViewImageGridView.layoutAspectRatio(for: mapped))
+          }
         case .appBskyEmbedExternalView(let externalView):
           nestedExternal = prepareExternal(externalView.external, settings: settings)
         case .appBskyEmbedVideoView(let videoView):
@@ -2081,8 +2156,25 @@ extension NativeFeedRowCoordinator {
             contentMode: .aspectFill))
         }
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
+      case (.galleryCarousel(let gallery), .galleryCarousel(let galleryFrame)):
+        appendGalleryCarouselRequests(gallery.images, height: galleryFrame.height)
+      case (.recordWithGallery(let gallery, let quote), .recordWithGallery(let galleryFrame, let quoteLayout)):
+        appendGalleryCarouselRequests(gallery.images, height: galleryFrame.height)
+        appendQuoteRequests(quote, quoteLayout: quoteLayout)
       default:
         break
+      }
+    }
+
+    func appendGalleryCarouselRequests(
+      _ images: [AppBskyEmbedImages.ViewImage], height: CGFloat
+    ) {
+      guard height > 0 else { return }
+      for image in images.prefix(4) {
+        guard let thumbURL = URL(string: image.thumb.uriString()) else { continue }
+        let width = FeedPostGalleryCarouselView.itemWidth(for: image, height: height)
+        let safeSize = CGSize(width: max(1, width), height: max(1, height))
+        appendIfUncached(ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: safeSize))
       }
     }
 

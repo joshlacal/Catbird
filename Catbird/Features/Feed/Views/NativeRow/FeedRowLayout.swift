@@ -14,6 +14,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case video(aspectRatio: CGFloat)
   case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
   case recordWithExternal(external: ExternalInput, quote: QuoteInput)
+  case galleryCarousel(height: CGFloat)
+  case recordWithGallery(galleryHeight: CGFloat, quote: QuoteInput)
 
   struct ExternalInput: @unchecked Sendable {
     let hasThumbnail: Bool
@@ -62,9 +64,10 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteTimeText: String? {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+         .recordWithGallery(_, let quote):
       return quote.timeText
-    case .images, .external, .video:
+    case .images, .external, .video, .galleryCarousel:
       return nil
     }
   }
@@ -72,9 +75,10 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteIsAutomated: Bool {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote):
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+         .recordWithGallery(_, let quote):
       return quote.isAutomated
-    case .images, .external, .video:
+    case .images, .external, .video, .galleryCarousel:
       return false
     }
   }
@@ -187,6 +191,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   case video(CGRect)
   case recordWithVideo(videoFrame: CGRect, quote: QuoteLayout)
   case recordWithExternal(external: ExternalLayout, quote: QuoteLayout)
+  case galleryCarousel(CGRect)
+  case recordWithGallery(galleryFrame: CGRect, quote: QuoteLayout)
 
   var frame: CGRect {
     switch self {
@@ -197,6 +203,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     case .video(let videoFrame): return videoFrame
     case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
     case .recordWithExternal(let external, let quote): return external.frame.union(quote.frame)
+    case .galleryCarousel(let galleryFrame): return galleryFrame
+    case .recordWithGallery(let galleryFrame, let quote): return galleryFrame.union(quote.frame)
     }
   }
 
@@ -686,6 +694,16 @@ enum FeedRowLayoutEngine {
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
       return .recordWithExternal(external: externalLayout, quote: quoteLayout)
+
+    case .galleryCarousel(let height):
+      return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
+
+    case .recordWithGallery(let galleryHeight, let quote):
+      let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
+      let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
     }
   }
 

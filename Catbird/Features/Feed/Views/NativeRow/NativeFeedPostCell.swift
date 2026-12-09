@@ -43,6 +43,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private var externalEmbedView: FeedPostExternalEmbedView?
   private var quoteCardView: FeedPostQuoteCardView?
   private var videoEmbedView: FeedPostVideoEmbedView?
+  private var galleryCarouselView: FeedPostGalleryCarouselView?
   private lazy var rowTap = UITapGestureRecognizer(target: self, action: #selector(openPost(_:)))
   private struct AccessibilityShape: Equatable {
     let hasParent: Bool
@@ -52,6 +53,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     let hasExternalEmbed: Bool
     let hasQuoteCard: Bool
     let hasVideoEmbed: Bool
+    let hasGalleryCarousel: Bool
   }
 
   private let shadowObservation = ShadowObservation()
@@ -218,6 +220,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   var externalEmbedViewForTesting: FeedPostExternalEmbedView? { externalEmbedView }
   var quoteCardViewForTesting: FeedPostQuoteCardView? { quoteCardView }
   var videoEmbedViewForTesting: FeedPostVideoEmbedView? { videoEmbedView }
+  var galleryCarouselViewForTesting: FeedPostGalleryCarouselView? { galleryCarouselView }
   var hasOptionsMenuForTesting: Bool { optionsButton.makeItems != nil }
 
   func didEnterViewport(appSettings: AppSettings) {
@@ -284,7 +287,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     contentView.accessibilityElements = [avatarView, headerView, optionsButton, textView, actionBar]
     lastAccessibilityShape = AccessibilityShape(
       hasParent: false, hasRepost: false, hasReplyIndicator: false,
-      hasImageGrid: false, hasExternalEmbed: false, hasQuoteCard: false, hasVideoEmbed: false)
+      hasImageGrid: false, hasExternalEmbed: false, hasQuoteCard: false,
+      hasVideoEmbed: false, hasGalleryCarousel: false)
   }
 
   @available(*, unavailable)
@@ -444,7 +448,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       hasImageGrid: activeEmbedFlags.hasImageGrid,
       hasExternalEmbed: activeEmbedFlags.hasExternalEmbed,
       hasQuoteCard: activeEmbedFlags.hasQuoteCard,
-      hasVideoEmbed: activeEmbedFlags.hasVideoEmbed)
+      hasVideoEmbed: activeEmbedFlags.hasVideoEmbed,
+      hasGalleryCarousel: activeEmbedFlags.hasGalleryCarousel)
     let shapeChanged = shape != lastAccessibilityShape
 
     if let activeParentSection {
@@ -519,12 +524,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
 
   private func buildPostAccessibilityElements(
     replyIndicator: FeedPostReplyIndicatorView?,
-    embedFlags: (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool, hasVideoEmbed: Bool)
+    embedFlags: (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool, hasVideoEmbed: Bool, hasGalleryCarousel: Bool)
   ) -> [UIView] {
     var postElements: [UIView] = [avatarView, headerView, optionsButton]
     if let replyIndicator { postElements.append(replyIndicator) }
     postElements.append(textView)
     if embedFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
+    if embedFlags.hasGalleryCarousel, let galleryCarouselView { postElements.append(galleryCarouselView) }
     if embedFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
     if embedFlags.hasVideoEmbed, let videoEmbedView { postElements.append(videoEmbedView) }
     if embedFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
@@ -539,12 +545,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     colors: NativeFeedRowCardColors,
     largerAltTextBadges: Bool,
     autoplayVideos: Bool
-  ) -> (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool, hasVideoEmbed: Bool) {
+  ) -> (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool, hasVideoEmbed: Bool, hasGalleryCarousel: Bool) {
     switch (embed, layout) {
     case (.images(let imgContent)?, .images(let imgLayout)?):
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
       hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = imgContent.images
       if grid.frame != imgLayout.frame { grid.frame = imgLayout.frame }
@@ -554,24 +561,26 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
-      return (true, false, false, false)
+      return (true, false, false, false, false)
 
     case (.external(let extContent)?, .external(let extLayout)?):
       hideImageGridIfNeeded()
       hideQuoteCardIfNeeded()
       hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let card = ensureExternalEmbedView()
       if card.frame != extLayout.frame { card.frame = extLayout.frame }
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
       card.onOpenLink = externalLinkHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      return (false, true, false, false)
+      return (false, true, false, false, false)
 
     case (.quote(let quoteContent)?, .quote(let quoteLayout)?):
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let card = ensureQuoteCardView()
       if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
       card.configure(
@@ -584,12 +593,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      return (false, false, true, false)
+      return (false, false, true, false, false)
 
     case (.recordWithMedia(let mediaContent, let quoteContent)?,
           .recordWithMedia(let mediaLayout, let quoteLayout)?):
       hideExternalEmbedIfNeeded()
       hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = mediaContent.images
       if grid.frame != mediaLayout.frame { grid.frame = mediaLayout.frame }
@@ -612,12 +622,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      return (true, false, true, false)
+      return (true, false, true, false, false)
 
     case (.video(let videoContent)?, .video(let videoFrame)?):
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let videoView = ensureVideoEmbedView()
       if videoView.frame != videoFrame { videoView.frame = videoFrame }
       videoView.configure(
@@ -625,12 +636,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
       videoView.onOpenFullscreenVideo = fullscreenVideoHandler
       if videoView.isHidden { videoView.isHidden = false }
-      return (false, false, false, true)
+      return (false, false, false, true, false)
 
     case (.recordWithVideo(let videoContent, let quoteContent)?,
           .recordWithVideo(let videoFrame, let quoteLayout)?):
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let videoView = ensureVideoEmbedView()
       if videoView.frame != videoFrame { videoView.frame = videoFrame }
       videoView.configure(
@@ -651,12 +663,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      return (false, false, true, true)
+      return (false, false, true, true, false)
 
     case (.recordWithExternal(let extContent, let quoteContent)?,
           .recordWithExternal(let extLayout, let quoteLayout)?):
       hideImageGridIfNeeded()
       hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let extCard = ensureExternalEmbedView()
       if extCard.frame != extLayout.frame { extCard.frame = extLayout.frame }
       extCard.configure(extContent, layout: extLayout, typography: typography, colors: colors)
@@ -676,14 +689,58 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      return (false, true, true, false)
+      return (false, true, true, false, false)
+
+    case (.galleryCarousel(let galleryContent)?, .galleryCarousel(let galleryFrame)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideQuoteCardIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let carousel = ensureGalleryCarouselView()
+      currentPrimaryImages = galleryContent.images
+      if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
+      carousel.configure(
+        images: galleryContent.images, height: galleryFrame.height,
+        typography: typography, colors: colors)
+      carousel.onSelectImage = primaryImageSelectHandler
+      if carousel.isHidden { carousel.isHidden = false }
+      return (false, false, false, false, true)
+
+    case (.recordWithGallery(let galleryContent, let quoteContent)?,
+          .recordWithGallery(let galleryFrame, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let carousel = ensureGalleryCarouselView()
+      currentPrimaryImages = galleryContent.images
+      if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
+      carousel.configure(
+        images: galleryContent.images, height: galleryFrame.height,
+        typography: typography, colors: colors)
+      carousel.onSelectImage = primaryImageSelectHandler
+      if carousel.isHidden { carousel.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      if card.frame != quoteLayout.frame { card.frame = quoteLayout.frame }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, false, true, false, true)
 
     default:
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
       hideVideoEmbedIfNeeded()
-      return (false, false, false, false)
+      hideGalleryCarouselIfNeeded()
+      return (false, false, false, false, false)
     }
   }
 
@@ -766,6 +823,14 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     return view
   }
 
+  private func ensureGalleryCarouselView() -> FeedPostGalleryCarouselView {
+    if let galleryCarouselView { return galleryCarouselView }
+    let view = FeedPostGalleryCarouselView()
+    contentView.addSubview(view)
+    galleryCarouselView = view
+    return view
+  }
+
   private func hideImageGridIfNeeded() {
     if let view = imageGridView, !view.isHidden {
       view.prepareForReuse()
@@ -789,6 +854,13 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
 
   private func hideVideoEmbedIfNeeded() {
     if let view = videoEmbedView, !view.isHidden {
+      view.prepareForReuse()
+      view.isHidden = true
+    }
+  }
+
+  private func hideGalleryCarouselIfNeeded() {
+    if let view = galleryCarouselView, !view.isHidden {
       view.prepareForReuse()
       view.isHidden = true
     }
@@ -835,6 +907,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       video.prepareForReuse()
       video.isHidden = true
     }
+    if let carousel = galleryCarouselView, !carousel.isHidden {
+      carousel.prepareForReuse()
+      carousel.isHidden = true
+    }
     textView.onOpenLink = nil
     textView.linkPreviewBrowser = nil
     actionBar.actions = nil
@@ -873,6 +949,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     externalEmbedView?.clearImages()
     quoteCardView?.clearImages()
     videoEmbedView?.clearImages()
+    galleryCarouselView?.clearImages()
     parentSectionView?.clearContent()
   }
 
@@ -978,6 +1055,15 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       case .recordWithExternal(let external, let quote):
         if let externalEmbedView, externalEmbedView.frame != external.frame { externalEmbedView.frame = external.frame }
         if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
+      case .galleryCarousel(let galleryFrame):
+        if let galleryCarouselView, galleryCarouselView.frame != galleryFrame {
+          galleryCarouselView.frame = galleryFrame
+        }
+      case .recordWithGallery(let galleryFrame, let quote):
+        if let galleryCarouselView, galleryCarouselView.frame != galleryFrame {
+          galleryCarouselView.frame = galleryFrame
+        }
+        if let quoteCardView, quoteCardView.frame != quote.frame { quoteCardView.frame = quote.frame }
       }
     }
     if actionBar.frame != layout.actionBarFrame { actionBar.frame = layout.actionBarFrame }
@@ -1035,6 +1121,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return nil }
     if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return nil }
     if let videoEmbedView, !videoEmbedView.isHidden, hit.isDescendant(of: videoEmbedView) { return nil }
+    if let galleryCarouselView, !galleryCarouselView.isHidden, hit.isDescendant(of: galleryCarouselView) { return nil }
     var view: UIView? = hit
     while let current = view, current !== contentView {
       if current is UIControl { return nil }

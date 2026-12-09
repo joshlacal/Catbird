@@ -665,6 +665,24 @@ struct NativeFeedRowCoordinatorTests {
     let videoPrefetches = NativeFeedRowCoordinator.imagePrefetchRequests(
       for: videoRow, layout: videoContent.layout, scale: 3)
     #expect(videoPrefetches.contains { $0.url?.absoluteString == "https://video.example.test/thumb.jpg" })
+
+    let gallery = try FeedRowTestPosts.cachedPost(
+      text: "gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 6), postKey: "p2-gallery")
+    fixture.show([gallery])
+    let galleryRow = try #require(fixture.coordinator.nativeRow(forPostID: gallery.id))
+    #expect(galleryRow.cellArchetype == .gallery)
+    let galleryContent = try #require(fixture.coordinator.content(for: galleryRow, width: 402))
+    if case .galleryCarousel(let g)? = galleryContent.embed,
+       case .galleryCarousel(let gFrame)? = galleryContent.layout.embedLayout {
+      #expect(g.images.count == 6)
+      #expect(gFrame.height == FeedPostGalleryCarouselView.compactCarouselHeight)
+    } else {
+      Issue.record("Expected native gallery carousel embed and layout")
+    }
+    let galleryPrefetches = NativeFeedRowCoordinator.imagePrefetchRequests(
+      for: galleryRow, layout: galleryContent.layout, scale: 3)
+    #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-0.jpg" })
+    #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-3.jpg" })
   }
 
   @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")

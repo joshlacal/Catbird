@@ -122,6 +122,20 @@ struct NativeFeedRowSupportTests {
     #expect(classify(post, moderation: moderation) == .hosted(.embed))
   }
 
+  @Test("Unmoderated gallery embeds (grid and carousel) render natively; moderated galleries stay hosted")
+  func galleryEmbedSupport() throws {
+    let smallGallery = try FeedRowTestPosts.cachedPost(
+      text: "small gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 3))
+    #expect(classify(smallGallery) == .native)
+
+    let carouselGallery = try FeedRowTestPosts.cachedPost(
+      text: "big gallery", langs: ["en"], embed: FeedRowTestPosts.galleryEmbed(count: 9))
+    #expect(classify(carouselGallery) == .native)
+
+    let moderation = try presentation(labels: [try F.label("porn")], policy: F.policy(labels: ["porn": "warn"]))
+    #expect(classify(carouselGallery, moderation: moderation) == .hosted(.embed))
+  }
+
   @Test("Standard web external link cards render natively")
   func standardExternalLinkIsNative() throws {
     let post = try FeedRowTestPosts.cachedPost(

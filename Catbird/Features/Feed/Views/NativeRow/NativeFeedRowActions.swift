@@ -17,12 +17,13 @@ enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
   case external
   case quote
   case video
+  case gallery
   case reply
 
   var reuseIdentifier: String {
     switch self {
     case .plain: return NativeFeedPostCell.reuseIdentifier
-    case .images, .external, .quote, .video, .reply:
+    case .images, .external, .quote, .video, .gallery, .reply:
       return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
     }
   }
@@ -185,6 +186,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case video(VideoContent)
   case recordWithVideo(video: VideoContent, quote: QuoteContent)
   case recordWithExternal(external: ExternalContent, quote: QuoteContent)
+  case galleryCarousel(ImagesContent)
+  case recordWithGallery(gallery: ImagesContent, quote: QuoteContent)
 
   struct VideoContent: Sendable {
     let postID: String
