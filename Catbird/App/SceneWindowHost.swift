@@ -618,7 +618,7 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
       }
       .sheet(item: sheetRequestBinding) { request in
         copilotContent(for: request, isInspector: false)
-          .catbirdSheetChrome(detents: [.medium, .large])
+          .catbirdSheetChrome(detents: [.medium, .large], prefersLiquidGlass: true)
       }
       .inspector(isPresented: inspectorPresentedBinding) {
         Group {

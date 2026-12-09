@@ -471,4 +471,48 @@ struct AskCatbirdChatSurfaceTests {
     #expect(max(capped.width, capped.height) <= 60)
     #expect(capped.height > capped.width)
   }
+
+  @Test("Search handoff to Ask Catbird prefills composer without auto-sending and preserves search context")
+  func searchHandoffPrefillsAndPreservesSearchContext() {
+    let launch = AskCatbirdSearchHandoff.makeLaunch(
+      query: "  Rubio  ",
+      prefillPrompt: "  Rubio  ",
+      autoSend: false
+    )
+    #expect(launch.context == .search(query: "Rubio"))
+    #expect(launch.initialPrompt == "Rubio")
+    #expect(!launch.autoSend)
+
+    let promptOnly = AskCatbirdSearchHandoff.makeLaunch(
+      query: "",
+      prefillPrompt: "Swift 6 concurrency",
+      autoSend: false
+    )
+    #expect(promptOnly.context == .search(query: "Swift 6 concurrency"))
+    #expect(promptOnly.initialPrompt == "Swift 6 concurrency")
+    #expect(!promptOnly.autoSend)
+
+    let emptyLaunch = AskCatbirdSearchHandoff.makeLaunch(query: "   ", prefillPrompt: nil, autoSend: false)
+    #expect(emptyLaunch.context == .general)
+    #expect(emptyLaunch.initialPrompt == nil)
+    #expect(!emptyLaunch.autoSend)
+  }
+
+  @Test("Static timestamp and expiry formatters avoid live ticking clocks and format compactly")
+  func staticTimestampAndExpiryFormatting() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(AskCatbirdTimestampFormatting.relativeTimestamp(from: now.addingTimeInterval(-30), relativeTo: now) == "now")
+    #expect(AskCatbirdTimestampFormatting.relativeTimestamp(from: now.addingTimeInterval(-5 * 60), relativeTo: now) == "5m")
+    #expect(AskCatbirdTimestampFormatting.relativeTimestamp(from: now.addingTimeInterval(-3 * 3600), relativeTo: now) == "3h")
+    #expect(AskCatbirdTimestampFormatting.relativeTimestamp(from: now.addingTimeInterval(-2 * 86_400), relativeTo: now) == "2d")
+
+    #expect(AskCatbirdTimestampFormatting.expiryLabel(until: now.addingTimeInterval(30), relativeTo: now) == "Expires soon")
+    #expect(AskCatbirdTimestampFormatting.expiryLabel(until: now.addingTimeInterval(20 * 60), relativeTo: now) == "Expires in 20m")
+    #expect(AskCatbirdTimestampFormatting.expiryLabel(until: now.addingTimeInterval(24 * 3600), relativeTo: now) == "Expires in 24h")
+    #expect(AskCatbirdTimestampFormatting.expiryLabel(until: now.addingTimeInterval(7 * 86_400), relativeTo: now) == "Expires in 7d")
+
+    #expect(AskCatbirdTimestampFormatting.compactCount(42) == "42")
+    #expect(AskCatbirdTimestampFormatting.compactCount(1_500) == "1.5K")
+    #expect(AskCatbirdTimestampFormatting.compactCount(2_300_000) == "2.3M")
+  }
 }

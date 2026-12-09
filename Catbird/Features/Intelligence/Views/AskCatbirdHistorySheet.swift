@@ -121,16 +121,22 @@ enum AskCatbirdHistoryRowPresentation {
   }
 }
 
-// MARK: - All Conversations Sheet
+// MARK: - Reusable Conversation List (Sidebar, Compact Stack & Standalone Sheet)
 
-struct AskCatbirdHistorySheet: View {
+/// Reusable Ask Catbird conversation browser powering both the adaptive `NavigationSplitView`
+/// sidebar / compact conversation list inside `CatbirdCopilotSheet` and the standalone
+/// `AskCatbirdHistorySheet` used from Settings.
+struct AskCatbirdConversationListView: View {
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   let accountDID: String
   let activeConversationID: UUID?
+  let refreshToken: Int
+  let usesLiquidGlassSurface: Bool
   let loadSummaries: (CopilotHistoryFilter) async throws -> [CopilotConversationSummary]?
   let onSelect: (UUID) -> Void
+  let onNewChat: (() -> Void)?
   let onDelete: (UUID) async -> Void
   let onClearAll: () async -> Void
 
@@ -145,17 +151,23 @@ struct AskCatbirdHistorySheet: View {
   init(
     accountDID: String,
     activeConversationID: UUID? = nil,
+    refreshToken: Int = 0,
+    usesLiquidGlassSurface: Bool = false,
     loadSummaries: ((CopilotHistoryFilter) async throws -> [CopilotConversationSummary]?)? = nil,
     onSelect: @escaping (UUID) -> Void,
+    onNewChat: (() -> Void)? = nil,
     onDelete: @escaping (UUID) async -> Void,
     onClearAll: @escaping () async -> Void
   ) {
     self.accountDID = accountDID
     self.activeConversationID = activeConversationID
+    self.refreshToken = refreshToken
+    self.usesLiquidGlassSurface = usesLiquidGlassSurface
     self.loadSummaries = loadSummaries ?? { filter in
       try await CopilotHistoryStore.shared.summaries(for: accountDID, filter: filter)
     }
     self.onSelect = onSelect
+    self.onNewChat = onNewChat
     self.onDelete = onDelete
     self.onClearAll = onClearAll
   }
@@ -189,69 +201,76 @@ struct AskCatbirdHistorySheet: View {
     let accountDID: String
     let query: String
     let category: AskCatbirdHistoryCategory
+    let refreshToken: Int
   }
 
   var body: some View {
-    NavigationStack {
-      VStack(spacing: 0) {
-        if let errorMessage {
-          AskCatbirdNotice(
-            text: errorMessage,
-            icon: "exclamationmark.triangle.fill",
-            tone: .danger,
-            onDismiss: { self.errorMessage = nil }
-          )
-          .padding(.top, Space.sm)
-        }
+    VStack(spacing: 0) {
+      if let errorMessage {
+        AskCatbirdNotice(
+          text: errorMessage,
+          icon: "exclamationmark.triangle.fill",
+          tone: .danger,
+          onDismiss: { self.errorMessage = nil }
+        )
+        .padding(.top, Space.sm)
+      }
 
-        if showsCategoryFilter {
-          categoryFilterBar
-        }
+      if showsCategoryFilter {
+        categoryFilterBar
+      }
 
-        contentBody
-      }
-      .navigationTitle("Conversations")
-      .platformInlineNavigationTitle()
-      .searchable(text: $searchQuery, prompt: Text("Search conversations"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Done") { dismiss() }
-        }
-        if !allSummaries.isEmpty {
-          ToolbarItem(placement: .primaryAction) {
-            Button(role: .destructive) {
-              confirmingClearAll = true
-            } label: {
-              Image(systemName: "trash")
-            }
-            .accessibilityLabel("Clear All History")
-            .accessibilityIdentifier("ask-catbird-history-clear-all")
+      contentBody
+    }
+    .searchable(text: $searchQuery, prompt: Text("Search conversations"))
+    .toolbar {
+      if let onNewChat {
+        ToolbarItem(placement: .primaryAction) {
+          Button(action: onNewChat) {
+            Image(systemName: "square.and.pencil")
           }
+          .accessibilityLabel("New Chat")
+          .accessibilityIdentifier("ask-catbird-history-new-chat")
         }
       }
-      .confirmationDialog(
-        "Clear All Ask Catbird History?",
-        isPresented: $confirmingClearAll,
-        titleVisibility: .visible
-      ) {
-        Button("Clear All History", role: .destructive) {
-          Task {
-            await onClearAll()
-            allSummaries = []
-            searchResults = []
-            selectedCategory = .all
+      if !allSummaries.isEmpty {
+        ToolbarItem(placement: .primaryAction) {
+          Button(role: .destructive) {
+            confirmingClearAll = true
+          } label: {
+            Image(systemName: "trash")
           }
+          .accessibilityLabel("Clear All History")
+          .accessibilityIdentifier("ask-catbird-history-clear-all")
         }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("This deletes every saved Ask Catbird conversation for this account.")
-      }
-      .task(id: QueryIdentity(accountDID: accountDID, query: trimmedQuery, category: selectedCategory)) {
-        await reload()
       }
     }
-    .catbirdSheetChrome(detents: [.medium, .large], usesGroupedBackground: true)
-    .accessibilityIdentifier("ask-catbird-history-sheet")
+    .confirmationDialog(
+      "Clear All Ask Catbird History?",
+      isPresented: $confirmingClearAll,
+      titleVisibility: .visible
+    ) {
+      Button("Clear All History", role: .destructive) {
+        Task {
+          await onClearAll()
+          allSummaries = []
+          searchResults = []
+          selectedCategory = .all
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This deletes every saved Ask Catbird conversation for this account.")
+    }
+    .task(id: QueryIdentity(
+      accountDID: accountDID,
+      query: trimmedQuery,
+      category: selectedCategory,
+      refreshToken: refreshToken
+    )) {
+      await reload()
+    }
+    .accessibilityIdentifier("ask-catbird-history-list")
   }
 
   private var categoryFilterBar: some View {
@@ -267,21 +286,10 @@ struct AskCatbirdHistorySheet: View {
           }
         }
       }
-      .padding(.horizontal, Space.lg)
+      .padding(.horizontal, Space.screenMargin)
       .padding(.vertical, Space.sm)
     }
     .accessibilityIdentifier("ask-catbird-history-filters")
-  }
-
-  /// Brand rule (`10-delight.md`): never show the companion bird (`CatbirdEmptyState`)
-  /// when history loading failed and an error banner is visible.
-  static func showsEmptyBirdState(
-    isLoading: Bool,
-    allSummariesEmpty: Bool,
-    trimmedQuery: String,
-    errorMessage: String?
-  ) -> Bool {
-    !isLoading && allSummariesEmpty && trimmedQuery.isEmpty && errorMessage == nil
   }
 
   @ViewBuilder
@@ -311,7 +319,7 @@ struct AskCatbirdHistorySheet: View {
       .padding(Space.x3l)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .accessibilityIdentifier("ask-catbird-history-error-state")
-    } else if Self.showsEmptyBirdState(
+    } else if AskCatbirdHistorySheet.showsEmptyBirdState(
       isLoading: isLoading,
       allSummariesEmpty: allSummaries.isEmpty,
       trimmedQuery: trimmedQuery,
@@ -352,20 +360,25 @@ struct AskCatbirdHistorySheet: View {
           }
         }
       }
+      .modifier(
+        AskCatbirdConversationListStyleModifier(
+          usesLiquidGlassSurface: usesLiquidGlassSurface && !theme.isTrueBlack && !reduceTransparency
+        )
+      )
     }
   }
 
   private func historyRow(_ summary: CopilotConversationSummary) -> some View {
-    Button {
+    let isActive = summary.id == activeConversationID
+    return Button {
       onSelect(summary.id)
-      dismiss()
     } label: {
       HStack(alignment: .top, spacing: Space.md) {
         Image(systemName: AskCatbirdHistoryRowPresentation.symbol(for: summary.contextKind))
-          .catbirdSymbol(.inline)
-          .foregroundStyle(theme.text(.secondary))
-          .frame(width: IconSize.md, alignment: .center)
-          .padding(.top, Space.hairline)
+          .appFont(AppTextRole.footnote.weight(.semibold))
+          .foregroundStyle(isActive ? theme.accentText : theme.text(.secondary))
+          .frame(width: AvatarSize.sm, height: AvatarSize.sm)
+          .background(theme.surface(.elevated), in: Radius.sm.shape)
           .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: Space.xs) {
@@ -375,9 +388,9 @@ struct AskCatbirdHistorySheet: View {
               .foregroundStyle(theme.text(.primary))
               .lineLimit(1)
             Spacer(minLength: Space.xs)
-            if summary.id == activeConversationID {
-              Image(systemName: "checkmark")
-                .appFont(AppTextRole.caption.weight(.semibold))
+            if isActive {
+              Image(systemName: "checkmark.circle.fill")
+                .appFont(AppTextRole.footnote)
                 .foregroundStyle(theme.accentText)
                 .accessibilityLabel("Current conversation")
             }
@@ -398,8 +411,11 @@ struct AskCatbirdHistorySheet: View {
               Text("·")
                 .accessibilityHidden(true)
             }
-            Text(summary.updatedAt, style: .relative)
+            Text(AskCatbirdTimestampFormatting.relativeTimestamp(from: summary.updatedAt))
               .lineLimit(1)
+              .accessibilityLabel(
+                AskCatbirdTimestampFormatting.accessibleRelativeTimestamp(from: summary.updatedAt)
+              )
           }
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.tertiary))
@@ -456,5 +472,96 @@ struct AskCatbirdHistorySheet: View {
     if !AskCatbirdHistoryCategory.shouldShowFilterRow(for: allSummaries) {
       selectedCategory = .all
     }
+  }
+}
+
+private struct AskCatbirdConversationListStyleModifier: ViewModifier {
+  let usesLiquidGlassSurface: Bool
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    if usesLiquidGlassSurface {
+      content
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    } else {
+      content.listStyle(.insetGrouped)
+    }
+    #else
+    if usesLiquidGlassSurface {
+      content
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+    } else {
+      content.listStyle(.sidebar)
+    }
+    #endif
+  }
+}
+
+// MARK: - All Conversations Sheet
+
+struct AskCatbirdHistorySheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  let accountDID: String
+  let activeConversationID: UUID?
+  let loadSummaries: (CopilotHistoryFilter) async throws -> [CopilotConversationSummary]?
+  let onSelect: (UUID) -> Void
+  let onDelete: (UUID) async -> Void
+  let onClearAll: () async -> Void
+
+  init(
+    accountDID: String,
+    activeConversationID: UUID? = nil,
+    loadSummaries: ((CopilotHistoryFilter) async throws -> [CopilotConversationSummary]?)? = nil,
+    onSelect: @escaping (UUID) -> Void,
+    onDelete: @escaping (UUID) async -> Void,
+    onClearAll: @escaping () async -> Void
+  ) {
+    self.accountDID = accountDID
+    self.activeConversationID = activeConversationID
+    self.loadSummaries = loadSummaries ?? { filter in
+      try await CopilotHistoryStore.shared.summaries(for: accountDID, filter: filter)
+    }
+    self.onSelect = onSelect
+    self.onDelete = onDelete
+    self.onClearAll = onClearAll
+  }
+
+  /// Brand rule (`10-delight.md`): never show the companion bird (`CatbirdEmptyState`)
+  /// when history loading failed and an error banner is visible.
+  static func showsEmptyBirdState(
+    isLoading: Bool,
+    allSummariesEmpty: Bool,
+    trimmedQuery: String,
+    errorMessage: String?
+  ) -> Bool {
+    !isLoading && allSummariesEmpty && trimmedQuery.isEmpty && errorMessage == nil
+  }
+
+  var body: some View {
+    NavigationStack {
+      AskCatbirdConversationListView(
+        accountDID: accountDID,
+        activeConversationID: activeConversationID,
+        loadSummaries: loadSummaries,
+        onSelect: { selectedID in
+          onSelect(selectedID)
+          dismiss()
+        },
+        onDelete: onDelete,
+        onClearAll: onClearAll
+      )
+      .navigationTitle("Conversations")
+      .platformInlineNavigationTitle()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") { dismiss() }
+        }
+      }
+    }
+    .catbirdSheetChrome(detents: [.medium, .large], usesGroupedBackground: true, prefersLiquidGlass: true)
+    .accessibilityIdentifier("ask-catbird-history-sheet")
   }
 }

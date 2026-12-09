@@ -95,6 +95,7 @@ struct TrendingTopicsSection: View {
                         pendingDedicatedProposal = proposal
                     }
                 )
+                .catbirdSheetChrome(detents: [.medium, .large], prefersLiquidGlass: true)
             }
         }
         .onChange(of: isShowingCopilot) { wasShowing, isShowing in
@@ -142,7 +143,7 @@ struct TrendingTopicsSection: View {
 
     private var topicsListView: some View {
         VStack(spacing: 0) {
-            ForEach(Array(topics.prefix(maxItems).enumerated()), id: \.element.topic) { index, topic in
+            ForEach(Array(topics.prefix(maxItems).enumerated()), id: \.element.stableRowIdentity) { index, topic in
                 if index > 0 { Divider() }
                 topicRow(topic: topic)
             }
@@ -281,6 +282,12 @@ struct TrendingTopicsSection: View {
     }
     
 
+}
+
+private extension AppBskyUnspeccedDefs.TrendView {
+    var stableRowIdentity: String {
+        link.isEmpty ? topic : link
+    }
 }
 
 /// "See all" links in discovery headings: title first, disclosure chevron trailing.

@@ -1,6 +1,57 @@
 import Petrel
 import SwiftUI
 
+// MARK: - Static Relative Timestamps & Engagement Formatting
+
+/// Shared static timestamp formatters for Ask Catbird embeds, history rows, and expiry badges.
+/// Never uses SwiftUI `Text(date, style: .relative/.timer)` so cards never show live ticking clocks.
+enum AskCatbirdTimestampFormatting {
+  /// Compact static relative timestamp matching Catbird's app-wide post headers ("now", "5m", "3h", "2d").
+  static func relativeTimestamp(from date: Date, relativeTo now: Date = Date()) -> String {
+    shortTimeAgoString(from: date, relativeTo: now)
+  }
+
+  /// Accessible full relative timestamp ("3 hours ago") without live timer ticking.
+  static func accessibleRelativeTimestamp(from date: Date, relativeTo now: Date = Date()) -> String {
+    formatTimeAgo(from: date, forAccessibility: true, relativeTo: now)
+  }
+
+  /// Static future expiration label for muted-word badges ("Expires in 24h", "Expires in 7d", "Expires Apr 12").
+  static func expiryLabel(until date: Date, relativeTo now: Date = Date()) -> String {
+    let remaining = date.timeIntervalSince(now)
+    if remaining <= 60 {
+      return String(localized: "Expires soon", comment: "Static muted word expiry label under a minute.")
+    }
+    if remaining < 3600 {
+      let minutes = max(1, Int((remaining / 60).rounded()))
+      return String(localized: "Expires in \(minutes)m", comment: "Static muted word expiry label in minutes.")
+    }
+    if remaining < 48 * 3600 {
+      let hours = max(1, Int((remaining / 3600).rounded()))
+      return String(localized: "Expires in \(hours)h", comment: "Static muted word expiry label in hours.")
+    }
+    if remaining < 14 * 86_400 {
+      let days = max(1, Int((remaining / 86_400).rounded()))
+      return String(localized: "Expires in \(days)d", comment: "Static muted word expiry label in days.")
+    }
+    return String(
+      localized: "Expires \(date.formatted(date: .abbreviated, time: .omitted))",
+      comment: "Static muted word expiry label showing calendar date."
+    )
+  }
+
+  /// Compact count formatting ("42", "1.2K", "3.4M") matching Catbird post engagement bars.
+  static func compactCount(_ count: Int) -> String {
+    if count >= 1_000_000 {
+      return String(format: "%.1fM", Double(count) / 1_000_000.0)
+    }
+    if count >= 1_000 {
+      return String(format: "%.1fK", Double(count) / 1_000.0)
+    }
+    return "\(count)"
+  }
+}
+
 // MARK: - Entity Moderation Reconstruction & Fail-Closed Guards
 
 enum AskCatbirdEntityModeration {
@@ -452,12 +503,7 @@ struct AskCatbirdPostCard: View {
       // Sibling footer outside CompactPostCard's combined accessibility container so VoiceOver
       // exposes Bookmark, Reply, and Open as independent interactive controls.
       HStack(spacing: Space.xs) {
-        if let createdAt = entity.createdAt {
-          Text(createdAt, style: .relative)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.tertiary))
-            .lineLimit(1)
-        }
+        postMetadataSummary
         Spacer(minLength: Space.xs)
 
         if entity.cid != nil {
@@ -511,6 +557,33 @@ struct AskCatbirdPostCard: View {
       isBookmarked = shadowBookmarked || managerBookmarked
     }
     .accessibilityIdentifier("ask-catbird-entity-post")
+  }
+
+  @ViewBuilder
+  private var postMetadataSummary: some View {
+    HStack(spacing: Space.sm) {
+      if let createdAt = entity.createdAt {
+        Text(AskCatbirdTimestampFormatting.relativeTimestamp(from: createdAt))
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+          .lineLimit(1)
+          .accessibilityLabel(
+            AskCatbirdTimestampFormatting.accessibleRelativeTimestamp(from: createdAt)
+          )
+      }
+      if let likes = entity.metrics?.likeCount, likes > 0 {
+        Label(AskCatbirdTimestampFormatting.compactCount(likes), systemImage: "heart")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+          .lineLimit(1)
+      }
+      if let replies = entity.metrics?.replyCount, replies > 0 {
+        Label(AskCatbirdTimestampFormatting.compactCount(replies), systemImage: "bubble.right")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+          .lineLimit(1)
+      }
+    }
   }
 
   @MainActor
