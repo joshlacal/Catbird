@@ -38,6 +38,12 @@ final class VideoCoordinator {
   private var isApplicationActive = true
 
   private let logger = Logger(subsystem: "blue.catbird", category: "VideoCoordinator")
+  /// Serial utility queue for tearing down detached `AVPlayer` instances off the main thread so
+  /// CoreMedia / VideoToolbox decoder disposal never stalls 120Hz scrolling.
+  private static let teardownQueue = DispatchQueue(
+    label: "blue.catbird.video.teardown",
+    qos: .utility
+  )
 
   // MARK: - Loop Observers & LRU
   private var loopObserverTokens: [String: NSObjectProtocol] = [:]
@@ -276,6 +282,7 @@ final class VideoCoordinator {
 
   /// Evict oldest non-visible, non-PiP videos exceeding LRU cap
   private func enforceLRUCap() {
+    guard markedForCleanup.count > maxNonVisibleVideos else { return }
     let nonVisibleCandidates = activeVideos.keys.filter { id in
       !visibleVideoIDs.contains(id)
         && !pipActiveVideoIDs.contains(id)
@@ -600,10 +607,19 @@ final class VideoCoordinator {
 
     playbackObservers.removeValue(forKey: modelId)?.invalidate()
 
-    // Detach the item so offscreen views release decoder resources.
+    // Detach the item so offscreen views release decoder resources. Move real `AVPlayer` item
+    // teardown off `@MainActor` so CoreMedia disposal never blocks scroll commits; test subclasses
+    // tear down synchronously on `@MainActor` for deterministic assertions.
     if let (_, player, _) = activeVideos.removeValue(forKey: modelId) {
       player.pause()
-      player.replaceCurrentItem(with: nil)
+      if type(of: player) == AVPlayer.self {
+        let box = DetachedPlayerBox(player: player)
+        Self.teardownQueue.async {
+          box.player.replaceCurrentItem(with: nil)
+        }
+      } else {
+        player.replaceCurrentItem(with: nil)
+      }
 
       if currentlyPlayingVideoId == modelId {
         currentlyPlayingVideoId = nil
@@ -830,4 +846,8 @@ final class VideoCoordinator {
     updatePlaybackStates()
   }
 
+}
+
+private struct DetachedPlayerBox: @unchecked Sendable {
+  let player: AVPlayer
 }

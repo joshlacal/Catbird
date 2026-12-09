@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import Nuke
 import Petrel
 import UIKit
 
@@ -15,8 +16,10 @@ import UIKit
 /// settings, layouts by `FeedRowLayoutStore.Key`, and time strings by the time text they were
 /// computed with.
 enum NativeFeedRowPreparation {
-  /// The most posts one batch prepares; a batch is a window of rows ahead of the visible ones.
-  static let batchSize = 24
+  /// The most posts one batch prepares; smaller chunks keep `FeedRowPrepareBatch` latency and
+  /// main-actor `finish` bursts short while `NativeFeedRowPreparationWindow.ahead` keeps the
+  /// lookahead window 24 rows deep.
+  static let batchSize = 12
 
   /// One post to prepare, captured on the main actor.
   enum Entry: Sendable {
@@ -49,6 +52,24 @@ enum NativeFeedRowPreparation {
     let width: CGFloat
     let settings: NativeFeedRowCoordinator.Settings
     let entries: [Entry]
+    /// Whether this batch should build layout-sized Nuke prefetch requests off the main actor.
+    let prefetchImages: Bool
+
+    init(
+      id: Int,
+      generation: Int,
+      width: CGFloat,
+      settings: NativeFeedRowCoordinator.Settings,
+      entries: [Entry],
+      prefetchImages: Bool = false
+    ) {
+      self.id = id
+      self.generation = generation
+      self.width = width
+      self.settings = settings
+      self.entries = entries
+      self.prefetchImages = prefetchImages
+    }
   }
 
   /// What the main actor stores for one prepared post.
@@ -66,6 +87,30 @@ enum NativeFeedRowPreparation {
     let parentTime: RowTime?
     /// The parent post's quoted-post time strings, if the parent carries a native quote embed.
     let parentQuoteTime: RowTime?
+    /// Layout-sized Nuke image requests computed off the main actor for memory-cache warming.
+    let prefetchRequests: [ImageRequest]
+
+    init(
+      postID: String,
+      signature: FeedPostContentSignature,
+      decision: NativeFeedRowCoordinator.Decision,
+      layout: FeedRowLayoutStore.Prepared?,
+      time: RowTime?,
+      quoteTime: RowTime?,
+      parentTime: RowTime?,
+      parentQuoteTime: RowTime?,
+      prefetchRequests: [ImageRequest] = []
+    ) {
+      self.postID = postID
+      self.signature = signature
+      self.decision = decision
+      self.layout = layout
+      self.time = time
+      self.quoteTime = quoteTime
+      self.parentTime = parentTime
+      self.parentQuoteTime = parentQuoteTime
+      self.prefetchRequests = prefetchRequests
+    }
   }
 
   // MARK: - Running
@@ -108,13 +153,19 @@ enum NativeFeedRowPreparation {
       let parentTime = row.parentPost.map { RowTime(createdAt: $0.createdAt) }
       let parentQuoteTime = row.parentPost?.embed?.quoteIndexedAt.map { RowTime(createdAt: $0) }
       let input = NativeFeedRowCoordinator.layoutInput(
-        for: row, width: batch.width, timeText: time.text,
-        parentTimeText: parentTime?.text,
+        for: row, width: batch.width, timeText: time.text, quoteTimeText: quoteTime?.text,
+        parentTimeText: parentTime?.text, parentQuoteTimeText: parentQuoteTime?.text,
         settings: batch.settings)
+      let preparedLayout = FeedRowLayoutStore.Prepared(input)
+      let prefetchRequests = batch.prefetchImages
+        ? NativeFeedRowCoordinator.imagePrefetchRequests(
+          for: row, layout: preparedLayout.layout, scale: batch.settings.displayScale)
+        : []
       prepared.append(Prepared(
         postID: entry.postID, signature: entry.signature, decision: decision,
-        layout: FeedRowLayoutStore.Prepared(input), time: time, quoteTime: quoteTime,
-        parentTime: parentTime, parentQuoteTime: parentQuoteTime))
+        layout: preparedLayout, time: time, quoteTime: quoteTime,
+        parentTime: parentTime, parentQuoteTime: parentQuoteTime,
+        prefetchRequests: prefetchRequests))
     }
     return prepared
   }
@@ -192,7 +243,7 @@ struct NativeFeedRowPreparationWindow: Equatable {
   }
 
   /// Posts prepared ahead of the shown post in the direction of travel.
-  static let ahead = NativeFeedRowPreparation.batchSize
+  static let ahead = 24
   /// Posts prepared behind the shown post when the window starts over.
   static let behind = 8
   /// A new window is asked for once at most this many posts ahead of the shown one are covered.

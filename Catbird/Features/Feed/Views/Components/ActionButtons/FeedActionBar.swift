@@ -235,9 +235,10 @@ final class FeedActionBarView: UIView {
   private let replyButton = FeedActionBarButton(iconName: "bubble.left")
   private let repostButton = FeedActionBarButton(iconName: "arrow.2.squarepath")
   private let likeButton = FeedActionBarButton(iconName: "heart")
-  private let bookmarkButton = FeedActionBarButton(iconName: "bookmark")
+  private var bookmarkButton: FeedActionBarButton?
   private let shareButton = FeedActionBarButton(iconName: "square.and.arrow.up")
   private var state: FeedActionBarState?
+  private var lastLaidOutBounds: CGSize = .zero
 
   // Matches the SwiftUI row: 3pt leading and 12pt trailing padding, 8pt spacing.
   private static let leadingInset: CGFloat = 3
@@ -246,9 +247,10 @@ final class FeedActionBarView: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    for button in [replyButton, repostButton, likeButton, bookmarkButton, shareButton] {
-      addSubview(button)
-    }
+    addSubview(replyButton)
+    addSubview(repostButton)
+    addSubview(likeButton)
+    addSubview(shareButton)
 
     replyButton.accessibilityIdentifier = "replyButton"
     replyButton.addAction(UIAction { [weak self] _ in self?.actions?.reply() }, for: .primaryActionTriggered)
@@ -264,11 +266,6 @@ final class FeedActionBarView: UIView {
     likeButton.accessibilityIdentifier = "likeButton"
     likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
 
-    bookmarkButton.accessibilityIdentifier = "bookmarkButton"
-    bookmarkButton.contentAlignment = .trailing
-    bookmarkButton.isHidden = true
-    bookmarkButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleBookmark?() }, for: .primaryActionTriggered)
-
     shareButton.accessibilityIdentifier = "shareButton"
     shareButton.accessibilityLabel = String(localized: "Share post", comment: "Accessibility label for the Share post button")
     shareButton.contentAlignment = .trailing
@@ -278,6 +275,18 @@ final class FeedActionBarView: UIView {
         completion(self?.shareMenuItems() ?? [])
       }
     ])
+  }
+
+  private func ensureBookmarkButton() -> FeedActionBarButton {
+    if let bookmarkButton { return bookmarkButton }
+    let button = FeedActionBarButton(iconName: "bookmark")
+    button.accessibilityIdentifier = "bookmarkButton"
+    button.contentAlignment = .trailing
+    button.isHidden = true
+    button.addAction(UIAction { [weak self] _ in self?.actions?.toggleBookmark?() }, for: .primaryActionTriggered)
+    insertSubview(button, belowSubview: shareButton)
+    bookmarkButton = button
+    return button
   }
 
   @available(*, unavailable)
@@ -318,87 +327,118 @@ final class FeedActionBarView: UIView {
       return FeedActionBarCountText(count: count, fonts: new.fonts)
     }
 
-    replyButton.configure(
+    var layoutInvalidated = old == nil || bounds.size != lastLaidOutBounds
+
+    if replyButton.configure(
       iconName: "bubble.left", count: text(new.replyCount, counts?.reply), color: .secondaryLabel,
-      fonts: new.fonts, animated: false)
-    replyButton.isEnabled = !new.isReplyDisabled
+      fonts: new.fonts, animated: false) {
+      layoutInvalidated = true
+    }
+    let replyEnabled = !new.isReplyDisabled
+    if replyButton.isEnabled != replyEnabled {
+      replyButton.isEnabled = replyEnabled
+    }
     replyButton.accessibilitySpec = .reply(count: new.replyCount)
 
-    repostButton.configure(
+    if repostButton.configure(
       iconName: "arrow.2.squarepath", count: text(new.repostCount, counts?.repost),
-      color: new.isReposted ? .systemGreen : .secondaryLabel, fonts: new.fonts, animated: false)
+      color: new.isReposted ? .systemGreen : .secondaryLabel, fonts: new.fonts, animated: false) {
+      layoutInvalidated = true
+    }
     repostButton.accessibilitySpec = .repost(isReposted: new.isReposted, count: new.repostCount)
 
-    likeButton.configure(
+    if likeButton.configure(
       iconName: new.isLiked ? "heart.fill" : "heart", count: text(new.likeCount, counts?.like),
-      color: new.isLiked ? .systemRed : .secondaryLabel, fonts: new.fonts, animated: animates)
+      color: new.isLiked ? .systemRed : .secondaryLabel, fonts: new.fonts, animated: animates) {
+      layoutInvalidated = true
+    }
     likeButton.accessibilitySpec = .like(isLiked: new.isLiked, count: new.likeCount)
     if animates, old?.isLiked == false, new.isLiked {
       likeButton.bounceIcon()
     }
     likeButton.setActive(new.isLiked, animated: old?.postURI == new.postURI, reduceMotion: new.reduceMotion)
 
-    bookmarkButton.isHidden = !new.showsBookmark
     if new.showsBookmark {
-      bookmarkButton.configure(
+      let bookmark = ensureBookmarkButton()
+      if bookmark.isHidden {
+        bookmark.isHidden = false
+        layoutInvalidated = true
+      }
+      if bookmark.configure(
         iconName: new.isBookmarked ? "bookmark.fill" : "bookmark",
         count: nil,
         color: new.isBookmarked ? (tintColor ?? .label) : .secondaryLabel,
         fonts: new.fonts,
         animated: animates
-      )
-      bookmarkButton.accessibilitySpec = .bookmark(isBookmarked: new.isBookmarked)
+      ) {
+        layoutInvalidated = true
+      }
+      bookmark.accessibilitySpec = .bookmark(isBookmarked: new.isBookmarked)
+    } else if let bookmark = bookmarkButton, !bookmark.isHidden {
+      bookmark.isHidden = true
+      layoutInvalidated = true
     }
 
-    shareButton.configure(
+    if shareButton.configure(
       iconName: "square.and.arrow.up", count: nil, color: .secondaryLabel,
-      fonts: new.fonts, animated: false)
-    shareButton.isEnabled = new.isShareEnabled
+      fonts: new.fonts, animated: false) {
+      layoutInvalidated = true
+    }
+    if shareButton.isEnabled != new.isShareEnabled {
+      shareButton.isEnabled = new.isShareEnabled
+    }
 
-    setNeedsLayout()
+    if layoutInvalidated {
+      setNeedsLayout()
+    }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    lastLaidOutBounds = bounds.size
     let height = bounds.height
     let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
     let shareWidth = shareButton.minimumWidth
     let shareX = isRTL ? Self.trailingInset : bounds.width - Self.trailingInset - shareWidth
-    shareButton.frame = CGRect(
+    let shareFrame = CGRect(
       x: shareX, y: (height - shareButton.minimumHeight) / 2,
       width: shareWidth, height: shareButton.minimumHeight)
+    if shareButton.frame != shareFrame { shareButton.frame = shareFrame }
 
     let trailingReservedWidth: CGFloat
-    if !bookmarkButton.isHidden {
+    if let bookmarkButton, !bookmarkButton.isHidden {
       let bookmarkWidth = bookmarkButton.minimumWidth
       let bookmarkX = isRTL
         ? shareX + shareWidth + Self.spacing
         : shareX - Self.spacing - bookmarkWidth
-      bookmarkButton.frame = CGRect(
+      let bookmarkFrame = CGRect(
         x: bookmarkX, y: (height - bookmarkButton.minimumHeight) / 2,
         width: bookmarkWidth, height: bookmarkButton.minimumHeight)
+      if bookmarkButton.frame != bookmarkFrame { bookmarkButton.frame = bookmarkFrame }
       trailingReservedWidth = shareWidth + Self.spacing + bookmarkWidth
     } else {
-      bookmarkButton.frame = .zero
+      if let bookmarkButton, bookmarkButton.frame != .zero {
+        bookmarkButton.frame = .zero
+      }
       trailingReservedWidth = shareWidth
     }
 
     // Reply, repost and like each take an equal leading-aligned slot of what is left.
-    let slots = [replyButton, repostButton, likeButton]
     let available = bounds.width - Self.trailingInset - trailingReservedWidth - Self.spacing - Self.leadingInset
-      - Self.spacing * CGFloat(slots.count - 1)
-    let slotWidth = max(0, available / CGFloat(slots.count))
-    for (index, button) in slots.enumerated() {
+      - Self.spacing * 2
+    let slotWidth = max(0, available / 3)
+    func layoutSlot(_ button: FeedActionBarButton, index: CGFloat) {
       let width = min(slotWidth, button.fittingWidth)
-      let x: CGFloat
-      if isRTL {
-        x = bounds.width - Self.leadingInset - CGFloat(index) * (slotWidth + Self.spacing) - width
-      } else {
-        x = Self.leadingInset + CGFloat(index) * (slotWidth + Self.spacing)
-      }
-      button.frame = CGRect(
+      let x = isRTL
+        ? bounds.width - Self.leadingInset - index * (slotWidth + Self.spacing) - width
+        : Self.leadingInset + index * (slotWidth + Self.spacing)
+      let target = CGRect(
         x: x, y: (height - button.minimumHeight) / 2, width: width, height: button.minimumHeight)
+      if button.frame != target { button.frame = target }
     }
+    layoutSlot(replyButton, index: 0)
+    layoutSlot(repostButton, index: 1)
+    layoutSlot(likeButton, index: 2)
   }
 
   private func repostMenuItems() -> [UIMenuElement] {
@@ -519,7 +559,8 @@ final class FeedActionBarButton: UIButton {
   private var cachedAccessibilityLabel: String?
   private var explicitAccessibilityLabel: String?
   private let icon = UIImageView()
-  private let countLabel = UILabel()
+  private var countLabel: UILabel?
+  private var appliedCountAttributedText: NSAttributedString?
   private var iconName: String
   private var iconFont: UIFont?
   private var color: UIColor = .secondaryLabel
@@ -527,7 +568,7 @@ final class FeedActionBarButton: UIButton {
   /// measuring the label's text.
   private var countText: FeedActionBarCountText?
   private var hasCount: Bool { countText != nil }
-  var countLabelForTesting: UILabel { countLabel }
+  var countLabelForTesting: UILabel { ensureCountLabel() }
 
   override var accessibilityLabel: String? {
     get {
@@ -566,13 +607,23 @@ final class FeedActionBarButton: UIButton {
     self.iconName = iconName
     super.init(frame: .zero)
     icon.contentMode = .center
+    icon.tintColor = color
     icon.isUserInteractionEnabled = false
-    countLabel.isUserInteractionEnabled = false
-    countLabel.numberOfLines = 1
     addSubview(icon)
-    addSubview(countLabel)
     isAccessibilityElement = true
     accessibilityTraits = .button
+  }
+
+  private func ensureCountLabel() -> UILabel {
+    if let countLabel { return countLabel }
+    let label = UILabel()
+    label.isUserInteractionEnabled = false
+    label.numberOfLines = 1
+    label.isHidden = true
+    label.textColor = isEnabled ? color : .tertiaryLabel
+    addSubview(label)
+    countLabel = label
+    return label
   }
 
   @available(*, unavailable)
@@ -599,33 +650,64 @@ final class FeedActionBarButton: UIButton {
     countText?.size(scale: traitCollection.displayScale) ?? .zero
   }
 
+  /// Applies button icon, optional count, color, and fonts; returns `true` when button geometry
+  /// (`fittingWidth` or subview layout) changed so the parent action bar can skip redundant layout.
+  @discardableResult
   func configure(
     iconName: String, count: FeedActionBarCountText?, color: UIColor, fonts: FeedActionBarFonts, animated: Bool
-  ) {
+  ) -> Bool {
+    var layoutChanged = false
     if iconName != self.iconName || fonts.icon != iconFont || icon.image == nil,
        let image = Self.symbolImage(iconName, font: fonts.icon) {
+      let oldSize = icon.image?.size
       if animated, iconName != self.iconName {
         icon.setSymbolImage(image, contentTransition: .replace)
       } else {
         icon.image = image
       }
+      if oldSize != image.size {
+        layoutChanged = true
+      }
     }
     self.iconName = iconName
     iconFont = fonts.icon
 
+    let oldMeasuredSize = countText?.measuredSize
+    let hadCount = countText != nil
     if let count {
-      if countLabel.isHidden { countLabel.isHidden = false }
-      if countLabel.attributedText !== count.text {
-        countLabel.attributedText = count.text
+      let label = ensureCountLabel()
+      if label.isHidden {
+        label.isHidden = false
+        layoutChanged = true
       }
-    } else {
-      if !countLabel.isHidden { countLabel.isHidden = true }
-      if countLabel.attributedText != nil { countLabel.attributedText = nil }
+      if appliedCountAttributedText !== count.text {
+        appliedCountAttributedText = count.text
+        label.attributedText = count.text
+      }
+      if !hadCount || oldMeasuredSize != count.measuredSize {
+        layoutChanged = true
+      }
+    } else if hadCount {
+      if let label = countLabel {
+        if !label.isHidden { label.isHidden = true }
+        if appliedCountAttributedText != nil {
+          appliedCountAttributedText = nil
+          label.attributedText = nil
+        }
+      }
+      layoutChanged = true
     }
     countText = count
-    self.color = color
-    applyColor()
-    setNeedsLayout()
+    if self.color !== color {
+      self.color = color
+      applyColor()
+    } else if countLabel != nil {
+      applyColor()
+    }
+    if layoutChanged {
+      setNeedsLayout()
+    }
+    return layoutChanged
   }
 
   private struct SymbolKey: Hashable {
@@ -674,7 +756,7 @@ final class FeedActionBarButton: UIButton {
     if icon.tintColor !== resolved {
       icon.tintColor = resolved
     }
-    if countLabel.textColor !== resolved {
+    if let countLabel, countLabel.textColor !== resolved {
       countLabel.textColor = resolved
     }
   }
@@ -689,16 +771,24 @@ final class FeedActionBarButton: UIButton {
     let startX = alignsLeft ? 0 : bounds.width - contentWidth
     if isRTL {
       let iconX = startX + contentWidth - iconSize.width
-      icon.frame = CGRect(
+      let iconFrame = CGRect(
         x: iconX, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-      countLabel.frame = CGRect(
-        x: startX, y: (bounds.height - countSize.height) / 2, width: countSize.width, height: countSize.height)
+      if icon.frame != iconFrame { icon.frame = iconFrame }
+      if let countLabel, hasCount {
+        let labelFrame = CGRect(
+          x: startX, y: (bounds.height - countSize.height) / 2, width: countSize.width, height: countSize.height)
+        if countLabel.frame != labelFrame { countLabel.frame = labelFrame }
+      }
     } else {
-      icon.frame = CGRect(
+      let iconFrame = CGRect(
         x: startX, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-      countLabel.frame = CGRect(
-        x: startX + iconSize.width + Self.iconSpacing,
-        y: (bounds.height - countSize.height) / 2, width: countSize.width, height: countSize.height)
+      if icon.frame != iconFrame { icon.frame = iconFrame }
+      if let countLabel, hasCount {
+        let labelFrame = CGRect(
+          x: startX + iconSize.width + Self.iconSpacing,
+          y: (bounds.height - countSize.height) / 2, width: countSize.width, height: countSize.height)
+        if countLabel.frame != labelFrame { countLabel.frame = labelFrame }
+      }
     }
   }
 }

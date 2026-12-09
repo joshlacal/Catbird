@@ -699,9 +699,20 @@ import os
       connectNavigationScrolling()
       restoreScrollPositionIfReady()
       scheduleFirstUsePreparation()
+      if let collectionView {
+        let appSettings = stateManager.appState.appSettings
+        for case let nativeCell as NativeFeedPostCell in collectionView.visibleCells {
+          nativeCell.didEnterViewport(appSettings: appSettings)
+        }
+      }
     }
     override func viewDidDisappear(_ animated: Bool) {
       super.viewDidDisappear(animated)
+      if let collectionView {
+        for case let nativeCell as NativeFeedPostCell in collectionView.visibleCells {
+          nativeCell.didLeaveViewport()
+        }
+      }
       disconnectNavigationScrolling()
     }
 
@@ -1122,8 +1133,10 @@ import os
       // reuse identifier: a `CellRegistration` bridges its item to Objective-C on every dequeue,
       // and bridging a `Row` or `Void` item adds avoidable per-dequeue overhead.
       collectionView.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: Self.headerReuseIdentifier)
-      collectionView.register(
-        NativeFeedPostCell.self, forCellWithReuseIdentifier: NativeFeedPostCell.reuseIdentifier)
+      for archetype in NativeFeedCellArchetype.allCases {
+        collectionView.register(
+          NativeFeedPostCell.self, forCellWithReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype))
+      }
       // The trending interstitial is a native cell, since a hosted SwiftUI cell costs more than a
       // 120 Hz frame allows each time it scrolls in.
       collectionView.register(
@@ -1158,9 +1171,10 @@ import os
           return cell
         case .post(_, _, let id):
           if let row = self?.nativeRows.nativeRow(forPostID: id) {
-            self?.nativeRows.recordDequeue(postID: id, native: true)
+            let archetype = row.cellArchetype
+            self?.nativeRows.recordDequeue(postID: id, archetype: archetype)
             let cell = collectionView.dequeueReusableCell(
-              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier, for: indexPath)
+              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype), for: indexPath)
             if let nativeCell = cell as? NativeFeedPostCell {
               self?.configureNativeCell(nativeCell, row: row)
             }
@@ -2022,7 +2036,7 @@ import os
       }
       updateDiagnostics?.postConfigurations += 1
       cell.configure(
-        content, typography: typography, actions: nativeRows.actions(for: row),
+        content, typography: typography, actions: nativeRows.sharedActions(),
         shadowUpdates: nil)
 
       annotateNativeCell(cell, postURI: row.postURIString)
@@ -2077,7 +2091,7 @@ import os
           let content = nativeRows.content(for: row, width: width)
         else { continue }
         cell.configure(
-          content, typography: typography, actions: nativeRows.actions(for: row),
+          content, typography: typography, actions: nativeRows.sharedActions(),
           shadowUpdates: nil)
       }
     }
@@ -2093,11 +2107,21 @@ import os
     ) {
       if let nativeCell = cell as? NativeFeedPostCell {
         nativeRows.refreshActionBars(for: nativeCell)
+        nativeCell.didEnterViewport(appSettings: stateManager.appState.appSettings)
       }
       trackPostSeenIfNeeded(at: indexPath)
       triggerLoadMoreIfNeeded(at: indexPath)
       triggerHeadGapFillIfNeeded(at: indexPath)
       advanceNativeRowPreparation(to: indexPath)
+    }
+
+    func collectionView(
+      _ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell,
+      forItemAt indexPath: IndexPath
+    ) {
+      if let nativeCell = cell as? NativeFeedPostCell {
+        nativeCell.didLeaveViewport()
+      }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -2211,26 +2235,47 @@ import os
       guard let client = appState.atProtoClient else { return }
       let autoplayVideos = appState.appSettings.autoplayVideos
       let policy = appState.moderationPolicy
+      let displayScale = max(collectionView.traitCollection.displayScale, 1)
 
       for indexPath in indexPaths {
         guard prefetchTasks.count < 6,
               let item = dataSource.itemIdentifier(for: indexPath),
               case .post(_, _, let id) = item,
               prefetchTasks[id] == nil,
-              let cached = postsByID[id],
-              let feedViewPostBox = try? cached.feedViewPostBox else { continue }
+              let cached = postsByID[id] else { continue }
+        // Native rows already prefetch exact layout-sized images (including video posters) via
+        // `NativeFeedRowPreparation`. Skip duplicate wrong-key image prefetches; only prewarm HLS
+        // assets for native video rows when autoplay is enabled.
+        if nativeRows.isCachedNativeRow(forPostID: id) {
+          if autoplayVideos, let videoModel = nativeRows.cachedVideoModel(forPostID: id) {
+            let token = UUID()
+            let task = Task(priority: .utility) { [weak self] in
+              defer {
+                if self?.prefetchTasks[id]?.token == token {
+                  self?.prefetchTasks[id] = nil
+                }
+              }
+              guard !Task.isCancelled else { return }
+              await VideoAssetManager.shared.prewarm(videoModel)
+            }
+            prefetchTasks[id] = (token, task)
+          }
+          continue
+        }
+        guard let feedViewPostBox = try? cached.feedViewPostBox else { continue }
 
         // A cancelled prefetch can finish after a new one for the same post was scheduled;
         // the token keeps it from removing its replacement.
         let token = UUID()
-        let task = Task { [weak self] in
+        let task = Task(priority: .utility) { [weak self] in
           defer {
             if self?.prefetchTasks[id]?.token == token {
               self?.prefetchTasks[id] = nil
             }
           }
           guard !Task.isCancelled else { return }
-          await FeedPrefetchingManager.shared.prefetchPostData(postBox: feedViewPostBox, client: client)
+          await FeedPrefetchingManager.shared.prefetchPostData(
+            postBox: feedViewPostBox, client: client, policy: policy, displayScale: displayScale)
           guard !Task.isCancelled, autoplayVideos else { return }
           if case .appBskyEmbedVideoView(let video)? = feedViewPostBox.value.post.embed,
              let url = video.playlist.url {

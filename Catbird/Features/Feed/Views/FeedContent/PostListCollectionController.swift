@@ -644,23 +644,28 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
 
   func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
     guard let appState, let client = appState.atProtoClient else { return }
+    let policy = appState.moderationPolicy
+    let displayScale = max(collectionView.traitCollection.displayScale, 1)
     for indexPath in indexPaths {
       // Match the small look-ahead window instead of retaining work for a whole fling.
       guard prefetchTasks.count < 6 else { break }
       guard case .row(let id)? = dataSource.itemIdentifier(for: indexPath),
             let entry = entriesByID[id], prefetchTasks[id] == nil else { continue }
-      prefetchTasks[id] = Task { @MainActor [weak self] in
+      prefetchTasks[id] = Task(priority: .utility) { @MainActor [weak self] in
         guard !Task.isCancelled else { return }
         switch entry {
         case .post(let box):
-          await FeedPrefetchingManager.shared.prefetchPostData(post: box.value, client: client)
+          await FeedPrefetchingManager.shared.prefetchPostData(
+            post: box.value, client: client, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value, appState: appState)
         case .feedPost(let box):
-          await FeedPrefetchingManager.shared.prefetchPostData(post: box.value, client: client)
+          await FeedPrefetchingManager.shared.prefetchPostData(
+            postBox: box, client: client, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value.post, appState: appState)
         case .bookmark(let box):
           if case .appBskyFeedDefsPostView(let post) = box.value.item {
-            await FeedPrefetchingManager.shared.prefetchPostData(post: post, client: client)
+            await FeedPrefetchingManager.shared.prefetchPostData(
+              post: post, client: client, policy: policy, displayScale: displayScale)
             await Self.prewarmVideo(for: post, appState: appState)
           }
         }

@@ -1,5 +1,4 @@
 #if os(iOS)
-import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Header Line View
@@ -18,15 +17,32 @@ final class FeedPostHeaderLineView: UIView {
   private let handleLabel = UILabel()
   private let timeLabel = UILabel()
   private let badgeView = UIImageView()
+  private var automationBadgeView: UIImageView?
+  private var automationBadgeSide: CGFloat = 0
   private var pronounsPill: UIView?
-  private var pronounsLabel: FeedMetadataHost?
+  private var pronounsLabel: UILabel?
+  private var lastPronounsText: String?
+  private var lastPronounsTypographyKey: Int?
+  private var lastPronounsColor: UIColor?
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
+  private struct HeaderAccessibilityShape: Equatable {
+    let hasPronouns: Bool
+    let hasLeadingAutomation: Bool
+    let hasTrailingAutomation: Bool
+  }
+  private var lastHeaderAccessibilityShape = HeaderAccessibilityShape(
+    hasPronouns: false, hasLeadingAutomation: false, hasTrailingAutomation: false)
+  private var appliedNameText: NSAttributedString?
+  private var appliedHandleText: NSAttributedString?
+  private var appliedTimeText: NSAttributedString?
+  private var lastTimeAccessibilityLabel: String?
 
   var nameLabelForTesting: UILabel { nameLabel }
   var handleLabelForTesting: UILabel { handleLabel }
   var timeLabelForTesting: UILabel { timeLabel }
   var badgeViewForTesting: UIImageView { badgeView }
+  var automationBadgeViewForTesting: UIImageView? { automationBadgeView }
   var pronounsLabelForTesting: UIView? { pronounsLabel }
 
   /// Custom actions VoiceOver offers on the name element, such as the row's "Open post".
@@ -69,16 +85,18 @@ final class FeedPostHeaderLineView: UIView {
     _ layout: FeedRowLayout, displayName: String, handle: String, timeText: String,
     timeAccessibilityLabel: String, verification: VerificationBadgeKind?, typography: FeedRowTypography,
     metadataColor: UIColor, originX: CGFloat, hideVerificationBadges: Bool,
+    isAutomated: Bool = false,
     pronouns: String? = nil,
     nameAttributedText: NSAttributedString? = nil,
     handleAttributedText: NSAttributedString? = nil,
     timeAttributedText: NSAttributedString? = nil
   ) {
     configure(
-      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, pronounsFrame: layout.pronounsFrame,
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame,
+      automationBadgeFrame: layout.automationBadgeFrame, pronounsFrame: layout.pronounsFrame,
       handleFrame: layout.handleFrame, timeFrame: layout.timeFrame, displayName: displayName,
       handle: handle, timeText: timeText, timeAccessibilityLabel: timeAccessibilityLabel,
-      verification: verification, pronouns: pronouns, typography: typography,
+      verification: verification, isAutomated: isAutomated, pronouns: pronouns, typography: typography,
       metadataColor: metadataColor, origin: CGPoint(x: originX, y: 0),
       hideVerificationBadges: hideVerificationBadges, nameAttributedText: nameAttributedText,
       handleAttributedText: handleAttributedText, timeAttributedText: timeAttributedText)
@@ -87,9 +105,11 @@ final class FeedPostHeaderLineView: UIView {
   /// Configures the header line using explicit frames offset by `origin`, allowing reuse inside
   /// nested containers (such as a parent post section).
   func configure(
-    nameFrame: CGRect, badgeFrame: CGRect?, pronounsFrame: CGRect? = nil, handleFrame: CGRect?, timeFrame: CGRect,
+    nameFrame: CGRect, badgeFrame: CGRect?, automationBadgeFrame: CGRect? = nil,
+    pronounsFrame: CGRect? = nil, handleFrame: CGRect?, timeFrame: CGRect,
     displayName: String, handle: String, timeText: String,
-    timeAccessibilityLabel: String, verification: VerificationBadgeKind?, pronouns: String? = nil,
+    timeAccessibilityLabel: String, verification: VerificationBadgeKind?, isAutomated: Bool = false,
+    pronouns: String? = nil,
     typography: FeedRowTypography,
     metadataColor: UIColor, origin: CGPoint, hideVerificationBadges: Bool,
     nameAttributedText: NSAttributedString? = nil,
@@ -101,30 +121,54 @@ final class FeedPostHeaderLineView: UIView {
       return line?.labelFrame(textFrame: frame) ?? frame
     }
 
-    nameLabel.attributedText = nameAttributedText ?? NSAttributedString(
+    let resolvedName = nameAttributedText ?? NSAttributedString(
       string: displayName,
       attributes: typography.nameHeaderAttributes)
-    nameLabel.frame = local(nameFrame, typography.nameLine)
+    if appliedNameText !== resolvedName {
+      appliedNameText = resolvedName
+      nameLabel.attributedText = resolvedName
+    }
+    let resolvedNameFrame = local(nameFrame, typography.nameLine)
+    if nameLabel.frame != resolvedNameFrame {
+      nameLabel.frame = resolvedNameFrame
+    }
 
     if let handleFrame {
-      handleLabel.attributedText = handleAttributedText ?? NSAttributedString(
+      let resolvedHandle = handleAttributedText ?? NSAttributedString(
         string: handle,
         attributes: Self.attributes(
           font: typography.metadata, kerning: typography.kerning, color: metadataColor,
           paragraphStyle: typography.handleParagraphStyle))
-      handleLabel.frame = local(handleFrame, typography.metadataLine)
+      if appliedHandleText !== resolvedHandle {
+        appliedHandleText = resolvedHandle
+        handleLabel.attributedText = resolvedHandle
+      }
+      let resolvedHandleFrame = local(handleFrame, typography.metadataLine)
+      if handleLabel.frame != resolvedHandleFrame {
+        handleLabel.frame = resolvedHandleFrame
+      }
       if handleLabel.isHidden { handleLabel.isHidden = false }
     } else if !handleLabel.isHidden {
       handleLabel.isHidden = true
     }
 
-    timeLabel.attributedText = timeAttributedText ?? NSAttributedString(
+    let resolvedTime = timeAttributedText ?? NSAttributedString(
       string: "·  " + timeText,
       attributes: Self.attributes(
         font: typography.metadata, kerning: 0, color: metadataColor,
         paragraphStyle: typography.timeParagraphStyle))
-    timeLabel.accessibilityLabel = timeAccessibilityLabel
-    timeLabel.frame = local(timeFrame, typography.metadataLine)
+    if appliedTimeText !== resolvedTime {
+      appliedTimeText = resolvedTime
+      timeLabel.attributedText = resolvedTime
+    }
+    if lastTimeAccessibilityLabel != timeAccessibilityLabel {
+      lastTimeAccessibilityLabel = timeAccessibilityLabel
+      timeLabel.accessibilityLabel = timeAccessibilityLabel
+    }
+    let resolvedTimeFrame = local(timeFrame, typography.metadataLine)
+    if timeLabel.frame != resolvedTimeFrame {
+      timeLabel.frame = resolvedTimeFrame
+    }
 
     if let badgeFrame, let verification, !hideVerificationBadges {
       if badgeKind != verification || badgeSymbolSide != badgeFrame.height {
@@ -134,39 +178,116 @@ final class FeedPostHeaderLineView: UIView {
           systemName: verification.symbolName, pointSize: badgeFrame.height)
         badgeView.accessibilityLabel = verification.accessibilityLabel
       }
-      badgeView.frame = local(badgeFrame, nil)
+      let resolvedBadgeFrame = local(badgeFrame, nil)
+      if badgeView.frame != resolvedBadgeFrame {
+        badgeView.frame = resolvedBadgeFrame
+      }
       if badgeView.isHidden { badgeView.isHidden = false }
     } else if !badgeView.isHidden {
       badgeView.isHidden = true
     }
 
+    let hasAutomation: Bool
+    if let automationBadgeFrame, isAutomated {
+      let badge = ensureAutomationBadgeView()
+      if automationBadgeSide != automationBadgeFrame.height {
+        automationBadgeSide = automationBadgeFrame.height
+        badge.image = NativeRowSymbolCache.automationBadgeImage(side: automationBadgeFrame.height)
+      }
+      if badge.tintColor !== metadataColor {
+        badge.tintColor = metadataColor
+      }
+      let resolvedAutoFrame = local(automationBadgeFrame, nil)
+      if badge.frame != resolvedAutoFrame {
+        badge.frame = resolvedAutoFrame
+      }
+      if badge.isHidden { badge.isHidden = false }
+      hasAutomation = true
+    } else {
+      if let badge = automationBadgeView, !badge.isHidden {
+        badge.isHidden = true
+      }
+      hasAutomation = false
+    }
+
+    let hasPronouns: Bool
     if let pronounsFrame, let pronouns, !pronouns.isEmpty {
       let (pill, label) = ensurePronounsPill()
-      pill.frame = local(pronounsFrame, nil)
-      label.setContent {
-        typography.secondary.pronounText(pronouns, color: Color(uiColor: metadataColor))
+      let resolvedPillFrame = local(pronounsFrame, nil)
+      if pill.frame != resolvedPillFrame {
+        pill.frame = resolvedPillFrame
       }
-      label.accessibilityLabel = pronouns
+      if lastPronounsText != pronouns
+        || lastPronounsTypographyKey != typography.generationKey
+        || lastPronounsColor !== metadataColor {
+        lastPronounsText = pronouns
+        lastPronounsTypographyKey = typography.generationKey
+        lastPronounsColor = metadataColor
+        label.attributedText = NSAttributedString(
+          string: pronouns,
+          attributes: [
+            .font: typography.secondaryBody,
+            .kern: typography.secondaryBodyKerning,
+            .foregroundColor: metadataColor.withAlphaComponent(0.9),
+          ])
+        label.accessibilityLabel = pronouns
+      }
       let padH = FeedRowMetrics.pronounsHorizontalPadding
       let padTop = FeedRowMetrics.pronounsTopPadding
       let padBottom = FeedRowMetrics.pronounsBottomPadding
-      label.frame = CGRect(
+      let labelFrame = CGRect(
         x: padH,
         y: padTop,
         width: max(0, pill.bounds.width - padH * 2),
         height: max(0, pill.bounds.height - padTop - padBottom)
       )
-      if pill.isHidden {
-        pill.isHidden = false
-        accessibilityElements = [nameLabel, badgeView, label, handleLabel, timeLabel]
+      if label.frame != labelFrame {
+        label.frame = labelFrame
       }
-    } else if let pill = pronounsPill, !pill.isHidden {
-      pill.isHidden = true
-      accessibilityElements = [nameLabel, badgeView, handleLabel, timeLabel]
+      if pill.isHidden { pill.isHidden = false }
+      hasPronouns = true
+    } else {
+      if let pill = pronounsPill, !pill.isHidden {
+        pill.isHidden = true
+      }
+      hasPronouns = false
+    }
+
+    let a11yShape = HeaderAccessibilityShape(
+      hasPronouns: hasPronouns,
+      hasLeadingAutomation: hasAutomation && !displayName.isEmpty,
+      hasTrailingAutomation: hasAutomation && displayName.isEmpty)
+    if a11yShape != lastHeaderAccessibilityShape {
+      lastHeaderAccessibilityShape = a11yShape
+      var elements: [UIView] = [nameLabel, badgeView]
+      if a11yShape.hasLeadingAutomation, let automationBadgeView {
+        elements.append(automationBadgeView)
+      }
+      if a11yShape.hasPronouns, let pronounsLabel {
+        elements.append(pronounsLabel)
+      }
+      elements.append(handleLabel)
+      if a11yShape.hasTrailingAutomation, let automationBadgeView {
+        elements.append(automationBadgeView)
+      }
+      elements.append(timeLabel)
+      accessibilityElements = elements
     }
   }
 
-  private func ensurePronounsPill() -> (UIView, FeedMetadataHost) {
+  private func ensureAutomationBadgeView() -> UIImageView {
+    if let automationBadgeView { return automationBadgeView }
+    let view = UIImageView()
+    view.contentMode = .scaleAspectFit
+    view.isAccessibilityElement = true
+    view.accessibilityLabel = AutomationBadge.accessibilityLabel
+    view.isHidden = true
+    addSubview(view)
+    automationBadgeView = view
+    return view
+  }
+
+  private func ensurePronounsPill() -> (UIView, UILabel) {
     if let pronounsPill, let pronounsLabel {
       return (pronounsPill, pronounsLabel)
     }
@@ -177,7 +298,9 @@ final class FeedPostHeaderLineView: UIView {
     pill.isUserInteractionEnabled = false
     pill.isHidden = true
 
-    let label = FeedMetadataHost()
+    let label = UILabel()
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
     label.isAccessibilityElement = true
     pill.addSubview(label)
     addSubview(pill)

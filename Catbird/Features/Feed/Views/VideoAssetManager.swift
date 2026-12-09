@@ -15,6 +15,12 @@ import UIKit
 import AppKit
 #endif
 
+/// Single-owner transfer box for AVFoundation reference types (`AVURLAsset`, `AVPlayer`) created
+/// or torn down off the main actor.
+private struct VideoTransferBox<Value>: @unchecked Sendable {
+  let value: Value
+}
+
 /// Shares immutable assets across posts while keeping each player's playback state independent.
 @MainActor
 final class VideoAssetManager {
@@ -28,14 +34,6 @@ final class VideoAssetManager {
   private let assetCache = NSCache<NSURL, AVURLAsset>()
   private var pendingLoads: [URL: PendingLoad] = [:]
   private let prewarmedPlayers = NSCache<NSURL, AVPlayer>()
-
-  private static let silentAudioMix: AVAudioMix = {
-    let mix = AVMutableAudioMix()
-    mix.inputParameters = []
-    return mix
-  }()
-
-
 
   init() {
     setupCache()
@@ -98,9 +96,11 @@ final class VideoAssetManager {
         prewarmedPlayers.removeObject(forKey: key)
         if warm.currentItem != nil && warm.status != .failed { return warm }
       }
-      return makeHLSPlayer(asset: try await prepareAsset(for: model))
+      let asset = try await prepareAsset(for: model)
+      return await Self.makeHLSPlayerOffMain(asset: asset)
     case .tenorGif, .giphyGif:
-      return makeGifPlayer(asset: try await prepareAsset(for: model))
+      let asset = try await prepareAsset(for: model)
+      return await Self.makeGifPlayerOffMain(asset: asset)
     }
   }
 
@@ -112,37 +112,58 @@ final class VideoAssetManager {
           let asset = try? await prepareAsset(for: model),
           !Task.isCancelled,
           prewarmedPlayers.object(forKey: key) == nil else { return }
-    prewarmedPlayers.setObject(makeHLSPlayer(asset: asset), forKey: key)
+    let player = await Self.makeHLSPlayerOffMain(asset: asset)
+    guard !Task.isCancelled, prewarmedPlayers.object(forKey: key) == nil else {
+      let box = VideoTransferBox(value: player)
+      Task.detached(priority: .utility) {
+        box.value.pause()
+        box.value.replaceCurrentItem(with: nil)
+      }
+      return
+    }
+    prewarmedPlayers.setObject(player, forKey: key)
   }
 
-  @MainActor
-  private func makeHLSPlayer(asset: AVURLAsset) -> AVPlayer {
-    let playerItem = AVPlayerItem(asset: asset)
-    playerItem.audioMix = Self.silentAudioMix
+  /// Constructs `AVPlayerItem` + `AVPlayer` off the main actor so CoreMedia initialization never
+  /// blocks 120Hz scroll commits.
+  private static func makeHLSPlayerOffMain(asset: AVURLAsset) async -> AVPlayer {
+    let assetBox = VideoTransferBox(value: asset)
+    let playerBox = await Task.detached(priority: .userInitiated) { () -> VideoTransferBox<AVPlayer> in
+      let playerItem = AVPlayerItem(asset: assetBox.value)
+      let silentMix = AVMutableAudioMix()
+      silentMix.inputParameters = []
+      playerItem.audioMix = silentMix
 
-    let player = AVPlayer(playerItem: playerItem)
-    player.configureForFeedPreview()
-    player.actionAtItemEnd = .none
-    player.preventsDisplaySleepDuringVideoPlayback = false
-    return player
+      let player = AVPlayer(playerItem: playerItem)
+      player.configureForFeedPreview()
+      player.actionAtItemEnd = .none
+      player.preventsDisplaySleepDuringVideoPlayback = false
+      return VideoTransferBox(value: player)
+    }.value
+    return playerBox.value
   }
 
-  @MainActor
-  private func makeGifPlayer(asset: AVURLAsset) -> AVPlayer {
-    let playerItem = AVPlayerItem(asset: asset)
-    playerItem.preferredForwardBufferDuration = 1.0
-    playerItem.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-    playerItem.seekingWaitsForVideoCompositionRendering = false
-    playerItem.preferredPeakBitRate = Double.infinity
-    playerItem.audioMix = Self.silentAudioMix
+  private static func makeGifPlayerOffMain(asset: AVURLAsset) async -> AVPlayer {
+    let assetBox = VideoTransferBox(value: asset)
+    let playerBox = await Task.detached(priority: .userInitiated) { () -> VideoTransferBox<AVPlayer> in
+      let playerItem = AVPlayerItem(asset: assetBox.value)
+      playerItem.preferredForwardBufferDuration = 1.0
+      playerItem.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+      playerItem.seekingWaitsForVideoCompositionRendering = false
+      playerItem.preferredPeakBitRate = Double.infinity
+      let silentMix = AVMutableAudioMix()
+      silentMix.inputParameters = []
+      playerItem.audioMix = silentMix
 
-    let player = AVPlayer(playerItem: playerItem)
-    player.volume = 0
-    player.isMuted = true
-    player.preventsDisplaySleepDuringVideoPlayback = false
-    player.actionAtItemEnd = .none
-    player.automaticallyWaitsToMinimizeStalling = true
-    return player
+      let player = AVPlayer(playerItem: playerItem)
+      player.volume = 0
+      player.isMuted = true
+      player.preventsDisplaySleepDuringVideoPlayback = false
+      player.actionAtItemEnd = .none
+      player.automaticallyWaitsToMinimizeStalling = true
+      return VideoTransferBox(value: player)
+    }.value
+    return playerBox.value
   }
 
   private nonisolated static func withTimeout<T: Sendable>(

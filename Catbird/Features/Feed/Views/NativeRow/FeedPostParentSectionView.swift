@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Petrel
 import Synchronization
 import UIKit
@@ -22,10 +23,24 @@ final class FeedPostParentSectionView: UIView {
   private var imageGridView: FeedPostImageGridView?
   private var externalEmbedView: FeedPostExternalEmbedView?
   private var quoteCardView: FeedPostQuoteCardView?
+  private var videoEmbedView: FeedPostVideoEmbedView?
+  private var galleryCarouselView: FeedPostGalleryCarouselView?
+
+  private struct AccessibilityShape: Equatable {
+    let hasReplyIndicator: Bool
+    let hasImageGrid: Bool
+    let hasExternalEmbed: Bool
+    let hasQuoteCard: Bool
+    let hasVideoEmbed: Bool
+    let hasGalleryCarousel: Bool
+  }
 
   private let shadowObservation = ParentShadowObservation()
+  private var hasShadowObservation = false
   private var sectionLayout: FeedRowPostSectionLayout?
-  private(set) var post: AppBskyFeedDefs.PostView?
+  private var postBox: NativeFeedRowPostBox?
+  var post: AppBskyFeedDefs.PostView? { postBox?.post }
+  private var currentPostID: String?
   private var currentPostURI: String?
   private var currentAuthorDID: String?
   private var currentReplyTargetDID: String?
@@ -34,6 +49,8 @@ final class FeedPostParentSectionView: UIView {
   private var cachedActionBarActions: FeedActionBarActions?
   private var barState: FeedActionBarState?
   private var barCounts: FeedActionBarCounts?
+  private(set) var hasAppliedShadow = false
+  private var lastAccessibilityShape: AccessibilityShape?
   private lazy var optionsButtonIntrinsicHeight = optionsButton.intrinsicContentSize.height
 
   private lazy var avatarTapHandler: () -> Void = { [weak self] in
@@ -60,8 +77,14 @@ final class FeedPostParentSectionView: UIView {
   private lazy var quoteImageSelectHandler: ([AppBskyEmbedImages.ViewImage], Int) -> Void = { [weak self] images, index in
     self?.actions?.openImages(images, index)
   }
+  private lazy var fullscreenVideoHandler: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
+    self?.actions?.openFullscreenVideo(player, model)
+  }
   private lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
     guard let self, let post = self.post, let actions = self.actions else { return [] }
+    if let postID = self.currentPostID, let handler = actions.optionsMenuForRow {
+      return handler(post, postID, true)
+    }
     return actions.optionsMenu(post)
   }
   private lazy var forwardingActionBarActions = FeedActionBarActions(
@@ -77,22 +100,32 @@ final class FeedPostParentSectionView: UIView {
   private func resolvedActionBarActions() -> FeedActionBarActions? {
     if let cachedActionBarActions { return cachedActionBarActions }
     guard let post, let actions else { return nil }
-    let resolved = actions.actionBar(post)
+    let resolved: FeedActionBarActions
+    if let postID = currentPostID, let handler = actions.actionBarForRow {
+      resolved = handler(post, postID)
+    } else {
+      resolved = actions.actionBar(post)
+    }
     cachedActionBarActions = resolved
     return resolved
   }
 
-  var postURI: String? { currentPostURI ?? post?.uri.uriString() }
+  var postURI: String? { currentPostURI ?? postBox?.post.uri.uriString() }
+  var postBoxForShadowUpdate: NativeFeedRowPostBox? { postBox }
 
-  func applyShadowUpdate(merged: AppBskyFeedDefs.PostView) {
-    guard var state = barState else { return }
+  func applyShadowUpdate(merged: AppBskyFeedDefs.PostView, hasShadow: Bool = false) {
+    guard let existing = barState else { return }
+    hasAppliedShadow = hasShadow
+    var state = existing
     state.likeCount = merged.likeCount ?? 0
     state.isLiked = merged.viewer?.like != nil
     state.repostCount = merged.repostCount ?? 0
     state.isReposted = merged.viewer?.repost != nil
     state.replyCount = merged.replyCount ?? 0
-    barState = state
-    actionBar.apply(state, counts: barCounts)
+    if state != existing {
+      barState = state
+      actionBar.apply(state, counts: barCounts)
+    }
   }
 
   var avatarViewForTesting: FeedPostAvatarView { avatarView }
@@ -104,6 +137,26 @@ final class FeedPostParentSectionView: UIView {
   var imageGridViewForTesting: FeedPostImageGridView? { imageGridView }
   var externalEmbedViewForTesting: FeedPostExternalEmbedView? { externalEmbedView }
   var quoteCardViewForTesting: FeedPostQuoteCardView? { quoteCardView }
+  var videoEmbedViewForTesting: FeedPostVideoEmbedView? { videoEmbedView }
+  var galleryCarouselViewForTesting: FeedPostGalleryCarouselView? { galleryCarouselView }
+
+  func didEnterViewport(appSettings: AppSettings) {
+    if let videoEmbedView, !videoEmbedView.isHidden {
+      videoEmbedView.didEnterViewport(appSettings: appSettings)
+    }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didEnterViewport(appSettings: appSettings)
+    }
+  }
+
+  func didLeaveViewport() {
+    if let videoEmbedView, !videoEmbedView.isHidden {
+      videoEmbedView.didLeaveViewport()
+    }
+    if let quoteCardView, !quoteCardView.isHidden {
+      quoteCardView.didLeaveViewport()
+    }
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -128,6 +181,9 @@ final class FeedPostParentSectionView: UIView {
     textView.rowAccessibilityActions = [openParentAction]
     headerView.nameAccessibilityActions = [openParentAction]
     accessibilityElements = [avatarView, headerView, optionsButton, textView, actionBar]
+    lastAccessibilityShape = AccessibilityShape(
+      hasReplyIndicator: false, hasImageGrid: false, hasExternalEmbed: false, hasQuoteCard: false,
+      hasVideoEmbed: false, hasGalleryCarousel: false)
   }
 
   @available(*, unavailable)
@@ -135,16 +191,20 @@ final class FeedPostParentSectionView: UIView {
 
   func configure(
     _ content: NativeFeedRowContent.ParentPostContent,
+    postID: String? = nil,
     layout: FeedRowPostSectionLayout,
     typography: FeedRowTypography,
     metadataColor: UIColor,
     cardColors: NativeFeedRowCardColors,
     largerAltTextBadges: Bool,
+    autoplayVideos: Bool = true,
     actions: NativeFeedRowActions,
     shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)? = nil
   ) {
     sectionLayout = layout
-    post = content.post
+    postBox = content.postBox
+    currentPostID = postID
+    hasAppliedShadow = content.hasAppliedShadow
     let uri = content.actionBarState.postURI
     currentPostURI = uri
     currentAuthorDID = content.presentation?.authorDID ?? content.post.author.did.didString()
@@ -161,16 +221,19 @@ final class FeedPostParentSectionView: UIView {
     avatarView.configure(
       url: content.avatarURL, pointSize: FeedRowMetrics.avatarSize,
       scale: traitCollection.displayScale, accessibilityName: fallbackAvatarName,
-      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel)
+      precomputedAccessibilityLabel: content.presentation?.avatarAccessibilityLabel,
+      precomputedRequest: content.presentation?.avatarRequest,
+      precomputedScale: content.presentation?.avatarRequestScale ?? 0)
     avatarView.onTap = avatarTapHandler
 
     headerView.configure(
-      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame, pronounsFrame: layout.pronounsFrame,
+      nameFrame: layout.nameFrame, badgeFrame: layout.badgeFrame,
+      automationBadgeFrame: layout.automationBadgeFrame, pronounsFrame: layout.pronounsFrame,
       handleFrame: layout.handleFrame, timeFrame: layout.timeFrame, displayName: content.displayName,
       handle: content.handle, timeText: content.timeText,
       timeAccessibilityLabel: content.timeAccessibilityLabel, verification: content.verification,
-      pronouns: content.pronouns, typography: typography, metadataColor: metadataColor,
-      origin: origin, hideVerificationBadges: false,
+      isAutomated: content.isAutomated, pronouns: content.pronouns, typography: typography,
+      metadataColor: metadataColor, origin: origin, hideVerificationBadges: false,
       nameAttributedText: content.presentation?.nameAttributedText,
       handleAttributedText: content.presentation?.handleAttributedText,
       timeAttributedText: content.presentation?.timeAttributedText)
@@ -182,7 +245,8 @@ final class FeedPostParentSectionView: UIView {
     let activeReplyIndicator: FeedPostReplyIndicatorView?
     if let indicator = content.replyIndicator, let indicatorFrame = layout.replyIndicatorFrame {
       let view = ensureReplyIndicatorView()
-      view.frame = indicatorFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+      let localFrame = indicatorFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+      if view.frame != localFrame { view.frame = localFrame }
       view.configure(indicator, typography: typography, metadataColor: metadataColor)
       view.onTap = replyIndicatorTapHandler
       if view.isHidden { view.isHidden = false }
@@ -200,68 +264,111 @@ final class FeedPostParentSectionView: UIView {
     textView.onOpenLink = actions.openLink
     textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
-    let activeEmbedViews = configureEmbed(
+    let embedFlags = configureEmbed(
       content.embed,
       layout: layout.embedLayout,
       origin: origin,
       typography: typography,
       colors: cardColors,
-      largerAltTextBadges: largerAltTextBadges)
+      largerAltTextBadges: largerAltTextBadges,
+      autoplayVideos: autoplayVideos)
 
-    actionBar.actions = forwardingActionBarActions
+    if actionBar.actions == nil {
+      actionBar.actions = forwardingActionBarActions
+    }
     barState = content.actionBarState
     barCounts = content.actionBarCounts
     actionBar.apply(content.actionBarState, counts: content.actionBarCounts)
-    optionsButton.makeItems = optionsMenuProvider
+    if optionsButton.makeItems == nil {
+      optionsButton.makeItems = optionsMenuProvider
+    }
 
-    var elements: [UIView] = [avatarView, headerView, optionsButton]
-    if let activeReplyIndicator {
-      elements.append(activeReplyIndicator)
+    let shape = AccessibilityShape(
+      hasReplyIndicator: activeReplyIndicator != nil,
+      hasImageGrid: embedFlags.hasImageGrid,
+      hasExternalEmbed: embedFlags.hasExternalEmbed,
+      hasQuoteCard: embedFlags.hasQuoteCard,
+      hasVideoEmbed: embedFlags.hasVideoEmbed,
+      hasGalleryCarousel: embedFlags.hasGalleryCarousel)
+    if shape != lastAccessibilityShape {
+      lastAccessibilityShape = shape
+      var elements: [UIView] = [avatarView, headerView, optionsButton]
+      if let activeReplyIndicator { elements.append(activeReplyIndicator) }
+      elements.append(textView)
+      if embedFlags.hasImageGrid, let imageGridView { elements.append(imageGridView) }
+      if embedFlags.hasGalleryCarousel, let galleryCarouselView { elements.append(galleryCarouselView) }
+      if embedFlags.hasExternalEmbed, let externalEmbedView { elements.append(externalEmbedView) }
+      if embedFlags.hasVideoEmbed, let videoEmbedView { elements.append(videoEmbedView) }
+      if embedFlags.hasQuoteCard, let quoteCardView { elements.append(quoteCardView) }
+      elements.append(actionBar)
+      accessibilityElements = elements
     }
-    elements.append(textView)
-    if !activeEmbedViews.isEmpty {
-      elements.append(contentsOf: activeEmbedViews)
-    }
-    elements.append(actionBar)
-    accessibilityElements = elements
 
     if let shadowUpdates {
+      hasShadowObservation = true
       shadowObservation.replace(with: Task { [weak self] in
         for await merged in await shadowUpdates(uri) {
-          guard !Task.isCancelled, let self, self.currentPostURI == uri, var state = self.barState else { return }
+          guard !Task.isCancelled, let self, self.currentPostURI == uri, let existing = self.barState else { return }
+          self.hasAppliedShadow = true
+          var state = existing
           state.likeCount = merged.likeCount ?? 0
           state.isLiked = merged.viewer?.like != nil
           state.repostCount = merged.repostCount ?? 0
           state.isReposted = merged.viewer?.repost != nil
           state.replyCount = merged.replyCount ?? 0
-          self.barState = state
-          self.actionBar.apply(state, counts: self.barCounts)
+          if state != existing {
+            self.barState = state
+            self.actionBar.apply(state, counts: self.barCounts)
+          }
         }
       })
-    } else {
+    } else if hasShadowObservation {
+      hasShadowObservation = false
       shadowObservation.replace(with: nil)
     }
     setNeedsLayout()
   }
 
   func prepareForReuse() {
-    shadowObservation.replace(with: nil)
-    avatarView.prepareForReuse()
-    replyIndicatorView?.prepareForReuse()
-    replyIndicatorView?.isHidden = true
-    imageGridView?.prepareForReuse()
-    imageGridView?.isHidden = true
-    externalEmbedView?.prepareForReuse()
-    externalEmbedView?.isHidden = true
-    quoteCardView?.prepareForReuse()
-    quoteCardView?.isHidden = true
+    if hasShadowObservation {
+      hasShadowObservation = false
+      shadowObservation.replace(with: nil)
+    }
+    avatarView.prepareForCellReuse()
+    if let indicator = replyIndicatorView, !indicator.isHidden {
+      indicator.prepareForReuse()
+      indicator.isHidden = true
+    }
+    if let grid = imageGridView, !grid.isHidden {
+      grid.prepareForReuse()
+      grid.isHidden = true
+    }
+    if let external = externalEmbedView, !external.isHidden {
+      external.prepareForReuse()
+      external.isHidden = true
+    }
+    if let quote = quoteCardView, !quote.isHidden {
+      quote.prepareForReuse()
+      quote.isHidden = true
+    }
+    if let video = videoEmbedView, !video.isHidden {
+      video.prepareForReuse()
+      video.isHidden = true
+    }
+    if let carousel = galleryCarouselView, !carousel.isHidden {
+      carousel.prepareForReuse()
+      carousel.isHidden = true
+    }
     textView.onOpenLink = nil
     textView.linkPreviewBrowser = nil
     actionBar.actions = nil
     cachedActionBarActions = nil
     optionsButton.makeItems = nil
-    accessibilityIdentifier = nil
-    post = nil
+    if accessibilityIdentifier != nil {
+      accessibilityIdentifier = nil
+    }
+    postBox = nil
+    currentPostID = nil
     currentPostURI = nil
     currentAuthorDID = nil
     currentReplyTargetDID = nil
@@ -270,10 +377,17 @@ final class FeedPostParentSectionView: UIView {
     actions = nil
     barState = nil
     barCounts = nil
+    hasAppliedShadow = false
   }
 
   func clearContent() {
     textView.attributedText = nil
+    avatarView.prepareForReuse()
+    imageGridView?.clearImages()
+    externalEmbedView?.clearImages()
+    quoteCardView?.clearImages()
+    videoEmbedView?.clearImages()
+    galleryCarouselView?.clearImages()
   }
 
   override func layoutSubviews() {
@@ -284,30 +398,63 @@ final class FeedPostParentSectionView: UIView {
       rect.offsetBy(dx: -origin.x, dy: -origin.y)
     }
 
-    avatarView.frame = local(layout.avatarFrame)
-    headerView.frame = bounds
+    let avatarTarget = local(layout.avatarFrame)
+    if avatarView.frame != avatarTarget { avatarView.frame = avatarTarget }
+    if headerView.frame != bounds { headerView.frame = bounds }
     if let indicatorFrame = layout.replyIndicatorFrame, let replyIndicatorView, !replyIndicatorView.isHidden {
-      replyIndicatorView.frame = local(indicatorFrame)
+      let target = local(indicatorFrame)
+      if replyIndicatorView.frame != target { replyIndicatorView.frame = target }
     }
-    textView.frame = local(layout.textFrame)
+    let textTarget = local(layout.textFrame)
+    if textView.frame != textTarget { textView.frame = textTarget }
     if let embedLayout = layout.embedLayout {
       switch embedLayout {
       case .images(let images):
-        imageGridView?.frame = local(images.frame)
+        let target = local(images.frame)
+        if let imageGridView, imageGridView.frame != target { imageGridView.frame = target }
       case .external(let external):
-        externalEmbedView?.frame = local(external.frame)
+        let target = local(external.frame)
+        if let externalEmbedView, externalEmbedView.frame != target { externalEmbedView.frame = target }
       case .quote(let quote):
-        quoteCardView?.frame = local(quote.frame)
+        let target = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != target { quoteCardView.frame = target }
       case .recordWithMedia(let media, let quote):
-        imageGridView?.frame = local(media.frame)
-        quoteCardView?.frame = local(quote.frame)
+        let mediaTarget = local(media.frame)
+        if let imageGridView, imageGridView.frame != mediaTarget { imageGridView.frame = mediaTarget }
+        let quoteTarget = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
+      case .video(let videoFrame):
+        let target = local(videoFrame)
+        if let videoEmbedView, videoEmbedView.frame != target { videoEmbedView.frame = target }
+      case .recordWithVideo(let videoFrame, let quote):
+        let videoTarget = local(videoFrame)
+        if let videoEmbedView, videoEmbedView.frame != videoTarget { videoEmbedView.frame = videoTarget }
+        let quoteTarget = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
+      case .recordWithExternal(let external, let quote):
+        let extTarget = local(external.frame)
+        if let externalEmbedView, externalEmbedView.frame != extTarget { externalEmbedView.frame = extTarget }
+        let quoteTarget = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
+      case .galleryCarousel(let galleryFrame):
+        let target = local(galleryFrame)
+        if let galleryCarouselView, galleryCarouselView.frame != target { galleryCarouselView.frame = target }
+      case .recordWithGallery(let galleryFrame, let quote):
+        let galleryTarget = local(galleryFrame)
+        if let galleryCarouselView, galleryCarouselView.frame != galleryTarget {
+          galleryCarouselView.frame = galleryTarget
+        }
+        let quoteTarget = local(quote.frame)
+        if let quoteCardView, quoteCardView.frame != quoteTarget { quoteCardView.frame = quoteTarget }
       }
     }
-    actionBar.frame = local(layout.actionBarFrame)
+    let actionBarTarget = local(layout.actionBarFrame)
+    if actionBar.frame != actionBarTarget { actionBar.frame = actionBarTarget }
     let glyph = local(layout.optionsButtonFrame)
-    optionsGlyph.frame = glyph
+    if optionsGlyph.frame != glyph { optionsGlyph.frame = glyph }
     let buttonHeight = max(glyph.height, optionsButtonIntrinsicHeight)
-    optionsButton.frame = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
+    let buttonTarget = glyph.insetBy(dx: 0, dy: (glyph.height - buttonHeight) / 2)
+    if optionsButton.frame != buttonTarget { optionsButton.frame = buttonTarget }
   }
 
   /// Whether a tap at `point` (in this view's local coordinates) opens the parent post.
@@ -318,6 +465,8 @@ final class FeedPostParentSectionView: UIView {
     if let imageGridView, !imageGridView.isHidden, hit.isDescendant(of: imageGridView) { return false }
     if let externalEmbedView, !externalEmbedView.isHidden, hit.isDescendant(of: externalEmbedView) { return false }
     if let quoteCardView, !quoteCardView.isHidden, hit.isDescendant(of: quoteCardView) { return false }
+    if let videoEmbedView, !videoEmbedView.isHidden, hit.isDescendant(of: videoEmbedView) { return false }
+    if let galleryCarouselView, !galleryCarouselView.isHidden, hit.isDescendant(of: galleryCarouselView) { return false }
     var view: UIView? = hit
     while let current = view, current !== self {
       if current is UIControl { return false }
@@ -341,61 +490,74 @@ final class FeedPostParentSectionView: UIView {
     origin: CGPoint,
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors,
-    largerAltTextBadges: Bool
-  ) -> [UIView] {
+    largerAltTextBadges: Bool,
+    autoplayVideos: Bool
+  ) -> (hasImageGrid: Bool, hasExternalEmbed: Bool, hasQuoteCard: Bool, hasVideoEmbed: Bool, hasGalleryCarousel: Bool) {
     func local(_ rect: CGRect) -> CGRect {
       rect.offsetBy(dx: -origin.x, dy: -origin.y)
     }
 
-    var active: [UIView] = []
     switch (embed, layout) {
     case (.images(let imgContent)?, .images(let imgLayout)?):
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = imgContent.images
-      grid.frame = local(imgLayout.frame)
+      let target = local(imgLayout.frame)
+      if grid.frame != target { grid.frame = target }
       grid.configure(
         images: imgContent.images, layout: imgLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
-      active.append(grid)
+      return (true, false, false, false, false)
 
     case (.external(let extContent)?, .external(let extLayout)?):
       hideImageGridIfNeeded()
       hideQuoteCardIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let card = ensureExternalEmbedView()
-      card.frame = local(extLayout.frame)
+      let target = local(extLayout.frame)
+      if card.frame != target { card.frame = target }
       card.configure(extContent, layout: extLayout, typography: typography, colors: colors)
       card.onOpenLink = externalLinkHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      active.append(card)
+      return (false, true, false, false, false)
 
     case (.quote(let quoteContent)?, .quote(let quoteLayout)?):
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let card = ensureQuoteCardView()
-      card.frame = local(quoteLayout.frame)
+      let target = local(quoteLayout.frame)
+      if card.frame != target { card.frame = target }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
-      active.append(card)
+      return (false, false, true, false, false)
 
     case (.recordWithMedia(let mediaContent, let quoteContent)?,
           .recordWithMedia(let mediaLayout, let quoteLayout)?):
       hideExternalEmbedIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
       let grid = ensureImageGridView()
       currentPrimaryImages = mediaContent.images
-      grid.frame = local(mediaLayout.frame)
+      let mediaTarget = local(mediaLayout.frame)
+      if grid.frame != mediaTarget { grid.frame = mediaTarget }
       grid.configure(
         images: mediaContent.images, layout: mediaLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges)
@@ -404,26 +566,146 @@ final class FeedPostParentSectionView: UIView {
       if grid.isHidden { grid.isHidden = false }
 
       let card = ensureQuoteCardView()
-      card.frame = local(quoteLayout.frame)
+      let quoteTarget = local(quoteLayout.frame)
+      if card.frame != quoteTarget { card.frame = quoteTarget }
       card.configure(
         quoteContent, layout: quoteLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
       card.onSelectQuotedImage = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
+      return (true, false, true, false, false)
 
-      active.append(grid)
-      active.append(card)
+    case (.video(let videoContent)?, .video(let videoFrame)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideQuoteCardIfNeeded()
+      hideGalleryCarouselIfNeeded()
+      let videoView = ensureVideoEmbedView()
+      let target = local(videoFrame)
+      if videoView.frame != target { videoView.frame = target }
+      videoView.configure(
+        videoContent, targetSize: videoFrame.size, typography: typography,
+        colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
+      videoView.onOpenFullscreenVideo = fullscreenVideoHandler
+      if videoView.isHidden { videoView.isHidden = false }
+      return (false, false, false, true, false)
+
+    case (.recordWithVideo(let videoContent, let quoteContent)?,
+          .recordWithVideo(let videoFrame, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
+      let videoView = ensureVideoEmbedView()
+      let videoTarget = local(videoFrame)
+      if videoView.frame != videoTarget { videoView.frame = videoTarget }
+      videoView.configure(
+        videoContent, targetSize: videoFrame.size, typography: typography,
+        colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
+      videoView.onOpenFullscreenVideo = fullscreenVideoHandler
+      if videoView.isHidden { videoView.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      let quoteTarget = local(quoteLayout.frame)
+      if card.frame != quoteTarget { card.frame = quoteTarget }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, false, true, true, false)
+
+    case (.recordWithExternal(let extContent, let quoteContent)?,
+          .recordWithExternal(let extLayout, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
+      let extCard = ensureExternalEmbedView()
+      let extTarget = local(extLayout.frame)
+      if extCard.frame != extTarget { extCard.frame = extTarget }
+      extCard.configure(extContent, layout: extLayout, typography: typography, colors: colors)
+      extCard.onOpenLink = externalLinkHandler
+      extCard.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if extCard.isHidden { extCard.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      let quoteTarget = local(quoteLayout.frame)
+      if card.frame != quoteTarget { card.frame = quoteTarget }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, true, true, false, false)
+
+    case (.galleryCarousel(let galleryContent)?, .galleryCarousel(let galleryFrame)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideQuoteCardIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let carousel = ensureGalleryCarouselView()
+      currentPrimaryImages = galleryContent.images
+      let target = local(galleryFrame)
+      if carousel.frame != target { carousel.frame = target }
+      carousel.configure(
+        images: galleryContent.images, height: galleryFrame.height,
+        typography: typography, colors: colors)
+      carousel.onSelectImage = primaryImageSelectHandler
+      if carousel.isHidden { carousel.isHidden = false }
+      return (false, false, false, false, true)
+
+    case (.recordWithGallery(let galleryContent, let quoteContent)?,
+          .recordWithGallery(let galleryFrame, let quoteLayout)?):
+      hideImageGridIfNeeded()
+      hideExternalEmbedIfNeeded()
+      hideVideoEmbedIfNeeded()
+      let carousel = ensureGalleryCarouselView()
+      currentPrimaryImages = galleryContent.images
+      let galleryTarget = local(galleryFrame)
+      if carousel.frame != galleryTarget { carousel.frame = galleryTarget }
+      carousel.configure(
+        images: galleryContent.images, height: galleryFrame.height,
+        typography: typography, colors: colors)
+      carousel.onSelectImage = primaryImageSelectHandler
+      if carousel.isHidden { carousel.isHidden = false }
+
+      let card = ensureQuoteCardView()
+      let quoteTarget = local(quoteLayout.frame)
+      if card.frame != quoteTarget { card.frame = quoteTarget }
+      card.configure(
+        quoteContent, layout: quoteLayout, typography: typography,
+        colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
+      card.onOpenQuotedPost = quoteOpenHandler
+      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onShowAltText = altTextHandler
+      card.onOpenLink = externalLinkHandler
+      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.linkPreviewBrowser = actions?.linkPreviewBrowser
+      if card.isHidden { card.isHidden = false }
+      return (false, false, true, false, true)
 
     default:
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()
       hideQuoteCardIfNeeded()
+      hideVideoEmbedIfNeeded()
+      hideGalleryCarouselIfNeeded()
+      return (false, false, false, false, false)
     }
-    return active
   }
 
   private func ensureReplyIndicatorView() -> FeedPostReplyIndicatorView {
@@ -458,6 +740,22 @@ final class FeedPostParentSectionView: UIView {
     return view
   }
 
+  private func ensureVideoEmbedView() -> FeedPostVideoEmbedView {
+    if let videoEmbedView { return videoEmbedView }
+    let view = FeedPostVideoEmbedView()
+    addSubview(view)
+    videoEmbedView = view
+    return view
+  }
+
+  private func ensureGalleryCarouselView() -> FeedPostGalleryCarouselView {
+    if let galleryCarouselView { return galleryCarouselView }
+    let view = FeedPostGalleryCarouselView()
+    addSubview(view)
+    galleryCarouselView = view
+    return view
+  }
+
   private func hideImageGridIfNeeded() {
     if let view = imageGridView, !view.isHidden {
       view.prepareForReuse()
@@ -474,6 +772,20 @@ final class FeedPostParentSectionView: UIView {
 
   private func hideQuoteCardIfNeeded() {
     if let view = quoteCardView, !view.isHidden {
+      view.prepareForReuse()
+      view.isHidden = true
+    }
+  }
+
+  private func hideVideoEmbedIfNeeded() {
+    if let view = videoEmbedView, !view.isHidden {
+      view.prepareForReuse()
+      view.isHidden = true
+    }
+  }
+
+  private func hideGalleryCarouselIfNeeded() {
+    if let view = galleryCarouselView, !view.isHidden {
       view.prepareForReuse()
       view.isHidden = true
     }

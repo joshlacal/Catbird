@@ -11,6 +11,11 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case external(ExternalInput)
   case quote(QuoteInput)
   case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
+  case video(aspectRatio: CGFloat)
+  case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
+  case recordWithExternal(external: ExternalInput, quote: QuoteInput)
+  case galleryCarousel(height: CGFloat)
+  case recordWithGallery(galleryHeight: CGFloat, quote: QuoteInput)
 
   struct ExternalInput: @unchecked Sendable {
     let hasThumbnail: Bool
@@ -20,10 +25,62 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   }
 
   struct QuoteInput: @unchecked Sendable {
+    let displayName: String
+    let handle: String
+    let timeText: String
+    let verificationSymbol: String?
+    let isAutomated: Bool
     let text: NSAttributedString?
     let mediaAspectRatio: CGFloat?
     let mediaCount: Int
-    var external: ExternalInput? = nil
+    var external: ExternalInput?
+    var videoAspectRatio: CGFloat?
+
+    init(
+      displayName: String = "",
+      handle: String = "",
+      timeText: String = "",
+      verificationSymbol: String? = nil,
+      isAutomated: Bool = false,
+      text: NSAttributedString?,
+      mediaAspectRatio: CGFloat?,
+      mediaCount: Int,
+      external: ExternalInput? = nil,
+      videoAspectRatio: CGFloat? = nil
+    ) {
+      self.displayName = displayName
+      self.handle = handle
+      self.timeText = timeText
+      self.verificationSymbol = verificationSymbol
+      self.isAutomated = isAutomated
+      self.text = text
+      self.mediaAspectRatio = mediaAspectRatio
+      self.mediaCount = mediaCount
+      self.external = external
+      self.videoAspectRatio = videoAspectRatio
+    }
+  }
+
+  var quoteTimeText: String? {
+    switch self {
+    case .quote(let quote), .recordWithMedia(_, _, let quote),
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+         .recordWithGallery(_, let quote):
+      return quote.timeText
+    case .images, .external, .video, .galleryCarousel:
+      return nil
+    }
+  }
+
+  var quoteIsAutomated: Bool {
+    switch self {
+    case .quote(let quote), .recordWithMedia(_, _, let quote),
+         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+         .recordWithGallery(_, let quote):
+      return quote.isAutomated
+    case .images, .external, .video, .galleryCarousel:
+      return false
+    }
   }
 }
 
@@ -41,6 +98,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   let handle: String            // "@handle"
   let timeText: String          // shortTimeAgoString(from:)
   let verificationSymbol: String?   // VerificationBadgeKind.symbolName
+  let isAutomated: Bool
   let text: NSAttributedString
   let contentSignature: FeedPostContentSignature
   /// The widest the row's content may be, centered in `width`
@@ -56,6 +114,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let handle: String
     let timeText: String
     let verificationSymbol: String?
+    let isAutomated: Bool
     let pronounSize: CGSize?
     let hasReplyIndicator: Bool
     let text: NSAttributedString
@@ -66,6 +125,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       handle: String,
       timeText: String,
       verificationSymbol: String?,
+      isAutomated: Bool = false,
       pronounSize: CGSize? = nil,
       hasReplyIndicator: Bool = false,
       text: NSAttributedString,
@@ -75,6 +135,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       self.handle = handle
       self.timeText = timeText
       self.verificationSymbol = verificationSymbol
+      self.isAutomated = isAutomated
       self.pronounSize = pronounSize
       self.hasReplyIndicator = hasReplyIndicator
       self.text = text
@@ -95,7 +156,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
 
   init(
     postID: String, width: CGFloat, typography: FeedRowTypography, displayName: String, handle: String,
-    timeText: String, verificationSymbol: String?, text: NSAttributedString,
+    timeText: String, verificationSymbol: String?, isAutomated: Bool = false, text: NSAttributedString,
     contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
     pronounSize: CGSize? = nil, hasReplyIndicator: Bool = false,
     hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
@@ -108,6 +169,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.handle = handle
     self.timeText = timeText
     self.verificationSymbol = verificationSymbol
+    self.isAutomated = isAutomated
     self.text = text
     self.contentSignature = contentSignature
     self.maxContentWidth = maxContentWidth
@@ -126,6 +188,11 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   case external(ExternalLayout)
   case quote(QuoteLayout)
   case recordWithMedia(media: ImagesLayout, quote: QuoteLayout)
+  case video(CGRect)
+  case recordWithVideo(videoFrame: CGRect, quote: QuoteLayout)
+  case recordWithExternal(external: ExternalLayout, quote: QuoteLayout)
+  case galleryCarousel(CGRect)
+  case recordWithGallery(galleryFrame: CGRect, quote: QuoteLayout)
 
   var frame: CGRect {
     switch self {
@@ -133,6 +200,11 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     case .external(let external): return external.frame
     case .quote(let quote): return quote.frame
     case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
+    case .video(let videoFrame): return videoFrame
+    case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
+    case .recordWithExternal(let external, let quote): return external.frame.union(quote.frame)
+    case .galleryCarousel(let galleryFrame): return galleryFrame
+    case .recordWithGallery(let galleryFrame, let quote): return galleryFrame.union(quote.frame)
     }
   }
 
@@ -159,11 +231,18 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     /// All sub-frames below are in local coordinates of `frame`.
     let avatarFrame: CGRect
     let headerFrame: CGRect
+    let nameFrame: CGRect
+    let badgeFrame: CGRect?
+    let automationBadgeFrame: CGRect?
+    let handleFrame: CGRect?
+    let timeFrame: CGRect
     let textFrame: CGRect?
     /// Nested 1–4 image grid frame in local coordinates of `frame`, if present.
     let imagesLayout: ImagesLayout?
     /// Nested web link card frame in local coordinates of `frame`, if present.
     let externalLayout: ExternalLayout?
+    /// Nested inline video/GIF frame in local coordinates of `frame`, if present.
+    let videoFrame: CGRect?
   }
 }
 
@@ -174,6 +253,7 @@ struct FeedRowPostSectionLayout: Equatable, Sendable {
   let avatarFrame: CGRect
   let nameFrame: CGRect
   let badgeFrame: CGRect?
+  let automationBadgeFrame: CGRect?
   let pronounsFrame: CGRect?
   let handleFrame: CGRect?
   let timeFrame: CGRect
@@ -194,6 +274,7 @@ struct FeedRowLayout: Equatable, Sendable {
   let avatarFrame: CGRect
   let nameFrame: CGRect
   let badgeFrame: CGRect?
+  let automationBadgeFrame: CGRect?
   let pronounsFrame: CGRect?
   let handleFrame: CGRect?      // nil when the handle does not fit (HandleFitLayout rule)
   let timeFrame: CGRect         // includes the leading "· "
@@ -214,6 +295,42 @@ enum FeedRowLayoutEngine {
   static func textHeight(_ text: NSAttributedString, width: CGFloat, maxLines: Int? = nil) -> CGFloat {
     guard text.length > 0, width > 0 else { return 0 }
     if let maxLines, maxLines > 0 {
+      // Fast path for short clamped titles/descriptions: when a uniform font + paragraph style
+      // covers the string and its character count plausibly fits within `maxLines`, measure once
+      // with `boundingRect` and skip `CTFramesetter` whenever the height is strictly below the
+      // minimum possible height of `maxLines + 1` lines. Long strings that are likely to overflow
+      // go straight to `CTFramesetter` so they still perform at most two passes.
+      var effectiveRange = NSRange()
+      let attrs = text.attributes(at: 0, effectiveRange: &effectiveRange)
+      var premeasuredFullHeight: CGFloat?
+      if effectiveRange.length == text.length, let font = attrs[.font] as? UIFont,
+         width >= font.pointSize * 2 {
+        let maxPlausibleChars = Int(ceil(width / max(font.pointSize * 0.45, 1))) * maxLines
+        if text.length <= maxPlausibleChars {
+          let fullHeight = text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+          let para = attrs[.paragraphStyle] as? NSParagraphStyle
+          var baseLine = font.lineHeight
+          if let multiple = para?.lineHeightMultiple, multiple > 0, multiple < 1 {
+            baseLine *= multiple
+          }
+          if let minH = para?.minimumLineHeight, minH > 0 {
+            baseLine = max(baseLine, minH)
+          }
+          if let maxH = para?.maximumLineHeight, maxH > 0 {
+            baseLine = min(baseLine, maxH)
+          }
+          let spacing = max(0, para?.lineSpacing ?? 0)
+          let leadingMargin = max(0.5, max(0, font.leading) + 0.5)
+          let minOverflowHeight = CGFloat(maxLines + 1) * baseLine + CGFloat(maxLines) * spacing - leadingMargin
+          if fullHeight < minOverflowHeight {
+            return fullHeight
+          }
+          premeasuredFullHeight = fullHeight
+        }
+      }
+
       let framesetter = CTFramesetterCreateWithAttributedString(text)
       let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
       let frame = CTFramesetterCreateFrame(framesetter, CFRange(), path, nil)
@@ -238,6 +355,9 @@ enum FeedRowLayoutEngine {
         return prefix.boundingRect(
           with: CGSize(width: width, height: .greatestFiniteMagnitude),
           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+      }
+      if let premeasuredFullHeight {
+        return premeasuredFullHeight
       }
     }
     let rect = text.boundingRect(
@@ -280,6 +400,7 @@ enum FeedRowLayoutEngine {
         originY: m.rowTop, laneX: laneX, laneWidth: laneWidth,
         displayName: parentInput.displayName, handle: parentInput.handle,
         timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
+        isAutomated: parentInput.isAutomated,
         pronounSize: parentInput.pronounSize, hasReplyIndicator: parentInput.hasReplyIndicator,
         text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
       parentPostLayout = parentSection
@@ -312,6 +433,7 @@ enum FeedRowLayoutEngine {
       originY: postOriginY, laneX: laneX, laneWidth: laneWidth,
       displayName: input.displayName, handle: input.handle,
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
+      isAutomated: input.isAutomated,
       pronounSize: input.pronounSize, hasReplyIndicator: input.hasReplyIndicator,
       text: input.text, embed: input.embed, typography: t, scale: scale)
 
@@ -330,6 +452,7 @@ enum FeedRowLayoutEngine {
       avatarFrame: mainSection.avatarFrame,
       nameFrame: mainSection.nameFrame,
       badgeFrame: mainSection.badgeFrame,
+      automationBadgeFrame: mainSection.automationBadgeFrame,
       pronounsFrame: mainSection.pronounsFrame,
       handleFrame: mainSection.handleFrame,
       timeFrame: mainSection.timeFrame,
@@ -350,6 +473,7 @@ enum FeedRowLayoutEngine {
     handle: String,
     timeText: String,
     verificationSymbol: String?,
+    isAutomated: Bool,
     pronounSize: CGSize?,
     hasReplyIndicator: Bool,
     text: NSAttributedString,
@@ -386,6 +510,12 @@ enum FeedRowLayoutEngine {
     let available = max(0, optionsFrame.minX - m.headerSpacing - headerX - timeWidth - timeGap)
     let badgeSide = verificationSymbol == nil ? 0 : ceil(t.metadata.pointSize * 0.85)
     let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
+    let automationSide = isAutomated ? ceil(t.automationBadgeSide) : 0
+    // Mirrors PostHeaderView: when displayName is non-empty the robot badge sits inside the name
+    // HStack(spacing: 4) right after verificationBadge; when displayName is empty it sits after
+    // the handle with `headerSpacing` (8pt).
+    let leadingAutomationSpace = (!displayName.isEmpty && automationSide > 0) ? (automationSide + 4) : 0
+    let trailingAutomationSpace = (displayName.isEmpty && automationSide > 0) ? (automationSide + m.headerSpacing) : 0
 
     // Mirrors PostHeaderView: pronouns pill renders inside the name HStack only when displayName
     // is non-empty.
@@ -393,7 +523,7 @@ enum FeedRowLayoutEngine {
     let pronounsSpace: CGFloat
     if let pronounSize, !displayName.isEmpty {
       let rawPillW = ceil(pronounSize.width) + m.pronounsHorizontalPadding * 2
-      let maxPillW = max(0, (available - badgeSpace) * 0.45)
+      let maxPillW = max(0, (available - badgeSpace - leadingAutomationSpace) * 0.45)
       pronounsPillWidth = min(rawPillW, maxPillW)
       pronounsSpace = pronounsPillWidth > 0 ? pronounsPillWidth + m.pronounsSpacing : 0
     } else {
@@ -401,13 +531,23 @@ enum FeedRowLayoutEngine {
       pronounsSpace = 0
     }
 
-    let nameWidth = min(t.singleLineNameWidth(displayName), max(0, available - badgeSpace - pronounsSpace))
+    let nameWidth = min(
+      t.singleLineNameWidth(displayName),
+      max(0, available - badgeSpace - leadingAutomationSpace - pronounsSpace))
     let nameFrame = CGRect(x: headerX, y: contentTop, width: nameWidth, height: lineHeight)
     var cursor = nameFrame.maxX
     var badgeFrame: CGRect?
     if badgeSide > 0 {
       let badge = CGRect(x: cursor + 4, y: contentTop + (lineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
       badgeFrame = badge
+      cursor = badge.maxX
+    }
+    var automationBadgeFrame: CGRect?
+    if !displayName.isEmpty, automationSide > 0 {
+      let badge = CGRect(
+        x: cursor + 4, y: contentTop + (lineHeight - automationSide) / 2,
+        width: automationSide, height: automationSide)
+      automationBadgeFrame = badge
       cursor = badge.maxX
     }
     var pronounsFrame: CGRect?
@@ -424,12 +564,20 @@ enum FeedRowLayoutEngine {
     // HandleFitLayout rule: full width if it fits, truncated if >= minimum, else hidden.
     let handleIdeal = t.singleLineHandleWidth(handle)
     let handleGap = displayName.isEmpty ? 0 : m.headerSpacing
-    let handleRoom = available - (cursor - headerX) - handleGap
+    let handleRoom = available - trailingAutomationSpace - (cursor - headerX) - handleGap
     var handleFrame: CGRect?
     if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
       let handleRect = CGRect(x: cursor + handleGap, y: contentTop, width: min(handleIdeal, handleRoom), height: lineHeight)
       handleFrame = handleRect
       cursor = handleRect.maxX
+    }
+    if displayName.isEmpty, automationSide > 0 {
+      let gap = handleFrame != nil ? m.headerSpacing : 0
+      let badge = CGRect(
+        x: cursor + gap, y: contentTop + (lineHeight - automationSide) / 2,
+        width: automationSide, height: automationSide)
+      automationBadgeFrame = badge
+      cursor = badge.maxX
     }
     let timeFrame = CGRect(x: cursor + timeGap, y: contentTop, width: timeWidth, height: lineHeight)
 
@@ -490,6 +638,7 @@ enum FeedRowLayoutEngine {
       avatarFrame: avatarFrame,
       nameFrame: nameFrame,
       badgeFrame: badgeFrame,
+      automationBadgeFrame: automationBadgeFrame,
       pronounsFrame: pronounsFrame,
       handleFrame: handleFrame,
       timeFrame: timeFrame,
@@ -527,7 +676,43 @@ enum FeedRowLayoutEngine {
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
       return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
+
+    case .video(let aspectRatio):
+      return .video(layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio))
+
+    case .recordWithVideo(let videoAspectRatio, let quote):
+      let videoFrame = layoutVideo(origin: origin, width: width, aspectRatio: videoAspectRatio)
+      let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
+
+    case .recordWithExternal(let external, let quote):
+      let externalLayout = layoutExternal(
+        external, origin: origin, width: width, displayScale: displayScale)
+      let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithExternal(external: externalLayout, quote: quoteLayout)
+
+    case .galleryCarousel(let height):
+      return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
+
+    case .recordWithGallery(let galleryHeight, let quote):
+      let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
+      let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+      let quoteLayout = layoutQuote(
+        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+      return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
     }
+  }
+
+  /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
+  static func layoutVideo(origin: CGPoint, width: CGFloat, aspectRatio: CGFloat) -> CGRect {
+    let safeWidth = max(0, width)
+    let safeRatio = min(max(aspectRatio, 0.75), 2.0)
+    let height = safeWidth > 0 ? safeWidth / safeRatio : 0
+    return CGRect(x: origin.x, y: origin.y, width: safeWidth, height: height)
   }
 
   /// Mirrors `ViewImageGridView`: `aspectRatio` fit height and `Space.hairline` (2pt) grid gaps.
@@ -661,7 +846,10 @@ enum FeedRowLayoutEngine {
     let innerWidth = max(0, width - pad * 2)
 
     // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }
-    let qHeaderTextHeight = pixelCeil(typography.quoteHeaderHeight, scale: displayScale)
+    let qLineHeight = max(
+      typography.quoteNameLine?.height(lines: 1) ?? typography.quoteName.lineHeight,
+      typography.quoteMetadataLine?.height(lines: 1) ?? typography.quoteMetadata.lineHeight)
+    let qHeaderTextHeight = pixelCeil(max(qLineHeight, typography.quoteSeparatorLineHeight), scale: displayScale)
     let headerRowHeight = max(m.quoteAvatarSize, qHeaderTextHeight)
 
     let avatarY = pad + (headerRowHeight - m.quoteAvatarSize) / 2
@@ -669,8 +857,56 @@ enum FeedRowLayoutEngine {
 
     let headerTextX = avatarFrame.maxX + m.quoteHeaderSpacing
     let headerTextY = pad + (headerRowHeight - qHeaderTextHeight) / 2
-    let headerFrame = CGRect(
-      x: headerTextX, y: headerTextY, width: max(0, pad + innerWidth - headerTextX), height: qHeaderTextHeight)
+    let headerWidth = max(0, pad + innerWidth - headerTextX)
+    let headerFrame = CGRect(x: headerTextX, y: headerTextY, width: headerWidth, height: qHeaderTextHeight)
+
+    let timeWidth = typography.singleLineQuoteMetadataZeroKernWidth("·  " + input.timeText)
+    let timeGap = m.headerSpacing
+    let available = max(0, pad + innerWidth - headerTextX - timeWidth - timeGap)
+    let badgeSide = input.verificationSymbol == nil ? 0 : ceil(typography.quoteMetadata.pointSize * 0.85)
+    let badgeSpace = badgeSide > 0 ? badgeSide + 4 : 0
+    let automationSide = input.isAutomated ? ceil(typography.automationBadgeSide) : 0
+    let leadingAutoSpace = (!input.displayName.isEmpty && automationSide > 0) ? (automationSide + 4) : 0
+    let trailingAutoSpace = (input.displayName.isEmpty && automationSide > 0) ? (automationSide + m.headerSpacing) : 0
+    let nameWidth = min(
+      typography.singleLineQuoteNameWidth(input.displayName),
+      max(0, available - badgeSpace - leadingAutoSpace))
+    let nameFrame = CGRect(x: headerTextX, y: headerTextY, width: nameWidth, height: qLineHeight)
+    var cursorX = nameFrame.maxX
+    var badgeFrame: CGRect?
+    if badgeSide > 0 {
+      let badge = CGRect(
+        x: cursorX + 4, y: headerTextY + (qLineHeight - badgeSide) / 2, width: badgeSide, height: badgeSide)
+      badgeFrame = badge
+      cursorX = badge.maxX
+    }
+    var automationBadgeFrame: CGRect?
+    if !input.displayName.isEmpty, automationSide > 0 {
+      let badge = CGRect(
+        x: cursorX + 4, y: headerTextY + (qLineHeight - automationSide) / 2,
+        width: automationSide, height: automationSide)
+      automationBadgeFrame = badge
+      cursorX = badge.maxX
+    }
+    let handleIdeal = typography.singleLineQuoteHandleWidth(input.handle)
+    let handleGap = input.displayName.isEmpty ? 0 : m.headerSpacing
+    let handleRoom = available - trailingAutoSpace - (cursorX - headerTextX) - handleGap
+    var handleFrame: CGRect?
+    if handleRoom >= min(handleIdeal, m.minimumTruncatedHandleWidth) {
+      let handle = CGRect(
+        x: cursorX + handleGap, y: headerTextY, width: min(handleIdeal, handleRoom), height: qLineHeight)
+      handleFrame = handle
+      cursorX = handle.maxX
+    }
+    if input.displayName.isEmpty, automationSide > 0 {
+      let gap = handleFrame != nil ? m.headerSpacing : 0
+      let badge = CGRect(
+        x: cursorX + gap, y: headerTextY + (qLineHeight - automationSide) / 2,
+        width: automationSide, height: automationSide)
+      automationBadgeFrame = badge
+      cursorX = badge.maxX
+    }
+    let timeFrame = CGRect(x: cursorX + timeGap, y: headerTextY, width: timeWidth, height: qLineHeight)
 
     var cursorY = pad + headerRowHeight
 
@@ -686,12 +922,14 @@ enum FeedRowLayoutEngine {
 
     let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
     let externalLayout: FeedRowEmbedLayout.ExternalLayout?
+    let videoFrame: CGRect?
     if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutImages(
         origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: aspectRatio, count: input.mediaCount)
       imagesLayout = nested
       externalLayout = nil
+      videoFrame = nil
       cursorY = nested.frame.maxY
     } else if let extInput = input.external {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
@@ -699,10 +937,19 @@ enum FeedRowLayoutEngine {
         extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, displayScale: displayScale)
       imagesLayout = nil
       externalLayout = nested
+      videoFrame = nil
       cursorY = nested.frame.maxY
+    } else if let videoRatio = input.videoAspectRatio {
+      cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+      let nested = layoutVideo(origin: CGPoint(x: pad, y: cursorY), width: innerWidth, aspectRatio: videoRatio)
+      imagesLayout = nil
+      externalLayout = nil
+      videoFrame = nested
+      cursorY = nested.maxY
     } else {
       imagesLayout = nil
       externalLayout = nil
+      videoFrame = nil
     }
 
     let totalHeight = cursorY + pad
@@ -711,9 +958,15 @@ enum FeedRowLayoutEngine {
       frame: frame,
       avatarFrame: avatarFrame,
       headerFrame: headerFrame,
+      nameFrame: nameFrame,
+      badgeFrame: badgeFrame,
+      automationBadgeFrame: automationBadgeFrame,
+      handleFrame: handleFrame,
+      timeFrame: timeFrame,
       textFrame: textFrame,
       imagesLayout: imagesLayout,
-      externalLayout: externalLayout)
+      externalLayout: externalLayout,
+      videoFrame: videoFrame)
   }
 }
 #endif

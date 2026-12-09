@@ -1,23 +1,47 @@
 #if os(iOS)
-import SwiftUI
 import UIKit
 
 // MARK: - Feed Post Repost Banner View
 
-/// "Reposted by <name>" attribution banner above a native feed row.
+/// Pure UIKit "Reposted by <name>" attribution banner above a native feed row.
 /// Mirrors `RepostHeaderView` (`FeedRepostHeader` height 24pt, icon + secondary-scaled text,
 /// optional inline verification badge) and opens the reposter's profile on tap.
 final class FeedPostRepostBannerView: UIView {
-  private let header = FeedMetadataHost()
+  private let iconView = UIImageView()
+  private let label = UILabel()
+  private let badgeView = UIImageView()
+  private var badgeKind: VerificationBadgeKind?
+  private var currentIconFont: UIFont?
+  private var currentBadgePointSize: CGFloat = 0
+  private var currentTypography: FeedRowTypography?
+  private var currentText = ""
+  private var appliedText: NSAttributedString?
+  private var needsContentLayout = false
+  private var lastLaidOutBounds: CGSize = .zero
+
   var onTap: (() -> Void)?
+
+  var labelForTesting: UILabel { label }
+  var iconViewForTesting: UIImageView { iconView }
+  var badgeViewForTesting: UIImageView { badgeView }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    header.isUserInteractionEnabled = false
-    header.accessibilityElementsHidden = true
-    header.frame = bounds
-    header.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    addSubview(header)
+    iconView.contentMode = .scaleAspectFit
+    iconView.isAccessibilityElement = false
+
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
+    label.allowsDefaultTighteningForTruncation = true
+    label.isAccessibilityElement = false
+
+    badgeView.contentMode = .scaleAspectFit
+    badgeView.isAccessibilityElement = false
+    badgeView.isHidden = true
+
+    addSubview(iconView)
+    addSubview(label)
+    addSubview(badgeView)
 
     isAccessibilityElement = true
     accessibilityTraits = .button
@@ -33,21 +57,132 @@ final class FeedPostRepostBannerView: UIView {
     metadataColor: UIColor,
     accentColor: UIColor
   ) {
-    let badge = content.verification.map {
-      Text(Image(systemName: $0.symbolName)).foregroundColor(Color(uiColor: accentColor))
+    let typographyChanged = currentTypography?.generationKey != typography.generationKey
+    let textChanged = currentText != content.text
+    currentTypography = typography
+    currentText = content.text
+
+    if currentIconFont !== typography.subheadline {
+      currentIconFont = typography.subheadline
+      iconView.image = NativeRowSymbolCache.image(
+        systemName: "arrow.2.squarepath", font: typography.subheadline)
+      needsContentLayout = true
     }
-    let title = RepostHeaderLabel.title(name: content.reposterName, badge: badge)
-    header.setContent {
-      typography.secondary.styled(RepostHeaderLabel(
-        title: title, metadataColor: Color(uiColor: metadataColor), accessibilityTitle: content.accessibilityLabel))
-        .frame(maxWidth: .infinity, alignment: .leading)
+    if iconView.tintColor !== metadataColor {
+      iconView.tintColor = metadataColor
     }
+
+    if let prebuilt = content.attributedText {
+      if appliedText !== prebuilt {
+        appliedText = prebuilt
+        label.attributedText = prebuilt
+        needsContentLayout = true
+      }
+    } else {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: typography.secondaryBody,
+        .kern: typography.secondaryBodyKerning,
+        .foregroundColor: metadataColor,
+      ]
+      let built = NSAttributedString(string: content.text, attributes: attrs)
+      appliedText = built
+      label.attributedText = built
+      needsContentLayout = true
+    }
+
+    if let verification = content.verification {
+      let badgePointSize = typography.altBadgeRegular.pointSize
+      if badgeKind != verification || currentBadgePointSize != badgePointSize {
+        badgeKind = verification
+        currentBadgePointSize = badgePointSize
+        badgeView.image = NativeRowSymbolCache.image(
+          systemName: verification.symbolName, pointSize: badgePointSize)
+        needsContentLayout = true
+      }
+      if badgeView.tintColor !== accentColor {
+        badgeView.tintColor = accentColor
+      }
+      if badgeView.isHidden {
+        badgeView.isHidden = false
+        needsContentLayout = true
+      }
+    } else if !badgeView.isHidden {
+      badgeView.isHidden = true
+      needsContentLayout = true
+    }
+
     accessibilityLabel = content.accessibilityLabel
+    if typographyChanged || textChanged || needsContentLayout {
+      needsContentLayout = true
+      setNeedsLayout()
+    }
   }
 
   func prepareForReuse() {
     onTap = nil
     accessibilityLabel = nil
+    currentText = ""
+    needsContentLayout = false
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard needsContentLayout || bounds.size != lastLaidOutBounds else { return }
+    needsContentLayout = false
+    lastLaidOutBounds = bounds.size
+
+    let lead = FeedRowMetrics.repostBannerLeadInset
+    let iconSize = iconView.image?.size ?? iconView.intrinsicContentSize
+    let iconW = max(0, iconSize.width)
+    let iconH = max(0, iconSize.height)
+    let iconFrame = CGRect(
+      x: lead,
+      y: (bounds.height - iconH) / 2,
+      width: iconW,
+      height: iconH
+    )
+    if iconView.frame != iconFrame {
+      iconView.frame = iconFrame
+    }
+
+    let hasBadge = !badgeView.isHidden
+    let badgeSize = hasBadge ? (badgeView.image?.size ?? badgeView.intrinsicContentSize) : .zero
+    let badgeReserved = hasBadge ? (Space.xs + badgeSize.width) : 0
+    let textX = iconFrame.maxX + Space.xs
+    let maxTextWidth = max(0, bounds.width - textX - badgeReserved)
+    let measuredW: CGFloat
+    let textH: CGFloat
+    if let currentTypography {
+      measuredW = currentTypography.singleLineSecondaryBodyWidth(currentText)
+      textH = ceil(currentTypography.secondaryBody.lineHeight)
+    } else {
+      let textFit = label.sizeThatFits(CGSize(width: maxTextWidth, height: bounds.height))
+      measuredW = ceil(textFit.width)
+      textH = ceil(textFit.height)
+    }
+    let textW = min(maxTextWidth, measuredW)
+    // Mirrors RepostHeaderView's `.offset(y: -Space.hairline)` vertical optical alignment.
+    let labelFrame = CGRect(
+      x: textX,
+      y: (bounds.height - textH) / 2 - Space.hairline,
+      width: textW,
+      height: textH
+    )
+    if label.frame != labelFrame {
+      label.frame = labelFrame
+    }
+
+    if hasBadge {
+      let badgeFrame = CGRect(
+        x: labelFrame.maxX + Space.xs,
+        y: (bounds.height - badgeSize.height) / 2,
+        width: badgeSize.width,
+        height: badgeSize.height
+      )
+      if badgeView.frame != badgeFrame {
+        badgeView.frame = badgeFrame
+      }
+    }
   }
 
   /// Effective touch-target rectangle in local coordinates, expanded to meet
