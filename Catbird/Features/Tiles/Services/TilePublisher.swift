@@ -138,7 +138,7 @@ actor TilePublisher {
     let (responseCode, createOutput) = try await client.com.atproto.repo.createRecord(
       input: .init(
         repo: try ATIdentifier(string: userDID),
-        collection: try NSID(nsidString: "ing.dasl.masl"),
+        collection: #nsid("ing.dasl.masl"),
         record: recordContainer
       )
     )

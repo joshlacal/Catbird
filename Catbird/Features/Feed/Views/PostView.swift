@@ -1542,15 +1542,11 @@ private struct AuthorAvatarAccessibility: ViewModifier {
 }
 
 enum PlaceholderAuthors {
-  static let blockedHandle = try? Handle(handleString: "blocked.user")
+  static let blockedHandle: Handle? = #handle("blocked.user")
 
-  static let deleted: AppBskyActorDefs.ProfileViewBasic? = {
-    guard let did = try? DID(didString: "did:plc:unknown"),
-      let handle = try? Handle(handleString: "deleted.user") else { return nil }
-    return AppBskyActorDefs.ProfileViewBasic(
-      did: did, handle: handle, displayName: nil, pronouns: nil, avatar: nil,
-      associated: nil, viewer: nil, labels: nil, createdAt: nil,
-      verification: nil, status: nil, debug: nil
-    )
-  }()
+  static let deleted: AppBskyActorDefs.ProfileViewBasic? = AppBskyActorDefs.ProfileViewBasic(
+    did: #did("did:plc:unknown"), handle: #handle("deleted.user"), displayName: nil, pronouns: nil, avatar: nil,
+    associated: nil, viewer: nil, labels: nil, createdAt: nil,
+    verification: nil, status: nil, debug: nil
+  )
 }

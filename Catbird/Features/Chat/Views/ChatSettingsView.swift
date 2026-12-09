@@ -489,7 +489,7 @@ struct ChatSettingsView: View {
             let (code, output) = try await client.com.atproto.repo.getRecord(input: .init(
               repo: try ATIdentifier(string: account),
               collection: try NSID(nsidString: BlueCatbirdChatDeclaration.typeIdentifier),
-              rkey: try RecordKey(keyString: "self")
+              rkey: RecordKey.selfKey
             ))
             guard code == 200, let output,
                   let record = output.value.decoded(BlueCatbirdChatDeclaration.self) else {
@@ -516,7 +516,7 @@ struct ChatSettingsView: View {
           let (code, output) = try await client.com.atproto.repo.putRecord(input: .init(
             repo: try ATIdentifier(string: account),
             collection: try NSID(nsidString: BlueCatbirdChatDeclaration.typeIdentifier),
-            rkey: try RecordKey(keyString: "self"),
+            rkey: RecordKey.selfKey,
             record: .record(declaration),
             swapRecord: .value(cid)
           ))
@@ -574,8 +574,8 @@ struct ChatSettingsView: View {
           do {
             let (code, output) = try await client.com.atproto.repo.getRecord(input: .init(
               repo: try ATIdentifier(string: account),
-              collection: try NSID(nsidString: "chat.bsky.actor.declaration"),
-              rkey: try RecordKey(keyString: "self")
+              collection: ChatBskyActorDeclaration.typeNSID,
+              rkey: RecordKey.selfKey
             ))
             guard code == 200, let output,
                   let record = output.value.decoded(ChatBskyActorDeclaration.self) else {
@@ -599,8 +599,8 @@ struct ChatSettingsView: View {
           }
           let (code, output) = try await client.com.atproto.repo.putRecord(input: .init(
             repo: try ATIdentifier(string: account),
-            collection: try NSID(nsidString: "chat.bsky.actor.declaration"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: ChatBskyActorDeclaration.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(ChatBskyActorDeclaration(allowIncoming: value.allowIncoming,
               allowGroupInvites: value.allowGroupInvites)),
             swapRecord: value.cid.map { .value($0) }

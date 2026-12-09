@@ -290,7 +290,7 @@ struct FeedDiscoveryHeaderView: View {
         let did = try await client.getDid()
         let input = ComAtprotoRepoCreateRecord.Input(
           repo: try ATIdentifier(string: did),
-          collection: try NSID(nsidString: "app.bsky.feed.like"),
+          collection: AppBskyFeedLike.typeNSID,
           record: .record(likeRecord)
         )
         let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
@@ -331,7 +331,7 @@ struct FeedDiscoveryHeaderView: View {
         let did = try await client.getDid()
         let input = ComAtprotoRepoDeleteRecord.Input(
           repo: try ATIdentifier(string: did),
-          collection: try NSID(nsidString: "app.bsky.feed.like"),
+          collection: AppBskyFeedLike.typeNSID,
           rkey: try RecordKey(keyString: rkey)
         )
         let responseCode = try await client.com.atproto.repo.deleteRecord(input: input).responseCode

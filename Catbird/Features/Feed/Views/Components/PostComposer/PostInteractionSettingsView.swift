@@ -358,7 +358,7 @@ public struct PostInteractionSettingsView: View {
       do {
         let params = ComAtprotoRepoGetRecord.Parameters(
           repo: try ATIdentifier(string: did),
-          collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+          collection: AppBskyFeedThreadgate.typeNSID,
           rkey: try RecordKey(keyString: rootRkey)
         )
         let (code, output) = try await client.com.atproto.repo.getRecord(input: params)
@@ -385,7 +385,7 @@ public struct PostInteractionSettingsView: View {
       do {
         let params = ComAtprotoRepoGetRecord.Parameters(
           repo: try ATIdentifier(string: did),
-          collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+          collection: AppBskyFeedPostgate.typeNSID,
           rkey: try RecordKey(keyString: postRkey)
         )
         let (code, output) = try await client.com.atproto.repo.getRecord(input: params)

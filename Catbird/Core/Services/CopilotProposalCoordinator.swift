@@ -146,7 +146,7 @@ struct CopilotProposalExecutionEnvironment {
                 )
                 let input = ComAtprotoRepoCreateRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
-                    collection: try NSID(nsidString: "app.bsky.feed.like"),
+                    collection: AppBskyFeedLike.typeNSID,
                     record: .record(record)
                 )
                 let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
@@ -158,7 +158,7 @@ struct CopilotProposalExecutionEnvironment {
             deleteLikeRecord: { rkey in
                 let input = ComAtprotoRepoDeleteRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
-                    collection: try NSID(nsidString: "app.bsky.feed.like"),
+                    collection: AppBskyFeedLike.typeNSID,
                     rkey: rkey
                 )
                 let code = try await client.com.atproto.repo.deleteRecord(input: input).responseCode
@@ -179,7 +179,7 @@ struct CopilotProposalExecutionEnvironment {
                 )
                 let input = ComAtprotoRepoCreateRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
-                    collection: try NSID(nsidString: "app.bsky.feed.repost"),
+                    collection: AppBskyFeedRepost.typeNSID,
                     record: .record(record)
                 )
                 let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
@@ -191,7 +191,7 @@ struct CopilotProposalExecutionEnvironment {
             deleteRepostRecord: { rkey in
                 let input = ComAtprotoRepoDeleteRecord.Input(
                     repo: try ATIdentifier(string: expectedAccountDID),
-                    collection: try NSID(nsidString: "app.bsky.feed.repost"),
+                    collection: AppBskyFeedRepost.typeNSID,
                     rkey: rkey
                 )
                 let code = try await client.com.atproto.repo.deleteRecord(input: input).responseCode

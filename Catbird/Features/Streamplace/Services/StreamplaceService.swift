@@ -71,7 +71,7 @@ final class StreamplaceService {
       let client = try await getOrCreatePDSClient(forDID: did)
       let params = ComAtprotoRepoListRecords.Parameters(
         repo: try ATIdentifier(string: did),
-        collection: try NSID(nsidString: "place.stream.video"),
+        collection: #nsid("place.stream.video"),
         limit: 50,
         cursor: cursor,
         reverse: true
@@ -135,7 +135,7 @@ final class StreamplaceService {
       let client = try await getOrCreatePDSClient(forDID: did)
       let params = ComAtprotoRepoListRecords.Parameters(
         repo: try ATIdentifier(string: did),
-        collection: try NSID(nsidString: "place.stream.video"),
+        collection: #nsid("place.stream.video"),
         limit: 1,
         cursor: nil,
         reverse: nil

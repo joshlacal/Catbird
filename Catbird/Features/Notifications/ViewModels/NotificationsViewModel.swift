@@ -894,7 +894,7 @@ private actor FollowRecordCreatedAtCacheActor {
       do {
         let params = ComAtprotoRepoGetRecord.Parameters(
           repo: try ATIdentifier(string: uri.authority),
-          collection: try NSID(nsidString: "app.bsky.graph.follow"),
+          collection: AppBskyGraphFollow.typeNSID,
           rkey: try RecordKey(keyString: recordKey)
         )
 

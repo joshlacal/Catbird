@@ -151,7 +151,7 @@ struct ConversationKindUIFixture: View {
 
   private static func blueskyConversation() -> ChatBskyConvoDefs.ConvoView? {
     guard let me = try? ChatBskyActorDefs.ProfileViewBasic(
-      did: DID(didString: accountDID), handle: Handle(handleString: "me.example"),
+      did: DID(didString: accountDID), handle: #handle("me.example"),
       displayName: "Me", avatar: nil, associated: nil, viewer: nil, labels: nil,
       createdAt: nil, chatDisabled: nil, verification: nil, kind: nil),
       let alex = try? ChatBskyActorDefs.ProfileViewBasic(

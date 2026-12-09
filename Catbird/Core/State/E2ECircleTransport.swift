@@ -12,29 +12,29 @@ struct E2EConstants {
   static let aliceDID = try! DID(didString: aliceDIDString)
   static let bobDID = try! DID(didString: bobDIDString)
 
-  static let familyURI = try! SpaceRef(uriString: "at:space/did:plc:alicee2efixture/blue.catbird.circle/family123")
-  static let familyCircleId = try! TID(tidString: "3l7familycirc")
-  static let familyPostURI = try! ATProtocolURI(uriString: "at:space/did:plc:alicee2efixture/blue.catbird.circle/family123/did:plc:alicee2efixture/app.bsky.feed.post/post1")
+  static let familyURI = #spaceRef("at:space/did:plc:alicee2efixture/blue.catbird.circle/family123")
+  static let familyCircleId = #tid("3l7familycirc")
+  static let familyPostURI = #atURI("at:space/did:plc:alicee2efixture/blue.catbird.circle/family123/did:plc:alicee2efixture/app.bsky.feed.post/post1")
   static let familyPostText = "Welcome to Family Circle"
 
-  static let aliceOnlyURI = try! SpaceRef(uriString: "at:space/did:plc:alicee2efixture/blue.catbird.circle/aliceonly123")
-  static let aliceOnlyCircleId = try! TID(tidString: "3l7alicecircl")
-  static let aliceOnlyPostURI = try! ATProtocolURI(uriString: "at:space/did:plc:alicee2efixture/blue.catbird.circle/aliceonly123/did:plc:alicee2efixture/app.bsky.feed.post/post2")
+  static let aliceOnlyURI = #spaceRef("at:space/did:plc:alicee2efixture/blue.catbird.circle/aliceonly123")
+  static let aliceOnlyCircleId = #tid("3l7alicecircl")
+  static let aliceOnlyPostURI = #atURI("at:space/did:plc:alicee2efixture/blue.catbird.circle/aliceonly123/did:plc:alicee2efixture/app.bsky.feed.post/post2")
   static let aliceOnlyPostText = "Alice secret notes"
 
-  static let publicAlicePostURI = try! ATProtocolURI(uriString: "at://did:plc:alicee2efixture/app.bsky.feed.post/publicpost1")
+  static let publicAlicePostURI = #atURI("at://did:plc:alicee2efixture/app.bsky.feed.post/publicpost1")
   static let publicAlicePostText = "Hello public world from Alice"
 
   // Encrypted Circles (`--e2e-encrypted-circles`): Alice owns Close Friends
   // (she holds key v1, Bob has a pending history re-wrap); Bob owns Book Club
   // (Alice is a member who holds no key yet).
-  static let closeFriendsURI = try! SpaceRef(uriString: "at:space/did:plc:alicee2efixture/blue.catbird.circle.encrypted/closefriends1")
-  static let closeFriendsCircleId = try! TID(tidString: "3l7closefrien")
-  static let bookClubURI = try! SpaceRef(uriString: "at:space/did:plc:bobe2efixture/blue.catbird.circle.encrypted/bookclub1")
-  static let bookClubCircleId = try! TID(tidString: "3l7bookclubaa")
-  static let encryptedReadablePostURI = try! ATProtocolURI(uriString: "at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encreadabl")
-  static let encryptedUnverifiablePostURI = try! ATProtocolURI(uriString: "at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encunverif")
-  static let encryptedPendingPostURI = try! ATProtocolURI(uriString: "at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encpending")
+  static let closeFriendsURI = #spaceRef("at:space/did:plc:alicee2efixture/blue.catbird.circle.encrypted/closefriends1")
+  static let closeFriendsCircleId = #tid("3l7closefrien")
+  static let bookClubURI = #spaceRef("at:space/did:plc:bobe2efixture/blue.catbird.circle.encrypted/bookclub1")
+  static let bookClubCircleId = #tid("3l7bookclubaa")
+  static let encryptedReadablePostURI = #atURI("at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encreadabl")
+  static let encryptedUnverifiablePostURI = #atURI("at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encunverif")
+  static let encryptedPendingPostURI = #atURI("at://did:plc:bobe2efixture/blue.catbird.circle.post/3l7encpending")
   static let encryptedReadableText = "Encrypted hello from Bob (opened by the E2E fake crypto)"
   static let encryptedAuthorHead = Data(repeating: 0x5A, count: 32)
 }
@@ -86,7 +86,7 @@ actor E2ECircleStore {
 
     let aliceAuthor = AppBskyActorDefs.ProfileViewBasic(
       did: E2EConstants.aliceDID,
-      handle: try! Handle(handleString: "alice.test"),
+      handle: #handle("alice.test"),
       displayName: "Alice",
       pronouns: nil,
       avatar: nil,
@@ -249,7 +249,7 @@ actor E2ECircleStore {
     )
 
     let bob = AppBskyActorDefs.ProfileViewBasic(
-      did: E2EConstants.bobDID, handle: try! Handle(handleString: "bob.test"), displayName: "Bob",
+      did: E2EConstants.bobDID, handle: #handle("bob.test"), displayName: "Bob",
       pronouns: nil, avatar: nil, associated: nil, viewer: nil, labels: nil,
       createdAt: nil, verification: nil, status: nil, debug: nil
     )

@@ -431,7 +431,7 @@ final class ReportingService {
     /// - Throws: Error if the Bluesky moderation service cannot be retrieved
     func getBlueskyModerationService() async throws -> AppBskyLabelerDefs.LabelerViewDetailed {
         // The official Bluesky moderation service has a known DID
-        let blueskyDid = try DID(didString: "did:plc:ar7c4by46qjdydhdevvrndac")
+        let blueskyDid = #did("did:plc:ar7c4by46qjdydhdevvrndac")
         let params = AppBskyLabelerGetServices.Parameters(
             dids: [blueskyDid],
             detailed: true

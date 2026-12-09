@@ -249,8 +249,9 @@ struct PrivacySecuritySettingsView: View {
                 let (code, recordData) = try await client.com.atproto.repo.getRecord(
                     input: .init(
                         repo: try ATIdentifier(string: expectedDID),
-                        collection: try NSID(nsidString: "app.bsky.actor.contentVisibilityDeclaration"),
-                        rkey: try RecordKey(keyString: "self")
+                        // app.bsky.actor.contentVisibilityDeclaration
+                        collection: AppBskyActorContentVisibilityDeclaration.typeNSID,
+                        rkey: RecordKey.selfKey
                     )
                 )
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return }
@@ -297,8 +298,8 @@ struct PrivacySecuritySettingsView: View {
                 let decl = AppBskyActorContentVisibilityDeclaration(hideFromAlgorithmicRecommendations: hide)
                 let input = ComAtprotoRepoPutRecord.Input(
                     repo: try ATIdentifier(string: expectedDID),
-                    collection: try NSID(nsidString: "app.bsky.actor.contentVisibilityDeclaration"),
-                    rkey: try RecordKey(keyString: "self"),
+                    collection: AppBskyActorContentVisibilityDeclaration.typeNSID,
+                    rkey: RecordKey.selfKey,
                     record: .record(decl)
                 )
                 let (code, _) = try await client.com.atproto.repo.putRecord(input: input)
@@ -322,8 +323,8 @@ struct PrivacySecuritySettingsView: View {
     private func profileRecordParameters(for accountDID: String) throws -> ComAtprotoRepoGetRecord.Parameters {
         ComAtprotoRepoGetRecord.Parameters(
             repo: try ATIdentifier(string: accountDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self")
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey
         )
     }
     private func putProfileVisibility(
@@ -350,8 +351,8 @@ struct PrivacySecuritySettingsView: View {
         )
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: accountDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(updatedProfile),
             swapRecord: record.cid.map { .value($0) }
         )
@@ -374,8 +375,8 @@ struct PrivacySecuritySettingsView: View {
         )
         let input = ComAtprotoRepoCreateRecord.Input(
             repo: try ATIdentifier(string: accountDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(profile)
         )
         let (code, _) = try await client.com.atproto.repo.createRecord(input: input)

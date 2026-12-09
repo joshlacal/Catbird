@@ -572,9 +572,9 @@ private enum BlockedContentCardPreviewStubs {
   )
 
   private static let listRef = BlockRelationship.ListRef(
-    uri: try! ATProtocolURI(uriString: "at://did:plc:me/app.bsky.graph.list/3previewlist"),
+    uri: #atURI("at://did:plc:me/app.bsky.graph.list/3previewlist"),
     name: "Preview Blocklist",
-    listblockRecordUri: try! ATProtocolURI(uriString: "at://did:plc:me/app.bsky.graph.listblock/3previewlb")
+    listblockRecordUri: #atURI("at://did:plc:me/app.bsky.graph.listblock/3previewlb")
   )
 
   /// Direct block, viewer → other account.

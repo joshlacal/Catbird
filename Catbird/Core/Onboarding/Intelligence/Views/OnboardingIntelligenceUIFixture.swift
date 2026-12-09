@@ -317,10 +317,10 @@ struct OnboardingIntelligenceUIFixture: View {
 
 private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing {
   private static let interiorCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
-    let dids = [
-      "did:plc:showcasehome1", "did:plc:showcasehome2", "did:plc:showcasehome3",
-    ].compactMap { try? DID(didString: $0) }
-    let post = try! ATProtocolURI(uriString: "at://did:plc:showcasehome1/app.bsky.feed.post/home1")
+    let dids: [DID] = [
+      #did("did:plc:showcasehome1"), #did("did:plc:showcasehome2"), #did("did:plc:showcasehome3"),
+    ]
+    let post = #atURI("at://did:plc:showcasehome1/app.bsky.feed.post/home1")
     return BlueCatbirdIntelDefs.CommunitySummary(
       communityId: 4155,
       title: "Interior Design & Home Architecture",
@@ -344,10 +344,10 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
   }()
 
   private static let homesteadCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
-    let dids = [
-      "did:plc:showcasehen1", "did:plc:showcasehen2", "did:plc:showcasehen3",
-    ].compactMap { try? DID(didString: $0) }
-    let post = try! ATProtocolURI(uriString: "at://did:plc:showcasehen1/app.bsky.feed.post/hen1")
+    let dids: [DID] = [
+      #did("did:plc:showcasehen1"), #did("did:plc:showcasehen2"), #did("did:plc:showcasehen3"),
+    ]
+    let post = #atURI("at://did:plc:showcasehen1/app.bsky.feed.post/hen1")
     return BlueCatbirdIntelDefs.CommunitySummary(
       communityId: 6068,
       title: "Backyard Chickens, Beekeepers & Growers",
@@ -371,10 +371,10 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
   }()
 
   private static let streamingCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
-    let dids = [
-      "did:plc:showcasetv1", "did:plc:showcasetv2", "did:plc:showcasetv3",
-    ].compactMap { try? DID(didString: $0) }
-    let post = try! ATProtocolURI(uriString: "at://did:plc:showcasetv1/app.bsky.feed.post/tv1")
+    let dids: [DID] = [
+      #did("did:plc:showcasetv1"), #did("did:plc:showcasetv2"), #did("did:plc:showcasetv3"),
+    ]
+    let post = #atURI("at://did:plc:showcasetv1/app.bsky.feed.post/tv1")
     return BlueCatbirdIntelDefs.CommunitySummary(
       communityId: 1639,
       title: "Streaming Drama, Mysteries & Bridgerton",
@@ -398,10 +398,10 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
   }()
 
   private static let cozyTVCommunity: BlueCatbirdIntelDefs.CommunitySummary = {
-    let dids = [
-      "did:plc:showcasecozy1", "did:plc:showcasecozy2",
-    ].compactMap { try? DID(didString: $0) }
-    let post = try! ATProtocolURI(uriString: "at://did:plc:showcasecozy1/app.bsky.feed.post/cozy1")
+    let dids: [DID] = [
+      #did("did:plc:showcasecozy1"), #did("did:plc:showcasecozy2"),
+    ]
+    let post = #atURI("at://did:plc:showcasecozy1/app.bsky.feed.post/cozy1")
     return BlueCatbirdIntelDefs.CommunitySummary(
       communityId: 1102,
       title: "Bake Off, Cozy British TV & Reality",
@@ -671,13 +671,13 @@ private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing 
         let didStr = did.didString()
         let sampleURI: ATProtocolURI? = {
           if didStr == "did:plc:showcasehome1" {
-            return try? ATProtocolURI(uriString: "at://did:plc:showcasehome1/app.bsky.feed.post/home1")
+            return #atURI("at://did:plc:showcasehome1/app.bsky.feed.post/home1")
           }
           if didStr == "did:plc:showcasehen1" {
-            return try? ATProtocolURI(uriString: "at://did:plc:showcasehen1/app.bsky.feed.post/hen1")
+            return #atURI("at://did:plc:showcasehen1/app.bsky.feed.post/hen1")
           }
           if didStr == "did:plc:showcasetv1" {
-            return try? ATProtocolURI(uriString: "at://did:plc:showcasetv1/app.bsky.feed.post/tv1")
+            return #atURI("at://did:plc:showcasetv1/app.bsky.feed.post/tv1")
           }
           return nil
         }()

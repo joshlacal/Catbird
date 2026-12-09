@@ -281,7 +281,7 @@ actor GatewayCircleTransport: CircleTransport {
           space: space,
           repo: ownerDID,
           collection: try NSID(nsidString: CircleConfiguration.metadataCollection),
-          rkey: try RecordKey(keyString: "self")
+          rkey: RecordKey.selfKey
         )
       )
     } catch let error as ATProtoError<ComAtprotoSpaceGetRecord.Error> where error.error == .recordNotFound {
@@ -303,7 +303,7 @@ actor GatewayCircleTransport: CircleTransport {
         space: space,
         repo: ownerDID,
         collection: try NSID(nsidString: CircleConfiguration.metadataCollection),
-        rkey: try RecordKey(keyString: "self"),
+        rkey: RecordKey.selfKey,
         // Third-party lexicon: see `createSpaceWithMetadata`.
         validate: false,
         record: ATProtocolUnknown.record(metadata)
@@ -345,7 +345,7 @@ actor GatewayCircleTransport: CircleTransport {
         space: space,
         repo: ownerDID,
         collection: try NSID(nsidString: CircleConfiguration.metadataCollection),
-        rkey: try RecordKey(keyString: "self"),
+        rkey: RecordKey.selfKey,
         // `validate: false` is required, not a shortcut. A PDS validates records
         // against lexicons it knows, and `blue.catbird.circle.metadata` is a
         // third-party lexicon it does not; the live Spaces PDS rejects this write
@@ -613,7 +613,7 @@ actor GatewayCircleTransport: CircleTransport {
     )
 
     let create = ComAtprotoSpaceApplyWrites.Create(
-      collection: try NSID(nsidString: "app.bsky.feed.post"),
+      collection: AppBskyFeedPost.typeNSID,
       rkey: try RecordKey(keyString: tid.description),
       value: ATProtocolUnknown.record(post)
     )
@@ -645,7 +645,7 @@ actor GatewayCircleTransport: CircleTransport {
     )
 
     let create = ComAtprotoSpaceApplyWrites.Create(
-      collection: try NSID(nsidString: "app.bsky.feed.like"),
+      collection: AppBskyFeedLike.typeNSID,
       rkey: try RecordKey(keyString: tid.description),
       value: ATProtocolUnknown.record(like)
     )
@@ -672,7 +672,7 @@ actor GatewayCircleTransport: CircleTransport {
     let rkey = uri.recordKey ?? ""
 
     let delete = ComAtprotoSpaceApplyWrites.Delete(
-      collection: try NSID(nsidString: "app.bsky.feed.post"),
+      collection: AppBskyFeedPost.typeNSID,
       rkey: try RecordKey(keyString: rkey)
     )
 
@@ -698,7 +698,7 @@ actor GatewayCircleTransport: CircleTransport {
     let rkey = uri.recordKey ?? ""
 
     let delete = ComAtprotoSpaceApplyWrites.Delete(
-      collection: try NSID(nsidString: "app.bsky.feed.like"),
+      collection: AppBskyFeedLike.typeNSID,
       rkey: try RecordKey(keyString: rkey)
     )
 

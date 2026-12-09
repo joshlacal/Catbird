@@ -199,7 +199,7 @@ final class PostManager {
       }
       
       let createPost = ComAtprotoRepoApplyWrites.Create(
-        collection: try NSID(nsidString: "app.bsky.feed.post"),
+        collection: AppBskyFeedPost.typeNSID,
         rkey: try RecordKey(keyString: tid.description),
         value: valueContainer
       )
@@ -217,7 +217,7 @@ final class PostManager {
 
         // Create threadgate with standard "gate" record key
         let createThreadgate = ComAtprotoRepoApplyWrites.Create(
-          collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+          collection: AppBskyFeedThreadgate.typeNSID,
           rkey: try RecordKey(keyString: tid.description),
           value: ATProtocolUnknown.record(threadgate)
         )
@@ -233,7 +233,7 @@ final class PostManager {
           embeddingRules: embeddingRules
         )
         let createPostgate = ComAtprotoRepoApplyWrites.Create(
-          collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+          collection: AppBskyFeedPostgate.typeNSID,
           rkey: try RecordKey(keyString: tid.description),
           value: ATProtocolUnknown.record(postgate)
         )
@@ -760,7 +760,7 @@ final class PostManager {
 
         // Create write operation for this post
         let create = ComAtprotoRepoApplyWrites.Create(
-          collection: try NSID(nsidString: "app.bsky.feed.post"),
+          collection: AppBskyFeedPost.typeNSID,
           rkey: try RecordKey(keyString: rkeys[index].description),
           value: ATProtocolUnknown.record(post)
         )
@@ -780,7 +780,7 @@ final class PostManager {
 
           // Create threadgate with standard "gate" record key
           let createThreadgate = ComAtprotoRepoApplyWrites.Create(
-            collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+            collection: AppBskyFeedThreadgate.typeNSID,
             rkey: try RecordKey(keyString: rkeys[index].description),
             value: ATProtocolUnknown.record(threadgate)
           )
@@ -796,7 +796,7 @@ final class PostManager {
             embeddingRules: embeddingRules
           )
           let createPostgate = ComAtprotoRepoApplyWrites.Create(
-            collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+            collection: AppBskyFeedPostgate.typeNSID,
             rkey: try RecordKey(keyString: rkeys[index].description),
             value: ATProtocolUnknown.record(postgate)
           )
@@ -916,8 +916,8 @@ final class PostManager {
 
     let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
       repo: try ATIdentifier(string: did),
-      collection: try NSID(nsidString: "app.bsky.actor.profile"),
-      rkey: try RecordKey(keyString: "self")
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey
     )
     let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
 
@@ -942,8 +942,8 @@ final class PostManager {
 
     let putRecordInput = ComAtprotoRepoPutRecord.Input(
       repo: try ATIdentifier(string: did),
-      collection: try NSID(nsidString: "app.bsky.actor.profile"),
-      rkey: try RecordKey(keyString: "self"),
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey,
       record: ATProtocolUnknown.record(updatedProfile),
       swapRecord: existingRecord.cid.map { .value($0) }
     )
@@ -1085,13 +1085,13 @@ final class PostManager {
     if tgChanged {
       if existingTg != nil {
         writes.append(.comAtprotoRepoApplyWritesUpdate(ComAtprotoRepoApplyWrites.Update(
-          collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+          collection: AppBskyFeedThreadgate.typeNSID,
           rkey: rootRkey,
           value: ATProtocolUnknown.record(updatedTg)
         )))
       } else {
         writes.append(.comAtprotoRepoApplyWritesCreate(ComAtprotoRepoApplyWrites.Create(
-          collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+          collection: AppBskyFeedThreadgate.typeNSID,
           rkey: rootRkey,
           value: ATProtocolUnknown.record(updatedTg)
         )))
@@ -1101,13 +1101,13 @@ final class PostManager {
     if pgChanged {
       if existingPg != nil {
         writes.append(.comAtprotoRepoApplyWritesUpdate(ComAtprotoRepoApplyWrites.Update(
-          collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+          collection: AppBskyFeedPostgate.typeNSID,
           rkey: postRkey,
           value: ATProtocolUnknown.record(updatedPg)
         )))
       } else {
         writes.append(.comAtprotoRepoApplyWritesCreate(ComAtprotoRepoApplyWrites.Create(
-          collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+          collection: AppBskyFeedPostgate.typeNSID,
           rkey: postRkey,
           value: ATProtocolUnknown.record(updatedPg)
         )))
@@ -1128,7 +1128,7 @@ final class PostManager {
     } else if tgChanged {
       let putTgInput = ComAtprotoRepoPutRecord.Input(
         repo: try ATIdentifier(string: did),
-        collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+        collection: AppBskyFeedThreadgate.typeNSID,
         rkey: rootRkey,
         record: ATProtocolUnknown.record(updatedTg),
         swapRecord: tgSwapCid.map { .value($0) }
@@ -1140,7 +1140,7 @@ final class PostManager {
     } else if pgChanged {
       let putPgInput = ComAtprotoRepoPutRecord.Input(
         repo: try ATIdentifier(string: did),
-        collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+        collection: AppBskyFeedPostgate.typeNSID,
         rkey: postRkey,
         record: ATProtocolUnknown.record(updatedPg),
         swapRecord: pgSwapCid.map { .value($0) }
@@ -1200,7 +1200,7 @@ final class PostManager {
 
     let putTgInput = ComAtprotoRepoPutRecord.Input(
       repo: try ATIdentifier(string: did),
-      collection: try NSID(nsidString: "app.bsky.feed.threadgate"),
+      collection: AppBskyFeedThreadgate.typeNSID,
       rkey: rootRkey,
       record: ATProtocolUnknown.record(updatedTg),
       swapRecord: swapCid.map { .value($0) }
@@ -1243,7 +1243,7 @@ final class PostManager {
 
     let putPgInput = ComAtprotoRepoPutRecord.Input(
       repo: try ATIdentifier(string: did),
-      collection: try NSID(nsidString: "app.bsky.feed.postgate"),
+      collection: AppBskyFeedPostgate.typeNSID,
       rkey: quotedRkey,
       record: ATProtocolUnknown.record(updatedPg),
       swapRecord: swapCid.map { .value($0) }

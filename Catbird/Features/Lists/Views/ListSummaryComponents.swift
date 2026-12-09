@@ -251,9 +251,9 @@ private func previewList(
   description: String?,
   count: Int
 ) -> AppBskyGraphDefs.ListView? {
-  guard let did = try? DID(didString: "did:plc:previewcreator"),
-        let handle = try? Handle(handleString: "alice.bsky.social"),
-        let uri = try? ATProtocolURI(uriString: "at://did:plc:previewcreator/app.bsky.graph.list/\(name.count)")
+  let did = #did("did:plc:previewcreator")
+  let handle = #handle("alice.bsky.social")
+  guard let uri = try? ATProtocolURI(uriString: "at://did:plc:previewcreator/app.bsky.graph.list/\(name.count)")
   else { return nil }
   return AppBskyGraphDefs.ListView(
     uri: uri,

@@ -123,7 +123,7 @@ final class PostContextMenuViewModel {
             do {
                 let input = ComAtprotoRepoDeleteRecord.Input(
                     repo: try ATIdentifier(string: did),
-                    collection: try NSID(nsidString: "app.bsky.feed.post"),
+                    collection: AppBskyFeedPost.typeNSID,
                     rkey: try RecordKey(keyString: post.uri.recordKey ?? "")
                 )
 
@@ -353,8 +353,8 @@ final class PostContextMenuViewModel {
                 if let client = appState.atProtoClient {
                     let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
                         repo: try ATIdentifier(string: did),
-                        collection: try NSID(nsidString: "app.bsky.actor.profile"),
-                        rkey: try RecordKey(keyString: "self")
+                        collection: AppBskyActorProfile.typeNSID,
+                        rkey: RecordKey.selfKey
                     )
                     if let (_, output) = try? await client.com.atproto.repo.getRecord(input: getRecordParams),
                        let existingRecord = output,

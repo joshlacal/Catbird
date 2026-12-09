@@ -404,7 +404,7 @@ actor CirclePostOpener {
 
   // MARK: Records and payloads
 
-  static let unknownURI = try! ATProtocolURI(uriString: "at://did:web:invalid/blue.catbird.circle.post/unknown")
+  static let unknownURI = #atURI("at://did:web:invalid/blue.catbird.circle.post/unknown")
 
   /// The images-embed URI naming an encrypted blob. `.invalid` never resolves,
   /// so a renderer outside the Circle path can't fetch anything with it;

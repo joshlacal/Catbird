@@ -124,7 +124,7 @@ final class MediaUploadManager {
     let serviceParams = ComAtprotoServerGetServiceAuth.Parameters(
       aud: "did:web:video.bsky.app",
       exp: Int(Date().timeIntervalSince1970) + 30 * 60,  // 30 minutes
-      lxm: try NSID(nsidString: "app.bsky.video.getUploadLimits")
+      lxm: AppBskyVideoGetUploadLimits.typeNSID
     )
 
     let (authCode, authData) = try await client.com.atproto.server.getServiceAuth(

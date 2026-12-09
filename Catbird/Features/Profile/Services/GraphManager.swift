@@ -313,7 +313,7 @@ final class GraphManager {
       // Create the record
       let input = ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: userDID),
-        collection: try NSID(nsidString: "app.bsky.graph.follow"),
+        collection: AppBskyGraphFollow.typeNSID,
         record: record
       )
 
@@ -361,7 +361,7 @@ final class GraphManager {
     do {
       let input = ComAtprotoRepoDeleteRecord.Input(
         repo: try ATIdentifier(string: repoString),
-        collection: try NSID(nsidString: "app.bsky.graph.follow"),
+        collection: AppBskyGraphFollow.typeNSID,
         rkey: try RecordKey(keyString: rkey)
       )
 
@@ -396,7 +396,7 @@ final class GraphManager {
 
     let userDID = try await client.getDid()
     let repoIdentifier = try ATIdentifier(string: userDID)
-    let followCollection = try NSID(nsidString: "app.bsky.graph.follow")
+    let followCollection = AppBskyGraphFollow.typeNSID
 
     // Filter out self and deduplicate while preserving order
     var seen = Set<String>()
@@ -669,7 +669,7 @@ final class GraphManager {
       // Create the record
       let input = ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: userDID),
-        collection: try NSID(nsidString: "app.bsky.graph.block"),
+        collection: AppBskyGraphBlock.typeNSID,
         record: record
       )
 
@@ -718,7 +718,7 @@ final class GraphManager {
     do {
       let input = ComAtprotoRepoDeleteRecord.Input(
         repo: try ATIdentifier(string: repoString),
-        collection: try NSID(nsidString: "app.bsky.graph.block"),
+        collection: AppBskyGraphBlock.typeNSID,
         rkey: try RecordKey(keyString: rkey)
       )
 
@@ -819,7 +819,7 @@ final class GraphManager {
 
       let input = ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: userDID),
-        collection: try NSID(nsidString: "app.bsky.graph.listblock"),
+        collection: AppBskyGraphListblock.typeNSID,
         record: record
       )
 
@@ -864,7 +864,7 @@ final class GraphManager {
     do {
       let input = ComAtprotoRepoDeleteRecord.Input(
         repo: try ATIdentifier(string: repoString),
-        collection: try NSID(nsidString: "app.bsky.graph.listblock"),
+        collection: AppBskyGraphListblock.typeNSID,
         rkey: try RecordKey(keyString: rkey)
       )
 

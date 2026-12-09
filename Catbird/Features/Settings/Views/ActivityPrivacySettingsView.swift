@@ -179,8 +179,9 @@ struct ActivityPrivacySettingsView: View {
           do {
             let (code, output) = try await client.com.atproto.repo.getRecord(input: .init(
               repo: try ATIdentifier(string: account),
-              collection: try NSID(nsidString: "app.bsky.notification.declaration"),
-              rkey: try RecordKey(keyString: "self")
+              // app.bsky.notification.declaration
+              collection: AppBskyNotificationDeclaration.typeNSID,
+              rkey: RecordKey.selfKey
             ))
             guard code == 200, let output,
                   let record = output.value.decoded(AppBskyNotificationDeclaration.self) else {
@@ -203,8 +204,8 @@ struct ActivityPrivacySettingsView: View {
                 state.atProtoClient === client else { throw ActivityPrivacySettingsError.accountChanged }
           let (code, output) = try await client.com.atproto.repo.putRecord(input: .init(
             repo: try ATIdentifier(string: account),
-            collection: try NSID(nsidString: "app.bsky.notification.declaration"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyNotificationDeclaration.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(AppBskyNotificationDeclaration(allowSubscriptions: value.allowSubscriptions)),
             swapRecord: value.cid.map { .value($0) }
           ))

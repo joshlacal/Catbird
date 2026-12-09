@@ -794,7 +794,7 @@ private enum SearchTrendingPayloads {
     try await state.preferencesManager.fetchPreferences(forceRefresh: true)
     guard state.topicPreviewLabelerScopeIsCurrent else { throw URLError(.cannotParseResponse) }
     let (status, response) = try await client.app.bsky.feed.getFeed(
-      input: .init(feed: try ATProtocolURI(uriString: "at://did:plc:searchtrendcreator/app.bsky.feed.generator/localtopic"), limit: 3))
+      input: .init(feed: #atURI("at://did:plc:searchtrendcreator/app.bsky.feed.generator/localtopic"), limit: 3))
     guard status == 200, let posts = response?.feed, posts.count == 3 else {
       throw URLError(.cannotDecodeContentData)
     }

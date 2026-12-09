@@ -20,7 +20,7 @@ struct FixtureModerationInboxClient: ModerationInboxClient {
   /// Server error code the appeal call should fail with, if any.
   var appealErrorCode: String?
 
-  static let accountDID: DID = (try? DID(didString: "did:plc:fixtureaccount0000000000"))!
+  static let accountDID: DID = #did("did:plc:fixtureaccount0000000000")
   static let postURI: ATProtocolURI = (try? ATProtocolURI(
     uriString: "at://did:plc:fixtureaccount0000000000/app.bsky.feed.post/3kfixture0001"))!
   static let postCID: CIDString = (try? CIDString(

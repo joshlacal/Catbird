@@ -706,7 +706,7 @@ final class FeedPostViewModel {
         let (responseCode, _) = try await client.com.atproto.repo.createRecord(
             input: ComAtprotoRepoCreateRecord.Input(
                 repo: ATIdentifier(string: did),
-                collection: try NSID(nsidString: "app.bsky.feed.like"),
+                collection: AppBskyFeedLike.typeNSID,
                 record: ATProtocolUnknown.record(like)
             )
         )
@@ -742,7 +742,7 @@ final class FeedPostViewModel {
         let (responseCode, _) = try await client.com.atproto.repo.deleteRecord(
             input: ComAtprotoRepoDeleteRecord.Input(
                 repo: ATIdentifier(string: try client.getDid()),
-                collection: try NSID(nsidString: "app.bsky.feed.like"),
+                collection: AppBskyFeedLike.typeNSID,
                 rkey: RecordKey(keyString: recordKey)
             )
         )
@@ -785,7 +785,7 @@ final class FeedPostViewModel {
         let (responseCode, _) = try await client.com.atproto.repo.createRecord(
             input: ComAtprotoRepoCreateRecord.Input(
                 repo: ATIdentifier(string: did),
-                collection: try NSID(nsidString: "app.bsky.feed.repost"),
+                collection: AppBskyFeedRepost.typeNSID,
                 record: ATProtocolUnknown.record(repost)
             )
         )
@@ -821,7 +821,7 @@ final class FeedPostViewModel {
         let (responseCode, _) = try await client.com.atproto.repo.deleteRecord(
             input: ComAtprotoRepoDeleteRecord.Input(
                 repo: ATIdentifier(string: try client.getDid()),
-                collection: try NSID(nsidString: "app.bsky.feed.repost"),
+                collection: AppBskyFeedRepost.typeNSID,
                 rkey: RecordKey(keyString: recordKey)
             )
         )

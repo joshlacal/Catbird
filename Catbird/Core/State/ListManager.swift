@@ -220,7 +220,7 @@ final class ListManager {
       let (responseCode, createData) = try await client.com.atproto.repo.createRecord(
         input: .init(
           repo: try ATIdentifier(string: appState?.userDID ?? ""),
-          collection: try NSID(nsidString: "app.bsky.graph.list"),
+          collection: AppBskyGraphList.typeNSID,
           rkey: nil,
           validate: true,
           record: ATProtocolUnknown.record(listRecord),
@@ -475,7 +475,7 @@ final class ListManager {
       let (responseCode, createOutput) = try await client.com.atproto.repo.createRecord(
         input: .init(
           repo: try ATIdentifier(string: appState?.userDID ?? ""),
-          collection: try NSID(nsidString: "app.bsky.graph.listitem"),
+          collection: AppBskyGraphListitem.typeNSID,
           rkey: nil,
           validate: true,
           record: ATProtocolUnknown.record(listItem),
@@ -636,7 +636,7 @@ final class ListManager {
       let (responseCode, recordsData) = try await client.com.atproto.repo.listRecords(
         input: .init(
           repo: try ATIdentifier(string: appState?.userDID ?? ""),
-          collection: try NSID(nsidString: "app.bsky.graph.listitem"),
+          collection: AppBskyGraphListitem.typeNSID,
           limit: 100,
           cursor: cursor
         )

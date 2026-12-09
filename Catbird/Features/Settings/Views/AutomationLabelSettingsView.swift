@@ -185,8 +185,8 @@ struct AutomationLabelSettingsView: View {
                 let (recCode, recData) = try await client.com.atproto.repo.getRecord(
                     input: .init(
                         repo: try ATIdentifier(string: userDID),
-                        collection: try NSID(nsidString: "app.bsky.actor.profile"),
-                        rkey: try RecordKey(keyString: "self")
+                        collection: AppBskyActorProfile.typeNSID,
+                        rkey: RecordKey.selfKey
                     )
                 )
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }
@@ -293,8 +293,8 @@ struct AutomationLabelSettingsView: View {
         let updatedProfile = try Self.profile(byApplyingBotLabel: isBot, to: record.profile)
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: accountDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(updatedProfile),
             swapRecord: .value(record.cid)
         )
@@ -319,8 +319,8 @@ struct AutomationLabelSettingsView: View {
         )
         let input = ComAtprotoRepoCreateRecord.Input(
             repo: try ATIdentifier(string: accountDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey,
             record: .record(profile)
         )
         let (code, _) = try await client.com.atproto.repo.createRecord(input: input)

@@ -31,7 +31,7 @@ enum ActorLikesRecordFetcher {
     let (responseCode, recordsOutput) = try await pdsClient.com.atproto.repo.listRecords(
       input: ComAtprotoRepoListRecords.Parameters(
         repo: try ATIdentifier(string: actorDID),
-        collection: try NSID(nsidString: "app.bsky.feed.like"),
+        collection: AppBskyFeedLike.typeNSID,
         limit: limit,
         cursor: cursor
       )

@@ -106,11 +106,11 @@ struct ConversationListStatesFixture: View {
   ) -> ChatBskyConvoDefs.ConvoView? {
     let peerDID = "did:plc:liststatespeer\(id.replacingOccurrences(of: "-", with: ""))"
     guard let me = try? ChatBskyActorDefs.ProfileViewBasic(
-      did: DID(didString: accountDID), handle: Handle(handleString: "me.example"),
+      did: DID(didString: accountDID), handle: #handle("me.example"),
       displayName: "Me", avatar: nil, associated: nil, viewer: nil, labels: nil,
       createdAt: nil, chatDisabled: nil, verification: nil, kind: nil),
       let peer = try? ChatBskyActorDefs.ProfileViewBasic(
-        did: DID(didString: peerDID), handle: Handle(handleString: "peer.example"),
+        did: DID(didString: peerDID), handle: #handle("peer.example"),
         displayName: name, avatar: nil, associated: nil, viewer: nil, labels: nil,
         createdAt: nil, chatDisabled: nil, verification: nil, kind: nil),
       let senderDID = try? DID(didString: peerDID)

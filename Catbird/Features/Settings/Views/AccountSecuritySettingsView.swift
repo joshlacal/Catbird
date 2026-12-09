@@ -584,8 +584,8 @@ struct AccountSecuritySettingsView: View {
                 let (recCode, recData) = try await client.com.atproto.repo.getRecord(
                     input: .init(
                         repo: try ATIdentifier(string: userDID),
-                        collection: try NSID(nsidString: "app.bsky.actor.profile"),
-                        rkey: try RecordKey(keyString: "self")
+                        collection: AppBskyActorProfile.typeNSID,
+                        rkey: RecordKey.selfKey
                     )
                 )
                 guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(userDID, revision: operationRevision) else { return }

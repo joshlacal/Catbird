@@ -256,7 +256,7 @@ enum SocialActionsFixtureData {
   static let labeler: AppBskyLabelerDefs.LabelerViewDetailed = {
     let creator = try! JSONDecoder().decode(AppBskyActorDefs.ProfileView.self, from: Data(#"{"did":"did:plc:ar7c4by46qjdydhdevvrndac","handle":"labels.test","displayName":"Community Labels"}"#.utf8))
     return AppBskyLabelerDefs.LabelerViewDetailed(
-      uri: try! ATProtocolURI(uriString: "at://did:plc:ar7c4by46qjdydhdevvrndac/app.bsky.labeler.service/self"),
+      uri: #atURI("at://did:plc:ar7c4by46qjdydhdevvrndac/app.bsky.labeler.service/self"),
       cid: CIDString(CID.fromDAGCBOR(Data("labeler-fixture".utf8))),
       creator: creator,
       policies: .init(labelValues: [.init(rawValue: "joined-may")], labelValueDefinitions: [
@@ -273,7 +273,7 @@ enum SocialActionsFixtureData {
     ))
     let date = ATProtocolDate(date: Date(timeIntervalSince1970: 1_780_000_000))
     return AppBskyFeedDefs.PostView(
-      uri: try! ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/3socialfixture"),
+      uri: #atURI("at://did:plc:socialfixtureauthor/app.bsky.feed.post/3socialfixture"),
       cid: CIDString(CID.fromDAGCBOR(Data("social-fixture".utf8))),
       author: author,
       record: .record(AppBskyFeedPost(

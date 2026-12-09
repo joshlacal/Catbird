@@ -321,8 +321,8 @@ final class StarterPackOnboardingManager {
         var updatedProfile = false
         let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
             repo: try ATIdentifier(string: appState.userDID),
-            collection: try NSID(nsidString: "app.bsky.actor.profile"),
-            rkey: try RecordKey(keyString: "self")
+            collection: AppBskyActorProfile.typeNSID,
+            rkey: RecordKey.selfKey
         )
         let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
         
@@ -346,8 +346,8 @@ final class StarterPackOnboardingManager {
                 )
                 let putRecordInput = ComAtprotoRepoPutRecord.Input(
                     repo: try ATIdentifier(string: appState.userDID),
-                    collection: try NSID(nsidString: "app.bsky.actor.profile"),
-                    rkey: try RecordKey(keyString: "self"),
+                    collection: AppBskyActorProfile.typeNSID,
+                    rkey: RecordKey.selfKey,
                     record: ATProtocolUnknown.record(updated),
                     swapRecord: existingRecord.cid.map { .value($0) }
                 )
@@ -378,8 +378,8 @@ final class StarterPackOnboardingManager {
             )
             let putRecordInput = ComAtprotoRepoPutRecord.Input(
                 repo: try ATIdentifier(string: appState.userDID),
-                collection: try NSID(nsidString: "app.bsky.actor.profile"),
-                rkey: try RecordKey(keyString: "self"),
+                collection: AppBskyActorProfile.typeNSID,
+                rkey: RecordKey.selfKey,
                 record: ATProtocolUnknown.record(newProfile)
             )
             let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)

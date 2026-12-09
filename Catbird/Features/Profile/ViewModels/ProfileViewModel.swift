@@ -1032,8 +1032,8 @@ import AppKit
     // Get the profile record
     let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
       repo: try ATIdentifier(string: currentUserDID),
-      collection: try NSID(nsidString: "app.bsky.actor.profile"),
-      rkey: try RecordKey(keyString: "self")
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey
     )
     let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(
       input: getRecordParams)
@@ -1073,8 +1073,8 @@ import AppKit
       // Put the updated record
       let putRecordInput = ComAtprotoRepoPutRecord.Input(
         repo: try ATIdentifier(string: currentUserDID),
-        collection: try NSID(nsidString: "app.bsky.actor.profile"),
-        rkey: try RecordKey(keyString: "self"),
+        collection: AppBskyActorProfile.typeNSID,
+        rkey: RecordKey.selfKey,
         record: ATProtocolUnknown.record(updatedProfile),
         swapRecord: existingRecord.cid.map { .value($0) }
       )
@@ -1109,8 +1109,8 @@ import AppKit
 
       let createRecordInput = ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: currentUserDID),
-        collection: try NSID(nsidString: "app.bsky.actor.profile"),
-        rkey: try RecordKey(keyString: "self"),
+        collection: AppBskyActorProfile.typeNSID,
+        rkey: RecordKey.selfKey,
         record: ATProtocolUnknown.record(updatedProfile)
       )
 
@@ -1396,7 +1396,7 @@ import AppKit
     let (_, response) = try await client.com.atproto.repo.createRecord(
       input: ComAtprotoRepoCreateRecord.Input(
         repo: try ATIdentifier(string: currentUserDID),
-        collection: NSID(nsidString: "app.bsky.feed.like"),
+        collection: AppBskyFeedLike.typeNSID,
         record: .record(like)
       )
     )
@@ -1422,7 +1422,7 @@ import AppKit
     _ = try await client.com.atproto.repo.deleteRecord(
       input: ComAtprotoRepoDeleteRecord.Input(
         repo: try ATIdentifier(string: currentUserDID),
-        collection: NSID(nsidString: "app.bsky.feed.like"),
+        collection: AppBskyFeedLike.typeNSID,
         rkey: RecordKey(keyString: rkey)
       )
     )

@@ -227,12 +227,10 @@ final class CircleManagementViewModel {
     userDID: String = "",
     authCoordinator: CircleAppViewAuthCoordinator? = nil
   ) {
-    let placeholderURI = (try? SpaceRef(uriString: Self.placeholderURIString))
-      ?? (try! SpaceRef(uriString: Self.placeholderURIString))
+    let placeholderURI = #spaceRef("at:space/did:plc:placeholder/blue.catbird.circle/new")
     let ownerDID = (try? DID(didString: userDID.isEmpty ? "did:plc:placeholder" : userDID))
-      ?? (try! DID(didString: "did:plc:placeholder"))
-    let placeholderTID = (try? TID(tidString: "3zzzzzzzzzzzz"))
-      ?? (try! TID(tidString: "3zzzzzzzzzzzz"))
+      ?? #did("did:plc:placeholder")
+    let placeholderTID = #tid("3zzzzzzzzzzzz")
     self.circle = CircleSummary(
       uri: placeholderURI,
       circleId: placeholderTID,

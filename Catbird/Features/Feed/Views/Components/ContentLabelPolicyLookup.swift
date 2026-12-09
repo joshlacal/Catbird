@@ -203,7 +203,7 @@ enum CustomContentLabelPolicy {
 extension ContentLabelDefinitionLookup {
   /// The default moderation service plus the account's subscribed labelers, capped like the accept-labelers header.
   static func subscribedLabelerDIDs(_ preferences: Preferences) throws -> [DID] {
-    var dids = [try DID(didString: "did:plc:ar7c4by46qjdydhdevvrndac")]
+    var dids = [#did("did:plc:ar7c4by46qjdydhdevvrndac")]
     for item in preferences.labelers where !dids.contains(item.did) { dids.append(item.did) }
     return Array(dids.prefix(20))
   }

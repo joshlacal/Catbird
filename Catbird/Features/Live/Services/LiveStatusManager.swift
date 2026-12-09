@@ -198,8 +198,8 @@ final class LiveStatusManager {
         do {
             let input = ComAtprotoRepoGetRecord.Parameters(
                 repo: try ATIdentifier(string: did),
-                collection: try NSID(nsidString: "app.bsky.actor.status"),
-                rkey: try RecordKey(keyString: "self")
+                collection: AppBskyActorStatus.typeNSID,
+                rkey: RecordKey.selfKey
             )
             let (code, data) = try await client.com.atproto.repo.getRecord(input: input)
             if (200 ... 299).contains(code), let data = data {
@@ -252,8 +252,8 @@ final class LiveStatusManager {
 
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: did),
-            collection: try NSID(nsidString: "app.bsky.actor.status"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorStatus.typeNSID,
+            rkey: RecordKey.selfKey,
             record: ATProtocolUnknown.record(statusRecord),
             swapRecord: currentCID.map { .value($0) }
         )
@@ -325,8 +325,8 @@ final class LiveStatusManager {
 
         let input = ComAtprotoRepoPutRecord.Input(
             repo: try ATIdentifier(string: did),
-            collection: try NSID(nsidString: "app.bsky.actor.status"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorStatus.typeNSID,
+            rkey: RecordKey.selfKey,
             record: ATProtocolUnknown.record(updatedRecord),
             swapRecord: currentCID.map { .value($0) }
         )
@@ -361,8 +361,8 @@ final class LiveStatusManager {
 
         let input = ComAtprotoRepoDeleteRecord.Input(
             repo: try ATIdentifier(string: did),
-            collection: try NSID(nsidString: "app.bsky.actor.status"),
-            rkey: try RecordKey(keyString: "self"),
+            collection: AppBskyActorStatus.typeNSID,
+            rkey: RecordKey.selfKey,
             swapRecord: currentCID
         )
 
