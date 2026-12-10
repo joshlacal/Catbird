@@ -97,6 +97,10 @@ final class AppLockCoordinator {
   private(set) var isAuthenticating = false
   /// Outcome of the last failed attempt, for user-facing messaging.
   private(set) var lastFailure: AppLockAuthOutcome?
+  /// Account content has been allowed on screen at least once in this process. Until it
+  /// has, a locked window mounts nothing; afterwards a relock keeps windows mounted but
+  /// concealed so unsaved work survives. Never goes back to false.
+  private(set) var hasUnlockedThisProcess: Bool
 
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let authenticator: any AppLockAuthenticating
@@ -120,6 +124,7 @@ final class AppLockCoordinator {
     let enabled = honorsSavedPreference && defaults.bool(forKey: Self.preferenceKey)
     self.isEnabled = enabled
     self.isLocked = enabled
+    self.hasUnlockedThisProcess = !enabled
     if observeLifecycle {
       startObservingLifecycle()
     }
@@ -135,14 +140,17 @@ final class AppLockCoordinator {
     if let unlockTask {
       return await unlockTask.value
     }
+    // The task clears its own slot as its last main-actor step. No awaiting caller touches
+    // `unlockTask`, so a late waiter can never clear a newer prompt, and a finished prompt
+    // is never handed to a caller that arrives after a relock.
     let task = Task { @MainActor [weak self] () -> Bool in
       guard let self else { return false }
-      return await self.performUnlock(reason: reason)
+      let result = await self.performUnlock(reason: reason)
+      self.unlockTask = nil
+      return result
     }
     unlockTask = task
-    let result = await task.value
-    unlockTask = nil
-    return result
+    return await task.value
   }
 
   private func performUnlock(reason: String) async -> Bool {
@@ -155,6 +163,7 @@ final class AppLockCoordinator {
       logger.warning("App Lock cannot be enforced: device has no owner authentication")
       lastFailure = nil
       isLocked = false
+      hasUnlockedThisProcess = true
       return true
     }
 
@@ -167,6 +176,7 @@ final class AppLockCoordinator {
     lastFailure = nil
     inactiveSince = nil
     isLocked = false
+    hasUnlockedThisProcess = true
     return true
   }
 
@@ -184,7 +194,17 @@ final class AppLockCoordinator {
     let reason = enabled
       ? String(localized: "Turn on App Lock for Catbird")
       : String(localized: "Turn off App Lock for Catbird")
-    let outcome = await authenticator.authenticate(reason: reason)
+    // With no passcode at all, no prompt can succeed and unlock already lets anyone in
+    // (see performUnlock). Turning the lock off then removes nothing, so it must not
+    // strand the user with a setting they cannot change. Turning it on still needs a
+    // successful prompt, which fails with `.notConfigured` until a passcode is set.
+    let outcome: AppLockAuthOutcome
+    if !enabled, await authenticator.deviceAuthAvailability() == .notConfigured {
+      logger.warning("Turning App Lock off without a prompt: device has no owner authentication")
+      outcome = .success
+    } else {
+      outcome = await authenticator.authenticate(reason: reason)
+    }
     guard outcome == .success else {
       lastFailure = outcome
       logger.info("App Lock preference change rejected: authentication did not succeed")
@@ -195,6 +215,7 @@ final class AppLockCoordinator {
     defaults.set(enabled, forKey: Self.preferenceKey)
     // The owner just authenticated, so the current session is unlocked either way.
     isLocked = false
+    hasUnlockedThisProcess = true
     inactiveSince = nil
     return true
   }
@@ -262,4 +283,34 @@ extension AppLockCoordinator {
     if case .unauthenticated = lifecycle { return false }
     return true
   }
+
+  /// How a window root shows its content right now.
+  /// - `windowHasModalPresentation`: the window currently shows a sheet, popover, alert or
+  ///   similar. Those draw above the lock screen, so such a window drops its content (which
+  ///   dismisses them) instead of concealing it.
+  func contentPresentation(
+    for lifecycle: AppLifecycle,
+    windowHasModalPresentation: Bool
+  ) -> AppLockContentPresentation {
+    guard shouldWithholdContent(for: lifecycle) else { return .visible }
+    return hasUnlockedThisProcess && !windowHasModalPresentation ? .concealed : .withheld
+  }
+
+  /// Whether Settings shows the "Require App Unlock" toggle. Always while the lock is on,
+  /// so it can be turned off even after Face ID or Touch ID is removed from the device.
+  func showsPreferenceToggle(deviceHasBiometrics: Bool) -> Bool {
+    isEnabled || deviceHasBiometrics
+  }
+}
+
+/// What a window root renders while App Lock is (or is not) engaged.
+enum AppLockContentPresentation: Equatable, Sendable {
+  /// Not locked: content on screen and interactive.
+  case visible
+  /// Locked after content was already shown this process: content stays mounted, so unsaved
+  /// work survives, but is invisible, inert and hidden from accessibility under the lock screen.
+  case concealed
+  /// Locked and content must not exist at all: cold launch before the first unlock, or a
+  /// window whose modal presentation would draw above the lock screen.
+  case withheld
 }

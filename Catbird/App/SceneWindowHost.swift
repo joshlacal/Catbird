@@ -28,6 +28,8 @@ final class SceneWindowState {
   @ObservationIgnored private var lifetimeObservation: SceneWindowLifetimeObservation?
   #if os(iOS)
   @ObservationIgnored private weak var presentingController: UIViewController?
+  #elseif os(macOS)
+  @ObservationIgnored private weak var platformWindow: NSWindow?
   #endif
 
   init(
@@ -184,6 +186,7 @@ final class SceneWindowState {
   #elseif os(macOS)
   func attach(to window: NSWindow) {
     guard !isDisconnected else { return }
+    platformWindow = window
     if lifetimeObservation?.matches(window) != true {
       lifetimeObservation?.stopObserving()
       lifetimeObservation = SceneWindowLifetimeObservation(
@@ -193,6 +196,31 @@ final class SceneWindowState {
     setPresentationAttached(true)
   }
   #endif
+
+  // MARK: - App Lock
+
+  /// The window shows a sheet, popover, alert or other presentation that would draw above
+  /// an in-window lock screen. Fails closed (true) when the window is unknown.
+  var hasModalPresentationForAppLock: Bool {
+    #if os(iOS)
+    guard let window = presentingController?.viewIfLoaded?.window else { return true }
+    return window.rootViewController?.presentedViewController != nil
+    #elseif os(macOS)
+    guard let window = platformWindow else { return true }
+    return window.attachedSheet != nil || (window.childWindows ?? []).contains { $0.isVisible }
+    #else
+    return true
+    #endif
+  }
+
+  /// Drops keyboard focus so typing cannot reach content concealed under the lock screen.
+  func resignKeyboardFocusForAppLock() {
+    #if os(iOS)
+    presentingController?.viewIfLoaded?.window?.endEditing(true)
+    #elseif os(macOS)
+    platformWindow?.makeFirstResponder(nil)
+    #endif
+  }
 }
 
 struct SceneStarterPackLandingItem: Identifiable {
@@ -247,6 +275,8 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
   let onAccountReady: (SceneWindowState) -> Void
   @ViewBuilder var content: (SceneWindowState) -> Content
   @State private var scene: SceneWindowState
+  /// A link opened while App Lock hides this window, handled after unlock.
+  @State private var urlDeferredByAppLock: URL?
   @Environment(\.scenePhase) private var scenePhase
 
   init(
@@ -297,21 +327,49 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
       }
       .onOpenURL { url in
         scene.markFocused()
-        onOpenURL(url, scene)
+        // A link must not route (and present sheets) into content hidden by App Lock.
+        // It is handled once the app is unlocked.
+        if isContentLocked {
+          urlDeferredByAppLock = url
+        } else {
+          onOpenURL(url, scene)
+        }
+      }
+      .onChange(of: isContentLocked) { _, locked in
+        if locked {
+          scene.resignKeyboardFocusForAppLock()
+        } else if let url = urlDeferredByAppLock {
+          urlDeferredByAppLock = nil
+          onOpenURL(url, scene)
+        }
       }
   }
 
+  private var isContentLocked: Bool {
+    appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
+  }
+
   /// App Lock is enforced here, at the root of every window (main, compose, settings),
-  /// so no scene can render account content while the app is locked.
-  @ViewBuilder
+  /// so no scene can show account content while the app is locked. Before the first
+  /// unlock of the process the content is never mounted (no data loads, no first-frame
+  /// leak). After that a relock keeps it mounted, with the same identity, but concealed
+  /// under the lock screen, so text typed in a compose or settings window survives.
   private var lockGatedContent: some View {
-    if appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle) {
-      AppLockOverlay(
-        appLock: appStateManager.appLock,
-        biometryType: appStateManager.authentication.biometricType
-      )
-    } else {
-      content(scene)
+    let presentation = appStateManager.appLock.contentPresentation(
+      for: appStateManager.lifecycle,
+      windowHasModalPresentation: isContentLocked && scene.hasModalPresentationForAppLock
+    )
+    return ZStack {
+      if presentation != .withheld {
+        content(scene)
+          .appLockConcealed(presentation == .concealed)
+      }
+      if presentation != .visible {
+        AppLockOverlay(
+          appLock: appStateManager.appLock,
+          biometryType: appStateManager.authentication.biometricType
+        )
+      }
     }
   }
 }

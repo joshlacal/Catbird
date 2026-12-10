@@ -3,7 +3,7 @@ import Testing
 @testable import Catbird
 
 @MainActor
-private final class FakeAppLockAuthenticator: AppLockAuthenticating {
+final class FakeAppLockAuthenticator: AppLockAuthenticating {
   var outcomes: [AppLockAuthOutcome]
   var availability: AppLockDeviceAuthAvailability = .available
   var holdsPrompt = false
@@ -33,7 +33,7 @@ private final class FakeAppLockAuthenticator: AppLockAuthenticating {
   }
 }
 
-private final class TestClock {
+final class AppLockTestClock {
   var current = Date(timeIntervalSince1970: 1_000_000)
   func advance(_ seconds: TimeInterval) { current = current.addingTimeInterval(seconds) }
 }
@@ -64,7 +64,7 @@ final class AppLockCoordinatorTests {
   private func makeCoordinator(
     enabled: Bool?,
     authenticator: FakeAppLockAuthenticator,
-    clock: TestClock = TestClock()
+    clock: AppLockTestClock = AppLockTestClock()
   ) -> (AppLockCoordinator, UserDefaults) {
     let defaults = makeDefaults(enabled: enabled)
     let coordinator = AppLockCoordinator(
@@ -198,7 +198,7 @@ final class AppLockCoordinatorTests {
 
   @Test("Relocks after more than the inactivity interval away")
   func relocksAfterInactivity() async {
-    let clock = TestClock()
+    let clock = AppLockTestClock()
     let auth = FakeAppLockAuthenticator(outcomes: [.success])
     let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
     await lock.unlock()
@@ -212,7 +212,7 @@ final class AppLockCoordinatorTests {
 
   @Test("Stays unlocked after a short absence")
   func shortAbsenceKeepsUnlocked() async {
-    let clock = TestClock()
+    let clock = AppLockTestClock()
     let auth = FakeAppLockAuthenticator(outcomes: [.success])
     let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
     await lock.unlock()
@@ -225,7 +225,7 @@ final class AppLockCoordinatorTests {
 
   @Test("A clock that moved backwards while away locks")
   func clockRollbackLocks() async {
-    let clock = TestClock()
+    let clock = AppLockTestClock()
     let auth = FakeAppLockAuthenticator(outcomes: [.success])
     let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
     await lock.unlock()
@@ -238,7 +238,7 @@ final class AppLockCoordinatorTests {
 
   @Test("Inactivity measures from the first resign, not the last")
   func inactivityStartsAtFirstResign() async {
-    let clock = TestClock()
+    let clock = AppLockTestClock()
     let auth = FakeAppLockAuthenticator(outcomes: [.success])
     let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
     await lock.unlock()
@@ -253,7 +253,7 @@ final class AppLockCoordinatorTests {
 
   @Test("Inactivity never locks when App Lock is off")
   func inactivityIgnoredWhenDisabled() {
-    let clock = TestClock()
+    let clock = AppLockTestClock()
     let (lock, _) = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator(), clock: clock)
     lock.appDidBecomeInactive()
     clock.advance(AppLockCoordinator.relockInterval * 10)

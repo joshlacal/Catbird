@@ -71,3 +71,25 @@ struct AppLockOverlay: View {
     }
   }
 }
+
+/// Keeps a window's content mounted (so unsaved work survives a relock) while App Lock
+/// covers it: invisible, not hit-testable, disabled for focus and typing, and hidden from
+/// accessibility.
+private struct AppLockConcealment: ViewModifier {
+  let isConcealed: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(isConcealed ? 0 : 1)
+      .allowsHitTesting(!isConcealed)
+      .disabled(isConcealed)
+      .accessibilityHidden(isConcealed)
+  }
+}
+
+extension View {
+  /// Conceals content under the App Lock screen without unmounting it.
+  func appLockConcealed(_ isConcealed: Bool) -> some View {
+    modifier(AppLockConcealment(isConcealed: isConcealed))
+  }
+}

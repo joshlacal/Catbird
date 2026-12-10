@@ -259,7 +259,11 @@ struct AccountSecuritySettingsView: View {
 
     private var securitySection: some View {
         Section {
-            if AppStateManager.shared.authentication.biometricType != .none {
+            // Shown whenever the lock is on, so it can be turned off after Face ID or
+            // Touch ID is removed from the device.
+            if AppStateManager.shared.appLock.showsPreferenceToggle(
+                deviceHasBiometrics: AppStateManager.shared.authentication.biometricType != .none
+            ) {
                 Toggle("Require App Unlock", isOn: Binding(
                     get: { AppStateManager.shared.appLock.isEnabled },
                     set: { requested in changeAppLock(requested) }
@@ -356,7 +360,12 @@ struct AccountSecuritySettingsView: View {
             let appLock = AppStateManager.shared.appLock
             let changed = await appLock.setEnabled(enabled)
             changingAppLock = false
-            if !changed, appLock.lastFailure != .cancelled {
+            if !changed, appLock.lastFailure == .notConfigured {
+                alert = AccountAlert(
+                    title: "App Unlock",
+                    message: "Set a passcode for this device first. App unlock uses it to confirm it’s you."
+                )
+            } else if !changed, appLock.lastFailure != .cancelled {
                 alert = AccountAlert(
                     title: "App Unlock",
                     message: "App unlock couldn’t be updated because your identity wasn’t confirmed. Try again."
