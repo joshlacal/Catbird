@@ -7,6 +7,7 @@ on:
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
+      - "Packages/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
@@ -18,6 +19,7 @@ on:
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
+      - "Packages/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
@@ -328,7 +330,7 @@ jobs:
 
       - name: Preserve keychain validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-keychain-validation
           path: ${{ github.workspace }}/keychain-validation/
