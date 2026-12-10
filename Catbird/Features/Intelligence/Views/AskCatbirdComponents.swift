@@ -256,6 +256,8 @@ struct CopilotTurnRecoveryState: Equatable, Sendable {
   let submittedPrompt: String
   let canRetry: Bool
   let canRetryOnDevice: Bool
+  /// The failure was the Private Cloud Compute limit, so trying again would fail the same way.
+  let isQuotaReached: Bool
   let selectedImageIDs: [String]
 
   var selectedImageID: String? { selectedImageIDs.first }
@@ -264,11 +266,13 @@ struct CopilotTurnRecoveryState: Equatable, Sendable {
     submittedPrompt: String,
     canRetry: Bool,
     canRetryOnDevice: Bool,
+    isQuotaReached: Bool = false,
     selectedImageIDs: [String] = []
   ) {
     self.submittedPrompt = submittedPrompt
     self.canRetry = canRetry
     self.canRetryOnDevice = canRetryOnDevice
+    self.isQuotaReached = isQuotaReached
     self.selectedImageIDs = selectedImageIDs
   }
 
@@ -276,12 +280,14 @@ struct CopilotTurnRecoveryState: Equatable, Sendable {
     submittedPrompt: String,
     canRetry: Bool,
     canRetryOnDevice: Bool,
+    isQuotaReached: Bool = false,
     selectedImageID: String?
   ) {
     self.init(
       submittedPrompt: submittedPrompt,
       canRetry: canRetry,
       canRetryOnDevice: canRetryOnDevice,
+      isQuotaReached: isQuotaReached,
       selectedImageIDs: selectedImageID.map { [$0] } ?? []
     )
   }
@@ -312,6 +318,8 @@ enum CopilotTurnRecoveryHelper {
       submittedPrompt: trimmed,
       canRetry: !trimmed.isEmpty,
       canRetryOnDevice: !trimmed.isEmpty && isPCCFailure,
+      isQuotaReached: attemptedRoute == .privateCloudCompute
+        && (error as? CopilotCloudTurnError)?.isQuota == true,
       selectedImageIDs: selectedImageIDs
     )
   }

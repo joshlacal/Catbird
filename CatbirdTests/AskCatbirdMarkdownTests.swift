@@ -184,4 +184,39 @@ struct AskCatbirdMarkdownTests {
     #expect(AskCatbirdEntityModeration.resolvedAvatarDID(for: targetInfo) == "did:plc:alice")
     #expect(AskCatbirdEntityModeration.reconstructedLabels(from: targetInfo.moderationLabels, targetURI: targetInfo.targetID)?.first?.val == "porn")
   }
+
+  @Test func rendererDropsParagraphsThatAreOnlyBackticksButKeepRealCode() {
+    let alice = CopilotEntity(id: "did:plc:alice", kind: .profile, title: "Alice", subtitle: "@alice.bsky.social")
+    let markdown = """
+    Intro
+
+    `
+
+    [[catbird-entity:did:plc:alice]]
+
+    ``
+
+    Use `let x = 1` here.
+
+    ```swift
+    let y = 2
+    ```
+
+    Outro
+    """
+    let rendered = AskCatbirdMarkdown.renderedBlocks(from: markdown, entities: [alice])
+    #expect(rendered == [
+      .paragraph("Intro"),
+      .entityCard(id: "did:plc:alice"),
+      .paragraph("Use `let x = 1` here."),
+      .code("let y = 2"),
+      .paragraph("Outro")
+    ])
+    // Four backticks are not stray ticks; nothing broader than one to three is dropped.
+    #expect(AskCatbirdMarkdown.isStrayBackticks("`"))
+    #expect(AskCatbirdMarkdown.isStrayBackticks("```"))
+    #expect(!AskCatbirdMarkdown.isStrayBackticks("````"))
+    #expect(!AskCatbirdMarkdown.isStrayBackticks("`a`"))
+    #expect(!AskCatbirdMarkdown.isStrayBackticks("-"))
+  }
 }

@@ -64,6 +64,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
   let skill: Skill
   let targetScope: TargetScope
   let pinnedTargetHandle: String?
+  /// The person is looking for a particular post, so low-engagement matches must stay visible.
+  let findsPost: Bool
 
   init(
     toolKinds: [ToolKind],
@@ -71,7 +73,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
     allowedActions: Set<String>,
     skill: Skill = .general,
     targetScope: TargetScope = .contextOnly,
-    pinnedTargetHandle: String? = nil
+    pinnedTargetHandle: String? = nil,
+    findsPost: Bool = false
   ) {
     self.toolKinds = toolKinds
     self.threadAnchorURI = threadAnchorURI
@@ -79,6 +82,7 @@ struct CopilotTurnPlan: Equatable, Sendable {
     self.skill = skill
     self.targetScope = targetScope
     self.pinnedTargetHandle = pinnedTargetHandle
+    self.findsPost = findsPost
   }
 
   /// On device, every tool definition spends the context window, so the set is
@@ -130,7 +134,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
           allowedActions: auth.actions,
           skill: auth.skillOverride ?? .draft,
           targetScope: auth.targetScope,
-          pinnedTargetHandle: auth.pinnedTargetHandle
+          pinnedTargetHandle: auth.pinnedTargetHandle,
+          findsPost: findsPost(command: command)
         )
       }
 
@@ -173,7 +178,8 @@ struct CopilotTurnPlan: Equatable, Sendable {
         allowedActions: auth.actions,
         skill: resolvedSkill,
         targetScope: auth.targetScope,
-        pinnedTargetHandle: auth.pinnedTargetHandle
+        pinnedTargetHandle: auth.pinnedTargetHandle,
+        findsPost: findsPost(command: auth.researchClause ?? command)
       )
     }
 
@@ -199,7 +205,19 @@ struct CopilotTurnPlan: Equatable, Sendable {
       allowedActions: [],
       skill: skill,
       targetScope: .contextOnly,
-      pinnedTargetHandle: nil
+      pinnedTargetHandle: nil,
+      findsPost: findsPost(command: command)
+    )
+  }
+
+  /// Whether the request is to locate a specific post rather than to survey a topic.
+  /// A locating verb must be followed by a determiner and a post noun ("find the post",
+  /// "look for a viral post"), so "find out what people think" and "search for reactions
+  /// to the verdict" stay topic surveys.
+  static func findsPost(command: String) -> Bool {
+    matches(
+      normalized(command),
+      #"\b(?:(?:find|locate|look for|looking for|search for|searching for)(?: me)? (?:a|an|the|that|this|one|my) (?:[\w'-]+ ){0,2}(?:post|tweet|skeet)|who posted|half[- ]?remember\w*|remember a post|there was a post)\b"#
     )
   }
 

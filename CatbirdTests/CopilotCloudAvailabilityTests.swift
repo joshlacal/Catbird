@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 import Testing
 @testable import Catbird
 
@@ -45,6 +48,31 @@ struct CopilotCloudAvailabilityTests {
         } catch {
             Issue.record("Cloud request reached another dependency: \(error)")
         }
+    }
+
+    @Test func quotaAndSafetyErrorsAreDistinguished() {
+        #expect(CopilotCloudTurnError.quotaReached(resetDate: nil).isQuota)
+        #expect(!CopilotCloudTurnError.safetyBlockedAfterNarrowing.isQuota)
+        #expect(CopilotCloudTurnError.safetyBlockedAfterNarrowing.isSafetyBlocked)
+        #expect(CopilotCloudTurnError.safetyBlockedAfterNarrowing.canOfferOnDeviceRetry)
+        #expect(!CopilotCloudTurnError.safetyBlocked.localizedDescription.contains("permissive"))
+    }
+
+    @Test func rateLimitedErrorsMapToQuotaReached() {
+        guard #available(iOS 27.0, macOS 27.0, *) else { return }
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(
+            CopilotCloudTurnError.mapGenerationError(LanguageModelError.rateLimited(.init(resetDate: reset, debugDescription: "429")))
+                == .quotaReached(resetDate: reset)
+        )
+        #expect(
+            CopilotCloudTurnError.mapGenerationError(LanguageModelSession.GenerationError.rateLimited(.init(debugDescription: "429")))
+                == .quotaReached(resetDate: nil)
+        )
+        #expect(
+            CopilotCloudTurnError.mapGenerationError(LanguageModelError.guardrailViolation(.init(debugDescription: "x")))
+                == .safetyBlocked
+        )
     }
     #endif
 }
