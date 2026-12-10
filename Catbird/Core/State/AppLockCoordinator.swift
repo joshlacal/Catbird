@@ -1,0 +1,265 @@
+//
+//  AppLockCoordinator.swift
+//  Catbird
+//
+//  Single owner of App Lock ("Require App Unlock"): the saved preference, whether the
+//  app is currently locked, inactivity relock, and the one in-flight unlock prompt.
+//  Every window root reads it, so no scene can show account content while locked.
+//
+
+import Foundation
+import LocalAuthentication
+import OSLog
+import SwiftUI
+
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// Result of one device-owner authentication attempt.
+enum AppLockAuthOutcome: Equatable, Sendable {
+  case success
+  case failed
+  case cancelled
+  /// The device has no owner authentication set up (no passcode or login password).
+  case notConfigured
+}
+
+/// Whether the device can run owner authentication at all.
+enum AppLockDeviceAuthAvailability: Equatable, Sendable {
+  case available
+  /// No passcode is set, so no unlock could ever succeed.
+  case notConfigured
+}
+
+/// Device-owner authentication seam (biometrics with passcode fallback). Injected so the
+/// state machine is testable without LocalAuthentication.
+@MainActor
+protocol AppLockAuthenticating: AnyObject {
+  func deviceAuthAvailability() async -> AppLockDeviceAuthAvailability
+  func authenticate(reason: String) async -> AppLockAuthOutcome
+}
+
+/// LocalAuthentication-backed authenticator using `.deviceOwnerAuthentication`, so a
+/// biometric lockout still lets the owner unlock with the device passcode.
+@MainActor
+final class LocalAuthenticationAppLockAuthenticator: AppLockAuthenticating {
+  func deviceAuthAvailability() async -> AppLockDeviceAuthAvailability {
+    // canEvaluatePolicy can touch the Secure Enclave; keep it off the main thread.
+    await Task.detached(priority: .userInitiated) {
+      var error: NSError?
+      if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+        return AppLockDeviceAuthAvailability.available
+      }
+      // Only a missing passcode counts as "cannot lock". Any other error stays locked.
+      if let error, error.domain == LAError.errorDomain, error.code == LAError.Code.passcodeNotSet.rawValue {
+        return .notConfigured
+      }
+      return .available
+    }.value
+  }
+
+  func authenticate(reason: String) async -> AppLockAuthOutcome {
+    let context = LAContext()
+    do {
+      let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+      return success ? .success : .failed
+    } catch let error as LAError {
+      switch error.code {
+      case .userCancel, .appCancel, .systemCancel:
+        return .cancelled
+      case .passcodeNotSet:
+        return .notConfigured
+      default:
+        return .failed
+      }
+    } catch {
+      return .failed
+    }
+  }
+}
+
+@MainActor
+@Observable
+final class AppLockCoordinator {
+  static let preferenceKey = "biometric_auth_enabled"
+  /// Time away after which the app locks again on return.
+  static let relockInterval: TimeInterval = 300
+
+  /// The saved "Require App Unlock" preference.
+  private(set) var isEnabled: Bool
+  /// True while account content must stay hidden. Starts true when the preference is on,
+  /// before anything asynchronous runs, so cold launch fails closed.
+  private(set) var isLocked: Bool
+  /// An unlock or preference-change prompt is on screen.
+  private(set) var isAuthenticating = false
+  /// Outcome of the last failed attempt, for user-facing messaging.
+  private(set) var lastFailure: AppLockAuthOutcome?
+
+  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private let authenticator: any AppLockAuthenticating
+  @ObservationIgnored private let now: () -> Date
+  @ObservationIgnored private var inactiveSince: Date?
+  @ObservationIgnored private var unlockTask: Task<Bool, Never>?
+  @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+  private let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
+
+  init(
+    defaults: UserDefaults = .standard,
+    authenticator: any AppLockAuthenticating,
+    now: @escaping () -> Date = Date.init,
+    observeLifecycle: Bool = false,
+    honorsSavedPreference: Bool = true
+  ) {
+    self.defaults = defaults
+    self.authenticator = authenticator
+    self.now = now
+    // Synchronous read: the very first frame already knows whether to lock.
+    let enabled = honorsSavedPreference && defaults.bool(forKey: Self.preferenceKey)
+    self.isEnabled = enabled
+    self.isLocked = enabled
+    if observeLifecycle {
+      startObservingLifecycle()
+    }
+  }
+
+  // MARK: - Unlock
+
+  /// Prompts for device-owner authentication and unlocks on success. Concurrent callers
+  /// (one per open window) share a single prompt. Failure or cancel leaves the app locked.
+  @discardableResult
+  func unlock(reason: String = String(localized: "Unlock Catbird")) async -> Bool {
+    guard isEnabled, isLocked else { return true }
+    if let unlockTask {
+      return await unlockTask.value
+    }
+    let task = Task { @MainActor [weak self] () -> Bool in
+      guard let self else { return false }
+      return await self.performUnlock(reason: reason)
+    }
+    unlockTask = task
+    let result = await task.value
+    unlockTask = nil
+    return result
+  }
+
+  private func performUnlock(reason: String) async -> Bool {
+    isAuthenticating = true
+    defer { isAuthenticating = false }
+
+    if await authenticator.deviceAuthAvailability() == .notConfigured {
+      // Without a passcode no prompt can ever succeed, and the device itself is open.
+      // Keep the preference so the lock re-engages once a passcode is set.
+      logger.warning("App Lock cannot be enforced: device has no owner authentication")
+      lastFailure = nil
+      isLocked = false
+      return true
+    }
+
+    let outcome = await authenticator.authenticate(reason: reason)
+    guard outcome == .success else {
+      lastFailure = outcome
+      logger.info("App unlock did not succeed; staying locked")
+      return false
+    }
+    lastFailure = nil
+    inactiveSince = nil
+    isLocked = false
+    return true
+  }
+
+  // MARK: - Preference
+
+  /// Turns App Lock on or off. Both directions require device-owner authentication, so
+  /// someone holding an unlocked device cannot quietly remove the lock.
+  @discardableResult
+  func setEnabled(_ enabled: Bool) async -> Bool {
+    guard enabled != isEnabled else { return true }
+    guard !isAuthenticating else { return false }
+    isAuthenticating = true
+    defer { isAuthenticating = false }
+
+    let reason = enabled
+      ? String(localized: "Turn on App Lock for Catbird")
+      : String(localized: "Turn off App Lock for Catbird")
+    let outcome = await authenticator.authenticate(reason: reason)
+    guard outcome == .success else {
+      lastFailure = outcome
+      logger.info("App Lock preference change rejected: authentication did not succeed")
+      return false
+    }
+    lastFailure = nil
+    isEnabled = enabled
+    defaults.set(enabled, forKey: Self.preferenceKey)
+    // The owner just authenticated, so the current session is unlocked either way.
+    isLocked = false
+    inactiveSince = nil
+    return true
+  }
+
+  // MARK: - Inactivity
+
+  /// iOS: entered background. macOS: app resigned active.
+  func appDidBecomeInactive() {
+    if inactiveSince == nil {
+      inactiveSince = now()
+    }
+  }
+
+  /// iOS: about to enter foreground. macOS: about to become active. Locks synchronously,
+  /// before any window redraws, when the app was away longer than `relockInterval`.
+  func appWillBecomeActive() {
+    defer { inactiveSince = nil }
+    guard isEnabled, let inactiveSince else { return }
+    let elapsed = now().timeIntervalSince(inactiveSince)
+    // A clock moved backwards cannot prove the user was away briefly: lock.
+    if elapsed > Self.relockInterval || elapsed < 0 {
+      isLocked = true
+    }
+  }
+
+  private func startObservingLifecycle() {
+    let center = NotificationCenter.default
+    #if os(iOS)
+    let inactive = UIApplication.didEnterBackgroundNotification
+    let active = UIApplication.willEnterForegroundNotification
+    #elseif os(macOS)
+    let inactive = NSApplication.didResignActiveNotification
+    let active = NSApplication.willBecomeActiveNotification
+    #endif
+    #if os(iOS) || os(macOS)
+    lifecycleObservers.append(center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.appDidBecomeInactive() }
+    })
+    lifecycleObservers.append(center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.appWillBecomeActive() }
+    })
+    #endif
+  }
+}
+
+extension AppLockCoordinator {
+  /// The app-wide coordinator: real LocalAuthentication, standard defaults, and the
+  /// platform background/foreground observers.
+  static func makeForApp() -> AppLockCoordinator {
+    var honorsSavedPreference = true
+    #if DEBUG && os(macOS)
+    // Runtime UI fixtures drive the Mac app unattended; they never show the lock.
+    honorsSavedPreference = !CatbirdGatewayConfiguration.current.isRuntimeFixture
+    #endif
+    return AppLockCoordinator(
+      authenticator: LocalAuthenticationAppLockAuthenticator(),
+      observeLifecycle: true,
+      honorsSavedPreference: honorsSavedPreference
+    )
+  }
+
+  /// Whether this scene must withhold its content. Sign-in and onboarding stay reachable.
+  func shouldWithholdContent(for lifecycle: AppLifecycle) -> Bool {
+    guard isEnabled, isLocked else { return false }
+    if case .unauthenticated = lifecycle { return false }
+    return true
+  }
+}

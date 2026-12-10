@@ -261,7 +261,7 @@ struct AccountSecuritySettingsView: View {
         Section {
             if AppStateManager.shared.authentication.biometricType != .none {
                 Toggle("Require App Unlock", isOn: Binding(
-                    get: { AppStateManager.shared.authentication.biometricAuthEnabled },
+                    get: { AppStateManager.shared.appLock.isEnabled },
                     set: { requested in changeAppLock(requested) }
                 ))
                 .disabled(changingAppLock)
@@ -351,13 +351,15 @@ struct AccountSecuritySettingsView: View {
         guard !changingAppLock else { return }
         changingAppLock = true
         Task { @MainActor in
-            let auth = AppStateManager.shared.authentication
-            await auth.setBiometricAuthEnabled(enabled)
+            // Turning App Lock on or off asks for Face ID, Touch ID or the device passcode;
+            // a cancelled or failed check leaves the setting as it was.
+            let appLock = AppStateManager.shared.appLock
+            let changed = await appLock.setEnabled(enabled)
             changingAppLock = false
-            if auth.biometricAuthEnabled != enabled {
+            if !changed, appLock.lastFailure != .cancelled {
                 alert = AccountAlert(
                     title: "App Unlock",
-                    message: auth.lastBiometricError?.localizedDescription ?? "App unlock couldn’t be updated. Try again."
+                    message: "App unlock couldn’t be updated because your identity wasn’t confirmed. Try again."
                 )
             }
         }

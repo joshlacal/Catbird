@@ -264,7 +264,7 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
   }
 
   var body: some View {
-    content(scene)
+    lockGatedContent
       .environment(appStateManager)
       .background {
         SceneWindowAnchor(owner: scene)
@@ -299,6 +299,20 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         scene.markFocused()
         onOpenURL(url, scene)
       }
+  }
+
+  /// App Lock is enforced here, at the root of every window (main, compose, settings),
+  /// so no scene can render account content while the app is locked.
+  @ViewBuilder
+  private var lockGatedContent: some View {
+    if appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle) {
+      AppLockOverlay(
+        appLock: appStateManager.appLock,
+        biometryType: appStateManager.authentication.biometricType
+      )
+    } else {
+      content(scene)
+    }
   }
 }
 

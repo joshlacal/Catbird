@@ -118,6 +118,10 @@ final class AppStateManager {
   /// The authentication manager (owned by AppStateManager)
   private let authManager = AuthenticationManager()
 
+  /// App Lock state for every window. Created with the manager, which is created before
+  /// the first scene, and reads the saved preference synchronously so launch fails closed.
+  let appLock = AppLockCoordinator.makeForApp()
+
   /// Whether the sign-in screen is replacing the loading screen, so its bird
   /// can start where the loading screen drew him instead of jumping.
   @ObservationIgnored private(set) var signInFollowsLoadingScreen = false
