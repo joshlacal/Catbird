@@ -1550,7 +1550,7 @@
     },
     "Catbird/Features/Settings/Views/SideDrawer.swift" : {
       "legacy_material" : 1,
-      "raw_animation" : 6,
+      "raw_animation" : 3,
       "raw_color" : 3,
       "raw_spacing" : 3
     },
@@ -1646,7 +1646,7 @@
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
     "off_grid_spacing" : 213,
-    "raw_animation" : 179,
+    "raw_animation" : 176,
     "raw_color" : 907,
     "raw_corner_radius" : 224,
     "raw_font" : 395,
@@ -1663,5 +1663,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4335
+  "totalViolations" : 4332
 }

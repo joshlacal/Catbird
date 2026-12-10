@@ -75,6 +75,7 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   let isOpenState: Bool
   let onChanged: (CGFloat) -> Void
   let onEnded: (CGFloat, CGFloat) -> Void
+  var onCancelled: () -> Void = {}
   let canOpen: () -> Bool
   let isDrawerOpen: () -> Bool
 
@@ -83,7 +84,13 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   }
 
   func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-    Coordinator(onChanged: onChanged, onEnded: onEnded, canOpen: canOpen, isDrawerOpen: isDrawerOpen)
+    Coordinator(
+      onChanged: onChanged,
+      onEnded: onEnded,
+      onCancelled: onCancelled,
+      canOpen: canOpen,
+      isDrawerOpen: isDrawerOpen
+    )
   }
 
   func makeUIGestureRecognizer(context: Context) -> DrawerPanGestureRecognizer {
@@ -103,6 +110,7 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     gestureRecognizer.coordinator = coordinator
     coordinator.onChanged = onChanged
     coordinator.onEnded = onEnded
+    coordinator.onCancelled = onCancelled
     coordinator.canOpen = canOpen
     coordinator.isDrawerOpen = isDrawerOpen
     let shouldEnable = Self.shouldEnableRecognizer(canRecognize: canRecognize, isOpenState: isOpenState)
@@ -114,17 +122,20 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
   class Coordinator: NSObject {
     var onChanged: (CGFloat) -> Void
     var onEnded: (CGFloat, CGFloat) -> Void
+    var onCancelled: () -> Void
     var canOpen: () -> Bool
     var isDrawerOpen: () -> Bool
 
     init(
       onChanged: @escaping (CGFloat) -> Void,
       onEnded: @escaping (CGFloat, CGFloat) -> Void,
+      onCancelled: @escaping () -> Void = {},
       canOpen: @escaping () -> Bool,
       isDrawerOpen: @escaping () -> Bool
     ) {
       self.onChanged = onChanged
       self.onEnded = onEnded
+      self.onCancelled = onCancelled
       self.canOpen = canOpen
       self.isDrawerOpen = isDrawerOpen
     }
@@ -134,20 +145,60 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     }
 
     @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+      handle(
+        state: gesture.state,
+        translation: gesture.translation(in: gesture.view).x,
+        velocity: gesture.velocity(in: gesture.view).x
+      )
+    }
+
+    /// Routes a pan phase to the drawer callbacks. Cancelled and failed pans
+    /// always reach `onCancelled`, even when `canOpen()` turned false mid-drag
+    /// (tab switch, navigation push): otherwise the live drag offset stays
+    /// applied and the scrim keeps blocking the screen.
+    func handle(state: UIGestureRecognizer.State, translation: CGFloat, velocity: CGFloat) {
+      switch state {
+      case .cancelled, .failed:
+        onCancelled()
+        return
+      default:
+        break
+      }
+
       guard canOpen() else { return }
 
-      switch gesture.state {
+      switch state {
       case .changed:
-        let translation = gesture.translation(in: gesture.view).x
         onChanged(translation)
       case .ended:
-        let translation = gesture.translation(in: gesture.view).x
-        let velocity = gesture.velocity(in: gesture.view).x
         onEnded(translation, velocity)
       default:
         break
       }
     }
+  }
+}
+
+/// Live drag state for `SideDrawer`. Kept as a value type so the
+/// track / settle transitions are unit-testable without hosting the view.
+struct SideDrawerDragState: Equatable, Sendable {
+  /// Live drag translation. Positive values move the drawer toward open from
+  /// whatever its current resting state is.
+  var dragOffset: CGFloat = 0
+  var isDragging = false
+
+  /// Applies a live pan translation, clamped toward the closing direction when
+  /// the drawer is open and toward the opening direction when it is closed.
+  mutating func track(translation: CGFloat, isDrawerOpen: Bool) {
+    isDragging = true
+    dragOffset = isDrawerOpen ? min(0, translation) : max(0, translation)
+  }
+
+  /// Returns to rest. Called when a pan ends, is cancelled or fails, and when
+  /// the drawer is dismissed or disabled, so no partial offset survives.
+  mutating func settle() {
+    isDragging = false
+    dragOffset = 0
   }
 }
 
@@ -164,12 +215,10 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   @Binding private var isDrawerOpen: Bool
   @Binding private var isRootView: Bool
 
-  // Live drag translation while the user is dragging. Positive values move the
-  // drawer toward open from whatever its current resting state is.
-  @State private var dragOffset: CGFloat = 0
-  @State private var isDragging: Bool = false
+  @State private var drag = SideDrawerDragState()
   @State private var hasEverOpened: Bool = false
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   // A wide drawer travels farther, so it commits at a smaller fraction of its width.
   private var dragThreshold: CGFloat { horizontalSizeClass == .regular ? 0.2 : 0.3 }
@@ -213,11 +262,11 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   private func drawerProgress(width: CGFloat) -> CGFloat {
     guard isEnabled, width > 0 else { return 0 }
     let base: CGFloat = isOpen ? width : 0
-    let raw = base + dragOffset
+    let raw = base + drag.dragOffset
     return min(max(raw / width, 0), 1)
   }
   private func shouldMountDrawer(progress: CGFloat) -> Bool {
-    isEnabled && (hasEverOpened || isOpen || isDragging || progress > 0)
+    isEnabled && (hasEverOpened || isOpen || drag.isDragging || progress > 0)
   }
 
   var body: some View {
@@ -239,9 +288,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
             progress: progress,
             metrics: ConcentricDrawerBackdropMetrics()
           ) {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-              isDrawerOpen = false
-            }
+            dismissDrawer()
           }
           .accessibilityHidden(progress == 0)
         }
@@ -262,9 +309,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
             // Off-screen while closed; keep VoiceOver from reaching the hidden menu.
             .accessibilityHidden(progress == 0)
             .accessibilityAction(named: "Close Feeds Menu") {
-              withAnimation {
-                isDrawerOpen = false
-              }
+              dismissDrawer()
             }
             .accessibilityAddTraits(isOpen ? .isModal : [])
         }
@@ -276,7 +321,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
           isDrawerOpen = true
         }
       }
-      .animation(isDragging ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: isOpen)
+      .animation(drag.isDragging ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: isOpen)
       .gesture(
         DrawerPanGesture(
           canRecognize: canOpen,
@@ -292,12 +337,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
                 hasEverOpened = true
               }
             }
-            isDragging = true
-            if isDrawerOpen {
-              dragOffset = min(0, translation)
-            } else {
-              dragOffset = max(0, translation)
-            }
+            drag.track(translation: translation, isDrawerOpen: isDrawerOpen)
           },
           onEnded: { translation, velocity in
             let shouldOpen: Bool
@@ -312,10 +352,18 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
                   || velocity > velocityThreshold)
             }
 
-            isDragging = false
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            drag.isDragging = false
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
               isDrawerOpen = shouldOpen
-              dragOffset = 0
+              drag.settle()
+            }
+          },
+          onCancelled: {
+            // Revert to the resting state without committing a partial
+            // open or close.
+            drag.isDragging = false
+            Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+              drag.settle()
             }
           },
           canOpen: { canOpen },
@@ -324,7 +372,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       )
       .onChange(of: isOpen) { _, newValue in
         if !newValue {
-          dragOffset = 0
+          drag.settle()
         } else {
           if !hasEverOpened { hasEverOpened = true }
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -346,8 +394,7 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     .ignoresSafeArea()
       .onChange(of: isEnabled) { _, enabled in
         if !enabled {
-          dragOffset = 0
-          isDragging = false
+          drag.settle()
           if isDrawerOpen {
             isDrawerOpen = false
           }
@@ -355,13 +402,21 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       }
       .onChange(of: isHomeSelected) { _, homeSelected in
         if !homeSelected {
-          dragOffset = 0
-          isDragging = false
+          drag.settle()
           if isDrawerOpen {
             isDrawerOpen = false
           }
         }
       }
+  }
+
+  /// Closes the drawer and clears any in-flight drag, so a dismissal can never
+  /// leave a partial offset (and the scrim's hit-testing) behind.
+  private func dismissDrawer() {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      drag.settle()
+      isDrawerOpen = false
+    }
   }
 }
 
