@@ -103,20 +103,24 @@ struct AccountSwitcherView: View {
     ) {
       self.id = accountInfo.did
       self.did = accountInfo.did
-      // Use fallback chain: profile -> row already shown -> cached data -> stored handle -> shortened DID
+      self.isActive = activeDID != nil && accountInfo.did == activeDID
+      // A fresh profile is authoritative, so a removed name or avatar stays removed.
+      if let profile {
+        self.handle = profile.handle.description
+        self.displayName = profile.displayName
+        self.avatar = profile.finalAvatarURL()
+        return
+      }
+      // Otherwise: row already shown -> cached data -> stored handle -> shortened DID.
       // Never show the full raw DID
-      self.handle = profile?.handle.description
-        ?? previous?.handle
+      self.handle = previous?.handle
         ?? accountInfo.cachedHandle
         ?? accountInfo.handle
         ?? Self.shortenedIdentifier(accountInfo.did)
-      self.displayName = profile?.displayName
-        ?? previous?.displayName
+      self.displayName = previous?.displayName
         ?? accountInfo.cachedDisplayName
-      self.avatar = profile?.finalAvatarURL()
-        ?? previous?.avatar
+      self.avatar = previous?.avatar
         ?? accountInfo.cachedAvatarURL
-      self.isActive = activeDID != nil && accountInfo.did == activeDID
     }
 
     /// Builds the switcher's rows from the saved accounts, in their saved order.
