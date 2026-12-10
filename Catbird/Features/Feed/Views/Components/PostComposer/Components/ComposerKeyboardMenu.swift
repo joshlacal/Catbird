@@ -107,6 +107,8 @@ struct ComposerKeyboardMenuPanel: View {
         rows
       }
       .scrollBounceBehavior(.basedOnSize)
+      // The rows nearest the button come last, so a list too tall to fit opens on them.
+      .defaultScrollAnchor(.bottom)
     }
     .catbirdGlass(.regular, in: Radius.xl.shape)
     .accessibilityElement(children: .contain)

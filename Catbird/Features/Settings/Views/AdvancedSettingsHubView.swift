@@ -66,6 +66,9 @@ private struct ComposerKeyboardMenuToggle: View {
     }
     .onChange(of: isOn) { _, newValue in
       ExperimentalSettings.shared.composerKeyboardMenuEnabled = newValue
+      if newValue {
+        KeyboardOverlayKeyboardTracker.shared.start()
+      }
     }
   }
 }

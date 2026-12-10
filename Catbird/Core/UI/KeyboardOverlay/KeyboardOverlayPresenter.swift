@@ -4,20 +4,24 @@
 //
 //  Draws a SwiftUI panel over the software keyboard without dismissing it.
 //
-//  iOS draws the keyboard in its own window above the app's windows, so a sheet, popover
-//  or overlay inside the app's window always ends at the keyboard's top edge. The panel
-//  is drawn in one of two places, picked when it opens:
+//  iOS draws the keyboard in a window of its own, in a keyboard scene layered above the
+//  app's scene. UIKit caps the level of an app's windows below that window, so a sheet,
+//  popover, overlay or window of Catbird's own always ends up underneath the keys. The
+//  panel is drawn in one of two places, picked when it opens:
 //
 //  1. Inside the keyboard's host window, as the top-most subview. This is the approach
-//     react-native-keyboard-controller's OverKeyboardView takes. The host window is only
-//     listed among a scene's windows on some iOS versions.
-//  2. Otherwise in a window of Catbird's own, one level above every window the scene
-//     lists and above the keyboard's window level. That window never becomes key, so the
-//     text view keeps first responder and the keyboard keeps its keyplane, emoji page and
-//     scroll position.
+//     react-native-keyboard-controller's OverKeyboardView takes, and the only one that
+//     covers the keys. `KeyboardOverlayKeyboardTracker` supplies the window, which it only
+//     knows once the keyboard has come on screen while it was running.
+//  2. Otherwise in a window of Catbird's own above every window the scene lists. The
+//     keyboard still draws over that window, so there the panel opens upward from its
+//     button and stops short of the keys.
 //
-//  In both places a Liquid Glass panel samples whatever is drawn behind it, so the keys it
-//  covers show through blurred. No snapshot of the keyboard is taken.
+//  Neither place takes key status or first responder, so the text view keeps the keyboard
+//  with its keyplane, emoji page and scroll position.
+//
+//  Inside the keyboard's window a Liquid Glass panel samples whatever is drawn behind it,
+//  so the keys it covers show through blurred. No snapshot of the keyboard is taken.
 //
 
 #if os(iOS)
@@ -42,6 +46,9 @@ struct KeyboardOverlayAnchorReader: UIViewRepresentable {
   let anchor: KeyboardOverlayAnchor
 
   func makeUIView(context: Context) -> UIView {
+    // A control that can open the panel is on screen, so the keyboard has to be followed
+    // from here on at the latest.
+    KeyboardOverlayKeyboardTracker.shared.start()
     let view = UIView()
     view.isUserInteractionEnabled = false
     view.backgroundColor = .clear
@@ -121,6 +128,31 @@ private final class KeyboardOverlayWindow: UIWindow {
 /// Host view for the panel when it is mounted inside the keyboard's own window.
 private final class KeyboardOverlayContainerView: UIView {}
 
+/// Closes a panel mounted inside the keyboard's window on a tap in the app's own window.
+///
+/// The system only hands the keyboard's window the touches that land on something drawn
+/// there: the panel and the keys. A touch on the panel's clear surround above the keyboard
+/// goes to the app underneath, so this view sits on top of the app's window to catch it.
+private final class KeyboardOverlayDismissView: UIView {
+  var onTap: (() -> Void)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isAccessibilityElement = false
+    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  @objc private func tapped() {
+    onTap?()
+  }
+}
+
 // MARK: - Presenter
 
 /// Presents one panel over the keyboard at a time.
@@ -132,20 +164,20 @@ final class KeyboardOverlayPresenter {
     case overlayWindow
   }
 
-  /// Window level the keyboard's host window has used since iOS 9.
-  private static let keyboardWindowLevel = UIWindow.Level(rawValue: 10_000_000)
-
   private static let logger = Logger(subsystem: "blue.catbird", category: "KeyboardOverlay")
 
   private var hostingController: UIHostingController<AnyView>?
   private var overlayWindow: KeyboardOverlayWindow?
   private var containerView: KeyboardOverlayContainerView?
+  private var dismissView: KeyboardOverlayDismissView?
   private var model: KeyboardOverlayModel?
   private weak var anchorView: UIView?
   private var preferredWidth: CGFloat = 0
   private var margin: CGFloat = 0
   private var observers: [NSObjectProtocol] = []
   private var onDismiss: (() -> Void)?
+  /// Counts presentations, so a late end to one panel's exit cannot remove the next panel.
+  private var presentationID = 0
 
   private(set) var mount: Mount?
 
@@ -181,6 +213,7 @@ final class KeyboardOverlayPresenter {
       return
     }
 
+    presentationID += 1
     self.anchorView = anchorView
     self.preferredWidth = preferredWidth
     self.margin = margin
@@ -199,6 +232,12 @@ final class KeyboardOverlayPresenter {
       containerView = view
       container = view
       mount = .keyboardHostWindow
+
+      let dismissView = KeyboardOverlayDismissView(frame: sourceWindow.bounds)
+      dismissView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      dismissView.onTap = { [weak self] in self?.dismiss() }
+      sourceWindow.addSubview(dismissView)
+      self.dismissView = dismissView
     } else {
       let window = KeyboardOverlayWindow(windowScene: scene)
       window.windowLevel = Self.overlayWindowLevel(in: scene)
@@ -239,15 +278,31 @@ final class KeyboardOverlayPresenter {
     }
   }
 
+  /// Longest the exit motion is given before the panel is removed regardless.
+  private static let exitTimeout: Duration = .milliseconds(500)
+
   /// Closes the panel with the exit motion, then removes it.
   func dismiss() {
     guard let model, model.isShown else { return }
+    let id = presentationID
     let reduceMotion = UIAccessibility.isReduceMotionEnabled
     withAnimation(Motion.resolved(.exit, reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
       model.isShown = false
     } completion: { [weak self] in
-      self?.tearDown()
+      self?.finishDismiss(of: id)
     }
+    // A row that opens a sheet takes the keyboard away, and its window with it. The
+    // animation's completion is then never called, which would leave the presenter
+    // counted as presented and its button unable to open the panel again.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.exitTimeout)
+      self?.finishDismiss(of: id)
+    }
+  }
+
+  private func finishDismiss(of id: Int) {
+    guard id == presentationID, isPresented else { return }
+    tearDown()
   }
 
   /// Removes the panel at once, with no animation.
@@ -259,6 +314,8 @@ final class KeyboardOverlayPresenter {
 
     containerView?.removeFromSuperview()
     containerView = nil
+    dismissView?.removeFromSuperview()
+    dismissView = nil
     if let overlayWindow {
       overlayWindow.isHidden = true
       overlayWindow.rootViewController = nil
@@ -276,22 +333,30 @@ final class KeyboardOverlayPresenter {
   // MARK: - Geometry
 
   /// - Parameter keyboardOnScreen: The keyboard's frame in screen coordinates when a
-  ///   keyboard notification already gives it; otherwise it is read from the window's
-  ///   keyboard layout guide.
+  ///   keyboard notification already gives it; otherwise the tracker's last frame is used.
   private func resolveLayout(in container: UIView, keyboardOnScreen: CGRect? = nil) -> KeyboardOverlayLayout {
     guard let anchorView, let sourceWindow = anchorView.window else {
       return KeyboardOverlayLayout(leading: 0, width: 0, topLimit: 0, bottomEdge: 0)
     }
-    let screenSpace = sourceWindow.windowScene?.screen.coordinateSpace ?? sourceWindow.coordinateSpace
-    let anchorOnScreen = anchorView.convert(anchorView.bounds, to: screenSpace)
-    let anchor = container.convert(anchorOnScreen, from: screenSpace)
+    // The keyboard window sits in a keyboard scene with a `UIScreen` object of its own.
+    // Both describe the same display, so a rectangle is taken to screen coordinates
+    // through the source window's screen and brought back through the container's.
+    let sourceScreenSpace = sourceWindow.screen.coordinateSpace
+    let containerWindow = (container as? UIWindow) ?? container.window ?? sourceWindow
+    let containerScreenSpace = containerWindow.screen.coordinateSpace
+    let anchorOnScreen = anchorView.convert(anchorView.bounds, to: sourceScreenSpace)
+    let anchor = container.convert(anchorOnScreen, from: containerScreenSpace)
 
-    let keyboardScreenFrame = keyboardOnScreen
-      ?? Self.keyboardFrame(in: sourceWindow).map { sourceWindow.convert($0, to: screenSpace) }
-    let keyboard = keyboardScreenFrame.map { container.convert($0, from: screenSpace) }
+    // Only a panel inside the keyboard's window can cover the keys. Anywhere else the
+    // keyboard draws over it, so it is laid out as if there were no keyboard and opens
+    // upward from its button.
+    let keyboardScreenFrame = mount == .keyboardHostWindow
+      ? keyboardOnScreen ?? KeyboardOverlayKeyboardTracker.shared.keyboardScreenFrame
+      : nil
+    let keyboard = keyboardScreenFrame.map { container.convert($0, from: containerScreenSpace) }
 
     let safe = sourceWindow.safeAreaInsets
-    return KeyboardOverlayLayout.resolve(
+    let layout = KeyboardOverlayLayout.resolve(
       anchor: anchor,
       keyboard: keyboard,
       bounds: container.bounds,
@@ -299,16 +364,14 @@ final class KeyboardOverlayPresenter {
       preferredWidth: preferredWidth,
       margin: margin
     )
-  }
-
-  /// The docked keyboard's frame in the window's coordinates, or `nil` when no software
-  /// keyboard covers the window (hardware keyboard, keyboard hidden).
-  private static func keyboardFrame(in window: UIWindow) -> CGRect? {
-    let guide = window.keyboardLayoutGuide
-    window.layoutIfNeeded()
-    let frame = guide.layoutFrame
-    let coversMoreThanSafeArea = frame.height > window.safeAreaInsets.bottom
-    return coversMoreThanSafeArea ? frame : nil
+    Self.logger.debug(
+      """
+      Layout: anchor=\(String(describing: anchor), privacy: .public) \
+      keyboard=\(String(describing: keyboard), privacy: .public) \
+      leading=\(layout.leading) top=\(layout.topLimit) bottom=\(layout.bottomEdge)
+      """
+    )
+    return layout
   }
 
   private func observeKeyboard() {
@@ -338,7 +401,9 @@ final class KeyboardOverlayPresenter {
   private func keyboardFrameWillChange(endFrame: CGRect?) {
     guard let model, let container = (overlayWindow as UIView?) ?? containerView else { return }
     let screenHeight = anchorView?.window?.windowScene?.screen.bounds.height ?? .greatestFiniteMagnitude
-    let keyboardOnScreen = endFrame.flatMap { $0.minY < screenHeight && $0.height > 0 ? $0 : nil }
+    let keyboardOnScreen = endFrame.flatMap {
+      KeyboardOverlayKeyboardTracker.dockedKeyboardFrame($0, screenHeight: screenHeight)
+    }
     let layout = resolveLayout(in: container, keyboardOnScreen: keyboardOnScreen)
     guard layout != model.layout else { return }
     Motion.withAnimation(.enter, reduceMotion: UIAccessibility.isReduceMotionEnabled) {
@@ -354,17 +419,24 @@ final class KeyboardOverlayPresenter {
 
   // MARK: - Windows
 
-  /// The window that hosts the keyboard, when the scene lists it.
+  /// The window that hosts the keyboard: the one the scene lists on the iOS versions that
+  /// list it, otherwise the one the tracker saw come on screen.
   private static func keyboardHostWindow(in scene: UIWindowScene) -> UIWindow? {
-    scene.windows
-      .filter { !$0.isHidden && String(describing: type(of: $0)).contains("RemoteKeyboardWindow") }
+    let listed = scene.windows
+      .filter { !$0.isHidden && KeyboardOverlayKeyboardTracker.isKeyboardHostWindow($0) }
       .max { $0.windowLevel < $1.windowLevel }
+    if let listed { return listed }
+    // The keyboard's scene reports a `UIScreen` object of its own, so the tracked window
+    // cannot be matched to this scene's screen by identity.
+    guard let tracked = KeyboardOverlayKeyboardTracker.shared.hostWindow, !tracked.isHidden else { return nil }
+    return tracked
   }
 
-  /// One level above every window in the scene and above the keyboard's window.
+  /// One level above every window the scene lists. UIKit keeps an app's windows below the
+  /// keyboard's whatever level is asked for.
   private static func overlayWindowLevel(in scene: UIWindowScene) -> UIWindow.Level {
     let highest = scene.windows.map(\.windowLevel.rawValue).max() ?? UIWindow.Level.normal.rawValue
-    return UIWindow.Level(rawValue: max(highest, keyboardWindowLevel.rawValue) + 1)
+    return UIWindow.Level(rawValue: highest + 1)
   }
 
   private func logWindows(in scene: UIWindowScene) {
