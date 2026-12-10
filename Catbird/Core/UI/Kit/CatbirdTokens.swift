@@ -123,6 +123,16 @@ enum ControlHeight {
   static let minHitTarget: CGFloat = 44
 }
 
+/// Floating input bars along the bottom of a screen (the thread's "Write your
+/// reply" prompt and the chat composer) share one side margin and one width cap,
+/// so they line up from screen to screen.
+enum FloatingBarMetrics {
+  /// Space between the bar's glass and each side of its container.
+  static let sideMargin = Space.xxl
+  /// The widest the bar's glass grows, on iPad and in wide windows.
+  static let maximumWidth: CGFloat = 400
+}
+
 /// Avatar diameters.
 enum AvatarSize {
   static let xs: CGFloat = 24

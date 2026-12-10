@@ -216,10 +216,9 @@ final class ChatComposerView: UIView {
       controlInsetConstraints.append(bottom)
     }
 
-    NSLayoutConstraint.activate(controlInsetConstraints + [
+    let glassWidth = ChatComposerGlass.horizontalConstraints(for: glassView, in: self)
+    NSLayoutConstraint.activate(controlInsetConstraints + glassWidth + [
       glassView.topAnchor.constraint(equalTo: topAnchor, constant: Space.xs),
-      glassView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Space.md),
-      glassView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Space.md),
       glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
 
       columnStack.topAnchor.constraint(equalTo: content.topAnchor, constant: verticalPadding),

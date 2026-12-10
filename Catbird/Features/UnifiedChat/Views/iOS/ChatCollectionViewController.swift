@@ -258,6 +258,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // inset follows in the same frames. Read here rather than in
     // viewWillLayoutSubviews, where the frame would still be the previous one.
     applyVerticalInsets()
+    composerHost?.reconcileKeyboardFallback()
     // A resized window re-wraps the composer's text; re-measure its height.
     guard abs(view.bounds.width - lastComposerLayoutWidth) > 0.5 else { return }
     lastComposerLayoutWidth = view.bounds.width
