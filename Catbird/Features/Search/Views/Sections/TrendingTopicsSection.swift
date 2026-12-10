@@ -23,6 +23,11 @@ struct TrendingTopicsSection: View {
     let onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)?
     let onSeeAll: () -> Void
     let maxItems: Int
+    let clusterTrends: [ClusterTrendItem]
+    let isClusterTrendsAvailable: Bool
+    let selectedSource: TrendingTopicsSource
+    let onSelectSource: ((TrendingTopicsSource) -> Void)?
+    let onSelectClusterTrend: ((ClusterTrendItem) -> Void)?
     @State private var copilotTopic: AppBskyUnspeccedDefs.TrendView?
     @State private var isShowingCopilot = false
     @State private var pendingDedicatedProposal: CopilotProposal?
@@ -33,7 +38,12 @@ struct TrendingTopicsSection: View {
         onSelect: @escaping (String) -> Void,
         onSelectTopic: ((AppBskyUnspeccedDefs.TrendView) -> Void)? = nil,
         onSeeAll: @escaping () -> Void,
-        maxItems: Int = 5
+        maxItems: Int = 5,
+        clusterTrends: [ClusterTrendItem] = [],
+        isClusterTrendsAvailable: Bool = false,
+        selectedSource: TrendingTopicsSource = .global,
+        onSelectSource: ((TrendingTopicsSource) -> Void)? = nil,
+        onSelectClusterTrend: ((ClusterTrendItem) -> Void)? = nil
     ) {
         self.topics = topics
         self.isLoading = isLoading
@@ -41,13 +51,32 @@ struct TrendingTopicsSection: View {
         self.onSelectTopic = onSelectTopic
         self.onSeeAll = onSeeAll
         self.maxItems = maxItems
+        self.clusterTrends = clusterTrends
+        self.isClusterTrendsAvailable = isClusterTrendsAvailable
+        self.selectedSource = selectedSource
+        self.onSelectSource = onSelectSource
+        self.onSelectClusterTrend = onSelectClusterTrend
+    }
+
+    private var effectiveSource: TrendingTopicsSource {
+        ClusterTrendFilter.effectiveSource(
+            requested: selectedSource,
+            clusterTrends: clusterTrends,
+            isClusterTrendsAvailable: isClusterTrendsAvailable
+        )
+    }
+
+    private var headerTitle: LocalizedStringResource {
+        effectiveSource == .communities
+            ? LocalizedStringResource("Trending in Your Communities", comment: "Discovery section header for localized community trends.")
+            : LocalizedStringResource("Trending Topics", comment: "Discovery section header for global trending topics.")
     }
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DiscoverySectionHeader("Trending Topics") {
+            DiscoverySectionHeader(headerTitle) {
                 HStack(spacing: DesignTokens.Spacing.sm) {
-                    if topics.count > maxItems {
+                    if effectiveSource == .global && topics.count > maxItems {
                         Button(action: onSeeAll) {
                             Label("All Topics", systemImage: "chevron.forward")
                                 .labelStyle(DisclosureLinkLabelStyle())
@@ -70,7 +99,27 @@ struct TrendingTopicsSection: View {
                 }
             }
 
-            if topics.isEmpty && isLoading {
+            if isClusterTrendsAvailable && !clusterTrends.isEmpty {
+                ClusterTrendSourceBar(selectedSource: effectiveSource) { source in
+                    onSelectSource?(source)
+                }
+            }
+
+            if effectiveSource == .communities {
+                ClusterTrendsListView(
+                    trends: clusterTrends,
+                    maxItems: maxItems,
+                    onSelect: { trend in
+                        if let onSelectClusterTrend {
+                            onSelectClusterTrend(trend)
+                        } else if let uri = appState.seedClusterTrendFeedPlaceholder(for: trend) {
+                            sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+                        } else {
+                            onSelect(trend.resolvedDisplayName)
+                        }
+                    }
+                )
+            } else if topics.isEmpty && isLoading {
                 loadingView
             } else if topics.isEmpty {
                 emptyStateView

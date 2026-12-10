@@ -365,6 +365,21 @@ public protocol CatbirdIntelligenceServicing: Sendable {
     cursor: String?
   ) async throws -> BlueCatbirdIntelListCommunities.Output
   func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output
+  func getClusterTrends(
+    communityIds: [Int]?,
+    sceneSlug: String?,
+    scope: String,
+    dedup: Bool,
+    excludePolitical: Bool,
+    includePosts: Bool,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendsOutput
+  func getClusterTrendFeed(
+    trendId: String,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendFeedOutput
   func getCalibrationSwipes(
     selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
     seedFollowDIDs: [String],
@@ -392,6 +407,29 @@ public protocol CatbirdIntelligenceServicing: Sendable {
     originalsOnlyDIDs: Set<String>,
     pinnedFeedURIs: [String]
   ) async throws -> OnboardingCommitReceipt
+}
+
+public extension CatbirdIntelligenceServicing {
+  func getClusterTrends(
+    communityIds: [Int]? = nil,
+    sceneSlug: String? = nil,
+    scope: String = "auto",
+    dedup: Bool = true,
+    excludePolitical: Bool = true,
+    includePosts: Bool = true,
+    limit: Int = 15,
+    cursor: String? = nil
+  ) async throws -> ClusterTrendsOutput {
+    throw CatbirdIntelligenceError.serviceUnavailable
+  }
+
+  func getClusterTrendFeed(
+    trendId: String,
+    limit: Int = 30,
+    cursor: String? = nil
+  ) async throws -> ClusterTrendFeedOutput {
+    throw CatbirdIntelligenceError.serviceUnavailable
+  }
 }
 
 // MARK: - Shared Hydration Cache & Moderation Safety Helpers
@@ -718,6 +756,86 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     } catch {
       throw mapError(error)
     }
+  }
+
+  private func getIntelXRPC<Out: Decodable>(
+    endpoint: String,
+    queryItems: [URLQueryItem]
+  ) async throws -> Out {
+    _ = try await ensureActiveAccountContext()
+    await ensureGatewayServiceDIDs()
+    do {
+      let network = await client.networkService
+      let urlRequest = try await network.createURLRequest(
+        endpoint: endpoint,
+        method: "GET",
+        headers: ["Accept": "application/json"],
+        body: nil,
+        queryItems: queryItems.isEmpty ? nil : queryItems
+      )
+      let serviceDID = await network.getServiceDID(for: endpoint)
+        ?? CatbirdGatewayConfiguration.current.intelServiceDID
+      let (responseData, response) = try await network.performRequestReturningHTTPErrorResponses(
+        urlRequest,
+        skipTokenRefresh: false,
+        additionalHeaders: ["atproto-proxy": serviceDID]
+      )
+      let code = response.statusCode
+      if code == 503 || code == 502 || code == 404 {
+        throw CatbirdIntelligenceError.serviceUnavailable
+      }
+      guard (200..<300).contains(code) else {
+        throw CatbirdIntelligenceError.invalidResponse(code)
+      }
+      return try JSONDecoder().decode(Out.self, from: responseData)
+    } catch {
+      throw mapError(error)
+    }
+  }
+
+  public func getClusterTrends(
+    communityIds: [Int]? = nil,
+    sceneSlug: String? = nil,
+    scope: String = "auto",
+    dedup: Bool = true,
+    excludePolitical: Bool = true,
+    includePosts: Bool = true,
+    limit: Int = 15,
+    cursor: String? = nil
+  ) async throws -> ClusterTrendsOutput {
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "scope", value: scope),
+      URLQueryItem(name: "dedup", value: dedup ? "true" : "false"),
+      URLQueryItem(name: "excludePolitical", value: excludePolitical ? "true" : "false"),
+      URLQueryItem(name: "includePosts", value: includePosts ? "true" : "false"),
+      URLQueryItem(name: "limit", value: String(min(max(1, limit), 50)))
+    ]
+    if let communityIds, !communityIds.isEmpty {
+      let joined = communityIds.prefix(30).map(String.init).joined(separator: ",")
+      items.append(URLQueryItem(name: "communityIds", value: joined))
+    }
+    if let sceneSlug, !sceneSlug.isEmpty {
+      items.append(URLQueryItem(name: "sceneSlug", value: sceneSlug))
+    }
+    if let cursor, !cursor.isEmpty {
+      items.append(URLQueryItem(name: "cursor", value: cursor))
+    }
+    return try await getIntelXRPC(endpoint: "blue.catbird.intel.getClusterTrends", queryItems: items)
+  }
+
+  public func getClusterTrendFeed(
+    trendId: String,
+    limit: Int = 30,
+    cursor: String? = nil
+  ) async throws -> ClusterTrendFeedOutput {
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "trendId", value: trendId),
+      URLQueryItem(name: "limit", value: String(min(max(1, limit), 100)))
+    ]
+    if let cursor, !cursor.isEmpty {
+      items.append(URLQueryItem(name: "cursor", value: cursor))
+    }
+    return try await getIntelXRPC(endpoint: "blue.catbird.intel.getClusterTrendFeed", queryItems: items)
   }
 
   public func getCalibrationSwipes(
@@ -1167,6 +1285,25 @@ public struct UnavailableCatbirdIntelligenceService: CatbirdIntelligenceServicin
   public func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {
     throw CatbirdIntelligenceError.clientUnavailable
   }
+  public func getClusterTrends(
+    communityIds: [Int]?,
+    sceneSlug: String?,
+    scope: String,
+    dedup: Bool,
+    excludePolitical: Bool,
+    includePosts: Bool,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendsOutput {
+    throw CatbirdIntelligenceError.clientUnavailable
+  }
+  public func getClusterTrendFeed(
+    trendId: String,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendFeedOutput {
+    throw CatbirdIntelligenceError.clientUnavailable
+  }
   public func getCalibrationSwipes(
     selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
     seedFollowDIDs: [String],
@@ -1317,6 +1454,51 @@ public final class LoopbackShowcaseIntelligenceService: CatbirdIntelligenceServi
       "blue.catbird.intel.getCommunity",
       queryItems: [URLQueryItem(name: "communityId", value: String(communityId))]
     )
+  }
+
+  public func getClusterTrends(
+    communityIds: [Int]?,
+    sceneSlug: String?,
+    scope: String,
+    dedup: Bool,
+    excludePolitical: Bool,
+    includePosts: Bool,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendsOutput {
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "scope", value: scope),
+      URLQueryItem(name: "dedup", value: dedup ? "true" : "false"),
+      URLQueryItem(name: "excludePolitical", value: excludePolitical ? "true" : "false"),
+      URLQueryItem(name: "includePosts", value: includePosts ? "true" : "false"),
+      URLQueryItem(name: "limit", value: String(min(max(1, limit), 50)))
+    ]
+    if let communityIds, !communityIds.isEmpty {
+      let joined = communityIds.prefix(30).map(String.init).joined(separator: ",")
+      items.append(URLQueryItem(name: "communityIds", value: joined))
+    }
+    if let sceneSlug, !sceneSlug.isEmpty {
+      items.append(URLQueryItem(name: "sceneSlug", value: sceneSlug))
+    }
+    if let cursor, !cursor.isEmpty {
+      items.append(URLQueryItem(name: "cursor", value: cursor))
+    }
+    return try await getXRPC("blue.catbird.intel.getClusterTrends", queryItems: items)
+  }
+
+  public func getClusterTrendFeed(
+    trendId: String,
+    limit: Int,
+    cursor: String?
+  ) async throws -> ClusterTrendFeedOutput {
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "trendId", value: trendId),
+      URLQueryItem(name: "limit", value: String(min(max(1, limit), 100)))
+    ]
+    if let cursor, !cursor.isEmpty {
+      items.append(URLQueryItem(name: "cursor", value: cursor))
+    }
+    return try await getXRPC("blue.catbird.intel.getClusterTrendFeed", queryItems: items)
   }
 
   public func getCalibrationSwipes(

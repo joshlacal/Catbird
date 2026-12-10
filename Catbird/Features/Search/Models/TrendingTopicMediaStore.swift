@@ -663,6 +663,21 @@ extension AppState {
     return uri
   }
 
+  /// Synchronously seeds a title/description placeholder for a localized cluster trend feed
+  /// (`at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-<id>`) and returns its URI.
+  @MainActor
+  @discardableResult
+  func seedClusterTrendFeedPlaceholder(for trend: ClusterTrendItem) -> ATProtocolURI? {
+    guard let uri = trend.resolvedFeedURI else { return nil }
+    let title = trend.resolvedDisplayName
+    let description = TrendingTopicPresentation.description(for: trend)
+    feedGeneratorInfoCache.seedPlaceholder(
+      FeedGeneratorPlaceholder(displayName: title, description: description),
+      forFeedURI: uri.uriString()
+    )
+    return uri
+  }
+
   @MainActor
   func seedTrendingFeedPlaceholders(_ trends: [AppBskyUnspeccedDefs.TrendView]) {
     for trend in trends {

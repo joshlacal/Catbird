@@ -64,6 +64,19 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public var trendingTopics: [AppBskyUnspeccedDefs.TrendView] = [] {
     didSet { rebuildNormalizedTrendingTerms() }
   }
+  public var clusterTrends: [ClusterTrendItem] = []
+  public private(set) var isClusterTrendsLoading: Bool = false
+  public private(set) var hasLoadedClusterTrends: Bool = false
+  public private(set) var isClusterTrendsAvailable: Bool = false
+  public var selectedTrendSource: TrendingTopicsSource = .communities
+
+  public var effectiveTrendingSource: TrendingTopicsSource {
+    ClusterTrendFilter.effectiveSource(
+      requested: selectedTrendSource,
+      clusterTrends: clusterTrends,
+      isClusterTrendsAvailable: isClusterTrendsAvailable
+    )
+  }
   public var suggestedProfiles: [AppBskyActorDefs.ProfileView] = []
   public var selectedSuggestedCategory: String? = nil
   public var isSuggestedProfilesLoading: Bool = false
@@ -174,8 +187,11 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     guard appliedHardInvalidationVersion != currentHard else { return false }
     appliedHardInvalidationVersion = currentHard
     needsTrendingReload = true
-    let hadContent = !trendingTopics.isEmpty || !trendingVideos.isEmpty
+    let hadContent = !trendingTopics.isEmpty || !trendingVideos.isEmpty || !clusterTrends.isEmpty
     trendingTopics = []
+    clusterTrends = []
+    isClusterTrendsAvailable = false
+    hasLoadedClusterTrends = false
     trendingVideos = []
     appliedTrendsVersion = nil
     appliedTrendsFetchedAt = nil
@@ -353,8 +369,9 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         needsTrendingReload = false
         Task {
           async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale)
+          async let clusterTrendsTask: Void = fetchClusterTrends(client: client, force: true)
           async let videosTask: Void = fetchTrendingVideos(client: client)
-          _ = await (trendsTask, videosTask)
+          _ = await (trendsTask, clusterTrendsTask, videosTask)
         }
       }
       return
@@ -366,11 +383,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       defer { PerformanceSignposts.endInterval("SearchOpen", signpost) }
       let hasFreshTrends = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID)?.isFresh == true
       async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale, force: !hasFreshTrends)
+      async let clusterTrendsTask: Void = fetchClusterTrends(client: client)
       async let suggestedTask: Void = fetchSuggestedUsers(category: selectedSuggestedCategory, client: client)
       async let videosTask: Void = fetchTrendingVideos(client: client)
       async let interestsTask: Void = loadUserInterests()
 
-      _ = await (trendsTask, suggestedTask, videosTask, interestsTask)
+      _ = await (trendsTask, clusterTrendsTask, suggestedTask, videosTask, interestsTask)
     }
   }
 
@@ -382,11 +400,12 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     hasLoadedDiscoveryContent = true
     needsTrendingReload = false
     async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale, force: true)
+    async let clusterTrendsTask: Void = fetchClusterTrends(client: client, force: true)
     async let suggestedTask: Void = fetchSuggestedUsers(category: selectedSuggestedCategory, client: client)
     async let videosTask: Void = fetchTrendingVideos(client: client, force: true)
     async let interestsTask: Void = loadUserInterests()
 
-    _ = await (trendsTask, suggestedTask, videosTask, interestsTask)
+    _ = await (trendsTask, clusterTrendsTask, suggestedTask, videosTask, interestsTask)
   }
   public func loadUserInterests() async {
     if let prefs = try? await appState.preferencesManager.getPreferences() {
@@ -470,6 +489,55 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       }
     } catch {
       logger.error("Error fetching trending topics: \(error.localizedDescription)")
+    }
+  }
+
+  public func fetchClusterTrends(
+    client: ATProtoClient,
+    service: (any CatbirdIntelligenceServicing)? = nil,
+    force: Bool = false
+  ) async {
+    guard !isClusterTrendsLoading else { return }
+    guard force || !hasLoadedClusterTrends else { return }
+    let viewerDID = appState.userDID
+    guard !viewerDID.isEmpty, !appState.isAccountSwitchSuspended else {
+      clusterTrends = []
+      isClusterTrendsAvailable = false
+      hasLoadedClusterTrends = true
+      return
+    }
+
+    isClusterTrendsLoading = true
+    defer {
+      isClusterTrendsLoading = false
+      hasLoadedClusterTrends = true
+    }
+
+    let intelService = service ?? LiveCatbirdIntelligenceService(appState: appState, client: client)
+    do {
+      let response = try await intelService.getClusterTrends(
+        communityIds: nil,
+        sceneSlug: nil,
+        scope: "auto",
+        dedup: true,
+        excludePolitical: true,
+        includePosts: true,
+        limit: 15,
+        cursor: nil
+      )
+      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
+        return
+      }
+      let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
+      let prepared = ClusterTrendFilter.prepare(response.trends, mutedWords: mutedWords)
+      clusterTrends = prepared
+      isClusterTrendsAvailable = !prepared.isEmpty
+    } catch {
+      guard !Task.isCancelled else { return }
+      logger.debug("Cluster trends unavailable, falling back to global trends: \(error.localizedDescription)")
+      if clusterTrends.isEmpty {
+        isClusterTrendsAvailable = false
+      }
     }
   }
 
