@@ -1,5 +1,63 @@
 import SwiftUI
 
+/// Compact overflow options menu consolidating the model route picker (Private Cloud Compute /
+/// On Device) and conversation-level actions so the Ask Catbird toolbar stays uncluttered.
+struct AskCatbirdOptionsMenu: View {
+  @Binding var route: CopilotModelRoute
+  let cloudStatus: CopilotCloudStatus?
+  let isResponding: Bool
+  let canStartNewChat: Bool
+  let canClearContext: Bool
+  let onNewChat: () -> Void
+  let onClearContext: () -> Void
+
+  var body: some View {
+    Menu {
+      Section("Model") {
+        Picker("Model", selection: $route) {
+          Label("Private Cloud Compute", systemImage: "lock.icloud")
+            .tag(CopilotModelRoute.privateCloudCompute)
+            .selectionDisabled(cloudStatus?.isSelectable != true)
+          Label("On Device", systemImage: "iphone")
+            .tag(CopilotModelRoute.onDevice)
+        }
+        .pickerStyle(.inline)
+        .disabled(isResponding)
+      }
+
+      Section {
+        Text(footnote)
+      }
+
+      if canStartNewChat || canClearContext {
+        Section {
+          if canStartNewChat {
+            Button(action: onNewChat) {
+              Label("New Chat", systemImage: "square.and.pencil")
+            }
+          }
+          if canClearContext {
+            Button(action: onClearContext) {
+              Label("Clear Context", systemImage: "xmark.circle")
+            }
+          }
+        }
+      }
+    } label: {
+      Label("Ask Catbird Options", systemImage: "ellipsis")
+        .labelStyle(.iconOnly)
+    }
+    .accessibilityLabel("Ask Catbird Options")
+    .accessibilityValue(route.displayName)
+    .accessibilityHint("Choose model route or manage this conversation")
+    .accessibilityIdentifier("ask-catbird-route-picker")
+  }
+
+  private var footnote: String {
+    AskCatbirdRoutePicker.footnoteText(for: cloudStatus)
+  }
+}
+
 /// Toolbar menu that chooses which model answers: On Device or Private Cloud Compute.
 struct AskCatbirdRoutePicker: View {
   @Binding var route: CopilotModelRoute
@@ -18,7 +76,7 @@ struct AskCatbirdRoutePicker: View {
       .pickerStyle(.inline)
 
       Section {
-        Text(footnote)
+        Text(Self.footnoteText(for: cloudStatus))
       }
     } label: {
       Label(route.displayName, systemImage: route.systemImage)
@@ -31,7 +89,7 @@ struct AskCatbirdRoutePicker: View {
     .accessibilityIdentifier("ask-catbird-route-picker")
   }
 
-  private var footnote: String {
+  static func footnoteText(for cloudStatus: CopilotCloudStatus?) -> String {
     if let reason = cloudStatus?.unavailableReason { return reason }
     guard cloudStatus != nil else {
       return String(localized: "Checking Private Cloud Compute…", comment: "Ask Catbird route picker: status loading.")

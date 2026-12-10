@@ -402,7 +402,7 @@ struct MLSAddGroupMembersSheet: View {
   @State private var errorMessage: String?
   @State private var routingPayload: RoutingPayload?
 
-  private struct RoutingPayload: Identifiable {
+  private struct RoutingPayload: Identifiable, Hashable {
     let id = UUID()
     let inviteLink: MLSInviteRoutingLink
     let directMembers: [MLSParticipantViewModel]
@@ -448,23 +448,25 @@ struct MLSAddGroupMembersSheet: View {
         confirmDisabled: newSelectedDIDs.isEmpty || isAdding,
         onConfirm: { Task { await addSelectedMembers() } }
       )
+      .navigationDestination(item: $routingPayload) { payload in
+        MLSInviteRoutingSheet(
+          groupTitle: groupTitle,
+          inviteLink: payload.inviteLink,
+          directMembers: payload.directMembers,
+          recipients: payload.scopedRecipients,
+          excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
+          excludedBlocked: payload.excludedBlocked,
+          embeddedInNavigationStack: true,
+          openGroupButtonTitle: String(localized: "Done", comment: "Finishes invite routing after adding members to a group"),
+          onOpenGroup: {
+            routingPayload = nil
+            dismiss()
+          }
+        )
+        .applyAppStateEnvironment(appState)
+      }
     }
     .catbirdSheetChrome(detents: [.large])
-    .sheet(item: $routingPayload) { payload in
-      MLSInviteRoutingSheet(
-        groupTitle: groupTitle,
-        inviteLink: payload.inviteLink,
-        directMembers: payload.directMembers,
-        recipients: payload.scopedRecipients,
-        excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
-        excludedBlocked: payload.excludedBlocked,
-        onOpenGroup: {
-          routingPayload = nil
-          dismiss()
-        }
-      )
-      .applyAppStateEnvironment(appState)
-    }
   }
 
   @MainActor

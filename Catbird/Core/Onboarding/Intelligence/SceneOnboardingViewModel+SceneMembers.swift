@@ -39,13 +39,19 @@ extension SceneOnboardingViewModel {
   }
 
   /// The faces a card shows, in the server's order. Accounts the viewer already follows, blocks or
-  /// mutes are left out, as the lineup leaves them out. Only a live server orders a scene's accounts
-  /// by what a pick follows, so other servers get no faces.
+  /// mutes—and mismatched commentators/journalists in practitioner communities—are left out,
+  /// matching what the lineup offers. Only a live server orders a scene's accounts by what a pick
+  /// follows, so other servers get no faces.
   public func sampleFaces(for community: BlueCatbirdIntelDefs.CommunitySummary) -> SceneCardFaces {
     guard isLiveEngine else { return .none }
     let dids = Array(community.sampleAccountDids.prefix(Self.cardFaceCount))
+    let rawProfiles = sceneProfiles.profilesToFollow(for: dids)
+    let rankedProfiles = CommunityMemberRelevanceClassifier.filterAndRankProfiles(
+      rawProfiles,
+      for: community
+    )
     return SceneCardFaces(
-      profiles: sceneProfiles.profilesToFollow(for: dids),
+      profiles: rankedProfiles,
       loadingCount: dids.filter { !sceneProfiles.isSettled($0) }.count
     )
   }
@@ -66,32 +72,69 @@ extension SceneOnboardingViewModel {
     guard let peek = activePeek else { return nil }
     let weight = selectionWeight(for: peek.community.communityId)
     let lineupCount = weight >= 2 ? peek.boostedLineupCount ?? peek.defaultLineupCount : peek.defaultLineupCount
+    let postsByAuthor = Dictionary(grouping: peek.posts, by: \.authorDID).mapValues { $0.map(\.text) }
     return Self.splitPeekMembers(
       peek.members,
       lineupCount: lineupCount,
       profilesByDID: sceneProfiles.profilesByDID,
-      excludedDIDs: excludedDIDs
+      excludedDIDs: excludedDIDs,
+      community: peek.community,
+      postsByAuthorDID: postsByAuthor
     )
   }
 
   /// Splits a scene's ordered members into the accounts a pick follows and the rest.
   ///
   /// The lineup takes members in order and passes over anyone the viewer already follows or blocks
-  /// or mutes, the same accounts the starting lineup leaves out, so the first section matches what
-  /// the lineup shows for this scene. Those accounts appear in neither section.
+  /// or mutes—plus mismatched commentators/journalists in practitioner communities when `community`
+  /// is supplied—so the first section matches what the lineup shows for this scene.
   nonisolated public static func splitPeekMembers(
     _ members: [BlueCatbirdIntelDefs.CommunityMemberRef],
     lineupCount: Int?,
     profilesByDID: [String: HydratedRecommendedProfile],
-    excludedDIDs: Set<String> = []
+    excludedDIDs: Set<String> = [],
+    community: BlueCatbirdIntelDefs.CommunitySummary? = nil,
+    postsByAuthorDID: [String: [String]] = [:]
   ) -> PeekMemberSections {
-    let offered = members.filter { member in
+    let descriptor = community.map { CommunityMemberRelevanceClassifier.CommunityDescriptor(summary: $0) }
+    var scored: [(index: Int, member: BlueCatbirdIntelDefs.CommunityMemberRef, rankTier: Int)] = []
+    scored.reserveCapacity(members.count)
+
+    for (index, member) in members.enumerated() {
       let did = member.did.didString()
       // An account the viewer swapped out of the lineup is not offered again.
-      if excludedDIDs.contains(did) { return false }
-      guard let profile = profilesByDID[did] else { return true }
-      return !profile.alreadyFollowing && !profile.isBlockedOrMuted
+      if excludedDIDs.contains(did) { continue }
+      if let profile = profilesByDID[did] {
+        if profile.alreadyFollowing || profile.isBlockedOrMuted { continue }
+        if let descriptor {
+          let assessment = CommunityMemberRelevanceClassifier.assess(
+            member: .init(
+              profile: profile,
+              memberRef: member,
+              samplePostTexts: postsByAuthorDID[did] ?? []
+            ),
+            in: descriptor
+          )
+          if assessment.shouldExclude { continue }
+          scored.append((index, member, assessment.rankTier))
+        } else {
+          scored.append((index, member, 0))
+        }
+      } else {
+        scored.append((index, member, 1))
+      }
     }
+
+    let offered: [BlueCatbirdIntelDefs.CommunityMemberRef]
+    if descriptor != nil {
+      offered = scored.sorted { lhs, rhs in
+        if lhs.rankTier != rhs.rankTier { return lhs.rankTier < rhs.rankTier }
+        return lhs.index < rhs.index
+      }.map(\.member)
+    } else {
+      offered = scored.map(\.member)
+    }
+
     guard let lineupCount else {
       return PeekMemberSections(lineup: [], more: offered, lineupCount: nil)
     }

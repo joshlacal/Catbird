@@ -15,6 +15,7 @@ struct TypeaheadView: View {
     @Binding var path: NavigationPath
     @Binding var searchText: String
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.colorScheme) private var colorScheme
     private let baseUnit: CGFloat = 3
     
@@ -62,12 +63,13 @@ struct TypeaheadView: View {
                 }
                 viewModel.commitSearch(client: client)
             } label: {
-                SearchSuggestionRow(systemImage: "magnifyingglass", tint: .accentColor) {
+                SearchSuggestionRow(systemImage: "magnifyingglass", tint: catbirdTheme.accentChrome) {
                     Text(
                         "Search for “\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))”",
                         comment: "Typeahead action row to submit a search query — variable is the user's typed text"
                     )
-                        .foregroundStyle(Color.accentColor)
+                    .appFont(AppTextRole.body.weight(.medium))
+                    .foregroundStyle(catbirdTheme.accentText)
                 }
                 .mainContentFrame()
             }

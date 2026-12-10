@@ -322,7 +322,7 @@ enum SettingsCatalog {
         }
         add(String(localized: "Who Can Reply", comment: "Settings search entry."), .defaultPostInteractions, "privacy.defaultPostInteractions", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.defaultPostInteractions.title)", newPostsScope, ["Who Can Reply", "default reply permissions"])
         add(String(localized: "Allow Quote Posts", comment: "Settings search entry."), .defaultPostInteractions, "privacy.defaultQuotes", "\(SettingsScreenID.privacyInteractions.title) › \(SettingsScreenID.defaultPostInteractions.title)", newPostsScope, ["Allow Quote Posts", "default quote permissions"])
-        add(String(localized: "Feed Server", comment: "Settings search entry."), .providers, "advanced.appView", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Feed Server", "AppView Provider", "AppView", "Service Providers", "server", "Server address", "Blacksky", "content provider"])
+        add(String(localized: "App Server", comment: "Settings search entry."), .providers, "advanced.appView", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["App Server", "Feed Server", "AppView Provider", "AppView", "Service Providers", "server", "Server address", "Blacksky", "Eurosky", "content provider"])
         add(String(localized: "Chat Server", comment: "Settings search entry."), .providers, "advanced.chatProvider", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Chat Server", "Chat Provider", "Service Providers", "server", "Server address", "messages"])
         add(SettingsScreenID.appIcon.title, .appIcon, nil, SettingsScreenID.appearance.title, thisDeviceScope, ["App Icon"])
         add(SettingsScreenID.textReadability.title, .textReadability, nil, SettingsScreenID.accessibility.title, currentAccountScope, ["Text & Readability", "font", "larger text", "Dynamic Type"])
@@ -333,7 +333,7 @@ enum SettingsCatalog {
         add(String(localized: "Version", comment: "Settings search entry."), .helpAbout, "support.version", SettingsScreenID.helpAbout.title, appScope, ["Version", "build", "about", "app version"])
         add(SettingsScreenID.licenses.title, .licenses, nil, SettingsScreenID.helpAbout.title, appScope, ["Open Source Licenses", "licenses", "acknowledgements"])
         add(String(localized: "Show Welcome Again", comment: "Settings search entry."), .helpAbout, "support.replayTips", SettingsScreenID.helpAbout.title, String(localized: "Current account and this device", comment: "Settings search scope label."), ["Show Welcome Again", "Show Welcome and Tips Again", "Replay Tips", "Rerun Welcome Onboarding", "Reset Onboarding", "onboarding", "welcome", "setup"])
-        add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Servers", "Service Providers", "server", "Server address", "AppView", "Feed Server", "Chat Server", "Blacksky", "chat"])
+        add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Servers", "Service Providers", "server", "Server address", "AppView", "App Server", "Feed Server", "Chat Server", "Blacksky", "Eurosky", "chat"])
         #if DEBUG
         add(SettingsScreenID.systemLogs.title, .systemLogs, nil, SettingsScreenID.advanced.title, thisDeviceScope, ["System Logs", "diagnostics"])
         #endif

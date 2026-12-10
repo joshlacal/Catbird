@@ -73,7 +73,6 @@ struct PostComposerViewUIKit: View {
   @State var showingThreadgate = false
   @State var showingLabelSelector = false
   @State var showingOutlineTagsEditor = false
-  @State var showingPlusMenu = false
   @State var activeWritingToolsRequest: ComposerWritingToolsRequest?
   @State var suppressAutoSaveOnDismiss = false
   @State var activeEditorFocusID = UUID()
@@ -335,7 +334,6 @@ struct PostComposerViewUIKit: View {
           // Leading: X button with confirmation dialog
           ToolbarItem(placement: .topBarLeading) {
             Button(action: {
-              closePlusMenu()
               cancelAction(vm: vm)
             }) {
               Image(systemName: "xmark")
@@ -361,7 +359,6 @@ struct PostComposerViewUIKit: View {
             #endif
             ToolbarItem(placement: .topBarLeading) {
               Button(action: {
-                closePlusMenu()
                 showingDrafts = true
               }) {
                 Image(systemName: "doc.text")
@@ -381,7 +378,6 @@ struct PostComposerViewUIKit: View {
               isSubmitting: isSubmitting,
               hasPendingMediaIntent: hasPendingMediaIntent,
               action: {
-                closePlusMenu()
                 submitAction(vm: vm)
               }
             )
@@ -594,27 +590,8 @@ struct PostComposerViewUIKit: View {
         }
       }
       .background(Color.systemBackground)
-      .overlay {
-        if showingPlusMenu {
-          Button(action: closePlusMenu) {
-            Color.black.opacity(0.12)
-              .ignoresSafeArea()
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Dismiss menu")
-        }
-      }
       .safeAreaInset(edge: .bottom) {
         composerAccessoryStack(vm: vm)
-      }
-      .onChange(of: showingPlusMenu) { _, isOpen in
-        #if os(iOS)
-        if isOpen {
-          vm.activeRichTextView?.resignFirstResponder()
-        } else if !isPresentingFromPlusMenu {
-          activeEditorFocusID = UUID()
-        }
-        #endif
       }
     )
   }
@@ -684,23 +661,18 @@ struct PostComposerViewUIKit: View {
       ComposerChipsStripLeaf(
         vm: vm,
         onRemoveTag: { tag in
-          closePlusMenu()
           vm.outlineTags.removeAll { $0 == tag }
         },
         onToggleLanguage: { language in
-          closePlusMenu()
           vm.toggleLanguage(language)
         },
         onApplySuggestedLanguage: {
-          closePlusMenu()
           vm.applySuggestedLanguage()
         },
         onEditInteractionSettings: {
-          closePlusMenu()
           showingThreadgate = true
         },
         onEditLabels: {
-          closePlusMenu()
           showingLabelSelector = true
         }
       )
@@ -708,7 +680,6 @@ struct PostComposerViewUIKit: View {
 
       ComposerAccessoryBarLeaf(
         vm: vm,
-        isPlusMenuOpen: $showingPlusMenu,
         allowTenor: appState.appSettings.externalMediaConsent(for: .klipy) != .hide,
         isAddToThreadDisabled: hasPendingMediaIntent,
         languageValue: languageSummary(vm: vm),
@@ -767,14 +738,6 @@ struct PostComposerViewUIKit: View {
     #endif
   }
 
-  private var isPresentingFromPlusMenu: Bool {
-    photoPickerVisible || videoPickerVisible || activeCameraCaptureMode != nil || showingGifPicker
-      || showingAudioRecorder || showingLinkCreation || showingThreadgate
-      || showingLanguagePicker || showingOutlineTagsEditor
-      || showingLabelSelector || showingDrafts || showingAccountSwitcher
-      || showingDismissAlert || pendingMediaReplacement != nil || activeWritingToolsRequest != nil
-  }
-
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
     ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
@@ -788,7 +751,6 @@ struct PostComposerViewUIKit: View {
 
   func presentWritingTools(_ mode: ComposerWritingMode, vm: PostComposerViewModel) {
     guard writingToolsEnabled(for: vm) else { return }
-    closePlusMenu()
     activeWritingToolsRequest = ComposerWritingToolsRequest(
       mode: mode,
       originalDraft: vm.postText,
@@ -811,13 +773,6 @@ struct PostComposerViewUIKit: View {
       || showingAudioRecorder || showingAudioVisualizerPreview
       || !photoPickerItems.isEmpty || !videoPickerItems.isEmpty
       || pendingPasteCount > 0 || viewModel?.isPreparingPendingAudio == true
-  }
-
-  private func closePlusMenu() {
-    guard showingPlusMenu else { return }
-    withAnimation(ComposerAccessoryBar.menuAnimation(reduceMotion: reduceMotion)) {
-      showingPlusMenu = false
-    }
   }
   
   @ViewBuilder
@@ -1136,7 +1091,6 @@ private struct ComposerOverflowWritingChipsLeaf: View {
 
 private struct ComposerAccessoryBarLeaf: View {
   let vm: PostComposerViewModel
-  @Binding var isPlusMenuOpen: Bool
   let allowTenor: Bool
   let isAddToThreadDisabled: Bool
   let languageValue: String
@@ -1176,7 +1130,6 @@ private struct ComposerAccessoryBarLeaf: View {
   }
   var body: some View {
     ComposerAccessoryBar(
-      isPlusMenuOpen: $isPlusMenuOpen,
       characterCount: vm.postText.count,
       allowTenor: allowTenor,
       isAddToThreadDisabled: isAddToThreadDisabled || !vm.allowsThreads,

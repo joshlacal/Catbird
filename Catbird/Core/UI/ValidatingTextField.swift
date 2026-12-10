@@ -13,6 +13,8 @@ struct ValidatingTextField: View {
   var label: String?
   var validationError: String?
   var isDisabled: Bool
+  var shape: CatbirdTextFieldShape = .rounded(.lg)
+  var elevation: Elevation = .flat
   #if os(iOS)
   var keyboardType: UIKeyboardType = .default
   var textContentType: UITextContentType?
@@ -30,6 +32,8 @@ struct ValidatingTextField: View {
       validationError: validationError,
       isDisabled: isDisabled,
       autocorrectionDisabled: true,
+      shape: shape,
+      elevation: elevation,
       keyboardType: keyboardType,
       textContentType: textContentType,
       autocapitalization: .never,
@@ -45,6 +49,8 @@ struct ValidatingTextField: View {
       validationError: validationError,
       isDisabled: isDisabled,
       autocorrectionDisabled: true,
+      shape: shape,
+      elevation: elevation,
       submitLabel: submitLabel,
       onSubmit: onSubmit
     )

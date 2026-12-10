@@ -31,6 +31,20 @@ enum BirdSpinnerAssets {
   /// Name of the beak's entity in the model.
   static let beakName = "Beak"
 
+  /// Releases cached USDZ template and studio IBL tasks under memory pressure.
+  /// Any already-mounted `BirdSpinner` keeps rendering with its own cloned
+  /// entity and bound `EnvironmentResource` references until it tears down;
+  /// subsequent mounts transparently reload on demand.
+  static func purgeCachedResources() {
+    templateTask?.cancel()
+    environmentTask?.cancel()
+    beakEnvironmentTask?.cancel()
+    templateTask = nil
+    environmentTask = nil
+    beakEnvironmentTask = nil
+    logger.debug("Purged cached BirdSpinner template and IBL tasks under memory pressure")
+  }
+
   /// Starts loading the 3D model and both studio IBL environments concurrently
   /// so their off-main work overlaps instead of serializing across awaits.
   /// Settles all three tasks before rethrowing so failed sibling tasks are cleared
@@ -58,6 +72,8 @@ enum BirdSpinnerAssets {
     do { loadedBird = try await makeBird() } catch { firstError = firstError ?? error }
     do { loadedStudio = try await studioEnvironment() } catch { firstError = firstError ?? error }
     do { loadedBeak = try await beakEnvironment() } catch { firstError = firstError ?? error }
+
+    try Task.checkCancellation()
 
     guard let loadedBird, let loadedStudio, let loadedBeak else {
       throw firstError ?? CocoaError(.featureUnsupported)

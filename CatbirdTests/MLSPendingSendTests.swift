@@ -424,4 +424,47 @@ struct MLSPendingSendTests {
     #expect(succeeded == false)
     #expect(dataSource.message(for: "msg-real") != nil)
   }
+
+  @Test func recipientNotReadyMapsToActionableCopyAndDetectsServiceRefusal() {
+    let expected = ChatFailureMessage.text(forServiceCode: "RecipientNotReady")
+    #expect(expected != nil)
+    #expect(expected?.isEmpty == false)
+
+    let rawError = MlsError.InvalidState(message: "RecipientNotReady")
+    let prefixedError = MlsError.InvalidState(message: "Invalid state: RecipientNotReady")
+    let unrelatedError = MlsError.InvalidState(message: "StaleCoordinates")
+
+    #expect(ChatFailureMessage.isRecipientNotReady(rawError) == true)
+    #expect(ChatFailureMessage.isRecipientNotReady(prefixedError) == true)
+    #expect(ChatFailureMessage.isRecipientNotReady(unrelatedError) == false)
+    #expect(ChatFailureMessage.text(for: rawError, context: .sendMessage) == expected)
+    #expect(ChatFailureMessage.text(for: prefixedError, context: .sendMessage) == expected)
+  }
+
+  @Test func soloGroupRosterMarksWaitingForMembersUntilPeerJoins() async {
+    let dataSource = makeActionDataSource()
+    dataSource.setActionConsentForTesting(resolved: true, pending: false)
+
+    // Before roster loads, sending is not falsely blocked.
+    #expect(dataSource.hasLoadedMemberRoster == false)
+    #expect(dataSource.isWaitingForGroupMembers == false)
+
+    // Solo group (only self in roster): waiting for another member to join.
+    dataSource.updateMembers(["did:plc:tester"])
+    #expect(dataSource.hasLoadedMemberRoster == true)
+    #expect(dataSource.otherActiveMemberCount == 0)
+    #expect(dataSource.isWaitingForGroupMembers == true)
+    #expect(dataSource.composerPlaceholder == "Waiting for someone to join…")
+
+    // Attempting to send while solo surfaces the RecipientNotReady reason rather than stalling.
+    await dataSource.sendMessage(text: "anyone here?")
+    let pending = dataSource.messages.last
+    #expect(pending?.sendState == .failed(ChatFailureMessage.text(forServiceCode: "RecipientNotReady") ?? ""))
+
+    // Once another member joins, waiting clears and normal placeholder returns.
+    dataSource.updateMembers(["did:plc:tester", "did:plc:peer123"])
+    #expect(dataSource.otherActiveMemberCount == 1)
+    #expect(dataSource.isWaitingForGroupMembers == false)
+    #expect(dataSource.composerPlaceholder == "Message")
+  }
 }

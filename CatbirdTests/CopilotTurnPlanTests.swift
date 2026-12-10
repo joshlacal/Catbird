@@ -368,4 +368,102 @@ struct CopilotTurnPlanTests {
     sceneContext.presentCopilot(context: .general)
     #expect(sceneContext.copilotRequest == nil)
   }
+
+  @Test func searchContextRoutesBareTopicToSearchFirstCatchUpWithProfilesTool() {
+    let onDevice = CopilotTurnPlan.make(prompt: "Rubio", context: .search(query: "Rubio"), route: .onDevice)
+    #expect(onDevice.skill == .catchUp)
+    #expect(onDevice.toolKinds == [.searchPosts, .searchProfiles, .fetchThread])
+    #expect(!onDevice.toolKinds.contains(.getTimeline))
+
+    let cloud = CopilotTurnPlan.make(prompt: "Rubio", context: .search(query: "Rubio"), route: .privateCloudCompute)
+    #expect(cloud.skill == .catchUp)
+    #expect(cloud.toolKinds.first == .searchPosts)
+    #expect(cloud.toolKinds.contains(.searchProfiles))
+    #expect(cloud.toolKinds.contains(.getTrends))
+
+    // General context bare topic also prefers search_posts over get_following_timeline.
+    let general = CopilotTurnPlan.make(prompt: "Rubio", context: .general, route: .onDevice)
+    #expect(general.toolKinds.first == .searchPosts)
+    #expect(general.toolKinds.contains(.searchProfiles))
+  }
+
+  @Test func profileTimedMuteAndPronounsAuthorizeMuteActorWhileFailingClosedOnUnsafePrompts() {
+    let allowedPrompts = [
+      "Mute him for 5 minutes",
+      "Mute her temporarily",
+      "Temporarily mute this account",
+      "Mute them for an hour",
+      "Mute this guy",
+      "Mute @alice.bsky.social for 5 minutes",
+      "Mute alice.bsky.social for 24 hours"
+    ]
+    for prompt in allowedPrompts {
+      let plan = CopilotTurnPlan.make(prompt: prompt, context: profile, route: .privateCloudCompute)
+      #expect(plan.allowedActions == ["muteActor"], "Expected muteActor for: \(prompt)")
+      #expect(plan.targetScope == .contextOnly, "Expected contextOnly for: \(prompt)")
+    }
+
+    let threadContext = CopilotContext.thread(anchorURI: "at://did:plc:alice/app.bsky.feed.post/1")
+    let timedThreadMute = CopilotTurnPlan.make(prompt: "Mute this thread for 30 minutes", context: threadContext, route: .onDevice)
+    #expect(timedThreadMute.allowedActions == ["muteThread"])
+
+    let handleMute = CopilotTurnPlan.make(prompt: "Mute @bob.bsky.social for 5 minutes", context: .general, route: .privateCloudCompute)
+    #expect(handleMute.allowedActions == ["muteActor"])
+    #expect(handleMute.pinnedTargetHandle == "bob.bsky.social")
+
+    let deniedPrompts = [
+      "Don't mute him for 5 minutes",
+      "Should I mute him for 5 minutes?",
+      "Mute him and block him",
+      "Block him for 5 minutes"
+    ]
+    for prompt in deniedPrompts {
+      let plan = CopilotTurnPlan.make(prompt: prompt, context: profile, route: .privateCloudCompute)
+      #expect(plan.allowedActions.isEmpty, "Must fail closed for: \(prompt)")
+    }
+  }
+
+  @Test func profileNaturalLanguageSmartFilterRequestsAuthorizeCreateSmartFilter() {
+    let allowedPrompts = [
+      "Hide his reposts",
+      "Hide replies from him",
+      "Collapse angry posts from her",
+      "Filter out quote posts from this account",
+      "Hide posts about sports from @alice.bsky.social"
+    ]
+    for prompt in allowedPrompts {
+      let enabled = CopilotTurnPlan.make(
+        prompt: prompt,
+        context: profile,
+        route: .privateCloudCompute,
+        smartFiltersEnabled: true
+      )
+      #expect(enabled.allowedActions == ["createSmartFilter"], "Expected createSmartFilter for: \(prompt)")
+      #expect(enabled.targetScope == .contextOnly)
+
+      let disabled = CopilotTurnPlan.make(
+        prompt: prompt,
+        context: profile,
+        route: .privateCloudCompute,
+        smartFiltersEnabled: false
+      )
+      #expect(disabled.allowedActions.isEmpty, "Must stay gated when smartFiltersEnabled == false: \(prompt)")
+    }
+
+    let otherHandle = CopilotTurnPlan.make(
+      prompt: "Hide reposts from @bob.bsky.social",
+      context: profile,
+      route: .privateCloudCompute,
+      smartFiltersEnabled: true
+    )
+    #expect(otherHandle.allowedActions.isEmpty)
+
+    let compoundDestructive = CopilotTurnPlan.make(
+      prompt: "Hide his reposts and block him",
+      context: profile,
+      route: .privateCloudCompute,
+      smartFiltersEnabled: true
+    )
+    #expect(compoundDestructive.allowedActions.isEmpty)
+  }
 }

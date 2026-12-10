@@ -424,8 +424,13 @@ struct MainContentView: View {
   #if os(iOS)
   private func handleRegularToCompactHandoff() {
     switch sidebarSelection {
-    case .home, .search, .notifications, .profile, .messages:
+    case .home, .search, .notifications, .messages:
       break
+    case .profile:
+      sidebarSelection = .home
+      selectedTab = 0
+      navigationManager.updateCurrentTab(0)
+      navigationManager.navigate(to: .profile(appState.userDID), in: 0)
     case .feed(let uriString):
       if let entry = (sidebarFeedStore.pinnedEntries + sidebarFeedStore.savedEntries).first(where: { $0.id == uriString }) {
         selectedFeed = entry.fetchType
@@ -520,6 +525,10 @@ struct MainContentView: View {
       await sidebarFeedStore.loadAndObserve(appState: appState, modelContext: modelContext)
     }
     .onAppear {
+      if !isRegularSidebarLayout && selectedTab == 3 {
+        selectedTab = 0
+        navigationManager.updateCurrentTab(0)
+      }
       sidebarSelection = MainTabSelection(tabIndex: selectedTab)
       if !hasInitializedFeed {
         hasInitializedFeed = true
@@ -537,6 +546,13 @@ struct MainContentView: View {
       syncComposeOverlayActions()
     }
     .onChange(of: selectedTab) { _, newTab in
+      if !isRegularSidebarLayout && newTab == 3 {
+        selectedTab = 0
+        sidebarSelection = .home
+        navigationManager.updateCurrentTab(0)
+        navigationManager.navigate(to: .profile(appState.userDID), in: 0)
+        return
+      }
       let mapped = MainTabSelection(tabIndex: newTab)
       if sidebarSelection.primaryTabIndex != newTab {
         sidebarSelection = mapped
@@ -1358,8 +1374,10 @@ private struct MainTabView: View {
 
   var body: some View {
     ZStack(alignment: .bottomTrailing) {
-      // Tab order matches compact visual order (Home, Notifications, Profile, Messages, Search)
-      // with role: .search last so UITabBar platter transitions never reorder across search.
+      // Compact mode keeps 4 tabs only (Home, Notifications, Messages, Search), with Profile
+      // accessed via the Feeds Start Page header and avatar menu. Regular width adds Profile
+      // alongside the sidebar library and feeds sections. Keep role: .search last so UITabBar
+      // platter transitions never reorder across search.
       TabView(selection: mainTabSelectionBinding) {
         HomeTab(
           selectedFeed: $selectedFeed,
@@ -1370,7 +1388,9 @@ private struct MainTabView: View {
 
         NotificationsTab()
 
-        MainProfileTab()
+        if isRegularSidebarLayout {
+          MainProfileTab()
+        }
 
         MessagesTab()
 
@@ -1500,7 +1520,8 @@ private struct MainDrawerContent: View {
         }
         ToolbarItem(placement: .bottomBar) {
           Button {
-            sceneContext.navigationManager.tabSelection?(3)
+            let userDID = appState.userDID
+            sceneContext.navigationManager.navigate(to: .profile(userDID), in: 0)
             isDrawerOpen = false
           } label: { Label("Profile", systemImage: "person") }
             .opacity(drawerChromeVisible ? 1 : 0)
@@ -1763,16 +1784,18 @@ private struct IPadSidebarFeedTabView: View {
               fetchType: entry.fetchType,
               feedTitle: entry.title,
               model: feedContext,
-              navigationPath: listPath
+              navigationPath: listPath,
+              onOpenQuickFilters: {
+                showingQuickFilter = true
+              }
             )
           }
           ToolbarItem(placement: .primaryAction) {
-            HomeQuickFilterToolbarButton {
-              showingQuickFilter = true
-            }
-          }
-          ToolbarItem(placement: .primaryAction) {
-            SettingsAvatarToolbarButton {
+            SettingsAvatarToolbarButton(
+              onOpenQuickFilters: {
+                showingQuickFilter = true
+              }
+            ) {
               sceneContext.presentSettings(.home)
             }
           }

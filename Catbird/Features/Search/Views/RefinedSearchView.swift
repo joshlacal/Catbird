@@ -159,6 +159,33 @@ private struct SearchHostWindowAnchor: View {
 }
 #endif
 
+/// Pure launch payload builder for opening Ask Catbird from Search, ensuring typed
+/// queries preserve `.search(query:)` context and default to prefilling the composer.
+enum AskCatbirdSearchHandoff {
+    struct Launch: Equatable, Sendable {
+        let context: CopilotContext
+        let initialPrompt: String?
+        let autoSend: Bool
+    }
+
+    static func makeLaunch(
+        query: String,
+        prefillPrompt: String? = nil,
+        autoSend: Bool = false
+    ) -> Launch {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = prefillPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPrompt = trimmedPrompt.flatMap { $0.isEmpty ? nil : $0 }
+        let contextQuery = trimmedQuery.isEmpty ? (resolvedPrompt ?? "") : trimmedQuery
+        let targetContext: CopilotContext = contextQuery.isEmpty ? .general : .search(query: contextQuery)
+        return Launch(
+            context: targetContext,
+            initialPrompt: resolvedPrompt,
+            autoSend: autoSend
+        )
+    }
+}
+
 /// A modernized search view that leverages iOS 18 features for a better search experience
 struct RefinedSearchView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -742,14 +769,21 @@ struct RefinedSearchView: View {
             && appState.ageAccess.allows(.generalContent)
     }
 
-    private func presentAskCatbirdFromSearch(prompt: String? = nil, autoSend: Bool = false) {
+    private func presentAskCatbirdFromSearch(
+        prompt: String? = nil,
+        searchQuery overrideQuery: String? = nil,
+        autoSend: Bool = false
+    ) {
         guard canUseAskCatbird else { return }
-        let query = activeSearchQuery
-        let targetContext: CopilotContext = (prompt != nil || query.isEmpty) ? .general : .search(query: query)
+        let launch = AskCatbirdSearchHandoff.makeLaunch(
+            query: overrideQuery ?? activeSearchQuery,
+            prefillPrompt: prompt,
+            autoSend: autoSend
+        )
         sceneContext.presentCopilot(
-            context: targetContext,
-            initialPrompt: prompt,
-            autoSend: autoSend,
+            context: launch.context,
+            initialPrompt: launch.initialPrompt,
+            autoSend: launch.autoSend,
             onDedicatedAction: { proposal in
                 if case .preparePostDraft(let text) = proposal {
                     sceneContext.presentPostComposer(initialText: text)
@@ -859,13 +893,13 @@ struct RefinedSearchView: View {
             Button {
                 commitSearch()
             } label: {
-                SearchSuggestionRow(systemImage: "magnifyingglass", tint: .accentColor) {
+                SearchSuggestionRow(systemImage: "magnifyingglass", tint: catbirdTheme.accentChrome) {
                     Text(
                         "Search for “\(trimmed)”",
                         comment: "Search suggestion row to submit the typed query — variable is the user's typed text"
                     )
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.accentColor)
+                    .appFont(AppTextRole.body.weight(.medium))
+                    .foregroundStyle(catbirdTheme.accentText)
                 }
             }
             .buttonStyle(.plain)
@@ -877,17 +911,16 @@ struct RefinedSearchView: View {
                 Button {
                     let query = trimmed
                     isSearchFieldFocused = false
-                    presentAskCatbirdFromSearch(prompt: query, autoSend: true)
+                    presentAskCatbirdFromSearch(prompt: query, searchQuery: query, autoSend: false)
                 } label: {
-                    SearchSuggestionRow(systemImage: "sparkles", tint: catbirdTheme.accentText) {
+                    SearchSuggestionRow(systemImage: "sparkles", tint: catbirdTheme.accentChrome) {
                         Text(
                             "Ask Catbird “\(trimmed)”",
                             comment: "Search suggestion row to ask Catbird directly about the typed query"
                         )
-                        .appFont(AppTextRole.subheadline.weight(.medium))
+                        .appFont(AppTextRole.body.weight(.medium))
                         .foregroundStyle(catbirdTheme.accentText)
                     }
-                    .frame(minHeight: ControlHeight.minHitTarget)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("search.suggestion.askCatbird")

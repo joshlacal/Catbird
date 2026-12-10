@@ -208,6 +208,17 @@ struct AskCatbirdInstructionsTests {
     #expect(device.count < cloud.count)
   }
 
+  @Test func everyRouteIdentifiesAsCatbirdNeverOfficialBlueskyAppAndHandlesTimedMutes() {
+    for route in [CopilotModelRoute.onDevice, .privateCloudCompute] {
+      let text = AskCatbirdInstructions.text(skill: .general, route: route, hasTools: true)
+      #expect(text.contains("Catbird"))
+      #expect(text.contains("official Bluesky app"))
+      #expect(text.contains("muteActor"))
+      #expect(text.contains("for 5 minutes"))
+      #expect(text.contains("auto-expire") || text.contains("indefinite"))
+    }
+  }
+
   @Test func skillsAddTheirTaskApproach() {
     for skill in CopilotTurnPlan.Skill.allCases where skill != .general {
       let text = AskCatbirdInstructions.text(skill: skill, route: .onDevice, hasTools: true)

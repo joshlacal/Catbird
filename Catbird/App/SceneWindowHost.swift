@@ -383,6 +383,13 @@ struct SceneNavigationHost<Content: View>: View {
           .environment(appStateManager)
           .environment(context)
       }
+      .sheet(isPresented: $context.showingAccountSwitcher) {
+        AccountSwitcherView()
+          .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
+          .environment(context)
+          .catbirdSheetChrome(detents: [.medium, .large])
+      }
       .modifier(
         SceneCopilotPresentationModifier(
           appState: appState,
@@ -618,7 +625,7 @@ private struct SceneCopilotPresentationModifier: ViewModifier {
       }
       .sheet(item: sheetRequestBinding) { request in
         copilotContent(for: request, isInspector: false)
-          .catbirdSheetChrome(detents: [.medium, .large])
+          .catbirdSheetChrome(detents: [.medium, .large], prefersLiquidGlass: true)
       }
       .inspector(isPresented: inspectorPresentedBinding) {
         Group {

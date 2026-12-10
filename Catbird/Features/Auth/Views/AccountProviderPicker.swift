@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The provider choices on the create-account step: each named provider and
-/// "Another Provider" as its own row on one glass card. The chosen row carries
+/// "Another Account Host" as its own row on one glass card. The chosen row carries
 /// an accent highlight that slides to the next choice.
 struct AccountProviderPicker: View {
   @Binding var selection: AccountProviderChoice
@@ -35,8 +35,8 @@ struct AccountProviderPicker: View {
       }
 
       AccountProviderRow(
-        title: Text("Another Provider", comment: "Create-account choice for typing the address of any AT Protocol account provider."),
-        detail: Text("Enter any provider’s address", comment: "Explains the Another Provider choice when creating an account."),
+        title: Text("Another Account Host", comment: "Create-account choice for typing the address of any AT Protocol account host."),
+        detail: Text("Enter the address of any personal data server", comment: "Explains the Another Account Host choice when creating an account."),
         isSelected: selection == .custom,
         highlight: highlight
       ) {

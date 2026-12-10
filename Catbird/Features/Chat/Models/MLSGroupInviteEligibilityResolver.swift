@@ -247,7 +247,8 @@ enum MLSGroupTitleHelper {
   }
 }
 
-struct MLSInviteRoutingLink {
+struct MLSInviteRoutingLink: Equatable, Hashable, Identifiable, Sendable {
+  var id: String { urlString }
   let urlString: String
   let mode: InviteLinkModeDto
   let restrictedByAllowlist: Bool
@@ -321,6 +322,29 @@ enum MLSInviteLinkDefaults {
   }
 }
 
+/// Per-recipient Bluesky DM availability state used by `MLSInviteRoutingSheet`.
+/// Distinguishes a confirmed refusal (`.closed`) from a transient check failure (`.unknown`)
+/// so a network hiccup never falsely claims the recipient's Bluesky DMs are closed.
+enum MLSInviteDMCheckStatus: Equatable, Hashable, Sendable {
+  case checking
+  case available
+  case closed
+  case unknown
+
+  init(canMessageResult: Bool?) {
+    switch canMessageResult {
+    case true: self = .available
+    case false: self = .closed
+    case nil: self = .unknown
+    }
+  }
+
+  /// Whether the UI should still offer an explicit "Send" action for this recipient.
+  var allowsDirectSendAttempt: Bool {
+    self == .available || self == .unknown
+  }
+}
+
 /// Pure routing decision for `MLSInviteRoutingSheet` (`Spec §7.1`).
 enum MLSInviteRoutingPlan: Equatable, Sendable {
   /// ≥2 scoped contacts accept Bluesky DMs: offer 1-tap Bluesky Group DM + per-contact send + share fallback.
@@ -350,6 +374,20 @@ enum MLSInviteRoutingPlan: Equatable, Sendable {
     } else {
       return .manualShareOnly(fallbackDIDs: fallback)
     }
+  }
+
+  static func make(
+    scopedDIDs: [String],
+    dmStatusByDID: [String: MLSInviteDMCheckStatus]
+  ) -> MLSInviteRoutingPlan {
+    let boolMap = dmStatusByDID.compactMapValues { status -> Bool? in
+      switch status {
+      case .available: return true
+      case .closed: return false
+      case .checking, .unknown: return nil
+      }
+    }
+    return make(scopedDIDs: scopedDIDs, canMessageByDID: boolMap)
   }
 
   var supportsBlueskyGroupDM: Bool {
@@ -397,8 +435,19 @@ final class MLSSoloGroupInviteBannerStore {
   static let shared = MLSSoloGroupInviteBannerStore()
 
   private var pendingLinksByConversationId: [String: InviteLinkInfo] = [:]
+  private var dismissedConversationIDs: Set<String> = []
 
   func store(_ link: InviteLinkInfo, for conversationId: String) {
+    dismissedConversationIDs.remove(conversationId)
+    pendingLinksByConversationId[conversationId] = link
+  }
+
+  /// Restores an active invite link for an empty group unless the user explicitly dismissed the banner.
+  func restoreIfNotDismissed(_ link: InviteLinkInfo, for conversationId: String) {
+    guard !dismissedConversationIDs.contains(conversationId),
+          pendingLinksByConversationId[conversationId] == nil else {
+      return
+    }
     pendingLinksByConversationId[conversationId] = link
   }
 
@@ -406,7 +455,12 @@ final class MLSSoloGroupInviteBannerStore {
     pendingLinksByConversationId[conversationId]
   }
 
+  func isDismissed(_ conversationId: String) -> Bool {
+    dismissedConversationIDs.contains(conversationId)
+  }
+
   func dismiss(for conversationId: String) {
     pendingLinksByConversationId.removeValue(forKey: conversationId)
+    dismissedConversationIDs.insert(conversationId)
   }
 }

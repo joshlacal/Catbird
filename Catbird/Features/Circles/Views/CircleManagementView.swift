@@ -26,6 +26,7 @@ struct CircleManagementView: View {
   @State private var isAuthorizingActivation = false
   @State private var showingRotateConfirmation = false
   @State private var showingUpgradeSheet = false
+  @State private var showingBackupSetup = false
   @State private var showingHistoryOffAddConfirmation = false
   @State private var ineligibleAddMessages: [String] = []
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
@@ -87,6 +88,27 @@ struct CircleManagementView: View {
         if let vm = viewModel {
           upgradeSheet(vm: vm)
         }
+      }
+      .sheet(isPresented: $showingBackupSetup, onDismiss: {
+        Task { await viewModel?.loadEncryptionState() }
+      }) {
+        NavigationStack {
+          LabyrinthSettingsAndRestoreView(
+            coordinator: appState.mlsCoordinator,
+            currentDeviceId: appState.resolvedMLSDeviceID()
+          )
+          .id(appState.mlsCoordinator?.accountDidHash)
+          .task {
+            if appState.mlsCoordinator == nil, appState.isMLSRuntimeAllowed {
+              _ = await appState.getOrOpenMLSCoordinator()
+            }
+          }
+          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+            showingBackupSetup = false
+          })
+        }
+        .environment(appState)
+        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
       }
       .sheet(item: $encryptedGroupPrefill) { prefill in
         NewConversationView(initialGroupPrefill: prefill)
@@ -377,11 +399,21 @@ struct CircleManagementView: View {
         .disabled(!vm.canRotateKeyNow)
         .accessibilityLabel(CircleManagementCopy.rotateKeyNow)
       }
-    } else if vm.encryptionAvailability != nil && !vm.encryptionAvailable {
+    } else if let availability = vm.encryptionAvailability, !vm.encryptionAvailable {
       Section {
-        Text(CircleManagementCopy.encryptionUnavailableHint)
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Space.sm) {
+          Text(CircleManagementCopy.availabilityHint(for: availability, flow: .upgrade))
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+
+          if availability == .notEnrolled {
+            Button(CircleManagementCopy.setupEncryptedBackupsCTA) {
+              showingBackupSetup = true
+            }
+            .buttonStyle(.catbird(.tonal, size: .sm))
+            .accessibilityIdentifier("circleManagement.setupEncryptedBackups")
+          }
+        }
       }
     } else if vm.hasIncompleteUpgrade {
       Section {

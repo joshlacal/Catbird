@@ -16,6 +16,7 @@ struct CreateCircleView: View {
   @State private var name: String = ""
   @State private var selectedMembers: [AppBskyActorDefs.ProfileViewBasic] = []
   @State private var showingMemberPicker = false
+  @State private var showingBackupSetup = false
   @State private var showingDiscardConfirmation = false
   @State private var isSubmitting = false
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
@@ -97,8 +98,8 @@ struct CreateCircleView: View {
           Text("You can also add members after the Circle is created.")
         }
 
-        if let vm = viewModel, vm.encryptionAvailability != nil {
-          if vm.encryptionAvailability == .checkFailed {
+        if let vm = viewModel, let availability = vm.encryptionAvailability {
+          if availability == .checkFailed {
             Section {
               Label(CircleManagementCopy.encryptionCheckFailed, systemImage: "exclamationmark.triangle")
                 .appFont(AppTextRole.caption)
@@ -106,9 +107,21 @@ struct CreateCircleView: View {
             }
           } else if !vm.createEncrypted {
             Section {
-              Text(CircleManagementCopy.encryptionUnavailableHint)
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(catbirdTheme.text(.secondary))
+              VStack(alignment: .leading, spacing: Space.sm) {
+                Text(CircleManagementCopy.availabilityHint(for: availability, flow: .create))
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(catbirdTheme.text(.secondary))
+
+                if availability == .notEnrolled {
+                  Button(CircleManagementCopy.setupEncryptedBackupsCTA) {
+                    showingBackupSetup = true
+                  }
+                  .buttonStyle(.catbird(.tonal, size: .sm))
+                  .accessibilityIdentifier("createCircle.setupEncryptedBackups")
+                }
+              }
+            } header: {
+              Text("Encryption")
             }
           } else {
             Section {
@@ -117,6 +130,31 @@ struct CreateCircleView: View {
                 Text("Posts and media in this Circle are encrypted so only members' devices can read them.")
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(catbirdTheme.text(.secondary))
+              }
+
+              if let failure = vm.createEligibilityFailure {
+                VStack(alignment: .leading, spacing: Space.sm) {
+                  CatbirdNotice(
+                    tone: .warning,
+                    message: Text(
+                      vm.createEligibilityDetail
+                        ?? CircleManagementCopy.eligibilityFailure(failure, flow: .create)
+                    )
+                  )
+                  HStack(spacing: Space.sm) {
+                    Button("Try Again") {
+                      Task { await vm.prepareCreate(memberDIDs: selectedMembers.map(\.did)) }
+                    }
+                    .buttonStyle(.catbird(.tonal, size: .sm))
+
+                    if vm.createEligibilityDetail != nil {
+                      Button(CircleManagementCopy.setupEncryptedBackupsCTA) {
+                        showingBackupSetup = true
+                      }
+                      .buttonStyle(.catbird(.outline, size: .sm))
+                    }
+                  }
+                }
               }
 
               ForEach(vm.createIneligible, id: \.did) { entry in
@@ -263,6 +301,29 @@ struct CreateCircleView: View {
           selection: $selectedMembers,
           disclosure: CircleManagementCopy.addMemberDisclosure
         )
+      }
+      .sheet(isPresented: $showingBackupSetup, onDismiss: {
+        Task {
+          await viewModel?.prepareCreate(memberDIDs: selectedMembers.map(\.did))
+        }
+      }) {
+        NavigationStack {
+          LabyrinthSettingsAndRestoreView(
+            coordinator: appState.mlsCoordinator,
+            currentDeviceId: appState.resolvedMLSDeviceID()
+          )
+          .id(appState.mlsCoordinator?.accountDidHash)
+          .task {
+            if appState.mlsCoordinator == nil, appState.isMLSRuntimeAllowed {
+              _ = await appState.getOrOpenMLSCoordinator()
+            }
+          }
+          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
+            showingBackupSetup = false
+          })
+        }
+        .environment(appState)
+        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
       }
       .task {
         if viewModel == nil {

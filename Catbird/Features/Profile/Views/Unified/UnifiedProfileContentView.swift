@@ -893,82 +893,153 @@ struct ProfileEmptyStateView: View {
 
 /// Inline dismissible "Similar accounts" card shown beneath FollowedByView after following
 /// an account, replacing the disruptive auto-modal ContextualSuggestedFollowsSheet.
-private struct InlineSuggestedFollowsCard: View {
+struct InlineSuggestedFollowsCard: View {
   @Environment(\.catbirdTheme) private var theme
+  @ScaledMetric(relativeTo: .caption) private var scaledColumnWidth: CGFloat = 156
+
   let actorHandle: String
   let suggestions: [AppBskyActorDefs.ProfileView]
   @Binding var path: NavigationPath
   let onSeeAll: () -> Void
   let onDismiss: () -> Void
 
+  private var columnWidth: CGFloat {
+    min(max(scaledColumnWidth, 156), 220)
+  }
+
+  static func normalizedBio(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let collapsed = raw
+      .components(separatedBy: .whitespacesAndNewlines)
+      .filter { !$0.isEmpty }
+      .joined(separator: " ")
+    return collapsed.isEmpty ? nil : collapsed
+  }
+
+  static func displayTitle(for suggestion: AppBskyActorDefs.ProfileView) -> String {
+    if let displayName = suggestion.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !displayName.isEmpty {
+      return displayName
+    }
+    return suggestion.handle.description
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        Text(
-          "Similar to @\(actorHandle)",
-          comment: "Header for inline suggested follows card after following an account — %1$@ is the handle (without @)."
-        )
-        .appFont(AppTextRole.footnote.weight(.semibold))
-        .foregroundStyle(theme.text(.secondary))
-        .lineLimit(1)
+    let displayedSuggestions = Array(suggestions.prefix(8))
+    let hasAnyBio = displayedSuggestions.contains { Self.normalizedBio($0.description) != nil }
+    let lastDID = displayedSuggestions.last?.did
 
-        Spacer(minLength: Space.xs)
+    VStack(alignment: .leading, spacing: 0) {
+      headerRow
 
-        if suggestions.count > 4 {
-          Button("See All", action: onSeeAll)
-            .appFont(AppTextRole.footnote.weight(.semibold))
-            .foregroundStyle(theme.accentText)
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-        }
+      CatbirdHairline(extent: .fullWidth)
 
-        CatbirdIconButton(
-          systemImage: "xmark",
-          label: Text("Dismiss similar accounts", comment: "Accessibility label to dismiss the inline similar accounts card."),
-          kind: .quiet,
-          size: .sm,
-          action: onDismiss
-        )
-      }
-
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: Space.sm) {
-          ForEach(suggestions.prefix(8), id: \.did) { suggestion in
-            VStack(spacing: Space.sm) {
-              Button {
-                path.append(NavigationDestination.profile(suggestion.did.didString()))
-              } label: {
-                VStack(spacing: Space.xs) {
-                  AsyncProfileImage(
-                    url: URL(string: suggestion.avatar?.uriString() ?? ""),
-                    size: AvatarSize.lg,
-                    did: suggestion.did.didString(),
-                    labels: suggestion.labels
-                  )
-                  Text(verbatim: suggestion.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? "@\(suggestion.handle)")
-                    .appFont(AppTextRole.caption.weight(.semibold))
-                    .foregroundStyle(theme.text(.primary))
-                    .lineLimit(1)
-                  Text(verbatim: "@\(suggestion.handle)")
-                    .appFont(AppTextRole.caption2)
-                    .foregroundStyle(theme.text(.secondary))
-                    .lineLimit(1)
+      ScrollView(.horizontal) {
+        HStack(alignment: .top, spacing: 0) {
+          ForEach(displayedSuggestions, id: \.did) { suggestion in
+            profileColumn(suggestion, hasAnyBio: hasAnyBio)
+              .overlay(alignment: .trailing) {
+                if suggestion.did != lastDID {
+                  CatbirdHairline(axis: .vertical)
                 }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
               }
-              .buttonStyle(.plain)
-
-              EnhancedFollowButton(profile: suggestion)
-            }
-            .padding(Space.md)
-            .frame(width: 148)
-            .catbirdCard(.panel)
           }
         }
+        .fixedSize(horizontal: false, vertical: true)
       }
+      .scrollIndicators(.hidden)
     }
-    .padding(Space.md)
-    .catbirdCard(.panel)
+    .catbirdCard(theme.isDark ? .panel : .embed, radius: .lg)
+  }
+
+  private var headerRow: some View {
+    HStack(spacing: 0) {
+      Text(
+        "Similar to @\(actorHandle)",
+        comment: "Header for inline suggested follows card after following an account — %1$@ is the handle (without @)."
+      )
+      .appFont(AppTextRole.footnote.weight(.semibold))
+      .foregroundStyle(theme.text(.secondary))
+      .lineLimit(1)
+
+      Spacer(minLength: Space.xs)
+
+      if suggestions.count > 4 {
+        Button(action: onSeeAll) {
+          Text("See All")
+            .appFont(AppTextRole.footnote.weight(.semibold))
+            .foregroundStyle(theme.accentText)
+            .padding(.horizontal, Space.sm)
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+
+      CatbirdIconButton(
+        systemImage: "xmark",
+        label: Text("Dismiss similar accounts", comment: "Accessibility label to dismiss the inline similar accounts card."),
+        kind: .quiet,
+        size: .sm,
+        action: onDismiss
+      )
+    }
+    .padding(.leading, Space.lg)
+  }
+
+  private func profileColumn(_ suggestion: AppBskyActorDefs.ProfileView, hasAnyBio: Bool) -> some View {
+    let bio = Self.normalizedBio(suggestion.description)
+
+    return VStack(spacing: Space.xs) {
+      Button {
+        path.append(NavigationDestination.profile(suggestion.did.didString()))
+      } label: {
+        VStack(spacing: Space.sm) {
+          AsyncProfileImage(
+            url: URL(string: suggestion.avatar?.uriString() ?? ""),
+            size: AvatarSize.lg,
+            did: suggestion.did.didString(),
+            labels: suggestion.labels
+          )
+
+          VStack(spacing: Space.xs) {
+            VStack(spacing: Space.hairline) {
+              Text(verbatim: Self.displayTitle(for: suggestion))
+                .appFont(AppTextRole.caption.weight(.semibold))
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(1)
+
+              Text(verbatim: "@\(suggestion.handle)")
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(theme.text(.secondary))
+                .lineLimit(1)
+            }
+
+            if hasAnyBio {
+              Text(verbatim: bio ?? " ")
+                .appFont(AppTextRole.caption2)
+                .foregroundStyle(theme.text(.secondary))
+                .multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity)
+                .opacity(bio == nil ? 0 : 1)
+                .accessibilityHidden(bio == nil)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      Spacer(minLength: 0)
+
+      EnhancedFollowButton(profile: suggestion)
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
+    .frame(width: columnWidth)
+    .frame(maxHeight: .infinity, alignment: .top)
   }
 }

@@ -11,6 +11,11 @@ import AppKit
 struct CatbirdCopilotSheet: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     let requestID: UUID?
@@ -53,7 +58,10 @@ struct CatbirdCopilotSheet: View {
     @State private var threadHydrationTask: Task<Void, Never>?
     @State private var photoLoadTask: Task<Void, Never>?
     @State private var hydratedThreadPost: AppBskyFeedDefs.PostView?
-    @State private var showingHistorySheet: Bool = false
+    @State private var splitVisibility: NavigationSplitViewVisibility = .detailOnly
+    @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
+    @State private var showingInspectorHistory: Bool = false
+    @State private var historyRefreshToken: Int = 0
     @State private var addToListTarget: AddToListTarget?
     @State private var editingSmartFilterRule: FeedFilterRule?
     @State private var exactContextConversations: [CopilotConversation] = []
@@ -104,6 +112,16 @@ struct CatbirdCopilotSheet: View {
         self.onDedicatedAction = onDedicatedAction
         self._activeContext = State(initialValue: initialConversation?.context ?? context)
         self._activeContextPreview = State(initialValue: initialConversation == nil ? contextPreview : nil)
+        let prefill = autoSend ? "" : (initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        self._prompt = State(initialValue: prefill)
+    }
+
+    private var usesLiquidGlassSheetSurface: Bool {
+        guard !isInspector, !theme.isTrueBlack, !reduceTransparency else { return false }
+        if #available(iOS 26.0, macOS 26.0, *) {
+            return true
+        }
+        return false
     }
 
     private var canExpandPostToThread: Bool {
@@ -205,256 +223,321 @@ struct CatbirdCopilotSheet: View {
     }
 
     var body: some View {
-        NavigationStack(path: $navigationPath) {
-            AskCatbirdTranscript(
-                context: activeContext,
-                contextPreview: activeContextPreview,
-                concealsContextAvatar: concealsContextAvatar,
-                allowsUnverifiedEvidenceAvatar: allowsUnverifiedEvidenceAvatar,
-                expectedAccountDID: conversationAccountDID,
-                turns: turns,
-                permittedImageCandidates: permittedImageCandidates,
-                streamingTurnID: streamingAssistantTurnID,
-                liveActivities: activeToolActivities,
-                unavailableMessage: unavailableMessage,
-                availabilityStatus: availabilityStatus,
-                onOpenSettings: openSystemSettings,
-                hasActiveError: errorMessage != nil,
-                upgradeableTurnID: upgradeableTurnID,
-                latestFollowUpSuggestions: latestFollowUpSuggestions,
-                onRetry: refreshAvailability,
-                onSuggestion: { suggestion in
-                    prompt = suggestion
-                    composerFocusRequestID &+= 1
-                },
-                onStarter: handleStarter,
-                onSource: routeSource,
-                onOpenEntity: routeEntity,
-                onReplyPost: { postView in
-                    sceneContext.presentPostComposer(parentPost: postView)
-                    if !isInspector {
-                        dismiss()
-                    }
-                },
-                onEntityError: { message in errorMessage = message },
-                onCopy: copyAnswerText,
-                onQuoteInPost: quoteAnswerInNewPost,
-                onUpgradeToPCC: { Task { await upgradeLatestTurnToPCC() } },
-                onFollowUp: { followUp in
-                    PlatformHaptics.selection()
-                    Task { await send(promptText: followUp) }
-                },
-                onExpandToThread: canExpandPostToThread ? expandActivePostToThread : nil,
-                isComposerFocused: isComposerFocused
-            ) { turn in
-                if let proposal = turn.proposal {
-                    proposalCard(proposal: proposal, targetInfo: turn.proposalTargetInfo, forTurnID: turn.id)
-                }
-            }
-            .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-            .modifier(AskCatbirdEdgeBar(edge: .top) {
-                if activeContext != .general && !turns.isEmpty {
-                    AskCatbirdPinnedContextBar(
-                        context: activeContext,
-                        canExpandToThread: canExpandPostToThread,
-                        onExpandToThread: expandActivePostToThread,
-                        onClearContext: clearContextToGeneral
-                    )
-                }
-            })
-            .modifier(AskCatbirdEdgeBar(edge: .bottom) {
-                floatingBottomChrome
-            })
-            .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))
-            .navigationTitle("Ask Catbird")
-            .platformInlineNavigationTitle()
-            .navigationDestination(for: NavigationDestination.self) { destination in
-                NavigationHandler.viewForDestination(
-                    destination,
-                    path: $navigationPath,
-                    appState: appState,
-                    selectedTab: $selectedTab
-                )
-            }
-            .toolbar {
-                if !isInspector {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    AskCatbirdRoutePicker(route: routeSelection, cloudStatus: cloudStatus, isDisabled: isResponding)
-                }
-
-                if !turns.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            startNewChat()
-                        } label: {
-                            Image(systemName: "square.and.pencil")
+        Group {
+            if isInspector {
+                NavigationStack(path: $navigationPath) {
+                    copilotConversationView
+                        .navigationDestination(isPresented: $showingInspectorHistory) {
+                            conversationListView(dismissesToDetail: true)
+                                .navigationTitle("Conversations")
+                                .platformInlineNavigationTitle()
                         }
-                        .accessibilityLabel("New Chat")
-                        .accessibilityIdentifier("ask-catbird-new-chat")
-                    }
                 }
-
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingHistorySheet = true
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                    }
-                    .accessibilityLabel("Conversation History")
-                    .accessibilityIdentifier("ask-catbird-history")
-                }
-
-                if isInspector, let onCloseInspector {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(action: onCloseInspector) {
-                            Image(systemName: "xmark")
-                        }
-                        .accessibilityLabel("Close Ask Catbird")
-                        .accessibilityIdentifier("ask-catbird-close-inspector")
+            } else {
+                NavigationSplitView(
+                    columnVisibility: $splitVisibility,
+                    preferredCompactColumn: $preferredCompactColumn
+                ) {
+                    conversationListView(dismissesToDetail: true)
+                        .navigationTitle("Conversations")
+                        .navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 340)
+                } detail: {
+                    NavigationStack(path: $navigationPath) {
+                        copilotConversationView
                     }
                 }
             }
-            .photosPicker(
-                isPresented: $showingPhotoPicker,
-                selection: $photoPickerItems,
-                maxSelectionCount: remainingPhotoPickerSlots,
-                matching: .images
-            )
-            .onChange(of: photoPickerItems) { _, newItems in
-                guard !newItems.isEmpty else { return }
-                photoPickerItems = []
-                startLoadingPickedPhotos(newItems)
-            }
-            .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
-                requestID: requestID,
-                clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
-                refreshAvailability()
-                let did = appState.userDID
-                let sessionKey = LoadedSessionKey(accountDID: did, context: context, requestID: requestID)
-                let isSameSession = loadedSessionKey == sessionKey && conversationAccountDID == did
+        }
+        .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $photoPickerItems,
+            maxSelectionCount: remainingPhotoPickerSlots,
+            matching: .images
+        )
+        .onChange(of: photoPickerItems) { _, newItems in
+            guard !newItems.isEmpty else { return }
+            photoPickerItems = []
+            startLoadingPickedPhotos(newItems)
+        }
+        .task(id: ContextIdentity(accountDID: appState.userDID, context: context,
+            requestID: requestID,
+            clientID: appState.atProtoClient.map(ObjectIdentifier.init))) {
+            refreshAvailability()
+            let did = appState.userDID
+            let sessionKey = LoadedSessionKey(accountDID: did, context: context, requestID: requestID)
+            let isSameSession = loadedSessionKey == sessionKey && conversationAccountDID == did
 
-                if !isSameSession {
-                    loadedSessionKey = sessionKey
-                    stopGeneration(restorePrompt: false, preservePartial: false)
-                    threadHydrationTask?.cancel()
-                    threadHydrationTask = nil
-                    photoLoadTask?.cancel()
-                    photoLoadTask = nil
-                    hydratedThreadPost = nil
-                    prompt = ""
-                    manuallyRemovedImageIDs = []
-                    localImages = []
-                    lastRecoveryState = nil
-                    dismissedOfferContext = nil
-                    conversationAccountDID = did
-                    routePreferenceRevision &+= 1
-                    startCloudStatusRefresh()
-                    isExecutingProposal = false
-                    exactContextConversations = []
-                    errorMessage = nil
-                    successMessage = nil
-                    undoableProposal = nil
-                    contextTrimmedNotice = nil
-
-                    let trimmedInitialPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if !seedTurns.isEmpty {
-                        activeContext = context
-                        activeContextPreview = contextPreview
-                        conversationID = UUID()
-                        turns = seedTurns
-                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                        await persistCurrentConversation()
-                        composerFocusRequestID &+= 1
-                    } else if let initialConversation, initialConversation.accountDID == did {
-                        activeContext = initialConversation.context
-                        activeContextPreview = initialConversation.context == context ? contextPreview : nil
-                        conversationID = initialConversation.id
-                        turns = initialConversation.turns
-                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                    } else if !trimmedInitialPrompt.isEmpty {
-                        activeContext = context
-                        activeContextPreview = contextPreview
-                        conversationID = UUID()
-                        turns = []
-                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                        if autoSend {
-                            await send(promptText: trimmedInitialPrompt)
-                        } else {
-                            await loadInitialConversation(for: did)
-                            prompt = trimmedInitialPrompt
-                            composerFocusRequestID &+= 1
-                        }
-                    } else {
-                        activeContext = context
-                        activeContextPreview = contextPreview
-                        conversationID = UUID()
-                        turns = []
-                        historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
-                        if activeContext != .general {
-                            await loadInitialConversation(for: did)
-                        }
-                    }
-
-                    startThreadHydrationIfNeeded(for: activeContext, accountDID: did)
-                }
-
-                if #available(iOS 26.0, macOS 26.0, *) {
-                    await appState.blueskyAgent.prewarm(client: appState.atProtoClient)
-                }
-            }
-            .onChange(of: imageModerationSnapshot) { _, _ in
-                hideImages()
-            }
-            .onDisappear {
-                cloudStatusTask?.cancel()
-                cloudStatusTask = nil
+            if !isSameSession {
+                loadedSessionKey = sessionKey
+                stopGeneration(restorePrompt: false, preservePartial: false)
                 threadHydrationTask?.cancel()
                 threadHydrationTask = nil
                 photoLoadTask?.cancel()
                 photoLoadTask = nil
+                hydratedThreadPost = nil
+                prompt = ""
+                manuallyRemovedImageIDs = []
                 localImages = []
-                imageRevealSession.hide()
-                historySession.invalidate()
-                stopGeneration(restorePrompt: false, preservePartial: false)
-            }
-            .sheet(isPresented: $showingHistorySheet) {
-                AskCatbirdHistorySheet(
-                    accountDID: conversationAccountDID,
-                    activeConversationID: turns.isEmpty ? nil : conversationID,
-                    loadSummaries: { filter in
-                        try await fetchHistorySummaries(filter: filter)
-                    },
-                    onSelect: { selectedID in
-                        Task { await openHistoryConversation(id: selectedID) }
-                    },
-                    onDelete: { deletedID in
-                        await deleteHistoryConversation(id: deletedID)
-                    },
-                    onClearAll: {
-                        await clearAllHistory()
+                lastRecoveryState = nil
+                dismissedOfferContext = nil
+                conversationAccountDID = did
+                routePreferenceRevision &+= 1
+                startCloudStatusRefresh()
+                isExecutingProposal = false
+                exactContextConversations = []
+                errorMessage = nil
+                successMessage = nil
+                undoableProposal = nil
+                contextTrimmedNotice = nil
+
+                let trimmedInitialPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !seedTurns.isEmpty {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = seedTurns
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    await persistCurrentConversation()
+                    composerFocusRequestID &+= 1
+                } else if let initialConversation, initialConversation.accountDID == did {
+                    activeContext = initialConversation.context
+                    activeContextPreview = initialConversation.context == context ? contextPreview : nil
+                    conversationID = initialConversation.id
+                    turns = initialConversation.turns
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                } else if !trimmedInitialPrompt.isEmpty {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = []
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    if autoSend {
+                        await send(promptText: trimmedInitialPrompt)
+                    } else {
+                        prompt = trimmedInitialPrompt
+                        await loadInitialConversation(for: did)
+                        // Re-apply prefill if loading prior conversation history cleared the draft field.
+                        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            prompt = trimmedInitialPrompt
+                        }
+                        composerFocusRequestID &+= 1
                     }
+                } else {
+                    activeContext = context
+                    activeContextPreview = contextPreview
+                    conversationID = UUID()
+                    turns = []
+                    historySession.activate(accountDID: did, context: activeContext, conversationID: conversationID)
+                    if activeContext != .general {
+                        await loadInitialConversation(for: did)
+                    }
+                }
+
+                startThreadHydrationIfNeeded(for: activeContext, accountDID: did)
+            }
+
+            if #available(iOS 26.0, macOS 26.0, *) {
+                await appState.blueskyAgent.prewarm(client: appState.atProtoClient)
+            }
+        }
+        .onChange(of: imageModerationSnapshot) { _, _ in
+            hideImages()
+        }
+        .onDisappear {
+            cloudStatusTask?.cancel()
+            cloudStatusTask = nil
+            threadHydrationTask?.cancel()
+            threadHydrationTask = nil
+            photoLoadTask?.cancel()
+            photoLoadTask = nil
+            localImages = []
+            imageRevealSession.hide()
+            historySession.invalidate()
+            stopGeneration(restorePrompt: false, preservePartial: false)
+        }
+        .sheet(item: $addToListTarget) { target in
+            AddToListSheet(
+                userDID: target.did,
+                userHandle: target.handle,
+                userDisplayName: target.displayName
+            )
+            .applyAppStateEnvironment(appState)
+        }
+        .sheet(item: $editingSmartFilterRule) { rule in
+            SmartFilterEditorSheet(
+                targetActorDID: rule.targetActorDID,
+                actorName: smartFilterActorName(for: rule),
+                existingRule: rule
+            )
+            .applyAppStateEnvironment(appState)
+        }
+    }
+
+    private func conversationListView(dismissesToDetail: Bool) -> some View {
+        AskCatbirdConversationListView(
+            accountDID: conversationAccountDID,
+            activeConversationID: turns.isEmpty ? nil : conversationID,
+            refreshToken: historyRefreshToken,
+            usesLiquidGlassSurface: usesLiquidGlassSheetSurface,
+            loadSummaries: { filter in
+                try await fetchHistorySummaries(filter: filter)
+            },
+            onSelect: { selectedID in
+                if dismissesToDetail {
+                    navigateToConversationDetail()
+                }
+                Task { await openHistoryConversation(id: selectedID) }
+            },
+            onNewChat: {
+                startNewChat()
+                if dismissesToDetail {
+                    navigateToConversationDetail()
+                }
+            },
+            onDelete: { deletedID in
+                await deleteHistoryConversation(id: deletedID)
+            },
+            onClearAll: {
+                await clearAllHistory()
+            }
+        )
+    }
+
+    private var isCompactHorizontalLayout: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return horizontalSizeClass == .compact
+        #endif
+    }
+
+    private func navigateToConversationDetail() {
+        if isInspector {
+            showingInspectorHistory = false
+        } else {
+            preferredCompactColumn = .detail
+            if isCompactHorizontalLayout {
+                splitVisibility = .detailOnly
+            }
+        }
+    }
+
+    private var copilotConversationView: some View {
+        AskCatbirdTranscript(
+            context: activeContext,
+            contextPreview: activeContextPreview,
+            concealsContextAvatar: concealsContextAvatar,
+            allowsUnverifiedEvidenceAvatar: allowsUnverifiedEvidenceAvatar,
+            expectedAccountDID: conversationAccountDID,
+            turns: turns,
+            permittedImageCandidates: permittedImageCandidates,
+            streamingTurnID: streamingAssistantTurnID,
+            liveActivities: activeToolActivities,
+            unavailableMessage: unavailableMessage,
+            availabilityStatus: availabilityStatus,
+            onOpenSettings: openSystemSettings,
+            hasActiveError: errorMessage != nil,
+            upgradeableTurnID: upgradeableTurnID,
+            latestFollowUpSuggestions: latestFollowUpSuggestions,
+            onRetry: refreshAvailability,
+            onSuggestion: { suggestion in
+                prompt = suggestion
+                composerFocusRequestID &+= 1
+            },
+            onStarter: handleStarter,
+            onSource: routeSource,
+            onOpenEntity: routeEntity,
+            onReplyPost: { postView in
+                sceneContext.presentPostComposer(parentPost: postView)
+                if !isInspector {
+                    dismiss()
+                }
+            },
+            onEntityError: { message in errorMessage = message },
+            onCopy: copyAnswerText,
+            onQuoteInPost: quoteAnswerInNewPost,
+            onUpgradeToPCC: { Task { await upgradeLatestTurnToPCC() } },
+            onFollowUp: { followUp in
+                PlatformHaptics.selection()
+                Task { await send(promptText: followUp) }
+            },
+            onExpandToThread: canExpandPostToThread ? expandActivePostToThread : nil,
+            isComposerFocused: isComposerFocused
+        ) { turn in
+            if let proposal = turn.proposal {
+                proposalCard(proposal: proposal, targetInfo: turn.proposalTargetInfo, forTurnID: turn.id)
+            }
+        }
+        .modifier(AskCatbirdSheetSurfaceModifier(usesLiquidGlassSurface: usesLiquidGlassSheetSurface))
+        .modifier(AskCatbirdEdgeBar(edge: .top) {
+            if activeContext != .general && !turns.isEmpty {
+                AskCatbirdPinnedContextBar(
+                    context: activeContext,
+                    canExpandToThread: canExpandPostToThread,
+                    onExpandToThread: expandActivePostToThread,
+                    onClearContext: clearContextToGeneral
                 )
             }
-            .sheet(item: $addToListTarget) { target in
-                AddToListSheet(
-                    userDID: target.did,
-                    userHandle: target.handle,
-                    userDisplayName: target.displayName
-                )
-                .applyAppStateEnvironment(appState)
+        })
+        .modifier(AskCatbirdEdgeBar(edge: .bottom) {
+            floatingBottomChrome
+        })
+        .modifier(AskCatbirdURLRouting(onOpenURL: { sceneContext.urlHandler.handle($0) }))
+        .navigationTitle("Ask Catbird")
+        .platformInlineNavigationTitle()
+        .navigationDestination(for: NavigationDestination.self) { destination in
+            NavigationHandler.viewForDestination(
+                destination,
+                path: $navigationPath,
+                appState: appState,
+                selectedTab: $selectedTab
+            )
+        }
+        .toolbar {
+            if isInspector {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        showingInspectorHistory = true
+                    } label: {
+                        Image(systemName: "sidebar.leading")
+                    }
+                    .accessibilityLabel("Conversations")
+                    .accessibilityIdentifier("ask-catbird-history")
+                }
             }
-            .sheet(item: $editingSmartFilterRule) { rule in
-                SmartFilterEditorSheet(
-                    targetActorDID: rule.targetActorDID,
-                    actorName: smartFilterActorName(for: rule),
-                    existingRule: rule
+
+            if !turns.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        startNewChat()
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("New Chat")
+                    .accessibilityIdentifier("ask-catbird-new-chat")
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                AskCatbirdOptionsMenu(
+                    route: routeSelection,
+                    cloudStatus: cloudStatus,
+                    isResponding: isResponding,
+                    canStartNewChat: !turns.isEmpty,
+                    canClearContext: activeContext != .general,
+                    onNewChat: startNewChat,
+                    onClearContext: clearContextToGeneral
                 )
-                .applyAppStateEnvironment(appState)
+            }
+
+            if isInspector, let onCloseInspector {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: onCloseInspector) {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close Ask Catbird")
+                    .accessibilityIdentifier("ask-catbird-close-inspector")
+                }
             }
         }
     }
@@ -1913,6 +1996,7 @@ struct CatbirdCopilotSheet: View {
             stopGeneration(restorePrompt: false, preservePartial: false)
         }
         await performHistory(.deleteConversation(id), identity: identity)
+        historyRefreshToken &+= 1
     }
 
     private var activeHistoryIdentity: AskCatbirdHistorySession.Identity? {
@@ -1945,6 +2029,7 @@ struct CatbirdCopilotSheet: View {
         guard let identity = activeHistoryIdentity else { return }
         stopGeneration(restorePrompt: false, preservePartial: false)
         await performHistory(.clear, identity: identity)
+        historyRefreshToken &+= 1
     }
 
     @MainActor
@@ -1985,6 +2070,7 @@ struct CatbirdCopilotSheet: View {
             updatedAt: Date()
         )
         await performHistory(.save(conversation, isMigration: false), identity: identity)
+        historyRefreshToken &+= 1
     }
 
     private func conversationTitle(for conversation: CopilotConversation) -> String {
@@ -2017,6 +2103,40 @@ enum AskCatbirdHostCallbackPolicy {
             return nil
         }
         return selected.rootURI ?? uri
+    }
+}
+
+/// Preserves native iOS/macOS 26 Liquid Glass sheet translucency in Light and Dim themes while
+/// falling back cleanly to opaque `catbirdTheme.surface(.canvas)` in True Black, Reduce Transparency,
+/// trailing inspector panes, and pre-26 OS versions.
+private struct AskCatbirdSheetSurfaceModifier: ViewModifier {
+    let usesLiquidGlassSurface: Bool
+    @Environment(\.catbirdTheme) private var theme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if usesLiquidGlassSurface {
+            content
+                .scrollContentBackground(.hidden)
+                .modifier(AskCatbirdSoftScrollEdgeModifier())
+        } else {
+            content
+                .background(theme.surface(.canvas))
+        }
+    }
+}
+
+private struct AskCatbirdSoftScrollEdgeModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 

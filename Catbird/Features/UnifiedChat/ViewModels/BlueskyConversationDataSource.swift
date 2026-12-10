@@ -339,12 +339,17 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       pendingSends.removeAll { $0.id == pendingID }
       updateMessagesFromManager()
     } else if !Task.isCancelled, pendingSends.contains(where: { $0.id == pendingID }) {
-      failPendingSend(id: pendingID)
+      let failureDetail = chatManager.errorState?.localizedDescription
+      if let failureDetail, !failureDetail.isEmpty {
+        failPendingSend(id: pendingID, reason: failureDetail)
+      } else {
+        failPendingSend(id: pendingID)
+      }
       self.error = NSError(
         domain: "ChatError",
         code: -1,
         userInfo: [
-          NSLocalizedDescriptionKey: String(
+          NSLocalizedDescriptionKey: failureDetail ?? String(
             localized: "Failed to send message",
             comment: "Error message when sending a chat message fails"
           )

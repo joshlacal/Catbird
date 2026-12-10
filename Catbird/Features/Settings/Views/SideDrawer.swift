@@ -71,10 +71,16 @@ class DrawerPanGestureRecognizer: UIPanGestureRecognizer {
 }
 
 struct DrawerPanGesture: UIGestureRecognizerRepresentable {
+  let canRecognize: Bool
+  let isOpenState: Bool
   let onChanged: (CGFloat) -> Void
   let onEnded: (CGFloat, CGFloat) -> Void
   let canOpen: () -> Bool
   let isDrawerOpen: () -> Bool
+
+  static func shouldEnableRecognizer(canRecognize: Bool, isOpenState: Bool) -> Bool {
+    canRecognize || isOpenState
+  }
 
   func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
     Coordinator(onChanged: onChanged, onEnded: onEnded, canOpen: canOpen, isDrawerOpen: isDrawerOpen)
@@ -85,16 +91,24 @@ struct DrawerPanGesture: UIGestureRecognizerRepresentable {
       target: context.coordinator,
       action: #selector(Coordinator.handlePan(_:))
     )
-    gesture.coordinator = context.coordinator
+    applyState(to: gesture, coordinator: context.coordinator)
     return gesture
   }
 
-  func updateGestureRecognizer(_ gestureRecognizer: DrawerPanGestureRecognizer, context: Context) {
-    gestureRecognizer.coordinator = context.coordinator
-    context.coordinator.onChanged = onChanged
-    context.coordinator.onEnded = onEnded
-    context.coordinator.canOpen = canOpen
-    context.coordinator.isDrawerOpen = isDrawerOpen
+  func updateUIGestureRecognizer(_ gestureRecognizer: DrawerPanGestureRecognizer, context: Context) {
+    applyState(to: gestureRecognizer, coordinator: context.coordinator)
+  }
+
+  func applyState(to gestureRecognizer: DrawerPanGestureRecognizer, coordinator: Coordinator) {
+    gestureRecognizer.coordinator = coordinator
+    coordinator.onChanged = onChanged
+    coordinator.onEnded = onEnded
+    coordinator.canOpen = canOpen
+    coordinator.isDrawerOpen = isDrawerOpen
+    let shouldEnable = Self.shouldEnableRecognizer(canRecognize: canRecognize, isOpenState: isOpenState)
+    if gestureRecognizer.isEnabled != shouldEnable {
+      gestureRecognizer.isEnabled = shouldEnable
+    }
   }
 
   class Coordinator: NSObject {
@@ -182,12 +196,16 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     self.drawer = drawer()
   }
 
+  static func allowsSwipeGesture(isEnabled: Bool, isHomeSelected: Bool, isRootView: Bool) -> Bool {
+    isEnabled && isHomeSelected && isRootView
+  }
+
   private var isOpen: Bool {
-    isEnabled && isDrawerOpen && isRootView && isHomeSelected
+    Self.allowsSwipeGesture(isEnabled: isEnabled, isHomeSelected: isHomeSelected, isRootView: isRootView) && isDrawerOpen
   }
 
   private var canOpen: Bool {
-    isEnabled && isHomeSelected && isRootView
+    Self.allowsSwipeGesture(isEnabled: isEnabled, isHomeSelected: isHomeSelected, isRootView: isRootView)
   }
 
   /// Progress of the drawer from closed (0) to fully open (1), accounting for
@@ -261,6 +279,8 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       .animation(isDragging ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: isOpen)
       .gesture(
         DrawerPanGesture(
+          canRecognize: canOpen,
+          isOpenState: isOpen,
           onChanged: { translation in
             if !isDrawerOpen && !canOpen {
               return
@@ -326,6 +346,15 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
     .ignoresSafeArea()
       .onChange(of: isEnabled) { _, enabled in
         if !enabled {
+          dragOffset = 0
+          isDragging = false
+          if isDrawerOpen {
+            isDrawerOpen = false
+          }
+        }
+      }
+      .onChange(of: isHomeSelected) { _, homeSelected in
+        if !homeSelected {
           dragOffset = 0
           isDragging = false
           if isDrawerOpen {
