@@ -186,6 +186,21 @@ jobs:
           echo "Using destination: $destination"
           printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
 
+          # The inline reply UI tests type into the composer. On a fresh
+          # simulator the first software keyboard loads its prediction and
+          # QuickPath models while the editor takes focus, and the app stops
+          # answering accessibility snapshots long enough to fail the first
+          # UI test. Boot the simulator now and turn those keyboard features
+          # off, so the tests start on a settled keyboard.
+          xcrun simctl bootstatus "$simulator_id" -b
+          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+          done
+
           # Keep the application's entitlements and ad-hoc signing: disabling
           # signing changes simulator keychain/App Group behavior. This needs
           # no signing certificate or provisioning-profile secret.
