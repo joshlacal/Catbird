@@ -106,18 +106,28 @@ final class FeedManager {
         cursor: String? = nil,
         limit: Int = 50
     ) async throws -> ([AppBskyFeedDefs.FeedViewPost], String?) {
+        if let trendId = ClusterTrendItem.parseTrendFeedURI(generatorUri.uriString()) {
+            let result = try await LiveCatbirdIntelligenceService.fetchClusterTrendFeedPosts(
+                client: client,
+                trendId: trendId,
+                cursor: cursor,
+                limit: limit
+            )
+            return (result.posts, result.cursor)
+        }
+
         let params = AppBskyFeedGetFeed.Parameters(
             feed: generatorUri,
             limit: limit,
             cursor: cursor
         )
-        
+
         let (responseCode, response) = try await client.app.bsky.feed.getFeed(input: params)
-        
+
         guard responseCode == 200, let response = response else {
             throw FeedError.requestFailed(statusCode: responseCode)
         }
-        
+
         return (response.feed, response.cursor)
     }
     

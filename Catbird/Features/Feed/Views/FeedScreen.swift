@@ -40,6 +40,10 @@ struct FeedScreen: View {
     ))
   }
 
+  private var isClusterTrendFeed: Bool {
+    ClusterTrendItem.isClusterTrendFeedURI(uri)
+  }
+
   private var hasOverflowMenuItems: Bool {
     metadata.generator != nil || onShowInHome != nil || CopilotAvailability.isAvailable
   }
@@ -63,13 +67,15 @@ struct FeedScreen: View {
     .navigationTitle(metadata.resolvedTitle)
     .modifier(FeedScreenTitleDisplayMode())
     .toolbar {
-      ToolbarItem(placement: .primaryAction) {
-        FeedLibraryButton(
-          uri: uri,
-          displayName: metadata.resolvedTitle,
-          presentation: .toolbar,
-          showsEducation: true
-        )
+      if !isClusterTrendFeed {
+        ToolbarItem(placement: .primaryAction) {
+          FeedLibraryButton(
+            uri: uri,
+            displayName: metadata.resolvedTitle,
+            presentation: .toolbar,
+            showsEducation: true
+          )
+        }
       }
       ToolbarItem(placement: .primaryAction) {
         Button {
@@ -234,6 +240,20 @@ struct FeedScreen: View {
 
   private func loadGenerator() async {
     guard !metadata.isLoading else { return }
+    if let trendId = ClusterTrendItem.parseTrendFeedURI(uri.uriString()) {
+      metadata.error = nil
+      guard metadata.initialTitle == nil, let client = appState.atProtoClient else { return }
+      metadata.isLoading = true
+      defer { metadata.isLoading = false }
+      let service = LiveCatbirdIntelligenceService(appState: appState, client: client)
+      if let output = try? await service.getClusterTrendFeed(trendId: trendId, limit: 1, cursor: nil),
+         let trend = output.trend {
+        let desc = TrendingTopicPresentation.description(for: trend)
+        metadata.applyClusterTrendPlaceholder(title: trend.resolvedDisplayName, description: desc)
+        _ = appState.seedClusterTrendFeedPlaceholder(for: trend)
+      }
+      return
+    }
     metadata.isLoading = true
     metadata.error = nil
     let likeGenerationBeforeFetch = metadata.likeMutationGeneration
@@ -288,6 +308,8 @@ private final class FeedScreenMetadata {
   var generator: AppBskyFeedDefs.GeneratorView?
   let initialTitle: String?
   let initialDescription: String?
+  var clusterTrendTitle: String?
+  var clusterTrendDescription: String?
   var isLoading = false
   var error: String?
 
@@ -317,6 +339,9 @@ private final class FeedScreenMetadata {
     if let name = Self.trimmedNonEmpty(generator?.displayName) {
       return name
     }
+    if let clusterTrendTitle {
+      return clusterTrendTitle
+    }
     if let initialTitle {
       return initialTitle
     }
@@ -324,7 +349,12 @@ private final class FeedScreenMetadata {
   }
 
   var resolvedDescription: String? {
-    Self.trimmedNonEmpty(generator?.description) ?? initialDescription
+    Self.trimmedNonEmpty(generator?.description) ?? clusterTrendDescription ?? initialDescription
+  }
+
+  func applyClusterTrendPlaceholder(title: String, description: String?) {
+    clusterTrendTitle = Self.trimmedNonEmpty(title)
+    clusterTrendDescription = Self.trimmedNonEmpty(description)
   }
 
   var isTrendingFeed: Bool {

@@ -456,9 +456,13 @@ final class FeedModel: StateInvalidationSubscriber {
 
     // Resolve whether a custom feed's generator accepts feedback. A fresh cached
     // answer applies immediately; otherwise it stays unknown until the network answers.
+    // Gateway-routed localized cluster trend feeds (`did:web:intel.catbird.blue/app.bsky.feed.generator/trend-*`)
+    // are not public Bluesky feed generators, so skip `getFeedGenerator`.
     if case .feed(let generatorUri) = fetch {
       let feedURI = generatorUri.uriString()
-      if let cached = appState.feedGeneratorInfoCache.info(for: feedURI) {
+      if ClusterTrendItem.parseTrendFeedURI(feedURI) != nil {
+        generatorInteractionInfo = nil
+      } else if let cached = appState.feedGeneratorInfoCache.info(for: feedURI) {
         if generatorInteractionInfo != cached {
           generatorInteractionInfo = cached
         }
