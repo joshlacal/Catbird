@@ -77,10 +77,16 @@ enum WebFetchURLPolicy {
     return false
   }
 
+  /// Looks up every address a host name resolves to.
+  typealias AddressResolver = @Sendable (String) async throws -> [ResolvedAddress]
+
   /// Resolves the host and rejects it when any returned address is not public.
-  static func validateResolvedAddresses(of url: URL) async throws {
+  static func validateResolvedAddresses(
+    of url: URL,
+    resolver: AddressResolver = { try await WebFetchURLPolicy.systemResolve($0) }
+  ) async throws {
     guard let host = url.host(percentEncoded: false) else { throw Rejection.invalidURL }
-    let addresses = try await resolve(host)
+    let addresses = try await resolver(host)
     guard !addresses.isEmpty else { throw Rejection.unresolvableHost }
     for address in addresses {
       switch address {
@@ -90,9 +96,19 @@ enum WebFetchURLPolicy {
     }
   }
 
+  /// Judges an address string as reported by `URLSessionTaskTransactionMetrics.remoteAddress`
+  /// (an IPv4 or IPv6 literal, possibly with a `%zone` suffix). Anything that does not parse
+  /// as an address is treated as blocked.
+  static func isBlockedAddressString(_ address: String) -> Bool {
+    let host = address.split(separator: "%").first.map(String.init) ?? address
+    if let v6 = IPv6Address(host) { return isBlocked(ipv6: v6) }
+    if let v4 = IPv4Address(host) { return isBlocked(ipv4: v4) }
+    return true
+  }
+
   // MARK: - Address classification
 
-  struct IPv4Address: Equatable {
+  struct IPv4Address: Equatable, Sendable {
     let bytes: [UInt8]
 
     /// Accepts every form `inet_aton` accepts (including shorthand, octal and hex)
@@ -109,7 +125,7 @@ enum WebFetchURLPolicy {
     init(bytes: [UInt8]) { self.bytes = bytes }
   }
 
-  struct IPv6Address: Equatable {
+  struct IPv6Address: Equatable, Sendable {
     let bytes: [UInt8]
 
     init?(_ string: String) {
@@ -122,7 +138,7 @@ enum WebFetchURLPolicy {
     init(bytes: [UInt8]) { self.bytes = bytes }
   }
 
-  enum ResolvedAddress {
+  enum ResolvedAddress: Sendable {
     case v4(IPv4Address)
     case v6(IPv6Address)
   }
@@ -155,6 +171,8 @@ enum WebFetchURLPolicy {
       return isBlocked(ipv4: IPv4Address(bytes: Array(b[12..<16])))
     }
     if b[0..<12].allSatisfy({ $0 == 0 }) { return true }
+    // SIIT IPv4-translated (::ffff:0:a.b.c.d).
+    if b[0..<8].allSatisfy({ $0 == 0 }) && b[8] == 0xFF && b[9] == 0xFF && b[10] == 0 && b[11] == 0 { return true }
     if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4..<12].allSatisfy({ $0 == 0 }) {
       return isBlocked(ipv4: IPv4Address(bytes: Array(b[12..<16])))
     }
@@ -172,7 +190,7 @@ enum WebFetchURLPolicy {
 
   // MARK: - Resolution
 
-  private static func resolve(_ host: String) async throws -> [ResolvedAddress] {
+  static func systemResolve(_ host: String) async throws -> [ResolvedAddress] {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
         var hints = addrinfo()
