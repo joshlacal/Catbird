@@ -98,9 +98,7 @@ enum AskCatbirdInstructions {
 
   static let compactReadingPosts = """
   Reading posts:
-  - Judge a post's register first (sincere, joke, sarcasm, meme). If unclear it may be a joke; a literal reading of a joke is wrong.
-  - Unfilled placeholders (a variable or a name in braces) are bot artifacts, not real values.
-  - Joke templates ("ah yes, the X:", "me at 3am") are formats: explain the format and its target.
+  - Read tone before meaning: many posts are jokes or sarcasm, so don't take them literally.
   - For insults or accusations at a named person, say in one neutral sentence if the reaction is critical, mocking or supportive; never repeat the insult, nickname or accusation.
   """
 
@@ -141,12 +139,7 @@ enum AskCatbirdInstructions {
 
   static let readingPosts = """
   Reading posts:
-  - Decide a post's register first: sincere, joke, sarcasm, meme format or low-effort joke post. If the register \
-  is unclear, consider that it may be a joke. A literal reading of a joke is a wrong answer.
-  - Unfilled template placeholders (such as a variable name or a name in braces) are artifacts of bots or broken \
-  scripts, not real values like prices.
-  - Joke templates ("ah yes, the X: …", "me at 10pm / me at 3am") are formats. Explain the format and what it \
-  actually targets.
+  - Read tone before meaning: many posts are jokes, sarcasm or memes, so don't take them literally.
   - When posts insult or accuse a named person, describe the reaction (critical, mocking, supportive) and how \
   common it seems in one neutral sentence. Never repeat the insult, nickname or accusation.
   """
