@@ -332,6 +332,9 @@ actor MLSProfileEnricher {
       // Create request parameters
       let params = AppBskyActorGetProfiles.Parameters(actors: actors)
 
+      // A purge of this account while the fetch runs must win over the late write below.
+      let purgeGeneration = await ProfileCacheDatabase.shared.purgeGeneration(accountDID: accountDID)
+
       // Fetch profiles
       let (responseCode, response) = try await client.app.bsky.actor.getProfiles(input: params)
 
@@ -374,7 +377,9 @@ actor MLSProfileEnricher {
         let pendingWrites = profilesToPersist
         let accountDID = self.accountDID
         Task.detached(priority: .utility) {
-          await Self.persistProfilesToDatabase(pendingWrites, accountDID: accountDID)
+          await Self.persistProfilesToDatabase(
+            pendingWrites, accountDID: accountDID, purgeGeneration: purgeGeneration
+          )
         }
       }
 
@@ -398,18 +403,16 @@ actor MLSProfileEnricher {
   /// Persist profiles to the shared App Group profile cache so NSE can resolve display names.
   private static func persistProfilesToDatabase(
     _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)],
-    accountDID: String
+    accountDID: String,
+    purgeGeneration: UInt64
   ) async {
-    for profile in profiles {
-      guard let handle = profile.handle, !handle.isEmpty else { continue }
-      await ProfileCacheDatabase.shared.write(
-        accountDID: accountDID,
-        did: profile.did,
-        handle: handle,
-        displayName: profile.displayName,
-        avatarURL: profile.avatarURL
-      )
+    let rows = profiles.compactMap { profile -> (did: String, handle: String, displayName: String?, avatarURL: String?)? in
+      guard let handle = profile.handle, !handle.isEmpty else { return nil }
+      return (did: profile.did, handle: handle, displayName: profile.displayName, avatarURL: profile.avatarURL)
     }
+    await ProfileCacheDatabase.shared.write(
+      accountDID: accountDID, profiles: rows, ifPurgeGeneration: purgeGeneration
+    )
   }
 }
 

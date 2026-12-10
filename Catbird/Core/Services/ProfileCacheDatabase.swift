@@ -19,6 +19,10 @@ actor ProfileCacheDatabase {
   private let logger = Logger(subsystem: "blue.catbird", category: "ProfileCache")
   private var dbPool: DatabasePool?
   private let databaseURL: URL?
+  /// Bumped by `clear(accountDID:)`. A writer that fetched profiles before a
+  /// purge passes the generation it saw, and its late write is dropped, so a
+  /// purged account's contacts are not re-created.
+  private var purgeGenerations: [String: UInt64] = [:]
 
   init(databaseURL: URL? = nil) {
     self.databaseURL = databaseURL
@@ -102,11 +106,24 @@ actor ProfileCacheDatabase {
     await write(accountDID: accountDID, profiles: [(did: did, handle: handle, displayName: displayName, avatarURL: avatarURL)])
   }
 
+  /// The current purge generation for `accountDID`; capture it before a fetch
+  /// whose results are written later.
+  func purgeGeneration(accountDID: String) -> UInt64 {
+    purgeGenerations[accountDID, default: 0]
+  }
+
+  /// Writes `profiles` for `accountDID`. When `ifPurgeGeneration` is set and
+  /// the account was purged since that generation was read, nothing is written.
   func write(
     accountDID: String,
-    profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)]
+    profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)],
+    ifPurgeGeneration expectedGeneration: UInt64? = nil
   ) async {
     guard !accountDID.isEmpty, !profiles.isEmpty else { return }
+    if let expectedGeneration, expectedGeneration != purgeGeneration(accountDID: accountDID) {
+      logger.debug("Dropped a profile cache write that started before the account was purged")
+      return
+    }
     do {
       let pool = try getPool()
       let now = Date()
@@ -152,6 +169,7 @@ actor ProfileCacheDatabase {
   /// the deleted rows do not linger in the sidecar. Other accounts' rows stay.
   func clear(accountDID: String) async {
     guard !accountDID.isEmpty else { return }
+    purgeGenerations[accountDID, default: 0] &+= 1
     do {
       let pool = try getPool()
       try await pool.write { db in

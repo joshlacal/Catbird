@@ -940,7 +940,7 @@ final class AppStateManager {
       }
       authenticatedStates.removeValue(forKey: currentUserDID)
       accessOrder.removeAll { $0 == currentUserDID }
-      await AccountLocalDataPurger.purge(accountDID: currentUserDID)
+      await AccountLocalDataPurger.purge(accountDID: currentUserDID, scope: .allLocalData)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
@@ -972,6 +972,8 @@ final class AppStateManager {
   /// drop it from the cache, and clear its widget data, labeler definitions and the Spotlight
   /// index and App Intents stores, which would otherwise show it under the next account. Nest stops
   /// delivery when it rejects the session, and SignedOutPushSuppression hides its pushes until then.
+  /// The account stays listed and can sign back in, so only rebuildable caches are purged: its
+  /// Ask Catbird history stays on the device.
   private func retireSessionEndedAccount(_ did: String) async {
     logger.info("Retiring an account whose session ended, before another account signs in")
     SignedOutPushSuppression.recordSessionEndedAccount(did, in: pushPresenceDefaults)
@@ -980,7 +982,7 @@ final class AppStateManager {
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
-    await AccountLocalDataPurger.purge(accountDID: did)
+    await AccountLocalDataPurger.purge(accountDID: did, scope: .rebuildableCachesOnly)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
@@ -1575,7 +1577,7 @@ final class AppStateManager {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await AccountLocalDataPurger.purge(accountDID: userDID)
+    await AccountLocalDataPurger.purge(accountDID: userDID, scope: .allLocalData)
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.
