@@ -885,14 +885,37 @@ struct MLSOrdinaryConversationDetailView: View {
   private var headerTitle: String {
     MLSConversationDisplayTitle.resolve(
       storedTitle: groupTitle,
-      participants: headerParticipants,
+      participants: titleParticipants,
       currentUserDID: appState.userDID
     ) ?? String(localized: "Encrypted Chat", comment: "Fallback navigation title for an unnamed MLS encrypted chat")
   }
 
+  /// The people the title counts: the current member roster once it has loaded, so someone
+  /// who left is not counted, and the people seen in loaded messages before then.
+  private var titleParticipants: [MLSParticipantViewModel] {
+    guard !memberDIDs.isEmpty else { return headerParticipants }
+    var seen = Set<String>()
+    var dids: [String] = []
+    for raw in memberDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(raw)
+      let candidate = root.isEmpty ? raw : root
+      guard !candidate.isEmpty,
+            !MLSCredentialBinding.isSameAccount(candidate, as: appState.userDID),
+            seen.insert(candidate).inserted else {
+        continue
+      }
+      dids.append(candidate)
+    }
+    return participantModels(for: dids)
+  }
+
   /// Participants other than this account, with whatever profile data has loaded.
   private var headerParticipants: [MLSParticipantViewModel] {
-    nonSelfParticipantDIDs.map { did in
+    participantModels(for: nonSelfParticipantDIDs)
+  }
+
+  private func participantModels(for dids: [String]) -> [MLSParticipantViewModel] {
+    dids.map { did in
       let profile = dataSource?.enrichedProfilesSnapshot[MLSProfileEnricher.canonicalDID(did)]
       return MLSParticipantViewModel(
         id: did,

@@ -74,10 +74,11 @@ struct MacOSMLSOrdinaryConversationView: View {
     participants(from: dataSource?.participantDIDs ?? [])
   }
 
-  /// Everyone else in the chat, members who have not written yet included; the title
-  /// uses this so a one-on-one chat can name the other person before they reply.
+  /// The people the title counts: the current member roster once it has loaded, so a
+  /// one-on-one chat names the other person before they reply and someone who left is not
+  /// counted, and the people seen in loaded messages before then.
   private var titleParticipants: [MLSParticipantViewModel] {
-    participants(from: memberDIDs + (dataSource?.participantDIDs ?? []))
+    participants(from: memberDIDs.isEmpty ? (dataSource?.participantDIDs ?? []) : memberDIDs)
   }
 
   private func participants(from rawDIDs: [String]) -> [MLSParticipantViewModel] {
