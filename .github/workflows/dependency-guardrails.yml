@@ -1,0 +1,53 @@
+name: Dependency Guardrails
+
+# Cheap Linux checks on Swift package changes (no Xcode, no macOS runner):
+#   1. No dependency may track a mutable branch, except the explicit
+#      allowlist in scripts/check_branch_pins.py.
+#   2. The Open Source Licenses catalog must list every shipped package at
+#      the version and URL in Package.resolved. The full license-text check
+#      runs in iOS Keychain Tests, which already resolves the packages.
+
+on:
+  pull_request:
+    paths:
+      - "**/Package.resolved"
+      - "**/Package.swift"
+      - "Catbird.xcodeproj/project.pbxproj"
+      - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
+      - "scripts/check_branch_pins.py"
+      - "scripts/generate_open_source_licenses.py"
+      - ".github/workflows/dependency-guardrails.yml"
+  push:
+    branches: [main, staging]
+    paths:
+      - "**/Package.resolved"
+      - "**/Package.swift"
+      - "Catbird.xcodeproj/project.pbxproj"
+      - "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift"
+      - "scripts/check_branch_pins.py"
+      - "scripts/generate_open_source_licenses.py"
+      - ".github/workflows/dependency-guardrails.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: dependency-guardrails-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Reject mutable branch pins
+        run: python3 scripts/check_branch_pins.py
+
+      - name: Check the license catalog against Package.resolved
+        run: python3 scripts/generate_open_source_licenses.py --check-metadata

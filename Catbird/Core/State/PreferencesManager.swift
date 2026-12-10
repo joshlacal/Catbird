@@ -1071,7 +1071,9 @@ final class PreferencesManager {
         progressGuide = AppBskyActorDefs.BskyAppProgressGuide(guide: guide)
       }
 
-      let nuxItems = prefsToSync.nuxStates.map { nux -> AppBskyActorDefs.Nux in
+      var nuxItems = prefsToSync.nuxStates.compactMap { nux -> AppBskyActorDefs.Nux? in
+        // Timed mute end dates are owned by `TimedMuteManager`; the server's copy is kept below.
+        guard !TimedMuteRecordCodec.isTimedMuteRecordID(nux.id) else { return nil }
         var expiresAtDate: ATProtocolDate?
         if let expires = nux.expiresAt {
           let dateFormatter = ISO8601DateFormatter()
@@ -1084,6 +1086,13 @@ final class PreferencesManager {
           data: nux.data,
           expiresAt: expiresAtDate
         )
+      }
+      for item in items {
+        if case .bskyAppStatePref(let value) = item {
+          nuxItems.append(contentsOf: (value.nuxs ?? []).filter {
+            TimedMuteRecordCodec.isTimedMuteRecordID($0.id)
+          })
+        }
       }
 
       allPrefItems.append(
@@ -1323,6 +1332,21 @@ final class PreferencesManager {
     }
   }
 
+  /// Reads the account's app-state NUX records from the server, passes them to `transform`, and
+  /// writes the returned list. Returning `nil` leaves the server's list unchanged.
+  @MainActor
+  func exchangeAppStateNuxs(
+    expectedAccountDID: String,
+    transform: @escaping ([AppBskyActorDefs.Nux]) throws -> [AppBskyActorDefs.Nux]?
+  ) async throws {
+    try await updateSpecificPreferences(
+      preferenceType: "appStateNuxs",
+      expectedAccountDID: expectedAccountDID
+    ) { (current: [AppBskyActorDefs.Nux]?) -> [AppBskyActorDefs.Nux]? in
+      try transform(current ?? [])
+    }
+  }
+
   /// Updates specific preferences with server-first approach for better safety
   @MainActor
   func updateSpecificPreferences<T>(
@@ -1416,6 +1440,10 @@ final class PreferencesManager {
         existingValue = [value] as? T
       case ("verification", .verificationPrefs(let value)):
         existingValue = [value] as? T
+      case ("appStateNuxs", .bskyAppStatePref(let value)):
+        if T.self == [AppBskyActorDefs.Nux].self {
+          existingValue = (value.nuxs ?? []) as? T
+        }
       default:
         break
       }
@@ -1512,6 +1540,21 @@ final class PreferencesManager {
         guard let values = updatedValue as? [AppBskyActorDefs.VerificationPrefs] else { throw PreferencesManagerError.invalidData }
         allPrefs.removeAll { if case .verificationPrefs = $0 { return true }; return false }
         if let value = values.first { newPref = .verificationPrefs(value) }
+      case "appStateNuxs":
+        guard let nuxs = updatedValue as? [AppBskyActorDefs.Nux] else { throw PreferencesManagerError.invalidData }
+        var existing: AppBskyActorDefs.BskyAppStatePref?
+        for item in allPrefs {
+          if case .bskyAppStatePref(let value) = item { existing = value }
+        }
+        allPrefs.removeAll { if case .bskyAppStatePref = $0 { return true }; return false }
+        newPref = .bskyAppStatePref(
+          AppBskyActorDefs.BskyAppStatePref(
+            activeProgressGuide: existing?.activeProgressGuide,
+            isBetaUser: existing?.isBetaUser,
+            queuedNudges: existing?.queuedNudges,
+            nuxs: nuxs.isEmpty ? nil : nuxs,
+            extraFields: existing?.extraFields ?? [:]
+          ))
 
       default:
         throw PreferencesManagerError.invalidData
@@ -1636,6 +1679,12 @@ final class PreferencesManager {
       case "verification":
         localPrefs.verificationPrefs = (updatedValue as? [AppBskyActorDefs.VerificationPrefs])?.first
         localPrefs.hideVerificationBadges = localPrefs.verificationPrefs?.hideBadges ?? false
+      case "appStateNuxs":
+        if let nuxs = updatedValue as? [AppBskyActorDefs.Nux] {
+          localPrefs.nuxStates = nuxs.map {
+            NuxState(id: $0.id, completed: $0.completed, data: $0.data, expiresAt: $0.expiresAt?.date)
+          }
+        }
 
       default:
         break

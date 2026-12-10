@@ -121,16 +121,19 @@ enum PostOptionsMenuBuilder {
 
     var moderation: [UIMenuElement] = []
     if !postState.isOwnPost {
-      moderation.append(UIAction.postOption(
-        String(localized: "Mute User", comment: "Post options menu item to mute the post's author"),
-        systemImage: "speaker.slash"
-      ) {
-        if DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions) {
-          postState.showMuteUserConfirmation = true
-        } else {
-          Task { await contextMenuViewModel.muteUser() }
+      moderation.append(UIMenu(
+        title: String(localized: "Mute User", comment: "Post options menu item to mute the post's author"),
+        image: UIImage(systemName: "speaker.slash"),
+        children: TimedMuteDuration.allCases.map { duration in
+          UIAction.postOption(duration.menuTitle, systemImage: duration.systemImage) {
+            postState.requestMuteUser(
+              duration,
+              confirm: DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions),
+              using: contextMenuViewModel
+            )
+          }
         }
-      })
+      ))
       moderation.append(UIAction.postOption(
         String(localized: "Block User", comment: "Post options menu item to block the post's author"),
         systemImage: "exclamationmark.octagon",
@@ -141,16 +144,19 @@ enum PostOptionsMenuBuilder {
     }
 
     if case .public = visibilityContext {
-      moderation.append(UIAction.postOption(
-        String(localized: "Mute Thread", comment: "Post options menu item to mute notifications from this thread"),
-        systemImage: "bubble.left.and.bubble.right.fill"
-      ) {
-        if DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions) {
-          postState.showMuteThreadConfirmation = true
-        } else {
-          Task { await contextMenuViewModel.muteThread() }
+      moderation.append(UIMenu(
+        title: String(localized: "Mute Thread", comment: "Post options menu item to mute notifications from this thread"),
+        image: UIImage(systemName: "bubble.left.and.bubble.right.fill"),
+        children: TimedMuteDuration.allCases.map { duration in
+          UIAction.postOption(duration.menuTitle, systemImage: duration.systemImage) {
+            postState.requestMuteThread(
+              duration,
+              confirm: DestructiveActionConfirmation.shouldConfirm(isEnabled: appState.appSettings.confirmBeforeActions),
+              using: contextMenuViewModel
+            )
+          }
         }
-      })
+      ))
     }
 
     if !postState.isOwnPost {

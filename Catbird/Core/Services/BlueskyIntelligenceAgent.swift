@@ -327,7 +327,6 @@ actor BlueskyIntelligenceAgent {
                         guard #available(iOS 27.0, macOS 27.0, *) else {
                             throw CopilotCloudUnavailableError(reason: CopilotCloudAvailability.operatingSystemRequirement)
                         }
-                        var didAutoRetryOnDeviceThisTurn = false
                         let cloudDeltaTracker = TurnDeltaTracker()
                         do {
                             try await runCloudTurn(
@@ -349,67 +348,27 @@ actor BlueskyIntelligenceAgent {
                                 throw CancellationError()
                             }
                             let mappedError = CopilotCloudTurnError.mapGenerationError(error) ?? error
-                            // Strictly max 1 per-turn automatic on-device retry ONLY when PCC hits
-                            // a guardrail/refusal block. Never modifies persisted route preference.
-                            if let cloudError = mappedError as? CopilotCloudTurnError,
-                               cloudError == .safetyBlocked,
-                               !didAutoRetryOnDeviceThisTurn {
-                                didAutoRetryOnDeviceThisTurn = true
-                                let fallbackLocalModel: SystemLanguageModel?
-                                if let turnHooks {
-                                    guard turnHooks.onDeviceAvailable else {
-                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceUnavailable)
-                                    }
-                                    fallbackLocalModel = nil
-                                } else {
-                                    guard let prepared = prepareModel() else {
-                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceUnavailable)
-                                    }
-                                    fallbackLocalModel = prepared
-                                }
-                                try turnGeneration.check(generation)
-                                let carryover = await cloudDeltaTracker.buildFallbackCarryover()
-                                logger.info(
-                                    "PCC safety filter triggered (midStream=\(carryover.hadEmittedDelta, privacy: .public), carriedEvidence=\(carryover.evidence.count, privacy: .public)); retrying on device"
-                                )
-                                continuation.yield(.responseReset)
-                                continuation.yield(.route(.onDevice))
-                                let fallbackActivityID = UUID()
-                                continuation.yield(.toolActivity(.pccSafetyFallbackStarted(id: fallbackActivityID)))
-                                do {
-                                    try await runOnDeviceTurn(
-                                        model: fallbackLocalModel,
-                                        client: client,
-                                        accountDID: accountDID,
-                                        prompt: prompt,
-                                        context: context,
-                                        history: history,
-                                        selectedImageIDs: normalizedImageIDs,
-                                        localImages: localImages,
-                                        imageAuthorization: imageAuthorization,
-                                        filtersSnapshot: filtersSnapshot,
-                                        continuation: continuation,
-                                        generation: generation,
-                                        fallbackActivityID: fallbackActivityID,
-                                        fallbackCarryover: carryover
-                                    )
-                                } catch {
-                                    if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
-                                        throw CancellationError()
-                                    }
-                                    if CopilotCloudTurnError.isSafetyError(error) {
-                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceSafetyBlocked)
-                                    }
-                                    if CopilotCloudTurnError.isContextLimitError(error) {
-                                        throw CopilotCloudTurnError.safetyBlockedRetryFailed(.onDeviceContextLimitExceeded)
-                                    }
-                                    throw CopilotCloudTurnError.safetyBlockedRetryFailed(
-                                        .onDeviceFailed(error.localizedDescription)
-                                    )
-                                }
-                            } else {
+                            // A safety block earns exactly one retry on the same Private Cloud
+                            // Compute model with narrowed evidence. This is the only place a retry
+                            // starts, and the retry below never re-enters it, so it cannot loop.
+                            // The on-device model is not a fallback: its input filter is stricter.
+                            guard let cloudError = mappedError as? CopilotCloudTurnError, cloudError == .safetyBlocked else {
                                 throw mappedError
                             }
+                            try await retryWithNarrowedEvidence(
+                                after: cloudDeltaTracker,
+                                client: client,
+                                accountDID: accountDID,
+                                prompt: prompt,
+                                context: context,
+                                history: history,
+                                selectedImageIDs: normalizedImageIDs,
+                                localImages: localImages,
+                                imageAuthorization: imageAuthorization,
+                                filtersSnapshot: filtersSnapshot,
+                                continuation: continuation,
+                                generation: generation
+                            )
                         }
                     } else {
                         try turnGeneration.check(generation)
@@ -463,6 +422,81 @@ actor BlueskyIntelligenceAgent {
         }
     }
 
+    /// The cloud quota error, when the limit is already reached.
+    @available(iOS 27.0, macOS 27.0, *)
+    private func cloudQuotaLimitError() -> CopilotCloudTurnError? {
+        if let turnHooks {
+            if case .limitReached(let resetDate)? = turnHooks.cloudQuota?() {
+                return .quotaReached(resetDate: resetDate)
+            }
+            return nil
+        }
+        let usage = PrivateCloudComputeLanguageModel().quotaUsage
+        return usage.isLimitReached ? .quotaReached(resetDate: usage.resetDate) : nil
+    }
+
+    /// Runs the single retry after a Private Cloud Compute safety block: the same cloud
+    /// model, with only trend descriptions, non-post evidence and widely shared posts.
+    /// Throws `safetyBlockedAfterNarrowing` when there is nothing left to retry with
+    /// or the retry is blocked too, and never retries once the quota is spent.
+    @available(iOS 27.0, macOS 27.0, *)
+    private func retryWithNarrowedEvidence(
+        after failedTracker: TurnDeltaTracker,
+        client: ATProtoClient,
+        accountDID: String,
+        prompt: String,
+        context: CopilotContext,
+        history: [CopilotStoredTurn],
+        selectedImageIDs: [String],
+        localImages: [CGImage],
+        imageAuthorization: CopilotImageAuthorization,
+        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
+        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+        generation: UInt64
+    ) async throws {
+        try turnGeneration.check(generation)
+        let narrowed = await failedTracker.buildNarrowedCarryover()
+        guard narrowed.canRetry else {
+            logger.info("PCC safety filter triggered; no post evidence to narrow, ending turn")
+            // No narrowed retry ran, so the error must not claim one did.
+            throw CopilotCloudTurnError.safetyBlocked
+        }
+        if let quotaError = cloudQuotaLimitError() { throw quotaError }
+        logger.info(
+            "PCC safety filter triggered; retrying on PCC with keptPosts=\(narrowed.keptPostCount, privacy: .public) droppedPosts=\(narrowed.droppedPostCount, privacy: .public)"
+        )
+        continuation.yield(.responseReset)
+        let activityID = UUID()
+        continuation.yield(.toolActivity(.pccNarrowedRetryStarted(id: activityID)))
+        do {
+            try await runCloudTurn(
+                client: client,
+                accountDID: accountDID,
+                prompt: prompt,
+                context: context,
+                history: history,
+                selectedImageIDs: selectedImageIDs,
+                localImages: localImages,
+                imageAuthorization: imageAuthorization,
+                filtersSnapshot: filtersSnapshot,
+                continuation: continuation,
+                deltaTracker: TurnDeltaTracker(),
+                generation: generation,
+                narrowed: narrowed,
+                narrowedActivityID: activityID
+            )
+        } catch {
+            if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
+                throw CancellationError()
+            }
+            let mapped = CopilotCloudTurnError.mapGenerationError(error) ?? error
+            if let cloudError = mapped as? CopilotCloudTurnError, cloudError == .safetyBlocked {
+                throw CopilotCloudTurnError.safetyBlockedAfterNarrowing
+            }
+            throw mapped
+        }
+    }
+
     @available(iOS 27.0, macOS 27.0, *)
     private func runCloudTurn(
         client: ATProtoClient,
@@ -476,7 +510,9 @@ actor BlueskyIntelligenceAgent {
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
-        generation: UInt64
+        generation: UInt64,
+        narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
+        narrowedActivityID: UUID? = nil
     ) async throws {
         if let injectedCloudRuntime = turnHooks?.cloudRuntime {
             try turnGeneration.check(generation)
@@ -496,7 +532,9 @@ actor BlueskyIntelligenceAgent {
                 filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
                 deltaTracker: deltaTracker,
-                generation: generation
+                generation: generation,
+                narrowed: narrowed,
+                narrowedActivityID: narrowedActivityID
             )
             return
         }
@@ -527,7 +565,9 @@ actor BlueskyIntelligenceAgent {
                 filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
                 deltaTracker: deltaTracker,
-                generation: generation
+                generation: generation,
+                narrowed: narrowed,
+                narrowedActivityID: narrowedActivityID
             )
         } catch {
             if let mapped = CopilotCloudTurnError.mapGenerationError(error) {
@@ -554,7 +594,9 @@ actor BlueskyIntelligenceAgent {
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
-        generation: UInt64
+        generation: UInt64,
+        narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
+        narrowedActivityID: UUID? = nil
     ) async throws {
         try turnGeneration.check(generation)
         // Query the cloud model's real window first so tool limits, read budgets,
@@ -571,12 +613,16 @@ actor BlueskyIntelligenceAgent {
 
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-        let plan = CopilotTurnPlan.make(
+        let fullPlan = CopilotTurnPlan.make(
             prompt: prompt,
             context: context,
             route: .privateCloudCompute,
             contextSize: contextSize
         )
+        // The narrowed retry may not call tools that return raw, unnarrowed post lists.
+        let plan = narrowed == nil
+            ? fullPlan
+            : fullPlan.restrictingTools(to: AskCatbirdEvidenceNarrowing.retryToolKinds)
         let budget = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: contextSize)
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
@@ -584,6 +630,14 @@ actor BlueskyIntelligenceAgent {
         let entityRegistry = AskCatbirdEntityRegistry(postRefs: postRefs)
         entityRegistry.seed(from: context)
         entityRegistry.seed(fromHistory: history)
+        if let narrowed {
+            entityRegistry.seed(entities: narrowed.entities)
+            for source in narrowed.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
+            for evidence in narrowed.evidence {
+                await sourceCollector.recordEvidence(evidence)
+                for source in evidence.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
+            }
+        }
         await deltaTracker.attach(sourceCollector: sourceCollector, entityRegistry: entityRegistry, postRefs: postRefs)
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
@@ -603,7 +657,11 @@ actor BlueskyIntelligenceAgent {
                     return try await tokenizerModel.tokenCount(for: Prompt(text))
                 }
                 return text.utf8.count
-            }
+            },
+            // A retry after a safety block reads only widely shared posts, whatever the skill.
+            evidenceMode: narrowed == nil
+                ? AskCatbirdEvidenceSelector.mode(for: plan, context: context)
+                : .discussion
         )
 
         let retrievedEvidence: [CopilotEvidence]
@@ -614,12 +672,16 @@ actor BlueskyIntelligenceAgent {
             }
             let material = try await turnHooks.read(client, context)
             try turnGeneration.check(generation)
-            retrievedEvidence = material.evidence
+            retrievedEvidence = Self.mergeCarryoverEvidence(carryover: narrowed?.evidence ?? [], fresh: material.evidence)
             for evidence in material.evidence {
                 await sourceCollector.recordEvidence(evidence)
                 for source in evidence.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
             }
             if let proposal = material.proposal { _ = await proposalSink.record(proposal) }
+        } else if let narrowed, !narrowed.evidence.isEmpty {
+            // The first attempt already gathered this turn's evidence; reading it again
+            // would only spend quota and bring back the posts that were left out.
+            retrievedEvidence = narrowed.evidence
         } else {
             retrievedEvidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
         }
@@ -665,7 +727,7 @@ actor BlueskyIntelligenceAgent {
                     switch level {
                     case .tools:
                         sessionTools = turnTools
-                        instructionsText = toolInstructionsText
+                        instructionsText = turnTools.isEmpty ? plainInstructionsText : toolInstructionsText
                     case .noTools:
                         sessionTools = []
                         instructionsText = plainInstructionsText
@@ -708,11 +770,12 @@ actor BlueskyIntelligenceAgent {
         )
         try turnGeneration.check(generation)
 
+        let modelPrompt = narrowed == nil ? prompt : prompt + "\n\n" + AskCatbirdEvidenceNarrowing.retryPromptNote
         var countedInputs: [String: CopilotTurnInput] = [:]
         func input(_ content: CopilotPromptContent, _ images: CopilotPreparedImages) -> CopilotTurnInput {
             let evidence = content.evidence + (images.evidence.map { [$0] } ?? [])
             let text = Self.formatContextualPrompt(
-                context: content.context, history: content.history, prompt: prompt, evidence: evidence
+                context: content.context, history: content.history, prompt: modelPrompt, evidence: evidence
             )
             let inputKey = "\(images.attachmentKey)|\(text)"
             if let existing = countedInputs[inputKey] { return existing }
@@ -781,6 +844,7 @@ actor BlueskyIntelligenceAgent {
             continuation: continuation,
             deltaTracker: deltaTracker,
             generation: generation,
+            narrowedActivityID: narrowedActivityID,
             validateImageAccess: {
                 if fullInput.hasRemoteImages {
                     try await imageAuthorization.require(
@@ -875,7 +939,8 @@ actor BlueskyIntelligenceAgent {
                     return try await model.tokenCount(for: Prompt(text))
                 }
                 return text.utf8.count
-            }
+            },
+            evidenceMode: AskCatbirdEvidenceSelector.mode(for: plan, context: context)
         )
         let freshEvidence: [CopilotEvidence]
         if let turnHooks {
@@ -1109,6 +1174,7 @@ actor BlueskyIntelligenceAgent {
         deltaTracker: TurnDeltaTracker? = nil,
         generation: UInt64,
         fallbackActivityID: UUID? = nil,
+        narrowedActivityID: UUID? = nil,
         validateImageAccess: @Sendable () async throws -> Void = {}
     ) async throws {
         try turnGeneration.check(generation)
@@ -1199,6 +1265,9 @@ actor BlueskyIntelligenceAgent {
         try turnGeneration.check(generation)
         if let fallbackActivityID {
             continuation.yield(.toolActivity(.pccSafetyFallbackCompleted(id: fallbackActivityID)))
+        }
+        if let narrowedActivityID {
+            continuation.yield(.toolActivity(.pccNarrowedRetryCompleted(id: narrowedActivityID)))
         }
         continuation.yield(.completed)
     }
@@ -2521,6 +2590,17 @@ private actor TurnDeltaTracker {
         }
     }
 
+    func buildNarrowedCarryover() async -> AskCatbirdEvidenceNarrowing.Result {
+        let registry = entityRegistry
+        let refs = postRefs
+        return AskCatbirdEvidenceNarrowing.narrow(
+            evidence: await sourceCollector?.allEvidence() ?? [],
+            sources: await sourceCollector?.allSources() ?? [],
+            entities: registry?.allEntities() ?? [],
+            expand: { registry?.expandJSON($0) ?? refs?.expandJSON($0) ?? $0 }
+        )
+    }
+
     func buildFallbackCarryover() async -> PCCFallbackCarryover {
         let rawEvidence = await sourceCollector?.allEvidence() ?? []
         let rawSources = await sourceCollector?.allSources() ?? []
@@ -2633,6 +2713,8 @@ struct ToolContext: @unchecked Sendable {
     let onActivity: (@Sendable (CopilotToolActivity) async -> Void)?
     let filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?
     let tokenCounter: @Sendable (String) async throws -> Int
+    /// How read tools choose among fetched posts; `literal` keeps today's behavior.
+    let evidenceMode: AskCatbirdEvidenceSelector.Mode
 
     init(client: ATProtoClient, logger: Logger, accountDID: String = "",
          sourceCollector: TurnSourceCollector? = nil,
@@ -2643,7 +2725,8 @@ struct ToolContext: @unchecked Sendable {
          entityRegistry: AskCatbirdEntityRegistry? = nil,
          onActivity: (@Sendable (CopilotToolActivity) async -> Void)? = nil,
          filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)? = nil,
-         tokenCounter: @escaping @Sendable (String) async throws -> Int = { $0.utf8.count }) {
+         tokenCounter: @escaping @Sendable (String) async throws -> Int = { $0.utf8.count },
+         evidenceMode: AskCatbirdEvidenceSelector.Mode = .literal) {
         self.client = client
         self.logger = logger
         self.accountDID = accountDID
@@ -2656,6 +2739,7 @@ struct ToolContext: @unchecked Sendable {
         self.onActivity = onActivity
         self.filtersSnapshot = filtersSnapshot
         self.tokenCounter = tokenCounter
+        self.evidenceMode = evidenceMode
     }
 
     /// A post URI from a tool argument: a short post id, AT URI or bsky.app link.
@@ -3253,20 +3337,37 @@ private struct PostSearchTool: Tool {
         guard (200 ... 299).contains(code), let posts = output?.posts, !posts.isEmpty else {
             throw BlueskyAgentError.emptyResult("post search")
         }
-        let filtered = AskCatbirdSearchPostFilter.filterVisibleSearchPosts(posts, limit: limit)
-        guard !filtered.posts.isEmpty else {
-            let emptyPayload = AskCatbirdPersonalToolSupport.sourceJSONObject([
+        let discussion = context.evidenceMode == .discussion
+        // Discussion mode ranks every fetched candidate; literal mode keeps today's cut.
+        // A search the model scoped to one author or to the newest posts keeps the order and
+        // reach it asked for: only zero-engagement replies are dropped, and the cap applies.
+        let keepsRequestedOrder = arguments.sort == "latest" || author != nil
+        let filtered = AskCatbirdSearchPostFilter.filterVisibleSearchPosts(
+            posts, limit: discussion ? fetchLimit : limit
+        )
+        let selection = AskCatbirdEvidenceSelector.select(
+            filtered.posts, mode: context.evidenceMode, limit: limit,
+            preservingOrder: keepsRequestedOrder
+        )
+        guard !selection.posts.isEmpty else {
+            var emptyObject: [String: Any] = [
                 "posts": [],
                 "filteredCount": filtered.filteredCount,
                 "coverage": "No visible posts matched this search after applying mute and safety filters."
-            ])
+            ]
+            if let omitted = selection.omitted {
+                emptyObject["omitted"] = [
+                    "count": omitted.count, "replies": omitted.replies, "note": omitted.note
+                ] as [String: Any]
+            }
+            let emptyPayload = AskCatbirdPersonalToolSupport.sourceJSONObject(emptyObject)
             return ToolContext.ToolReadOutcome(
                 emptyPayload,
                 completedLabel: "No visible posts found",
                 itemCount: 0
             )
         }
-        let slice = filtered.posts
+        let slice = selection.posts
         for post in slice {
             _ = context.entityRegistry?.register(post: post)
             await context.recordSource(
@@ -3277,7 +3378,9 @@ private struct PostSearchTool: Tool {
 
         let count = slice.count
         return ToolContext.ToolReadOutcome(
-            AskCatbirdToolPostFormatter.list(slice, refs: context.postRefs, sanitizeSensitiveLanguage: true),
+            AskCatbirdToolPostFormatter.list(
+                slice, refs: context.postRefs, sanitizeSensitiveLanguage: true, omitted: selection.omitted
+            ),
             completedLabel: "Found \(count) \(count == 1 ? "post" : "posts")",
             itemCount: count
         )
@@ -3479,6 +3582,9 @@ struct ProposeActionTool: Tool {
 
         @Guide(description: "Optional actor scope for addMutedWord: all or exclude-following.")
         let mutedWordActorTarget: String?
+
+        @Guide(description: "Optional length for muteActor, muteThread or addMutedWord, only when the user asked for the mute to end, such as 1 hour, 3 days or 2 weeks. Omit for a mute that lasts until the user removes it.")
+        let muteDuration: String?
     }
 
     func call(arguments: Arguments) async throws -> String {
@@ -3496,7 +3602,12 @@ struct ProposeActionTool: Tool {
             guard let built = buildMutedWordProposal(arguments: arguments) else {
                 return "Unable to propose muted word: word must appear in the current request (2-100 chars) with valid targets."
             }
-            return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+            return await recordProposal(
+                built.proposal,
+                targetInfo: built.targetInfo,
+                actionName: action,
+                muteDuration: arguments.muteDuration
+            )
         }
 
         // Row 3 or `.contextOnly`: ignore any targetRef / secondaryTargetRef and bind strictly to attached context.
@@ -3517,21 +3628,54 @@ struct ProposeActionTool: Tool {
                 return "Unable to propose action: invalid action '\(action)' or incompatible context."
             }
             let targetInfo = attachedTargetInfo(for: proposal)
-            return await recordProposal(proposal, targetInfo: targetInfo, actionName: action)
+            return await recordProposal(
+                proposal,
+                targetInfo: targetInfo,
+                actionName: action,
+                muteDuration: arguments.muteDuration
+            )
         }
 
         // Row 1 & Row 2: `.discoveredAllowed` with strict AskCatbirdEntityRegistry provenance + pinnedTargetHandle fence.
         guard let built = buildDiscoveredProposal(action: action, arguments: arguments) else {
             return "Unable to propose action: target did not match verified Bluesky results or requested handle."
         }
-        return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+        return await recordProposal(
+            built.proposal,
+            targetInfo: built.targetInfo,
+            actionName: action,
+            muteDuration: arguments.muteDuration
+        )
     }
 
     private func recordProposal(
         _ proposal: CopilotProposal,
         targetInfo: CopilotProposalTargetInfo?,
-        actionName: String
+        actionName: String,
+        muteDuration: String?
     ) async -> String {
+        var proposal = proposal
+        switch proposal {
+        case .muteActor, .muteThread, .addMutedWord(_, _, _, _):
+            var excludedText: String?
+            if case .addMutedWord(let value, _, _, _) = proposal {
+                excludedText = value
+            }
+            switch TimedMuteRequestResolver.resolve(
+                prompt: userPrompt,
+                excluding: excludedText,
+                modelDuration: muteDuration
+            ) {
+            case .untilUnmuted:
+                proposal = proposal.withMuteExpiry(nil)
+            case .interval(let interval):
+                proposal = proposal.withMuteExpiry(Date().addingTimeInterval(interval))
+            case .ambiguous:
+                return "The request names more than one length for the mute. No proposal was created; ask the user which length they want."
+            }
+        default:
+            break
+        }
         let recorded = await sink.record(proposal, targetInfo: targetInfo)
         if recorded {
             return "Action '\(actionName)' proposed for user confirmation."
@@ -3818,7 +3962,7 @@ struct ProposeActionTool: Tool {
 
     private func attachedTargetInfo(for proposal: CopilotProposal) -> CopilotProposalTargetInfo? {
         switch proposal {
-        case .followActor(let did), .unfollowActor(let did), .muteActor(let did), .unmuteActor(let did),
+        case .followActor(let did), .unfollowActor(let did), .muteActor(let did, _), .unmuteActor(let did),
              .blockActor(let did), .unblockActor(let did), .reportActor(let did), .addActorToList(let did):
             if let entity = entityRegistry?.entity(forID: did) {
                 return makeTargetInfo(entity: entity, origin: .attachedContext)
@@ -3853,7 +3997,7 @@ struct ProposeActionTool: Tool {
             }
             return CopilotProposalTargetInfo(targetID: uri, displayName: "Post", origin: .attachedContext)
 
-        case .muteThread(let uri), .unmuteThread(let uri):
+        case .muteThread(let uri, _), .unmuteThread(let uri):
             return CopilotProposalTargetInfo(targetID: uri, displayName: "Thread", origin: .attachedContext)
 
         case .saveFeed(let uri), .unsaveFeed(let uri), .pinFeed(let uri), .unpinFeed(let uri):

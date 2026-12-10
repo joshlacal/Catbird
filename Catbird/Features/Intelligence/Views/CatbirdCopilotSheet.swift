@@ -150,6 +150,12 @@ struct CatbirdCopilotSheet: View {
         return CopilotRoutePreference().resolvedRoute(for: conversationAccountDID, cloudStatus: cloudStatus)
     }
 
+    /// Whether the quota notice is on screen, so error actions do not repeat its controls.
+    private var isQuotaNoticeVisible: Bool {
+        guard effectiveRoute == .privateCloudCompute, let cloudStatus else { return false }
+        return cloudStatus.quota != .available
+    }
+
     private var routeSelection: Binding<CopilotModelRoute> {
         Binding(
             get: { effectiveRoute },
@@ -584,19 +590,33 @@ struct CatbirdCopilotSheet: View {
                     actions: {
                         if let recovery = lastRecoveryState, recovery.canRetry {
                             HStack(spacing: Space.sm) {
-                                Button("Try Again") {
-                                    Task {
-                                        await send(
-                                            promptText: recovery.submittedPrompt,
-                                            overrideImageIDs: recovery.selectedImageIDs.isEmpty ? nil : recovery.selectedImageIDs
-                                        )
+                                // A quota error would only repeat on the same route.
+                                if !recovery.isQuotaReached {
+                                    Button("Try Again") {
+                                        Task {
+                                            await send(
+                                                promptText: recovery.submittedPrompt,
+                                                overrideImageIDs: recovery.selectedImageIDs.isEmpty ? nil : recovery.selectedImageIDs
+                                            )
+                                        }
                                     }
+                                    .buttonStyle(.catbird(.tonal, size: .sm))
+                                    .disabled(isResponding)
                                 }
-                                .buttonStyle(.catbird(.tonal, size: .sm))
-                                .disabled(isResponding)
+
+                                // The quota notice below already offers this when it is showing.
+                                if recovery.isQuotaReached, cloudStatus?.canRequestMoreQuota == true,
+                                   !isQuotaNoticeVisible {
+                                    Button("Request More") {
+                                        CopilotCloudStatus.showLimitIncreaseSuggestion()
+                                        Task { await refreshCloudStatus() }
+                                    }
+                                    .buttonStyle(.catbird(.quiet, size: .sm))
+                                    .disabled(isResponding)
+                                }
 
                                 if recovery.canRetryOnDevice {
-                                    Button("Retry On Device") {
+                                    Button(recovery.isQuotaReached ? "Continue On Device" : "Retry On Device") {
                                         Task {
                                             await send(
                                                 promptText: recovery.submittedPrompt,
@@ -614,7 +634,7 @@ struct CatbirdCopilotSheet: View {
                 )
             }
 
-            if effectiveRoute == .privateCloudCompute, let cloudStatus, cloudStatus.quota != .available {
+            if isQuotaNoticeVisible, let cloudStatus {
                 AskCatbirdQuotaNotice(
                     quota: cloudStatus.quota,
                     canRequestMore: cloudStatus.canRequestMoreQuota,

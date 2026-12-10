@@ -36,6 +36,8 @@ import SwiftUI
   var showBlockConfirmation = false
   var showMuteUserConfirmation = false
   var showMuteThreadConfirmation = false
+  /// The length of the mute waiting on the user's confirmation.
+  var pendingMuteDuration: TimedMuteDuration = .indefinite
   var isShowingCopilot = false
   var copilotContextToPresent: CopilotContext?
   var pendingDedicatedProposal: CopilotProposal?
@@ -65,6 +67,43 @@ import SwiftUI
     self.pendingDedicatedProposal = nil
     self.revealedMutedPreview = nil
     self.revealedModerationFilter = nil
+    self.pendingMuteDuration = .indefinite
+  }
+
+  /// Mutes the author for `duration`, first asking when `confirm` is true.
+  @MainActor
+  func requestMuteUser(
+    _ duration: TimedMuteDuration, confirm: Bool, using contextMenuViewModel: PostContextMenuViewModel
+  ) {
+    if confirm {
+      pendingMuteDuration = duration
+      showMuteUserConfirmation = true
+    } else {
+      Task { await contextMenuViewModel.muteUser(duration: duration) }
+    }
+  }
+
+  /// Mutes the thread for `duration`, first asking when `confirm` is true.
+  @MainActor
+  func requestMuteThread(
+    _ duration: TimedMuteDuration, confirm: Bool, using contextMenuViewModel: PostContextMenuViewModel
+  ) {
+    if confirm {
+      pendingMuteDuration = duration
+      showMuteThreadConfirmation = true
+    } else {
+      Task { await contextMenuViewModel.muteThread(duration: duration) }
+    }
+  }
+
+  /// The question asked before muting the author for `pendingMuteDuration`.
+  func muteUserConfirmationMessage(handle: String) -> String {
+    pendingMuteDuration.accountMuteConfirmation(handle: handle)
+  }
+
+  /// The question asked before muting the thread for `pendingMuteDuration`.
+  var muteThreadConfirmationMessage: String {
+    pendingMuteDuration.threadMuteConfirmation
   }
 
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
@@ -948,15 +987,21 @@ private struct PostContentLayout: View {
       
       // Only show mute/block for other users' posts
       if !postState.isOwnPost {
-        Button(action: {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteUserConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteUser() }
+        Menu {
+          ForEach(TimedMuteDuration.allCases) { duration in
+            Button {
+              postState.requestMuteUser(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(
+                  isEnabled: appState.appSettings.confirmBeforeActions
+                ),
+                using: contextMenuViewModel
+              )
+            } label: {
+              Label(duration.menuTitle, systemImage: duration.systemImage)
+            }
           }
-        }) {
+        } label: {
           Label("Mute User", systemImage: "speaker.slash")
         }
 
@@ -968,15 +1013,21 @@ private struct PostContentLayout: View {
       }
 
       if case .public = visibilityContext {
-        Button(action: {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteThreadConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteThread() }
+        Menu {
+          ForEach(TimedMuteDuration.allCases) { duration in
+            Button {
+              postState.requestMuteThread(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(
+                  isEnabled: appState.appSettings.confirmBeforeActions
+                ),
+                using: contextMenuViewModel
+              )
+            } label: {
+              Label(duration.menuTitle, systemImage: duration.systemImage)
+            }
           }
-        }) {
+        } label: {
           Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")
         }
       }

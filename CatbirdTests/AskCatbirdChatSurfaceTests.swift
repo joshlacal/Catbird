@@ -287,7 +287,7 @@ struct AskCatbirdChatSurfaceTests {
     #expect(pccImageFailure.canRetryOnDevice)
     #expect(pccImageFailure.selectedImageIDs == ["image-1", "image-2"])
 
-    // Guardrail auto-retry failure already ran on-device, so Retry On Device must be omitted.
+    // A failure that already ran on-device must not offer Retry On Device again.
     let guardrailExhausted = CopilotTurnRecoveryHelper.recoveryState(
       submittedPrompt: "Explain this post",
       attemptedRoute: .privateCloudCompute,
@@ -296,6 +296,26 @@ struct AskCatbirdChatSurfaceTests {
     )
     #expect(guardrailExhausted.canRetry)
     #expect(!guardrailExhausted.canRetryOnDevice)
+    #expect(!guardrailExhausted.isQuotaReached)
+
+    // After the narrowed PCC retry is blocked too, the manual on-device button stays available.
+    let narrowingExhausted = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "What are people saying?",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.safetyBlockedAfterNarrowing,
+      selectedImageIDs: []
+    )
+    #expect(narrowingExhausted.canRetryOnDevice)
+    #expect(!narrowingExhausted.isQuotaReached)
+
+    let quotaReached = CopilotTurnRecoveryHelper.recoveryState(
+      submittedPrompt: "What are people saying?",
+      attemptedRoute: .privateCloudCompute,
+      error: CopilotCloudTurnError.quotaReached(resetDate: nil),
+      selectedImageIDs: []
+    )
+    #expect(quotaReached.isQuotaReached)
+    #expect(quotaReached.canRetryOnDevice)
   }
 
   @Test("Composite moderation source falls back from mismatched reply host source to hydrated thread root source")

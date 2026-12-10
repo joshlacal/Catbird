@@ -194,21 +194,38 @@ actor TileResourceLoader {
     return verifiedData
   }
 
-  private static func defaultFetchBlob(from url: URL, maxBlobBytes: Int) async throws -> Data {
-    let (data, response) = try await URLSession.shared.data(from: url)
-    guard let httpResponse = response as? HTTPURLResponse else {
-      throw TileResourceError.fetchFailed(statusCode: -1)
+  /// The PDS is chosen by the tile's author, so blob fetches are untrusted: HTTPS only, every
+  /// hop checked by name and resolved address, the connected peer checked again, and the body
+  /// streamed against `maxBlobBytes` so an oversized or endless response is never buffered.
+  static func blobFetchPolicy(maxBlobBytes: Int) -> HardenedFetchPolicy {
+    HardenedFetchPolicy(
+      allowedSchemes: ["https"],
+      maximumRedirects: 3,
+      maximumBytes: maxBlobBytes,
+      oversizeBehavior: .fail,
+      totalTimeout: 120
+    )
+  }
+
+  static func defaultFetchBlob(
+    from url: URL,
+    maxBlobBytes: Int,
+    using fetcher: HardenedURLFetcher = .shared
+  ) async throws -> Data {
+    do {
+      return try await fetcher.fetch(url, policy: blobFetchPolicy(maxBlobBytes: maxBlobBytes)).data
+    } catch let error as HardenedFetchError {
+      switch error {
+      case .rejected, .tooManyRedirects:
+        throw TileResourceError.invalidURL
+      case .httpStatus(let status):
+        throw TileResourceError.fetchFailed(statusCode: status)
+      case .tooLarge(let limit):
+        throw TileResourceError.blobTooLarge(size: limit + 1, limit: limit)
+      case .unsupportedContent, .timedOut, .network:
+        throw TileResourceError.fetchFailed(statusCode: -1)
+      }
     }
-    guard (200...299).contains(httpResponse.statusCode) else {
-      throw TileResourceError.fetchFailed(statusCode: httpResponse.statusCode)
-    }
-    if httpResponse.expectedContentLength > 0, httpResponse.expectedContentLength > Int64(maxBlobBytes) {
-      throw TileResourceError.blobTooLarge(size: Int(clamping: httpResponse.expectedContentLength), limit: maxBlobBytes)
-    }
-    guard data.count <= maxBlobBytes else {
-      throw TileResourceError.blobTooLarge(size: data.count, limit: maxBlobBytes)
-    }
-    return data
   }
 
   private func storeInMemoryCache(_ data: Data, forCID cid: String) {

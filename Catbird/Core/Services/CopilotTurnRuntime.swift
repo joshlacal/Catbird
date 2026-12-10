@@ -172,6 +172,8 @@ struct CopilotTurnHooks: Sendable {
   let read: @Sendable (ATProtoClient, CopilotContext) async throws -> Material
   let loadImage: @Sendable (URL) async throws -> CGImage
   let onToolContext: (@Sendable (ToolContext) async throws -> Void)?
+  /// Reports the cloud quota where no real model exists to ask.
+  let cloudQuota: (@Sendable () -> CopilotCloudStatus.Quota)?
 
   init(
     runtime: CopilotTurnRuntime,
@@ -179,7 +181,8 @@ struct CopilotTurnHooks: Sendable {
     onDeviceAvailable: Bool = true,
     read: @escaping @Sendable (ATProtoClient, CopilotContext) async throws -> Material,
     loadImage: @escaping @Sendable (URL) async throws -> CGImage,
-    onToolContext: (@Sendable (ToolContext) async throws -> Void)? = nil
+    onToolContext: (@Sendable (ToolContext) async throws -> Void)? = nil,
+    cloudQuota: (@Sendable () -> CopilotCloudStatus.Quota)? = nil
   ) {
     self.runtime = runtime
     self.cloudRuntime = cloudRuntime
@@ -187,6 +190,7 @@ struct CopilotTurnHooks: Sendable {
     self.read = read
     self.loadImage = loadImage
     self.onToolContext = onToolContext
+    self.cloudQuota = cloudQuota
   }
 }
 #endif

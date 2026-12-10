@@ -1702,6 +1702,10 @@ private extension CatbirdApp {
     if newPhase == .active && oldPhase != .active {
       // An encrypted-chat draft can pass its expiry while the app is suspended.
       ChatDraftHandoff.sweepStoredDraftsInBackground()
+      // Timed mutes can end while the app is suspended.
+      if let timedMutes = AppStateManager.shared.lifecycle.appState?.timedMuteManager {
+        Task { @MainActor in await timedMutes.handleForeground() }
+      }
     }
     let sceneTransitionToken = MLSSceneTransitionTracker.recordTransition(to: newPhase)
     #if os(iOS)

@@ -32,6 +32,21 @@ enum ChatComposerGlass {
     }
   }
 
+  /// Centres `glass` in `container` with the thread reply prompt's side margins
+  /// and width cap (`FloatingBarMetrics`), so the chat's bar and the thread's
+  /// "Write your reply" bar are the same width on every screen.
+  static func horizontalConstraints(for glass: UIView, in container: UIView) -> [NSLayoutConstraint] {
+    let margin = FloatingBarMetrics.sideMargin
+    let fill = glass.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -(margin + margin))
+    fill.priority = .required - 1
+    return [
+      glass.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      glass.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: margin),
+      glass.widthAnchor.constraint(lessThanOrEqualToConstant: FloatingBarMetrics.maximumWidth),
+      fill
+    ]
+  }
+
   /// A capsule while the composer is one line tall; a continuous rounded
   /// rectangle (`Radius.xl`) once it grows.
   static func applyCornerRadius(to view: UIView) {

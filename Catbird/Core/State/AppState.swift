@@ -376,6 +376,9 @@ final class AppState {
     /// Graph manager - handles social graph operations
     @ObservationIgnored var graphManager: GraphManager
 
+    /// Lifts this account's timed account and thread mutes once they end.
+    @ObservationIgnored let timedMuteManager: TimedMuteManager
+
     /// Resolves blocked-author DIDs to profiles for the blocking UX (Task 4 UI).
     /// Recreated alongside `graphManager` at every point the client is (re)established
     /// so its cache never straddles two different `ATProtoClient` instances or accounts.
@@ -828,6 +831,7 @@ final class AppState {
 
         // Initialize graph manager with authenticated client
         graphManager = GraphManager(atProtoClient: client)
+        timedMuteManager = TimedMuteManager(accountDID: userDID)
 
         // Initialize list manager with authenticated client
         listManager = ListManager(client: client, appState: nil)
@@ -850,6 +854,7 @@ final class AppState {
         // Initialize blocked-author identity hydrator now that `self` is fully
         // initialized (its fetcher closure captures `self` weakly).
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
+        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
 
         // Set up circular references after initialization
         postManager.updateAppState(self)
@@ -928,6 +933,7 @@ final class AppState {
         }
         accountServiceWork.suspend()
         ageAccess.suspend()
+        timedMuteManager.deactivate()
         feedFeedbackManager.discardPending()
         trendingTopicMediaStore.invalidateForSuspension()
         settingsUpdateDebounceTimer?.invalidate()
@@ -1105,6 +1111,33 @@ final class AppState {
         try await retirement.value
     }
 
+    /// Connects timed mutes to this account's preferences and social graph.
+    @MainActor
+    private func makeTimedMuteEnvironment() -> TimedMuteManager.Environment {
+        let accountDID = userDID
+        return TimedMuteManager.Environment(
+            exchangeRecords: { [weak self] transform in
+                guard let self else { throw CancellationError() }
+                try await self.preferencesManager.exchangeAppStateNuxs(
+                    expectedAccountDID: accountDID,
+                    transform: transform
+                )
+            },
+            unmuteAccount: { [weak self] did in
+                // The client is shared across accounts, so nothing is unmuted mid-switch.
+                guard let self, !self.isAccountSwitchSuspended else { return false }
+                return try await self.graphManager.unmute(did: did)
+            },
+            unmuteThread: { [weak self] uri in
+                guard let self, !self.isAccountSwitchSuspended else { return false }
+                return try await self.graphManager.unmuteThread(threadRootUri: uri)
+            },
+            startTask: { [weak self] operation in
+                self?.startAccountTask(operation: operation)
+            }
+        )
+    }
+
     /// Start a task only while this account admits work; suspension cancels and drains it.
     @MainActor
     @discardableResult
@@ -1146,6 +1179,7 @@ final class AppState {
         preferencesManager.detachModelContext()
         accountServiceWork.suspend()
         ageAccess.suspend()
+        timedMuteManager.deactivate()
         feedFeedbackManager.discardPending()
         trendingTopicMediaStore.invalidateForSuspension()
         settingsUpdateDebounceTimer?.invalidate()
@@ -1276,6 +1310,7 @@ final class AppState {
         }
         listManager.updateClient(client)
         listManager.updateAppState(self)
+        timedMuteManager.activate(environment: makeTimedMuteEnvironment())
 
         chatManager.updateAppState(self)
         await chatManager.updateClient(client)
@@ -1384,6 +1419,8 @@ final class AppState {
         updateChatUnreadCount()
 
         graphManager = GraphManager(atProtoClient: client)
+        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
+        timedMuteManager.activate(environment: makeTimedMuteEnvironment())
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
         listManager.updateClient(client)
         listManager.updateAppState(self)
@@ -5362,6 +5399,7 @@ final class AppState {
             await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
         }
         graphManager = GraphManager(atProtoClient: newClient)
+        graphManager.muteStateDidChange = timedMuteManager.muteStateObserver
         blockedAuthorHydrator = makeBlockedAuthorHydrator()
         listManager.updateClient(newClient)
         // Update notification manager (async operation)

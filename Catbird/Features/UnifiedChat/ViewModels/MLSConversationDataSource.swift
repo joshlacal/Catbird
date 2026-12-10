@@ -2206,8 +2206,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     var changed = false
     for (did, profile) in profiles {
       let canonical = MLSProfileEnricher.canonicalDID(did)
-      let existing = profileCache[canonical]
-      if existing == nil || (existing?.avatarURL == nil && profile.avatarURL != nil) {
+      if MLSProfileEnricher.ProfileData.shouldReplace(profileCache[canonical], with: profile) {
         profileCache[canonical] = profile
         changed = true
       }
@@ -2218,6 +2217,39 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         rebuildMessagesWithProfiles()
       }
     }
+  }
+
+  /// Fetches current Bluesky profiles for the conversation's members and senders
+  /// whose cached copy is missing or old, so a rename shows up in the header and on
+  /// message names while the chat is open. Names already shown stay until a newer
+  /// profile arrives.
+  func refreshParticipantProfiles(memberDIDs: [String]) async {
+    guard let appState, let client = appState.atProtoClient else { return }
+    let observationID = self.observationID
+    var dids = Set<String>()
+    for did in memberDIDs {
+      let root = MLSCredentialBinding.credentialRootDID(did)
+      let candidate = root.isEmpty ? did : root
+      guard !candidate.isEmpty, candidate != currentUserRootDID else { continue }
+      dids.insert(MLSProfileEnricher.canonicalDID(candidate))
+    }
+    for adapter in confirmedMessages where !adapter.isSystemMessage {
+      let root = MLSCredentialBinding.credentialRootDID(adapter.senderID)
+      guard !root.isEmpty, root != currentUserRootDID else { continue }
+      dids.insert(MLSProfileEnricher.canonicalDID(root))
+    }
+    guard !dids.isEmpty else { return }
+
+    let enricher = appState.mlsProfileEnricher
+    let stale = await enricher.didsNeedingRefresh(Array(dids))
+    guard !stale.isEmpty else { return }
+    let profiles = await enricher.refreshProfiles(
+      for: stale,
+      using: client,
+      currentUserDID: currentUserDID
+    )
+    guard self.observationID == observationID, !profiles.isEmpty else { return }
+    preloadProfiles(profiles)
   }
 
   private func enrichMissingProfilesIfNeeded(observationID: UUID) async {
@@ -2261,7 +2293,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         var updatedAny = false
         for (did, profile) in profiles {
           let canonical = MLSProfileEnricher.canonicalDID(did)
-          if profileCache[canonical] == nil || (profileCache[canonical]?.avatarURL == nil && profile.avatarURL != nil) {
+          if MLSProfileEnricher.ProfileData.shouldReplace(profileCache[canonical], with: profile) {
             profileCache[canonical] = profile
             updatedAny = true
           }
