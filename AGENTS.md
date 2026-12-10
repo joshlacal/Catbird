@@ -91,7 +91,7 @@ Catbird/
 │   ├── Models/             # Shared data models
 │   ├── Navigation/         # AppNavigationManager & navigation handlers
 │   ├── Networking/         # URL handling & network utilities
-│   ├── Services/           # Core services (KeychainManager, ABTestingFramework)
+│   ├── Services/           # Core services (KeychainManager, caches, purgers)
 │   ├── State/              # AppState, AuthManager, PostShadowManager, GraphManager
 │   ├── UI/                 # Reusable UI components & Liquid Glass helpers
 │   └── Utilities/          # Helper utilities & platform abstractions
@@ -119,8 +119,7 @@ AppState (@Observable)
 ├── PostShadowManager (Actor — thread-safe post interactions)
 ├── PreferencesManager (user preferences with server sync)
 ├── GraphManager (social graph cache)
-├── NotificationManager (push notifications)
-└── ABTestingFramework (A/B testing & feature experiments)
+└── NotificationManager (push notifications)
 ```
 
 ### Key Patterns
@@ -129,7 +128,6 @@ AppState (@Observable)
 - **Structured concurrency**: `async`/`await` throughout; adhere to Swift 6 strict concurrency.
 - **NavigationHandler protocol**: Central `AppNavigationManager` coordinates type-safe destinations (`NavigationDestination`).
 - **FeedTuner**: Intelligent thread consolidation and deduplication for timelines.
-- **A/B Testing**: `ABTestingFramework` with type-safe `ExperimentConfig` and user bucketing.
 
 ### Feed Implementation
 - **iOS**: `UICollectionView` via `FeedCollectionViewControllerIntegrated` (touch-optimized, fast scrolling, UIUpdateLink on iOS 18+).
@@ -200,7 +198,6 @@ Always include both platforms in `@available`:
 
 ### Platform Utilities (`Core/Extensions/`)
 - `CrossPlatformImage.swift`: Unified cross-platform image representation (`UIImage` / `NSImage`).
-- `CrossPlatformUI.swift`: Shared UI pattern aliases and color bridges.
 - `PlatformColors.swift`: Semantic platform color definitions.
 - `PlatformDeviceInfo.swift`: Idiom, model, and device capability detection.
 - `PlatformHaptics.swift`: Haptic feedback abstraction (no-op on macOS).

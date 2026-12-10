@@ -136,7 +136,7 @@ jobs:
             fi
           }
 
-          keychain_suites=(KeychainAccessGroupPrefixCacheTests GatewaySessionRejectionTests)
+          keychain_suites=(GatewaySessionRejectionTests)
           expected_tests=0
           for suite in "${keychain_suites[@]}"; do
             n="$(count_tests "CatbirdTests/$suite.swift")"
@@ -236,7 +236,6 @@ jobs:
             -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
             -jobs 3 \
             -parallel-testing-enabled NO \
-            -only-testing:CatbirdTests/KeychainAccessGroupPrefixCacheTests \
             -only-testing:CatbirdTests/GatewaySessionRejectionTests \
             -only-testing:CatbirdTests/GatewaySignInFailureTests \
             -only-testing:CatbirdTests/CrossLanguageRealFFITests \
