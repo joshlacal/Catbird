@@ -16,6 +16,9 @@ struct ComposerMenuEntry: Identifiable {
   let id: String
   let title: LocalizedStringResource
   let systemImage: String
+  /// Brand palette that colours the row's icon in the glass menu. `nil` is the neutral
+  /// ink-on-paper icon.
+  var tint: AccentColorOption?
   var detail: String?
   var isDisabled = false
   let action: () -> Void
@@ -42,14 +45,19 @@ struct ComposerKeyboardMenuButton: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.fontManager) private var fontManager
 
+  private static var glyphName: String { "paperclip" }
+
   /// The panel's natural width, matching the system attachment menus.
-  private static var panelWidth: CGFloat { 280 }
+  private static var panelWidth: CGFloat { 300 }
 
   var body: some View {
     Button(action: toggle) {
-      CatbirdIconCircleLabel(systemImage: "paperclip", kind: .glass, size: .lg)
+      CatbirdIconCircleLabel(systemImage: Self.glyphName, kind: .glass, size: .lg)
     }
     .buttonStyle(.plain)
+    // The button becomes the panel: it steps aside while the panel is open.
+    .opacity(isOpen ? 0 : 1)
+    .catbirdAnimation(Motion.instant, value: isOpen)
     .background { KeyboardOverlayAnchorReader(anchor: anchor) }
     .accessibilityLabel(
       Text(
@@ -74,7 +82,7 @@ struct ComposerKeyboardMenuButton: View {
     presenter.present(
       from: anchor,
       preferredWidth: Self.panelWidth,
-      margin: Space.lg,
+      margin: Space.sm,
       environment: { root in
         AnyView(
           root
@@ -82,6 +90,11 @@ struct ComposerKeyboardMenuButton: View {
             .environment(\.fontManager, fontManager)
         )
       },
+      openerGlyph: AnyView(
+        Image(systemName: Self.glyphName)
+          .appFont(size: CatbirdButtonSize.lg.iconGlyphSize, weight: .semibold, relativeTo: .body)
+          .foregroundStyle(theme.text(.primary))
+      ),
       panel: { dismiss in
         ComposerKeyboardMenuPanel(sections: sections, dismiss: dismiss)
       },
@@ -110,16 +123,23 @@ struct ComposerKeyboardMenuPanel: View {
       // The rows nearest the button come last, so a list too tall to fit opens on them.
       .defaultScrollAnchor(.bottom)
     }
-    .catbirdGlass(.regular, in: Radius.xl.shape)
+    .modifier(ComposerKeyboardMenuScrollEdges())
+    .catbirdGlass(.regular, in: Self.shape)
+    .catbirdElevation(.floating)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("composer-keyboard-menu")
+  }
+
+  /// The panel outline. Deeper than the card radii, like the system menus it sits beside.
+  private static var shape: RoundedRectangle {
+    RoundedRectangle(cornerRadius: Radius.xl.value + Space.md, style: .continuous)
   }
 
   private var rows: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
         if index > 0 {
-          CatbirdHairline(extent: .contentInset(Space.lg))
+          CatbirdHairline(extent: .contentInset(Space.xl))
             .padding(.vertical, Space.xs)
         }
         if let title = section.title {
@@ -130,7 +150,22 @@ struct ComposerKeyboardMenuPanel: View {
         }
       }
     }
-    .padding(.vertical, Space.sm)
+    .padding(.vertical, Space.md)
+  }
+}
+
+/// Fades rows out at the panel's edges where the list scrolls.
+private struct ComposerKeyboardMenuScrollEdges: ViewModifier {
+  func body(content: Content) -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.scrollEdgeEffectStyle(.soft, for: .all)
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
   }
 }
 
@@ -143,7 +178,7 @@ private struct ComposerKeyboardMenuSectionTitle: View {
     Text(title)
       .appFont(AppTextRole.footnote)
       .foregroundStyle(theme.text(.secondary))
-      .padding(.horizontal, Space.lg)
+      .padding(.horizontal, Space.xl)
       .padding(.top, Space.xs)
       .accessibilityAddTraits(.isHeader)
   }
@@ -160,13 +195,17 @@ private struct ComposerKeyboardMenuRow: View {
       dismiss()
       entry.action()
     } label: {
-      HStack(spacing: Space.md) {
-        CatbirdIconCircleLabel(systemImage: entry.systemImage, kind: .muted, size: .lg)
-          .accessibilityHidden(true)
+      HStack(spacing: Space.lg) {
+        ComposerKeyboardMenuIcon(
+          systemImage: entry.systemImage,
+          tint: entry.tint,
+          isDisabled: entry.isDisabled
+        )
+        .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: Space.hairline) {
           Text(entry.title)
-            .appFont(AppTextRole.body)
+            .appFont(AppTextRole.title3.weight(.regular))
             .foregroundStyle(theme.text(entry.isDisabled ? .disabled : .primary))
           if let detail = entry.detail {
             Text(detail)
@@ -177,14 +216,53 @@ private struct ComposerKeyboardMenuRow: View {
 
         Spacer(minLength: 0)
       }
-      .padding(.horizontal, Space.lg)
-      .padding(.vertical, Space.xs)
-      .frame(minHeight: ControlHeight.minHitTarget)
+      .padding(.horizontal, Space.xl)
+      .padding(.vertical, Space.sm)
+      .frame(minHeight: ControlHeight.lg)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(entry.isDisabled)
     .accessibilityIdentifier("composer-keyboard-menu-\(entry.id)")
+  }
+}
+
+/// A row's icon: a glyph on a disc filled with one of the brand accent palettes, resolved
+/// for the active appearance so the glyph keeps its contrast in Light, Dim and True Black.
+private struct ComposerKeyboardMenuIcon: View {
+  let systemImage: String
+  let tint: AccentColorOption?
+  let isDisabled: Bool
+
+  @Environment(\.catbirdTheme) private var theme
+  @ScaledMetric(relativeTo: .title3) private var side = ControlHeight.sm
+
+  var body: some View {
+    Image(systemName: systemImage)
+      .appFont(size: CatbirdButtonSize.sm.iconGlyphSize, weight: .semibold, relativeTo: .title3)
+      .foregroundStyle(glyph)
+      .frame(width: side, height: side)
+      .background { Circle().fill(fill) }
+  }
+
+  private var palette: CatbirdThemeColors? {
+    guard let tint, !isDisabled else { return nil }
+    return CatbirdThemeColors(
+      colorScheme: theme.colorScheme,
+      darkThemeMode: theme.darkThemeMode,
+      accentOption: tint,
+      isHighContrast: theme.isHighContrast
+    )
+  }
+
+  private var fill: Color {
+    if isDisabled { return theme.surface(.grouped) }
+    return palette?.accentChrome ?? theme.text(.primary)
+  }
+
+  private var glyph: Color {
+    if isDisabled { return theme.text(.disabled) }
+    return palette?.onAccent ?? theme.surface(.canvas)
   }
 }
 #endif

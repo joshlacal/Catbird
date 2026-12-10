@@ -2,15 +2,16 @@
 //  KeyboardOverlayLayout.swift
 //  Catbird
 //
-//  Where a panel drawn over the software keyboard sits: its leading edge follows the
-//  button that opened it, and its bottom edge reaches down over the top rows of keys.
+//  Where a panel drawn over the software keyboard sits: it surrounds the button that
+//  opened it, and its bottom edge reaches down over the keys.
 //
 
 import CoreGraphics
 
 /// Frame of a panel that opens from a button and may cover the top of the keyboard.
 ///
-/// The panel's leading edge follows the anchor. With a keyboard on screen the bottom edge
+/// The panel's leading edge sits one margin before the anchor, so the panel surrounds the
+/// button it grows out of. With a keyboard on screen the bottom edge
 /// sits `keyboardOverlapFraction` of the keyboard's height below its top edge, so the
 /// panel covers the button and the letter rows of keys the way the system attachment
 /// menus in iOS 26 messaging apps do. With no keyboard the panel opens upward from just
@@ -39,9 +40,27 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
   let topLimit: CGFloat
   /// The y of the panel's bottom edge.
   let bottomEdge: CGFloat
+  /// The opening button's frame, in the same coordinate space.
+  let anchor: CGRect
 
   /// Tallest the panel may grow before its content scrolls.
   var maxHeight: CGFloat { max(0, bottomEdge - topLimit) }
+
+  /// The centre of the opening button as a fraction of the panel's frame (`leading`,
+  /// `topLimit`, `width`, `maxHeight`): the point the panel grows out of and shrinks into.
+  var morphOrigin: CGPoint {
+    guard width > 0, maxHeight > 0 else { return CGPoint(x: 0, y: 1) }
+    return CGPoint(
+      x: min(max((anchor.midX - leading) / width, 0), 1),
+      y: min(max((anchor.midY - topLimit) / maxHeight, 0), 1)
+    )
+  }
+
+  /// Scale at which the panel is as wide as the opening button.
+  var morphScale: CGFloat {
+    guard width > 0, anchor.width > 0 else { return 1 }
+    return min(1, anchor.width / width)
+  }
 
   /// Resolves the panel frame.
   ///
@@ -64,7 +83,7 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
     let minX = bounds.minX + safeArea.leading + margin
     let maxX = bounds.maxX - safeArea.trailing - margin
     let width = max(0, min(preferredWidth, maxX - minX))
-    let leading = min(max(anchor.minX, minX), max(minX, maxX - width))
+    let leading = min(max(anchor.minX - margin, minX), max(minX, maxX - width))
 
     let topLimit = bounds.minY + safeArea.top + margin
     let lowestBottom = bounds.maxY - safeArea.bottom
@@ -81,7 +100,8 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
       leading: leading,
       width: width,
       topLimit: topLimit,
-      bottomEdge: max(topLimit, bottomEdge)
+      bottomEdge: max(topLimit, bottomEdge),
+      anchor: anchor
     )
   }
 }

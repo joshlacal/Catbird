@@ -280,6 +280,7 @@ struct ComposerAccessoryBar: View {
           id: "tighten",
           title: "Tighten to fit",
           systemImage: "arrow.down.right.and.arrow.up.left",
+          tint: .lavender,
           action: onTightenDraft
         )
       )
@@ -290,6 +291,7 @@ struct ComposerAccessoryBar: View {
           id: "split",
           title: "Split into thread",
           systemImage: "text.line.first.and.arrowtriangle.forward",
+          tint: .twilight,
           action: onSplitIntoThread
         )
       )
@@ -300,6 +302,7 @@ struct ComposerAccessoryBar: View {
           id: "summarize-link",
           title: "Summarize attached link",
           systemImage: "doc.text.magnifyingglass",
+          tint: .aurora,
           action: onSummarizeLink
         )
       )
@@ -313,6 +316,7 @@ struct ComposerAccessoryBar: View {
         id: "threadgate",
         title: interactionSettingsLabel,
         systemImage: "bubble.left.and.bubble.right",
+        tint: .twilight,
         detail: threadgateValue,
         action: actions.onThreadgate
       )
@@ -321,14 +325,16 @@ struct ComposerAccessoryBar: View {
       id: "language",
       title: "Language",
       systemImage: "globe",
+      tint: .aurora,
       detail: languageValue,
       action: actions.onLanguage
     )
-    let hashtags = ComposerMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", action: actions.onTags)
+    let hashtags = ComposerMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", tint: .catbird, action: actions.onTags)
     let labels = ComposerMenuEntry(
       id: "labels",
       title: "Content Label",
       systemImage: "exclamationmark.triangle",
+      tint: .sunrise,
       action: actions.onLabels
     )
 
@@ -344,11 +350,12 @@ struct ComposerAccessoryBar: View {
     }
 
     var attachments: [ComposerMenuEntry] = [
-      ComposerMenuEntry(id: "link", title: "Link", systemImage: "link", action: actions.onLink),
+      ComposerMenuEntry(id: "link", title: "Link", systemImage: "link", tint: .aurora, action: actions.onLink),
       ComposerMenuEntry(
         id: "audio",
         title: "Audio",
         systemImage: "mic",
+        tint: .sunrise,
         detail: audioDisabledReason,
         isDisabled: isAudioDisabled,
         action: actions.onAudio
@@ -360,6 +367,7 @@ struct ComposerAccessoryBar: View {
           id: "gif",
           title: "GIF",
           systemImage: "play.rectangle",
+          tint: .lavender,
           detail: gifDisabledReason,
           isDisabled: isGifDisabled,
           action: actions.onGif
@@ -371,6 +379,7 @@ struct ComposerAccessoryBar: View {
         id: "video",
         title: "Video",
         systemImage: "video",
+        tint: .twilight,
         detail: videoDisabledReason,
         isDisabled: isVideoDisabled,
         action: actions.onVideo
@@ -382,6 +391,7 @@ struct ComposerAccessoryBar: View {
           id: "record-video",
           title: "Record Video",
           systemImage: "video.badge.plus",
+          tint: .dusk,
           detail: recordVideoDisabledReason ?? videoDisabledReason,
           isDisabled: isRecordVideoDisabled,
           action: onRecordVideo
@@ -405,6 +415,7 @@ struct ComposerAccessoryBar: View {
         id: "photos",
         title: "Photos",
         systemImage: "photo",
+        tint: .catbird,
         detail: photosDisabledReason,
         isDisabled: arePhotosDisabled || photosDisabledReason != nil,
         action: actions.onPhotos

@@ -70,9 +70,12 @@ final class KeyboardOverlayModel {
   var layout: KeyboardOverlayLayout
   var isShown = false
   @ObservationIgnored var onDismissRequest: () -> Void = {}
+  /// The opening button's glyph, drawn over the button while the panel grows out of it.
+  @ObservationIgnored let openerGlyph: AnyView?
 
-  init(layout: KeyboardOverlayLayout) {
+  init(layout: KeyboardOverlayLayout, openerGlyph: AnyView?) {
     self.layout = layout
+    self.openerGlyph = openerGlyph
   }
 
   func requestDismiss() {
@@ -88,8 +91,8 @@ private struct KeyboardOverlayRoot<Panel: View>: View {
   let model: KeyboardOverlayModel
   let panel: Panel
 
-  /// Scale the panel grows from when it opens, toward its bottom-leading corner.
-  private static var openingScale: CGFloat { 0.6 }
+  /// How far the opening button's glyph swells while it dissolves into the panel.
+  private static var glyphGrowth: CGFloat { 3 }
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -105,10 +108,26 @@ private struct KeyboardOverlayRoot<Panel: View>: View {
         }
         .frame(width: model.layout.width, height: model.layout.maxHeight, alignment: .bottom)
         .offset(x: model.layout.leading, y: model.layout.topLimit)
+        // The panel grows out of the button that opened it and shrinks back into it.
         .transition(
-          .scale(scale: Self.openingScale, anchor: .bottomLeading)
-            .combined(with: .opacity)
+          .scale(
+            scale: model.layout.morphScale,
+            anchor: UnitPoint(x: model.layout.morphOrigin.x, y: model.layout.morphOrigin.y)
+          )
+          .combined(with: .opacity)
         )
+      }
+
+      if let glyph = model.openerGlyph {
+        // The button's own glyph swells and dissolves into the panel as it opens, and
+        // gathers back onto the button as it closes.
+        glyph
+          .scaleEffect(model.isShown ? Self.glyphGrowth : 1)
+          .blur(radius: model.isShown ? Space.sm : 0)
+          .opacity(model.isShown ? 0 : 1)
+          .position(x: model.layout.anchor.midX, y: model.layout.anchor.midY)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -193,6 +212,9 @@ final class KeyboardOverlayPresenter {
   ///   - margin: Spacing kept from the screen edges.
   ///   - environment: Applies the environment the panel needs (theme, fonts); the panel
   ///     lives outside the app's view hierarchy and inherits nothing.
+  ///   - openerGlyph: The button's glyph, styled as the button draws it. It is drawn over
+  ///     the button and dissolves into the panel, so the panel reads as the button opening
+  ///     up. The caller hides its own glyph while the panel is open.
   ///   - panel: The panel's content. It receives a closure that closes the panel.
   ///   - onDismiss: Called once the panel has closed, however it closed.
   func present<Panel: View>(
@@ -200,6 +222,7 @@ final class KeyboardOverlayPresenter {
     preferredWidth: CGFloat,
     margin: CGFloat,
     environment: @escaping (AnyView) -> AnyView,
+    openerGlyph: AnyView? = nil,
     @ViewBuilder panel: (_ dismiss: @escaping () -> Void) -> Panel,
     onDismiss: (() -> Void)? = nil
   ) {
@@ -248,7 +271,7 @@ final class KeyboardOverlayPresenter {
       mount = .overlayWindow
     }
 
-    let model = KeyboardOverlayModel(layout: resolveLayout(in: container))
+    let model = KeyboardOverlayModel(layout: resolveLayout(in: container), openerGlyph: openerGlyph)
     model.onDismissRequest = { [weak self] in self?.dismiss() }
     self.model = model
 
@@ -272,9 +295,15 @@ final class KeyboardOverlayPresenter {
 
     observeKeyboard()
 
-    let reduceMotion = UIAccessibility.isReduceMotionEnabled
-    Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
-      model.isShown = true
+    // The closed state has to reach the screen first. Opened in the same pass that mounts
+    // the view, the panel would simply appear, with nothing to grow from.
+    hosting.view.layoutIfNeeded()
+    let id = presentationID
+    Task { @MainActor [weak self] in
+      guard let self, id == self.presentationID, self.model === model else { return }
+      Motion.withAnimation(.enter, reduceMotion: UIAccessibility.isReduceMotionEnabled) {
+        model.isShown = true
+      }
     }
   }
 
@@ -336,7 +365,7 @@ final class KeyboardOverlayPresenter {
   ///   keyboard notification already gives it; otherwise the tracker's last frame is used.
   private func resolveLayout(in container: UIView, keyboardOnScreen: CGRect? = nil) -> KeyboardOverlayLayout {
     guard let anchorView, let sourceWindow = anchorView.window else {
-      return KeyboardOverlayLayout(leading: 0, width: 0, topLimit: 0, bottomEdge: 0)
+      return KeyboardOverlayLayout(leading: 0, width: 0, topLimit: 0, bottomEdge: 0, anchor: .zero)
     }
     // The keyboard window sits in a keyboard scene with a `UIScreen` object of its own.
     // Both describe the same display, so a rectangle is taken to screen coordinates

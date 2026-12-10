@@ -101,4 +101,47 @@ struct KeyboardOverlayLayoutTests {
 
     #expect(layout.maxHeight == 0)
   }
+
+  @Test("The panel starts one margin before its button, so it surrounds the button")
+  func surroundsAnchor() {
+    let anchor = CGRect(x: 40, y: 470, width: 48, height: 48)
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: anchor,
+      keyboard: keyboard,
+      bounds: bounds,
+      safeArea: safeArea,
+      preferredWidth: 280,
+      margin: 16
+    )
+
+    #expect(layout.leading == 24)
+    #expect(layout.anchor == anchor)
+  }
+
+  @Test("The panel grows out of the centre of its button, starting at the button's width")
+  func morphsFromAnchor() {
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: barButton,
+      keyboard: keyboard,
+      bounds: bounds,
+      safeArea: safeArea,
+      preferredWidth: 280,
+      margin: 16
+    )
+
+    let expectedScale: CGFloat = 48.0 / 280.0
+    let expectedX: CGFloat = (40.0 - 16.0) / 280.0
+    let expectedY: CGFloat = (494.0 - 78.0) / layout.maxHeight
+    #expect(layout.morphScale == expectedScale)
+    #expect(layout.morphOrigin.x == expectedX)
+    #expect(layout.morphOrigin.y == expectedY)
+  }
+
+  @Test("A panel with no size morphs from its bottom-leading corner at full scale")
+  func morphOfEmptyLayout() {
+    let layout = KeyboardOverlayLayout(leading: 0, width: 0, topLimit: 0, bottomEdge: 0, anchor: .zero)
+
+    #expect(layout.morphScale == 1)
+    #expect(layout.morphOrigin == CGPoint(x: 0, y: 1))
+  }
 }
