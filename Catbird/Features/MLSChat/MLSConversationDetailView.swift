@@ -175,7 +175,7 @@ struct MLSOrdinaryConversationDetailView: View {
         UnifiedChatView(
           dataSource: dataSource,
           navigationPath: chatNavigationPath,
-          title: groupTitle ?? String(localized: "Encrypted Chat", comment: "Fallback navigation title for an unnamed MLS encrypted chat"),
+          title: headerTitle,
           kind: .encrypted,
           headerAvatar: AnyView(headerAvatar),
           onHeaderTap: { showingGroupInfo = true },
@@ -880,6 +880,16 @@ struct MLSOrdinaryConversationDetailView: View {
     return combined
   }
 
+  /// The conversation's name: the other person's current profile name in a one-on-one chat,
+  /// the group's title otherwise.
+  private var headerTitle: String {
+    MLSConversationDisplayTitle.resolve(
+      storedTitle: groupTitle,
+      participants: headerParticipants,
+      currentUserDID: appState.userDID
+    ) ?? String(localized: "Encrypted Chat", comment: "Fallback navigation title for an unnamed MLS encrypted chat")
+  }
+
   /// Participants other than this account, with whatever profile data has loaded.
   private var headerParticipants: [MLSParticipantViewModel] {
     nonSelfParticipantDIDs.map { did in
@@ -1328,6 +1338,9 @@ struct MLSOrdinaryConversationDetailView: View {
       let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
       if !cachedProfiles.isEmpty {
         dataSource?.preloadProfiles(cachedProfiles)
+      }
+      if let source = dataSource {
+        Task { await source.refreshParticipantProfiles(memberDIDs: members) }
       }
     }
     await refreshInviteLinksAndRequests()

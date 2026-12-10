@@ -13,8 +13,9 @@ actor MLSProfileEnricher {
   private var profileFetchedAt: [String: Date] = [:]
   // Coalesce concurrent network fetches for the same canonical DID across actor suspension points
   private var inFlightTasks: [String: Task<Void, Never>] = [:]
-  // Re-fetch profiles older than this interval
-  private static let profileStaleInterval: TimeInterval = 3600  // 1 hour
+  // Re-fetch profiles older than this interval, so a rename shows up in chat lists,
+  // headers and notifications without relaunching the app.
+  static let profileStaleInterval: TimeInterval = 900  // 15 minutes
 
   nonisolated static func canonicalDID(_ did: String) -> String {
     if !did.utf8.contains(UInt8(ascii: "#")),
@@ -47,6 +48,20 @@ actor MLSProfileEnricher {
       self.handle = handle
       self.displayName = displayName
       self.avatarURL = avatarURL
+    }
+
+    /// Whether `newer` should replace `existing` in a view's copy of the profile: any
+    /// change to the handle or display name, or a picture that is new or different.
+    /// A copy without a picture never removes a picture already shown.
+    static func shouldReplace(_ existing: ProfileData?, with newer: ProfileData) -> Bool {
+      guard let existing else { return true }
+      if existing.handle != newer.handle || existing.displayName != newer.displayName {
+        return true
+      }
+      if let newAvatar = newer.avatarURL, newAvatar != existing.avatarURL {
+        return true
+      }
+      return false
     }
   }
 
@@ -97,6 +112,50 @@ actor MLSProfileEnricher {
       }
     }
     return result
+  }
+
+  /// The canonical DIDs among `dids` whose profile is not cached or was fetched longer
+  /// ago than `profileStaleInterval`. A profile filled from the persisted cache has no
+  /// fetch time, so it counts as stale until the network confirms it.
+  func didsNeedingRefresh(_ dids: [String], now: Date = Date()) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for did in dids {
+      let canonical = Self.canonicalDID(did)
+      guard !canonical.isEmpty, seen.insert(canonical).inserted else { continue }
+      guard profileCache[canonical] != nil, let fetchedAt = profileFetchedAt[canonical] else {
+        result.append(canonical)
+        continue
+      }
+      if now.timeIntervalSince(fetchedAt) > Self.profileStaleInterval {
+        result.append(canonical)
+      }
+    }
+    return result
+  }
+
+  /// Fetch the current profiles for `dids` from the network even when cached copies are
+  /// still fresh, then return what is cached. Used when a conversation opens, so the
+  /// people in it show their current names and pictures.
+  func refreshProfiles(
+    for dids: [String],
+    using client: ATProtoClient,
+    currentUserDID: String?
+  ) async -> [String: ProfileData] {
+    let requestedDIDs = Array(Set(dids))
+    let canonicalByRequested = Dictionary(uniqueKeysWithValues: requestedDIDs.map { ($0, Self.canonicalDID($0)) })
+    let canonicalDIDs = Array(Set(canonicalByRequested.values)).filter { !$0.isEmpty }
+    if !canonicalDIDs.isEmpty {
+      await fetchProfilesInBatches(canonicalDIDs, using: client, currentUserDID: currentUserDID)
+      await fillUnresolvedFromPersistedCache(canonicalDIDs)
+    }
+    var resolved: [String: ProfileData] = [:]
+    for requested in requestedDIDs {
+      if let canonical = canonicalByRequested[requested], let profile = profileCache[canonical] {
+        resolved[requested] = profile
+      }
+    }
+    return resolved
   }
 
   /// Ensure profile data exists for the provided DIDs and return cached entries

@@ -227,13 +227,12 @@ struct MacOSUnifiedConversationRow: View {
   }
 
   private func groupName(_ convo: MLSConversationModel, participants: [MLSParticipantViewModel]) -> String {
-    if let title = convo.title.macOSNonEmpty { return title }
-    let otherParticipants = participants.filter { $0.id != currentUserDID }
-    if otherParticipants.isEmpty {
-      return String(localized: "Group", comment: "Fallback title for an unnamed group conversation")
-    }
-    let names = Array(otherParticipants.prefix(3).map { $0.displayName.macOSNonEmpty ?? $0.handle })
-    return names.joined(separator: ", ")
+    // One-on-one chats follow the other person's current profile; groups keep their title.
+    MLSConversationDisplayTitle.resolve(
+      storedTitle: convo.title,
+      participants: participants,
+      currentUserDID: currentUserDID
+    ) ?? String(localized: "Group", comment: "Fallback title for an unnamed group conversation")
   }
 
   @ViewBuilder

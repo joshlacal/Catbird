@@ -367,10 +367,12 @@ struct MacOSChatContentView: View {
         for member in members { allDIDs.insert(member.did) }
       }
       let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
+      // Cached names go stale when someone renames on Bluesky, so refetch old entries too.
+      let staleDIDs = await appState.mlsProfileEnricher.didsNeedingRefresh(Array(allDIDs))
 
       var participants: [String: [MLSParticipantViewModel]] = [:]
       participants.reserveCapacity(hydrated.membersByConvoID.count)
-      var needsNetworkEnrichment = false
+      var needsNetworkEnrichment = !staleDIDs.isEmpty
       for (convoID, members) in hydrated.membersByConvoID {
         participants[convoID] = members.map { member in
           let canonicalDID = MLSProfileEnricher.canonicalDID(member.did)
