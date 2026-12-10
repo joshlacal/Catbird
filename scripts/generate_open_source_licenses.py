@@ -10,11 +10,21 @@ Run after changing package dependencies:
 
     scripts/generate_open_source_licenses.py --source-packages \
         ~/Library/Developer/Xcode/DerivedData/Catbird-<hash>/SourcePackages
+
+Verification modes (neither writes anything):
+
+    --check            Regenerate in memory from the checkouts and fail if the
+                       committed catalog differs (needs --source-packages).
+    --check-metadata   Offline check, no checkouts needed: every pin in
+                       Package.resolved must be either catalogued or listed in
+                       NOT_SHIPPED, and each catalogued entry's version and URL
+                       must match Package.resolved. Runs on Linux CI.
 """
 
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -23,7 +33,6 @@ OUTPUT = ROOT / "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift
 PETREL = ROOT.parent / "Petrel"
 
 # Display metadata for linked third-party packages, keyed by Package.resolved identity.
-# Catbird's own packages without a license file (BluemojiKit, CatbirdBrand, PetrelBluemoji) are omitted.
 PACKAGES = {
     "adaptiveglyphkit": ("AdaptiveGlyphKit", "Josh LaCalamito", "MIT"),
     "emojikit": ("EmojiKit", "Daniel Saidi", "MIT"),
@@ -32,26 +41,43 @@ PACKAGES = {
     "mantis": ("Mantis", "Yingtao Guo", "MIT"),
     "nuke": ("Nuke", "Alexander Grebenyuk", "MIT"),
     "pkl-swift": ("Pkl Swift", "Apple Inc.", "Apache 2.0"),
-    "secp256k1.swift": ("secp256k1.swift", "GigaBitcoin", "MIT"),
     "semanticversion": ("SemanticVersion", "Swift Package Index", "Apache 2.0"),
     "sentry-cocoa": ("Sentry", "Sentry", "MIT"),
+    "sqlcipher.swift": ("SQLCipher.swift", "Zetetic", "BSD"),
     "swift-asn1": ("Swift ASN.1", "Apple Inc.", "Apache 2.0"),
     "swift-async-dns-resolver": ("Swift Async DNS Resolver", "Apple Inc.", "Apache 2.0"),
     "swift-collections": ("Swift Collections", "Apple Inc.", "Apache 2.0"),
     "swift-crypto": ("Swift Crypto", "Apple Inc.", "Apache 2.0"),
     "swift-log": ("Swift Logging API", "Apple Inc.", "Apache 2.0"),
+    "swift-secp256k1": ("swift-secp256k1", "Timechain Software Initiative, Inc.", "MIT"),
+    "swift-serialization-simd": (
+        "Swift Serialization (SIMD fork)", "Apple Inc. and the Swift project authors", "Apache 2.0"),
     "swift-system": ("Swift System", "Apple Inc.", "Apache 2.0"),
     "swiftcbor": ("SwiftCBOR", "Val Packett", "Unlicense"),
     "zstd": ("Zstandard", "Meta Platforms, Inc.", "BSD"),
 }
 
+# Pins in Package.resolved that are deliberately not in the catalog, with the reason.
+# A new pin must be added to PACKAGES or here, or --check-metadata fails.
+NOT_SHIPPED = {
+    "bluemojikit": "Catbird's own package; no third-party license to reproduce",
+    "catbirdbrand": "Catbird's own package; no third-party license to reproduce",
+    "petrelbluemoji": "Catbird's own package; no third-party license to reproduce",
+    "swift-syntax": "build-time macro dependency; not linked into the app",
+}
+
 # Extra notices for code vendored inside a package, relative to its checkout.
 EXTRA_NOTICES = {
-    "secp256k1.swift": ["Submodules/secp256k1/COPYING"],
+    "swift-secp256k1": ["Sources/libsecp256k1/COPYING", "Sources/P256K/swift-crypto/LICENSE.txt"],
 }
 
 LICENSE_NAMES = ["LICENSE", "LICENSE.txt", "LICENSE.md", "UNLICENSE", "COPYING"]
 NOTICE_NAMES = ["NOTICE", "NOTICE.txt", "NOTICE.md"]
+
+ENTRY_PATTERN = re.compile(
+    r'OpenSourceLicense\(name: "(?P<name>[^"]*)", author: "[^"]*", '
+    r'version: (?:"(?P<version>[^"]*)"|nil), url: URL\(string: "(?P<url>[^"]*)"\)!'
+)
 
 
 def first_existing(directory, names):
@@ -76,14 +102,15 @@ def checkout_directory(checkouts, location):
     return checkouts / name
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--source-packages", required=True, type=pathlib.Path,
-                        help="Xcode SourcePackages directory that contains checkouts/")
-    args = parser.parse_args()
-    checkouts = args.source_packages.expanduser() / "checkouts"
-    pins = json.loads(RESOLVED.read_text())["pins"]
+def display_url(location):
+    return location.removesuffix(".git")
 
+
+def load_pins():
+    return json.loads(RESOLVED.read_text())["pins"]
+
+
+def build_entries(pins, checkouts, petrel):
     entries = []
     for pin in pins:
         identity = pin["identity"]
@@ -100,15 +127,19 @@ def main():
             parts.append(notice.read_text())
         for extra in EXTRA_NOTICES.get(identity, []):
             parts.append((directory / extra).read_text())
-        url = pin["location"].removesuffix(".git")
-        entries.append((name, author, pin["state"].get("version"), url, license_kind, "\n\n".join(p.strip() for p in parts)))
+        entries.append((name, author, pin["state"].get("version"), display_url(pin["location"]), license_kind,
+                        "\n\n".join(p.strip() for p in parts)))
 
-    petrel_license = first_existing(PETREL, LICENSE_NAMES)
+    petrel_license = first_existing(petrel, LICENSE_NAMES)
     if petrel_license is None:
-        sys.exit(f"No license file for Petrel in {PETREL}")
-    entries.append(("Petrel", "Josh LaCalamito", None, "https://github.com/joshlacal/Petrel", "MIT", petrel_license.read_text().strip()))
+        sys.exit(f"No license file for Petrel in {petrel}")
+    entries.append(("Petrel", "Josh LaCalamito", None, "https://github.com/joshlacal/Petrel", "MIT",
+                    petrel_license.read_text().strip()))
     entries.sort(key=lambda entry: entry[0].lower())
+    return entries
 
+
+def render(entries):
     texts = []
     lines = [
         "// Generated by scripts/generate_open_source_licenses.py. Do not edit by hand.",
@@ -143,8 +174,74 @@ def main():
         lines.append("")
         lines.append(f"  private static let text{index} = {swift_literal(text)}")
     lines.append("}")
-    OUTPUT.write_text("\n".join(lines) + "\n")
-    print(f"Wrote {len(entries)} packages to {OUTPUT.relative_to(ROOT)}")
+    return "\n".join(lines) + "\n"
+
+
+def check_metadata(pins, catalog_text):
+    """Return a list of problems between Package.resolved and the committed catalog."""
+    problems = []
+    catalogued = {m["name"]: m for m in ENTRY_PATTERN.finditer(catalog_text)}
+    expected_names = {"Petrel"}
+    for pin in pins:
+        identity = pin["identity"]
+        if identity in NOT_SHIPPED:
+            continue
+        if identity not in PACKAGES:
+            problems.append(f"{identity}: new pin in Package.resolved is neither in PACKAGES nor NOT_SHIPPED "
+                            "in scripts/generate_open_source_licenses.py")
+            continue
+        name = PACKAGES[identity][0]
+        expected_names.add(name)
+        entry = catalogued.get(name)
+        if entry is None:
+            problems.append(f"{identity}: no catalog entry named {name!r}")
+            continue
+        version = pin["state"].get("version")
+        if entry["version"] != version:
+            problems.append(f"{identity}: catalog version {entry['version']} != resolved {version}")
+        if entry["url"] != display_url(pin["location"]):
+            problems.append(f"{identity}: catalog URL {entry['url']} != resolved {display_url(pin['location'])}")
+    for name in sorted(set(catalogued) - expected_names):
+        problems.append(f"{name}: catalog entry has no matching pin in Package.resolved")
+    for identity in sorted((set(PACKAGES) | set(NOT_SHIPPED)) - {pin["identity"] for pin in pins}):
+        problems.append(f"{identity}: listed in the generator but not pinned in Package.resolved")
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--source-packages", type=pathlib.Path,
+                        help="Xcode SourcePackages directory that contains checkouts/")
+    parser.add_argument("--petrel", type=pathlib.Path, default=PETREL,
+                        help="Petrel checkout to read its license from (default: sibling ../Petrel)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help="fail if the committed catalog differs from a fresh regeneration")
+    mode.add_argument("--check-metadata", action="store_true",
+                      help="offline: fail if catalog names, versions or URLs drift from Package.resolved")
+    args = parser.parse_args()
+    pins = load_pins()
+
+    if args.check_metadata:
+        problems = check_metadata(pins, OUTPUT.read_text())
+        for problem in problems:
+            print(f"::error file={OUTPUT.relative_to(ROOT)}::{problem}")
+        if problems:
+            sys.exit(f"{len(problems)} license catalog problem(s); rerun this script with --source-packages")
+        print(f"License catalog metadata matches {len(pins)} pins in Package.resolved")
+        return
+
+    if args.source_packages is None:
+        parser.error("--source-packages is required unless --check-metadata is given")
+    checkouts = args.source_packages.expanduser() / "checkouts"
+    rendered = render(build_entries(pins, checkouts, args.petrel.expanduser()))
+    if args.check:
+        if OUTPUT.read_text() != rendered:
+            sys.exit(f"{OUTPUT.relative_to(ROOT)} is stale; rerun scripts/generate_open_source_licenses.py")
+        print(f"{OUTPUT.relative_to(ROOT)} matches the resolved package checkouts")
+        return
+    OUTPUT.write_text(rendered)
+    print(f"Wrote {rendered.count('OpenSourceLicense(name:')} packages to {OUTPUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
