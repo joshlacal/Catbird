@@ -2909,7 +2909,27 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     else {
       return nil
     }
-    return rows.first(where: { $0.conversationId == convoId })?.title
+    guard let title = rows.first(where: { $0.conversationId == convoId })?.title?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !title.isEmpty
+    else {
+      return nil
+    }
+    // A chat with one other person is named after them, and a title saved when it was
+    // made can hold that person's old name, so leave it out and show only the sender.
+    if let members = try? await coordinator.listMembers(conversationId: convoId) {
+      var others = Set<String>()
+      for member in members {
+        let root = MLSCredentialBinding.credentialRootDID(member)
+        let did = root.isEmpty ? member : root
+        guard !did.isEmpty, !MLSCredentialBinding.isSameAccount(did, as: recipientDid) else { continue }
+        others.insert(did)
+      }
+      if others.count == 1 {
+        return nil
+      }
+    }
+    return title
   }
 
   private func getMLSSenderDIDByOrder(

@@ -49,6 +49,7 @@ struct MacOSMLSOrdinaryConversationView: View {
     comment: "Fallback navigation title for an unnamed encrypted chat"
   )
   @State private var groupDescription: String = ""
+  @State private var memberDIDs: [String] = []
   @State private var spaceURI: String?
   @State private var isMuted = false
   @State private var isInviteLinkAdmin = false
@@ -70,8 +71,18 @@ struct MacOSMLSOrdinaryConversationView: View {
   }
 
   private var nonSelfParticipants: [MLSParticipantViewModel] {
+    participants(from: dataSource?.participantDIDs ?? [])
+  }
+
+  /// The people the title counts: the current member roster once it has loaded, so a
+  /// one-on-one chat names the other person before they reply and someone who left is not
+  /// counted, and the people seen in loaded messages before then.
+  private var titleParticipants: [MLSParticipantViewModel] {
+    participants(from: memberDIDs.isEmpty ? (dataSource?.participantDIDs ?? []) : memberDIDs)
+  }
+
+  private func participants(from rawDIDs: [String]) -> [MLSParticipantViewModel] {
     var seen = Set<String>()
-    let rawDIDs = dataSource?.participantDIDs ?? []
     var result: [MLSParticipantViewModel] = []
     for raw in rawDIDs {
       let root = MLSCredentialBinding.credentialRootDID(raw)
@@ -96,6 +107,22 @@ struct MacOSMLSOrdinaryConversationView: View {
 
   private var isGroup: Bool {
     nonSelfParticipants.count > 1 || isInviteLinkAdmin
+  }
+
+  /// Title shown in the window and toolbar. A chat with one other person shows that
+  /// person's current profile name, so a rename on Bluesky shows up here; `groupTitle`
+  /// stays the stored title that the rename field edits.
+  private var displayTitle: String {
+    let unnamedTitle = String(
+      localized: "Encrypted Chat",
+      comment: "Fallback navigation title for an unnamed encrypted chat"
+    )
+    let storedTitle = groupTitle == unnamedTitle ? nil : groupTitle
+    return MLSConversationDisplayTitle.resolve(
+      storedTitle: storedTitle,
+      participants: titleParticipants,
+      currentUserDID: appState.userDID
+    ) ?? groupTitle
   }
 
   var body: some View {
@@ -185,11 +212,11 @@ struct MacOSMLSOrdinaryConversationView: View {
       }
     }
     .background(theme.surface(.canvas))
-    .navigationTitle(groupTitle)
+    .navigationTitle(displayTitle)
     .toolbar {
       ToolbarItem(placement: .principal) {
         HStack(spacing: Space.sm) {
-          Text(groupTitle)
+          Text(displayTitle)
             .appFont(AppTextRole.headline)
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
@@ -584,10 +611,14 @@ struct MacOSMLSOrdinaryConversationView: View {
     async let membersTask = coordinator.listMembers(conversationId: conversationId)
 
     if let members = try? await membersTask {
+      memberDIDs = members
       dataSource?.updateMembers(members)
       let cached = await appState.mlsProfileEnricher.getCachedProfiles(for: members)
       if !cached.isEmpty {
         dataSource?.preloadProfiles(cached)
+      }
+      if let source = dataSource {
+        Task { await source.refreshParticipantProfiles(memberDIDs: members) }
       }
     }
     pendingCreationStatus = try? await pendingTask

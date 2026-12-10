@@ -97,18 +97,12 @@ struct MLSConversationRowView: View {
   }
 
   private var conversationTitle: String {
-    // Use conversation title if set (typically group chats)
-    if let title = conversation.title, !title.isEmpty {
-      return title
-    }
-
-    // For 1:1 conversations, show the other participant's name
-    let currentUserDID = appState.userDID
-    if let other = participants.first(where: { $0.id.caseInsensitiveCompare(currentUserDID) != .orderedSame }) {
-      return other.displayName ?? other.handle
-    }
-
-    return String(localized: "Secure Chat", comment: "Fallback title for an unnamed encrypted chat")
+    // One-on-one chats follow the other person's current profile; groups keep their title.
+    MLSConversationDisplayTitle.resolve(
+      storedTitle: conversation.title,
+      participants: participants,
+      currentUserDID: appState.userDID
+    ) ?? String(localized: "Secure Chat", comment: "Fallback title for an unnamed encrypted chat")
   }
 }
 
