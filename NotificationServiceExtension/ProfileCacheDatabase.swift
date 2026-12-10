@@ -15,7 +15,10 @@ actor ProfileCacheDatabase {
 
   private init() {}
 
-  func read(did: String) -> CachedProfile? {
+  /// Reads `did` as cached by `accountDID`. Fails closed (nil) when the
+  /// account is unknown or the file still has the pre-scoping schema.
+  func read(accountDID: String?, did: String) -> CachedProfile? {
+    guard let accountDID, !accountDID.isEmpty else { return nil }
     guard let containerURL = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
     ) else {
@@ -37,7 +40,7 @@ actor ProfileCacheDatabase {
 
     sqlite3_busy_timeout(handle, 250)
 
-    let sql = "SELECT handle, displayName, avatarURL FROM cached_profiles WHERE did = ?1 LIMIT 1;"
+    let sql = "SELECT handle, displayName, avatarURL FROM cached_profiles WHERE accountDID = ?1 AND did = ?2 LIMIT 1;"
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let statement = stmt else {
       if let stmt { sqlite3_finalize(stmt) }
@@ -45,8 +48,11 @@ actor ProfileCacheDatabase {
     }
     defer { sqlite3_finalize(statement) }
 
-    _ = did.withCString { cStr in
+    _ = accountDID.withCString { cStr in
       sqlite3_bind_text(statement, 1, cStr, -1, sqliteTransient)
+    }
+    _ = did.withCString { cStr in
+      sqlite3_bind_text(statement, 2, cStr, -1, sqliteTransient)
     }
 
     guard sqlite3_step(statement) == SQLITE_ROW else {

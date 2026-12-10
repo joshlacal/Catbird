@@ -940,7 +940,7 @@ final class AppStateManager {
       }
       authenticatedStates.removeValue(forKey: currentUserDID)
       accessOrder.removeAll { $0 == currentUserDID }
-      await MLSImageCache.shared.purge(for: currentUserDID)
+      await AccountLocalDataPurger.purge(accountDID: currentUserDID)
       ChatComposerDraftStore.shared.removeAll(accountDID: currentUserDID)
       MLSRequestClassificationStore.shared.removeAll(accountDID: currentUserDID)
       NotificationCenter.default.post(
@@ -980,7 +980,7 @@ final class AppStateManager {
       endedState.cleanup()
     }
     accessOrder.removeAll { $0 == did }
-    await MLSImageCache.shared.purge(for: did)
+    await AccountLocalDataPurger.purge(accountDID: did)
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
@@ -1575,7 +1575,7 @@ final class AppStateManager {
       await AppState.retireAndWipeSecondaryAccountIfPossible(did: userDID)
     }
 
-    await MLSImageCache.shared.purge(for: userDID)
+    await AccountLocalDataPurger.purge(accountDID: userDID)
     ChatComposerDraftStore.shared.removeAll(accountDID: userDID)
     MLSRequestClassificationStore.shared.removeAll(accountDID: userDID)
     // Before the throwing reset below: a removal that fails there must still drop cached trends.

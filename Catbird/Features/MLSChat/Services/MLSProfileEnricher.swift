@@ -6,6 +6,10 @@ import CatbirdMLSCore
 /// Service for enriching MLS conversation participants with Bluesky profile data
 actor MLSProfileEnricher {
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSProfileEnricher")
+  /// The signed-in account this enricher belongs to. Scopes every read and
+  /// write of the shared profile cache, so one account never sees or keeps
+  /// another account's chat contacts.
+  private let accountDID: String
 
   // Cache DID → Profile data (keyed by canonical DID without any device fragment)
   private var profileCache: [String: ProfileData] = [:]
@@ -16,6 +20,10 @@ actor MLSProfileEnricher {
   // Re-fetch profiles older than this interval, so a rename shows up in chat lists,
   // headers and notifications without relaunching the app.
   static let profileStaleInterval: TimeInterval = 900  // 15 minutes
+
+  init(accountDID: String) {
+    self.accountDID = accountDID
+  }
 
   nonisolated static func canonicalDID(_ did: String) -> String {
     if !did.utf8.contains(UInt8(ascii: "#")),
@@ -245,7 +253,7 @@ actor MLSProfileEnricher {
   private func fillUnresolvedFromPersistedCache(_ canonicalDIDs: [String]) async {
     var unresolved: [String] = []
     for did in canonicalDIDs where profileCache[did] == nil {
-      if let cached = await ProfileCacheDatabase.shared.read(did: did), profileCache[did] == nil {
+      if let cached = await ProfileCacheDatabase.shared.read(accountDID: accountDID, did: did), profileCache[did] == nil {
         profileCache[did] = ProfileData(
           did: cached.did,
           handle: cached.handle,
@@ -364,8 +372,9 @@ actor MLSProfileEnricher {
       // names, and must not also wait on these App Group writes.
       if currentUserDID != nil, !profilesToPersist.isEmpty {
         let pendingWrites = profilesToPersist
+        let accountDID = self.accountDID
         Task.detached(priority: .utility) {
-          await Self.persistProfilesToDatabase(pendingWrites)
+          await Self.persistProfilesToDatabase(pendingWrites, accountDID: accountDID)
         }
       }
 
@@ -388,11 +397,13 @@ actor MLSProfileEnricher {
   
   /// Persist profiles to the shared App Group profile cache so NSE can resolve display names.
   private static func persistProfilesToDatabase(
-    _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)]
+    _ profiles: [(did: String, handle: String?, displayName: String?, avatarURL: String?)],
+    accountDID: String
   ) async {
     for profile in profiles {
       guard let handle = profile.handle, !handle.isEmpty else { continue }
       await ProfileCacheDatabase.shared.write(
+        accountDID: accountDID,
         did: profile.did,
         handle: handle,
         displayName: profile.displayName,

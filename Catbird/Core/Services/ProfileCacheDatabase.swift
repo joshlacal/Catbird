@@ -3,9 +3,18 @@ import GRDB
 import os
 
 /// Shared GRDB profile cache in the App Group container.
-/// Written by the main app (ChatManager), read by NSE for notification enrichment.
+/// Written by the main app (ChatManager, MLSProfileEnricher), read by the NSE for
+/// notification enrichment.
+///
+/// Rows are scoped by the owning account: two signed-in accounts that both chat
+/// with the same person each keep their own row, and `clear(accountDID:)`
+/// removes one account's contacts without touching the others. The file is
+/// excluded from device backups and protected until first unlock, so the NSE can
+/// still read it while the device is locked.
 actor ProfileCacheDatabase {
   static let shared = ProfileCacheDatabase()
+
+  static let tableName = "cached_profiles"
 
   private let logger = Logger(subsystem: "blue.catbird", category: "ProfileCache")
   private var dbPool: DatabasePool?
@@ -26,17 +35,24 @@ actor ProfileCacheDatabase {
     }
   }
 
-  private func createPool() throws -> DatabasePool {
-    let dbURL: URL
-    if let databaseURL {
-      dbURL = databaseURL
-    } else if let containerURL = FileManager.default.containerURL(
+  /// The database file and its WAL sidecars.
+  func databaseFileURLs() throws -> [URL] {
+    let base = try resolvedDatabaseURL()
+    return ["", "-wal", "-shm"].map { URL(fileURLWithPath: base.path + $0) }
+  }
+
+  private func resolvedDatabaseURL() throws -> URL {
+    if let databaseURL { return databaseURL }
+    guard let containerURL = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
-    ) {
-      dbURL = containerURL.appendingPathComponent("profile_cache.db")
-    } else {
+    ) else {
       throw ProfileCacheError.appGroupUnavailable
     }
+    return containerURL.appendingPathComponent("profile_cache.db")
+  }
+
+  private func createPool() throws -> DatabasePool {
+    let dbURL = try resolvedDatabaseURL()
 
     var config = Configuration()
     config.journalMode = .wal
@@ -44,44 +60,53 @@ actor ProfileCacheDatabase {
     config.observesSuspensionNotifications = true
 
     let pool = try DatabasePool(path: dbURL.path, configuration: config)
-
     try pool.write { db in
-      try db.create(table: "cached_profiles", ifNotExists: true) { t in
-        t.primaryKey("did", .text)
-        t.column("handle", .text).notNull()
-        t.column("displayName", .text)
-        t.column("avatarURL", .text)
-        t.column("updatedAt", .datetime).notNull()
-      }
+      try Self.migrate(db)
     }
-
+    protectFiles()
     return pool
   }
 
-  func write(did: String, handle: String, displayName: String?, avatarURL: String?) async {
-    do {
-      let pool = try getPool()
-      try await pool.write { db in
-        try db.execute(
-          sql: """
-            INSERT INTO cached_profiles (did, handle, displayName, avatarURL, updatedAt)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (did) DO UPDATE SET
-              handle = excluded.handle,
-              displayName = excluded.displayName,
-              avatarURL = excluded.avatarURL,
-              updatedAt = excluded.updatedAt
-            """,
-          arguments: [did, handle, displayName, avatarURL, Date()]
-        )
+  /// Creates the account-scoped table. A table from before account scoping
+  /// cannot say which account cached each row, so it is dropped and rebuilt:
+  /// the cache refills from the next chat sync.
+  static func migrate(_ db: Database) throws {
+    if try db.tableExists(tableName) {
+      let columns = try db.columns(in: tableName).map(\.name)
+      if !columns.contains("accountDID") {
+        try db.drop(table: tableName)
       }
-    } catch {
-      logger.error("Failed to write profile cache: \(error.localizedDescription)")
+    }
+    try db.create(table: tableName, ifNotExists: true) { t in
+      t.column("accountDID", .text).notNull()
+      t.column("did", .text).notNull()
+      t.column("handle", .text).notNull()
+      t.column("displayName", .text)
+      t.column("avatarURL", .text)
+      t.column("updatedAt", .datetime).notNull()
+      t.primaryKey(["accountDID", "did"])
     }
   }
 
-  func write(profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)]) async {
-    guard !profiles.isEmpty else { return }
+  /// Keeps the cache out of iCloud and local backups and readable by the NSE
+  /// only after first unlock. Re-applied on each open because SQLite recreates
+  /// the WAL sidecars.
+  private func protectFiles() {
+    guard let urls = try? databaseFileURLs() else { return }
+    for url in urls where FileManager.default.fileExists(atPath: url.path) {
+      LocalCacheFileProtection.protect(url, logger: logger)
+    }
+  }
+
+  func write(accountDID: String, did: String, handle: String, displayName: String?, avatarURL: String?) async {
+    await write(accountDID: accountDID, profiles: [(did: did, handle: handle, displayName: displayName, avatarURL: avatarURL)])
+  }
+
+  func write(
+    accountDID: String,
+    profiles: [(did: String, handle: String, displayName: String?, avatarURL: String?)]
+  ) async {
+    guard !accountDID.isEmpty, !profiles.isEmpty else { return }
     do {
       let pool = try getPool()
       let now = Date()
@@ -89,36 +114,54 @@ actor ProfileCacheDatabase {
         for profile in profiles {
           try db.execute(
             sql: """
-              INSERT INTO cached_profiles (did, handle, displayName, avatarURL, updatedAt)
-              VALUES (?, ?, ?, ?, ?)
-              ON CONFLICT (did) DO UPDATE SET
+              INSERT INTO cached_profiles (accountDID, did, handle, displayName, avatarURL, updatedAt)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT (accountDID, did) DO UPDATE SET
                 handle = excluded.handle,
                 displayName = excluded.displayName,
                 avatarURL = excluded.avatarURL,
                 updatedAt = excluded.updatedAt
               """,
-            arguments: [profile.did, profile.handle, profile.displayName, profile.avatarURL, now]
+            arguments: [accountDID, profile.did, profile.handle, profile.displayName, profile.avatarURL, now]
           )
         }
       }
     } catch {
-      logger.error("Failed to write batched profile cache: \(error.localizedDescription)")
+      logger.error("Failed to write profile cache: \(error.localizedDescription)")
     }
   }
 
-  func read(did: String) async -> CachedProfile? {
+  func read(accountDID: String, did: String) async -> CachedProfile? {
+    guard !accountDID.isEmpty else { return nil }
     do {
       let pool = try getPool()
       return try await pool.read { db in
         try CachedProfile.fetchOne(
           db,
-          sql: "SELECT * FROM cached_profiles WHERE did = ?",
-          arguments: [did]
+          sql: "SELECT did, handle, displayName, avatarURL, updatedAt FROM cached_profiles WHERE accountDID = ? AND did = ?",
+          arguments: [accountDID, did]
         )
       }
     } catch {
       logger.error("Failed to read profile cache: \(error.localizedDescription)")
       return nil
+    }
+  }
+
+  /// Deletes every contact cached for `accountDID`, then truncates the WAL so
+  /// the deleted rows do not linger in the sidecar. Other accounts' rows stay.
+  func clear(accountDID: String) async {
+    guard !accountDID.isEmpty else { return }
+    do {
+      let pool = try getPool()
+      try await pool.write { db in
+        try db.execute(sql: "DELETE FROM cached_profiles WHERE accountDID = ?", arguments: [accountDID])
+      }
+      try await pool.writeWithoutTransaction { db in
+        try db.checkpoint(.truncate)
+      }
+    } catch {
+      logger.error("Failed to clear profile cache for an account: \(error.localizedDescription)")
     }
   }
 }
