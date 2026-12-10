@@ -114,14 +114,14 @@ struct ThreadComposePrompt: View {
       .padding(.trailing, Space.md)
       .padding(.vertical, Space.sm)
       .frame(minHeight: ControlHeight.minHitTarget)
-      .frame(maxWidth: 400, alignment: .leading)
+      .frame(maxWidth: FloatingBarMetrics.maximumWidth, alignment: .leading)
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
     .modifier(ReplyPromptGlass())
     .opacity(isReplyDisabled ? 0.6 : 1.0)
     // Keep the glass inside the tab bar's outside margins, including at wider sizes.
-    .padding(.horizontal, Space.xxl)
+    .padding(.horizontal, FloatingBarMetrics.sideMargin)
     .frame(maxWidth: .infinity)
     .padding(.vertical, Space.sm)
     .disabled(isReplyDisabled)
