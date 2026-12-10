@@ -102,6 +102,28 @@ public struct ClusterTrendFeedParams: Codable, Hashable, Sendable {
 public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
   public static let feedURIPrefix = "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-"
 
+  /// Extracts `trendId` from a scoped cluster-trend feed generator URI
+  /// (`at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-<id>`),
+  /// returning `nil` for ordinary Bluesky feed generator URIs.
+  public static func parseTrendFeedURI(_ uriString: String) -> String? {
+    let trimmed = uriString.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix(feedURIPrefix) else { return nil }
+    let rawID = String(trimmed.dropFirst(feedURIPrefix.count))
+    guard (3...80).contains(rawID.count), !rawID.contains("/") else { return nil }
+    let isValid = rawID.unicodeScalars.allSatisfy { scalar in
+      (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || (scalar.value >= 0x41 && scalar.value <= 0x5A)
+        || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+        || scalar == "_"
+        || scalar == "-"
+    }
+    return isValid ? rawID : nil
+  }
+
+  public static func isClusterTrendFeedURI(_ uri: ATProtocolURI) -> Bool {
+    parseTrendFeedURI(uri.uriString()) != nil
+  }
+
   public let trendId: String
   public let dedupKey: String
   public let scope: String

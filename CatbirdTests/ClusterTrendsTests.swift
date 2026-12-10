@@ -293,6 +293,65 @@ struct ClusterTrendsTests {
     #expect(ClusterTrendVelocityFormatter.liftBadgeText(lift: 3.45, locale: enUS) == "3.5× usual")
   }
 
+  @Test("Parses scoped cluster trend feed URIs and rejects ordinary feed URIs")
+  func parsesClusterTrendFeedURIs() {
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-c105_swift-62"
+      ) == "c105_swift-62"
+    )
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "  at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-sc_rust_1  "
+      ) == "sc_rust_1"
+    )
+    // Ordinary Bluesky feed generator URIs must return nil so standard getFeed routing stays untouched
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot"
+      ) == nil
+    )
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "at://did:web:intel.catbird.blue/app.bsky.feed.generator/discover"
+      ) == nil
+    )
+    // Reject too-short, path-traversing, or malformed IDs
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-ab"
+      ) == nil
+    )
+    #expect(
+      ClusterTrendItem.parseTrendFeedURI(
+        "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-abc/def"
+      ) == nil
+    )
+  }
+
+  @Test("Assembles hydrated trend feed posts preserving server rank order and skipping missing posts")
+  func assemblesOrderedClusterTrendFeedPosts() throws {
+    let postA = try #require(PreviewFixtures.post(.textShort))
+    let postB = try #require(PreviewFixtures.post(.facets))
+    let uriA = postA.uri.uriString()
+    let uriB = postB.uri.uriString()
+    let missingURI = "at://did:plc:missing000000000000000/app.bsky.feed.post/3kmissing"
+
+    // Hydrated dictionary simulates getPosts returning out-of-order and omitting a deleted post
+    let hydrated = [
+      uriA: postA,
+      uriB: postB,
+    ]
+    let orderedSkeletonURIs = [uriB, missingURI, uriA, uriB]
+
+    let assembled = LiveCatbirdIntelligenceService.assembleOrderedFeedViewPosts(
+      orderedURIs: orderedSkeletonURIs,
+      hydratedPostsByURI: hydrated
+    )
+
+    #expect(assembled.map { $0.post.uri.uriString() } == [uriB, uriA])
+  }
+
   private func makeTrend(
     id: String,
     dedupKey: String,

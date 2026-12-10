@@ -48,21 +48,37 @@ actor FeedPreviewService: FeedDiscoveryPreviewProviding {
       return cached.posts
     }
 
-    let parameters = AppBskyFeedGetFeed.Parameters(feed: feedURI, limit: 5)
-    let (status, output) = try await client.app.bsky.feed.getFeed(input: parameters)
-    try Task.checkCancellation()
-    // A replaced client or cleared session must never refill the current cache.
-    guard generation == cacheGeneration, cacheSession == session,
-          appState.userDID == session.accountDID,
-          appState.atProtoClient.map({ ObjectIdentifier($0) }) == session.clientIdentity else {
-      throw CancellationError()
+    let posts: [AppBskyFeedDefs.FeedViewPost]
+    if let trendId = ClusterTrendItem.parseTrendFeedURI(cacheKey) {
+      let result = try await LiveCatbirdIntelligenceService.fetchClusterTrendFeedPosts(
+        client: client,
+        trendId: trendId,
+        cursor: nil,
+        limit: 5
+      )
+      try Task.checkCancellation()
+      guard generation == cacheGeneration, cacheSession == session,
+            appState.userDID == session.accountDID,
+            appState.atProtoClient.map({ ObjectIdentifier($0) }) == session.clientIdentity else {
+        throw CancellationError()
+      }
+      posts = Array(result.posts.prefix(5))
+    } else {
+      let parameters = AppBskyFeedGetFeed.Parameters(feed: feedURI, limit: 5)
+      let (status, output) = try await client.app.bsky.feed.getFeed(input: parameters)
+      try Task.checkCancellation()
+      // A replaced client or cleared session must never refill the current cache.
+      guard generation == cacheGeneration, cacheSession == session,
+            appState.userDID == session.accountDID,
+            appState.atProtoClient.map({ ObjectIdentifier($0) }) == session.clientIdentity else {
+        throw CancellationError()
+      }
+      guard status == 200, let output else {
+        logger.error("Feed preview request failed with status \(status)")
+        throw FeedPreviewError.fetchFailed(status)
+      }
+      posts = Array(output.feed.prefix(5))
     }
-    guard status == 200, let output else {
-      logger.error("Feed preview request failed with status \(status)")
-      throw FeedPreviewError.fetchFailed(status)
-    }
-
-    let posts = Array(output.feed.prefix(5))
     let fetchedAt = Date()
     previewCache[cacheKey] = CachedPreview(posts: posts, fetchedAt: fetchedAt, lastAccessedAt: fetchedAt)
     while previewCache.count > cacheLimit {

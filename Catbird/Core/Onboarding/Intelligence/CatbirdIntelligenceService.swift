@@ -838,6 +838,119 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     return try await getIntelXRPC(endpoint: "blue.catbird.intel.getClusterTrendFeed", queryItems: items)
   }
 
+  /// Fetches a localized cluster trend's post skeleton from `blue.catbird.intel.getClusterTrendFeed`
+  /// via the Nest gateway (`atproto-proxy: did:web:intel.catbird.blue#catbird_intel`) and hydrates
+  /// the posts via `app.bsky.feed.getPosts` in batches of 25 while preserving exact server rank order.
+  ///
+  /// Used by `FeedManager.fetchCustomFeed` when opening `at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-<id>`,
+  /// because `did:web:intel.catbird.blue` is gateway-routed rather than a public Bluesky-indexed feed generator.
+  public static func fetchClusterTrendFeedPosts(
+    client: ATProtoClient,
+    trendId: String,
+    cursor: String? = nil,
+    limit: Int = 30
+  ) async throws -> (posts: [AppBskyFeedDefs.FeedViewPost], cursor: String?, trend: ClusterTrendItem?) {
+    let intelDID = CatbirdGatewayConfiguration.current.intelServiceDID
+    await client.setServiceDID(intelDID, for: "blue.catbird.intel")
+
+    var items: [URLQueryItem] = [
+      URLQueryItem(name: "trendId", value: trendId),
+      URLQueryItem(name: "limit", value: String(min(max(1, limit), 100)))
+    ]
+    if let cursor, !cursor.isEmpty {
+      items.append(URLQueryItem(name: "cursor", value: cursor))
+    }
+
+    let endpoint = "blue.catbird.intel.getClusterTrendFeed"
+    let network = await client.networkService
+    let urlRequest = try await network.createURLRequest(
+      endpoint: endpoint,
+      method: "GET",
+      headers: ["Accept": "application/json"],
+      body: nil,
+      queryItems: items
+    )
+    let serviceDID = await network.getServiceDID(for: endpoint) ?? intelDID
+    let (responseData, response) = try await network.performRequestReturningHTTPErrorResponses(
+      urlRequest,
+      skipTokenRefresh: false,
+      additionalHeaders: ["atproto-proxy": serviceDID]
+    )
+    let code = response.statusCode
+    if code == 503 || code == 502 || code == 404 {
+      throw CatbirdIntelligenceError.serviceUnavailable
+    }
+    guard (200..<300).contains(code) else {
+      throw CatbirdIntelligenceError.invalidResponse(code)
+    }
+    let skeleton = try JSONDecoder().decode(ClusterTrendFeedOutput.self, from: responseData)
+
+    var seen = Set<String>()
+    var orderedURIs: [ATProtocolURI] = []
+    orderedURIs.reserveCapacity(skeleton.feed.count)
+    for item in skeleton.feed {
+      let trimmed = item.post.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted,
+            let parsed = try? ATProtocolURI(uriString: trimmed) else {
+        continue
+      }
+      orderedURIs.append(parsed)
+    }
+
+    guard !orderedURIs.isEmpty else {
+      return ([], skeleton.cursor, skeleton.trend)
+    }
+
+    var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
+    hydratedByURI.reserveCapacity(orderedURIs.count)
+    var index = 0
+    while index < orderedURIs.count {
+      try Task.checkCancellation()
+      let end = min(index + maxBatchSize, orderedURIs.count)
+      let batch = Array(orderedURIs[index..<end])
+      let (postsCode, postsOutput) = try await client.app.bsky.feed.getPosts(input: .init(uris: batch))
+      if (200..<300).contains(postsCode), let postsOutput {
+        for post in postsOutput.posts {
+          hydratedByURI[post.uri.uriString()] = post
+        }
+      }
+      index = end
+    }
+
+    let orderedFeedPosts = assembleOrderedFeedViewPosts(
+      orderedURIs: orderedURIs.map { $0.uriString() },
+      hydratedPostsByURI: hydratedByURI
+    )
+    return (orderedFeedPosts, skeleton.cursor, skeleton.trend)
+  }
+
+  public static func assembleOrderedFeedViewPosts(
+    orderedURIs: [String],
+    hydratedPostsByURI: [String: AppBskyFeedDefs.PostView]
+  ) -> [AppBskyFeedDefs.FeedViewPost] {
+    var seen = Set<String>()
+    var result: [AppBskyFeedDefs.FeedViewPost] = []
+    result.reserveCapacity(orderedURIs.count)
+    for rawURI in orderedURIs {
+      let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty,
+            seen.insert(trimmed).inserted,
+            let postView = hydratedPostsByURI[trimmed] else {
+        continue
+      }
+      result.append(
+        AppBskyFeedDefs.FeedViewPost(
+          post: postView,
+          reply: nil,
+          reason: nil,
+          feedContext: nil,
+          reqId: nil
+        )
+      )
+    }
+    return result
+  }
+
   public func getCalibrationSwipes(
     selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
     seedFollowDIDs: [String],
