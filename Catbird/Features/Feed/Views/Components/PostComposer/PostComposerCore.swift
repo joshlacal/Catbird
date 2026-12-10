@@ -1434,17 +1434,19 @@ extension PostComposerViewModel {
             try appState.ageAccess.require(.generalContent)
             logger.debug("Downloading thumbnail from: \(imageURL)")
 
-            // Download the image data
+            // The og:image URL comes from the linked page, so it is untrusted: download it
+            // through the hardened fetcher (public hosts only, capped stream), then decode and
+            // re-encode it so only real image pixels ever reach the PDS.
             let data: Data
             let response: URLResponse
             #if DEBUG
             if let thumbnailDownloadForTesting {
                 (data, response) = try await thumbnailDownloadForTesting(url)
             } else {
-                (data, response) = try await URLSession.shared.data(from: url)
+                (data, response) = try await Self.downloadThumbnail(from: url)
             }
             #else
-            (data, response) = try await URLSession.shared.data(from: url)
+            (data, response) = try await Self.downloadThumbnail(from: url)
             #endif
 
             guard let httpResponse = response as? HTTPURLResponse,
@@ -1453,18 +1455,9 @@ extension PostComposerViewModel {
                 return nil
             }
 
-            // Validate it's an image
-            guard data.count > 0 else {
-                logger.warning("Downloaded thumbnail is empty")
-                return nil
-            }
-
-            // Re-encode only images over the blob limit, off the main actor. The result is a
-            // JPEG, so its Content-Type must say so.
-            let reencoded = data.count > 1_000_000
-            let processedData = reencoded ? try await ComposerImagePreparation.prepareForUpload(data).data : data
+            let processedData = try await Self.preparedThumbnailUpload(data)
             let mimeType = Self.thumbnailUploadMIMEType(
-                declared: httpResponse.mimeType, data: processedData, reencoded: reencoded
+                declared: httpResponse.mimeType, data: processedData, reencoded: true
             )
 
             logger.debug("Uploading thumbnail (\(processedData.count) bytes) with MIME type: \(mimeType)")
@@ -1504,6 +1497,35 @@ extension PostComposerViewModel {
             logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// Link-card thumbnails: http(s) to public hosts, at most three redirects, an image (or
+    /// untyped binary that must still decode as one), and never more than 10 MB read.
+    nonisolated static let thumbnailFetchPolicy = HardenedFetchPolicy(
+        allowedSchemes: ["http", "https"],
+        maximumRedirects: 3,
+        maximumBytes: 10 * 1_048_576,
+        oversizeBehavior: .fail,
+        acceptedMIMETypes: ["application/octet-stream", "binary/octet-stream"],
+        acceptedMIMEPrefixes: ["image/"],
+        totalTimeout: 20,
+        headers: ["Accept": "image/*"]
+    )
+
+    nonisolated static func downloadThumbnail(
+        from url: URL,
+        using fetcher: HardenedURLFetcher = .shared
+    ) async throws -> (Data, URLResponse) {
+        let result = try await fetcher.fetch(url, policy: thumbnailFetchPolicy)
+        return (result.data, result.response)
+    }
+
+    /// Decodes the downloaded bytes as an image and re-encodes them as a metadata-free JPEG
+    /// within the blob limit. Anything that is not a decodable image (HTML, JSON, text, a
+    /// truncated file) throws, so it is never uploaded.
+    nonisolated static func preparedThumbnailUpload(_ data: Data) async throws -> Data {
+        guard !data.isEmpty else { throw ComposerImagePreparation.PreparationError.unreadableImage }
+        return try await ComposerImagePreparation.prepareForUpload(data).data
     }
 
     /// The Content-Type for a link-card thumbnail upload. Re-encoded bytes are JPEG. Otherwise
