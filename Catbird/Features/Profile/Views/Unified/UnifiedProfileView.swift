@@ -46,6 +46,8 @@ struct UnifiedProfileView: View {
   @State private var isShowingLiveStatusEditor = false
   @State private var isShowingLabelsOnMe = false
   @State private var isShowingMuteConfirmation = false
+  /// The length of the mute waiting on the user's confirmation.
+  @State private var pendingMuteDuration: TimedMuteDuration = .indefinite
   @State private var signOutPreflight = SignOutPreflightCoordinator()
   @State private var isShowingAddToListSheet = false
   @State private var isShowingCopilot = false
@@ -546,7 +548,8 @@ struct UnifiedProfileView: View {
     }
   }
 
-  private func toggleMute() {
+  /// Mutes or unmutes the profile. A mute with a length ends on its own.
+  private func toggleMute(duration: TimedMuteDuration = .indefinite) {
     guard let profile = viewModel.profile, !viewModel.isCurrentUser else { return }
 
     let did = profile.did.didString()
@@ -563,7 +566,7 @@ struct UnifiedProfileView: View {
           success = try await appState.unmute(did: did)
         } else {
           // Mute
-          success = try await appState.mute(did: did)
+          success = try await appState.mute(did: did, for: duration)
         }
 
         if success {
@@ -586,14 +589,21 @@ struct UnifiedProfileView: View {
     }
   }
 
-  private func requestMuteToggle() {
-    if !isMuting && DestructiveActionConfirmation.shouldConfirm(
+  private func requestMute(_ duration: TimedMuteDuration) {
+    if DestructiveActionConfirmation.shouldConfirm(
       isEnabled: appState.appSettings.confirmBeforeActions
     ) {
+      pendingMuteDuration = duration
       isShowingMuteConfirmation = true
     } else {
-      toggleMute()
+      toggleMute(duration: duration)
     }
+  }
+
+  /// "Unmutes in 3 hours" when the profile's mute has an end date.
+  private var muteRemainingDescription: String? {
+    guard let did = viewModel.profile?.did.didString() else { return nil }
+    return appState.timedMuteManager.remainingDescription(for: .account, subject: did)
   }
 
 
@@ -881,15 +891,12 @@ struct UnifiedProfileView: View {
       }
       .alert("Mute User", isPresented: $isShowingMuteConfirmation) {
         Button("Cancel", role: .cancel) { }
-        Button(role: .destructive) { toggleMute() } label: {
+        Button(role: .destructive) { toggleMute(duration: pendingMuteDuration) } label: {
           Text("Mute", comment: "Destructive confirmation button verb to mute a user.")
         }
       } message: {
         if let profile = loadedProfile {
-          Text(
-            "Mute @\(profile.handle)? You won’t see their posts and replies in your feeds.",
-            comment: "Confirmation alert message when muting a user — %1$@ is the user's handle (without @)."
-          )
+          Text(pendingMuteDuration.accountMuteConfirmation(handle: profile.handle.description))
         }
       }
       .signOutPreflight(coordinator: signOutPreflight)
@@ -1072,12 +1079,25 @@ struct UnifiedProfileView: View {
           }
         }
 
-        Button {
-          requestMuteToggle()
-        } label: {
-          if isMuting {
+        if isMuting {
+          Button {
+            toggleMute()
+          } label: {
             Label("Unmute User", systemImage: "speaker.wave.2")
-          } else {
+            if let remaining = muteRemainingDescription {
+              Text(remaining)
+            }
+          }
+        } else {
+          Menu {
+            ForEach(TimedMuteDuration.allCases) { duration in
+              Button {
+                requestMute(duration)
+              } label: {
+                Label(duration.menuTitle, systemImage: duration.systemImage)
+              }
+            }
+          } label: {
             Label("Mute User", systemImage: "speaker.slash")
           }
         }

@@ -139,18 +139,20 @@ struct PostPresentationsModifier: ViewModifier {
           .alert("Mute User", isPresented: $postState.showMuteUserConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Mute", role: .destructive) {
-              Task { await contextMenuViewModel.muteUser() }
+              let duration = postState.pendingMuteDuration
+              Task { await contextMenuViewModel.muteUser(duration: duration) }
             }
           } message: {
-            Text("Mute @\(postState.currentPostBox.value.author.handle.description)? You won't see their posts and replies in your feeds.")
+            Text(postState.muteUserConfirmationMessage(handle: postState.currentPostBox.value.author.handle.description))
           }
           .alert("Mute Thread", isPresented: $postState.showMuteThreadConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Mute", role: .destructive) {
-              Task { await contextMenuViewModel.muteThread() }
+              let duration = postState.pendingMuteDuration
+              Task { await contextMenuViewModel.muteThread(duration: duration) }
             }
           } message: {
-            Text("Mute this thread? You won't be notified about new replies.")
+            Text(postState.muteThreadConfirmationMessage)
           }
       }
   }

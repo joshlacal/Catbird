@@ -174,6 +174,19 @@ jobs:
             circle_only_testing+=("-only-testing:CatbirdTests/$suite")
           done
           echo "Running ${#circle_suites[@]} Circle suites"
+          timed_mute_suites=(
+            TimedMuteDurationParserTests TimedMuteRequestResolverTests
+            TimedMuteRecordCodecTests TimedMuteMergePlanTests TimedMuteManagerTests
+            TimedMuteAskCatbirdTests TimedMuteProposeActionTests
+          )
+          timed_mute_only_testing=()
+          for suite in "${timed_mute_suites[@]}"; do
+            if ! grep -REqw "(struct|class) $suite" CatbirdTests; then
+              echo "Timed mute suite $suite is not declared in CatbirdTests" >&2
+              exit 1
+            fi
+            timed_mute_only_testing+=("-only-testing:CatbirdTests/$suite")
+          done
           feed_preview_test="MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()"
 
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
@@ -211,6 +224,7 @@ jobs:
             -only-testing:CatbirdUITests/InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder \
             -only-testing:CatbirdUITests/InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation \
             "${circle_only_testing[@]}" \
+            "${timed_mute_only_testing[@]}" \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=YES \
@@ -306,6 +320,21 @@ jobs:
             exit 1
           fi
           echo "Circle suites passed: $circle_passed test cases across ${#circle_suites[@]} suites"
+
+          for suite in "${timed_mute_suites[@]}"; do
+            if [[ "$(count_cases "[\"$suite/\"]")" -eq 0 ]]; then
+              echo "Timed mute suite $suite ran no test cases" >&2
+              exit 1
+            fi
+          done
+          timed_mute_prefixes="$(printf '%s/\n' "${timed_mute_suites[@]}" | jq -R . | jq -sc .)"
+          timed_mute_tests="$(count_cases "$timed_mute_prefixes")"
+          timed_mute_passed="$(count_cases "$timed_mute_prefixes" passed)"
+          if [[ "$timed_mute_tests" -ne "$timed_mute_passed" ]]; then
+            echo "Timed mute tests did not all pass: discovered=$timed_mute_tests passed=$timed_mute_passed" >&2
+            exit 1
+          fi
+          echo "Timed mute suites passed: $timed_mute_passed test cases across ${#timed_mute_suites[@]} suites"
 
       - name: Preserve simulator signing evidence
         if: always()
