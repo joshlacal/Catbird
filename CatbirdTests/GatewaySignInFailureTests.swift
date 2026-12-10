@@ -309,6 +309,43 @@ struct GatewaySignInFailureTests {
     #expect(reports.all.isEmpty)
   }
 
+  @Test("A request cancelled in flight counts as a cancellation, not a connection failure")
+  @MainActor
+  func requestCancelledInFlightIsNotReported() async throws {
+    let reports = ReportBox()
+    // Cancelling the callback task makes the gateway request fail with the transport's own
+    // "cancelled" code, which Petrel wraps like any other request error.
+    let manager = try await Self.makeManager(reports: reports) { _, _ in
+      withUnsafeCurrentTask { $0?.cancel() }
+      throw GatewayError.networkError(URLError(.cancelled))
+    }
+
+    let outcome = await Task { @MainActor () -> Catbird.AuthError? in
+      do {
+        try await manager.handleGatewayCallback(Self.callback)
+        return nil
+      } catch {
+        return error as? Catbird.AuthError
+      }
+    }.value
+
+    #expect(outcome == .cancelled)
+    #expect(reports.all.isEmpty)
+  }
+
+  @Test("An error thrown out of a cancelled callback task is a cancellation whatever its type")
+  func cancelledTaskIsACancellation() async {
+    let outcome = await Task { () -> Catbird.AuthError in
+      withUnsafeCurrentTask { $0?.cancel() }
+      return AuthenticationManager.callbackFailure(from: URLError(.timedOut), isGatewayCallback: true)
+    }.value
+
+    #expect(outcome == .cancelled)
+    #expect(GatewaySignInFailureClass(outcome) == nil)
+    // The same error outside a cancelled task is still a failure.
+    #expect(AuthenticationManager.callbackFailure(from: URLError(.timedOut), isGatewayCallback: true) != .cancelled)
+  }
+
   // MARK: - Harness
 
   private static let callback = URL(

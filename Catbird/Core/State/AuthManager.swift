@@ -1870,7 +1870,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// diagnostic say which step failed. On the direct OAuth path a gateway refusal can only be a
   /// stray callback, which stays `invalidCallbackURL`.
   static func callbackFailure(from error: Error, isGatewayCallback: Bool) -> AuthError {
-    if error is CancellationError { return .cancelled }
+    // Whatever a cancelled callback task throws is the cancellation showing up in another form:
+    // a request cancelled in flight arrives as a wrapped transport error, not a CancellationError.
+    if error is CancellationError || Task.isCancelled { return .cancelled }
     if let authError = error as? AuthError { return authError }
     if let petrelAuth = error as? Petrel.AuthError {
       switch petrelAuth {
