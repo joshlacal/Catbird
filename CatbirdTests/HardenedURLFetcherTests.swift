@@ -54,6 +54,50 @@ struct PublicAddressDenyTableTests {
   }
 }
 
+/// Holds resolver calls until opened, and reports when the first one has arrived.
+final class ResolverGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isOpen = false
+  private var entered = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    await withCheckedContinuation { continuation in
+      let (resumeNow, watchers) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+        entered = true
+        let watchers = entryWaiters
+        entryWaiters = []
+        if isOpen { return (true, watchers) }
+        waiters.append(continuation)
+        return (false, watchers)
+      }
+      watchers.forEach { $0.resume() }
+      if resumeNow { continuation.resume() }
+    }
+  }
+
+  func waitUntilEntered() async {
+    await withCheckedContinuation { continuation in
+      let already = lock.withLock { () -> Bool in
+        if entered { return true }
+        entryWaiters.append(continuation)
+        return false
+      }
+      if already { continuation.resume() }
+    }
+  }
+
+  func open() {
+    let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+      isOpen = true
+      defer { waiters = [] }
+      return waiters
+    }
+    pending.forEach { $0.resume() }
+  }
+}
+
 // MARK: - Fetcher behaviour
 
 @Suite("Hardened URL fetcher", .serialized)
@@ -76,6 +120,52 @@ struct HardenedURLFetcherTests {
     allowedSchemes: ["https"], maximumRedirects: 3, maximumBytes: 1_024,
     acceptedMIMEPrefixes: ["image/"], totalTimeout: 10
   )
+
+  /// A fetcher whose resolver does not answer until `gate` is opened, like a lookup stuck in
+  /// `getaddrinfo`. It ignores cancellation on purpose.
+  private static func stalledFetcher(gate: ResolverGate) -> HardenedURLFetcher {
+    HardenedURLFetcher(
+      protocolClasses: [StubFetchProtocol.self],
+      resolver: { _ in
+        await gate.wait()
+        return [.v4(WebFetchURLPolicy.IPv4Address("93.184.216.34")!)]
+      },
+      peerObserver: { _ in [HardenedFetchPeer(isProxyConnection: false, remoteAddress: "93.184.216.34")] },
+      metricsTimeout: 0.5
+    )
+  }
+
+  @Test func firstLookupThatNeverAnswersTimesOutWithoutConnecting() async {
+    StubFetchProtocol.install(host: "stalled.example", route: .body(mime: "image/png", chunks: [Data([1, 2, 3])]))
+    let gate = ResolverGate()
+    var policy = Self.imagePolicy
+    policy.totalTimeout = 0.2
+    // Only returns at all because the fetch stops waiting; the gate is opened afterwards.
+    await #expect(throws: HardenedFetchError.timedOut) {
+      _ = try await Self.stalledFetcher(gate: gate).fetch(URL(string: "https://stalled.example/a.png")!, policy: policy)
+    }
+    #expect(StubFetchProtocol.requestCount(host: "stalled.example") == 0)
+    gate.open()
+  }
+
+  @Test func cancellingDuringTheFirstLookupEndsTheFetch() async {
+    StubFetchProtocol.install(host: "cancelled.example", route: .body(mime: "image/png", chunks: [Data([1, 2, 3])]))
+    let gate = ResolverGate()
+    let fetcher = Self.stalledFetcher(gate: gate)
+    let fetch = Task {
+      try await fetcher.fetch(URL(string: "https://cancelled.example/a.png")!, policy: Self.imagePolicy)
+    }
+    await gate.waitUntilEntered()
+    fetch.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await fetch.value }
+    #expect(StubFetchProtocol.requestCount(host: "cancelled.example") == 0)
+    gate.open()
+  }
+
+  @Test func lookupTimeIsTakenOffTheTransferBudget() {
+    #expect(HardenedURLFetcher.remainingBudget(total: 20, elapsedNanoseconds: 5_000_000_000) == 15)
+    #expect(HardenedURLFetcher.remainingBudget(total: 2, elapsedNanoseconds: 3_000_000_000) == 0)
+  }
 
   @Test func publicImageIsReturned() async throws {
     StubFetchProtocol.install(host: "ok.example.com", route: .body(mime: "image/png", chunks: [Data(repeating: 1, count: 100)]))

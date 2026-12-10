@@ -113,8 +113,20 @@ struct HardenedURLFetcher: Sendable {
   }
 
   func fetch(_ url: URL, policy: HardenedFetchPolicy) async throws -> HardenedFetchResult {
-    let validated = try await validateHop(url, policy: policy)
+    // One deadline covers the whole fetch. The first lookup runs before any URLSession task
+    // exists, so it is raced against the deadline and against cancellation here; the time it
+    // used is taken off what the transfer may use.
+    let started = DispatchTime.now().uptimeNanoseconds
+    let validated = try await Self.withinDeadline(policy.totalTimeout) { [self] in
+      try await self.validateHop(url, policy: policy)
+    }
     try Task.checkCancellation()
+    let remaining = Self.remainingBudget(
+      total: policy.totalTimeout, elapsedNanoseconds: DispatchTime.now().uptimeNanoseconds - started
+    )
+    guard remaining > 0 else { throw HardenedFetchError.timedOut }
+    var policy = policy
+    policy.totalTimeout = remaining
 
     var request = URLRequest(url: validated)
     request.httpMethod = "GET"
@@ -141,6 +153,38 @@ struct HardenedURLFetcher: Sendable {
     return try outcome.result(requestedURL: validated)
   }
 
+  /// Seconds left of `total` after `elapsedNanoseconds`, never negative.
+  static func remainingBudget(total: TimeInterval, elapsedNanoseconds: UInt64) -> TimeInterval {
+    max(0, total - TimeInterval(elapsedNanoseconds) / 1_000_000_000)
+  }
+
+  /// Runs `operation`, but stops waiting once `seconds` pass (`HardenedFetchError.timedOut`) or
+  /// the caller is cancelled (`CancellationError`).
+  ///
+  /// The system resolver blocks in `getaddrinfo` and cannot be interrupted, so a task group
+  /// would still wait for it. An abandoned lookup finishes on its own queue and its answer is
+  /// dropped.
+  static func withinDeadline<Value: Sendable>(
+    _ seconds: TimeInterval,
+    _ operation: @escaping @Sendable () async throws -> Value
+  ) async throws -> Value {
+    let first = FirstResult<Value>()
+    let work = Task {
+      do { first.finish(.success(try await operation())) } catch { first.finish(.failure(error)) }
+    }
+    let timer = DispatchWorkItem { first.finish(.failure(HardenedFetchError.timedOut)) }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0, seconds), execute: timer)
+    defer {
+      timer.cancel()
+      work.cancel()
+    }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { first.install($0) }
+    } onCancel: {
+      first.finish(.failure(CancellationError()))
+    }
+  }
+
   /// Checks a URL by syntax, scheme allowlist and every resolved address.
   func validateHop(_ url: URL, policy: HardenedFetchPolicy) async throws -> URL {
     do {
@@ -153,6 +197,32 @@ struct HardenedURLFetcher: Sendable {
     } catch let rejection as WebFetchURLPolicy.Rejection {
       throw HardenedFetchError.rejected(rejection)
     }
+  }
+}
+
+/// Delivers the first of several competing results to one waiter and ignores the rest.
+private final class FirstResult<Value: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Value, Error>?
+  private var result: Result<Value, Error>?
+
+  func install(_ continuation: CheckedContinuation<Value, Error>) {
+    let ready = lock.withLock { () -> Result<Value, Error>? in
+      if let result { return result }
+      self.continuation = continuation
+      return nil
+    }
+    if let ready { continuation.resume(with: ready) }
+  }
+
+  func finish(_ outcome: Result<Value, Error>) {
+    let waiter = lock.withLock { () -> CheckedContinuation<Value, Error>? in
+      guard result == nil else { return nil }
+      result = outcome
+      defer { continuation = nil }
+      return continuation
+    }
+    waiter?.resume(with: outcome)
   }
 }
 
