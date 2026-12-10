@@ -18,18 +18,18 @@
 		215ADE7F2E847268003F0DA4 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 215ADE7E2E847268003F0DA4 /* Sentry */; };
 		217ECDA92EB4268100BD113B /* Mantis in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 217ECDA82EB4268100BD113B /* Mantis */; };
 		21886699300B5FE800215DE7 /* Petrel in Frameworks */ = {isa = PBXBuildFile; productRef = 21886698300B5FE800215DE7 /* Petrel */; };
-		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
-		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		218866A2300B61AC00215DE7 /* CatbirdBrand in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A1300B61AC00215DE7 /* CatbirdBrand */; };
 		218866A5300B678A00215DE7 /* BluemojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 218866A4300B678A00215DE7 /* BluemojiKit */; };
+		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
 		218B7A8C2D70B1AE0053987F /* LazyPager in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 218B7A8B2D70B1AE0053987F /* LazyPager */; };
 		219DA5B92EED838E00F717FA /* EmojiKit in Frameworks */ = {isa = PBXBuildFile; productRef = 219DA5B82EED838E00F717FA /* EmojiKit */; };
 		219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58022EBC27F500C8D6F2 /* Security.framework */; };
 		219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 219E58042EBC27FF00C8D6F2 /* Foundation.framework */; };
 		21A0C0DE300C0DE100000001 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C0DE300C0DE100000002 /* CatbirdMLSCore */; };
 		21A0C0DE300C0DE100000003 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C0DE300C0DE100000004 /* PetrelCatbird */; };
+		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		21DDE5EF2DF4EDAF009E9825 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F102DC1115900662CC3 /* WidgetKit.framework */; platformFilters = (ios, macos, ); };
 		21DDE5F02DF4EDAF009E9825 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21196F122DC1115900662CC3 /* SwiftUI.framework */; };
 		21E1082A2D70BE6F0030A71C /* OrderedCollections in Frameworks */ = {isa = PBXBuildFile; productRef = 21E108292D70BE6F0030A71C /* OrderedCollections */; };
@@ -1093,15 +1093,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 21CB7E1A2F8A000100A1B2C3 /* Telemetry.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
-					CatbirdClassicGlass,
-					CatbirdClassic,
-					CatbirdMidnight,
-					CatbirdSunrise,
-					CatbirdLavender,
-					CatbirdChirp,
-					CatbirdSleepy,
-				);
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "CatbirdClassicGlass CatbirdClassic CatbirdMidnight CatbirdSunrise CatbirdLavender CatbirdChirp CatbirdSleepy";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
@@ -1195,15 +1187,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 21CB7E1A2F8A000100A1B2C3 /* Telemetry.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
-					CatbirdClassicGlass,
-					CatbirdClassic,
-					CatbirdMidnight,
-					CatbirdSunrise,
-					CatbirdLavender,
-					CatbirdChirp,
-					CatbirdSleepy,
-				);
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "CatbirdClassicGlass CatbirdClassic CatbirdMidnight CatbirdSunrise CatbirdLavender CatbirdChirp CatbirdSleepy";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
@@ -1894,10 +1878,6 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = Petrel;
 		};
-		218866B0300B7000000000A2 /* PetrelOzone */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = PetrelOzone;
-		};
 		2188669B300B600600215DE7 /* PetrelCatbird */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PetrelCatbird;
@@ -1905,10 +1885,6 @@
 		2188669E300B606F00215DE7 /* CatbirdMLSCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdMLSCore;
-		};
-		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = CatbirdMacros;
 		};
 		218866A1300B61AC00215DE7 /* CatbirdBrand */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1919,6 +1895,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 218866A3300B678A00215DE7 /* XCRemoteSwiftPackageReference "BluemojiKit" */;
 			productName = BluemojiKit;
+		};
+		218866B0300B7000000000A2 /* PetrelOzone */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PetrelOzone;
 		};
 		218B7A8B2D70B1AE0053987F /* LazyPager */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1937,6 +1917,10 @@
 		21A0C0DE300C0DE100000004 /* PetrelCatbird */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PetrelCatbird;
+		};
+		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdMacros;
 		};
 		21E108292D70BE6F0030A71C /* OrderedCollections */ = {
 			isa = XCSwiftPackageProductDependency;

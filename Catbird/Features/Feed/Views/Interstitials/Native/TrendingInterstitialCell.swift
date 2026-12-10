@@ -595,6 +595,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     sharedVideoCardPool.removeAll()
     sharedVideoCardCache.removeAll()
     cachedHeaderTexts = nil
+    TrendingInterstitialModel.clearCache()
   }
 
   deinit {

@@ -54,6 +54,9 @@ final class NativeFeedRowCoordinator {
     let postBox: NativeFeedRowPostBox
     var post: AppBskyFeedDefs.PostView { postBox.post }
     let postURIString: String
+    /// Pre-validated AppIntents entity identifier string (`AppEntityAnnotationIdentifiers.postURI`)
+    /// resolved once off the main actor so cell dequeue never re-scans URI schemes or prefixes.
+    let entityURIString: String?
     let authorDIDString: String
     let contentAccessibilityIdentifier: String
     let avatarAccessibilityLabel: String
@@ -131,6 +134,7 @@ final class NativeFeedRowCoordinator {
       self.postID = postID
       self.postBox = postBox
       self.postURIString = postURIString
+      self.entityURIString = AppEntityAnnotationIdentifiers.postURI(postURIString)
       self.authorDIDString = authorDIDString
       self.contentAccessibilityIdentifier = contentAccessibilityIdentifier
       self.avatarAccessibilityLabel = avatarAccessibilityLabel
@@ -2118,7 +2122,7 @@ extension NativeFeedRowCoordinator {
       guard let embed, let embedLayout else { return }
       switch (embed, embedLayout) {
       case (.images(let images), .images(let imagesLayout)):
-        appendImageGridRequests(images.images, slotFrames: imagesLayout.slotFrames)
+        appendImageGridRequests(images, slotFrames: imagesLayout.slotFrames)
       case (.external(let external), .external(let extLayout)):
         if extLayout.thumbnailFrame != nil, let thumbURL = external.thumbURL {
           appendIfUncached(ImageRequestFactory.image(
@@ -2130,7 +2134,7 @@ extension NativeFeedRowCoordinator {
       case (.quote(let quote), .quote(let quoteLayout)):
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
       case (.recordWithMedia(let media, let quote), .recordWithMedia(let mediaLayout, let quoteLayout)):
-        appendImageGridRequests(media.images, slotFrames: mediaLayout.slotFrames)
+        appendImageGridRequests(media, slotFrames: mediaLayout.slotFrames)
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
       case (.video(let video), .video(let videoFrame)):
         if let thumbURL = video.thumbnailURL, videoFrame.width > 0, videoFrame.height > 0 {
@@ -2155,9 +2159,9 @@ extension NativeFeedRowCoordinator {
         }
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
       case (.galleryCarousel(let gallery), .galleryCarousel(let galleryFrame)):
-        appendGalleryCarouselRequests(gallery.images, height: galleryFrame.height)
+        appendGalleryCarouselRequests(gallery, height: galleryFrame.height)
       case (.recordWithGallery(let gallery, let quote), .recordWithGallery(let galleryFrame, let quoteLayout)):
-        appendGalleryCarouselRequests(gallery.images, height: galleryFrame.height)
+        appendGalleryCarouselRequests(gallery, height: galleryFrame.height)
         appendQuoteRequests(quote, quoteLayout: quoteLayout)
       default:
         break
@@ -2165,11 +2169,16 @@ extension NativeFeedRowCoordinator {
     }
 
     func appendGalleryCarouselRequests(
-      _ images: [AppBskyEmbedImages.ViewImage], height: CGFloat
+      _ content: NativeFeedRowEmbedContent.ImagesContent, height: CGFloat
     ) {
       guard height > 0 else { return }
-      for image in images.prefix(4) {
-        guard let thumbURL = URL(string: image.thumb.uriString()) else { continue }
+      let count = min(4, content.images.count)
+      for idx in 0..<count {
+        let image = content.images[idx]
+        let resolvedURL = idx < content.thumbURLs.count
+          ? content.thumbURLs[idx]
+          : URL(string: image.thumb.uriString())
+        guard let thumbURL = resolvedURL else { continue }
         let width = FeedPostGalleryCarouselView.itemWidth(for: image, height: height)
         let safeSize = CGSize(width: max(1, width), height: max(1, height))
         appendIfUncached(ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: safeSize))
@@ -2177,13 +2186,16 @@ extension NativeFeedRowCoordinator {
     }
 
     func appendImageGridRequests(
-      _ images: [AppBskyEmbedImages.ViewImage], slotFrames: [CGRect]
+      _ content: NativeFeedRowEmbedContent.ImagesContent, slotFrames: [CGRect]
     ) {
-      let count = min(images.count, slotFrames.count)
+      let count = min(content.images.count, slotFrames.count)
       for idx in 0..<count {
         let size = slotFrames[idx].size
-        guard size.width > 0, size.height > 0,
-              let thumbURL = URL(string: images[idx].thumb.uriString()) else { continue }
+        guard size.width > 0, size.height > 0 else { continue }
+        let resolvedURL = idx < content.thumbURLs.count
+          ? content.thumbURLs[idx]
+          : URL(string: content.images[idx].thumb.uriString())
+        guard let thumbURL = resolvedURL else { continue }
         let safeSize = CGSize(width: max(1, size.width), height: max(1, size.height))
         appendIfUncached(ImageLoadingManager.thumbnailRequest(for: thumbURL, targetSize: safeSize))
       }
@@ -2195,7 +2207,7 @@ extension NativeFeedRowCoordinator {
       appendIfUncached(quote.avatarRequest ?? ImageRequestFactory.avatar(
         quote.avatarURL, pointSize: FeedRowMetrics.quoteAvatarSize, scale: safeScale))
       if let nestedImages = quote.images, let imagesLayout = quoteLayout.imagesLayout {
-        appendImageGridRequests(nestedImages.images, slotFrames: imagesLayout.slotFrames)
+        appendImageGridRequests(nestedImages, slotFrames: imagesLayout.slotFrames)
       }
       if let nestedExternal = quote.external,
          quoteLayout.externalLayout?.thumbnailFrame != nil,

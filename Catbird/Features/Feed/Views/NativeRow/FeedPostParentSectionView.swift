@@ -212,7 +212,10 @@ final class FeedPostParentSectionView: UIView {
     currentPrimaryImages = nil
     self.actions = actions
     cachedActionBarActions = nil
-    accessibilityIdentifier = content.presentation?.contentAccessibilityIdentifier ?? "post.\(uri)"
+    let resolvedIdentifier = content.presentation?.contentAccessibilityIdentifier ?? "post.\(uri)"
+    if accessibilityIdentifier != resolvedIdentifier {
+      accessibilityIdentifier = resolvedIdentifier
+    }
 
     let origin = layout.postContainerFrame.origin
     let fallbackAvatarName = content.presentation?.avatarAccessibilityLabel == nil
@@ -259,8 +262,12 @@ final class FeedPostParentSectionView: UIView {
       activeReplyIndicator = nil
     }
 
-    textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
+    let textTarget = layout.textFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+    if textView.frame != textTarget {
+      textView.frame = textTarget
+    }
+    textView.attributedText = content.text
     textView.onOpenLink = actions.openLink
     textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
@@ -361,12 +368,7 @@ final class FeedPostParentSectionView: UIView {
     }
     textView.onOpenLink = nil
     textView.linkPreviewBrowser = nil
-    actionBar.actions = nil
     cachedActionBarActions = nil
-    optionsButton.makeItems = nil
-    if accessibilityIdentifier != nil {
-      accessibilityIdentifier = nil
-    }
     postBox = nil
     currentPostID = nil
     currentPostURI = nil
@@ -388,6 +390,10 @@ final class FeedPostParentSectionView: UIView {
     quoteCardView?.clearImages()
     videoEmbedView?.clearImages()
     galleryCarouselView?.clearImages()
+    if accessibilityIdentifier != nil {
+      accessibilityIdentifier = nil
+    }
+    lastAccessibilityShape = nil
   }
 
   override func layoutSubviews() {
@@ -508,8 +514,8 @@ final class FeedPostParentSectionView: UIView {
       let target = local(imgLayout.frame)
       if grid.frame != target { grid.frame = target }
       grid.configure(
-        images: imgContent.images, layout: imgLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        images: imgContent.images, thumbURLs: imgContent.thumbURLs, layout: imgLayout,
+        typography: typography, colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
@@ -559,8 +565,8 @@ final class FeedPostParentSectionView: UIView {
       let mediaTarget = local(mediaLayout.frame)
       if grid.frame != mediaTarget { grid.frame = mediaTarget }
       grid.configure(
-        images: mediaContent.images, layout: mediaLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        images: mediaContent.images, thumbURLs: mediaContent.thumbURLs, layout: mediaLayout,
+        typography: typography, colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
@@ -662,8 +668,8 @@ final class FeedPostParentSectionView: UIView {
       let target = local(galleryFrame)
       if carousel.frame != target { carousel.frame = target }
       carousel.configure(
-        images: galleryContent.images, height: galleryFrame.height,
-        typography: typography, colors: colors)
+        images: galleryContent.images, thumbURLs: galleryContent.thumbURLs,
+        height: galleryFrame.height, typography: typography, colors: colors)
       carousel.onSelectImage = primaryImageSelectHandler
       if carousel.isHidden { carousel.isHidden = false }
       return (false, false, false, false, true)
@@ -678,8 +684,8 @@ final class FeedPostParentSectionView: UIView {
       let galleryTarget = local(galleryFrame)
       if carousel.frame != galleryTarget { carousel.frame = galleryTarget }
       carousel.configure(
-        images: galleryContent.images, height: galleryFrame.height,
-        typography: typography, colors: colors)
+        images: galleryContent.images, thumbURLs: galleryContent.thumbURLs,
+        height: galleryFrame.height, typography: typography, colors: colors)
       carousel.onSelectImage = primaryImageSelectHandler
       if carousel.isHidden { carousel.isHidden = false }
 

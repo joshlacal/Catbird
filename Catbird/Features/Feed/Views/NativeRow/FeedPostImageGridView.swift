@@ -79,6 +79,7 @@ final class FeedPostImageGridView: UIView {
 
   func configure(
     images: [AppBskyEmbedImages.ViewImage],
+    thumbURLs: [URL?]? = nil,
     layout: FeedRowEmbedLayout.ImagesLayout,
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors,
@@ -101,8 +102,10 @@ final class FeedPostImageGridView: UIView {
           slot.frame = slotFrame
         }
         if slot.isHidden { slot.isHidden = false }
+        let preParsedURL: URL?? = (thumbURLs != nil && index < (thumbURLs?.count ?? 0)) ? thumbURLs?[index] : nil
         slot.configure(
           image: image,
+          preParsedThumbURL: preParsedURL,
           index: index,
           totalCount: count,
           targetSize: slotFrame.size,
@@ -268,6 +271,7 @@ final class FeedPostImageGridView: UIView {
 
     func configure(
       image: AppBskyEmbedImages.ViewImage,
+      preParsedThumbURL: URL?? = nil,
       index: Int,
       totalCount: Int,
       targetSize: CGSize,
@@ -328,7 +332,13 @@ final class FeedPostImageGridView: UIView {
       let token = requestToken
       if let errorGlyph, !errorGlyph.isHidden { errorGlyph.isHidden = true }
 
-      guard let thumbURL = URL(string: image.thumb.uriString()),
+      let resolvedThumbURL: URL?
+      if let preParsedThumbURL {
+        resolvedThumbURL = preParsedThumbURL
+      } else {
+        resolvedThumbURL = URL(string: image.thumb.uriString())
+      }
+      guard let thumbURL = resolvedThumbURL,
             targetSize.width > 0, targetSize.height > 0 else {
         if imageView.image != nil { imageView.image = nil }
         if needsBadgeLayout || bounds.size != lastLaidOutBounds { setNeedsLayout() }

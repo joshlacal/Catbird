@@ -82,6 +82,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
 
   func configure(
     images: [AppBskyEmbedImages.ViewImage],
+    thumbURLs: [URL?]? = nil,
     height: CGFloat,
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors
@@ -90,7 +91,18 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     let count = images.count
     activeCount = 0
     loadedTileCount = 0
-    let identity = "\(count)|\(images.first?.thumb.uriString() ?? "")|\(images.last?.thumb.uriString() ?? "")"
+    let firstThumbIdentity: String
+    let lastThumbIdentity: String
+    if let thumbURLs, thumbURLs.count == count, count > 0 {
+      let firstURL: URL? = thumbURLs[0]
+      let lastURL: URL? = thumbURLs[count - 1]
+      firstThumbIdentity = firstURL?.absoluteString ?? ""
+      lastThumbIdentity = lastURL?.absoluteString ?? ""
+    } else {
+      firstThumbIdentity = images.first?.thumb.uriString() ?? ""
+      lastThumbIdentity = images.last?.thumb.uriString() ?? ""
+    }
+    let identity = "\(count)|\(firstThumbIdentity)|\(lastThumbIdentity)"
     if lastGalleryIdentity != identity {
       lastGalleryIdentity = identity
       if scrollView.contentOffset != .zero {
@@ -118,8 +130,10 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
         let loadImmediately =
           index < Self.eagerLoadCount
           || (targetFrame.maxX >= preloadMinX && targetFrame.minX <= preloadMaxX)
+        let preParsedURL: URL?? = (thumbURLs != nil && index < (thumbURLs?.count ?? 0)) ? thumbURLs?[index] : nil
         tile.configure(
           image: image,
+          preParsedThumbURL: preParsedURL,
           index: index,
           totalCount: count,
           targetSize: targetFrame.size,
@@ -270,6 +284,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
 
     func configure(
       image: AppBskyEmbedImages.ViewImage,
+      preParsedThumbURL: URL?? = nil,
       index: Int,
       totalCount: Int,
       targetSize: CGSize,
@@ -320,7 +335,11 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
       hasRequestedImage = false
       if let errorGlyph, !errorGlyph.isHidden { errorGlyph.isHidden = true }
 
-      pendingThumbURL = URL(string: image.thumb.uriString())
+      if let preParsedThumbURL {
+        pendingThumbURL = preParsedThumbURL
+      } else {
+        pendingThumbURL = URL(string: image.thumb.uriString())
+      }
       pendingTargetSize = targetSize
 
       if loadImmediately {

@@ -654,12 +654,48 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 // MARK: - Layout Helpers
 
 struct BubbleWidthLimiter: Layout {
+  struct Cache {
+    var naturalSize: CGSize?
+    var slot0: (width: CGFloat, size: CGSize)?
+    var slot1: (width: CGFloat, size: CGSize)?
+
+    mutating func size(of subview: LayoutSubview, proposedWidth: CGFloat?) -> CGSize {
+      guard let proposedWidth else {
+        if let naturalSize { return naturalSize }
+        let measured = subview.sizeThatFits(.unspecified)
+        naturalSize = measured
+        return measured
+      }
+      if let slot0, slot0.width == proposedWidth {
+        return slot0.size
+      }
+      if let slot1, slot1.width == proposedWidth {
+        return slot1.size
+      }
+      let measured = subview.sizeThatFits(ProposedViewSize(width: proposedWidth, height: nil))
+      if slot0 == nil {
+        slot0 = (proposedWidth, measured)
+      } else {
+        slot1 = (proposedWidth, measured)
+      }
+      return measured
+    }
+  }
+
   let maxWidth: CGFloat
+
+  func makeCache(subviews: Subviews) -> Cache {
+    Cache()
+  }
+
+  func updateCache(_ cache: inout Cache, subviews: Subviews) {
+    cache = Cache()
+  }
 
   func sizeThatFits(
     proposal: ProposedViewSize,
     subviews: Subviews,
-    cache: inout ()
+    cache: inout Cache
   ) -> CGSize {
     guard let subview = subviews.first else { return .zero }
 
@@ -668,16 +704,14 @@ struct BubbleWidthLimiter: Layout {
 
     // Use the ideal size only to choose a hugging width. Its height is not
     // reliable for capped embeds until they receive a concrete width.
-    let naturalSize = subview.sizeThatFits(.unspecified)
+    let naturalSize = cache.size(of: subview, proposedWidth: nil)
     let width: CGFloat
     let constrainedHeight: CGFloat?
     if naturalSize.width.isFinite, naturalSize.width < effectiveMaxWidth {
       width = max(naturalSize.width, 0)
       constrainedHeight = nil
     } else {
-      let constrainedSize = subview.sizeThatFits(
-        ProposedViewSize(width: effectiveMaxWidth, height: nil)
-      )
+      let constrainedSize = cache.size(of: subview, proposedWidth: effectiveMaxWidth)
       width = constrainedSize.width.isFinite
         ? min(max(constrainedSize.width, 0), effectiveMaxWidth)
         : effectiveMaxWidth
@@ -691,7 +725,7 @@ struct BubbleWidthLimiter: Layout {
     if let constrainedHeight, constrainedHeight.isFinite {
       height = max(constrainedHeight, 0)
     } else {
-      let placedSize = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      let placedSize = cache.size(of: subview, proposedWidth: width)
       height = placedSize.height.isFinite ? max(placedSize.height, 0) : 0
     }
     return CGSize(width: width, height: height)
@@ -701,7 +735,7 @@ struct BubbleWidthLimiter: Layout {
     in bounds: CGRect,
     proposal: ProposedViewSize,
     subviews: Subviews,
-    cache: inout ()
+    cache: inout Cache
   ) {
     guard let subview = subviews.first else { return }
     // Propose nil height so fixedSize children can expand to their ideal height.

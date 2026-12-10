@@ -167,6 +167,9 @@ actor ImageLoadingManager {
         // preempts main-thread frame rendering or `.userInitiated` row preparation.
         #if canImport(UIKit)
         config.isDecompressionEnabled = true
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        config.isUsingPrepareForDisplay = true
+        #endif
         let decompressionQueue = OperationQueue()
         decompressionQueue.name = "blue.catbird.nuke.decompression"
         decompressionQueue.qualityOfService = .utility
@@ -180,7 +183,8 @@ actor ImageLoadingManager {
         let defaultMakeDecoder = config.makeImageDecoder
         config.makeImageDecoder = { context in
             guard let base = defaultMakeDecoder(context) else { return nil }
-            return SignpostingImageDecoder(base: base)
+            let isThumbnail = context.request.userInfo[.thumbnailKey] != nil
+            return SignpostingImageDecoder(base: base, prepareThumbnailForDisplay: isThumbnail)
         }
 
         return ImagePipeline(configuration: config)
@@ -189,11 +193,16 @@ actor ImageLoadingManager {
 
 /// Wraps Nuke's active decoder with a zero-PII `os_signpost` interval so Instruments tracks
 /// off-main image decode and ImageIO thumbnail downsampling alongside row configuration and layout.
+/// For `.thumbnailKey` requests (which Nuke marks `.isThumbnailKey` and skips on `imageDecompressingQueue`),
+/// prepares the downsampled bitmap for display off the main thread via `UIImage.preparingForDisplay()`
+/// so CoreAnimation never performs `CGSImageData DepthMismatch` pixel conversion during commits.
 private struct SignpostingImageDecoder: ImageDecoding {
     private let base: any ImageDecoding
+    private let prepareThumbnailForDisplay: Bool
 
-    init(base: any ImageDecoding) {
+    init(base: any ImageDecoding, prepareThumbnailForDisplay: Bool = false) {
         self.base = base
+        self.prepareThumbnailForDisplay = prepareThumbnailForDisplay
     }
 
     var isAsynchronous: Bool { base.isAsynchronous }
@@ -201,7 +210,14 @@ private struct SignpostingImageDecoder: ImageDecoding {
     func decode(_ data: Data) throws -> ImageContainer {
         let interval = PerformanceSignposts.beginInterval("FeedImageDecode")
         defer { PerformanceSignposts.endInterval("FeedImageDecode", interval) }
-        return try base.decode(data)
+        var container = try base.decode(data)
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        if prepareThumbnailForDisplay, !container.isPreview,
+           let prepared = container.image.preparingForDisplay() {
+            container.image = prepared
+        }
+        #endif
+        return container
     }
 
     func decodePartiallyDownloadedData(_ data: Data) -> ImageContainer? {
@@ -239,7 +255,12 @@ extension ImageLoadingManager {
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill
     ) -> ImageRequest {
         let safeSize = normalizedTargetSize(targetSize)
-        let options = ImageRequest.ThumbnailOptions(size: safeSize, unit: .points, contentMode: contentMode)
+        var options = ImageRequest.ThumbnailOptions(size: safeSize, unit: .points, contentMode: contentMode)
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        // Defer immediate 24-bit ImageIO raster caching so `SignpostingImageDecoder` decodes directly
+        // into the hardware-aligned display buffer via `preparingForDisplay()` without double allocation.
+        options.shouldCacheImmediately = false
+        #endif
         let area = safeSize.width * safeSize.height
         let priority: ImageRequest.Priority
         if area < 100_000 {

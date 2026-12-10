@@ -42,15 +42,66 @@ struct TrendingInterstitialModel {
     comment: "Empty state message when trending video previews are unavailable"
   )
 
+  private struct ArtworkSnapshot: Equatable {
+    let preview: TrendingTopicPreview
+    let participants: [TrendingTopicPreview.Participant]
+  }
+
+  private struct MakeCacheEntry {
+    let content: TrendingFeedContent
+    let showTopics: Bool
+    let showVideos: Bool
+    let policy: ModerationPolicy
+    let artworks: [ArtworkSnapshot]
+    let model: TrendingInterstitialModel
+
+    func matches(
+      content: TrendingFeedContent,
+      showTopics: Bool,
+      showVideos: Bool,
+      policy: ModerationPolicy,
+      artworks: [ArtworkSnapshot]
+    ) -> Bool {
+      self.showTopics == showTopics
+        && self.showVideos == showVideos
+        && self.policy == policy
+        && self.artworks == artworks
+        && self.content == content
+    }
+  }
+
   private static var postCountCache: [Int: String] = [:]
+  private static var cachedMake: MakeCacheEntry?
+
+  static func clearCache() {
+    cachedMake = nil
+  }
 
   let showTopics: Bool
   let showVideos: Bool
   let topics: [Topic]
+  let layoutTopics: [TrendingInterstitialLayoutInput.Topic]
   /// Previews the account's policy lets the carousel list.
   let videos: [AppBskyFeedDefs.FeedViewPost]
   let videosState: TrendingInterstitialLayoutInput.Videos
   let policy: ModerationPolicy
+
+  init(
+    showTopics: Bool,
+    showVideos: Bool,
+    topics: [Topic],
+    videos: [AppBskyFeedDefs.FeedViewPost],
+    videosState: TrendingInterstitialLayoutInput.Videos,
+    policy: ModerationPolicy
+  ) {
+    self.showTopics = showTopics
+    self.showVideos = showVideos
+    self.topics = topics
+    self.layoutTopics = topics.map(\.layout)
+    self.videos = videos
+    self.videosState = videosState
+    self.policy = policy
+  }
 
   static let empty = TrendingInterstitialModel(
     showTopics: false, showVideos: false, topics: [], videos: [], videosState: .hidden, policy: .failClosed)
@@ -58,14 +109,34 @@ struct TrendingInterstitialModel {
   var hasContent: Bool { !topics.isEmpty || videosState != .hidden }
 
   static func make(content: TrendingFeedContent, appState: AppState) -> TrendingInterstitialModel {
+    // Always read all `@Observable` inputs before checking `cachedMake` so `withObservationTracking`
+    // in `TrendingInterstitialCell.rebuildModel()` registers every dependency even on a cache hit.
     let showTopics = appState.appSettings.showTrendingTopics
     let showVideos = appState.appSettings.showTrendingVideos
     let policy = appState.moderationPolicy
+    let visibleTrends = content.trends.prefix(6)
+    let rawArtworks: [(preview: TrendingTopicPreview, participants: [TrendingTopicPreview.Participant])] =
+      showTopics ? appState.topicArtworks(for: visibleTrends) : []
+    var artworkSnapshots: [ArtworkSnapshot] = []
+    artworkSnapshots.reserveCapacity(rawArtworks.count)
+    for item in rawArtworks {
+      artworkSnapshots.append(ArtworkSnapshot(preview: item.preview, participants: item.participants))
+    }
+
+    if let cached = cachedMake,
+       cached.matches(
+        content: content,
+        showTopics: showTopics,
+        showVideos: showVideos,
+        policy: policy,
+        artworks: artworkSnapshots
+       ) {
+      return cached.model
+    }
+
     let topics: [Topic]
     if showTopics {
-      let visibleTrends = content.trends.prefix(6)
-      let artworks = appState.topicArtworks(for: visibleTrends)
-      topics = zip(visibleTrends, artworks).map { trend, artwork in
+      topics = zip(visibleTrends, rawArtworks).map { trend, artwork in
         topic(for: trend, artwork: artwork)
       }
     } else {
@@ -78,9 +149,18 @@ struct TrendingInterstitialModel {
       videos = TrendingVideoModeration.listed(content.videos, policy: policy)
       videosState = videos.isEmpty ? .empty(message: emptyVideosMessage) : .cards(count: videos.count)
     }
-    return TrendingInterstitialModel(
+    let resolved = TrendingInterstitialModel(
       showTopics: showTopics, showVideos: showVideos, topics: topics, videos: videos,
       videosState: videosState, policy: policy)
+    cachedMake = MakeCacheEntry(
+      content: content,
+      showTopics: showTopics,
+      showVideos: showVideos,
+      policy: policy,
+      artworks: artworkSnapshots,
+      model: resolved
+    )
+    return resolved
   }
 
   private static func topic(
@@ -155,7 +235,7 @@ struct TrendingInterstitialModel {
   }
 
   func layoutInput(width: CGFloat, typography: TrendingInterstitialTypography) -> TrendingInterstitialLayoutInput {
-    TrendingInterstitialLayoutInput(width: width, typography: typography, topics: topics.map(\.layout), videos: videosState)
+    TrendingInterstitialLayoutInput(width: width, typography: typography, topics: layoutTopics, videos: videosState)
   }
 }
 #endif

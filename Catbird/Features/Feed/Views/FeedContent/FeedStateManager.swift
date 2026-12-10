@@ -967,9 +967,22 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingVideosFetchedAt: Date?
     private var trendingStoreInvalidationVersion: UInt64?
     private var trendingStoreHardInvalidationVersion: UInt64?
+    private final class InFlightTrendingLoad {
+        let requestID: String
+        let hardInvalidationVersion: UInt64
+        var waiterCount = 0
+        var task: Task<Void, Never>?
+
+        init(requestID: String, hardInvalidationVersion: UInt64) {
+            self.requestID = requestID
+            self.hardInvalidationVersion = hardInvalidationVersion
+        }
+    }
+
     private var trendingInvalidated = false
     private var activeTrendingLoads = 0
     private var trendingRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightTrendingLoad: InFlightTrendingLoad?
     @ObservationIgnored private var trendingCacheObserverID: UUID?
 
     /// How long a loaded trending set stays on screen before a reappear refetches it.
@@ -1012,8 +1025,121 @@ final class FeedStateManager: StateInvalidationSubscriber {
         let seededVideosFetchedAt = (!force && trendingRequestID == requestID) ? trendingVideosFetchedAt : nil
 
         let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
+        if force {
+            inFlightTrendingLoad?.task?.cancel()
+            inFlightTrendingLoad = nil
+            await executeTrendingLoad(
+                requestID: requestID,
+                displayScale: displayScale,
+                force: true,
+                startHardInvalidation: startHardInvalidation,
+                seededTrends: seededTrends,
+                seededTrendsVersion: seededTrendsVersion,
+                seededTrendsFetchedAt: seededTrendsFetchedAt,
+                seededVideos: seededVideos,
+                seededVideosVersion: seededVideosVersion,
+                seededVideosFetchedAt: seededVideosFetchedAt
+            )
+            return
+        }
+
+        if let existing = inFlightTrendingLoad,
+           existing.requestID == requestID,
+           existing.hardInvalidationVersion == startHardInvalidation {
+            await awaitInFlightTrendingLoad(existing)
+            return
+        }
+
+        let box = InFlightTrendingLoad(
+            requestID: requestID,
+            hardInvalidationVersion: startHardInvalidation
+        )
+        inFlightTrendingLoad = box
+        activeTrendingLoads += 1
+        box.task = Task { @MainActor [weak self] in
+            defer {
+                if let self {
+                    self.activeTrendingLoads -= 1
+                    if self.inFlightTrendingLoad === box {
+                        self.inFlightTrendingLoad = nil
+                    }
+                }
+            }
+            guard let self else { return }
+            await self.executeTrendingLoadBody(
+                requestID: requestID,
+                displayScale: displayScale,
+                force: false,
+                startHardInvalidation: startHardInvalidation,
+                seededTrends: seededTrends,
+                seededTrendsVersion: seededTrendsVersion,
+                seededTrendsFetchedAt: seededTrendsFetchedAt,
+                seededVideos: seededVideos,
+                seededVideosVersion: seededVideosVersion,
+                seededVideosFetchedAt: seededVideosFetchedAt
+            )
+        }
+        await awaitInFlightTrendingLoad(box)
+    }
+
+    private func awaitInFlightTrendingLoad(_ box: InFlightTrendingLoad) async {
+        guard let task = box.task else { return }
+        box.waiterCount += 1
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                box.waiterCount -= 1
+                if box.waiterCount <= 0 {
+                    box.task?.cancel()
+                    if let self, self.inFlightTrendingLoad === box {
+                        self.inFlightTrendingLoad = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func executeTrendingLoad(
+        requestID: String,
+        displayScale: CGFloat,
+        force: Bool,
+        startHardInvalidation: UInt64,
+        seededTrends: [AppBskyUnspeccedDefs.TrendView],
+        seededTrendsVersion: UInt64?,
+        seededTrendsFetchedAt: Date?,
+        seededVideos: [AppBskyFeedDefs.FeedViewPost],
+        seededVideosVersion: UInt64?,
+        seededVideosFetchedAt: Date?
+    ) async {
         activeTrendingLoads += 1
         defer { activeTrendingLoads -= 1 }
+        await executeTrendingLoadBody(
+            requestID: requestID,
+            displayScale: displayScale,
+            force: force,
+            startHardInvalidation: startHardInvalidation,
+            seededTrends: seededTrends,
+            seededTrendsVersion: seededTrendsVersion,
+            seededTrendsFetchedAt: seededTrendsFetchedAt,
+            seededVideos: seededVideos,
+            seededVideosVersion: seededVideosVersion,
+            seededVideosFetchedAt: seededVideosFetchedAt
+        )
+    }
+
+    private func executeTrendingLoadBody(
+        requestID: String,
+        displayScale: CGFloat,
+        force: Bool,
+        startHardInvalidation: UInt64,
+        seededTrends: [AppBskyUnspeccedDefs.TrendView],
+        seededTrendsVersion: UInt64?,
+        seededTrendsFetchedAt: Date?,
+        seededVideos: [AppBskyFeedDefs.FeedViewPost],
+        seededVideosVersion: UInt64?,
+        seededVideosFetchedAt: Date?
+    ) async {
         let outcome = await TrendingFeedContent.loadOutcome(
             appState: appState, displayScale: displayScale, force: force
         )

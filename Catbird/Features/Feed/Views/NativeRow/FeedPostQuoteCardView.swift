@@ -170,6 +170,10 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       precomputedScale: content.avatarRequestScale
     )
 
+    let resolvedNameFrame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
+    if nameLabel.frame != resolvedNameFrame {
+      nameLabel.frame = resolvedNameFrame
+    }
     let resolvedNameAttr = content.nameAttributedText ?? NSAttributedString(
       string: content.displayName,
       attributes: Self.quoteHeaderAttributes(
@@ -178,10 +182,6 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     if appliedNameText !== resolvedNameAttr {
       appliedNameText = resolvedNameAttr
       nameLabel.attributedText = resolvedNameAttr
-    }
-    let resolvedNameFrame = typography.quoteNameLine?.labelFrame(textFrame: layout.nameFrame) ?? layout.nameFrame
-    if nameLabel.frame != resolvedNameFrame {
-      nameLabel.frame = resolvedNameFrame
     }
 
     if let badgeFrame = layout.badgeFrame, let verification = content.verification {
@@ -220,6 +220,10 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     if let handleFrame = layout.handleFrame {
+      let resolvedHandleFrame = typography.quoteMetadataLine?.labelFrame(textFrame: handleFrame) ?? handleFrame
+      if handleLabel.frame != resolvedHandleFrame {
+        handleLabel.frame = resolvedHandleFrame
+      }
       let resolvedHandleAttr = content.handleAttributedText ?? NSAttributedString(
         string: content.handle,
         attributes: Self.quoteHeaderAttributes(
@@ -231,15 +235,15 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         appliedHandleText = resolvedHandleAttr
         handleLabel.attributedText = resolvedHandleAttr
       }
-      let resolvedHandleFrame = typography.quoteMetadataLine?.labelFrame(textFrame: handleFrame) ?? handleFrame
-      if handleLabel.frame != resolvedHandleFrame {
-        handleLabel.frame = resolvedHandleFrame
-      }
       if handleLabel.isHidden { handleLabel.isHidden = false }
     } else if !handleLabel.isHidden {
       handleLabel.isHidden = true
     }
 
+    let resolvedTimeFrame = typography.quoteMetadataLine?.labelFrame(textFrame: layout.timeFrame) ?? layout.timeFrame
+    if timeLabel.frame != resolvedTimeFrame {
+      timeLabel.frame = resolvedTimeFrame
+    }
     let resolvedTimeAttr = content.timeAttributedText ?? NSAttributedString(
       string: "·  " + content.timeText,
       attributes: Self.quoteHeaderAttributes(
@@ -249,19 +253,15 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       appliedTimeText = resolvedTimeAttr
       timeLabel.attributedText = resolvedTimeAttr
     }
-    let resolvedTimeFrame = typography.quoteMetadataLine?.labelFrame(textFrame: layout.timeFrame) ?? layout.timeFrame
-    if timeLabel.frame != resolvedTimeFrame {
-      timeLabel.frame = resolvedTimeFrame
-    }
 
     if let textFrame = layout.textFrame, let bodyAttr = content.bodyAttributedText {
-      if appliedBodyText !== bodyAttr {
-        appliedBodyText = bodyAttr
-        bodyLabel.attributedText = bodyAttr
-      }
       let resolvedBodyFrame = typography.bodyLine?.labelFrame(textFrame: textFrame) ?? textFrame
       if bodyLabel.frame != resolvedBodyFrame {
         bodyLabel.frame = resolvedBodyFrame
+      }
+      if appliedBodyText !== bodyAttr {
+        appliedBodyText = bodyAttr
+        bodyLabel.attributedText = bodyAttr
       }
       if bodyLabel.isHidden { bodyLabel.isHidden = false }
     } else if !bodyLabel.isHidden {
@@ -288,6 +288,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       if grid.isHidden { grid.isHidden = false }
       grid.configure(
         images: imagesContent.images,
+        thumbURLs: imagesContent.thumbURLs,
         layout: imagesLayout,
         typography: typography,
         colors: colors,

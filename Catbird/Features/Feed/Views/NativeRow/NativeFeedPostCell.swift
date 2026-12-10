@@ -77,6 +77,11 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   /// so `willDisplay` skips `PostView` copies and `actionBar.apply` when no shadow exists.
   private var hasAppliedShadow = false
   private var lastAccessibilityShape: AccessibilityShape?
+  /// Last AppIntents entity URI applied to `appEntityIdentifier`, avoiding redundant `EntityIdentifier`
+  /// construction and UIKit annotation dictionary mutations when a cell is reconfigured for the same URI
+  /// or cleared twice.
+  var appliedEntityURI: String?
+  var hasAppliedEntityAnnotation = false
   /// The options button's own height (`UIButton`'s intrinsic height); it does not change.
   private lazy var optionsButtonIntrinsicHeight = optionsButton.intrinsicContentSize.height
   /// The last width reported through `layoutWidthChanged` for the current configuration.
@@ -221,7 +226,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   var quoteCardViewForTesting: FeedPostQuoteCardView? { quoteCardView }
   var videoEmbedViewForTesting: FeedPostVideoEmbedView? { videoEmbedView }
   var galleryCarouselViewForTesting: FeedPostGalleryCarouselView? { galleryCarouselView }
-  var hasOptionsMenuForTesting: Bool { optionsButton.makeItems != nil }
+  var hasOptionsMenuForTesting: Bool { optionsButton.makeItems != nil && postBox != nil && actions != nil }
 
   func didEnterViewport(appSettings: AppSettings) {
     if let videoEmbedView, !videoEmbedView.isHidden {
@@ -415,8 +420,11 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       activeReplyIndicator = nil
     }
 
-    textView.attributedText = content.text
     textView.linePlacement = typography.bodyLine
+    if textView.frame != content.layout.textFrame {
+      textView.frame = content.layout.textFrame
+    }
+    textView.attributedText = content.text
     textView.onOpenLink = actions.openLink
     textView.linkPreviewBrowser = actions.linkPreviewBrowser
 
@@ -457,7 +465,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if container.frame != content.layout.postContainerFrame {
         container.frame = content.layout.postContainerFrame
       }
-      container.accessibilityIdentifier = postIdentifier
+      if container.accessibilityIdentifier != postIdentifier {
+        container.accessibilityIdentifier = postIdentifier
+      }
       if container.isHidden { container.isHidden = false }
       if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
       if shapeChanged {
@@ -471,7 +481,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       if container.frame != content.layout.postContainerFrame {
         container.frame = content.layout.postContainerFrame
       }
-      container.accessibilityIdentifier = postIdentifier
+      if container.accessibilityIdentifier != postIdentifier {
+        container.accessibilityIdentifier = postIdentifier
+      }
       if container.isHidden { container.isHidden = false }
       if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
       if shapeChanged {
@@ -486,7 +498,9 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         container.accessibilityIdentifier = nil
         container.accessibilityElements = nil
       }
-      contentView.accessibilityIdentifier = postIdentifier
+      if contentView.accessibilityIdentifier != postIdentifier {
+        contentView.accessibilityIdentifier = postIdentifier
+      }
       if shapeChanged {
         contentView.accessibilityElements = buildPostAccessibilityElements(
           replyIndicator: activeReplyIndicator, embedFlags: activeEmbedFlags)
@@ -556,8 +570,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       currentPrimaryImages = imgContent.images
       if grid.frame != imgLayout.frame { grid.frame = imgLayout.frame }
       grid.configure(
-        images: imgContent.images, layout: imgLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        images: imgContent.images, thumbURLs: imgContent.thumbURLs, layout: imgLayout,
+        typography: typography, colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
@@ -604,8 +618,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       currentPrimaryImages = mediaContent.images
       if grid.frame != mediaLayout.frame { grid.frame = mediaLayout.frame }
       grid.configure(
-        images: mediaContent.images, layout: mediaLayout, typography: typography,
-        colors: colors, largerAltTextBadges: largerAltTextBadges)
+        images: mediaContent.images, thumbURLs: mediaContent.thumbURLs, layout: mediaLayout,
+        typography: typography, colors: colors, largerAltTextBadges: largerAltTextBadges)
       grid.onSelectImage = primaryImageSelectHandler
       grid.onShowAltText = altTextHandler
       if grid.isHidden { grid.isHidden = false }
@@ -700,8 +714,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       currentPrimaryImages = galleryContent.images
       if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
       carousel.configure(
-        images: galleryContent.images, height: galleryFrame.height,
-        typography: typography, colors: colors)
+        images: galleryContent.images, thumbURLs: galleryContent.thumbURLs,
+        height: galleryFrame.height, typography: typography, colors: colors)
       carousel.onSelectImage = primaryImageSelectHandler
       if carousel.isHidden { carousel.isHidden = false }
       return (false, false, false, false, true)
@@ -715,8 +729,8 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       currentPrimaryImages = galleryContent.images
       if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
       carousel.configure(
-        images: galleryContent.images, height: galleryFrame.height,
-        typography: typography, colors: colors)
+        images: galleryContent.images, thumbURLs: galleryContent.thumbURLs,
+        height: galleryFrame.height, typography: typography, colors: colors)
       carousel.onSelectImage = primaryImageSelectHandler
       if carousel.isHidden { carousel.isHidden = false }
 
@@ -913,18 +927,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     }
     textView.onOpenLink = nil
     textView.linkPreviewBrowser = nil
-    actionBar.actions = nil
     cachedActionBarActions = nil
-    optionsButton.makeItems = nil
-    if contentView.accessibilityIdentifier != nil {
-      contentView.accessibilityIdentifier = nil
-    }
-    if let container = postAccessibilityContainer, !container.isHidden {
-      container.isHidden = true
-      container.accessibilityIdentifier = nil
-      container.accessibilityElements = nil
-      lastAccessibilityShape = nil
-    }
     postBox = nil
     currentPostID = nil
     currentPostURI = nil
@@ -951,6 +954,15 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
     videoEmbedView?.clearImages()
     galleryCarouselView?.clearImages()
     parentSectionView?.clearContent()
+    if contentView.accessibilityIdentifier != nil {
+      contentView.accessibilityIdentifier = nil
+    }
+    if let container = postAccessibilityContainer, !container.isHidden {
+      container.isHidden = true
+      container.accessibilityIdentifier = nil
+      container.accessibilityElements = nil
+    }
+    lastAccessibilityShape = nil
   }
 
   /// The name VoiceOver reads for the avatar, as `AuthorAvatarColumn` builds it: the display

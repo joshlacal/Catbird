@@ -204,7 +204,18 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
 
   struct ImagesContent: Sendable {
     let images: [AppBskyEmbedImages.ViewImage]
+    let thumbURLs: [URL?]
     let aspectRatio: CGFloat
+
+    init(
+      images: [AppBskyEmbedImages.ViewImage],
+      aspectRatio: CGFloat,
+      thumbURLs: [URL?]? = nil
+    ) {
+      self.images = images
+      self.aspectRatio = aspectRatio
+      self.thumbURLs = thumbURLs ?? images.map { URL(string: $0.thumb.uriString()) }
+    }
   }
 
   struct ExternalContent: @unchecked Sendable {

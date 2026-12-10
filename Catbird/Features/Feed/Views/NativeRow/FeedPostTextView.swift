@@ -37,6 +37,12 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   var attributedText: NSAttributedString? {
     didSet {
       guard attributedText !== oldValue else { return }
+      // Synchronize the inner UILabel's pixel-rounded frame with `bounds` before assigning new
+      // attributed text so CoreAnimation never invalidates and reallocates a backing store sized
+      // for the previous post's text height.
+      if bounds.width > 0 {
+        updateLabelFrame()
+      }
       label.attributedText = attributedText
       cachedHitTestLayout = nil
       cachedLinkRuns = nil
@@ -51,7 +57,11 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   var linePlacement: AppLineHeightPlacement? {
     didSet {
       guard linePlacement != oldValue else { return }
-      setNeedsLayout()
+      if bounds.width > 0 {
+        updateLabelFrame()
+      } else {
+        setNeedsLayout()
+      }
     }
   }
 
@@ -90,6 +100,10 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    updateLabelFrame()
+  }
+
+  private func updateLabelFrame() {
     // `UILabel` measures in whole pixels of this screen; a frame computed at a coarser or finer
     // rounding is rounded up to the next pixel so the label never drops its last line.
     let scale = max(traitCollection.displayScale, 1)
