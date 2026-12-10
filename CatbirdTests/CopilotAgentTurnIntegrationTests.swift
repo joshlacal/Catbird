@@ -280,118 +280,198 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(!events.contains { if case .route(.onDevice) = $0 { return true }; return false })
   }
 
+  private static let hotPostURI = "at://did:plc:rep/app.bsky.feed.post/hot"
+  private static let replyPostURI = "at://did:plc:rep/app.bsky.feed.post/reply1"
+
+  /// Records a search result on the first attempt only: one widely shared post with a
+  /// link and one low-engagement reply that only insults.
+  @available(iOS 26.0, macOS 26.0, *)
+  private func searchEvidenceAction() -> @Sendable (ToolContext) async throws -> Void {
+    actor Once {
+      var done = false
+      func claim() -> Bool {
+        defer { done = true }
+        return !done
+      }
+    }
+    let once = Once()
+    return { toolContext in
+      guard await once.claim() else { return }
+      await toolContext.recordSource(label: "@reporter.bsky.social", uri: Self.hotPostURI)
+      await toolContext.recordSource(label: "@troll.bsky.social", uri: Self.replyPostURI)
+      _ = try await toolContext.read("search_posts") {
+        """
+        {"coverage":"c","posts":[\
+        {"id":"\(Self.hotPostURI)","author":"@reporter.bsky.social","text":"Senate briefing on trade tariffs","likes":120,"links":["https://example.com/briefing"]},\
+        {"id":"\(Self.replyPostURI)","author":"@troll.bsky.social","text":"you are an idiot","isReply":true,"likes":1}]}
+        """
+      }
+    }
+  }
+
+  @available(iOS 26.0, macOS 26.0, *)
+  private func streamSearchTurn(_ agent: BlueskyIntelligenceAgent, client: ATProtoClient) async throws -> [CopilotTurnEvent] {
+    try await collect(await agent.streamTurn(
+      conversationID: UUID(), accountDID: "did:plc:a", prompt: "What are people saying about the Senate briefing?",
+      context: .search(query: "Senate briefing"), history: [], route: .privateCloudCompute,
+      currentClient: client, imageAuthorization: .denied
+    ))
+  }
+
   @Test(.enabled(if: imageSupported))
-  func pccGuardrailTriggersSingleAutoRetryOnDeviceWithoutMutatingPreference() async throws {
+  func pccSafetyBlockRetriesOnceOnPCCWithNarrowedEvidenceAndNeverOnDevice() async throws {
     guard #available(iOS 27.0, macOS 27.0, *) else { return }
-    let suiteName = "CopilotGuardrailFallbackTest.\(UUID().uuidString)"
+    let suiteName = "CopilotNarrowedRetryTest.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let pref = CopilotRoutePreference(defaults: defaults)
     pref.setRoute(.privateCloudCompute, for: "did:plc:a")
 
-    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-guardrail.invalid")!)
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-narrowed.invalid")!)
+    let fixture = Fixture(
+      toolActivityAction: searchEvidenceAction(),
+      cloudStreamErrors: [CopilotCloudTurnError.safetyBlocked, nil],
+      cloudPartialDeltaBeforeError: "Partial cloud text"
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    let events = try await streamSearchTurn(agent, client: client)
+
+    #expect(await fixture.cloudSubmitted.count == 2)
+    #expect(await fixture.submitted.isEmpty, "A safety block must never fall back to the on-device model")
+    let retry = try #require(await fixture.cloudSubmitted.last)
+    #expect(retry.text.contains("Senate briefing on trade tariffs"))
+    #expect(!retry.text.contains("idiot"))
+    #expect(retry.text.contains(AskCatbirdEvidenceNarrowing.retryPromptNote))
+
+    #expect(events.contains { if case .responseReset = $0 { return true }; return false })
+    #expect(!events.contains { if case .route(.onDevice) = $0 { return true }; return false })
+    #expect(events.contains { if case .completed = $0 { return true }; return false })
+    func activity(_ phase: CopilotToolActivity.Phase) -> Bool {
+      events.contains {
+        if case .toolActivity(let act) = $0 {
+          return act.toolName == CopilotToolActivity.pccNarrowedRetryToolName && act.phase == phase
+        }
+        return false
+      }
+    }
+    #expect(activity(.started))
+    #expect(activity(.completed))
+    let sourceURIs = events.compactMap { event -> String? in
+      if case .source(let source) = event { return source.uri }
+      return nil
+    }
+    #expect(!sourceURIs.contains(Self.replyPostURI))
+    #expect(pref.storedRoute(for: "did:plc:a") == .privateCloudCompute)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccSafetyBlockedTwiceEndsWithNarrowingErrorAndNoOnDeviceCall() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-double-block.invalid")!)
+    let fixture = Fixture(
+      toolActivityAction: searchEvidenceAction(),
+      cloudStreamErrors: [CopilotCloudTurnError.safetyBlocked, CopilotCloudTurnError.safetyBlocked]
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    do {
+      _ = try await streamSearchTurn(agent, client: client)
+      Issue.record("Expected safetyBlockedAfterNarrowing")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .safetyBlockedAfterNarrowing)
+      #expect(error.isSafetyBlocked)
+      #expect(error.canOfferOnDeviceRetry)
+      #expect(error.localizedDescription.contains("widely shared posts and links"))
+    }
+    #expect(await fixture.cloudSubmitted.count == 2)
+    #expect(await fixture.submitted.isEmpty)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccSafetyBlockWithoutPostEvidenceEndsWithoutRetry() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-no-evidence.invalid")!)
     let fixture = Fixture(
       cloudStreamError: LanguageModelSession.GenerationError.guardrailViolation(.init(debugDescription: "PCC filter")),
       cloudPartialDeltaBeforeError: "Partial cloud text"
     )
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
     let context = quadImageContext()
-    let allIDs = context.imageCandidates.map(\.id)
-
-    let events = try await collect(await agent.streamTurn(
-      conversationID: UUID(),
-      accountDID: "did:plc:a",
-      prompt: "Analyze this post",
-      context: context,
-      history: [],
-      route: .privateCloudCompute,
-      selectedImageIDs: allIDs,
-      currentClient: client,
-      imageAuthorization: .init { _, _ in true }
-    ))
-
+    do {
+      _ = try await collect(await agent.streamTurn(
+        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze this post",
+        context: context, history: [], route: .privateCloudCompute,
+        selectedImageIDs: context.imageCandidates.map(\.id),
+        currentClient: client, imageAuthorization: .init { _, _ in true }
+      ))
+      Issue.record("Expected safetyBlocked")
+    } catch let error as CopilotCloudTurnError {
+      // No narrowed retry ran, so the error must not claim one did.
+      #expect(error == .safetyBlocked)
+    }
     #expect(await fixture.cloudSubmitted.count == 1)
-    #expect(await fixture.submitted.count == 1)
-    // On-device fallback enforces on-device 1-image cap!
-    let onDeviceSubmitted = try #require(await fixture.submitted.first)
-    #expect(onDeviceSubmitted.attachmentCount == 1)
-    #expect(onDeviceSubmitted.selectedImageIDs == [allIDs[0]])
-
-    let sawReset = events.contains { if case .responseReset = $0 { return true }; return false }
-    let sawOnDeviceRoute = events.contains { if case .route(.onDevice) = $0 { return true }; return false }
-    let sawFallbackStart = events.contains {
-      if case .toolActivity(let act) = $0 {
-        return act.toolName == CopilotToolActivity.pccSafetyFallbackToolName
-          && act.phase == .started
-          && act.label.contains("retrying on device")
-      }
-      return false
-    }
-    let sawFallbackDone = events.contains {
-      if case .toolActivity(let act) = $0 {
-        return act.toolName == CopilotToolActivity.pccSafetyFallbackToolName && act.phase == .completed
-      }
-      return false
-    }
-    let sawCompleted = events.contains { if case .completed = $0 { return true }; return false }
-
-    #expect(sawReset)
-    #expect(sawOnDeviceRoute)
-    #expect(sawFallbackStart)
-    #expect(sawFallbackDone)
-    #expect(sawCompleted)
-    // Persisted route preference must remain PCC!
-    #expect(pref.storedRoute(for: "did:plc:a") == .privateCloudCompute)
+    #expect(await fixture.submitted.isEmpty)
   }
 
   @Test(.enabled(if: imageSupported))
-  func pccSafetyFallbackPreservesCollectedSearchEvidenceAndSynthesizesBareTopicalQuery() async throws {
+  func pccSafetyBlockDoesNotRetryWhenQuotaIsReached() async throws {
     guard #available(iOS 27.0, macOS 27.0, *) else { return }
-    actor TurnCounter {
-      var count = 0
-      func next() -> Int {
-        count += 1
-        return count
-      }
-    }
-    let counter = TurnCounter()
-    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-safety-carryover.invalid")!)
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-quota-gate.invalid")!)
+    let reset = Date(timeIntervalSince1970: 1_800_000_000)
     let fixture = Fixture(
-      toolActivityAction: { toolContext in
-        guard await counter.next() == 1 else { return }
-        await toolContext.recordSource(label: "@reporter.bsky.social", uri: "at://did:plc:rep/app.bsky.feed.post/rubio1")
-        _ = try await toolContext.read("search_posts") {
-          """
-          {"posts":[{"id":"p1","author":"@reporter.bsky.social","text":"Rubio Senate foreign policy briefing sparked fucking intense debate over trade tariffs."}]}
-          """
-        }
-      },
-      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
-      cloudPartialDeltaBeforeError: "Marco Rubio is currently..."
+      toolActivityAction: searchEvidenceAction(),
+      cloudStreamErrors: [CopilotCloudTurnError.safetyBlocked],
+      cloudQuota: .limitReached(resetDate: reset)
     )
     let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
-
-    let events = try await collect(await agent.streamTurn(
-      conversationID: UUID(),
-      accountDID: "did:plc:a",
-      prompt: "Rubio",
-      context: .search(query: "Rubio"),
-      history: [],
-      route: .privateCloudCompute,
-      currentClient: client
-    ))
-
+    do {
+      _ = try await streamSearchTurn(agent, client: client)
+      Issue.record("Expected quotaReached")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .quotaReached(resetDate: reset))
+    }
     #expect(await fixture.cloudSubmitted.count == 1)
-    #expect(await fixture.submitted.count == 1)
-    let onDeviceSubmitted = try #require(await fixture.submitted.first)
-    #expect(onDeviceSubmitted.text.contains("Summarize what people on Bluesky are currently saying about \"Rubio\""))
-    #expect(onDeviceSubmitted.text.contains("Never dump raw quotes"))
-    #expect(onDeviceSubmitted.text.contains("standalone answer"))
-    #expect(onDeviceSubmitted.text.contains("Rubio Senate foreign policy briefing"))
-    #expect(!onDeviceSubmitted.text.lowercased().contains("fucking"))
-    #expect(onDeviceSubmitted.text.contains("[expletive]"))
-    #expect(events.contains { if case .responseReset = $0 { return true }; return false })
-    #expect(events.contains { if case .completed = $0 { return true }; return false })
+    #expect(await fixture.submitted.isEmpty)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccQuotaReachedDuringNarrowedRetrySurfacesAsQuota() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-quota-retry.invalid")!)
+    let fixture = Fixture(
+      toolActivityAction: searchEvidenceAction(),
+      cloudStreamErrors: [
+        CopilotCloudTurnError.safetyBlocked,
+        LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "429"))
+      ]
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    do {
+      _ = try await streamSearchTurn(agent, client: client)
+      Issue.record("Expected quotaReached")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error == .quotaReached(resetDate: nil))
+    }
+    #expect(await fixture.cloudSubmitted.count == 2)
+    #expect(await fixture.submitted.isEmpty)
+  }
+
+  @Test(.enabled(if: imageSupported))
+  func pccRateLimitedFirstAttemptMapsToQuotaWithoutRetry() async throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-rate-limited.invalid")!)
+    let fixture = Fixture(
+      toolActivityAction: searchEvidenceAction(),
+      cloudStreamError: LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "429"))
+    )
+    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
+    do {
+      _ = try await streamSearchTurn(agent, client: client)
+      Issue.record("Expected quotaReached")
+    } catch let error as CopilotCloudTurnError {
+      #expect(error.isQuota)
+    }
+    #expect(await fixture.cloudSubmitted.count == 1)
+    #expect(await fixture.submitted.isEmpty)
   }
 
   @Test(.enabled(if: supported))
@@ -418,76 +498,6 @@ struct CopilotAgentTurnIntegrationTests {
     #expect(!question.contains("source bundle first"))
     #expect(!question.contains("standalone answer"))
     #expect(question.contains("Never dump raw quotes"))
-  }
-
-  @Test(.enabled(if: imageSupported))
-  func pccGuardrailWhenOnDeviceRetryAlsoFailsTerminatesAfterSingleRetryWithAccurateError() async throws {
-    guard #available(iOS 27.0, macOS 27.0, *) else { return }
-    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-double-fail.invalid")!)
-
-    // Case A: Both PCC and on-device safety filters block content.
-    let safetyFixture = Fixture(
-      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
-      onDeviceStreamError: LanguageModelSession.GenerationError.guardrailViolation(.init(debugDescription: "Local filter"))
-    )
-    let safetyAgent = BlueskyIntelligenceAgent(client: client, turnHooks: safetyFixture.hooks(withCloud: true))
-    do {
-      _ = try await collect(await safetyAgent.streamTurn(
-        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze",
-        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
-        currentClient: client, imageAuthorization: .denied
-      ))
-      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceSafetyBlocked)")
-    } catch let error as CopilotCloudTurnError {
-      #expect(error == .safetyBlockedRetryFailed(.onDeviceSafetyBlocked))
-      #expect(!error.canOfferOnDeviceRetry)
-    }
-    #expect(await safetyFixture.cloudSubmitted.count == 1)
-    #expect(await safetyFixture.submitted.count == 1)
-
-    // Case B: PCC safety filter + on-device context limit exceeded.
-    let contextFixture = Fixture(
-      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
-      onDeviceStreamError: BlueskyAgentError.contextLimitExceeded(limit: 4_096, required: 9_000)
-    )
-    let contextAgent = BlueskyIntelligenceAgent(client: client, turnHooks: contextFixture.hooks(withCloud: true))
-    do {
-      _ = try await collect(await contextAgent.streamTurn(
-        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze long thread",
-        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
-        currentClient: client, imageAuthorization: .denied
-      ))
-      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceContextLimitExceeded)")
-    } catch let error as CopilotCloudTurnError {
-      #expect(error == .safetyBlockedRetryFailed(.onDeviceContextLimitExceeded))
-      #expect(!error.canOfferOnDeviceRetry)
-    }
-    #expect(await contextFixture.cloudSubmitted.count == 1)
-    #expect(await contextFixture.submitted.count == 1)
-  }
-
-  @Test(.enabled(if: imageSupported))
-  func pccGuardrailWhenOnDeviceUnavailableGoesStraightToClearError() async throws {
-    guard #available(iOS 27.0, macOS 27.0, *) else { return }
-    let client = await ATProtoClient(baseURL: URL(string: "https://pcc-no-local.invalid")!)
-    let fixture = Fixture(
-      cloudStreamError: CopilotCloudTurnError.safetyBlocked,
-      onDeviceAvailable: false
-    )
-    let agent = BlueskyIntelligenceAgent(client: client, turnHooks: fixture.hooks(withCloud: true))
-    do {
-      _ = try await collect(await agent.streamTurn(
-        conversationID: UUID(), accountDID: "did:plc:a", prompt: "Analyze",
-        context: .search(query: "topic"), history: [], route: .privateCloudCompute,
-        currentClient: client, imageAuthorization: .denied
-      ))
-      Issue.record("Expected safetyBlockedRetryFailed(.onDeviceUnavailable)")
-    } catch let error as CopilotCloudTurnError {
-      #expect(error == .safetyBlockedRetryFailed(.onDeviceUnavailable))
-      #expect(!error.canOfferOnDeviceRetry)
-    }
-    #expect(await fixture.cloudSubmitted.count == 1)
-    #expect(await fixture.submitted.isEmpty)
   }
 
   @Test(.enabled(if: imageSupported))
@@ -576,7 +586,9 @@ struct CopilotAgentTurnIntegrationTests {
     nonisolated let failAfterPause: Bool
     nonisolated let toolActivityAction: (@Sendable (ToolContext) async throws -> Void)?
     nonisolated let cloudImageUnavailableReason: String?
-    nonisolated let cloudStreamError: Error?
+    /// Outcome of each cloud call in order: an error to throw, or nil to answer. The last entry repeats.
+    nonisolated let cloudStreamErrors: [Error?]
+    nonisolated let cloudQuota: CopilotCloudStatus.Quota
     nonisolated let cloudPartialDeltaBeforeError: String?
     nonisolated let onDeviceStreamError: Error?
     nonisolated let onDeviceAvailable: Bool
@@ -593,6 +605,8 @@ struct CopilotAgentTurnIntegrationTests {
       toolActivityAction: (@Sendable (ToolContext) async throws -> Void)? = nil,
       cloudImageUnavailableReason: String? = nil,
       cloudStreamError: Error? = nil,
+      cloudStreamErrors: [Error?]? = nil,
+      cloudQuota: CopilotCloudStatus.Quota = .available,
       cloudPartialDeltaBeforeError: String? = nil,
       onDeviceStreamError: Error? = nil,
       onDeviceAvailable: Bool = true
@@ -602,7 +616,8 @@ struct CopilotAgentTurnIntegrationTests {
       self.failAfterPause = failAfterPause
       self.toolActivityAction = toolActivityAction
       self.cloudImageUnavailableReason = cloudImageUnavailableReason
-      self.cloudStreamError = cloudStreamError
+      self.cloudStreamErrors = cloudStreamErrors ?? [cloudStreamError]
+      self.cloudQuota = cloudQuota
       self.cloudPartialDeltaBeforeError = cloudPartialDeltaBeforeError
       self.onDeviceStreamError = onDeviceStreamError
       self.onDeviceAvailable = onDeviceAvailable
@@ -618,11 +633,12 @@ struct CopilotAgentTurnIntegrationTests {
           AsyncThrowingStream { continuation in
             let task = Task {
               do {
-                try await self.submitCloud(input)
+                let attempt = try await self.submitCloud(input)
                 if let partial = self.cloudPartialDeltaBeforeError {
                   continuation.yield(partial)
                 }
-                if let cloudErr = self.cloudStreamError {
+                let outcomes = self.cloudStreamErrors
+                if let cloudErr = outcomes[min(attempt, outcomes.count - 1)] {
                   throw cloudErr
                 }
                 continuation.yield("Cloud fixture answer")
@@ -654,7 +670,8 @@ struct CopilotAgentTurnIntegrationTests {
         onDeviceAvailable: onDeviceAvailable,
         read: { try await self.read($0, context: $1) },
         loadImage: { try await self.load($0) },
-        onToolContext: toolActivityAction
+        onToolContext: toolActivityAction,
+        cloudQuota: { [cloudQuota] in cloudQuota }
       )
     }
     private func pause(_ stage: Stage) async throws {
@@ -690,8 +707,10 @@ struct CopilotAgentTurnIntegrationTests {
       cloudCounted.append(input)
       return 200 + input.attachmentCount * 500
     }
-    private func submitCloud(_ input: CopilotTurnInput) async throws {
+    /// Records the call and returns its zero-based position.
+    private func submitCloud(_ input: CopilotTurnInput) async throws -> Int {
       cloudSubmitted.append(input)
+      return cloudSubmitted.count - 1
     }
     private enum FixtureError: Error { case failed }
   }

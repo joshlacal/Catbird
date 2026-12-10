@@ -53,12 +53,25 @@ private extension ToolContext {
     return min(max(requested ?? ceiling, 1), ceiling)
   }
 
-  func postResult(_ posts: [AppBskyFeedDefs.PostView], header: String? = nil) async -> String {
+  /// Callers pass posts already chosen by `AskCatbirdEvidenceSelector` (feeds and quotes);
+  /// reads of exact posts or one account's own posts pass everything they fetched.
+  /// Discussion reads also mask severe profanity, as search does.
+  func postResult(
+    _ posts: [AppBskyFeedDefs.PostView],
+    header: String? = nil,
+    omitted: AskCatbirdToolPostFormatter.Omitted? = nil,
+    sanitizeSensitiveLanguage: Bool = false
+  ) async -> String {
     for post in posts {
       _ = entityRegistry?.register(post: post)
       await recordSource(label: ToolFormatter.sourceLabel(post: post), uri: post.uri.uriString())
     }
-    let body = AskCatbirdToolPostFormatter.list(posts, refs: postRefs)
+    let body = AskCatbirdToolPostFormatter.list(
+      posts,
+      refs: postRefs,
+      sanitizeSensitiveLanguage: sanitizeSensitiveLanguage,
+      omitted: omitted
+    )
     return header.map { "\($0)\n\(body)" } ?? body
   }
 }
@@ -361,10 +374,14 @@ struct QuotesFetchTool: Tool {
     guard !posts.isEmpty else {
       return ToolContext.ToolReadOutcome("No one has quoted this post.", completedLabel: "Checked quote posts", itemCount: 0)
     }
-    let slice = Array(posts.prefix(limit))
-    let count = slice.count
+    let selection = AskCatbirdEvidenceSelector.select(posts, mode: context.evidenceMode, limit: limit)
+    let count = selection.posts.count
     return ToolContext.ToolReadOutcome(
-      await context.postResult(slice),
+      await context.postResult(
+        selection.posts,
+        omitted: selection.omitted,
+        sanitizeSensitiveLanguage: context.evidenceMode == .discussion
+      ),
       completedLabel: "Checked \(count) quote \(count == 1 ? "post" : "posts")",
       itemCount: count
     )
@@ -411,10 +428,14 @@ struct FeedPostsTool: Tool {
     guard (200...299).contains(code), let feed = output?.feed, !feed.isEmpty else {
       throw BlueskyAgentError.emptyResult("feed posts")
     }
-    let slice = Array(feed.prefix(limit))
-    let count = slice.count
+    let selection = AskCatbirdEvidenceSelector.select(feed, mode: context.evidenceMode, limit: limit)
+    let count = selection.posts.count
     return ToolContext.ToolReadOutcome(
-      await context.postResult(slice.map(\.post)),
+      await context.postResult(
+        selection.posts.map(\.post),
+        omitted: selection.omitted,
+        sanitizeSensitiveLanguage: context.evidenceMode == .discussion
+      ),
       completedLabel: "Loaded \(count) feed \(count == 1 ? "post" : "posts")",
       itemCount: count
     )
@@ -426,7 +447,7 @@ struct TrendingTopicsTool: Tool {
   typealias Output = String
 
   let name = "get_trending_topics"
-  let description = "Lists topics trending on Bluesky right now, with post counts and when each started."
+  let description = "Lists topics trending on Bluesky right now with Bluesky's own description of why each is trending, post counts, when each started and a feed to read its posts."
   private let context: ToolContext
 
   init(context: ToolContext) { self.context = context }
@@ -448,6 +469,37 @@ struct TrendingTopicsTool: Tool {
     try await fetchOutcome(arguments: arguments).text
   }
 
+  static let descriptionLimit = 320
+  static let compactDescriptionLimit = 200
+
+  static let header = """
+  Trending on Bluesky. Each description is Bluesky's own neutral summary of why the topic is \
+  trending; answer from it and read posts only for reporting or links.
+  """
+
+  /// Description first, so result trimming cuts counts before it cuts the explanation.
+  /// A `feed:` line is shown only when the topic link names a feed `get_feed_posts` accepts.
+  static func render(
+    _ trends: [AppBskyUnspeccedDefs.TrendView],
+    descriptionLimit: Int = descriptionLimit
+  ) -> String {
+    var lines = [header]
+    for trend in trends {
+      lines.append("• \(ToolFormatter.sanitize(trend.displayName, limit: 80))")
+      if let summary = trend.description, !summary.isEmpty {
+        lines.append("  \(ToolFormatter.sanitize(summary, limit: descriptionLimit))")
+      }
+      var details = "\(trend.postCount) posts, started \(ToolFormatter.formatTimestamp(trend.startedAt.date))"
+      if let status = trend.status, !status.isEmpty { details += ", \(status)" }
+      if let category = trend.category, !category.isEmpty { details += ", category: \(category)" }
+      lines.append("  " + details)
+      if let feed = TrendingTopicPreviewPolicy.feedURI(for: trend.link) {
+        lines.append("  feed: \(feed.uriString())")
+      }
+    }
+    return lines.joined(separator: "\n")
+  }
+
   private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
     let limit = context.itemLimit(arguments.limit, compact: 8, extended: 10)
     let (code, output) = try await context.client.app.bsky.unspecced.getTrends(input: .init(limit: limit))
@@ -455,17 +507,11 @@ struct TrendingTopicsTool: Tool {
       throw BlueskyAgentError.emptyResult("trending topics")
     }
     let slice = Array(trends.prefix(limit))
-    var lines = ["Trending on Bluesky (search these topics with search_posts to learn why):"]
-    for trend in slice {
-      var line = "• \(ToolFormatter.sanitize(trend.displayName, limit: 80)) — \(trend.postCount) posts, started \(ToolFormatter.formatTimestamp(trend.startedAt.date))"
-      if let status = trend.status, !status.isEmpty { line += ", \(status)" }
-      if let category = trend.category, !category.isEmpty { line += ", category: \(category)" }
-      if let summary = trend.description, !summary.isEmpty { line += "\n  \(ToolFormatter.sanitize(summary, limit: 200))" }
-      lines.append(line)
-    }
+    let descriptionLimit = context.maximumResultTokens >= 1024 ? Self.descriptionLimit : Self.compactDescriptionLimit
+    let text = Self.render(slice, descriptionLimit: descriptionLimit)
     let count = slice.count
     return ToolContext.ToolReadOutcome(
-      lines.joined(separator: "\n"),
+      text,
       completedLabel: "Checked \(count) trending \(count == 1 ? "topic" : "topics")",
       itemCount: count
     )

@@ -288,6 +288,12 @@ enum AskCatbirdMarkdown {
     )
   }
 
+  /// A paragraph that is only one to three backticks: what remains when the model wraps a
+  /// card ref in code ticks on its own line and the ref is replaced by its card.
+  static func isStrayBackticks(_ paragraph: String) -> Bool {
+    (1...3).contains(paragraph.count) && paragraph.allSatisfy { $0 == "`" }
+  }
+
   /// Defense-in-depth rendering pass: resolves `.entityCard(id:)` against verified turn entities,
   /// enforces `maxEntityCards` (3), degrades overflow to a Markdown link, and drops unverified tokens.
   static func renderedBlocks(
@@ -321,7 +327,7 @@ enum AskCatbirdMarkdown {
         if !cleaned.isEmpty { result.append(.heading(level: level, text: cleaned)) }
       case .paragraph(let content):
         let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty { result.append(.paragraph(cleaned)) }
+        if !cleaned.isEmpty, !isStrayBackticks(cleaned) { result.append(.paragraph(cleaned)) }
       case .bullet(let indent, let content):
         let cleaned = stripEntityMarkers(content).trimmingCharacters(in: .whitespaces)
         if !cleaned.isEmpty { result.append(.bullet(indent: indent, text: cleaned)) }

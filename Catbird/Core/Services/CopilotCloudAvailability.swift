@@ -60,6 +60,8 @@ enum CopilotCloudTurnError: LocalizedError, Equatable {
   case unsupportedLanguage
   case safetyBlocked
   case safetyBlockedRetryFailed(OnDeviceRetryFailure)
+  /// The narrowed retry on Private Cloud Compute, with only widely shared posts and links, was blocked too.
+  case safetyBlockedAfterNarrowing
 
   var errorDescription: String? {
     switch self {
@@ -70,10 +72,10 @@ enum CopilotCloudTurnError: LocalizedError, Equatable {
       String(localized: "Private Cloud Compute isn't ready yet. Check that Apple Intelligence is on, or switch to On Device.",
              comment: "Ask Catbird: Private Cloud Compute is still being set up.")
     case .quotaReached(let resetDate?):
-      String(localized: "You've reached the Private Cloud Compute limit until \(resetDate.formatted(date: .abbreviated, time: .shortened)). Switch to On Device to keep going.",
+      String(localized: "You've reached the Private Cloud Compute limit until \(resetDate.formatted(date: .abbreviated, time: .shortened)). Continue On Device to keep going.",
              comment: "Ask Catbird: Private Cloud Compute quota reached, with reset time.")
     case .quotaReached(nil):
-      String(localized: "You've reached the Private Cloud Compute limit for now. Switch to On Device to keep going.",
+      String(localized: "You've reached the Private Cloud Compute limit for now. Continue On Device to keep going.",
              comment: "Ask Catbird: Private Cloud Compute quota reached.")
     case .networkFailure:
       String(localized: "Private Cloud Compute couldn't be reached. Check your connection and try again, or switch to On Device.",
@@ -85,8 +87,11 @@ enum CopilotCloudTurnError: LocalizedError, Equatable {
       String(localized: "Private Cloud Compute doesn't support your current language yet. Switch to On Device to continue.",
              comment: "Ask Catbird: device language is not supported by Private Cloud Compute.")
     case .safetyBlocked:
-      String(localized: "Private Cloud Compute's safety filter blocked this content. Tap Retry On Device to analyze it locally with more permissive content settings.",
-             comment: "Ask Catbird: Private Cloud Compute safety filter blocked the prompt or thread content; suggests Retry On Device.")
+      String(localized: "Private Cloud Compute's safety filter blocked this content. You can try again, or try On Device, which has its own limits.",
+             comment: "Ask Catbird: Private Cloud Compute safety filter blocked the prompt or thread content.")
+    case .safetyBlockedAfterNarrowing:
+      String(localized: "Private Cloud Compute's safety filter blocked the answer even with only widely shared posts and links. Try a more specific question, or try On Device, which may not be able to answer either.",
+             comment: "Ask Catbird: the safety filter blocked a narrowed retry that used only widely shared posts and links.")
     case .safetyBlockedRetryFailed(.onDeviceUnavailable):
       String(localized: "Private Cloud Compute's safety filter blocked this content, and the on-device model isn't available on this device.",
              comment: "Ask Catbird: PCC safety filter blocked content and on-device fallback is unavailable.")
@@ -109,7 +114,7 @@ enum CopilotCloudTurnError: LocalizedError, Equatable {
 
   var isSafetyBlocked: Bool {
     switch self {
-    case .safetyBlocked, .safetyBlockedRetryFailed:
+    case .safetyBlocked, .safetyBlockedRetryFailed, .safetyBlockedAfterNarrowing:
       return true
     default:
       return false
@@ -222,6 +227,8 @@ extension CopilotCloudTurnError {
         return .safetyBlocked
       case .unsupportedLanguageOrLocale:
         return .unsupportedLanguage
+      case .rateLimited(let details):
+        return .quotaReached(resetDate: details.resetDate)
       default:
         return nil
       }
@@ -232,6 +239,8 @@ extension CopilotCloudTurnError {
         return .safetyBlocked
       case .unsupportedLanguageOrLocale:
         return .unsupportedLanguage
+      case .rateLimited:
+        return .quotaReached(resetDate: nil)
       default:
         return nil
       }

@@ -617,6 +617,32 @@ struct CopilotToolActivity: Identifiable, Codable, Hashable, Sendable {
             )
         )
     }
+
+    static let pccNarrowedRetryToolName = "pcc_narrowed_retry"
+
+    static func pccNarrowedRetryStarted(id: UUID = UUID()) -> CopilotToolActivity {
+        CopilotToolActivity(
+            id: id,
+            toolName: pccNarrowedRetryToolName,
+            phase: .started,
+            label: String(
+                localized: "Safety filter triggered — retrying with widely shared posts and links only…",
+                comment: "Ask Catbird live status when the Private Cloud Compute safety filter triggers one retry with narrowed evidence."
+            )
+        )
+    }
+
+    static func pccNarrowedRetryCompleted(id: UUID) -> CopilotToolActivity {
+        CopilotToolActivity(
+            id: id,
+            toolName: pccNarrowedRetryToolName,
+            phase: .completed,
+            label: String(
+                localized: "Answered from widely shared posts and links; other replies were left out",
+                comment: "Ask Catbird completed step label after a safety-filter retry that used only widely shared posts and links."
+            )
+        )
+    }
 }
 
 /// Lightweight transient display metadata for rich context cards, kept outside
