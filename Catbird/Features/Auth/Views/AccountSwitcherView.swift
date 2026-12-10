@@ -90,20 +90,53 @@ struct AccountSwitcherView: View {
     let avatar: URL?
     let isActive: Bool
     
-    init(from accountInfo: AuthenticationManager.AccountInfo, profile: AppBskyActorDefs.ProfileViewDetailed?) {
+    /// - Parameters:
+    ///   - activeDID: The account whose session is loaded in the app, or nil when no
+    ///     account is signed in. Only that account is marked Active.
+    ///   - previous: The row this account had before, so a refresh without a fresh
+    ///     profile keeps the name and avatar it already showed.
+    init(
+      from accountInfo: AuthenticationManager.AccountInfo,
+      profile: AppBskyActorDefs.ProfileViewDetailed?,
+      activeDID: String?,
+      previous: AccountViewModel? = nil
+    ) {
       self.id = accountInfo.did
       self.did = accountInfo.did
-      // Use fallback chain: profile -> cached data -> stored handle -> shortened DID
+      // Use fallback chain: profile -> row already shown -> cached data -> stored handle -> shortened DID
       // Never show the full raw DID
       self.handle = profile?.handle.description
+        ?? previous?.handle
         ?? accountInfo.cachedHandle
         ?? accountInfo.handle
         ?? Self.shortenedIdentifier(accountInfo.did)
       self.displayName = profile?.displayName
+        ?? previous?.displayName
         ?? accountInfo.cachedDisplayName
       self.avatar = profile?.finalAvatarURL()
+        ?? previous?.avatar
         ?? accountInfo.cachedAvatarURL
-      self.isActive = accountInfo.isActive
+      self.isActive = activeDID != nil && accountInfo.did == activeDID
+    }
+
+    /// Builds the switcher's rows from the saved accounts, in their saved order.
+    /// Accounts no longer saved drop out, and the Active mark follows `activeDID`
+    /// rather than the saved list, which can still name an account that is signing out.
+    static func rows(
+      from accountInfos: [AuthenticationManager.AccountInfo],
+      activeDID: String?,
+      profiles: [String: AppBskyActorDefs.ProfileViewDetailed] = [:],
+      previous: [AccountViewModel] = []
+    ) -> [AccountViewModel] {
+      let previousByDID = Dictionary(previous.map { ($0.did, $0) }, uniquingKeysWith: { first, _ in first })
+      return accountInfos.map { accountInfo in
+        AccountViewModel(
+          from: accountInfo,
+          profile: profiles[accountInfo.did],
+          activeDID: activeDID,
+          previous: previousByDID[accountInfo.did]
+        )
+      }
     }
 
     /// e.g. "did:plc:abcd…wxyz", shown only until the account's handle is known.
@@ -142,6 +175,7 @@ struct AccountSwitcherView: View {
         .onChange(of: appStateManager.lifecycle.appState?.pendingReauthenticationRequest, handleReauthRequestChange)
         .onChange(of: isAddingAccount, handleIsAddingAccountChange)
         .onChange(of: appStateManager.lifecycle) { _, _ in finishReauthenticationIfReady() }
+        .onChange(of: appStateManager.lifecycle.userDID) { _, _ in rebuildRowsFromSavedAccounts() }
         .onChange(of: appStateManager.isTransitioning) { _, _ in finishReauthenticationIfReady() }
         .task { await loadAccounts() }
     }
@@ -278,7 +312,26 @@ struct AccountSwitcherView: View {
       Task {
         await loadAccounts()
       }
+    } else {
+      // Signing out republishes the saved accounts with none signed in.
+      rebuildRowsFromSavedAccounts()
     }
+  }
+
+  /// The account whose session is loaded in the app. It is nil from the moment
+  /// sign-out starts, before the auth manager has finished revoking the session.
+  private var activeAccountDID: String? {
+    appStateManager.lifecycle.userDID
+  }
+
+  /// Re-reads the saved accounts without a network call, keeping each row's
+  /// name and avatar, so the list and its Active mark never lag the app.
+  private func rebuildRowsFromSavedAccounts() {
+    accounts = AccountViewModel.rows(
+      from: appStateManager.authentication.availableAccounts,
+      activeDID: activeAccountDID,
+      previous: accounts
+    )
   }
 
   private func handleReauthRequestChange(_ oldRequest: AppState.ReauthenticationRequest?, _ newRequest: AppState.ReauthenticationRequest?) {
@@ -473,10 +526,13 @@ struct AccountSwitcherView: View {
 
       let accountInfos = appStateManager.authentication.availableAccounts
 
-      // Show cached data immediately (no loading spinner for cached data)
-      if accounts.isEmpty {
-        accounts = accountInfos.map { AccountViewModel(from: $0, profile: nil) }
-      }
+      // Show cached data immediately (no loading spinner for cached data). Always
+      // rebuild: a kept list would still show a removed account or a stale Active mark.
+      accounts = AccountViewModel.rows(
+        from: accountInfos,
+        activeDID: activeAccountDID,
+        previous: accounts
+      )
 
       // Fetch fresh profiles in the background
       guard let appState = appStateManager.lifecycle.appState,
@@ -488,9 +544,12 @@ struct AccountSwitcherView: View {
 
       let profiles = await appStateManager.authentication.refreshCachedAccountProfiles(using: client)
       if !profiles.isEmpty {
-        accounts = appStateManager.authentication.availableAccounts.map { accountInfo in
-          AccountViewModel(from: accountInfo, profile: profiles[accountInfo.did])
-        }
+        accounts = AccountViewModel.rows(
+          from: appStateManager.authentication.availableAccounts,
+          activeDID: activeAccountDID,
+          profiles: profiles,
+          previous: accounts
+        )
       }
 
       isLoading = false

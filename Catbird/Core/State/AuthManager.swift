@@ -2916,6 +2916,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       )
     }
 
+    // The awaits above can span a sign-out or switch. Mark the account that is
+    // signed in now, so a refresh that began before logout can't republish it as active.
+    let activeDIDNow = state.userDID
+    for index in accountInfos.indices {
+      accountInfos[index].isActive = accountInfos[index].did == activeDIDNow
+    }
+
     // Apply custom ordering if available
     let savedOrder = getAccountOrder()
     if !savedOrder.isEmpty {
