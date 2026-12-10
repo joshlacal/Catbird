@@ -41,6 +41,9 @@ struct MLSOrdinaryConversationDetailView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
+  /// Off unless the person turned on reply suggestions for encrypted chats.
+  @AppStorage(ChatSmartReplyPreference.encryptedChatsKey)
+  private var smartReplyInEncryptedChats = ChatSmartReplyPreference.encryptedChatsDefault
 
   let conversationId: String
 
@@ -860,7 +863,10 @@ struct MLSOrdinaryConversationDetailView: View {
       hintMessage: voiceSender.voiceError,
       onHintShown: {
         Task { @MainActor in voiceSender.voiceError = nil }
-      }
+      },
+      smartReply: smartReplyInEncryptedChats
+        ? ChatSmartReplyConversation(threadID: conversationId, selfIDs: [appState.userDID])
+        : nil
     )
   }
 

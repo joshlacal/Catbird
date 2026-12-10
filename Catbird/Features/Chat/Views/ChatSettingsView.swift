@@ -100,6 +100,9 @@ struct ChatSettingsView: View {
       encryptedChatSection
       privacySection
       encryptedChatLinksSection
+      if isOptedIn && !isLoadingOptInStatus {
+        EncryptedChatSmartReplySection()
+      }
 
         Section {
           Button {
