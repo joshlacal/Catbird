@@ -130,15 +130,19 @@ final class TimedMuteManager {
 
   /// Clears the end date for `subject` after any mute or unmute, so a mute made without an
   /// end date stays, and an unmuted subject is not unmuted again later.
+  ///
+  /// The removal is recorded even when this device holds no end date, because another device
+  /// may have set one that has not reached this device yet.
   func forget(_ kind: TimedMute.Kind, subject: String) {
+    guard TimedMuteRecordCodec.isValidSubject(subject, kind: kind) else { return }
     let id = TimedMuteRecordCodec.recordID(kind: kind, subject: subject)
-    guard entries.removeValue(forKey: id) != nil else { return }
+    let hadEndDate = entries.removeValue(forKey: id) != nil
     pendingRemovals[id] = TimedMuteState.PendingRemoval(
       kind: kind, subject: subject, removedAt: environment?.now() ?? Date()
     )
     persist()
     scheduleSync()
-    scheduleWake()
+    if hadEndDate { scheduleWake() }
   }
 
   /// Installed on `GraphManager` so mutes and unmutes made anywhere in the app clear an end date.
@@ -149,14 +153,34 @@ final class TimedMuteManager {
   // MARK: Expiry
 
   /// Unmutes every subject whose end date has passed.
+  ///
+  /// The stored copy is read first, so a mute another device extended, made permanent or lifted
+  /// is never unmuted on the strength of this device's older end date.
   func sweep() async {
     guard let environment, !isSweeping else { return }
-    let now = environment.now()
-    if let retry = sweepRetryAfter, retry > now {
+    if let retry = sweepRetryAfter, retry > environment.now() {
+      scheduleWake()
+      return
+    }
+    guard entries.values.contains(where: { $0.isExpired(at: environment.now()) }) else {
       scheduleWake()
       return
     }
     isSweeping = true
+    let reconciled = await synchronize()
+    guard self.environment != nil, !Task.isCancelled else {
+      isSweeping = false
+      return
+    }
+    guard reconciled else {
+      // Without the stored copy a newer change from another device could be missed, so the
+      // unmute waits for the next successful read.
+      sweepRetryAfter = environment.now().addingTimeInterval(Self.retryInterval)
+      isSweeping = false
+      scheduleWake()
+      return
+    }
+    let now = environment.now()
     let due = entries.values.filter { $0.isExpired(at: now) }.sorted { $0.expiresAt < $1.expiresAt }
     var failed = false
     for mute in due {
@@ -223,10 +247,13 @@ final class TimedMuteManager {
   }
 
   /// Reconciles this device's timed mutes with the account's preferences.
-  func synchronize() async {
-    guard let environment else { return }
+  ///
+  /// - Returns: Whether this device now matches the stored copy.
+  @discardableResult
+  func synchronize() async -> Bool {
+    guard let environment else { return false }
     let started = environment.now()
-    if let retry = syncRetryAfter, retry > started { return }
+    if let retry = syncRetryAfter, retry > started { return false }
 
     var plan: TimedMuteMergePlan?
     let snapshot = TimedMuteState(entries: entries, pendingRemovals: pendingRemovals)
@@ -237,7 +264,7 @@ final class TimedMuteManager {
         return made.outgoing
       }
     } catch is CancellationError {
-      return
+      return false
     } catch {
       syncRetryAfter = environment.now().addingTimeInterval(Self.retryInterval)
       logger.error("Couldn't sync timed mutes: \(error.localizedDescription, privacy: .public)")
@@ -248,12 +275,13 @@ final class TimedMuteManager {
         self.syncRetryAfter = nil
         self.scheduleSync()
       }
-      return
+      return false
     }
-    guard let plan, self.environment != nil else { return }
+    guard let plan, self.environment != nil else { return false }
     apply(plan, snapshot: snapshot)
     syncRetryAfter = nil
     lastSuccessfulSync = environment.now()
+    return true
   }
 
   /// Applies a finished reconcile, leaving alone anything changed on this device meanwhile.

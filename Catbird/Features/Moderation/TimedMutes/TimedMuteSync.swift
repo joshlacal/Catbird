@@ -209,7 +209,12 @@ struct TimedMuteMergePlan: Equatable, Sendable {
     }
 
     for (id, removal) in local.pendingRemovals where local.entries[id] == nil {
-      if let found = stored[id], found.record.isRemovalMarker,
+      guard let found = stored[id] else {
+        // Nothing stored to remove, so no marker is needed.
+        plan.settledRemovals[id] = removal.removedAt
+        continue
+      }
+      if found.record.isRemovalMarker,
          (found.record.removedAt ?? .distantPast) >= removal.removedAt {
         plan.settledRemovals[id] = removal.removedAt
         continue

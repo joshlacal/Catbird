@@ -303,6 +303,19 @@ struct TimedMuteMergePlanTests {
     #expect(plan.adoptedEntries.isEmpty)
   }
 
+  @Test func removalWithNothingStoredWritesNoMarker() {
+    let removal = TimedMuteState.PendingRemoval(
+      kind: .account, subject: TimedMuteFixtures.accountDID, removedAt: now
+    )
+    let plan = TimedMuteMergePlan.make(
+      local: TimedMuteState(pendingRemovals: [accountID: removal]),
+      remote: [],
+      now: now
+    )
+    #expect(plan.outgoing == nil)
+    #expect(plan.settledRemovals[accountID] == now)
+  }
+
   @Test func dropsAnOldRemovalMarker() throws {
     let marker = try #require(
       TimedMuteRecordCodec.encodeRemovalMarker(
@@ -421,6 +434,79 @@ struct TimedMuteManagerTests {
     backend.now = backend.now.addingTimeInterval(7_200)
     await manager.sweep()
     #expect(backend.unmutedAccounts.isEmpty)
+  }
+
+  @Test func keepsAMuteAnotherDeviceExtended() async throws {
+    let backend = FakeTimedMuteBackend()
+    let manager = makeManager(backend: backend)
+    let localEnd = backend.now.addingTimeInterval(3_600)
+    manager.record(.account, subject: TimedMuteFixtures.otherAccountDID, expiresAt: localEnd)
+    await manager.synchronize()
+
+    let extendedEnd = backend.now.addingTimeInterval(86_400)
+    backend.records = [
+      try #require(TimedMuteFixtures.liveRecord(subject: TimedMuteFixtures.otherAccountDID, expiresAt: extendedEnd))
+    ]
+    backend.now = localEnd.addingTimeInterval(60)
+    await manager.sweep()
+
+    #expect(backend.unmutedAccounts.isEmpty)
+    #expect(manager.expiry(for: .account, subject: TimedMuteFixtures.otherAccountDID) == extendedEnd)
+  }
+
+  @Test func keepsAMuteAnotherDeviceMadePermanent() async throws {
+    let backend = FakeTimedMuteBackend()
+    let manager = makeManager(backend: backend)
+    let localEnd = backend.now.addingTimeInterval(3_600)
+    manager.record(.account, subject: TimedMuteFixtures.otherAccountDID, expiresAt: localEnd)
+    await manager.synchronize()
+
+    backend.records = [
+      try #require(
+        TimedMuteRecordCodec.encodeRemovalMarker(
+          kind: .account, subject: TimedMuteFixtures.otherAccountDID, removedAt: backend.now.addingTimeInterval(60)
+        )
+      )
+    ]
+    backend.now = localEnd.addingTimeInterval(60)
+    await manager.sweep()
+
+    #expect(backend.unmutedAccounts.isEmpty)
+    #expect(manager.expiry(for: .account, subject: TimedMuteFixtures.otherAccountDID) == nil)
+  }
+
+  @Test func waitsToUnmuteWhenTheStoredCopyCantBeRead() async {
+    let backend = FakeTimedMuteBackend()
+    let manager = makeManager(backend: backend)
+    let expiresAt = backend.now.addingTimeInterval(60)
+    manager.record(.account, subject: TimedMuteFixtures.otherAccountDID, expiresAt: expiresAt)
+    backend.failExchange = true
+
+    backend.now = expiresAt.addingTimeInterval(60)
+    await manager.sweep()
+
+    #expect(backend.unmutedAccounts.isEmpty)
+    #expect(manager.expiry(for: .account, subject: TimedMuteFixtures.otherAccountDID) == expiresAt)
+  }
+
+  @Test func plainMuteHereClearsAnEndDateSetElsewhere() async throws {
+    let backend = FakeTimedMuteBackend()
+    backend.records = [
+      try #require(
+        TimedMuteFixtures.liveRecord(
+          subject: TimedMuteFixtures.otherAccountDID, expiresAt: backend.now.addingTimeInterval(3_600)
+        )
+      )
+    ]
+    let manager = makeManager(backend: backend)
+
+    manager.muteStateObserver(.account, TimedMuteFixtures.otherAccountDID)
+    await manager.synchronize()
+
+    #expect(manager.expiry(for: .account, subject: TimedMuteFixtures.otherAccountDID) == nil)
+    let id = TimedMuteRecordCodec.recordID(kind: .account, subject: TimedMuteFixtures.otherAccountDID)
+    let stored = try #require(backend.records.first { $0.id == id })
+    #expect(stored.completed)
   }
 
   @Test func refusesAnInvalidSubject() {
