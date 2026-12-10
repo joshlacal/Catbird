@@ -105,6 +105,11 @@ final class ChatComposerView: UIView {
   private var minimumTextHeight = ChatComposerEditorMetrics.floorHeight
   private var maximumTextHeight = ChatComposerEditorMetrics.floorHeight * 3
   private var wasTyping = false
+  private var restingWidthConstraints: [NSLayoutConstraint] = []
+  private var expandedWidthConstraints: [NSLayoutConstraint] = []
+  /// Whether the glass spans the full width (the keyboard is up) rather than
+  /// matching the thread reply bar's resting width.
+  private(set) var isExpanded = false
   var voiceGesture = ChatComposerVoiceGesture()
   var voicePressOrigin: CGPoint = .zero
   var voiceRecordingStart: Date?
@@ -216,8 +221,9 @@ final class ChatComposerView: UIView {
       controlInsetConstraints.append(bottom)
     }
 
-    let glassWidth = ChatComposerGlass.horizontalConstraints(for: glassView, in: self)
-    NSLayoutConstraint.activate(controlInsetConstraints + glassWidth + [
+    restingWidthConstraints = ChatComposerGlass.horizontalConstraints(for: glassView, in: self)
+    expandedWidthConstraints = ChatComposerGlass.expandedHorizontalConstraints(for: glassView, in: self)
+    NSLayoutConstraint.activate(controlInsetConstraints + restingWidthConstraints + [
       glassView.topAnchor.constraint(equalTo: topAnchor, constant: Space.xs),
       glassView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Space.sm),
 
@@ -300,6 +306,24 @@ final class ChatComposerView: UIView {
       withHorizontalFittingPriority: .required,
       verticalFittingPriority: .fittingSizeLevel
     ).height
+  }
+
+  // MARK: - Width
+
+  /// Switches the glass between its resting width and the full width it takes
+  /// while the keyboard is up. The caller animates the superview's layout so
+  /// the glass morphs with the keyboard.
+  func setExpanded(_ expanded: Bool) {
+    guard expanded != isExpanded else { return }
+    isExpanded = expanded
+    if expanded {
+      NSLayoutConstraint.deactivate(restingWidthConstraints)
+      NSLayoutConstraint.activate(expandedWidthConstraints)
+    } else {
+      NSLayoutConstraint.deactivate(expandedWidthConstraints)
+      NSLayoutConstraint.activate(restingWidthConstraints)
+    }
+    setNeedsLayout()
   }
 
   // MARK: - Height Changes

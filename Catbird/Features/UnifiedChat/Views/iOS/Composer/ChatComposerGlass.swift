@@ -47,6 +47,16 @@ enum ChatComposerGlass {
     ]
   }
 
+  /// Spans `glass` across `container` with `Space.md` side margins and no width
+  /// cap: the composer's width while someone is typing, so the field grows
+  /// toward the keyboard's edges.
+  static func expandedHorizontalConstraints(for glass: UIView, in container: UIView) -> [NSLayoutConstraint] {
+    [
+      glass.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Space.md),
+      glass.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Space.md)
+    ]
+  }
+
   /// A capsule while the composer is one line tall; a continuous rounded
   /// rectangle (`Radius.xl`) once it grows.
   static func applyCornerRadius(to view: UIView) {
