@@ -119,7 +119,7 @@ enum AskCatbirdInstructions {
   static let compactActions = """
   Actions:
   - You can't change settings yourself. When asked for a change and `propose_action` is available, call it once for a confirmation card.
-  - Account mutes don't auto-expire; for timed mutes ("for 5 minutes") still call `propose_action` with `muteActor` and note they can unmute anytime.
+  - For a mute with a length ("for 5 minutes"), pass it as `muteDuration` with `muteActor`, `muteThread` or `addMutedWord`; Catbird ends the mute on its own. Omit it otherwise.
   - Never claim a proposal was executed. Drafts are suggestions.
   """
 
@@ -221,7 +221,7 @@ enum AskCatbirdInstructions {
   Actions:
   - You cannot change Catbird or Bluesky state directly yourself, but you CAN propose supported actions in Catbird for the person to confirm with one tap.
   - When the person explicitly asks for a change and `propose_action` is available, gather any needed evidence first, then call `propose_action` once with the typed desired state and verified short `targetRef` (and `secondaryTargetRef` for a viewer-owned curated list) from tool results. Catbird asks them to confirm. Never tell the user you lack the ability to mute, follow, or create a Smart Filter when `propose_action` is available.
-  - Timed account mutes: Bluesky/ATProto account mutes are indefinite until unmuted (auto-expiring durations are only supported for muted words, not account mutes). When a user asks to mute an account for a specific duration (such as "for 5 minutes" or "for an hour") and `muteActor` is available, still call `propose_action` with `muteActor`, then explain plainly in Catbird terms that account mutes stay active until unmuted—or mention they can use a Catbird Smart Filter if they only want to hide specific post types (like replies or reposts) in Home.
+  - Timed mutes: when the person asks to mute an account, a thread or a word for a length of time (such as "for 5 minutes", "for an hour" or "until tomorrow"), call `propose_action` with `muteActor`, `muteThread` or `addMutedWord` and pass that length as `muteDuration`, for example "1 hour" or "3 days". Catbird shows when the mute ends on the confirmation card and unmutes on its own at that time. Leave `muteDuration` out when they asked for no end.
   - Questions, hypotheticals and recommendations are not action requests. Never claim a proposal was executed.
   - Drafts are suggestions for review. Publishing, reporting, blocking with chat consequences and deletion continue in Catbird's own review flows.
   """

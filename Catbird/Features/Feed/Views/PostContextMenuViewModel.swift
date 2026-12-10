@@ -225,15 +225,21 @@ final class PostContextMenuViewModel {
         }
     }
 
-    func muteUser() async {
+    /// Mutes the post's author. A mute with a length ends on its own.
+    func muteUser(duration: TimedMuteDuration = .indefinite) async {
         do {
-            guard try await appState.graphManager.mute(did: post.author.did.didString()) else {
+            guard try await appState.mute(did: post.author.did.didString(), for: duration) else {
                 await showFailureToast(String(localized: "Couldn’t mute this account. Try again.", comment: "Error toast when muting a user fails"))
                 return
             }
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "User muted", comment: "Toast shown after muting an account"),
+                    message: duration == .indefinite
+                        ? String(localized: "User muted", comment: "Toast shown after muting an account")
+                        : String(
+                            localized: "User muted \(duration.confirmationPhrase)",
+                            comment: "Toast shown after a timed mute. The placeholder is a length such as 'for 24 hours'."
+                        ),
                     icon: "speaker.slash.fill",
                     duration: 2.5
                 )
@@ -246,19 +252,25 @@ final class PostContextMenuViewModel {
         }
     }
 
-    func muteThread() async {
+    /// Mutes the post's thread. A mute with a length ends on its own.
+    func muteThread(duration: TimedMuteDuration = .indefinite) async {
         guard case .public = visibilityContext else {
             logger.debug("muteThread skipped: private circle post context")
             return
         }
         do {
-            guard try await appState.graphManager.muteThread(threadRootUri: resolvedRootPostURI ?? post.uri) else {
+            guard try await appState.muteThread(threadRootUri: resolvedRootPostURI ?? post.uri, for: duration) else {
                 await showFailureToast(String(localized: "Couldn’t mute this thread. Try again.", comment: "Error toast when muting a thread fails"))
                 return
             }
             appState.toastManager.show(
                 ToastItem(
-                    message: String(localized: "Thread muted", comment: "Toast shown after muting a thread"),
+                    message: duration == .indefinite
+                        ? String(localized: "Thread muted", comment: "Toast shown after muting a thread")
+                        : String(
+                            localized: "Thread muted \(duration.confirmationPhrase)",
+                            comment: "Toast shown after a timed thread mute. The placeholder is a length such as 'for 24 hours'."
+                        ),
                     icon: "bell.slash.fill",
                     duration: 2.5
                 )

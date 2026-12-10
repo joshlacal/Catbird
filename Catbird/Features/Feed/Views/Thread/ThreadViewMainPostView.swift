@@ -312,18 +312,20 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
       .alert("Mute User", isPresented: $postState.showMuteUserConfirmation) {
         Button("Cancel", role: .cancel) { }
         Button("Mute", role: .destructive) {
-          Task { await contextMenuViewModel.muteUser() }
+          let duration = postState.pendingMuteDuration
+          Task { await contextMenuViewModel.muteUser(duration: duration) }
         }
       } message: {
-        Text("Mute @\(post.value.author.handle)? You won’t see their posts and replies in your feeds.")
+        Text(postState.muteUserConfirmationMessage(handle: post.value.author.handle.description))
       }
       .alert("Mute Thread", isPresented: $postState.showMuteThreadConfirmation) {
         Button("Cancel", role: .cancel) { }
         Button("Mute", role: .destructive) {
-          Task { await contextMenuViewModel.muteThread() }
+          let duration = postState.pendingMuteDuration
+          Task { await contextMenuViewModel.muteThread(duration: duration) }
         }
       } message: {
-        Text("Mute this thread? You won’t be notified about new replies.")
+        Text(postState.muteThreadConfirmationMessage)
       }
   }
 
@@ -886,13 +888,19 @@ private struct ThreadMainPostOptionsMenu: View {
       Divider()
 
       if !postState.isOwnPost {
-        Button {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteUserConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteUser() }
+        Menu {
+          ForEach(TimedMuteDuration.allCases) { duration in
+            Button {
+              postState.requestMuteUser(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(
+                  isEnabled: appState.appSettings.confirmBeforeActions
+                ),
+                using: contextMenuViewModel
+              )
+            } label: {
+              Label(duration.menuTitle, systemImage: duration.systemImage)
+            }
           }
         } label: {
           Label("Mute User", systemImage: "speaker.slash")
@@ -906,13 +914,19 @@ private struct ThreadMainPostOptionsMenu: View {
       }
 
       if case .public = visibilityContext {
-        Button {
-          if DestructiveActionConfirmation.shouldConfirm(
-            isEnabled: appState.appSettings.confirmBeforeActions
-          ) {
-            postState.showMuteThreadConfirmation = true
-          } else {
-            Task { await contextMenuViewModel.muteThread() }
+        Menu {
+          ForEach(TimedMuteDuration.allCases) { duration in
+            Button {
+              postState.requestMuteThread(
+                duration,
+                confirm: DestructiveActionConfirmation.shouldConfirm(
+                  isEnabled: appState.appSettings.confirmBeforeActions
+                ),
+                using: contextMenuViewModel
+              )
+            } label: {
+              Label(duration.menuTitle, systemImage: duration.systemImage)
+            }
           }
         } label: {
           Label("Mute Thread", systemImage: "bubble.left.and.bubble.right.fill")

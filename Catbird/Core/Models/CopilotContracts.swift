@@ -321,7 +321,8 @@ enum CopilotProposalDisposition: String, Codable, Hashable, Sendable {
 enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
     case followActor(actorDID: String)
     case unfollowActor(actorDID: String)
-    case muteActor(actorDID: String)
+    /// `expiresAt` is set when the person asked for a mute of a stated length.
+    case muteActor(actorDID: String, expiresAt: Date? = nil)
     case unmuteActor(actorDID: String)
     case blockActor(actorDID: String)
     case unblockActor(actorDID: String)
@@ -339,7 +340,8 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
     case prepareQuote(uri: String, cid: String, text: String)
     case reportPost(uri: String, cid: String)
     case deletePost(uri: String, cid: String)
-    case muteThread(uri: String)
+    /// `expiresAt` is set when the person asked for a mute of a stated length.
+    case muteThread(uri: String, expiresAt: Date? = nil)
     case unmuteThread(uri: String)
     case saveFeed(uri: String)
     case unsaveFeed(uri: String)
@@ -382,7 +384,7 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
         switch self {
         case .followActor(let value): "follow:\(value)"
         case .unfollowActor(let value): "unfollow:\(value)"
-        case .muteActor(let value): "mute:\(value)"
+        case .muteActor(let value, _): "mute:\(value)"
         case .unmuteActor(let value): "unmute:\(value)"
         case .blockActor(let value): "block:\(value)"
         case .unblockActor(let value): "unblock:\(value)"
@@ -400,7 +402,7 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
         case .prepareQuote(let uri, let cid, let text): "quote:\(uri):\(cid):\(text)"
         case .reportPost(let uri, let cid): "report-post:\(uri):\(cid)"
         case .deletePost(let uri, let cid): "delete-post:\(uri):\(cid)"
-        case .muteThread(let value): "mute-thread:\(value)"
+        case .muteThread(let value, _): "mute-thread:\(value)"
         case .unmuteThread(let value): "unmute-thread:\(value)"
         case .saveFeed(let value): "save-feed:\(value)"
         case .unsaveFeed(let value): "unsave-feed:\(value)"
@@ -413,6 +415,33 @@ enum CopilotProposal: Codable, Hashable, Identifiable, Sendable {
             "add-muted-word:\(value):\(targets.joined(separator: ",")):\(actorTarget ?? "all")"
         case .addActorToSpecificList(let actorDID, let listURI):
             "add-to-specific-list:\(actorDID):\(listURI)"
+        }
+    }
+
+    /// When a mute or muted word proposal ends on its own, the time it ends.
+    var muteExpiry: Date? {
+        switch self {
+        case .muteActor(_, let expiresAt), .muteThread(_, let expiresAt):
+            expiresAt
+        case .addMutedWord(_, _, _, let expiresAt):
+            expiresAt
+        default:
+            nil
+        }
+    }
+
+    /// Returns the same proposal ending at `expiresAt`. Proposals that cannot
+    /// end on their own are returned unchanged.
+    func withMuteExpiry(_ expiresAt: Date?) -> CopilotProposal {
+        switch self {
+        case .muteActor(let actorDID, _):
+            .muteActor(actorDID: actorDID, expiresAt: expiresAt)
+        case .muteThread(let uri, _):
+            .muteThread(uri: uri, expiresAt: expiresAt)
+        case .addMutedWord(let value, let targets, let actorTarget, _):
+            .addMutedWord(value: value, targets: targets, actorTarget: actorTarget, expiresAt: expiresAt)
+        default:
+            self
         }
     }
 }

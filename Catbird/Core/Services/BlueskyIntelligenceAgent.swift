@@ -3582,6 +3582,9 @@ struct ProposeActionTool: Tool {
 
         @Guide(description: "Optional actor scope for addMutedWord: all or exclude-following.")
         let mutedWordActorTarget: String?
+
+        @Guide(description: "Optional length for muteActor, muteThread or addMutedWord, only when the user asked for the mute to end, such as 1 hour, 3 days or 2 weeks. Omit for a mute that lasts until the user removes it.")
+        let muteDuration: String?
     }
 
     func call(arguments: Arguments) async throws -> String {
@@ -3599,7 +3602,12 @@ struct ProposeActionTool: Tool {
             guard let built = buildMutedWordProposal(arguments: arguments) else {
                 return "Unable to propose muted word: word must appear in the current request (2-100 chars) with valid targets."
             }
-            return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+            return await recordProposal(
+                built.proposal,
+                targetInfo: built.targetInfo,
+                actionName: action,
+                muteDuration: arguments.muteDuration
+            )
         }
 
         // Row 3 or `.contextOnly`: ignore any targetRef / secondaryTargetRef and bind strictly to attached context.
@@ -3620,21 +3628,54 @@ struct ProposeActionTool: Tool {
                 return "Unable to propose action: invalid action '\(action)' or incompatible context."
             }
             let targetInfo = attachedTargetInfo(for: proposal)
-            return await recordProposal(proposal, targetInfo: targetInfo, actionName: action)
+            return await recordProposal(
+                proposal,
+                targetInfo: targetInfo,
+                actionName: action,
+                muteDuration: arguments.muteDuration
+            )
         }
 
         // Row 1 & Row 2: `.discoveredAllowed` with strict AskCatbirdEntityRegistry provenance + pinnedTargetHandle fence.
         guard let built = buildDiscoveredProposal(action: action, arguments: arguments) else {
             return "Unable to propose action: target did not match verified Bluesky results or requested handle."
         }
-        return await recordProposal(built.proposal, targetInfo: built.targetInfo, actionName: action)
+        return await recordProposal(
+            built.proposal,
+            targetInfo: built.targetInfo,
+            actionName: action,
+            muteDuration: arguments.muteDuration
+        )
     }
 
     private func recordProposal(
         _ proposal: CopilotProposal,
         targetInfo: CopilotProposalTargetInfo?,
-        actionName: String
+        actionName: String,
+        muteDuration: String?
     ) async -> String {
+        var proposal = proposal
+        switch proposal {
+        case .muteActor, .muteThread, .addMutedWord(_, _, _, _):
+            var excludedText: String?
+            if case .addMutedWord(let value, _, _, _) = proposal {
+                excludedText = value
+            }
+            switch TimedMuteRequestResolver.resolve(
+                prompt: userPrompt,
+                excluding: excludedText,
+                modelDuration: muteDuration
+            ) {
+            case .untilUnmuted:
+                proposal = proposal.withMuteExpiry(nil)
+            case .interval(let interval):
+                proposal = proposal.withMuteExpiry(Date().addingTimeInterval(interval))
+            case .ambiguous:
+                return "The request names more than one length for the mute. No proposal was created; ask the user which length they want."
+            }
+        default:
+            break
+        }
         let recorded = await sink.record(proposal, targetInfo: targetInfo)
         if recorded {
             return "Action '\(actionName)' proposed for user confirmation."
@@ -3921,7 +3962,7 @@ struct ProposeActionTool: Tool {
 
     private func attachedTargetInfo(for proposal: CopilotProposal) -> CopilotProposalTargetInfo? {
         switch proposal {
-        case .followActor(let did), .unfollowActor(let did), .muteActor(let did), .unmuteActor(let did),
+        case .followActor(let did), .unfollowActor(let did), .muteActor(let did, _), .unmuteActor(let did),
              .blockActor(let did), .unblockActor(let did), .reportActor(let did), .addActorToList(let did):
             if let entity = entityRegistry?.entity(forID: did) {
                 return makeTargetInfo(entity: entity, origin: .attachedContext)
@@ -3956,7 +3997,7 @@ struct ProposeActionTool: Tool {
             }
             return CopilotProposalTargetInfo(targetID: uri, displayName: "Post", origin: .attachedContext)
 
-        case .muteThread(let uri), .unmuteThread(let uri):
+        case .muteThread(let uri, _), .unmuteThread(let uri):
             return CopilotProposalTargetInfo(targetID: uri, displayName: "Thread", origin: .attachedContext)
 
         case .saveFeed(let uri), .unsaveFeed(let uri), .pinFeed(let uri), .unpinFeed(let uri):

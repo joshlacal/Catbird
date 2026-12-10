@@ -162,6 +162,10 @@ final class GraphManager {
     case accountSwitched   // Different account logged in
   }
 
+  /// Told about every successful mute or unmute of an account or thread, before the call returns,
+  /// so a timed mute's end date is cleared when the subject is muted or unmuted some other way.
+  @ObservationIgnored var muteStateDidChange: (@MainActor (TimedMute.Kind, String) -> Void)?
+
   init(atProtoClient: ATProtoClient?) {
     self.atProtoClient = atProtoClient
   }
@@ -1007,6 +1011,7 @@ final class GraphManager {
 
       // Update mute cache
       await addToMuteCache(did: did)
+      await muteStateDidChange?(.account, did)
       
       // Notify that graph has changed
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
@@ -1053,6 +1058,7 @@ final class GraphManager {
 
       // Update mute cache
       await removeFromMuteCache(did: did)
+      await muteStateDidChange?(.account, did)
       
       // Notify that graph has changed
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
@@ -1181,6 +1187,7 @@ final class GraphManager {
         return false
       }
 
+      await muteStateDidChange?(.thread, threadRootUri.uriString())
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
       logger.debug("Successfully muted thread")
       return true
@@ -1213,6 +1220,7 @@ final class GraphManager {
         return false
       }
 
+      await muteStateDidChange?(.thread, threadRootUri.uriString())
       NotificationCenter.default.post(name: NSNotification.Name("UserGraphChanged"), object: nil)
       logger.debug("Successfully unmuted thread")
       return true
@@ -1630,6 +1638,28 @@ extension AppState {
   @discardableResult
   func unmute(did: String) async throws -> Bool {
     try await graphManager.unmute(did: did)
+  }
+
+  /// Mutes a user. A mute with a length ends on its own when that time passes.
+  @MainActor
+  @discardableResult
+  func mute(did: String, for duration: TimedMuteDuration) async throws -> Bool {
+    let muted = try await graphManager.mute(did: did)
+    if muted, let expiresAt = duration.expirationDate(from: Date()) {
+      timedMuteManager.record(.account, subject: did, expiresAt: expiresAt)
+    }
+    return muted
+  }
+
+  /// Mutes a thread. A mute with a length ends on its own when that time passes.
+  @MainActor
+  @discardableResult
+  func muteThread(threadRootUri: ATProtocolURI, for duration: TimedMuteDuration) async throws -> Bool {
+    let muted = try await graphManager.muteThread(threadRootUri: threadRootUri)
+    if muted, let expiresAt = duration.expirationDate(from: Date()) {
+      timedMuteManager.record(.thread, subject: threadRootUri.uriString(), expiresAt: expiresAt)
+    }
+    return muted
   }
 
   /// Checks if the current user is muting a user

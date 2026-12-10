@@ -7,6 +7,7 @@ enum CopilotProposalError: LocalizedError, Equatable, Sendable {
     case accountChanged
     case staleTarget
     case requiresDedicatedFlow
+    case muteEndPassed
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +21,8 @@ enum CopilotProposalError: LocalizedError, Equatable, Sendable {
             String(localized: "The target of this action is no longer available in the current context.", comment: "Error when proposed action target changed.")
         case .requiresDedicatedFlow:
             String(localized: "This action requires a dedicated confirmation flow.", comment: "Error when proposed action requires its own sheet.")
+        case .muteEndPassed:
+            String(localized: "The time this mute was meant to end has already passed, so nothing was muted.", comment: "Error when an Ask Catbird timed mute is confirmed after its end time.")
         }
     }
 }
@@ -54,6 +57,9 @@ struct CopilotProposalExecutionEnvironment {
     var unmuteActor: (String) async throws -> Bool
     var muteThread: (ATProtocolURI) async throws -> Bool
     var unmuteThread: (ATProtocolURI) async throws -> Bool
+    /// Sets when a mute ends on its own, or makes it last until unmuted when the date is `nil`.
+    var setMuteEnd: @MainActor (TimedMute.Kind, String, Date?) -> Void = { _, _, _ in }
+    var now: @MainActor () -> Date = { Date() }
 
     var fetchPostViewer: (ATProtocolURI) async throws -> CopilotPostViewerSnapshot
     var createLikeRecord: (ATProtocolURI, CIDString) async throws -> ATProtocolURI
@@ -126,6 +132,13 @@ struct CopilotProposalExecutionEnvironment {
             },
             unmuteThread: { uri in
                 try await appState.graphManager.unmuteThread(threadRootUri: uri)
+            },
+            setMuteEnd: { kind, subject, expiresAt in
+                if let expiresAt {
+                    appState.timedMuteManager.record(kind, subject: subject, expiresAt: expiresAt)
+                } else {
+                    appState.timedMuteManager.forget(kind, subject: subject)
+                }
             },
             fetchPostViewer: { uri in
                 let (code, output) = try await client.app.bsky.feed.getPosts(input: .init(uris: [uri]))
@@ -479,7 +492,7 @@ enum CopilotProposalCoordinator {
         switch proposal {
         case .followActor(let targetDID),
              .unfollowActor(let targetDID),
-             .muteActor(let targetDID),
+             .muteActor(let targetDID, _),
              .unmuteActor(let targetDID),
              .blockActor(let targetDID),
              .unblockActor(let targetDID),
@@ -538,7 +551,7 @@ enum CopilotProposalCoordinator {
                 }
             }
 
-        case .muteThread(let uri),
+        case .muteThread(let uri, _),
              .unmuteThread(let uri):
             guard case .thread(let anchorURI, _) = context, uri == anchorURI else {
                 throw CopilotProposalError.staleTarget
@@ -665,6 +678,13 @@ enum CopilotProposalCoordinator {
         try verifyAccountStillMatches()
         try environment.requireGeneralContentAccess()
 
+        @MainActor func requireMuteEndAhead(_ expiresAt: Date?) throws {
+            guard let expiresAt else { return }
+            guard expiresAt > environment.now() else {
+                throw CopilotProposalError.muteEndPassed
+            }
+        }
+
         // Step 2 & 3: Post-await TOCTOU re-verification + desired-state idempotence.
         let succeeded: Bool
         switch proposal {
@@ -678,21 +698,29 @@ enum CopilotProposalCoordinator {
             try verifyAccountStillMatches()
             succeeded = !state.following ? true : try await environment.unfollowActor(did)
 
-        case .muteActor(let did):
+        case .muteActor(let did, let expiresAt):
             let state = try await environment.freshRelationshipState(did)
             try verifyAccountStillMatches()
+            try requireMuteEndAhead(expiresAt)
             succeeded = state.muted ? true : try await environment.muteActor(did)
+            if succeeded {
+                environment.setMuteEnd(.account, did, expiresAt)
+            }
 
         case .unmuteActor(let did):
             let state = try await environment.freshRelationshipState(did)
             try verifyAccountStillMatches()
             succeeded = !state.muted ? true : try await environment.unmuteActor(did)
 
-        case .muteThread(let uri):
+        case .muteThread(let uri, let expiresAt):
             guard let parsedURI = try? ATProtocolURI(uriString: uri) else {
                 throw CopilotProposalError.failed
             }
+            try requireMuteEndAhead(expiresAt)
             succeeded = try await environment.muteThread(parsedURI)
+            if succeeded {
+                environment.setMuteEnd(.thread, parsedURI.uriString(), expiresAt)
+            }
 
         case .unmuteThread(let uri):
             guard let parsedURI = try? ATProtocolURI(uriString: uri) else {
@@ -835,6 +863,7 @@ enum CopilotProposalCoordinator {
 
         case .addMutedWord(let value, let targets, let actorTarget, let expiresAt):
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            try requireMuteEndAhead(expiresAt)
             let existing = try await environment.fetchMutedWords()
             try verifyAccountStillMatches()
             let desiredTargets = Set(targets)
@@ -987,7 +1016,7 @@ enum CopilotProposalCoordinator {
                 smartFiltersEnabled: smartFiltersEnabled,
                 environment: environment
             )
-        case .muteActor(let did):
+        case .muteActor(let did, _):
             try await executeConfirmed(
                 .unmuteActor(actorDID: did),
                 context: context,
@@ -1005,7 +1034,7 @@ enum CopilotProposalCoordinator {
                 smartFiltersEnabled: smartFiltersEnabled,
                 environment: environment
             )
-        case .muteThread(let uri):
+        case .muteThread(let uri, _):
             try await executeConfirmed(
                 .unmuteThread(uri: uri),
                 context: context,
@@ -1069,6 +1098,10 @@ enum CopilotProposalCoordinator {
         context: CopilotContext? = nil,
         targetInfo: CopilotProposalTargetInfo? = nil
     ) -> String {
+        if let expiresAt = proposal.muteExpiry {
+            let base = completedText(for: proposal.withMuteExpiry(nil), context: context, targetInfo: targetInfo)
+            return "\(base)\n\(TimedMuteFormatting.endDescription(expiresAt))"
+        }
         let discovered = targetInfo?.origin == .discoveredInTurn ? targetInfo : nil
         let targetName = discovered?.displayName
         switch proposal {
@@ -1219,6 +1252,10 @@ enum CopilotProposalCoordinator {
         context: CopilotContext? = nil,
         targetInfo: CopilotProposalTargetInfo? = nil
     ) -> String {
+        if let expiresAt = proposal.muteExpiry {
+            let base = confirmationText(for: proposal.withMuteExpiry(nil), context: context, targetInfo: targetInfo)
+            return "\(base)\n\(TimedMuteFormatting.endDescription(expiresAt))"
+        }
         let discovered = targetInfo?.origin == .discoveredInTurn ? targetInfo : nil
         let actorLabel: String? = discovered.map { info in
             if let subtitle = info.subtitle, !subtitle.isEmpty, subtitle != info.displayName {
