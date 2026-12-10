@@ -286,13 +286,19 @@ final class ChatComposerHost: NSObject {
       setKeyboardFallbackClearance(0, duration: nil)
       return
     }
-    // Already holding the bar: stay with the keyboard's settled frame until it
-    // hides. Both ceilings then agree whenever the guide catches up.
+    containerView.layoutIfNeeded()
+    // Already holding the bar: hand it back once the guide has caught up, so
+    // the interactive swipe down moves the bar with the keyboard again;
+    // otherwise stay on the keyboard's settled frame.
     if keyboardFallbackClearance > 0 {
-      setKeyboardFallbackClearance(overlap, duration: nil)
+      let guideTracks = ChatComposerKeyboardGeometry.guideTracksKeyboard(
+        guideTop: containerView.keyboardLayoutGuide.layoutFrame.minY,
+        containerMaxY: containerView.bounds.maxY,
+        keyboardOverlap: overlap
+      )
+      setKeyboardFallbackClearance(guideTracks ? 0 : overlap, duration: nil)
       return
     }
-    containerView.layoutIfNeeded()
     let clearance = ChatComposerKeyboardGeometry.fallbackClearance(
       barMaxY: view.frame.maxY,
       containerMaxY: containerView.bounds.maxY,
@@ -304,6 +310,22 @@ final class ChatComposerHost: NSObject {
   @objc private func keyboardWillHide(_ notification: Notification) {
     let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double
     setKeyboardFallbackClearance(0, duration: duration)
+  }
+
+  /// Lets go of the fallback as soon as the keyboard layout guide holds the bar
+  /// at the keyboard's top itself, so the guide alone tracks the interactive
+  /// swipe down. The bar does not move. Called after every container layout.
+  func reconcileKeyboardFallback() {
+    guard keyboardFallbackClearance > 0,
+          let containerView, let constraint = keyboardFallbackConstraint,
+          ChatComposerKeyboardGeometry.guideTracksKeyboard(
+            guideTop: containerView.keyboardLayoutGuide.layoutFrame.minY,
+            containerMaxY: containerView.bounds.maxY,
+            keyboardOverlap: keyboardFallbackClearance
+          )
+    else { return }
+    keyboardFallbackClearance = 0
+    constraint.constant = 0
   }
 
   /// The keyboard's overlap with the container, from a frame in screen

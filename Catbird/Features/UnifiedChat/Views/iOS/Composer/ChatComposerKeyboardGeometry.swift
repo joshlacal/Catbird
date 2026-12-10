@@ -43,5 +43,16 @@ enum ChatComposerKeyboardGeometry {
     let keyboardTop = containerMaxY - keyboardOverlap
     return barMaxY > keyboardTop + 1 ? keyboardOverlap : 0
   }
+
+  /// Whether the keyboard layout guide has caught up with the keyboard, so the
+  /// fallback can let go and the guide can track the interactive swipe down.
+  ///
+  /// - Parameters:
+  ///   - guideTop: the keyboard layout guide's top edge, in the container.
+  ///   - containerMaxY: the bottom edge of the container.
+  ///   - keyboardOverlap: the keyboard's overlap from `overlap(...)`.
+  static func guideTracksKeyboard(guideTop: CGFloat, containerMaxY: CGFloat, keyboardOverlap: CGFloat) -> Bool {
+    abs(guideTop - (containerMaxY - keyboardOverlap)) <= 1
+  }
 }
 #endif

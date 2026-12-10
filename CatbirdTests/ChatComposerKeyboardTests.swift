@@ -149,6 +149,12 @@ struct ChatComposerKeyboardTests {
     #expect(ChatComposerKeyboardGeometry.fallbackClearance(barMaxY: 791, containerMaxY: 874, keyboardOverlap: 0) == 0)
   }
 
+  @Test("The fallback lets go only once the layout guide reaches the keyboard")
+  func guideCatchUp() {
+    #expect(ChatComposerKeyboardGeometry.guideTracksKeyboard(guideTop: 538, containerMaxY: 874, keyboardOverlap: 336))
+    #expect(!ChatComposerKeyboardGeometry.guideTracksKeyboard(guideTop: 874, containerMaxY: 874, keyboardOverlap: 336))
+  }
+
   // MARK: - Width
 
   @Test("The composer's glass matches the thread reply prompt's width", arguments: [
