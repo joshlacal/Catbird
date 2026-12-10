@@ -51,6 +51,10 @@ final class ExperimentalSettings {
   /// Storage key for AppView draft sync opt-in
   private static let draftSyncEnabledKey = "blue.catbird.draftSync.enabled"
 
+  /// Storage key for the composer's glass attachment menu drawn over the keyboard.
+  /// Also read from the launch argument `-blue.catbird.composer.keyboardOverlayMenu YES`.
+  static let composerKeyboardMenuEnabledKey = "blue.catbird.composer.keyboardOverlayMenu"
+
   init(
     appGroupDefaults: UserDefaults,
     standardDefaults: UserDefaults,
@@ -71,6 +75,18 @@ final class ExperimentalSettings {
     set {
       standardDefaults.set(newValue, forKey: Self.draftSyncEnabledKey)
       logger.info("Draft sync \(newValue ? "enabled" : "disabled")")
+    }
+  }
+
+  // MARK: - Composer menu over the keyboard
+
+  /// Whether the post composer opens its attachment menu as a glass panel that covers the
+  /// top of the keyboard, in place of the system menu that stops above it. Defaults to off.
+  var composerKeyboardMenuEnabled: Bool {
+    get { standardDefaults.bool(forKey: Self.composerKeyboardMenuEnabledKey) }
+    set {
+      standardDefaults.set(newValue, forKey: Self.composerKeyboardMenuEnabledKey)
+      logger.info("Composer keyboard menu \(newValue ? "enabled" : "disabled")")
     }
   }
 

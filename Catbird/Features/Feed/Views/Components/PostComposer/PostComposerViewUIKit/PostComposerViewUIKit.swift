@@ -689,6 +689,7 @@ struct PostComposerViewUIKit: View {
           onPhotos: { presentPhotoPicker(vm: vm) },
           onTakePhoto: isCameraAvailable ? { presentCameraCapture(.photo, vm: vm) } : nil,
           onRecordVideo: isCameraAvailable ? { presentCameraCapture(.video, vm: vm) } : nil,
+          onCamera: isCameraAvailable ? { mode in presentCameraCapture(mode, vm: vm) } : nil,
           onVideo: { requestSingleMediaAction(.video, vm: vm) },
           onGif: { requestSingleMediaAction(.gif, vm: vm) },
           onAudio: { requestSingleMediaAction(.audio, vm: vm) },

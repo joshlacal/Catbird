@@ -961,6 +961,13 @@ struct CatbirdApp: App {
     if !shouldDeferSupportTipStartupForLocalTesting && !isCatbirdCatalog && !isCatbirdKitGallery && !isCatbirdWebTilesQA && !isFixtureGallery {
       SupportTipStore.shared.start()
     }
+    #if os(iOS)
+    // The composer's glass menu over the keyboard can only cover the keys once the keyboard
+    // has come on screen while it was being followed, so that starts with the app.
+    if UserDefaults.standard.bool(forKey: ExperimentalSettings.composerKeyboardMenuEnabledKey) {
+      KeyboardOverlayKeyboardTracker.shared.start()
+    }
+    #endif
     if isPresentationUIFixture { return }
     // Resolve routing first: in DEBUG this installs an explicitly configured runtime fixture
     // transport before any client exists (and refuses to launch on an invalid config).
