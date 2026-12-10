@@ -12,7 +12,7 @@ import CoreGraphics
 ///
 /// The panel's leading edge follows the anchor. With a keyboard on screen the bottom edge
 /// sits `keyboardOverlapFraction` of the keyboard's height below its top edge, so the
-/// panel covers the button and the first rows of keys the way the system attachment
+/// panel covers the button and the letter rows of keys the way the system attachment
 /// menus in iOS 26 messaging apps do. With no keyboard the panel opens upward from just
 /// above the anchor.
 struct KeyboardOverlayLayout: Equatable, Sendable {
@@ -26,8 +26,10 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
     static let zero = Insets(top: 0, leading: 0, bottom: 0, trailing: 0)
   }
 
-  /// Share of the keyboard's height the panel covers below the keyboard's top edge.
-  static let keyboardOverlapFraction: CGFloat = 0.25
+  /// Share of the keyboard height the panel covers, measured down from the top edge of the
+  /// keyboard. On the standard letter keyboard 0.62 covers the prediction bar and the three
+  /// letter rows and stops above the space bar row.
+  static let keyboardOverlapFraction: CGFloat = 0.62
 
   /// The panel's leading x position.
   let leading: CGFloat

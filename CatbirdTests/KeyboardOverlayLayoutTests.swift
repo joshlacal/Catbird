@@ -10,7 +10,7 @@ struct KeyboardOverlayLayoutTests {
   private let keyboard = CGRect(x: 0, y: 538, width: 402, height: 336)
   private let barButton = CGRect(x: 16, y: 470, width: 48, height: 48)
 
-  @Test("With the keyboard up, the panel covers the top quarter of the keys")
+  @Test("With the keyboard up, the panel reaches down over the keys")
   func coversTopOfKeyboard() {
     let layout = KeyboardOverlayLayout.resolve(
       anchor: barButton,
