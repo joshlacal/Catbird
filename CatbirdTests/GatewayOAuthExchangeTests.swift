@@ -36,22 +36,33 @@ struct GatewayOAuthExchangeTests {
     #expect(sources.allSatisfy { !$0.contains("redeemGatewayCallback") })
   }
 
-  @Test("auth views clear flow state on every pre-callback exit")
+  @Test("every auth source that finishes a browser sign-in clears flow state on pre-callback exits")
   func authViewPendingAttemptCleanupWiring() throws {
     let testsURL = URL(fileURLWithPath: #filePath)
     let repositoryURL = testsURL.deletingLastPathComponent().deletingLastPathComponent()
-    let loginSource = try String(
-      contentsOf: repositoryURL.appendingPathComponent("Catbird/Features/Auth/Views/LoginView.swift"),
-      encoding: .utf8
-    )
-    let switcherSource = try String(
-      contentsOf: repositoryURL.appendingPathComponent(
-        "Catbird/Features/Auth/Views/AccountSwitcherView.swift"),
-      encoding: .utf8
-    )
+    let authURL = repositoryURL.appendingPathComponent("Catbird/Features/Auth")
 
-    #expect(loginSource.contains("cancelGatewayOAuthFlow()"))
-    #expect(switcherSource.contains("cancelGatewayOAuthFlow()"))
+    // A file that hands a browser callback to the gateway owns that sign-in, so it must also
+    // clear the pending attempt when the sign-in ends before the callback arrives.
+    var signInOwners: Set<String> = []
+    let enumerator = try #require(
+      FileManager.default.enumerator(at: authURL, includingPropertiesForKeys: nil)
+    )
+    for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+      let source = try String(contentsOf: fileURL, encoding: .utf8)
+      guard source.contains("handleGatewayCallback(") else { continue }
+      signInOwners.insert(fileURL.lastPathComponent)
+      #expect(
+        source.contains("cancelGatewayOAuthFlow()"),
+        "\(fileURL.lastPathComponent) finishes a browser sign-in but never clears a pending attempt"
+      )
+    }
+
+    // LoginView signs in and adds accounts, including from the account switcher's sheet.
+    // AccountReauthentication signs in again to an expired account for the account switcher
+    // and the Session Expired alert. The switcher is checked above if it opens its own again.
+    #expect(signInOwners.contains("LoginView.swift"))
+    #expect(signInOwners.contains("AccountReauthentication.swift"))
   }
 
   @Test("Shipping gateway login dispatch returns Petrel's bound login URL unchanged without second nonce")
