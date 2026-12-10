@@ -501,6 +501,8 @@ public struct AuthenticationDependencyOverrides: Sendable {
   public var switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)?
+  /// Receives the diagnostic for a failed gateway sign-in callback in place of telemetry.
+  var reportGatewaySignInFailure: (@Sendable (GatewaySignInFailureClass) -> Void)?
 
   public init(
     startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)? = nil,
@@ -1848,35 +1850,9 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       // when it observes .authenticated state. No explicit switchAccount call needed here.
       self.logger.info(.callbackCompleted)
     } catch {
-      let finalError: AuthError
-      if error is CancellationError {
-        finalError = AuthError.cancelled
-      } else if case AuthError.timeout = error {
-        finalError = AuthError.timeout
-      } else if let authError = error as? AuthError {
-        finalError = authError
-      } else if let petrelAuth = error as? Petrel.AuthError {
-        switch petrelAuth {
-        case .cancelled:
-          finalError = .cancelled
-        case .timeout:
-          finalError = .timeout
-        case .invalidCallbackURL:
-          finalError = .invalidCallbackURL
-        case .invalidCredentials:
-          finalError = .invalidCredentials
-        case .tokenRefreshFailed:
-          finalError = .invalidSession
-        default:
-          finalError = .unknown(error)
-        }
-      } else if "\(type(of: error))".contains("GatewayError") && "\(error)".contains("invalidCallbackURL") {
-        finalError = .invalidCallbackURL
-      } else {
-        finalError = AuthError.unknown(error)
-      }
+      let finalError = Self.callbackFailure(from: error, isGatewayCallback: false)
 
-      if case .invalidCallbackURL = finalError {
+      if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid OAuth callback without cancelling in-flight login.")
         throw finalError
       }
@@ -1886,6 +1862,37 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
       throw finalError
     }
+  }
+
+  /// Reduces whatever a callback handler threw to the error the rest of the app sees.
+  ///
+  /// On the gateway path a failure Petrel can name keeps that name, so the alert and the
+  /// diagnostic say which step failed. On the direct OAuth path a gateway refusal can only be a
+  /// stray callback, which stays `invalidCallbackURL`.
+  static func callbackFailure(from error: Error, isGatewayCallback: Bool) -> AuthError {
+    if error is CancellationError { return .cancelled }
+    if let authError = error as? AuthError { return authError }
+    if let petrelAuth = error as? Petrel.AuthError {
+      switch petrelAuth {
+      case .cancelled: return .cancelled
+      case .timeout: return .timeout
+      case .invalidCallbackURL: return .invalidCallbackURL
+      case .invalidCredentials: return .invalidCredentials
+      case .tokenRefreshFailed: return .invalidSession
+      default: return .unknown(error)
+      }
+    }
+    if let failure = GatewaySignInFailure(error) {
+      if isGatewayCallback { return .gatewaySignInFailed(failure) }
+      if failure.leavesInFlightSignInAlone { return .invalidCallbackURL }
+    }
+    return .unknown(error)
+  }
+
+  /// One diagnostic per failed gateway callback. A cancellation is not a failure and sends nothing.
+  private func reportGatewayCallbackFailure(_ error: AuthError) {
+    guard let failureClass = GatewaySignInFailureClass(error) else { return }
+    (dependencyOverrides.reportGatewaySignInFailure ?? GatewaySignInTelemetry.report)(failureClass)
   }
 
   /// Handle a gateway callback by atomically exchanging its one-time code.
@@ -1903,6 +1910,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       guard client != nil else {
         logger.error(.gatewayCallbackClientUnavailable)
         let error = AuthError.clientNotInitialized
+        reportGatewayCallbackFailure(error)
         updateState(.error(message: Self.userFacingMessage(for: error)))
         throw error
       }
@@ -1949,35 +1957,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
       logger.info(.gatewayCallbackCompleted)
     } catch {
-      let finalError: AuthError
-      if error is CancellationError {
-        finalError = AuthError.cancelled
-      } else if case AuthError.timeout = error {
-        finalError = AuthError.timeout
-      } else if let authError = error as? AuthError {
-        finalError = authError
-      } else if let petrelAuth = error as? Petrel.AuthError {
-        switch petrelAuth {
-        case .cancelled:
-          finalError = .cancelled
-        case .timeout:
-          finalError = .timeout
-        case .invalidCallbackURL:
-          finalError = .invalidCallbackURL
-        case .invalidCredentials:
-          finalError = .invalidCredentials
-        case .tokenRefreshFailed:
-          finalError = .invalidSession
-        default:
-          finalError = .unknown(error)
-        }
-      } else if "\(type(of: error))".contains("GatewayError") && "\(error)".contains("invalidCallbackURL") {
-        finalError = .invalidCallbackURL
-      } else {
-        finalError = AuthError.unknown(error)
-      }
+      let finalError = Self.callbackFailure(from: error, isGatewayCallback: true)
+      reportGatewayCallbackFailure(finalError)
 
-      if case .invalidCallbackURL = finalError {
+      if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid gateway callback without cancelling in-flight login.")
         throw finalError
       }
@@ -3548,6 +3531,8 @@ extension AuthenticationManager {
       return String(localized: "Sign-in was canceled.", comment: "Sign-in message when user cancels login.")
     case .unknown(let underlying):
       return userFacingMessage(forUnderlying: underlying)
+    case .gatewaySignInFailed(let failure):
+      return failure.userFacingMessage
     case .clientNotInitialized, .invalidCallbackURL, .invalidUserDID:
       return String(localized: "Sign-in didn’t finish. Try again.", comment: "Generic fallback sign-in error message.")
     }
@@ -3598,6 +3583,18 @@ enum AuthError: Error, LocalizedError {
   case databaseDrainFailed
   /// Received an empty, DID-formatted, or malformed handle.
   case invalidHandle
+  /// Finishing a sign-in through the gateway failed at a step Petrel could name.
+  case gatewaySignInFailed(GatewaySignInFailure)
+
+  /// True for a callback that never matched a sign-in in progress here (a stray, a replay, or one
+  /// that arrived too late). The handler rethrows it without cancelling the sign-in in flight.
+  var leavesInFlightSignInAlone: Bool {
+    switch self {
+    case .invalidCallbackURL: return true
+    case .gatewaySignInFailed(let failure): return failure.leavesInFlightSignInAlone
+    default: return false
+    }
+  }
 
   var errorDescription: String? {
     switch self {
@@ -3627,6 +3624,8 @@ enum AuthError: Error, LocalizedError {
       return String(localized: "Could not safely close the database. Please restart the app and try again.", comment: "Auth error description.")
     case .invalidHandle:
       return String(localized: "Received an invalid handle", comment: "Auth error description.")
+    case .gatewaySignInFailed(let failure):
+      return failure.userFacingMessage
     }
   }
 
@@ -3722,6 +3721,8 @@ extension AuthError: Equatable {
       return (l as NSError) == (r as NSError)
     case (.unknown(let l), .unknown(let r)):
       return (l as NSError) == (r as NSError)
+    case (.gatewaySignInFailed(let l), .gatewaySignInFailed(let r)):
+      return l == r
     default:
       return false
     }

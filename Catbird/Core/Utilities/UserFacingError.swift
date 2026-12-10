@@ -37,7 +37,20 @@ enum UserFacingError {
       }
     }
     if let carrier = error as? HTTPStatusCarrying { return kind(ofHTTPStatus: carrier.httpStatusCode) }
+    if let gatewayFailure = GatewaySignInFailure(error) { return kind(of: gatewayFailure) }
     return .other
+  }
+
+  /// Petrel's gateway errors wrap the transport error or status they came from; read through the wrapper.
+  private static func kind(of failure: GatewaySignInFailure) -> Kind {
+    switch failure {
+    case .transport(let urlErrorCode?): return kind(ofURLErrorCode: urlErrorCode)
+    case .httpStatus(let status): return kind(ofHTTPStatus: status)
+    case .hostLookupFailed: return .offline
+    case .transport(nil), .preflightAddressRefused, .connectionAddressRefused, .sessionUnusable,
+      .callbackMalformed, .callbackRejected, .pendingStateMissing, .pendingStateExpired, .pendingStateUnreadable:
+      return .other
+    }
   }
 
   /// A complete sentence for `action`, phrased to follow "Couldn't", e.g. `"load this post"`.
