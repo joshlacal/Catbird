@@ -261,10 +261,10 @@ struct LoginView: View {
                                     Text(verbatim: "Advanced Service Configuration")
                                         .appFont(AppTextRole.footnote)
                                 }
-                                .foregroundStyle(.secondary)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
+                            .modifier(SkyLinkStyle())
                             .disabled(isLoggingIn)
                             .padding(.top, 8)
                             
@@ -874,9 +874,7 @@ struct LoginView: View {
         .multilineTextAlignment(.center)
         // The links sit on the animated sky, which can drift a white cloud behind
         // them; white text over `legalFooterScrim` reads on clouds and deep blue.
-        .tint(.white)
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+        .modifier(SkyLinkStyle())
         .padding(.bottom, 8)
     }
 
@@ -1089,14 +1087,14 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(verbatim: "Configure custom service endpoints")
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(catbirdTheme.text(.secondary))
                 .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
             
             // AppView DID field
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: "Bluesky AppView DID")
                     .appFont(AppTextRole.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
                 
                 Group {
 #if os(iOS)
@@ -1134,7 +1132,7 @@ struct LoginView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: "Bluesky Chat DID")
                     .appFont(AppTextRole.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(catbirdTheme.text(.secondary))
                 
                 Group {
 #if os(iOS)
@@ -1490,6 +1488,16 @@ struct LoginView: View {
         return true
     }
     
+    /// The advanced options' service DIDs; an empty field falls back to Bluesky's default.
+    private var chosenServiceDIDs: AuthenticationManager.SignInServiceDIDs {
+        let appView = customAppViewDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chat = customChatDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AuthenticationManager.SignInServiceDIDs(
+            appView: appView.isEmpty ? "did:web:api.bsky.app#bsky_appview" : appView,
+            chat: chat.isEmpty ? "did:web:api.bsky.chat#bsky_chat" : chat
+        )
+    }
+
     private func startLogin() {
         logger.info("Starting login for handle: \(handle)")
         reauthenticationTargetDID = nil
@@ -1502,13 +1510,11 @@ struct LoginView: View {
         loginProgress = .startingAuth
         error = nil
         
-        // Configure custom service DIDs if advanced options are enabled
-        if showAppViewAdvancedOptions {
-            appStateManager.authentication.customAppViewDID = customAppViewDID
-            appStateManager.authentication.customChatDID = customChatDID
-            logger.info("Using custom AppView DID: \(customAppViewDID)")
-            logger.info("Using custom Chat DID: \(customChatDID)")
-        }
+        // Service DIDs chosen under advanced options are saved on the account this sign-in
+        // completes for. With the options closed, the account keeps its saved DIDs.
+        appStateManager.authentication.signInServiceDIDs = showAppViewAdvancedOptions
+            ? chosenServiceDIDs
+            : nil
 
         // Clean up handle - remove @ prefix and whitespace
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1943,6 +1949,18 @@ private struct LoginSheetFrame: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+/// Text links drawn straight on the sign-in sky (the legal links and the advanced
+/// options toggle). White with a soft shadow reads over white clouds and deep blue
+/// in light and dark mode alike.
+private struct SkyLinkStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .tint(.white)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
     }
 }
 
