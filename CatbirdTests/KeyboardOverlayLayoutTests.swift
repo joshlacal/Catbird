@@ -23,7 +23,7 @@ struct KeyboardOverlayLayoutTests {
 
     #expect(layout.bottomEdge == 538 + 336 * KeyboardOverlayLayout.keyboardOverlapFraction)
     #expect(layout.bottomEdge > keyboard.minY)
-    #expect(layout.topLimit == 62 + 16)
+    #expect(layout.topLimit == 78)
     #expect(layout.maxHeight == layout.bottomEdge - layout.topLimit)
     #expect(layout.leading == 16)
     #expect(layout.width == 280)
@@ -84,7 +84,7 @@ struct KeyboardOverlayLayoutTests {
       margin: 16
     )
 
-    #expect(layout.width == 402 - 32)
+    #expect(layout.width == 370)
     #expect(layout.leading == 16)
   }
 
