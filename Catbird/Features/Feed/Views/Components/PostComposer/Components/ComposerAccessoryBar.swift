@@ -95,7 +95,20 @@ struct ComposerAccessoryBar: View {
     }
   }
 
+  @ViewBuilder
   private var attachmentsMenu: some View {
+    #if os(iOS)
+    if ExperimentalSettings.shared.composerKeyboardMenuEnabled {
+      ComposerKeyboardMenuButton(sections: keyboardMenuSections)
+    } else {
+      systemAttachmentsMenu
+    }
+    #else
+    systemAttachmentsMenu
+    #endif
+  }
+
+  private var systemAttachmentsMenu: some View {
     Menu {
       attachmentMenuItems
       Divider()
@@ -253,6 +266,153 @@ struct ComposerAccessoryBar: View {
         Label("Content Label", systemImage: "exclamationmark.triangle")
       }
     }
+  }
+
+  /// The same rows as the system menu, top to bottom as they appear above the keyboard,
+  /// so Photos sits nearest the paperclip button.
+  private var keyboardMenuSections: [ComposerMenuSection] {
+    var sections: [ComposerMenuSection] = []
+
+    var writingTools: [ComposerMenuEntry] = []
+    if let onTightenDraft = actions.onTightenDraft {
+      writingTools.append(
+        ComposerMenuEntry(
+          id: "tighten",
+          title: "Tighten to fit",
+          systemImage: "arrow.down.right.and.arrow.up.left",
+          action: onTightenDraft
+        )
+      )
+    }
+    if let onSplitIntoThread = actions.onSplitIntoThread {
+      writingTools.append(
+        ComposerMenuEntry(
+          id: "split",
+          title: "Split into thread",
+          systemImage: "text.line.first.and.arrowtriangle.forward",
+          action: onSplitIntoThread
+        )
+      )
+    }
+    if let onSummarizeLink = actions.onSummarizeLink {
+      writingTools.append(
+        ComposerMenuEntry(
+          id: "summarize-link",
+          title: "Summarize attached link",
+          systemImage: "doc.text.magnifyingglass",
+          action: onSummarizeLink
+        )
+      )
+    }
+    if !writingTools.isEmpty {
+      sections.append(ComposerMenuSection(id: "writing-tools", title: "Writing Tools", entries: writingTools))
+    }
+
+    let threadgate: ComposerMenuEntry? = showsThreadgate
+      ? ComposerMenuEntry(
+        id: "threadgate",
+        title: interactionSettingsLabel,
+        systemImage: "bubble.left.and.bubble.right",
+        detail: threadgateValue,
+        action: actions.onThreadgate
+      )
+      : nil
+    let language = ComposerMenuEntry(
+      id: "language",
+      title: "Language",
+      systemImage: "globe",
+      detail: languageValue,
+      action: actions.onLanguage
+    )
+    let hashtags = ComposerMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", action: actions.onTags)
+    let labels = ComposerMenuEntry(
+      id: "labels",
+      title: "Content Label",
+      systemImage: "exclamationmark.triangle",
+      action: actions.onLabels
+    )
+
+    if isThreadMode {
+      sections.append(
+        ComposerMenuSection(id: "thread-settings", title: "Thread Settings", entries: [threadgate, labels].compactMap { $0 })
+      )
+      sections.append(ComposerMenuSection(id: "this-post", title: "This Post", entries: [language, hashtags]))
+    } else {
+      sections.append(
+        ComposerMenuSection(id: "settings", entries: [threadgate, language, hashtags, labels].compactMap { $0 })
+      )
+    }
+
+    var attachments: [ComposerMenuEntry] = [
+      ComposerMenuEntry(id: "link", title: "Link", systemImage: "link", action: actions.onLink),
+      ComposerMenuEntry(
+        id: "audio",
+        title: "Audio",
+        systemImage: "mic",
+        detail: audioDisabledReason,
+        isDisabled: isAudioDisabled,
+        action: actions.onAudio
+      ),
+    ]
+    if allowTenor {
+      attachments.append(
+        ComposerMenuEntry(
+          id: "gif",
+          title: "GIF",
+          systemImage: "play.rectangle",
+          detail: gifDisabledReason,
+          isDisabled: isGifDisabled,
+          action: actions.onGif
+        )
+      )
+    }
+    attachments.append(
+      ComposerMenuEntry(
+        id: "video",
+        title: "Video",
+        systemImage: "video",
+        detail: videoDisabledReason,
+        isDisabled: isVideoDisabled,
+        action: actions.onVideo
+      )
+    )
+    if let onRecordVideo = actions.onRecordVideo {
+      attachments.append(
+        ComposerMenuEntry(
+          id: "record-video",
+          title: "Record Video",
+          systemImage: "video.badge.plus",
+          detail: recordVideoDisabledReason ?? videoDisabledReason,
+          isDisabled: isRecordVideoDisabled,
+          action: onRecordVideo
+        )
+      )
+    }
+    if let onTakePhoto = actions.onTakePhoto {
+      attachments.append(
+        ComposerMenuEntry(
+          id: "take-photo",
+          title: "Take Photo",
+          systemImage: "camera",
+          detail: takePhotoDisabledReason ?? photosDisabledReason,
+          isDisabled: isTakePhotoDisabled,
+          action: onTakePhoto
+        )
+      )
+    }
+    attachments.append(
+      ComposerMenuEntry(
+        id: "photos",
+        title: "Photos",
+        systemImage: "photo",
+        detail: photosDisabledReason,
+        isDisabled: arePhotosDisabled || photosDisabledReason != nil,
+        action: actions.onPhotos
+      )
+    )
+    sections.append(ComposerMenuSection(id: "attachments", entries: attachments))
+
+    return sections
   }
 
   @ViewBuilder

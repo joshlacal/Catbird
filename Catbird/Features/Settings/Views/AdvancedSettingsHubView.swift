@@ -43,6 +43,9 @@ struct AdvancedSettingsHubView: View {
             )
           }
         }
+        #if os(iOS)
+        ComposerKeyboardMenuToggle()
+        #endif
       }
       #endif
     }
@@ -50,6 +53,23 @@ struct AdvancedSettingsHubView: View {
     .modifier(AdvancedHubInlineTitleModifier())
   }
 }
+
+#if DEBUG && os(iOS)
+/// Turns on the composer's glass attachment menu that covers the top of the keyboard.
+private struct ComposerKeyboardMenuToggle: View {
+  @State private var isOn = ExperimentalSettings.shared.composerKeyboardMenuEnabled
+
+  var body: some View {
+    Toggle(isOn: $isOn) {
+      Text("Composer Menu Over Keyboard")
+        .appFont(AppTextRole.body)
+    }
+    .onChange(of: isOn) { _, newValue in
+      ExperimentalSettings.shared.composerKeyboardMenuEnabled = newValue
+    }
+  }
+}
+#endif
 
 struct SettingsCacheView: View {
   let initialFocus: SettingsControlID?
