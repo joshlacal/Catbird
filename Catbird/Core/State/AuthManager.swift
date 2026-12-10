@@ -496,14 +496,14 @@ struct AuthLogger: Sendable {
 
 /// Injectable dependency overrides for AuthenticationManager unit testing.
 public struct AuthenticationDependencyOverrides: Sendable {
-  public var startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)?
+  public var startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)?
   public var handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)?
   public var switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)?
 
   public init(
-    startOAuth: (@Sendable (ATProtoClient, String, String, String) async throws -> URL)? = nil,
+    startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)? = nil,
     handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)? = nil,
     switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
     logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
@@ -708,9 +708,19 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Network clients can check this flag to fast-fail rather than making doomed requests.
   private(set) var isAuthInvalid: Bool = false
 
-  // Service DID configuration - can be customized before authentication
+  // Default service DIDs for a new client. A signed-in account's saved DIDs replace them.
   var customAppViewDID: String = "did:web:api.bsky.app#bsky_appview"
   var customChatDID: String = "did:web:api.bsky.chat#bsky_chat"
+
+  /// AppView and chat service DIDs chosen on the sign-in screen.
+  struct SignInServiceDIDs: Sendable, Equatable {
+    let appView: String
+    let chat: String
+  }
+
+  /// Service DIDs for the next `login(handle:)` only. Petrel saves them on the account the
+  /// sign-in completes for; `nil` keeps that account's saved DIDs (or the defaults for a new one).
+  var signInServiceDIDs: SignInServiceDIDs?
 
   // MARK: - Timeout Utility
 
@@ -1220,7 +1230,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     } else {
       logger.info(.clientExists)
-      await client?.updateServiceDIDs(bskyAppViewDID: customAppViewDID, bskyChatDID: customChatDID)
+      // Keep the active account's saved service DIDs rather than resetting them to defaults.
+      if let client, let account = await client.getCurrentAccount() {
+        await client.updateServiceDIDs(
+          bskyAppViewDID: account.bskyAppViewDID, bskyChatDID: account.bskyChatDID)
+      }
     }
 
     #if DEBUG && canImport(Network) && canImport(Security)
@@ -1470,6 +1484,10 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func login(handle: String) async throws -> URL {
     logger.info(.oauthFlowStarted)
 
+    // The sign-in screen's choice applies to this sign-in only.
+    let serviceDIDs = signInServiceDIDs
+    signInServiceDIDs = nil
+
     currentAuthTask?.cancel()
     currentAuthTask = nil
     cancelInFlightPermissionUpgrade()
@@ -1517,7 +1535,6 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
     } else {
       logger.info(.clientExists)
-      await client?.updateServiceDIDs(bskyAppViewDID: customAppViewDID, bskyChatDID: customChatDID)
     }
 
     guard let client = client else {
@@ -1546,13 +1563,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
           let authURL = try await withTimeout(timeout: networkTimeout) {
             if let startOAuth = self.dependencyOverrides.startOAuth {
-              return try await startOAuth(client, handle, self.customAppViewDID, self.customChatDID)
+              return try await startOAuth(client, handle, serviceDIDs?.appView, serviceDIDs?.chat)
             } else {
-              // Pass custom service DIDs to OAuth flow
+              // nil keeps the account's saved service DIDs; Petrel saves a chosen pair on the account.
               return try await client.startOAuthFlow(
                 identifier: handle,
-                bskyAppViewDID: self.customAppViewDID,
-                bskyChatDID: self.customChatDID
+                bskyAppViewDID: serviceDIDs?.appView,
+                bskyChatDID: serviceDIDs?.chat
               )
             }
           }

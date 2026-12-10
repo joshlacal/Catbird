@@ -1488,6 +1488,16 @@ struct LoginView: View {
         return true
     }
     
+    /// The advanced options' service DIDs; an empty field falls back to Bluesky's default.
+    private var chosenServiceDIDs: AuthenticationManager.SignInServiceDIDs {
+        let appView = customAppViewDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chat = customChatDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AuthenticationManager.SignInServiceDIDs(
+            appView: appView.isEmpty ? "did:web:api.bsky.app#bsky_appview" : appView,
+            chat: chat.isEmpty ? "did:web:api.bsky.chat#bsky_chat" : chat
+        )
+    }
+
     private func startLogin() {
         logger.info("Starting login for handle: \(handle)")
         reauthenticationTargetDID = nil
@@ -1500,13 +1510,11 @@ struct LoginView: View {
         loginProgress = .startingAuth
         error = nil
         
-        // Configure custom service DIDs if advanced options are enabled
-        if showAppViewAdvancedOptions {
-            appStateManager.authentication.customAppViewDID = customAppViewDID
-            appStateManager.authentication.customChatDID = customChatDID
-            logger.info("Using custom AppView DID: \(customAppViewDID)")
-            logger.info("Using custom Chat DID: \(customChatDID)")
-        }
+        // Service DIDs chosen under advanced options are saved on the account this sign-in
+        // completes for. With the options closed, the account keeps its saved DIDs.
+        appStateManager.authentication.signInServiceDIDs = showAppViewAdvancedOptions
+            ? chosenServiceDIDs
+            : nil
 
         // Clean up handle - remove @ prefix and whitespace
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
