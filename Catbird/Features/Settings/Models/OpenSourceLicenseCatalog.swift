@@ -31,7 +31,7 @@ enum OpenSourceLicenseCatalog {
     OpenSourceLicense(name: "Swift Collections", author: "Apple Inc.", version: "1.7.7", url: URL(string: "https://github.com/apple/swift-collections")!, license: "Apache 2.0", text: text13),
     OpenSourceLicense(name: "Swift Crypto", author: "Apple Inc.", version: "5.1.1", url: URL(string: "https://github.com/apple/swift-crypto")!, license: "Apache 2.0", text: text14),
     OpenSourceLicense(name: "Swift Logging API", author: "Apple Inc.", version: "1.17.0", url: URL(string: "https://github.com/apple/swift-log")!, license: "Apache 2.0", text: text15),
-    OpenSourceLicense(name: "Swift Serialization (SIMD fork)", author: "Apple Inc. and the Swift project authors", version: "0.1.0", url: URL(string: "https://github.com/joshlacal/swift-serialization-simd")!, license: "Apache 2.0", text: text13),
+    OpenSourceLicense(name: "Swift Serialization (SIMD fork)", author: "Apple Inc. and the Swift project authors", version: "0.2.1", url: URL(string: "https://github.com/joshlacal/swift-serialization-simd")!, license: "Apache 2.0", text: text13),
     OpenSourceLicense(name: "Swift System", author: "Apple Inc.", version: "1.8.1", url: URL(string: "https://github.com/apple/swift-system")!, license: "Apache 2.0", text: text13),
     OpenSourceLicense(name: "swift-secp256k1", author: "Timechain Software Initiative, Inc.", version: "0.25.1", url: URL(string: "https://github.com/21-DOT-DEV/swift-secp256k1")!, license: "MIT", text: text16),
     OpenSourceLicense(name: "SwiftCBOR", author: "Val Packett", version: "0.6.0", url: URL(string: "https://github.com/valpackett/SwiftCBOR")!, license: "Unlicense", text: text17),
