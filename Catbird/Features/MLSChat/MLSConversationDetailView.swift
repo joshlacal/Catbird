@@ -90,7 +90,7 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var hasLocalConversationRow = true
   @State private var showingJoinRequestsSheet = false
   @State private var startGroupPrefill: EncryptedGroupPrefill?
-  @State private var showingSoloDMSharePicker = false
+  @State private var soloDMShareLink: MLSInviteRoutingLink?
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSConversationDetail")
 
@@ -208,7 +208,7 @@ struct MLSOrdinaryConversationDetailView: View {
           if shouldShowEmptyCompanion(for: dataSource) {
             CatbirdEmptyState(
               "Say Hello",
-              message: "Your messages here are end-to-end encrypted, and the first one is yours.",
+              message: "Messages are end-to-end encrypted.",
               mood: .curious
             )
             .fixedSize(horizontal: false, vertical: true)
@@ -255,7 +255,7 @@ struct MLSOrdinaryConversationDetailView: View {
             Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
           }
         } label: {
-          Image(systemName: "ellipsis.circle")
+          Label("More", systemImage: "ellipsis")
         }
         .accessibilityIdentifier("mlsConversation.menu")
       }
@@ -289,15 +289,12 @@ struct MLSOrdinaryConversationDetailView: View {
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
     }
-    .sheet(isPresented: $showingSoloDMSharePicker) {
-      if let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId),
-         let inviteLink = MLSInviteRoutingLink(soloLink) {
-        MLSSoloSendViaBlueskySheet(
-          groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
-          inviteLink: inviteLink
-        )
-        .applyAppStateEnvironment(appState)
-      }
+    .sheet(item: $soloDMShareLink) { inviteLink in
+      MLSSoloSendViaBlueskySheet(
+        groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title when sharing solo group invite via Bluesky DM"),
+        inviteLink: inviteLink
+      )
+      .applyAppStateEnvironment(appState)
     }
     .sheet(isPresented: $showingLabyrinthSettings) {
       NavigationStack {
@@ -574,6 +571,10 @@ struct MLSOrdinaryConversationDetailView: View {
       )
     let soloLink = MLSSoloGroupInviteBannerStore.shared.link(for: conversationId)
     let hasSoloInvite = soloLink?.inviteUrl != nil
+    let showsWaitingForMembers = dataSource.isWaitingForGroupMembers
+      && !hasSoloInvite
+      && !dataSource.isRemovedFromGroup
+      && blockedNotice == nil
     let showsAwaitingWelcome = MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
       || (!hasLocalConversationRow && !dataSource.isPendingRequest && !dataSource.hasResolvedConsent)
     let pendingJoinCount = joinRequests.filter { $0.status == "pending" }.count
@@ -584,6 +585,7 @@ struct MLSOrdinaryConversationDetailView: View {
     let hasAnyBanner = dataSource.isRemovedFromGroup
       || blockedNotice != nil
       || hasSoloInvite
+      || showsWaitingForMembers
       || showsAwaitingWelcome
       || showsPendingJoinRequests
       || pendingCreationStatus != nil
@@ -612,13 +614,44 @@ struct MLSOrdinaryConversationDetailView: View {
             groupTitle: groupTitle ?? String(localized: "New Group", comment: "Fallback title for solo invite banner"),
             inviteURLString: inviteURL,
             mode: soloLink.mode,
+            onCopyFeedback: {
+              appState.toastManager.show(
+                ToastItem(
+                  message: String(localized: "Invite link copied", comment: "Toast shown when copying solo group invite link"),
+                  icon: "checkmark.circle.fill"
+                )
+              )
+            },
             onSendViaBlueskyDM: {
-              showingSoloDMSharePicker = true
+              if let inviteLink = MLSInviteRoutingLink(soloLink) {
+                soloDMShareLink = inviteLink
+              }
             },
             onDismiss: {
               MLSSoloGroupInviteBannerStore.shared.dismiss(for: conversationId)
             }
           )
+        } else if showsWaitingForMembers {
+          VStack(alignment: .leading, spacing: Space.sm) {
+            CatbirdNotice(
+              tone: .info,
+              title: Text("Waiting for Members", comment: "Banner title in an encrypted group before any other member joins"),
+              message: Text(
+                "Messages can be sent once at least one other person joins this encrypted group.",
+                comment: "Banner body explaining why sending is paused until another member joins an encrypted group"
+              )
+            )
+            if isInviteLinkAdmin {
+              Button {
+                showingAddMembersSheet = true
+              } label: {
+                Label("Invite People", systemImage: "person.badge.plus")
+              }
+              .buttonStyle(.catbird(.tonal, size: .sm))
+              .accessibilityIdentifier("mlsThread.waitingInvitePeople")
+            }
+          }
+          .accessibilityIdentifier("mlsThread.waitingForMembersBanner")
         }
         if showsAwaitingWelcome {
           MLSAwaitingWelcomeBanner(
@@ -714,7 +747,10 @@ struct MLSOrdinaryConversationDetailView: View {
     return InlineComposerConfig(
       capabilities: .encrypted,
       placeholderText: dataSource.composerPlaceholder,
-      isSendBlocked: dataSource.isSendBlockedByRecovery || voiceSender.isUploading || (imageSender?.isUploading == true),
+      isSendBlocked: dataSource.isSendBlockedByRecovery
+        || dataSource.isWaitingForGroupMembers
+        || voiceSender.isUploading
+        || (imageSender?.isUploading == true),
       onSend: { text in
         if let messageToEdit = editSession.prepareSubmission(draftText: text) {
           Task { @MainActor in
@@ -1309,6 +1345,11 @@ struct MLSOrdinaryConversationDetailView: View {
       let links = try await coordinator.listInviteLinks(conversationId: conversationId, includeRevoked: false)
       inviteLinks = links
       isInviteLinkAdmin = true
+      if nonSelfParticipantDIDs.isEmpty,
+         let activeShareableLink = links.first(where: { $0.status == "active" && $0.revokedAt == nil && $0.inviteUrl != nil })
+      {
+        MLSSoloGroupInviteBannerStore.shared.restoreIfNotDismissed(activeShareableLink, for: conversationId)
+      }
       if let requests = try? await coordinator.listJoinRequests(conversationId: conversationId) {
         joinRequests = requests
       }

@@ -1676,18 +1676,21 @@ public final class SceneOnboardingViewModel {
         serviceHydrated: rawFeeds
       )
 
-      let lineup = Self.assembleLineup(
-        follows: output.follows,
-        bench: bench,
-        profilesByDID: profiles,
-        excludedDIDs: excludedDIDs
-      )
-      self.lineupFollows = lineup
-      self.lineupProfilesByDID = profiles
       var postsByDID: [String: HydratedSamplePost] = [:]
       for post in samplePosts where postsByDID[post.authorDID] == nil {
         postsByDID[post.authorDID] = post
       }
+
+      let lineup = Self.assembleLineup(
+        follows: output.follows,
+        bench: bench,
+        profilesByDID: profiles,
+        excludedDIDs: excludedDIDs,
+        communitiesById: knownCommunitiesById,
+        samplePostsByDID: postsByDID
+      )
+      self.lineupFollows = lineup
+      self.lineupProfilesByDID = profiles
       self.lineupSamplePostsByDID = postsByDID
       self.alreadyFollowedInLineupScenes = output.alreadyFollowingInScenes
         ?? output.follows.filter { profiles[$0.did.didString()]?.alreadyFollowing == true }.count
@@ -1883,25 +1886,56 @@ public final class SceneOnboardingViewModel {
   }
 
   /// Builds the lineup from a solve: drops accounts the viewer already follows, and replaces a
-  /// blocked or muted pick with the first unused bench account from the same scene, or drops it
-  /// when that scene has no usable bench account left.
+  /// blocked, muted, or community-mismatched pick (such as a journalist in a developer community)
+  /// with the first suitable unused bench account from the same scene, or drops it when none remain.
   static func assembleLineup(
     follows: [BlueCatbirdOnboardingDefs.RecommendedFollow],
     bench: [BlueCatbirdOnboardingDefs.RecommendedFollow],
     profilesByDID: [String: HydratedRecommendedProfile],
-    excludedDIDs: Set<String>
+    excludedDIDs: Set<String>,
+    communitiesById: [Int: BlueCatbirdIntelDefs.CommunitySummary] = [:],
+    samplePostsByDID: [String: HydratedSamplePost] = [:]
   ) -> [BlueCatbirdOnboardingDefs.RecommendedFollow] {
     var usedDIDs = Set(follows.map { $0.did.didString() })
     var seenDIDs = Set<String>()
     var lineup: [BlueCatbirdOnboardingDefs.RecommendedFollow] = []
     lineup.reserveCapacity(follows.count)
 
+    func isMismatchedForCommunity(
+      _ follow: BlueCatbirdOnboardingDefs.RecommendedFollow,
+      profile: HydratedRecommendedProfile?
+    ) -> Bool {
+      guard let profile, follow.communityId != Self.individuallySelectedCommunityID else { return false }
+      let descriptor: CommunityMemberRelevanceClassifier.CommunityDescriptor
+      if let summary = communitiesById[follow.communityId] {
+        descriptor = .init(summary: summary)
+      } else if !follow.communityTitle.isEmpty {
+        descriptor = .init(title: follow.communityTitle)
+      } else {
+        return false
+      }
+      let postTexts = samplePostsByDID[profile.did].map { [$0.text] } ?? []
+      let assessment = CommunityMemberRelevanceClassifier.assess(
+        member: .init(
+          handle: profile.handle,
+          displayName: profile.displayName,
+          bio: profile.bio,
+          role: CommunityRole(rawRole: follow.role),
+          whyPicked: follow.whyPicked,
+          samplePostTexts: postTexts
+        ),
+        in: descriptor
+      )
+      return assessment.shouldExclude
+    }
+
     for follow in follows {
       let did = follow.did.didString()
       guard seenDIDs.insert(did).inserted else { continue }
       let profile = profilesByDID[did]
       if profile?.alreadyFollowing == true { continue }
-      guard profile?.isBlockedOrMuted == true else {
+      let needsReplacement = profile?.isBlockedOrMuted == true || isMismatchedForCommunity(follow, profile: profile)
+      guard needsReplacement else {
         lineup.append(follow)
         continue
       }
@@ -1912,7 +1946,9 @@ public final class SceneOnboardingViewModel {
               !excludedDIDs.contains(candidateDID)
         else { return false }
         let candidateProfile = profilesByDID[candidateDID]
-        return candidateProfile?.alreadyFollowing != true && candidateProfile?.isBlockedOrMuted != true
+        return candidateProfile?.alreadyFollowing != true
+          && candidateProfile?.isBlockedOrMuted != true
+          && !isMismatchedForCommunity(candidate, profile: candidateProfile)
       }
       if let replacement {
         usedDIDs.insert(replacement.did.didString())

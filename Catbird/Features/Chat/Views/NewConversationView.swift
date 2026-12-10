@@ -28,7 +28,8 @@ struct NewConversationView: View {
     }
   }
 
-  private struct InviteRoutingPayload {
+  private struct InviteRoutingPayload: Identifiable {
+    let id = UUID()
     let accountDID: String
     let conversationId: String
     let groupTitle: String
@@ -55,7 +56,7 @@ struct NewConversationView: View {
   @State private var smartSplitTask: Task<Void, Never>?
   @State private var truncatedOverflowCount = 0
   @State private var inviteRoutingPayload: InviteRoutingPayload?
-  @State private var showingInviteRouting = false
+  @State private var pendingOpenAfterRouting: (accountDID: String, conversationId: String)?
 
   @State private var introductionText = ""
   @State private var invitationNotes: MLSGroupInvitationNotes?
@@ -202,20 +203,18 @@ struct NewConversationView: View {
           openEncryptedConversation(conversationID)
         }
       }
-      .sheet(isPresented: $showingInviteRouting, onDismiss: finishInviteRouting) {
-        if let payload = inviteRoutingPayload {
-          MLSInviteRoutingSheet(
-            groupTitle: payload.groupTitle,
-            inviteLink: payload.inviteLink,
-            directMembers: payload.directMembers,
-            recipients: payload.scopedMembers,
-            excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
-            excludedBlocked: payload.excludedBlocked,
-            initialNote: payload.initialNote,
-            onOpenGroup: { showingInviteRouting = false }
-          )
-          .applyAppStateEnvironment(appState)
-        }
+      .sheet(item: $inviteRoutingPayload, onDismiss: finishInviteRouting) { payload in
+        MLSInviteRoutingSheet(
+          groupTitle: payload.groupTitle,
+          inviteLink: payload.inviteLink,
+          directMembers: payload.directMembers,
+          recipients: payload.scopedMembers,
+          excludedAllowIncomingNone: payload.excludedAllowIncomingNone,
+          excludedBlocked: payload.excludedBlocked,
+          initialNote: payload.initialNote,
+          onOpenGroup: { inviteRoutingPayload = nil }
+        )
+        .applyAppStateEnvironment(appState)
       }
       .navigationTitle(
         invitationNotes == nil
@@ -277,7 +276,7 @@ struct NewConversationView: View {
         dismiss()
         invitationNotes = nil
         inviteRoutingPayload = nil
-        showingInviteRouting = false
+        pendingOpenAfterRouting = nil
         introductionText = ""
         directDraft = nil
         kindModel = nil
@@ -911,10 +910,11 @@ struct NewConversationView: View {
 
   @MainActor
   private func finishInviteRouting() {
-    guard let payload = inviteRoutingPayload else { return }
+    guard let pending = pendingOpenAfterRouting else { return }
+    pendingOpenAfterRouting = nil
     inviteRoutingPayload = nil
-    guard AppStateManager.shared.lifecycle.userDID == payload.accountDID else { return }
-    openEncryptedConversation(payload.conversationId)
+    guard AppStateManager.shared.lifecycle.userDID == pending.accountDID else { return }
+    openEncryptedConversation(pending.conversationId)
   }
 
   @MainActor
@@ -1020,19 +1020,25 @@ struct NewConversationView: View {
       // Solo creation (0 contacts): mint default open link and show inline "Invite People" hero banner.
       if selectedOrderSnapshot.isEmpty {
         creationProgress = String(localized: "Creating invite link…", comment: "Progress message while minting open invite link for solo encrypted group")
-        let link = try? await mlsCoordinator.createInviteLink(
-          CreateInviteLinkInput(
-            conversationId: created.conversationId,
-            mode: .open,
-            allowedDids: nil,
-            maxUses: nil,
-            expiresAt: nil,
-            replaceInviteLinkId: nil,
-            previewTitle: effectiveTitle,
-            previewDescription: nil,
-            inviterHandle: inviterHandle
+        let link: InviteLinkInfo?
+        do {
+          link = try await mlsCoordinator.createInviteLink(
+            CreateInviteLinkInput(
+              conversationId: created.conversationId,
+              mode: .open,
+              allowedDids: nil,
+              maxUses: nil,
+              expiresAt: nil,
+              replaceInviteLinkId: nil,
+              previewTitle: effectiveTitle,
+              previewDescription: nil,
+              inviterHandle: inviterHandle
+            )
           )
-        )
+        } catch {
+          logger.error("Failed to create solo invite link for \(created.conversationId, privacy: .public): \(String(describing: error), privacy: .public)")
+          link = nil
+        }
         await appState.loadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
         if let link, link.inviteUrl != nil {
@@ -1048,25 +1054,37 @@ struct NewConversationView: View {
       if !resolvedSplit.scopedInviteLink.isEmpty {
         creationProgress = String(localized: "Creating private invite link…", comment: "Progress message while minting private invite link for selected contacts")
         let sortedScoped = resolvedSplit.scopedInviteLink.sorted()
-        let scopedLink = try? await mlsCoordinator.createInviteLink(
-          CreateInviteLinkInput(
-            conversationId: created.conversationId,
-            mode: .open,
-            allowedDids: sortedScoped,
-            maxUses: UInt32(sortedScoped.count),
-            expiresAt: MLSInviteLinkDefaults.defaultScopedLinkExpiry(),
-            replaceInviteLinkId: nil,
-            previewTitle: effectiveTitle,
-            previewDescription: nil,
-            inviterHandle: inviterHandle
+        let scopedLink: InviteLinkInfo?
+        do {
+          scopedLink = try await mlsCoordinator.createInviteLink(
+            CreateInviteLinkInput(
+              conversationId: created.conversationId,
+              mode: .open,
+              allowedDids: sortedScoped,
+              maxUses: UInt32(sortedScoped.count),
+              expiresAt: MLSInviteLinkDefaults.defaultScopedLinkExpiry(),
+              replaceInviteLinkId: nil,
+              previewTitle: effectiveTitle,
+              previewDescription: nil,
+              inviterHandle: inviterHandle
+            )
           )
-        )
+        } catch {
+          logger.error("Failed to create scoped invite link for \(created.conversationId, privacy: .public): \(String(describing: error), privacy: .public)")
+          scopedLink = nil
+        }
         await appState.loadMLSConversations()
         guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
         if let scopedLink, let inviteLink = MLSInviteRoutingLink(scopedLink) {
+          if resolvedSplit.directNativeInvite.isEmpty {
+            // Keep the link accessible in the thread banner until someone joins so
+            // opening the empty group still gives 1-tap copy/share/DM access.
+            MLSSoloGroupInviteBannerStore.shared.store(scopedLink, for: created.conversationId)
+          }
           let resolveProfile: (String) -> MLSParticipantViewModel = { did in
             profilesSnapshot[did] ?? MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
           }
+          pendingOpenAfterRouting = (accountDID: accountDID, conversationId: created.conversationId)
           inviteRoutingPayload = InviteRoutingPayload(
             accountDID: accountDID,
             conversationId: created.conversationId,
@@ -1078,7 +1096,6 @@ struct NewConversationView: View {
             excludedBlocked: resolvedSplit.excludedBlocked.map(resolveProfile),
             initialNote: noteSnapshot
           )
-          showingInviteRouting = true
           return
         }
         appState.toastManager.show(ToastItem(message: MLSInviteLinkDefaults.linkUnavailableAfterCreation))

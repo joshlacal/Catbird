@@ -1502,4 +1502,70 @@ struct EncryptedCircleManagementTests {
     #expect(coordinator.reportRefusal(for: did) == .consentNeeded)
     #expect(coordinator.needsAuthorization(for: did))
   }
+
+  @Test func notEnrolledAvailabilityProvidesBackupSetupGuidanceAndRefreshesAfterEnrollment() async throws {
+    let notEnrolledHarness = H(enrolled: false)
+    let model = CircleManagementViewModel(service: notEnrolledHarness.service, userDID: H.owner.didString())
+
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.encryptionAvailability == .notEnrolled)
+    #expect(model.createEncrypted == false)
+    #expect(model.createEligibilityFailure == nil)
+    #expect(model.createEligibilityDetail == nil)
+    #expect(
+      CircleManagementCopy.availabilityHint(for: .notEnrolled, flow: .create)
+        == CircleManagementCopy.archiveNotEnrolledHint
+    )
+    #expect(
+      CircleManagementCopy.availabilityHint(for: .notEnrolled, flow: .upgrade)
+        == CircleManagementCopy.archiveNotEnrolledUpgradeHint
+    )
+    #expect(
+      CircleManagementCopy.availabilityHint(for: .serviceUnsupported, flow: .create)
+        == CircleManagementCopy.encryptionUnavailableHint
+    )
+
+    // Once the account's archive is established, create switches to encrypted without stale errors.
+    let enrolledHarness = H(enrolled: true)
+    let enrolledModel = CircleManagementViewModel(service: enrolledHarness.service, userDID: H.owner.didString())
+    await enrolledModel.prepareCreate(memberDIDs: [H.bob])
+    #expect(enrolledModel.encryptionAvailability == .available)
+    #expect(enrolledModel.createEncrypted == true)
+    #expect(enrolledModel.createEligibilityFailure == nil)
+    #expect(enrolledModel.createEligibilityDetail == nil)
+  }
+
+  @Test func prepareCreateSurfacesDirectoryIncompleteGuidanceWhilePreservingTemporaryClass() async throws {
+    let h = H()
+    let dirError = CircleCryptoError.unavailable("directory incomplete: PDS and DS views diverge")
+    await h.crypto.setWrapError(dirError)
+    let model = CircleManagementViewModel(service: h.service, userDID: H.owner.didString())
+
+    #expect(CircleManagementViewModel.isDirectoryIncompleteError(dirError) == true)
+    #expect(CircleManagementViewModel.isDirectoryIncompleteError(CircleCryptoError.unavailable("timeout")) == false)
+    #expect(CircleEligibilityFailure(dirError) == .temporary)
+
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEncrypted == true)
+    #expect(model.createEligibilityFailure == .temporary)
+    #expect(model.createEligibilityDetail == CircleManagementCopy.directoryIncompleteHint)
+
+    // A non-directory transient error still sets createEligibilityFailure without directory-specific detail.
+    await h.crypto.setWrapError(CircleCryptoError.unavailable("network timeout"))
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEligibilityFailure == .temporary)
+    #expect(model.createEligibilityDetail == nil)
+
+    // Untrusted own state classifies as needsAttention.
+    await h.crypto.setWrapError(CircleCryptoError.untrusted("own epoch chain invalid"))
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEligibilityFailure == .needsAttention)
+    #expect(model.createEligibilityDetail == nil)
+
+    // Clearing the error clears pre-create failure state cleanly.
+    await h.crypto.setWrapError(nil)
+    await model.prepareCreate(memberDIDs: [H.bob])
+    #expect(model.createEligibilityFailure == nil)
+    #expect(model.createEligibilityDetail == nil)
+  }
 }

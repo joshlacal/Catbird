@@ -32,6 +32,10 @@
 //  `-BirdSpinnerPlaygroundArt onion` to lay the launch art over him).
 //
 
+#if os(iOS)
+import Combine
+import UIKit
+#endif
 import OSLog
 import RealityKit
 import SwiftUI
@@ -62,14 +66,16 @@ struct BirdSpinner: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
+  @State private var stageID = UUID()
+  @State private var appearanceSequence: UInt64 = 0
   @State private var motion = BirdSpinnerMotion()
+  @State private var hasStageLease = false
   @State private var hasRendered = false
-  @State private var isVisible = true
+  @State private var isVisible = false
   @State private var reloadToken = 0
+  @State private var retryAttempt = 0
   @State private var installFailed = false
   @State private var retryTask: Task<Void, Never>?
-
-  private static let maxInstallRetries = 3
 
   init(
     size: CGFloat = 120,
@@ -111,13 +117,22 @@ struct BirdSpinner: View {
   }
   #endif
 
+  private var shouldMountStage: Bool {
+    isVisible && hasStageLease && scenePhase != .background && size > 0
+  }
+
   var body: some View {
     Color.clear
       .frame(width: size, height: size)
-      .overlay { stage }
+      .overlay {
+        if shouldMountStage {
+          stage
+        }
+      }
       .overlay {
         // Same art as the static launch screen, held until the 3D bird has
-        // drawn its first frame, so a cold launch never shows a blank square.
+        // drawn settled frames into a valid viewport (and shown seamlessly
+        // whenever the 3D stage is evicted or suspended for memory safety).
         if !hasRendered {
           Image("LaunchIcon")
             .resizable()
@@ -138,16 +153,20 @@ struct BirdSpinner: View {
       ))
       .onAppear {
         isVisible = true
+        appearanceSequence = BirdSpinnerStageRegistry.shared.nextAppearanceSequence()
+        retryAttempt = 0
+        installFailed = false
         syncMotionConfiguration()
         #if DEBUG
         debugBridge?.attach(motion)
         #endif
-        retryInstallIfNeeded(immediate: true)
+        if scenePhase != .background {
+          acquireStageLease()
+        }
       }
       .onDisappear {
         isVisible = false
-        retryTask?.cancel()
-        retryTask = nil
+        releaseStageLease()
         motion.setPaused(true)
         motion.release()
         #if DEBUG
@@ -155,9 +174,25 @@ struct BirdSpinner: View {
         #endif
       }
       .onChange(of: scenePhase) { _, phase in
-        motion.setPaused(phase != .active || !isVisible || size <= 0)
-        if phase == .active {
-          retryInstallIfNeeded(immediate: true)
+        switch phase {
+        case .background:
+          releaseStageLease()
+          motion.setPaused(true)
+        case .active:
+          BirdSpinnerStageRegistry.shared.didEnterForeground()
+          motion.setPaused(!isVisible || size <= 0)
+          if isVisible {
+            retryAttempt = 0
+            if !hasStageLease {
+              acquireStageLease()
+            } else {
+              retryInstallIfNeeded(immediate: true)
+            }
+          }
+        case .inactive:
+          motion.setPaused(true)
+        @unknown default:
+          motion.setPaused(true)
         }
       }
       .onChange(of: size) { _, newSize in
@@ -186,59 +221,105 @@ struct BirdSpinner: View {
   /// The 3D bird. Wider than the view's frame by `stageScale` and centred on
   /// it, so it overhangs evenly; it takes no touches of its own.
   private var stage: some View {
-    RealityView { content in
-      content.camera = .virtual
-      content.environment = .default
-      let shouldGreet = role == .companion && greetsOnAppear
-      syncMotionConfiguration()
-      #if DEBUG
-      debugBridge?.attach(motion)
-      #endif
-      motion.onFirstFrame = {
-        installFailed = false
-        retryTask?.cancel()
-        retryTask = nil
-        // The art fades on SwiftUI's clock, which at launch can start well
-        // after the 3D scene's. The bird keeps still until the fade has
-        // really finished, so nothing moves under the art.
-        withAnimation(Motion.exit) {
-          hasRendered = true
-        } completion: {
-          motion.wake()
-          onAwake?()
-          if shouldGreet { motion.greet() }
-        }
-      }
-      motion.onInstallFailed = {
-        installFailed = true
-        retryInstallIfNeeded(immediate: false)
-      }
-      await motion.install(in: &content)
-    } update: { _ in
-      motion.setReduceMotion(reduceMotion)
-    } placeholder: {
-      Color.clear
-    }
+    BirdStageView(
+      motion: motion,
+      reduceMotion: reduceMotion,
+      onPrepareInstall: prepareStageInstall
+    )
     .id(reloadToken)
     .frame(width: size * BirdSpinnerMotion.stageScale, height: size * BirdSpinnerMotion.stageScale)
     .allowsHitTesting(false)
   }
 
+  @MainActor
+  private func prepareStageInstall() {
+    let shouldGreet = role == .companion && greetsOnAppear
+    syncMotionConfiguration()
+    #if DEBUG
+    debugBridge?.attach(motion)
+    #endif
+    motion.onFirstFrame = {
+      installFailed = false
+      retryAttempt = 0
+      retryTask?.cancel()
+      retryTask = nil
+      // The art fades on SwiftUI's clock, which at launch can start well
+      // after the 3D scene's. The bird keeps still until the fade has
+      // really finished, so nothing moves under the art.
+      withAnimation(Motion.exit) {
+        hasRendered = true
+      } completion: {
+        guard isVisible, hasStageLease, hasRendered else { return }
+        motion.wake()
+        onAwake?()
+        if shouldGreet { motion.greet() }
+      }
+    }
+    motion.onInstallFailed = {
+      installFailed = true
+      retryInstallIfNeeded(immediate: false)
+    }
+  }
+
+  private func acquireStageLease() {
+    let order = appearanceSequence > 0
+      ? appearanceSequence
+      : BirdSpinnerStageRegistry.shared.nextAppearanceSequence()
+    appearanceSequence = order
+    let granted = BirdSpinnerStageRegistry.shared.acquire(id: stageID, order: order) { leased in
+      if leased {
+        guard isVisible, scenePhase != .background else {
+          BirdSpinnerStageRegistry.shared.release(id: stageID)
+          return
+        }
+        retryAttempt = 0
+        installFailed = false
+        hasStageLease = true
+      } else {
+        retryTask?.cancel()
+        retryTask = nil
+        installFailed = false
+        hasStageLease = false
+        hasRendered = false
+        motion.teardown()
+      }
+    }
+    hasStageLease = granted
+    if !granted {
+      hasRendered = false
+    }
+  }
+
+  private func releaseStageLease() {
+    retryTask?.cancel()
+    retryTask = nil
+    installFailed = false
+    BirdSpinnerStageRegistry.shared.release(id: stageID)
+    hasStageLease = false
+    hasRendered = false
+    motion.teardown()
+  }
+
   private func retryInstallIfNeeded(immediate: Bool) {
-    guard installFailed, isVisible, scenePhase == .active, reloadToken < Self.maxInstallRetries else {
+    guard installFailed, isVisible, hasStageLease, scenePhase == .active,
+          let delayMs = BirdSpinnerRenderBudgetPolicy.retryDelayMilliseconds(forAttempt: retryAttempt)
+    else {
       return
     }
     retryTask?.cancel()
     if immediate {
       installFailed = false
-      reloadToken += 1
+      retryAttempt += 1
+      reloadToken &+= 1
     } else {
       retryTask = Task {
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled, installFailed, isVisible, scenePhase == .active,
-              reloadToken < Self.maxInstallRetries else { return }
+        try? await Task.sleep(for: .milliseconds(delayMs))
+        guard !Task.isCancelled, installFailed, isVisible, hasStageLease, scenePhase == .active else {
+          return
+        }
         installFailed = false
-        reloadToken += 1
+        retryAttempt += 1
+        reloadToken &+= 1
       }
     }
   }
@@ -259,6 +340,246 @@ struct BirdSpinner: View {
     motion.setPaused(scenePhase != .active || !isVisible || size <= 0)
   }
 }
+
+// MARK: - Stage Registry (Concurrency & Memory Budget)
+
+/// Coordinates live 3D rendering leases across all mounted `BirdSpinner` views
+/// so overlapping sheets (such as `LoginView` over an empty tab) or memory
+/// warnings never stack multiple `CoreRE` / Metal engines or leave blank holes.
+@MainActor
+final class BirdSpinnerStageRegistry {
+  static let shared = BirdSpinnerStageRegistry()
+
+  private var policy: BirdSpinnerRenderBudgetPolicy
+  private var listeners: [UUID: @MainActor (Bool) -> Void] = [:]
+  private var appearanceCounter: UInt64 = 0
+  private var memoryObserverTask: Task<Void, Never>?
+
+  private init() {
+    #if os(iOS)
+    let defaultCapacity = UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1
+    #else
+    let defaultCapacity = 2
+    #endif
+    self.policy = BirdSpinnerRenderBudgetPolicy(baseCapacity: defaultCapacity)
+    startMemoryMonitoring()
+  }
+
+  deinit {
+    memoryObserverTask?.cancel()
+  }
+
+  func nextAppearanceSequence() -> UInt64 {
+    appearanceCounter &+= 1
+    return appearanceCounter
+  }
+
+  func acquire(
+    id: UUID,
+    order: UInt64,
+    onLeaseChanged: @escaping @MainActor (Bool) -> Void
+  ) -> Bool {
+    listeners[id] = onLeaseChanged
+    let decision = policy.requestStage(id: id, order: order)
+    for evictedID in decision.evicted where evictedID != id {
+      listeners[evictedID]?(false)
+    }
+    return policy.activeStageIDs.contains(id)
+  }
+
+  func release(id: UUID) {
+    listeners[id] = nil
+    let decision = policy.releaseStage(id: id)
+    apply(decision)
+  }
+
+  func didEnterForeground() {
+    let decision = policy.handleForegroundActive()
+    apply(decision)
+  }
+
+  func handleMemoryWarning() {
+    let decision = policy.handleMemoryWarning()
+    apply(decision)
+  }
+
+  #if DEBUG
+  func setDebugMinimumCapacity(_ minimum: Int?) {
+    let decision = policy.setDebugMinimumCapacity(minimum)
+    apply(decision)
+  }
+  #endif
+
+  private func apply(_ decision: BirdSpinnerStageDecision) {
+    for evictedID in decision.evicted {
+      listeners[evictedID]?(false)
+    }
+    if decision.shouldPurgeAssetCache {
+      BirdSpinnerAssets.purgeCachedResources()
+    }
+    for activatedID in decision.activated {
+      listeners[activatedID]?(true)
+    }
+  }
+
+  private func startMemoryMonitoring() {
+    #if os(iOS)
+    memoryObserverTask = Task { [weak self] in
+      for await _ in NotificationCenter.default.notifications(
+        named: UIApplication.didReceiveMemoryWarningNotification
+      ) {
+        await MainActor.run {
+          self?.handleMemoryWarning()
+        }
+      }
+    }
+    #endif
+  }
+}
+
+// MARK: - Platform Stage Host
+
+/// Dedicated platform stage wrapper (avoids inline `#if` inside SwiftUI modifier chains).
+/// On iOS, uses `ARView(cameraMode: .nonAR, automaticallyConfigureSession: false)` so
+/// RealityKit never initializes an `ARSession` or `RealityFusion` `EnvironmentProbeConsumer`
+/// localized anchor loop, and deterministically dismantles its Metal/CoreRE scene on unmount.
+private struct BirdStageView: View {
+  let motion: BirdSpinnerMotion
+  let reduceMotion: Bool
+  let onPrepareInstall: @MainActor () -> Void
+
+  var body: some View {
+    #if os(iOS)
+    BirdARStageView(
+      motion: motion,
+      reduceMotion: reduceMotion,
+      onPrepareInstall: onPrepareInstall
+    )
+    #else
+    BirdRealityStageView(
+      motion: motion,
+      reduceMotion: reduceMotion,
+      onPrepareInstall: onPrepareInstall
+    )
+    #endif
+  }
+}
+
+#if os(iOS)
+private struct BirdARStageView: UIViewRepresentable {
+  let motion: BirdSpinnerMotion
+  let reduceMotion: Bool
+  let onPrepareInstall: @MainActor () -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
+  func makeUIView(context: Context) -> ARView {
+    let arView = ARView(
+      frame: .zero,
+      cameraMode: .nonAR,
+      automaticallyConfigureSession: false
+    )
+    arView.environment.background = .color(.clear)
+    arView.environment.lighting.resource = nil
+    arView.environment.reverb = .noReverb
+    arView.environment.sceneUnderstanding.options = []
+    arView.renderOptions = [
+      .disableAREnvironmentLighting,
+      .disableCameraGrain,
+      .disableDepthOfField,
+      .disableMotionBlur,
+      .disableGroundingShadows,
+      .disableFaceMesh,
+      .disablePersonOcclusion,
+    ]
+    arView.isOpaque = false
+    arView.backgroundColor = .clear
+    arView.isUserInteractionEnabled = false
+
+    context.coordinator.startInstallIfNeeded(
+      in: arView,
+      motion: motion,
+      onPrepareInstall: onPrepareInstall
+    )
+    return arView
+  }
+
+  func updateUIView(_ uiView: ARView, context: Context) {
+    motion.setReduceMotion(reduceMotion)
+    context.coordinator.startInstallIfNeeded(
+      in: uiView,
+      motion: motion,
+      onPrepareInstall: onPrepareInstall
+    )
+  }
+
+  static func dismantleUIView(_ uiView: ARView, coordinator: Coordinator) {
+    coordinator.teardown(arView: uiView)
+  }
+
+  @MainActor
+  final class Coordinator {
+    private let ownerID = UUID()
+    private var hasStartedInstall = false
+    private var installTask: Task<Void, Never>?
+    private weak var motion: BirdSpinnerMotion?
+
+    deinit {
+      installTask?.cancel()
+    }
+
+    func startInstallIfNeeded(
+      in arView: ARView,
+      motion: BirdSpinnerMotion,
+      onPrepareInstall: @escaping @MainActor () -> Void
+    ) {
+      guard !hasStartedInstall else { return }
+      hasStartedInstall = true
+      self.motion = motion
+      let ownerID = self.ownerID
+      motion.claimStageOwner(ownerID)
+      installTask = Task { [weak arView, weak motion] in
+        guard let arView, let motion, !Task.isCancelled else { return }
+        onPrepareInstall()
+        await motion.install(in: arView, owner: ownerID)
+      }
+    }
+
+    func teardown(arView: ARView) {
+      installTask?.cancel()
+      installTask = nil
+      hasStartedInstall = false
+      motion?.teardown(ifOwnedBy: ownerID)
+      motion = nil
+      arView.scene.anchors.removeAll()
+    }
+  }
+}
+#else
+private struct BirdRealityStageView: View {
+  let motion: BirdSpinnerMotion
+  let reduceMotion: Bool
+  let onPrepareInstall: @MainActor () -> Void
+  @State private var ownerID = UUID()
+
+  var body: some View {
+    RealityView { content in
+      content.camera = .virtual
+      onPrepareInstall()
+      await motion.install(in: &content, owner: ownerID)
+    } update: { _ in
+      motion.setReduceMotion(reduceMotion)
+    } placeholder: {
+      Color.clear
+    }
+    .onDisappear {
+      motion.teardown(ifOwnedBy: ownerID)
+    }
+  }
+}
+#endif
 
 // MARK: - Accessibility & Platform Modifiers
 
@@ -323,7 +644,16 @@ final class BirdSpinnerMotion {
   private var core = BirdMotionCore()
   private var bird: Entity?
   private var rig: BirdRig?
+  #if os(iOS)
+  private var rigAnchor: AnchorEntity?
+  private var sceneSubscription: (any Cancellable)?
+  #else
   private var subscription: EventSubscription?
+  #endif
+  private var installGeneration: UInt64 = 0
+  private var activeStageOwner: UUID?
+  private var renderedFrameCount = 0
+  private var hasValidViewport: (@MainActor () -> Bool)?
   private var hasAppliedRestPose = false
   private var isConstrainedPower = false
   private var powerThrottleAccumulator: Float = 0
@@ -433,13 +763,56 @@ final class BirdSpinnerMotion {
     hasAppliedRestPose = false
   }
 
-  // MARK: RealityKit Installation
+  // MARK: RealityKit Installation & Teardown
 
-  func install(in content: inout RealityViewCameraContent) async {
-    // Clear any prior attempt before (re-)installing.
+  /// Claims ownership synchronously on mount so a dismantled prior stage
+  /// cannot tear down a replacement stage before its async install begins.
+  func claimStageOwner(_ owner: UUID) {
+    activeStageOwner = owner
+  }
+
+  /// Releases the active scene subscription, anchor, rig, and power observer,
+  /// and invalidates any in-flight asynchronous install so torn-down or evicted
+  /// views never leak entities or callbacks. Pass `ifOwnedBy` from stage
+  /// dismantle hooks so an old dismantled stage never tears down a replacement
+  /// stage that already took ownership.
+  func teardown(ifOwnedBy owner: UUID? = nil) {
+    if let owner, activeStageOwner != owner {
+      return
+    }
+    activeStageOwner = nil
+    installGeneration &+= 1
+    clearSceneState()
+    onFirstFrame = nil
+    onInstallFailed = nil
+  }
+
+  private func clearSceneState() {
+    #if os(iOS)
+    sceneSubscription?.cancel()
+    sceneSubscription = nil
+    rigAnchor?.removeFromParent()
+    rigAnchor = nil
+    #else
     subscription = nil
+    #endif
+    powerMonitorTask?.cancel()
+    powerMonitorTask = nil
     bird = nil
     rig = nil
+    hasValidViewport = nil
+    renderedFrameCount = 0
+    hasAppliedRestPose = false
+    powerThrottleAccumulator = 0
+    core.isAwake = false
+  }
+
+  #if os(iOS)
+  func install(in arView: ARView, owner: UUID) async {
+    activeStageOwner = owner
+    installGeneration &+= 1
+    let generation = installGeneration
+    clearSceneState()
 
     // The bird is on the launch screen, so his voice is warm before anything can use it.
     BirdVoice.prepare()
@@ -455,11 +828,93 @@ final class BirdSpinnerMotion {
       studioEnv = resources.studio
       beakEnv = resources.beak
     } catch {
+      guard !Task.isCancelled, generation == installGeneration else { return }
       Self.logger.error("BirdSpinner install deferred: \(error.localizedDescription, privacy: .public)")
       onInstallFailed?()
       return
     }
 
+    guard !Task.isCancelled, generation == installGeneration else { return }
+
+    let rigRoot = buildRigRoot(
+      loadedBird: loadedBird,
+      studioEnv: studioEnv,
+      beakEnv: beakEnv
+    )
+
+    // Reuse one deterministic world anchor at the origin (zero ARKit /
+    // RealityFusion localized probe anchors).
+    arView.scene.anchors.removeAll()
+    let anchor = AnchorEntity(world: .zero)
+    anchor.addChild(rigRoot)
+    arView.scene.addAnchor(anchor)
+    rigAnchor = anchor
+    hasValidViewport = { [weak arView] in
+      guard let arView else { return false }
+      return arView.window != nil
+        && arView.bounds.width >= 1
+        && arView.bounds.height >= 1
+        && !arView.isHidden
+    }
+
+    startPowerStateMonitoring()
+    sceneSubscription = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+      MainActor.assumeIsolated {
+        self?.apply(delta: Float(event.deltaTime))
+      }
+    }
+  }
+  #else
+  func install(in content: inout RealityViewCameraContent, owner: UUID) async {
+    activeStageOwner = owner
+    installGeneration &+= 1
+    let generation = installGeneration
+    clearSceneState()
+
+    // The bird is on the launch screen, so his voice is warm before anything can use it.
+    BirdVoice.prepare()
+
+    let loadedBird: Entity
+    let studioEnv: EnvironmentResource
+    let beakEnv: EnvironmentResource
+    do {
+      // Require BOTH the model AND its studio IBL environments to succeed so we
+      // never fade out `LaunchIcon` over an unlit/black or missing 3D bird.
+      let resources = try await BirdSpinnerAssets.loadInstallResources()
+      loadedBird = resources.bird
+      studioEnv = resources.studio
+      beakEnv = resources.beak
+    } catch {
+      guard !Task.isCancelled, generation == installGeneration else { return }
+      Self.logger.error("BirdSpinner install deferred: \(error.localizedDescription, privacy: .public)")
+      onInstallFailed?()
+      return
+    }
+
+    guard !Task.isCancelled, generation == installGeneration else { return }
+
+    let rigRoot = buildRigRoot(
+      loadedBird: loadedBird,
+      studioEnv: studioEnv,
+      beakEnv: beakEnv
+    )
+
+    content.add(rigRoot)
+    hasValidViewport = { true }
+    startPowerStateMonitoring()
+    subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+      MainActor.assumeIsolated {
+        self?.apply(delta: Float(event.deltaTime))
+      }
+    }
+  }
+  #endif
+
+  private func buildRigRoot(
+    loadedBird: Entity,
+    studioEnv: EnvironmentResource,
+    beakEnv: EnvironmentResource
+  ) -> Entity {
     self.bird = loadedBird
     let boundRig = BirdRig(bird: loadedBird)
     self.rig = boundRig
@@ -502,14 +957,7 @@ final class BirdSpinnerMotion {
     // scene so the first rendered frame matches `LaunchIcon` even if paused.
     applyPose(.rest, to: loadedBird)
     hasAppliedRestPose = true
-
-    content.add(rigRoot)
-    startPowerStateMonitoring()
-    subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
-      MainActor.assumeIsolated {
-        self?.apply(delta: Float(event.deltaTime))
-      }
-    }
+    return rigRoot
   }
 
   private static func attachBeakIBLByPrefix(in entity: Entity, studio: Entity) {
@@ -666,10 +1114,19 @@ final class BirdSpinnerMotion {
     #endif
 
     // Do not reveal or advance while backgrounded/off-screen; keep LaunchIcon
-    // covering until an active frame has genuinely rendered.
+    // covering until settled frames have rendered into a valid non-zero viewport.
     if core.isPaused { return }
 
-    if rawDelta > 0, let onFirstFrame {
+    let viewportReady = hasValidViewport?() ?? true
+    if rawDelta > 0 && viewportReady {
+      renderedFrameCount += 1
+    }
+
+    if BirdSpinnerRenderBudgetPolicy.shouldRevealLiveBird(
+      renderedFrames: renderedFrameCount,
+      hasValidViewport: viewportReady,
+      isPaused: core.isPaused
+    ), let onFirstFrame {
       self.onFirstFrame = nil
       onFirstFrame()
     }
@@ -798,6 +1255,12 @@ struct BirdSpinnerPlayground: View {
         .frame(maxWidth: .infinity)
       }
       .navigationTitle(Text(verbatim: "Bird Spinner"))
+    }
+    .onAppear {
+      BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(4)
+    }
+    .onDisappear {
+      BirdSpinnerStageRegistry.shared.setDebugMinimumCapacity(nil)
     }
     .onChange(of: slowMotion) { _, isSlow in
       bridge.setTimeScale(isSlow ? 0.25 : 1.0)

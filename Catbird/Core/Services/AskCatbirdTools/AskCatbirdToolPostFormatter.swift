@@ -63,21 +63,43 @@ enum AskCatbirdToolPostFormatter {
   ]
 
   /// JSON for a list of posts with one shared coverage statement.
-  static func list(_ posts: [AppBskyFeedDefs.PostView], refs: AskCatbirdPostRefs? = nil, now: Date = Date()) -> String {
-    let items = posts.map { post($0, refs: refs, now: now) }
+  static func list(
+    _ posts: [AppBskyFeedDefs.PostView],
+    refs: AskCatbirdPostRefs? = nil,
+    now: Date = Date(),
+    sanitizeSensitiveLanguage: Bool = false
+  ) -> String {
+    let items = posts.map {
+      post($0, refs: refs, now: now, sanitizeSensitiveLanguage: sanitizeSensitiveLanguage)
+    }
     return CopilotPrompt.sourceJSON(List(posts: items, coverage: coverage))
   }
 
   static func post(
-    _ view: AppBskyFeedDefs.PostView, textLimit: Int = textLimit, refs: AskCatbirdPostRefs? = nil, now: Date = Date()
+    _ view: AppBskyFeedDefs.PostView,
+    textLimit: Int = textLimit,
+    refs: AskCatbirdPostRefs? = nil,
+    now: Date = Date(),
+    sanitizeSensitiveLanguage: Bool = false
   ) -> Post {
-    post(CopilotPostEvidenceBuilder.build(view), view: view, textLimit: textLimit, refs: refs, now: now)
+    post(
+      CopilotPostEvidenceBuilder.build(view),
+      view: view,
+      textLimit: textLimit,
+      refs: refs,
+      now: now,
+      sanitizeSensitiveLanguage: sanitizeSensitiveLanguage
+    )
   }
 
   /// Posts are named by short id when `refs` is given, otherwise by AT URI.
   static func post(
-    _ evidence: CopilotPostEvidence, view: AppBskyFeedDefs.PostView, textLimit: Int = textLimit,
-    refs: AskCatbirdPostRefs? = nil, now: Date = Date()
+    _ evidence: CopilotPostEvidence,
+    view: AppBskyFeedDefs.PostView,
+    textLimit: Int = textLimit,
+    refs: AskCatbirdPostRefs? = nil,
+    now: Date = Date(),
+    sanitizeSensitiveLanguage: Bool = false
   ) -> Post {
     let selected = evidence.selectedPost
     func name(_ uri: String) -> String { refs?.ref(for: uri) ?? uri }
@@ -89,20 +111,25 @@ enum AskCatbirdToolPostFormatter {
       result.isReply = body.reply == nil ? nil : true
     }
     if let text = selected.text {
-      result.text = String(text.prefix(textLimit))
-      result.textTruncated = selected.textTruncated || text.count > textLimit ? true : nil
+      let cleaned = sanitizeSensitiveLanguage
+        ? AskCatbirdSearchPostFilter.sanitizeForModelSafety(text)
+        : text
+      result.text = String(cleaned.prefix(textLimit))
+      result.textTruncated = selected.textTruncated || cleaned.count > textLimit ? true : nil
     }
     result.likes = positive(view.likeCount)
     result.reposts = positive(view.repostCount)
     result.replies = positive(view.replyCount)
     result.quotes = positive(view.quoteCount)
-    result.media = describe(selected.media)
+    result.media = describe(selected.media, sanitizeSensitiveLanguage: sanitizeSensitiveLanguage)
     result.links = links(selected.media)
     result.notes = notes(selected.coverage + evidence.coverage)
     if selected.contentStatus != .available {
       result.contentStatus = "\(selected.contentStatus.rawValue); do not infer its contents"
     }
-    var quoted = evidence.quotedPosts.map { quote($0, id: name($0.uri)) }
+    var quoted = evidence.quotedPosts.map {
+      quote($0, id: name($0.uri), sanitizeSensitiveLanguage: sanitizeSensitiveLanguage)
+    }
     if quoted.isEmpty, let uri = selected.quotedPostURI {
       // An unhydrated quote still names the post, so the model can fetch it.
       quoted = [Quoted(id: name(uri), status: "contents not supplied; fetch it to read")]
@@ -120,17 +147,24 @@ enum AskCatbirdToolPostFormatter {
     return object
   }
 
-  private static func quote(_ post: CopilotPostEvidence.Post, id: String) -> Quoted {
+  private static func quote(
+    _ post: CopilotPostEvidence.Post,
+    id: String,
+    sanitizeSensitiveLanguage: Bool = false
+  ) -> Quoted {
     guard post.contentStatus == .available else {
       return Quoted(id: id, author: post.authorHandle.map { "@" + $0 },
                     status: "\(post.contentStatus.rawValue); contents unknown")
     }
     var quoted = Quoted(id: id, author: post.authorHandle.map { "@" + $0 })
     if let text = post.text {
-      quoted.text = String(text.prefix(quotedTextLimit))
-      quoted.textTruncated = post.textTruncated || text.count > quotedTextLimit ? true : nil
+      let cleaned = sanitizeSensitiveLanguage
+        ? AskCatbirdSearchPostFilter.sanitizeForModelSafety(text)
+        : text
+      quoted.text = String(cleaned.prefix(quotedTextLimit))
+      quoted.textTruncated = post.textTruncated || cleaned.count > quotedTextLimit ? true : nil
     }
-    quoted.media = describe(post.media)
+    quoted.media = describe(post.media, sanitizeSensitiveLanguage: sanitizeSensitiveLanguage)
     quoted.links = links(post.media)
     return quoted
   }
@@ -140,10 +174,16 @@ enum AskCatbirdToolPostFormatter {
     return links.isEmpty ? nil : links
   }
 
-  private static func describe(_ media: [CopilotPostEvidence.Media]) -> [String]? {
+  private static func describe(
+    _ media: [CopilotPostEvidence.Media],
+    sanitizeSensitiveLanguage: Bool = false
+  ) -> [String]? {
     let lines = media.map { item -> String in
       func short(_ value: String?) -> String? {
-        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let value = sanitizeSensitiveLanguage
+          ? AskCatbirdSearchPostFilter.sanitizeForModelSafety(raw)
+          : raw
         return value.count > mediaTextLimit ? String(value.prefix(mediaTextLimit)) + "…" : value
       }
       switch item.kind {
@@ -181,5 +221,133 @@ enum AskCatbirdToolPostFormatter {
       formatter.formatOptions = [.withFullDate]
       return formatter.string(from: date)
     }
+  }
+}
+
+/// Moderation, mute/block, and text-hygiene filtering for raw Bluesky search results
+/// before feeding untrusted social posts into Private Cloud Compute or on-device models.
+enum AskCatbirdSearchPostFilter {
+  /// Non-negated labels that should exclude a search post from model input to prevent
+  /// unrequested adult/graphic/abusive content from tripping strict cloud guardrails.
+  private static let blockedLabelValues: Set<String> = [
+    "porn", "sexual", "nudity", "graphic-media", "nsfw", "gore",
+    "self-harm", "intolerant", "rude", "spam", "!hide", "!warn"
+  ]
+
+  /// Word-boundary severe profanity patterns masked in untrusted search snippets so heated
+  /// political/news commentary does not trip Apple's unconfigurable PCC server guardrail
+  /// mid-response while preserving full topical substance.
+  private static let severeProfanityPattern =
+    #"(?i)\b(?:motherfuck\w*|fuck\w*|bullshit\w*|shitt\w*|shit\b|bitch\w*|asshole\w*|cunt\w*)\b"#
+
+  static func isViewerMutedOrBlocked(_ author: AppBskyActorDefs.ProfileViewBasic) -> Bool {
+    guard let viewer = author.viewer else { return false }
+    return viewer.muted == true
+      || viewer.mutedByList != nil
+      || viewer.blocking != nil
+      || viewer.blockingByList != nil
+      || viewer.blockedBy == true
+  }
+
+  static func hasBlockedLabels(_ labels: [ComAtprotoLabelDefs.Label]?) -> Bool {
+    guard let labels else { return false }
+    for label in labels {
+      if label.neg == true { continue }
+      if blockedLabelValues.contains(label.val.lowercased()) {
+        return true
+      }
+    }
+    return false
+  }
+
+  static func hasBlockedModeration(_ post: AppBskyFeedDefs.PostView) -> Bool {
+    if hasBlockedLabels(post.labels) || hasBlockedLabels(post.author.labels) {
+      return true
+    }
+    if let feedPost = post.record.decoded(AppBskyFeedPost.self),
+       case .comAtprotoLabelDefsSelfLabels(let declared) = feedPost.labels {
+      if declared.values.contains(where: { blockedLabelValues.contains($0.val.lowercased()) }) {
+        return true
+      }
+    }
+    switch post.embed {
+    case .appBskyEmbedRecordView(let view):
+      if case .appBskyEmbedRecordViewRecord(let quoted) = view.record,
+         hasBlockedLabels(quoted.labels) || hasBlockedLabels(quoted.author.labels) {
+        return true
+      }
+    case .appBskyEmbedRecordWithMediaView(let view):
+      if case .appBskyEmbedRecordViewRecord(let quoted) = view.record.record,
+         hasBlockedLabels(quoted.labels) || hasBlockedLabels(quoted.author.labels) {
+        return true
+      }
+    default:
+      break
+    }
+
+    let decision = ModerationPolicy.failClosed.decide(post: post)
+    if decision.ui(.contentList).filter
+      || decision.ui(.contentView).filter
+      || decision.ui(.contentView).blur {
+      return true
+    }
+    return false
+  }
+
+  static func isEligibleForSearch(_ post: AppBskyFeedDefs.PostView) -> Bool {
+    guard !isViewerMutedOrBlocked(post.author) else { return false }
+    guard !hasBlockedModeration(post) else { return false }
+    return true
+  }
+
+  static func filterVisibleSearchPosts(
+    _ posts: [AppBskyFeedDefs.PostView],
+    limit: Int
+  ) -> (posts: [AppBskyFeedDefs.PostView], filteredCount: Int) {
+    var kept: [AppBskyFeedDefs.PostView] = []
+    kept.reserveCapacity(min(posts.count, max(0, limit)))
+    var filteredCount = 0
+    for post in posts {
+      if isEligibleForSearch(post) {
+        if kept.count < limit {
+          kept.append(post)
+        }
+      } else {
+        filteredCount += 1
+      }
+    }
+    return (kept, filteredCount)
+  }
+
+  /// Strips spoofing/control characters, collapses excessive whitespace, masks severe raw
+  /// profanity that trips PCC guardrails, and optionally bounds length cleanly.
+  static func sanitizeForModelSafety(_ text: String, maxLength: Int? = nil) -> String {
+    let strippedScalars = text.unicodeScalars.filter { scalar in
+      // Strip zero-width & bidirectional override chars and C0/C1 control chars (except \n, \r, \t).
+      switch scalar.value {
+      case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2069, 0xFEFF:
+        return false
+      case 0x0000...0x0008, 0x000B...0x000C, 0x000E...0x001F, 0x007F...0x009F:
+        return false
+      default:
+        return true
+      }
+    }
+    var cleaned = String(String.UnicodeScalarView(strippedScalars))
+      .replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    cleaned = cleaned.replacingOccurrences(
+      of: severeProfanityPattern,
+      with: "[expletive]",
+      options: .regularExpression
+    )
+
+    if let maxLength, maxLength > 0, cleaned.count > maxLength {
+      let idx = cleaned.index(cleaned.startIndex, offsetBy: maxLength)
+      cleaned = cleaned[..<idx].trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+    return cleaned
   }
 }

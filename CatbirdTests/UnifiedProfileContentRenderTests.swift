@@ -61,4 +61,99 @@ struct UnifiedProfileContentRenderTests {
 
     #expect(controller.view.bounds.size == CGSize(width: 402, height: 874))
   }
+
+  @Test("Inline similar profiles bio and title normalization collapses blank lines and whitespace")
+  func inlineSuggestedFollowsBioAndTitleNormalization() throws {
+    #expect(InlineSuggestedFollowsCard.normalizedBio(nil) == nil)
+    #expect(InlineSuggestedFollowsCard.normalizedBio("  \n\t  ") == nil)
+    #expect(
+      InlineSuggestedFollowsCard.normalizedBio("💛🤍💜🖤\n\n#1 Torment nexus engineer")
+        == "💛🤍💜🖤 #1 Torment nexus engineer"
+    )
+
+    let named = AppBskyActorDefs.ProfileView(
+      did: try DID(didString: "did:plc:named"),
+      handle: try Handle(handleString: "named.test"),
+      displayName: "  Eris  "
+    )
+    #expect(InlineSuggestedFollowsCard.displayTitle(for: named) == "Eris")
+
+    let unnamed = AppBskyActorDefs.ProfileView(
+      did: try DID(didString: "did:plc:unnamed"),
+      handle: try Handle(handleString: "unnamed.test"),
+      displayName: "   "
+    )
+    #expect(InlineSuggestedFollowsCard.displayTitle(for: unnamed) == "unnamed.test")
+
+    let nilName = AppBskyActorDefs.ProfileView(
+      did: try DID(didString: "did:plc:nilname"),
+      handle: try Handle(handleString: "nilname.test"),
+      displayName: nil
+    )
+    #expect(InlineSuggestedFollowsCard.displayTitle(for: nilName) == "nilname.test")
+  }
+
+  @Test("Inline similar profiles scroll view spans edge-to-edge of card container")
+  func inlineSuggestedFollowsCardScrollsEdgeToEdge() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:similar-layout-test", client: client)
+    let bios: [String?] = [
+      "Line one\n\nLine two with extra detail",
+      "Short bio",
+      nil,
+      "Another bio\nsecond line",
+      "Fifth profile bio",
+      nil
+    ]
+    let suggestions: [AppBskyActorDefs.ProfileView] = try bios.enumerated().map { idx, bio in
+      AppBskyActorDefs.ProfileView(
+        did: try DID(didString: "did:plc:similar-\(idx)"),
+        handle: try Handle(handleString: "user\(idx).bsky.social"),
+        displayName: "User \(idx)",
+        description: bio
+      )
+    }
+
+    let card = InlineSuggestedFollowsCard(
+      actorHandle: "eriskii.net",
+      suggestions: suggestions,
+      path: .constant(NavigationPath()),
+      onSeeAll: {},
+      onDismiss: {}
+    )
+    let controller = UIHostingController(
+      rootView: card
+        .environment(appState)
+        .environment(SceneNavigationContext(appState: appState, sceneID: UUID()))
+    )
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 370, height: 320))
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    controller.view.frame = CGRect(x: 0, y: 0, width: 370, height: 320)
+    controller.view.setNeedsLayout()
+    controller.view.layoutIfNeeded()
+    await Task.yield()
+    controller.view.layoutIfNeeded()
+
+    let scrollView = firstDescendant(ofType: UIScrollView.self, in: controller.view)
+    let resolvedScrollView = try #require(scrollView)
+    let scrollFrameInCard = resolvedScrollView.convert(resolvedScrollView.bounds, to: controller.view)
+
+    #expect(abs(scrollFrameInCard.minX) <= 1.0)
+    #expect(abs(scrollFrameInCard.width - controller.view.bounds.width) <= 1.0)
+    #expect(resolvedScrollView.contentSize.width > scrollFrameInCard.width)
+  }
+
+  private func firstDescendant<T: UIView>(ofType type: T.Type, in view: UIView) -> T? {
+    if let match = view as? T {
+      return match
+    }
+    for subview in view.subviews {
+      if let found = firstDescendant(ofType: type, in: subview) {
+        return found
+      }
+    }
+    return nil
+  }
 }

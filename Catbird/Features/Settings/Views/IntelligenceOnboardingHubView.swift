@@ -12,6 +12,8 @@ struct IntelligenceOnboardingHubView: View {
 
   @State private var activeSceneSession: SceneRerunSession?
   @State private var isShowingFeedStorefront = false
+  @State private var isShowingCreateSmartFilter = false
+  @State private var smartFilterRules: [FeedFilterRule] = []
   @State private var interests: [String] = []
   @State private var interestsLoaded = false
   @State private var interestsLoadError: String?
@@ -19,6 +21,14 @@ struct IntelligenceOnboardingHubView: View {
   private struct SceneRerunSession: Identifiable {
     let id = UUID()
     let entryPoint: SceneOnboardingViewModel.EntryPoint
+  }
+
+  private var hiddenRepostAccountCount: Int {
+    appState.feedFilterSettings.mutedRepostAuthorDIDs.count
+  }
+
+  private var activeSmartFilterCount: Int {
+    smartFilterRules.filter(\.isEnabled).count
   }
 
   var body: some View {
@@ -85,7 +95,7 @@ struct IntelligenceOnboardingHubView: View {
         } label: {
           SettingsNavigationRow(
             title: "Tune Your Feed",
-            summary: "Choose how many posts you see a day and hide reposts from busy accounts",
+            summary: "Set daily post pace, auto-hide reposts from heavy sharers when following new accounts, and compare topics",
             systemImage: "slider.horizontal.3",
             family: .feeds
           )
@@ -111,12 +121,88 @@ struct IntelligenceOnboardingHubView: View {
       } footer: {
         if !interestsLoaded && interestsLoadError == nil {
           Text("Loading your interests…")
+        } else {
+          Text("Tune Your Feed sets pace and repost defaults when adding new accounts. It only changes your account once you save at the end.")
         }
+      }
+
+      Section {
+        NavigationLink {
+          OriginalsOnlyAccountsView()
+        } label: {
+          HStack(alignment: .center, spacing: Space.sm) {
+            SettingsNavigationRow(
+              title: "Repost Filter (Hidden Reposts)",
+              summary: hiddenRepostAccountCount == 0
+                ? String(localized: "Hides reposts from chosen accounts while keeping their original posts", comment: "Summary when Hidden Reposts has no accounts configured")
+                : String(localized: "Hiding reposts from \(hiddenRepostAccountCount) \(hiddenRepostAccountCount == 1 ? "account" : "accounts") while keeping original posts", comment: "Summary showing count of accounts with hidden reposts"),
+              systemImage: "arrow.2.squarepath",
+              family: .feeds
+            )
+            Spacer(minLength: Space.xs)
+            CatbirdBadge(
+              hiddenRepostAccountCount > 0
+                ? Text("Active · \(hiddenRepostAccountCount)", comment: "Badge showing Hidden Reposts is active with count.")
+                : Text("Off", comment: "Badge showing Hidden Reposts has no active accounts."),
+              tone: hiddenRepostAccountCount > 0 ? .success : .neutral
+            )
+          }
+        }
+        .accessibilityIdentifier("settings.intel.hiddenRepostsStatus")
+
+        NavigationLink {
+          SmartFiltersManagementView()
+        } label: {
+          HStack(alignment: .center, spacing: Space.sm) {
+            SettingsNavigationRow(
+              title: "Smart Filters",
+              summary: smartFiltersSummary,
+              systemImage: "line.3.horizontal.decrease.circle",
+              family: .feeds
+            )
+            Spacer(minLength: Space.xs)
+            CatbirdBadge(
+              smartFiltersBadgeText,
+              tone: smartFiltersBadgeTone
+            )
+          }
+        }
+        .accessibilityIdentifier("settings.intel.smartFiltersStatus")
+
+        Button {
+          isShowingCreateSmartFilter = true
+        } label: {
+          HStack(spacing: Space.sm) {
+            Image(systemName: "plus.circle.fill")
+              .catbirdSymbol(.compact)
+              .foregroundStyle(theme.accentChrome)
+            Text("Create Smart Filter")
+              .appFont(AppTextRole.body.weight(.medium))
+              .foregroundStyle(theme.accentText)
+          }
+          .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.intel.createSmartFilter")
+      } header: {
+        Text("Active Home Feed Controls")
+      } footer: {
+        Text("Hidden Reposts and Smart Filters run locally on this device and filter your Home feed immediately while enabled.")
       }
     }
     .navigationTitle("Find Communities")
     .modifier(HubInlineToolbarTitleModifier())
-    .task(id: appState.userDID) { await loadInterests() }
+    .task(id: appState.userDID) {
+      await loadInterests()
+      await loadSmartFilters()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .smartFiltersDidChange)) { notification in
+      if let changedDID = notification.object as? String, changedDID != appState.userDID {
+        return
+      }
+      Task { await loadSmartFilters() }
+    }
     .sheet(item: $activeSceneSession) { session in
       NavigationStack {
         SceneIntelligenceOnboardingView(
@@ -144,6 +230,53 @@ struct IntelligenceOnboardingHubView: View {
         .applyAppStateEnvironment(appState)
         .environment(sceneContext)
     }
+    .sheet(isPresented: $isShowingCreateSmartFilter) {
+      SmartFilterEditorSheet(
+        targetActorDID: appState.userDID,
+        actorName: String(localized: "All accounts in Home", comment: "Default Home-wide scope when creating a Smart Filter from Settings"),
+        allowsTargetSelection: true,
+        onSaved: { _ in
+          Task { await loadSmartFilters() }
+        }
+      )
+      .environment(appState)
+    }
+  }
+
+  private var smartFiltersSummary: String {
+    if !IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled {
+      return String(localized: "Currently disabled on this device", comment: "Summary when Smart Filters feature flag is off")
+    }
+    if smartFilterRules.isEmpty {
+      return String(localized: "Hide or collapse replies, reposts, quotes, topics, or tones in Home", comment: "Summary when user has no Smart Filters yet")
+    }
+    if activeSmartFilterCount == 0 {
+      return String(localized: "\(smartFilterRules.count) saved \(smartFilterRules.count == 1 ? "rule" : "rules"), all paused", comment: "Summary when all Smart Filter rules are paused")
+    }
+    return String(localized: "\(activeSmartFilterCount) of \(smartFilterRules.count) \(smartFilterRules.count == 1 ? "rule" : "rules") actively filtering Home", comment: "Summary when Smart Filters are actively filtering Home")
+  }
+
+  private var smartFiltersBadgeText: Text {
+    if !IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled {
+      return Text("Off", comment: "Badge when Smart Filters are disabled")
+    }
+    if activeSmartFilterCount > 0 {
+      return Text("Active · \(activeSmartFilterCount)", comment: "Badge when Smart Filters are active with enabled count")
+    }
+    if !smartFilterRules.isEmpty {
+      return Text("Paused", comment: "Badge when Smart Filters exist but are all paused")
+    }
+    return Text("None", comment: "Badge when no Smart Filters exist")
+  }
+
+  private var smartFiltersBadgeTone: CatbirdTone {
+    if !IntelligenceFeatureFlags.smartFilterStructuralRulesEnabled { return .warning }
+    return activeSmartFilterCount > 0 ? .success : .neutral
+  }
+
+  @MainActor
+  private func loadSmartFilters() async {
+    smartFilterRules = await SmartFilterRuleStore.shared.rules(for: appState.userDID)
   }
 
   @MainActor

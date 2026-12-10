@@ -7,18 +7,20 @@ struct AdvancedSettingsView: View {
   @Environment(\.settingsDraftGuard) private var draftGuard
   
   // Predefined AppView options
-  enum AppViewOption: String, CaseIterable, Identifiable {
+  enum AppViewOption: String, CaseIterable, Identifiable, Sendable {
     case blueskyPBC = "Bluesky PBC"
     case blacksky = "Blacksky"
+    case eurosky = "Eurosky"
     case custom = "Custom"
     
     var id: String { rawValue }
 
     var displayName: LocalizedStringResource {
       switch self {
-      case .blueskyPBC: LocalizedStringResource("Bluesky PBC", comment: "AppView provider option.")
-      case .blacksky: LocalizedStringResource("Blacksky", comment: "AppView provider option.")
-      case .custom: LocalizedStringResource("Custom", comment: "Custom AppView provider option.")
+      case .blueskyPBC: LocalizedStringResource("Bluesky", comment: "App server provider option.")
+      case .blacksky: LocalizedStringResource("Blacksky", comment: "App server provider option.")
+      case .eurosky: LocalizedStringResource("Eurosky", comment: "App server provider option.")
+      case .custom: LocalizedStringResource("Custom", comment: "Custom app server provider option.")
       }
     }
     
@@ -28,9 +30,20 @@ struct AdvancedSettingsView: View {
         return "did:web:api.bsky.app#bsky_appview"
       case .blacksky:
         return "did:web:api.blacksky.community#bsky_appview"
+      case .eurosky:
+        return "did:web:api.eurosky.network#bsky_appview"
       case .custom:
         return nil
       }
+    }
+
+    /// Maps a persisted AppView service DID to a preset option or `.custom`.
+    static func resolve(did rawDID: String) -> (option: AppViewOption, customDID: String) {
+      let trimmed = rawDID.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let match = allCases.first(where: { $0.did == trimmed }) {
+        return (match, "")
+      }
+      return (.custom, trimmed)
     }
   }
   
@@ -212,16 +225,16 @@ struct AdvancedSettingsView: View {
 
   private var headerSection: some View {
     Section {
-      Text("Choose which servers provide your feed and your chat messages. Your choice is saved with this account.")
+      Text("Choose which servers power your timeline, profiles, search, and chat messages. Your choice is saved with this account.")
         .foregroundStyle(.secondary)
         .appFont(AppTextRole.caption)
     }
   }
 
   private var appViewSection: some View {
-    Section("Feed Server") {
-      VStack(alignment: .leading, spacing: 12) {
-        Picker("Feed Server", selection: $selectedAppViewOption) {
+    Section("App Server") {
+      VStack(alignment: .leading, spacing: Space.md) {
+        Picker("App Server", selection: $selectedAppViewOption) {
           ForEach(AppViewOption.allCases.filter { $0 != .custom }) { option in
             Text(option.displayName).tag(option)
           }
@@ -232,14 +245,14 @@ struct AdvancedSettingsView: View {
           .appFont(AppTextRole.caption)
           .foregroundStyle(.secondary)
       }
-      .padding(.vertical, 4)
+      .padding(.vertical, Space.xs)
 
       DisclosureGroup(isExpanded: customExpandedBinding($selectedAppViewOption, custom: .custom, preset: .blueskyPBC)) {
         customServerField(
           text: $customAppViewDID, prompt: "did:web:example.com#bsky_appview",
           error: customAppViewDID.isEmpty ? nil : appViewAddressError)
       } label: {
-        Text("Use a different feed server")
+        Text("Use a different app server")
           .appFont(AppTextRole.body)
       }
     }
@@ -337,18 +350,20 @@ struct AdvancedSettingsView: View {
       CatbirdNotice(
         tone: .warning,
         title: "Change these only if you know the server",
-        message: "Feed servers can show different views of Bluesky, and some features may not work with every one. If content stops loading, choose Reset to Bluesky.")
+        message: "App servers can show different views of Bluesky, and some features may not work with every one. If content stops loading, choose Reset to Bluesky.")
     }
   }
 
   private var appViewDescription: String {
     switch selectedAppViewOption {
     case .blueskyPBC:
-      return String(localized: "The official feed server, run by Bluesky PBC.", comment: "AppView provider description.")
+      return String(localized: "The official app server, run by Bluesky PBC.", comment: "App server provider description.")
     case .blacksky:
-      return String(localized: "A feed server with its own moderation, run by Blacksky Algorithms Inc.", comment: "AppView provider description.")
+      return String(localized: "An app server with its own moderation, run by Blacksky Algorithms Inc.", comment: "App server provider description.")
+    case .eurosky:
+      return String(localized: "An independent, EU-hosted app server run by Eurosky.", comment: "App server provider description.")
     case .custom:
-      return String(localized: "Use a feed server you enter yourself. It provides your timeline, profiles, and search.", comment: "Feed server description.")
+      return String(localized: "Use an app server you enter yourself. It provides your timeline, profiles, and search.", comment: "Custom app server description.")
     }
   }
   
@@ -381,16 +396,9 @@ struct AdvancedSettingsView: View {
       guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
 
       // Determine AppView option
-      if account.bskyAppViewDID == "did:web:api.bsky.app#bsky_appview" {
-        selectedAppViewOption = .blueskyPBC
-        customAppViewDID = ""
-      } else if account.bskyAppViewDID == "did:web:api.blacksky.community#bsky_appview" {
-        selectedAppViewOption = .blacksky
-        customAppViewDID = ""
-      } else {
-        selectedAppViewOption = .custom
-        customAppViewDID = account.bskyAppViewDID
-      }
+      let resolvedAppView = AppViewOption.resolve(did: account.bskyAppViewDID)
+      selectedAppViewOption = resolvedAppView.option
+      customAppViewDID = resolvedAppView.customDID
       
       // Determine Chat option
       if account.bskyChatDID == "did:web:api.bsky.chat#bsky_chat" {
@@ -458,7 +466,7 @@ struct AdvancedSettingsView: View {
       error = NSError(
         domain: "AdvancedSettings",
         code: -2,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid feed server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom AppView DID.")]
+        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid app server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom AppView DID.")]
       )
       return false
     }

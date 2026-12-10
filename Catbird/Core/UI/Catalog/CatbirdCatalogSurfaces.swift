@@ -256,6 +256,7 @@ struct CatalogProfileSurface: View {
   @State private var followState: FollowButtonState = .following
   @State private var isSubscribed = false
   @State private var selectedTab = 0
+  @State private var showSimilarProfiles = UserDefaults.standard.bool(forKey: "CatbirdCatalogSimilarProfiles")
 
   var body: some View {
     let profile = PreviewFixtures.profileReal ?? PreviewFixtures.profileBot
@@ -265,6 +266,16 @@ struct CatalogProfileSurface: View {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.lg) {
           headerCard(profile: profile)
+          if showSimilarProfiles, followState == .following,
+             let actors = PreviewFixtures.suggestions?.actors, !actors.isEmpty {
+            InlineSuggestedFollowsCard(
+              actorHandle: profile?.handle.description ?? "catbird.blue",
+              suggestions: actors,
+              path: $path,
+              onSeeAll: {},
+              onDismiss: { showSimilarProfiles = false }
+            )
+          }
           tabStrip
 
           ForEach(posts, id: \.post.cid) { item in

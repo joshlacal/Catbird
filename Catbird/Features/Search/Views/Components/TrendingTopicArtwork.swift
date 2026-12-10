@@ -1,5 +1,4 @@
 import Nuke
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -122,34 +121,85 @@ struct TrendingTopicArtworkPresentation: View {
   }
 }
 
-/// Resolves only the current moderated request. Resolved stills survive row recreation;
-/// a cache miss uses the same shared Nuke pipeline and ordinary disappearance cancellation.
+/// Resolves only the current moderated request. Resolved stills survive tab switches,
+/// navigation push/pop, and row recreation with zero blank frames: memory-retained stills
+/// paint synchronously on frame 0 without `LazyImage`'s `onAppear` reset flash, while true
+/// cache misses load once through the shared Nuke pipeline and retain for the preview TTL.
 private struct TrendingTopicImage<Content: View>: View {
+  private struct LoadKey: Equatable {
+    let identity: TrendingTopicImageRequests.Identity
+    let revision: Int
+    let viewerDID: String
+  }
+
+  private struct LoadedStill {
+    let key: LoadKey
+    let image: Nuke.PlatformImage
+  }
+
   @Environment(AppState.self) private var appState
   let request: ImageRequest
   @ViewBuilder let content: (Image) -> Content
+  @State private var loaded: LoadedStill?
 
   var body: some View {
     let store = appState.trendingTopicMediaStore
     let revision = store.revision
     let viewerDID = appState.userDID
-    if !appState.isAccountSwitchSuspended {
-      if let image = store.image(for: request) {
-        content(Image(platformImage: image))
-          .onAppear { retain(image, store: store, revision: revision, viewerDID: viewerDID) }
+    let identity = TrendingTopicImageRequests.identity(request)
+    let key = LoadKey(identity: identity, revision: revision, viewerDID: viewerDID)
+    let displayImage: Nuke.PlatformImage? = resolvedImage(
+      store: store,
+      key: key
+    )
+
+    Group {
+      if let displayImage {
+        content(Image(platformImage: displayImage))
       } else {
-        LazyImage(request: request) { state in
-          if let image = state.image { content(image) }
-        }
-        .pipeline(ImageLoadingManager.shared.pipeline)
-        .onCompletion { result in
-          guard case .success(let response) = result, !response.container.isPreview,
-                TrendingTopicImageRequests.identity(response.request) == TrendingTopicImageRequests.identity(request) else { return }
-          retain(response.container.image, store: store, revision: revision, viewerDID: viewerDID)
-        }
-        .id(TrendingTopicImageRequests.identity(request))
+        Color.clear
       }
     }
+    .task(id: key) {
+      guard !appState.isAccountSwitchSuspended else { return }
+      if let existing = store.image(for: request) {
+        if loaded?.key != key {
+          loaded = LoadedStill(key: key, image: existing)
+        }
+        retain(existing, store: store, revision: revision, viewerDID: viewerDID)
+        return
+      }
+      if let loaded, loaded.key == key {
+        retain(loaded.image, store: store, revision: revision, viewerDID: viewerDID)
+        return
+      }
+      do {
+        let response = try await ImageLoadingManager.shared.pipeline.imageTask(with: request).response
+        guard !Task.isCancelled, !response.container.isPreview,
+              TrendingTopicImageRequests.identity(response.request) == identity else { return }
+        guard !appState.isAccountSwitchSuspended,
+              appState.userDID == viewerDID,
+              store.revision == revision else { return }
+        loaded = LoadedStill(key: key, image: response.image)
+        retain(response.image, store: store, revision: revision, viewerDID: viewerDID)
+      } catch {
+        // Failed thumbnails stay empty without breaking topic row layout.
+      }
+    }
+  }
+
+  private func resolvedImage(
+    store: TrendingTopicMediaStore,
+    key: LoadKey
+  ) -> Nuke.PlatformImage? {
+    guard !appState.isAccountSwitchSuspended else { return nil }
+    if let cached = store.image(for: request) {
+      return cached
+    }
+    if let loaded, loaded.key == key {
+      return loaded.image
+    }
+    return nil
   }
 
   private func retain(_ image: Nuke.PlatformImage, store: TrendingTopicMediaStore, revision: Int, viewerDID: String) {

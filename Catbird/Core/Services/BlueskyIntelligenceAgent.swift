@@ -328,6 +328,7 @@ actor BlueskyIntelligenceAgent {
                             throw CopilotCloudUnavailableError(reason: CopilotCloudAvailability.operatingSystemRequirement)
                         }
                         var didAutoRetryOnDeviceThisTurn = false
+                        let cloudDeltaTracker = TurnDeltaTracker()
                         do {
                             try await runCloudTurn(
                                 client: client,
@@ -340,6 +341,7 @@ actor BlueskyIntelligenceAgent {
                                 imageAuthorization: imageAuthorization,
                                 filtersSnapshot: filtersSnapshot,
                                 continuation: continuation,
+                                deltaTracker: cloudDeltaTracker,
                                 generation: generation
                             )
                         } catch {
@@ -366,6 +368,10 @@ actor BlueskyIntelligenceAgent {
                                     fallbackLocalModel = prepared
                                 }
                                 try turnGeneration.check(generation)
+                                let carryover = await cloudDeltaTracker.buildFallbackCarryover()
+                                logger.info(
+                                    "PCC safety filter triggered (midStream=\(carryover.hadEmittedDelta, privacy: .public), carriedEvidence=\(carryover.evidence.count, privacy: .public)); retrying on device"
+                                )
                                 continuation.yield(.responseReset)
                                 continuation.yield(.route(.onDevice))
                                 let fallbackActivityID = UUID()
@@ -384,7 +390,8 @@ actor BlueskyIntelligenceAgent {
                                         filtersSnapshot: filtersSnapshot,
                                         continuation: continuation,
                                         generation: generation,
-                                        fallbackActivityID: fallbackActivityID
+                                        fallbackActivityID: fallbackActivityID,
+                                        fallbackCarryover: carryover
                                     )
                                 } catch {
                                     if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
@@ -468,6 +475,7 @@ actor BlueskyIntelligenceAgent {
         imageAuthorization: CopilotImageAuthorization,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+        deltaTracker: TurnDeltaTracker,
         generation: UInt64
     ) async throws {
         if let injectedCloudRuntime = turnHooks?.cloudRuntime {
@@ -487,7 +495,7 @@ actor BlueskyIntelligenceAgent {
                 imageAuthorization: imageAuthorization,
                 filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
-                deltaTracker: TurnDeltaTracker(),
+                deltaTracker: deltaTracker,
                 generation: generation
             )
             return
@@ -518,7 +526,7 @@ actor BlueskyIntelligenceAgent {
                 imageAuthorization: imageAuthorization,
                 filtersSnapshot: filtersSnapshot,
                 continuation: continuation,
-                deltaTracker: TurnDeltaTracker(),
+                deltaTracker: deltaTracker,
                 generation: generation
             )
         } catch {
@@ -576,6 +584,7 @@ actor BlueskyIntelligenceAgent {
         let entityRegistry = AskCatbirdEntityRegistry(postRefs: postRefs)
         entityRegistry.seed(from: context)
         entityRegistry.seed(fromHistory: history)
+        await deltaTracker.attach(sourceCollector: sourceCollector, entityRegistry: entityRegistry, postRefs: postRefs)
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
@@ -805,7 +814,8 @@ actor BlueskyIntelligenceAgent {
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         generation: UInt64,
-        fallbackActivityID: UUID? = nil
+        fallbackActivityID: UUID? = nil,
+        fallbackCarryover: PCCFallbackCarryover? = nil
     ) async throws {
         try turnGeneration.check(generation)
         let localContextSize = model?.contextSize
@@ -817,13 +827,36 @@ actor BlueskyIntelligenceAgent {
             route: .onDevice,
             contextSize: localContextSize
         )
+        let effectivePrompt: String
+        if let fallbackCarryover {
+            effectivePrompt = Self.makeSafetyFallbackPrompt(
+                originalPrompt: prompt,
+                context: context,
+                hasCarryoverEvidence: !fallbackCarryover.evidence.isEmpty,
+                hadMidStreamBlock: fallbackCarryover.hadEmittedDelta
+            )
+        } else {
+            effectivePrompt = prompt
+        }
         let budget = AskCatbirdToolPolicy.Budget(route: .onDevice, contextSize: localContextSize)
-        let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
+        let linkRegistry = AskCatbirdLinkRegistry(seedText: [effectivePrompt, Self.formatContextualPrompt(context: context, history: history, prompt: effectivePrompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
         let postRefs = AskCatbirdPostRefs()
         let entityRegistry = AskCatbirdEntityRegistry(postRefs: postRefs)
         entityRegistry.seed(from: context)
         entityRegistry.seed(fromHistory: history)
+        if let fallbackCarryover {
+            entityRegistry.seed(entities: fallbackCarryover.entities)
+            for source in fallbackCarryover.sources {
+                await sourceCollector.add(label: source.label, uri: source.uri)
+            }
+            for evidence in fallbackCarryover.evidence {
+                await sourceCollector.recordEvidence(evidence)
+                for source in evidence.sources {
+                    await sourceCollector.add(label: source.label, uri: source.uri)
+                }
+            }
+        }
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
@@ -844,7 +877,7 @@ actor BlueskyIntelligenceAgent {
                 return text.utf8.count
             }
         )
-        let retrievedEvidence: [CopilotEvidence]
+        let freshEvidence: [CopilotEvidence]
         if let turnHooks {
             if let onToolContext = turnHooks.onToolContext {
                 try await onToolContext(toolContext)
@@ -852,15 +885,23 @@ actor BlueskyIntelligenceAgent {
             }
             let material = try await turnHooks.read(client, context)
             try turnGeneration.check(generation)
-            retrievedEvidence = material.evidence
+            freshEvidence = material.evidence
             for evidence in material.evidence {
                 await sourceCollector.recordEvidence(evidence)
                 for source in evidence.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
             }
             if let proposal = material.proposal { _ = await proposalSink.record(proposal) }
+        } else if let fallbackCarryover, !fallbackCarryover.evidence.isEmpty {
+            // PCC already gathered turn evidence; avoid spending the smaller 4K read budget
+            // re-fetching identical thread/list/starter-pack context.
+            freshEvidence = []
         } else {
-            retrievedEvidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
+            freshEvidence = try await prepareTurnEvidence(context: context, plan: plan, prompt: prompt, tools: toolContext)
         }
+        let retrievedEvidence = Self.mergeCarryoverEvidence(
+            carryover: fallbackCarryover?.evidence ?? [],
+            fresh: freshEvidence
+        )
         try turnGeneration.check(generation)
         let runtime: CopilotTurnRuntime
         if let turnHooks {
@@ -946,7 +987,7 @@ actor BlueskyIntelligenceAgent {
             func input(_ content: CopilotPromptContent, _ images: CopilotPreparedImages) -> CopilotTurnInput {
                 let evidence = content.evidence + (images.evidence.map { [$0] } ?? [])
                 let text = Self.formatContextualPrompt(
-                    context: content.context, history: content.history, prompt: prompt, evidence: evidence
+                    context: content.context, history: content.history, prompt: effectivePrompt, evidence: evidence
                 )
                 let inputKey = "\(images.attachmentKey)|\(text)"
                 if let existing = countedInputs[inputKey] { return existing }
@@ -995,7 +1036,7 @@ actor BlueskyIntelligenceAgent {
             trim = CopilotContextTrim(removedTurnCount: selection.removedTurnCount)
             let evidence = retrievedEvidence + (preparedImages.evidence.map { [$0] } ?? [])
             fullInput = CopilotTurnInput(
-                text: Self.formatContextualPrompt(context: context, history: retainedTurns, prompt: prompt, evidence: evidence),
+                text: Self.formatContextualPrompt(context: context, history: retainedTurns, prompt: effectivePrompt, evidence: evidence),
                 images: [],
                 selectedImageIDs: [],
                 hasRemoteImages: false
@@ -1083,7 +1124,7 @@ actor BlueskyIntelligenceAgent {
             guard !step.delta.isEmpty else { return }
             fullEmittedText.append(step.delta)
             continuation.yield(.textDelta(step.delta))
-            await deltaTracker?.markDeltaEmitted()
+            await deltaTracker?.recordDelta(step.delta)
         }
         for try await latestContent in stream {
             try await validateImageAccess()
@@ -1285,6 +1326,70 @@ actor BlueskyIntelligenceAgent {
         evidence: [CopilotEvidence] = []
     ) -> String {
         CopilotPrompt.format(context: context, history: history, prompt: prompt, evidence: evidence)
+    }
+
+    /// Builds a structured, neutral synthesis prompt for an automatic on-device retry after
+    /// Private Cloud Compute hits a safety filter, preventing bare 1–3 word search terms
+    /// (such as "Rubio") from triggering raw quote dumps on the 4K on-device 3B model.
+    static func makeSafetyFallbackPrompt(
+        originalPrompt: String,
+        context: CopilotContext,
+        hasCarryoverEvidence: Bool,
+        hadMidStreamBlock: Bool
+    ) -> String {
+        let trimmed = originalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return originalPrompt }
+
+        let words = trimmed.split(whereSeparator: \.isWhitespace)
+        let hasQuestionOrVerb = trimmed.contains("?") || trimmed.lowercased().range(
+            of: #"^(?:what|who|why|how|when|where|summarize|summarise|explain|compare|check|fact[- ]?check|find|search|tell|show|list|draft|write|mute|unmute|follow|unfollow|block|hide|collapse|create)\b"#,
+            options: .regularExpression
+        ) != nil
+        let isBareTopicalQuery = words.count <= 4 && !hasQuestionOrVerb
+
+        var notes: [String] = []
+        if hasCarryoverEvidence {
+            notes.append("Use the Bluesky search and profile evidence already supplied in the source bundle first; only call a read tool if essential context is still missing.")
+        }
+        if hadMidStreamBlock {
+            notes.append("Write a complete, standalone answer from the start—do not assume the reader saw any partial output.")
+        }
+        notes.append("Synthesize the main themes and viewpoints in your own neutral words (2–4 concise sentences or brief bullets). Never dump raw quotes or list posts verbatim.")
+
+        if isBareTopicalQuery {
+            let subject: String
+            if case .search(let query) = context, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                subject = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                subject = trimmed
+            }
+            return """
+            Summarize what people on Bluesky are currently saying about "\(subject)" and who the key accounts or viewpoints are.
+            \(notes.joined(separator: " "))
+            """
+        }
+
+        return """
+        \(trimmed)
+
+        \(notes.joined(separator: " "))
+        """
+    }
+
+    private static func mergeCarryoverEvidence(
+        carryover: [CopilotEvidence],
+        fresh: [CopilotEvidence]
+    ) -> [CopilotEvidence] {
+        guard !carryover.isEmpty else { return fresh }
+        var merged: [CopilotEvidence] = []
+        var seenKeys = Set<String>()
+        for item in carryover + fresh {
+            let key = "\(item.origin)|\(item.text)"
+            if seenKeys.insert(key).inserted {
+                merged.append(item)
+            }
+        }
+        return merged
     }
 
     // MARK: - Ambient Single-Shot Writing Tools & Thread Digest (Wave 4)
@@ -2374,11 +2479,77 @@ private struct FormattedThreadPost {
     let isMain: Bool
 }
 @available(iOS 26.0, macOS 26.0, *)
+struct PCCFallbackCarryover: Sendable {
+    let hadEmittedDelta: Bool
+    let partialTextPrefix: String
+    let evidence: [CopilotEvidence]
+    let sources: [CopilotSource]
+    let entities: [CopilotEntity]
+}
+
+@available(iOS 26.0, macOS 26.0, *)
 private actor TurnDeltaTracker {
+    private static let maxCarryoverEvidenceItems = 3
+    private static let maxCarryoverEvidenceCharacters = 900
+    private static let maxCarryoverSources = 12
+
     private(set) var hasEmittedDelta = false
+    private(set) var emittedTextPrefix = ""
+    private var sourceCollector: TurnSourceCollector?
+    private var entityRegistry: AskCatbirdEntityRegistry?
+    private var postRefs: AskCatbirdPostRefs?
+
+    func attach(
+        sourceCollector: TurnSourceCollector,
+        entityRegistry: AskCatbirdEntityRegistry,
+        postRefs: AskCatbirdPostRefs
+    ) {
+        self.sourceCollector = sourceCollector
+        self.entityRegistry = entityRegistry
+        self.postRefs = postRefs
+    }
 
     func markDeltaEmitted() {
         hasEmittedDelta = true
+    }
+
+    func recordDelta(_ delta: String) {
+        hasEmittedDelta = true
+        if emittedTextPrefix.count < 400 {
+            let remaining = 400 - emittedTextPrefix.count
+            emittedTextPrefix.append(contentsOf: delta.prefix(remaining))
+        }
+    }
+
+    func buildFallbackCarryover() async -> PCCFallbackCarryover {
+        let rawEvidence = await sourceCollector?.allEvidence() ?? []
+        let rawSources = await sourceCollector?.allSources() ?? []
+        let entities = entityRegistry?.allEntities() ?? []
+
+        // Keep up to the 3 most relevant PCC evidence entries, expanded to canonical URIs
+        // and bounded/sanitized for the 4K on-device context window.
+        let nonEmpty = rawEvidence.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let selectedEvidence = Array(nonEmpty.suffix(Self.maxCarryoverEvidenceItems)).map { item -> CopilotEvidence in
+            let expanded = entityRegistry?.expandJSON(item.text) ?? postRefs?.expandJSON(item.text) ?? item.text
+            let cleaned = AskCatbirdSearchPostFilter.sanitizeForModelSafety(
+                expanded,
+                maxLength: Self.maxCarryoverEvidenceCharacters
+            )
+            return CopilotEvidence(
+                origin: item.origin,
+                text: cleaned,
+                sources: item.sources,
+                wasTruncated: item.wasTruncated || cleaned.count < expanded.count
+            )
+        }
+
+        return PCCFallbackCarryover(
+            hadEmittedDelta: hasEmittedDelta,
+            partialTextPrefix: emittedTextPrefix,
+            evidence: selectedEvidence,
+            sources: Array(rawSources.prefix(Self.maxCarryoverSources)),
+            entities: entities
+        )
     }
 }
 
@@ -3068,6 +3239,7 @@ private struct PostSearchTool: Tool {
     private func fetchOutcome(arguments: Arguments) async throws -> ToolContext.ToolReadOutcome {
         let ceiling = context.maximumResultTokens >= 1024 ? 10 : 5
         let limit = min(max(arguments.limit ?? ceiling, 1), ceiling)
+        let fetchLimit = min(limit * 2, 20)
         let author = arguments.author.flatMap { $0.isEmpty ? nil : try? AskCatbirdIdentifiers.actor($0) }
         let domain = arguments.domain?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let params = AppBskyFeedSearchPosts.Parameters(
@@ -3075,13 +3247,26 @@ private struct PostSearchTool: Tool {
             sort: arguments.sort == "latest" ? "latest" : "top",
             author: author,
             domain: domain?.isEmpty == false ? domain : nil,
-            limit: limit
+            limit: fetchLimit
         )
         let (code, output) = try await context.client.app.bsky.feed.searchPosts(input: params)
         guard (200 ... 299).contains(code), let posts = output?.posts, !posts.isEmpty else {
             throw BlueskyAgentError.emptyResult("post search")
         }
-        let slice = Array(posts.prefix(limit))
+        let filtered = AskCatbirdSearchPostFilter.filterVisibleSearchPosts(posts, limit: limit)
+        guard !filtered.posts.isEmpty else {
+            let emptyPayload = AskCatbirdPersonalToolSupport.sourceJSONObject([
+                "posts": [],
+                "filteredCount": filtered.filteredCount,
+                "coverage": "No visible posts matched this search after applying mute and safety filters."
+            ])
+            return ToolContext.ToolReadOutcome(
+                emptyPayload,
+                completedLabel: "No visible posts found",
+                itemCount: 0
+            )
+        }
+        let slice = filtered.posts
         for post in slice {
             _ = context.entityRegistry?.register(post: post)
             await context.recordSource(
@@ -3092,7 +3277,7 @@ private struct PostSearchTool: Tool {
 
         let count = slice.count
         return ToolContext.ToolReadOutcome(
-            AskCatbirdToolPostFormatter.list(slice, refs: context.postRefs),
+            AskCatbirdToolPostFormatter.list(slice, refs: context.postRefs, sanitizeSensitiveLanguage: true),
             completedLabel: "Found \(count) \(count == 1 ? "post" : "posts")",
             itemCount: count
         )
@@ -3316,9 +3501,16 @@ struct ProposeActionTool: Tool {
 
         // Row 3 or `.contextOnly`: ignore any targetRef / secondaryTargetRef and bind strictly to attached context.
         if targetScope == .contextOnly || Self.strictlyContextOnlyActions.contains(action) {
+            let effectivePayload: String?
+            if action == "createSmartFilter" {
+                let candidate = arguments.payload?.trimmingCharacters(in: .whitespacesAndNewlines)
+                effectivePayload = (candidate?.isEmpty == false) ? candidate : userPrompt
+            } else {
+                effectivePayload = arguments.payload
+            }
             guard let proposal = try? CopilotProposalCoordinator.proposal(
                 action: action,
-                payload: arguments.payload,
+                payload: effectivePayload,
                 context: context,
                 accountDID: accountDID
             ) else {
@@ -3406,7 +3598,8 @@ struct ProposeActionTool: Tool {
         }
 
         if action == "createSmartFilter" {
-            guard smartFiltersEnabled, let rawText = trimmedPayload, !rawText.isEmpty else { return nil }
+            let fallbackText = trimmedPayload?.isEmpty == false ? trimmedPayload : userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard smartFiltersEnabled, let rawText = fallbackText, !rawText.isEmpty else { return nil }
             var targetActorDID = accountDID
             var info: CopilotProposalTargetInfo?
             if let ref = arguments.targetRef?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
@@ -3671,6 +3864,21 @@ struct ProposeActionTool: Tool {
                 return CopilotProposalTargetInfo(targetID: uri, displayName: name, origin: .attachedContext)
             }
             return CopilotProposalTargetInfo(targetID: uri, displayName: "Feed", origin: .attachedContext)
+
+        case .createSmartFilter(let rule):
+            if let entity = entityRegistry?.entity(forID: rule.targetActorDID) {
+                return makeTargetInfo(entity: entity, origin: .attachedContext)
+            }
+            if case .profile(let profileDID, let handle, let name) = context, profileDID == rule.targetActorDID {
+                return CopilotProposalTargetInfo(
+                    targetID: profileDID,
+                    displayName: name ?? "@\(handle)",
+                    subtitle: "@\(handle)",
+                    authorDID: profileDID,
+                    origin: .attachedContext
+                )
+            }
+            return nil
 
         default:
             return nil

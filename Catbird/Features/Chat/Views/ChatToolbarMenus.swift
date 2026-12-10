@@ -264,7 +264,7 @@ struct MessageRequestsButton: View {
     } label: {
       ZStack {
         Image(systemName: "tray")
-          .appFont(AppTextRole.body)
+          .catbirdSymbol(.compact)
         
         if requestsCount > 0 {
           // Badge for total requests count

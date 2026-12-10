@@ -80,4 +80,60 @@ struct TabBarClearanceTests {
     )
     #expect(correction == (window.maxY - homeIndicator) - tabBar.minY)
   }
+
+  #if os(iOS)
+  @Test("ScrollReturnPill matches compose FAB bottom inset across normal, inflated, and ignored safe areas")
+  @MainActor
+  func scrollReturnPillMatchesFABTabBarClearance() {
+    let expectedTabBarOcclusion = window.maxY - tabBar.minY
+
+    // Normal safe area matching tab bar
+    #expect(
+      ScrollReturnPillHost.resolvedBottomInset(
+        parentBounds: window,
+        parentSafeAreaBottom: expectedTabBarOcclusion,
+        tabBarFrameInParent: tabBar,
+        windowSafeAreaBottom: homeIndicator
+      ) == expectedTabBarOcclusion
+    )
+
+    // iOS 26 inflated double-counted tab bar safe area clamps down to the tab bar edge
+    #expect(
+      ScrollReturnPillHost.resolvedBottomInset(
+        parentBounds: window,
+        parentSafeAreaBottom: expectedTabBarOcclusion + 49,
+        tabBarFrameInParent: tabBar,
+        windowSafeAreaBottom: homeIndicator
+      ) == expectedTabBarOcclusion
+    )
+
+    // Feed host with .ignoresSafeArea() (safeAreaBottom == 0 or homeIndicator) lifts to the tab bar edge
+    #expect(
+      ScrollReturnPillHost.resolvedBottomInset(
+        parentBounds: window,
+        parentSafeAreaBottom: 0,
+        tabBarFrameInParent: tabBar,
+        windowSafeAreaBottom: homeIndicator
+      ) == expectedTabBarOcclusion
+    )
+    #expect(
+      ScrollReturnPillHost.resolvedBottomInset(
+        parentBounds: window,
+        parentSafeAreaBottom: homeIndicator,
+        tabBarFrameInParent: tabBar,
+        windowSafeAreaBottom: homeIndicator
+      ) == expectedTabBarOcclusion
+    )
+
+    // No bottom tab bar (e.g. iPad top bar or pushed screen) falls back to safe area
+    #expect(
+      ScrollReturnPillHost.resolvedBottomInset(
+        parentBounds: window,
+        parentSafeAreaBottom: homeIndicator,
+        tabBarFrameInParent: nil,
+        windowSafeAreaBottom: homeIndicator
+      ) == homeIndicator
+    )
+  }
+  #endif
 }

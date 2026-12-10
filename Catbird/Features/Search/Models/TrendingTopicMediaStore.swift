@@ -32,7 +32,17 @@ final class TrendingTopicMediaStore {
   @ObservationIgnored private var slots: [String: TopicPreviewSlot] = [:]
   @ObservationIgnored private var selections: [String: Selection] = [:]
   @ObservationIgnored private var cachedPreparedMutedWords: (source: [MutedWord], prepared: TrendingTopicPreviewPolicy.PreparedMutedWords)?
-  @ObservationIgnored private var retainedImages = TopicPreviewImageRetention<TrendingTopicImageRequests.Identity, Nuke.PlatformImage>()
+  /// How long resolved trending thumbnails remain retained in account memory, matching
+  /// the 15-minute feed-preview entry lifetime so returning to Search never flashes or reloads.
+  static let retainedImageLifetime: TimeInterval = 900
+  static let retainedImageCountLimit = 96
+  static let retainedImageCostLimit = 12 * 1024 * 1024
+
+  @ObservationIgnored private var retainedImages = TopicPreviewImageRetention<TrendingTopicImageRequests.Identity, Nuke.PlatformImage>(
+    countLimit: TrendingTopicMediaStore.retainedImageCountLimit,
+    costLimit: TrendingTopicMediaStore.retainedImageCostLimit,
+    lifetime: TrendingTopicMediaStore.retainedImageLifetime
+  )
   @ObservationIgnored private var entryGeneration = 0
   private(set) var revision = 0
   /// Subscribed labelers' definitions, keyed by the labeler set they were loaded for.
@@ -334,6 +344,11 @@ final class TrendingTopicMediaStore {
     return built
   }
 
+  func hasFreshEntry(for key: String, now: Date = Date()) -> Bool {
+    guard let entry = entries[key] else { return false }
+    return entry.expiresAt > now
+  }
+
   func cachedSelection(key: String, token: TopicPreviewContextToken) -> TrendingTopicPreview? {
     guard let entry = entries[key],
           let selection = selections[key],
@@ -391,6 +406,17 @@ final class TrendingTopicMediaStore {
     let additions = imageOwnership.append(requests, owner: owner,
       identity: TrendingTopicImageRequests.identity)
     imagePrefetcher.startPrefetching(with: additions)
+    // Promote any thumbnails already decoded in Nuke's shared memory cache into account-owned
+    // retention so browsing other feeds cannot evict Search's trending cards.
+    for request in requests {
+      let id = TrendingTopicImageRequests.identity(request)
+      if retainedImages.value(for: id) == nil,
+         let container = ImageLoadingManager.shared.pipeline.cache[request],
+         !container.isPreview,
+         let still = staticImage(container.image) {
+        retainedImages.insert(still.image, for: id, cost: still.cost)
+      }
+    }
   }
 
   /// Called only for requests selected by the current moderated artwork, never to select media.
@@ -530,9 +556,17 @@ extension AppState {
           let client = atProtoClient, let uri = TrendingTopicPreviewPolicy.feedURI(for: link) else { return }
     let labelers = topicPreviewLabelers
     let viewerDID = userDID
+    let cacheKey = labelers + "|" + link
+    if trendingTopicMediaStore.labelDefinitions(for: labelers) != nil,
+       trendingTopicMediaStore.hasFreshEntry(for: cacheKey) {
+      return
+    }
     await loadTopicPreviewLabelDefinitions(client: client)
+    if trendingTopicMediaStore.hasFreshEntry(for: cacheKey) {
+      return
+    }
     await withTopicPreviewAccountOperation {
-      await trendingTopicMediaStore.load(key: labelers + "|" + link, hydrate: { posts in
+      await trendingTopicMediaStore.load(key: cacheKey, hydrate: { posts in
         let uris = TrendingTopicPreviewPolicy.quotedPostURIs(in: posts)
         guard !uris.isEmpty, self.trendingTopicMediaStore.isActive, !Task.isCancelled, !self.isAccountSwitchSuspended,
               self.userDID == viewerDID, self.topicPreviewLabelers == labelers,

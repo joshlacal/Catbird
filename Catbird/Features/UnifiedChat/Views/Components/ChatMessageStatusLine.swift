@@ -82,29 +82,51 @@ struct ChatMessageStatusLine: View {
       .foregroundStyle(catbirdTheme.text(.secondary))
   }
 
-  private func failed(reason: String) -> some View {
-    HStack(spacing: Space.xs) {
-      HStack(spacing: Space.xs) {
-        Image(systemName: "exclamationmark.circle.fill")
-        Text("Not delivered", comment: "Status under an outgoing chat message that failed to send.")
-      }
-      .appFont(AppTextRole.caption2)
-      .foregroundStyle(catbirdTheme.semantic(.danger))
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text(
-        "Message failed to send: \(reason)",
-        comment: "VoiceOver label for a chat message that failed to send. %@ is the reason."
-      ))
+  private func showsDetailLine(for reason: String) -> Bool {
+    let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    let lower = trimmed.lowercased()
+    return lower != "not delivered"
+      && lower != "failed to send"
+      && lower != "failed to send message"
+      && lower != "send failed"
+  }
 
-      if let onRetry {
-        Button(action: onRetry) {
-          Text("Retry", comment: "Button that sends a failed chat message again.")
+  private func failed(reason: String) -> some View {
+    VStack(alignment: .trailing, spacing: Space.hairline) {
+      HStack(spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
+          Image(systemName: "exclamationmark.circle.fill")
+          Text("Not delivered", comment: "Status under an outgoing chat message that failed to send.")
         }
-        .buttonStyle(.catbird(.quiet, size: .sm))
-        .accessibilityHint(Text(
-          "Sends this message again",
-          comment: "VoiceOver hint for the Retry button under a failed chat message."
+        .appFont(AppTextRole.caption2)
+        .foregroundStyle(catbirdTheme.semantic(.danger))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(
+          "Message failed to send: \(reason)",
+          comment: "VoiceOver label for a chat message that failed to send. %@ is the reason."
         ))
+
+        if let onRetry {
+          Button(action: onRetry) {
+            Text("Retry", comment: "Button that sends a failed chat message again.")
+          }
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityHint(Text(
+            "Sends this message again",
+            comment: "VoiceOver hint for the Retry button under a failed chat message."
+          ))
+        }
+      }
+
+      if showsDetailLine(for: reason) {
+        Text(verbatim: reason)
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .multilineTextAlignment(.trailing)
+          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(true)
       }
     }
   }

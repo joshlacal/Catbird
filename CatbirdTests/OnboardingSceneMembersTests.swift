@@ -392,4 +392,189 @@ extension OnboardingIntelligenceTests {
       #expect(!liveVM.paceSubtitle(for: option).contains("accounts"))
     }
   }
+
+  @Test("Developer communities exclude Apple beat journalists while keeping iOS/Swift developers")
+  @MainActor
+  func practitionerCommunityExcludesJournalistAndReplacesInLineup() throws {
+    let devCommunity = try Self.makeCommunity(
+      id: 901,
+      title: "iOS and Swift Developers",
+      sceneSlug: "ios_swift_devs",
+      category: "software_ai_tech"
+    )
+    let mediaCommunity = try Self.makeCommunity(
+      id: 902,
+      title: "Apple News & Tech Journalism",
+      sceneSlug: "apple_news",
+      category: "news_civics_history"
+    )
+
+    let journalist = HydratedRecommendedProfile(
+      did: "did:plc:markgurman",
+      handle: "markgurman.bsky.social",
+      displayName: "Mark Gurman",
+      bio: "Chief Correspondent at Bloomberg News covering Apple, iOS, macOS, and iPhone. DM for tips."
+    )
+    let swiftDev = HydratedRecommendedProfile(
+      did: "did:plc:swiftdev1",
+      handle: "alice.swift.dev",
+      displayName: "Alice",
+      bio: "Indie iOS & SwiftUI developer building apps on the App Store."
+    )
+    let devWithNewsletter = HydratedRecommendedProfile(
+      did: "did:plc:swiftdev2",
+      handle: "bob.ios.dev",
+      displayName: "Bob",
+      bio: "Staff iOS engineer & SwiftUI builder. Writing a weekly Swift newsletter."
+    )
+    let benchDev = HydratedRecommendedProfile(
+      did: "did:plc:swiftbench",
+      handle: "carol.xcode.dev",
+      displayName: "Carol",
+      bio: "macOS and Swift developer maintaining open-source SwiftPM libraries."
+    )
+
+    let scoopPost = "Scoop: People familiar with the matter say Apple is planning to unveil a redesigned iPad."
+    let devPost = "Shipped a SwiftUI navigation fix in TestFlight and opened a pull request."
+
+    let journalistInDev = CommunityMemberRelevanceClassifier.assess(
+      profile: journalist,
+      in: devCommunity,
+      samplePostTexts: [scoopPost]
+    )
+    #expect(journalistInDev.archetype == .practitionerBuilder)
+    #expect(journalistInDev.classification == .commentatorOrJournalist)
+    #expect(journalistInDev.practitionerScore == 0)
+    #expect(journalistInDev.shouldExclude)
+
+    let devAssessment = CommunityMemberRelevanceClassifier.assess(
+      profile: swiftDev,
+      in: devCommunity,
+      samplePostTexts: [devPost]
+    )
+    #expect(devAssessment.classification == .practitioner)
+    #expect(!devAssessment.shouldExclude)
+
+    let newsletterDevAssessment = CommunityMemberRelevanceClassifier.assess(
+      profile: devWithNewsletter,
+      in: devCommunity
+    )
+    #expect(newsletterDevAssessment.classification == .practitioner)
+    #expect(!newsletterDevAssessment.shouldExclude)
+
+    // In a media/journalism community, the same journalist is welcomed and ranked first.
+    let journalistInMedia = CommunityMemberRelevanceClassifier.assess(
+      profile: journalist,
+      in: mediaCommunity,
+      samplePostTexts: [scoopPost]
+    )
+    #expect(journalistInMedia.archetype == .mediaCommentary)
+    #expect(!journalistInMedia.shouldExclude)
+    #expect(journalistInMedia.rankTier == 0)
+
+    // splitPeekMembers excludes the journalist from the developer community.
+    let members = try [journalist.did, swiftDev.did, devWithNewsletter.did].map { did in
+      BlueCatbirdIntelDefs.CommunityMemberRef(
+        did: try DID(didString: did),
+        role: "community_member",
+        recommendedMode: "follow_all",
+        whyPicked: "Active voice",
+        rankScoreBps: 7000,
+        repostShareBps: 1000,
+        mediaShareBps: 1500,
+        estimatedPostsPerWeek: 8
+      )
+    }
+    let profilesByDID: [String: HydratedRecommendedProfile] = [
+      journalist.did: journalist,
+      swiftDev.did: swiftDev,
+      devWithNewsletter.did: devWithNewsletter,
+      benchDev.did: benchDev
+    ]
+    let sections = SceneOnboardingViewModel.splitPeekMembers(
+      members,
+      lineupCount: 2,
+      profilesByDID: profilesByDID,
+      community: devCommunity,
+      postsByAuthorDID: [journalist.did: [scoopPost], swiftDev.did: [devPost]]
+    )
+    #expect(!sections.lineup.contains { $0.did.didString() == journalist.did })
+    #expect(!sections.more.contains { $0.did.didString() == journalist.did })
+    #expect(sections.lineup.map { $0.did.didString() } == [swiftDev.did, devWithNewsletter.did])
+
+    // assembleLineup replaces the mismatched journalist pick with the practitioner bench account.
+    let follows = [
+      BlueCatbirdOnboardingDefs.RecommendedFollow(
+        did: try DID(didString: journalist.did),
+        communityId: devCommunity.communityId,
+        communityTitle: devCommunity.title,
+        role: "community_member",
+        deliveryMode: "follow_all",
+        hideReposts: false,
+        whyPicked: "Frequent Apple discussion",
+        estimatedPostsPerWeek: 12
+      ),
+      BlueCatbirdOnboardingDefs.RecommendedFollow(
+        did: try DID(didString: swiftDev.did),
+        communityId: devCommunity.communityId,
+        communityTitle: devCommunity.title,
+        role: "visual_maker",
+        deliveryMode: "follow_all",
+        hideReposts: false,
+        whyPicked: "iOS builder",
+        estimatedPostsPerWeek: 6
+      )
+    ]
+    let bench = [
+      BlueCatbirdOnboardingDefs.RecommendedFollow(
+        did: try DID(didString: benchDev.did),
+        communityId: devCommunity.communityId,
+        communityTitle: devCommunity.title,
+        role: "visual_maker",
+        deliveryMode: "follow_all",
+        hideReposts: false,
+        whyPicked: "Swift maintainer",
+        estimatedPostsPerWeek: 5
+      )
+    ]
+    let assembled = SceneOnboardingViewModel.assembleLineup(
+      follows: follows,
+      bench: bench,
+      profilesByDID: profilesByDID,
+      excludedDIDs: [],
+      communitiesById: [devCommunity.communityId: devCommunity],
+      samplePostsByDID: [
+        journalist.did: HydratedSamplePost(
+          uri: "at://did:plc:markgurman/app.bsky.feed.post/1",
+          authorDID: journalist.did,
+          authorHandle: journalist.handle,
+          authorDisplayName: journalist.displayName,
+          text: scoopPost
+        )
+      ]
+    )
+    #expect(assembled.map { $0.did.didString() } == [benchDev.did, swiftDev.did])
+  }
+
+  @Test("Pace and repost filter explanations reflect active status across modes")
+  @MainActor
+  func paceAndRepostFilterExplanationsReflectActiveState() async throws {
+    let oldVM = SceneOnboardingViewModel(service: MockIntelligenceService())
+    oldVM.pace = .value_calm
+    #expect(oldVM.activePaceTitle == "Calm")
+    #expect(oldVM.activePaceExplanation.contains("~18 accounts"))
+
+    oldVM.originalsOnlyForHeavyReposters = true
+    #expect(oldVM.repostFilterStatusExplanation.contains("Active for this setup"))
+    oldVM.originalsOnlyForHeavyReposters = false
+    #expect(oldVM.repostFilterStatusExplanation.contains("Off for this setup"))
+
+    let (liveVM, _, _) = try await Self.liveViewModelWithOpenSheet(memberCount: 1)
+    liveVM.pace = .value_calm
+    liveVM.originalsOnlyForHeavyReposters = true
+    #expect(liveVM.activePaceExplanation.contains("Originals-Only"))
+
+    liveVM.originalsOnlyForHeavyReposters = false
+    #expect(liveVM.activePaceExplanation.contains("repost filter below is off"))
+  }
 }

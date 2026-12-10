@@ -672,6 +672,11 @@ enum ChatFailureMessage {
         localized: "This person’s encrypted chat isn’t reachable right now. Try again later.",
         comment: "Error when the recipient has no device ready to receive a new encrypted chat"
       )
+    case "RecipientNotReady":
+      return String(
+        localized: "Waiting for another member to join before messages can be sent.",
+        comment: "Error when sending to an encrypted chat that does not have another active member device yet"
+      )
     case "RequestPolicyDenied":
       return String(
         localized: "This person isn’t accepting encrypted chat requests from you.",
@@ -715,5 +720,18 @@ enum ChatFailureMessage {
     default:
       return nil
     }
+  }
+
+  /// Identifies the delivery service's `RecipientNotReady` refusal, returned when an
+  /// encrypted chat has no other active member leaf yet (for example, a solo group or
+  /// a group whose invited contacts haven't redeemed their invite link).
+  static func isRecipientNotReady(_ error: Error) -> Bool {
+    if case let MlsError.InvalidState(message) = error {
+      if serviceRefusalCode(in: message) == "RecipientNotReady" {
+        return true
+      }
+      return message.lowercased().contains("recipientnotready")
+    }
+    return String(describing: error).lowercased().contains("recipientnotready")
   }
 }

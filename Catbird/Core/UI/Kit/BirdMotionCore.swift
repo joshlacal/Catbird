@@ -1526,3 +1526,215 @@ struct BirdMotionCore: Sendable {
     return true
   }
 }
+
+// MARK: - Render Stage Budget & Lifecycle Policy
+
+/// Deterministic decisions emitted by `BirdSpinnerRenderBudgetPolicy` so the
+/// host registry can activate, evict, or purge RealityKit resources without
+/// coupling policy tests to a live GPU or `ARView`.
+struct BirdSpinnerStageDecision: Equatable, Sendable {
+  /// Stage IDs that now hold a live 3D rendering lease.
+  var activated: [UUID] = []
+  /// Stage IDs evicted back to static `LaunchIcon` to honor concurrency or
+  /// memory budgets.
+  var evicted: [UUID] = []
+  /// Whether `BirdSpinnerAssets` should purge its cached template/IBL tasks
+  /// (when memory pressure arrives with no active stage, or to drop idle
+  /// template retention under pressure).
+  var shouldPurgeAssetCache: Bool = false
+}
+
+/// Pure, deterministic lifecycle and memory budget controller for `BirdSpinner`.
+///
+/// Guarantees:
+/// - At most `effectiveCapacity` live 3D stages exist simultaneously (1 on
+///   compact iPhone so modal sheets like `LoginView` never contend with a
+///   covered tab's `ARView`, 2 on iPad/macOS, clamped to 1 under memory
+///   pressure).
+/// - Newest foreground stage wins via LRU eviction: covered stages seamlessly
+///   fall back to `LaunchIcon`, tear down their `ARView`, and automatically
+///   promote back to live 3D once the covering stage releases its lease.
+/// - Exponential retry backoff is bounded per appearance and resets on fresh
+///   appearance or foreground return so a transient Metal/GPU failure never
+///   permanently hides the 3D bird.
+/// - `LaunchIcon` never fades out until at least `requiredSettledFrames` active
+///   frames have rendered into a valid non-zero viewport.
+struct BirdSpinnerRenderBudgetPolicy: Equatable, Sendable {
+  static let requiredSettledFrames: Int = 2
+  static let maxRetriesPerAppearance: Int = 3
+  private static let retryDelaysMilliseconds: [Int] = [250, 500, 1_000]
+
+  /// Baseline concurrent stage limit for this device class.
+  let baseCapacity: Int
+  /// Optional DEBUG override (e.g. `BirdSpinnerPlayground` showing 4 sizes).
+  var debugMinimumCapacity: Int?
+  /// Active when the OS reports memory pressure or `.serious`/`.critical` thermal state.
+  private(set) var isMemoryConstrained: Bool = false
+  /// Currently leased stage IDs ordered lowest -> highest priority (`order`).
+  private(set) var activeStageIDs: [UUID] = []
+  /// Visible stages waiting on `LaunchIcon` after eviction or deferral.
+  private(set) var waitingStageIDs: [UUID] = []
+  /// Monotonic presentation order per registered stage ID so background -> foreground
+  /// restoration always favors the topmost view regardless of `scenePhase` callback order.
+  private var stageOrders: [UUID: UInt64] = [:]
+  private var nextAutoOrder: UInt64 = 0
+
+  init(baseCapacity: Int) {
+    self.baseCapacity = max(1, baseCapacity)
+  }
+
+  var effectiveCapacity: Int {
+    if isMemoryConstrained {
+      return 1
+    }
+    if let debugMinimumCapacity {
+      return max(baseCapacity, debugMinimumCapacity)
+    }
+    return baseCapacity
+  }
+
+  /// Requests a live 3D rendering lease for a visible `BirdSpinner`.
+  /// Pass an explicit `order` (captured on `onAppear`) to preserve foreground
+  /// priority across `.background -> .active` transitions regardless of delivery order.
+  mutating func requestStage(id: UUID, order: UInt64? = nil) -> BirdSpinnerStageDecision {
+    var decision = BirdSpinnerStageDecision()
+    let resolvedOrder: UInt64
+    if let order {
+      resolvedOrder = order
+      nextAutoOrder = max(nextAutoOrder, order)
+    } else {
+      nextAutoOrder &+= 1
+      resolvedOrder = nextAutoOrder
+    }
+    stageOrders[id] = resolvedOrder
+
+    if activeStageIDs.contains(id) {
+      sortByOrder(&activeStageIDs)
+      return decision
+    }
+
+    waitingStageIDs.removeAll { $0 == id }
+
+    let cap = effectiveCapacity
+    if activeStageIDs.count < cap {
+      activeStageIDs.append(id)
+      sortByOrder(&activeStageIDs)
+      decision.activated.append(id)
+      return decision
+    }
+
+    sortByOrder(&activeStageIDs)
+    // Only evict an active stage if this requester is newer (or equal) in presentation order.
+    if let lowestActive = activeStageIDs.first,
+       (stageOrders[lowestActive] ?? 0) <= resolvedOrder {
+      while activeStageIDs.count >= cap, !activeStageIDs.isEmpty {
+        let evicted = activeStageIDs.removeFirst()
+        waitingStageIDs.removeAll { $0 == evicted }
+        waitingStageIDs.append(evicted)
+        decision.evicted.append(evicted)
+      }
+      sortByOrder(&waitingStageIDs)
+      activeStageIDs.append(id)
+      sortByOrder(&activeStageIDs)
+      decision.activated.append(id)
+    } else {
+      waitingStageIDs.append(id)
+      sortByOrder(&waitingStageIDs)
+    }
+    return decision
+  }
+
+  /// Releases a stage when its view disappears or the app enters `.background`.
+  /// Automatically promotes the highest-priority waiting visible stage into the freed slot.
+  mutating func releaseStage(id: UUID) -> BirdSpinnerStageDecision {
+    var decision = BirdSpinnerStageDecision()
+    let wasActive = activeStageIDs.contains(id)
+    activeStageIDs.removeAll { $0 == id }
+    waitingStageIDs.removeAll { $0 == id }
+    stageOrders[id] = nil
+
+    if wasActive {
+      promoteWaitingStages(into: &decision)
+    }
+    if isMemoryConstrained && activeStageIDs.isEmpty {
+      decision.shouldPurgeAssetCache = true
+    }
+    return decision
+  }
+
+  /// Responds to a system memory warning or severe thermal pressure:
+  /// clamps active stages to 1, evicts lower-priority stages, and requests asset cache purge.
+  mutating func handleMemoryWarning() -> BirdSpinnerStageDecision {
+    isMemoryConstrained = true
+    var decision = BirdSpinnerStageDecision()
+    decision.shouldPurgeAssetCache = true
+
+    sortByOrder(&activeStageIDs)
+    let cap = effectiveCapacity
+    while activeStageIDs.count > cap {
+      let oldest = activeStageIDs.removeFirst()
+      waitingStageIDs.removeAll { $0 == oldest }
+      waitingStageIDs.append(oldest)
+      decision.evicted.append(oldest)
+    }
+    sortByOrder(&waitingStageIDs)
+    return decision
+  }
+
+  /// Clears transient memory-pressure clamping on foreground return and promotes
+  /// any waiting visible stage if capacity permits.
+  mutating func handleForegroundActive() -> BirdSpinnerStageDecision {
+    isMemoryConstrained = false
+    var decision = BirdSpinnerStageDecision()
+    promoteWaitingStages(into: &decision)
+    return decision
+  }
+
+  /// Updates an optional DEBUG minimum capacity (used by `BirdSpinnerPlayground`).
+  mutating func setDebugMinimumCapacity(_ minimum: Int?) -> BirdSpinnerStageDecision {
+    debugMinimumCapacity = minimum.map { max(1, $0) }
+    var decision = BirdSpinnerStageDecision()
+    sortByOrder(&activeStageIDs)
+    let cap = effectiveCapacity
+    while activeStageIDs.count > cap {
+      let oldest = activeStageIDs.removeFirst()
+      waitingStageIDs.removeAll { $0 == oldest }
+      waitingStageIDs.append(oldest)
+      decision.evicted.append(oldest)
+    }
+    sortByOrder(&waitingStageIDs)
+    promoteWaitingStages(into: &decision)
+    return decision
+  }
+
+  private mutating func promoteWaitingStages(into decision: inout BirdSpinnerStageDecision) {
+    sortByOrder(&waitingStageIDs)
+    let cap = effectiveCapacity
+    while activeStageIDs.count < cap, let next = waitingStageIDs.popLast() {
+      activeStageIDs.append(next)
+      decision.activated.append(next)
+    }
+    sortByOrder(&activeStageIDs)
+  }
+
+  private func sortByOrder(_ ids: inout [UUID]) {
+    ids.sort { (stageOrders[$0] ?? 0) < (stageOrders[$1] ?? 0) }
+  }
+
+  /// Bounded exponential retry backoff per appearance (`250ms`, `500ms`, `1000ms`),
+  /// returning `nil` once `maxRetriesPerAppearance` has been exhausted.
+  static func retryDelayMilliseconds(forAttempt attempt: Int) -> Int? {
+    guard attempt >= 0, attempt < maxRetriesPerAppearance else { return nil }
+    return retryDelaysMilliseconds[min(attempt, retryDelaysMilliseconds.count - 1)]
+  }
+
+  /// Pure reveal gate preventing `LaunchIcon` from fading out over an unpresented,
+  /// zero-sized, or paused frame.
+  static func shouldRevealLiveBird(
+    renderedFrames: Int,
+    hasValidViewport: Bool,
+    isPaused: Bool
+  ) -> Bool {
+    !isPaused && hasValidViewport && renderedFrames >= requiredSettledFrames
+  }
+}
