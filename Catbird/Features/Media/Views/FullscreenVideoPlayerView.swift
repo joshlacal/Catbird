@@ -84,7 +84,11 @@ struct FullscreenVideoPlayerView: View {
         }
         .onDisappear {
             if remutesOnDismiss {
-                VideoCoordinator.shared.setUnmuted(model.id, unmuted: false)
+                if VideoCoordinator.shared.isPictureInPictureActive(model.id) {
+                    VideoCoordinator.shared.setRemutesWhenPictureInPictureStops(true, for: model.id)
+                } else {
+                    VideoCoordinator.shared.setUnmuted(model.id, unmuted: false)
+                }
             }
         }
         .interactiveDismissDisabled(false)

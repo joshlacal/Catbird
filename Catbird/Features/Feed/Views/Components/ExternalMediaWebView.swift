@@ -13,46 +13,640 @@ struct ExternalMediaWebView: Equatable {
     let shouldBlur: Bool
     @Binding var isLoading: Bool
     @Binding var hasError: Bool
+    private let pipCoordinator: ExternalMediaPiPCoordinator
 
-    init(url: URL, shouldBlur: Bool, isLoading: Binding<Bool>, hasError: Binding<Bool>, htmlString: String? = nil) {
+    init(
+        url: URL,
+        shouldBlur: Bool,
+        isLoading: Binding<Bool>,
+        hasError: Binding<Bool>,
+        htmlString: String? = nil,
+        pipCoordinator: ExternalMediaPiPCoordinator = .shared
+    ) {
         self.url = url
         self.htmlString = htmlString
         self.shouldBlur = shouldBlur
         self._isLoading = isLoading
         self._hasError = hasError
+        self.pipCoordinator = pipCoordinator
     }
 
     // Add equatable conformance to prevent unnecessary recreation
     static func == (lhs: ExternalMediaWebView, rhs: ExternalMediaWebView) -> Bool {
         return lhs.url == rhs.url && lhs.shouldBlur == rhs.shouldBlur
     }
+
+    @MainActor
+    static func makeConfiguration() -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        #if os(iOS)
+        // Configure for embedded content with better interactivity and PiP support
+        configuration.allowsInlineMediaPlayback = true
+        configuration.allowsPictureInPictureMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        #endif
+        configuration.suppressesIncrementalRendering = false
+        ExternalMediaPresentationObserver.installUserScript(on: configuration.userContentController)
+        return configuration
+    }
+}
+
+// MARK: - Media Presentation Observation & PiP Lifecycle
+
+#if os(iOS)
+typealias PlatformExternalMediaWebView = AutoPausingWKWebView
+#elseif os(macOS)
+typealias PlatformExternalMediaWebView = MacExternalMediaWKWebView
+#endif
+
+private enum ExternalMediaPresentationObserver {
+    static let messageName = "catbirdMediaPresentation"
+
+    static let userScriptSource = """
+    (() => {
+      if (window.__catbirdMediaPresentationInstalled) return;
+      window.__catbirdMediaPresentationInstalled = true;
+      const frameId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : String(Math.random()) + '-' + String(Date.now());
+      let lastPip = null;
+      let lastFullscreen = null;
+      const post = (pip, fullscreen) => {
+        if (pip === lastPip && fullscreen === lastFullscreen) return;
+        lastPip = pip;
+        lastFullscreen = fullscreen;
+        try {
+          window.webkit?.messageHandlers?.catbirdMediaPresentation?.postMessage({
+            frameId: frameId,
+            pip: pip,
+            fullscreen: fullscreen
+          });
+        } catch (_) {}
+      };
+      const checkVideo = (v, eventType) => {
+        if (!v) return { pip: false, fullscreen: false };
+        let pip = v.webkitPresentationMode === 'picture-in-picture';
+        let fullscreen = v.webkitPresentationMode === 'fullscreen' || v.webkitDisplayingFullscreen === true;
+        if (eventType === 'enterpictureinpicture') pip = true;
+        if (eventType === 'webkitbeginfullscreen') fullscreen = true;
+        return { pip, fullscreen };
+      };
+      const readState = (event) => {
+        const eventType = event && event.type ? event.type : '';
+        let pip = Boolean(document.pictureInPictureElement);
+        let fullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        if (event && event.target && event.target.tagName === 'VIDEO') {
+          const targetState = checkVideo(event.target, eventType);
+          if (targetState.pip) pip = true;
+          if (targetState.fullscreen) fullscreen = true;
+        }
+        const videos = document.querySelectorAll('video');
+        for (let i = 0; i < videos.length; i += 1) {
+          const state = checkVideo(videos[i], '');
+          if (state.pip) pip = true;
+          if (state.fullscreen) fullscreen = true;
+        }
+        post(pip, fullscreen);
+      };
+      const events = [
+        'webkitpresentationmodechanged',
+        'enterpictureinpicture',
+        'leavepictureinpicture',
+        'webkitbeginfullscreen',
+        'webkitendfullscreen',
+        'fullscreenchange',
+        'webkitfullscreenchange',
+        'loadedmetadata',
+        'play',
+        'emptied'
+      ];
+      for (let i = 0; i < events.length; i += 1) {
+        window.addEventListener(events[i], readState, true);
+      }
+      window.addEventListener('pagehide', () => {
+        post(false, false);
+      }, true);
+    })();
+    """
+
+    @MainActor
+    static func installUserScript(on controller: WKUserContentController) {
+        let script = WKUserScript(
+            source: userScriptSource,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        )
+        controller.addUserScript(script)
+    }
+
+    @MainActor
+    static func attachMessageHandler(to webView: PlatformExternalMediaWebView) {
+        let controller = webView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: messageName, contentWorld: .defaultClient)
+        controller.add(WeakMediaPresentationScriptHandler(webView: webView), contentWorld: .defaultClient, name: messageName)
+    }
+
+    @MainActor
+    static func detachMessageHandler(from webView: PlatformExternalMediaWebView) {
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: messageName,
+            contentWorld: .defaultClient
+        )
+    }
+}
+
+private final class WeakMediaPresentationScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var webView: PlatformExternalMediaWebView?
+
+    init(webView: PlatformExternalMediaWebView) {
+        self.webView = webView
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard let webView,
+              let body = message.body as? [String: Any],
+              let frameID = body["frameId"] as? String else {
+            return
+        }
+        let isPiP = body["pip"] as? Bool ?? false
+        let isFullscreen = body["fullscreen"] as? Bool ?? false
+        webView.updateFramePresentationState(frameID: frameID, isPiP: isPiP, isFullscreen: isFullscreen)
+    }
+}
+
+private final class ParkedExternalMediaDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        decisionHandler(ExternalMediaWebViewNavigationPolicy.handleNavigationAction(navigationAction))
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        ExternalMediaWebViewNavigationPolicy.handlePopupAction(navigationAction)
+        return nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let externalWebView = webView as? PlatformExternalMediaWebView {
+            externalWebView.resetPresentationState()
+        }
+    }
+}
+
+@MainActor
+final class ExternalMediaPiPCoordinator {
+    static let shared = ExternalMediaPiPCoordinator()
+
+    let audioSession: any VideoPlaybackAudioSession
+    private var activeAudioLeases: Set<UUID> = []
+    private var retainedWebViews: [URL: PlatformExternalMediaWebView] = [:]
+    private let parkedDelegate = ParkedExternalMediaDelegate()
+    #if os(iOS)
+    private weak var parkingHostView: UIView?
+    #endif
+
+    var retainedWebViewCount: Int {
+        retainedWebViews.count
+    }
+
+    init(audioSession: any VideoPlaybackAudioSession = AudioSessionManager.shared) {
+        self.audioSession = audioSession
+    }
+
+    func pictureInPictureStateDidChange(for webView: PlatformExternalMediaWebView, isActive: Bool) {
+        if isActive {
+            acquireAudioLease(for: webView)
+            #if os(iOS)
+            if webView.window == nil {
+                scheduleParkingIfNeeded(for: webView)
+            }
+            #endif
+            return
+        }
+
+        releaseAudioLease(for: webView)
+
+        #if os(iOS)
+        if let container = webView.hostContainer {
+            // If the user closed PiP while on another tab, pause immediately so audio cannot
+            // continue invisibly offscreen, then return the webView to its container.
+            if container.window == nil {
+                webView.pauseEmbeddedMediaPlayback()
+                webView.withDetachedPauseSuppressed {
+                    container.attach(webView)
+                }
+            } else {
+                container.attach(webView)
+            }
+            pruneParkingHostIfEmpty()
+            return
+        }
+        #endif
+
+        if let url = removeRetainedEntry(for: webView) {
+            _ = url
+            teardownWebView(webView)
+        } else if webView.superview != nil {
+            #if os(iOS)
+            if webView.superview === parkingHostView {
+                teardownWebView(webView)
+            }
+            #endif
+        }
+    }
+
+    func handleDismantle(webView: PlatformExternalMediaWebView, url: URL) {
+        if webView.isPictureInPictureActive {
+            #if os(iOS)
+            webView.hostContainer = nil
+            #endif
+            if let existing = retainedWebViews[url], existing !== webView, !existing.isPictureInPictureActive {
+                retainedWebViews.removeValue(forKey: url)
+                teardownWebView(existing)
+            }
+            webView.navigationDelegate = parkedDelegate
+            webView.uiDelegate = parkedDelegate
+            retainedWebViews[url] = webView
+            #if os(iOS)
+            parkWebView(webView)
+            #endif
+        } else {
+            _ = removeRetainedEntry(for: webView)
+            teardownWebView(webView)
+        }
+    }
+
+    func claimRetainedWebView(for url: URL) -> PlatformExternalMediaWebView? {
+        guard let webView = retainedWebViews.removeValue(forKey: url) else {
+            return nil
+        }
+        guard webView.isPictureInPictureActive else {
+            teardownWebView(webView)
+            return nil
+        }
+        return webView
+    }
+
+    #if os(iOS)
+    func scheduleParkingIfNeeded(for webView: AutoPausingWKWebView) {
+        Task { @MainActor [weak self, weak webView] in
+            guard let self, let webView else { return }
+            guard webView.window == nil,
+                  webView.isPictureInPictureActive,
+                  webView.fullscreenState == .notInFullscreen else {
+                return
+            }
+            self.parkWebView(webView)
+        }
+    }
+
+    func restoreToHostContainer(_ webView: AutoPausingWKWebView) {
+        guard let container = webView.hostContainer else { return }
+        container.attach(webView)
+        pruneParkingHostIfEmpty()
+    }
+
+    private func parkWebView(_ webView: AutoPausingWKWebView) {
+        guard let window = resolveParkingWindow(for: webView) else { return }
+        let host = ensureParkingHostView(in: window, minimumSize: webView.bounds.size)
+        if webView.superview !== host {
+            let targetSize = CGSize(
+                width: max(webView.bounds.width, host.bounds.width, 320),
+                height: max(webView.bounds.height, host.bounds.height, 200)
+            )
+            host.frame = CGRect(x: -10000, y: -10000, width: targetSize.width, height: targetSize.height)
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            webView.frame = host.bounds
+            host.addSubview(webView)
+        }
+    }
+
+    private func ensureParkingHostView(in window: UIWindow, minimumSize: CGSize) -> UIView {
+        if let parkingHostView, parkingHostView.window === window {
+            return parkingHostView
+        }
+        let width = max(minimumSize.width, 320)
+        let height = max(minimumSize.height, 200)
+        let host = UIView(frame: CGRect(x: -10000, y: -10000, width: width, height: height))
+        host.clipsToBounds = true
+        host.isUserInteractionEnabled = false
+        host.isAccessibilityElement = false
+        host.accessibilityElementsHidden = true
+        window.addSubview(host)
+        parkingHostView = host
+        return host
+    }
+
+    private func pruneParkingHostIfEmpty() {
+        guard let parkingHostView, parkingHostView.subviews.isEmpty else { return }
+        parkingHostView.removeFromSuperview()
+        self.parkingHostView = nil
+    }
+
+    private func resolveParkingWindow(for webView: AutoPausingWKWebView) -> UIWindow? {
+        if let lastKnown = webView.lastKnownWindow,
+           !lastKnown.isHidden,
+           lastKnown.windowScene != nil {
+            return lastKnown
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScenes = scenes.filter {
+            $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+        }
+        let candidateWindows = (activeScenes.isEmpty ? scenes : activeScenes).flatMap(\.windows)
+        return candidateWindows.first(where: { $0.isKeyWindow && !$0.isHidden && $0.windowLevel == .normal })
+            ?? candidateWindows.first(where: { !$0.isHidden && $0.windowLevel == .normal })
+            ?? candidateWindows.first(where: { !$0.isHidden })
+    }
+    #endif
+
+    private func acquireAudioLease(for webView: PlatformExternalMediaWebView) {
+        let owner = webView.pipAudioOwner
+        guard activeAudioLeases.insert(owner).inserted else { return }
+        audioSession.acquireVideoPlayback(owner: owner)
+    }
+
+    private func releaseAudioLease(for webView: PlatformExternalMediaWebView) {
+        let owner = webView.pipAudioOwner
+        guard activeAudioLeases.remove(owner) != nil else { return }
+        audioSession.releaseVideoPlayback(owner: owner)
+    }
+
+    @discardableResult
+    private func removeRetainedEntry(for webView: PlatformExternalMediaWebView) -> URL? {
+        if let url = webView.sessionURL, retainedWebViews[url] === webView {
+            retainedWebViews.removeValue(forKey: url)
+            return url
+        }
+        if let entry = retainedWebViews.first(where: { $0.value === webView }) {
+            retainedWebViews.removeValue(forKey: entry.key)
+            return entry.key
+        }
+        return nil
+    }
+
+    private func teardownWebView(_ webView: PlatformExternalMediaWebView) {
+        releaseAudioLease(for: webView)
+        webView.markTornDown()
+        webView.resetPresentationState()
+        webView.pauseEmbeddedMediaPlayback()
+        webView.stopEmbeddedLoading()
+        ExternalMediaPresentationObserver.detachMessageHandler(from: webView)
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.removeFromSuperview()
+        #if os(iOS)
+        pruneParkingHostIfEmpty()
+        #endif
+    }
 }
 
 // MARK: - Platform-specific conformances
 
 #if os(iOS)
-/// Subclass that automatically pauses media when detached from the window (P282)
+/// Subclass that pauses media when detached from the window unless PiP or fullscreen
+/// transitions own the session (P282).
 final class AutoPausingWKWebView: WKWebView {
+    weak var pipCoordinator: ExternalMediaPiPCoordinator? = ExternalMediaPiPCoordinator.shared
+    weak var hostContainer: ExternalMediaWebViewContainer?
+    weak var lastKnownWindow: UIWindow?
+    let pipAudioOwner = UUID()
+    var sessionURL: URL?
+
+    private(set) var pipActiveFrameIDs: Set<String> = []
+    private(set) var fullscreenActiveFrameIDs: Set<String> = []
+    private(set) var pauseAllMediaCallCount = 0
+    private(set) var stopLoadingCallCount = 0
+
+    private var fullscreenExitGraceDeadline: ContinuousClock.Instant?
+    private var fullscreenObservation: NSKeyValueObservation?
+    private var pendingGracePauseTask: Task<Void, Never>?
+    private var wasPictureInPictureActive = false
+    private var suppressDetachedPause = false
+    private var isTornDown = false
+
+    var isPictureInPictureActive: Bool {
+        !pipActiveFrameIDs.isEmpty
+    }
+
+    var isFullscreenActive: Bool {
+        !fullscreenActiveFrameIDs.isEmpty || fullscreenState != .notInFullscreen
+    }
+
+    var isInFullscreenExitGraceWindow: Bool {
+        guard let deadline = fullscreenExitGraceDeadline else { return false }
+        return ContinuousClock.now < deadline
+    }
+
+    var shouldPreservePlaybackWhenDetached: Bool {
+        isPictureInPictureActive || isFullscreenActive || isInFullscreenExitGraceWindow
+    }
+
+    private var resolvedPiPCoordinator: ExternalMediaPiPCoordinator {
+        pipCoordinator ?? .shared
+    }
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        ExternalMediaPresentationObserver.attachMessageHandler(to: self)
+        fullscreenObservation = observe(\.fullscreenState, options: [.old, .new]) { [weak self] _, change in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let oldState = change.oldValue ?? .notInFullscreen
+                let newState = change.newValue ?? self.fullscreenState
+                if oldState != .notInFullscreen && newState == .notInFullscreen {
+                    self.armFullscreenExitGraceWindow()
+                }
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        fullscreenObservation?.invalidate()
+        pendingGracePauseTask?.cancel()
+    }
+
+    @MainActor
+    func updateFramePresentationState(frameID: String, isPiP: Bool, isFullscreen: Bool) {
+        let wasFullscreen = !fullscreenActiveFrameIDs.isEmpty
+        if isPiP {
+            pipActiveFrameIDs.insert(frameID)
+        } else {
+            pipActiveFrameIDs.remove(frameID)
+        }
+        if isFullscreen {
+            fullscreenActiveFrameIDs.insert(frameID)
+        } else {
+            fullscreenActiveFrameIDs.remove(frameID)
+        }
+        let nowFullscreen = !fullscreenActiveFrameIDs.isEmpty
+        if wasFullscreen && !nowFullscreen {
+            armFullscreenExitGraceWindow()
+        }
+
+        let nowPiP = isPictureInPictureActive
+        if nowPiP != wasPictureInPictureActive {
+            wasPictureInPictureActive = nowPiP
+            resolvedPiPCoordinator.pictureInPictureStateDidChange(for: self, isActive: nowPiP)
+        }
+    }
+
+    @MainActor
+    func resetPresentationState() {
+        pendingGracePauseTask?.cancel()
+        pendingGracePauseTask = nil
+        fullscreenExitGraceDeadline = nil
+        pipActiveFrameIDs.removeAll()
+        fullscreenActiveFrameIDs.removeAll()
+        if wasPictureInPictureActive {
+            wasPictureInPictureActive = false
+            resolvedPiPCoordinator.pictureInPictureStateDidChange(for: self, isActive: false)
+        }
+    }
+
+    @MainActor
+    func pauseEmbeddedMediaPlayback() {
+        pauseAllMediaCallCount += 1
+        pauseAllMediaPlayback()
+    }
+
+    @MainActor
+    func stopEmbeddedLoading() {
+        stopLoadingCallCount += 1
+        stopLoading()
+    }
+
+    @MainActor
+    func markTornDown() {
+        isTornDown = true
+        pendingGracePauseTask?.cancel()
+        pendingGracePauseTask = nil
+    }
+
+    @MainActor
+    func withDetachedPauseSuppressed(_ body: () -> Void) {
+        let previous = suppressDetachedPause
+        suppressDetachedPause = true
+        defer { suppressDetachedPause = previous }
+        body()
+    }
+
+    private func armFullscreenExitGraceWindow() {
+        fullscreenExitGraceDeadline = ContinuousClock.now.advanced(by: .milliseconds(500))
+    }
+
+    private func scheduleGracePauseCheck() {
+        pendingGracePauseTask?.cancel()
+        pendingGracePauseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard let self, !Task.isCancelled else { return }
+            if self.window == nil && !self.shouldPreservePlaybackWhenDetached {
+                self.pauseEmbeddedMediaPlayback()
+            }
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
-            pauseAllMediaPlayback()
+        if let window {
+            let windowClassName = String(describing: type(of: window))
+            if !windowClassName.contains("FullScreen") || lastKnownWindow == nil {
+                lastKnownWindow = window
+            }
+            pendingGracePauseTask?.cancel()
+            pendingGracePauseTask = nil
+            return
+        }
+
+        if isTornDown || suppressDetachedPause {
+            return
+        }
+
+        if shouldPreservePlaybackWhenDetached {
+            if isPictureInPictureActive {
+                resolvedPiPCoordinator.scheduleParkingIfNeeded(for: self)
+            } else {
+                scheduleGracePauseCheck()
+            }
+        } else {
+            pauseEmbeddedMediaPlayback()
         }
     }
 }
+
+final class ExternalMediaWebViewContainer: UIView {
+    private(set) weak var webView: AutoPausingWKWebView?
+
+    func attach(_ webView: AutoPausingWKWebView) {
+        self.webView = webView
+        webView.hostContainer = self
+        if webView.superview !== self {
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            webView.frame = bounds
+            addSubview(webView)
+        } else if webView.frame != bounds {
+            webView.frame = bounds
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let webView, webView.superview === self, webView.frame != bounds {
+            webView.frame = bounds
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil,
+              let webView,
+              webView.hostContainer === self,
+              webView.superview !== self else {
+            return
+        }
+        (webView.pipCoordinator ?? .shared).restoreToHostContainer(webView)
+    }
+}
+
 extension ExternalMediaWebView: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+    func makeUIView(context: Context) -> ExternalMediaWebViewContainer {
+        let container = ExternalMediaWebViewContainer(frame: .zero)
 
-        // Configure for embedded content with better interactivity
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
+        if let reclaimed = pipCoordinator.claimRetainedWebView(for: url) {
+            reclaimed.pipCoordinator = pipCoordinator
+            reclaimed.navigationDelegate = context.coordinator
+            reclaimed.uiDelegate = context.coordinator
+            context.coordinator.parent = self
+            context.coordinator.loadedURL = url
+            container.attach(reclaimed)
+            DispatchQueue.main.async {
+                self.isLoading = false
+                self.hasError = false
+            }
+            return container
+        }
 
-        // Enable user interaction
-        configuration.suppressesIncrementalRendering = false
-
+        let configuration = Self.makeConfiguration()
         let webView = AutoPausingWKWebView(frame: .zero, configuration: configuration)
+        webView.pipCoordinator = pipCoordinator
+        webView.sessionURL = url
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -66,6 +660,8 @@ extension ExternalMediaWebView: UIViewRepresentable {
         webView.isUserInteractionEnabled = true
         webView.scrollView.isUserInteractionEnabled = true
 
+        container.attach(webView)
+
         // Load content once at creation
         if let html = htmlString {
             webView.loadHTMLString(html, baseURL: url)
@@ -74,23 +670,27 @@ extension ExternalMediaWebView: UIViewRepresentable {
         }
         context.coordinator.loadedURL = url
 
-        return webView
+        return container
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
+    func updateUIView(_ container: ExternalMediaWebViewContainer, context: Context) {
+        context.coordinator.parent = self
+        guard let webView = container.webView else { return }
         guard context.coordinator.loadedURL != url else { return }
         context.coordinator.loadedURL = url
+        webView.sessionURL = url
+        webView.resetPresentationState()
         if let html = htmlString {
             webView.loadHTMLString(html, baseURL: url)
         } else {
             webView.load(URLRequest(url: url))
         }
     }
-    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.pauseAllMediaPlayback()
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
+
+    static func dismantleUIView(_ container: ExternalMediaWebViewContainer, coordinator: Coordinator) {
+        guard let webView = container.webView else { return }
+        let url = coordinator.loadedURL ?? coordinator.parent.url
+        (webView.pipCoordinator ?? .shared).handleDismantle(webView: webView, url: url)
     }
 
     func makeCoordinator() -> Coordinator {
@@ -98,16 +698,99 @@ extension ExternalMediaWebView: UIViewRepresentable {
     }
 }
 #elseif os(macOS)
+final class MacExternalMediaWKWebView: WKWebView {
+    weak var pipCoordinator: ExternalMediaPiPCoordinator? = ExternalMediaPiPCoordinator.shared
+    let pipAudioOwner = UUID()
+    var sessionURL: URL?
+
+    private(set) var pipActiveFrameIDs: Set<String> = []
+    private(set) var fullscreenActiveFrameIDs: Set<String> = []
+    private(set) var pauseAllMediaCallCount = 0
+    private(set) var stopLoadingCallCount = 0
+    private var wasPictureInPictureActive = false
+
+    var isPictureInPictureActive: Bool {
+        !pipActiveFrameIDs.isEmpty
+    }
+
+    private var resolvedPiPCoordinator: ExternalMediaPiPCoordinator {
+        pipCoordinator ?? .shared
+    }
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        ExternalMediaPresentationObserver.attachMessageHandler(to: self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    @MainActor
+    func updateFramePresentationState(frameID: String, isPiP: Bool, isFullscreen: Bool) {
+        if isPiP {
+            pipActiveFrameIDs.insert(frameID)
+        } else {
+            pipActiveFrameIDs.remove(frameID)
+        }
+        if isFullscreen {
+            fullscreenActiveFrameIDs.insert(frameID)
+        } else {
+            fullscreenActiveFrameIDs.remove(frameID)
+        }
+        let nowPiP = isPictureInPictureActive
+        if nowPiP != wasPictureInPictureActive {
+            wasPictureInPictureActive = nowPiP
+            resolvedPiPCoordinator.pictureInPictureStateDidChange(for: self, isActive: nowPiP)
+        }
+    }
+
+    @MainActor
+    func resetPresentationState() {
+        pipActiveFrameIDs.removeAll()
+        fullscreenActiveFrameIDs.removeAll()
+        if wasPictureInPictureActive {
+            wasPictureInPictureActive = false
+            resolvedPiPCoordinator.pictureInPictureStateDidChange(for: self, isActive: false)
+        }
+    }
+
+    @MainActor
+    func pauseEmbeddedMediaPlayback() {
+        pauseAllMediaCallCount += 1
+        pauseAllMediaPlayback()
+    }
+
+    @MainActor
+    func stopEmbeddedLoading() {
+        stopLoadingCallCount += 1
+        stopLoading()
+    }
+
+    @MainActor
+    func markTornDown() {}
+}
+
 extension ExternalMediaWebView: NSViewRepresentable {
-    func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+    func makeNSView(context: Context) -> MacExternalMediaWKWebView {
+        if let reclaimed = pipCoordinator.claimRetainedWebView(for: url) {
+            reclaimed.pipCoordinator = pipCoordinator
+            reclaimed.navigationDelegate = context.coordinator
+            reclaimed.uiDelegate = context.coordinator
+            context.coordinator.parent = self
+            context.coordinator.loadedURL = url
+            DispatchQueue.main.async {
+                self.isLoading = false
+                self.hasError = false
+            }
+            return reclaimed
+        }
 
-        // Configure for embedded content
-        // Note: Some iOS-specific properties don't exist on macOS
-        configuration.suppressesIncrementalRendering = false
-
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let configuration = Self.makeConfiguration()
+        let webView = MacExternalMediaWKWebView(frame: .zero, configuration: configuration)
+        webView.pipCoordinator = pipCoordinator
+        webView.sessionURL = url
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -127,16 +810,24 @@ extension ExternalMediaWebView: NSViewRepresentable {
         return webView
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ webView: MacExternalMediaWKWebView, context: Context) {
+        context.coordinator.parent = self
         guard context.coordinator.loadedURL != url else { return }
         context.coordinator.loadedURL = url
+        webView.sessionURL = url
+        webView.resetPresentationState()
         if let html = htmlString {
             webView.loadHTMLString(html, baseURL: url)
         } else {
             webView.load(URLRequest(url: url))
         }
     }
-    
+
+    static func dismantleNSView(_ nsView: MacExternalMediaWKWebView, coordinator: Coordinator) {
+        let url = coordinator.loadedURL ?? coordinator.parent.url
+        (nsView.pipCoordinator ?? .shared).handleDismantle(webView: nsView, url: url)
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
@@ -184,13 +875,41 @@ enum ExternalMediaWebViewNavigationPolicy {
     static func shouldOpenErrorFallbackURL(_ url: URL) -> Bool {
         URLSchemePolicy.isValidatedWebURL(url)
     }
+
+    @MainActor
+    static func handleNavigationAction(_ navigationAction: WKNavigationAction) -> WKNavigationActionPolicy {
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let decision = decideNavigation(
+            url: navigationAction.request.url,
+            isMainFrame: isMainFrame,
+            navigationType: navigationAction.navigationType
+        )
+        switch decision {
+        case .allowInWebView:
+            return .allow
+        case .openInSystemBrowser(let url):
+            // Open directly in the system browser, bypassing URLHandler so untrusted embeds
+            // cannot trigger OAuth callbacks or internal ExternalURLIntent deep links.
+            PlatformApplication.open(url)
+            return .cancel
+        case .cancel:
+            return .cancel
+        }
+    }
+
+    @MainActor
+    static func handlePopupAction(_ navigationAction: WKNavigationAction) {
+        if case .openInSystemBrowser(let url) = decidePopup(url: navigationAction.request.url) {
+            PlatformApplication.open(url)
+        }
+    }
 }
 
 // MARK: - Coordinator
 
 extension ExternalMediaWebView {
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        let parent: ExternalMediaWebView
+        var parent: ExternalMediaWebView
         var loadedURL: URL?
 
         init(_ parent: ExternalMediaWebView) {
@@ -226,33 +945,23 @@ extension ExternalMediaWebView {
         }
         
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-            let decision = ExternalMediaWebViewNavigationPolicy.decideNavigation(
-                url: navigationAction.request.url,
-                isMainFrame: isMainFrame,
-                navigationType: navigationAction.navigationType
-            )
-            switch decision {
-            case .allowInWebView:
-                decisionHandler(.allow)
-            case .openInSystemBrowser(let url):
-                // Open directly in the system browser, bypassing URLHandler so untrusted embeds
-                // cannot trigger OAuth callbacks or internal ExternalURLIntent deep links.
-                PlatformApplication.open(url)
-                decisionHandler(.cancel)
-            case .cancel:
-                decisionHandler(.cancel)
-            }
+            decisionHandler(ExternalMediaWebViewNavigationPolicy.handleNavigationAction(navigationAction))
         }
         
         // Handle popup windows (some embeds need this)
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if case .openInSystemBrowser(let url) = ExternalMediaWebViewNavigationPolicy.decidePopup(
-                url: navigationAction.request.url
-            ) {
-                PlatformApplication.open(url)
-            }
+            ExternalMediaWebViewNavigationPolicy.handlePopupAction(navigationAction)
             return nil
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if let externalWebView = webView as? PlatformExternalMediaWebView {
+                externalWebView.resetPresentationState()
+            }
+            DispatchQueue.main.async {
+                self.parent.isLoading = false
+                self.parent.hasError = true
+            }
         }
     }
 }

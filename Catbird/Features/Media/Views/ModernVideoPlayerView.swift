@@ -288,6 +288,7 @@ struct ModernVideoPlayerView: View {
         // For GIFs, VideoCoordinator handles looping manually to ensure it works even if the view is recycled
         // For HLS, we let the layer handle it
         shouldLoop: !model.type.isGif,
+        pausesOnDismantle: false,
         onLayerReady: nil
       )
       // The layer is transparent until its first frame, so the poster shows instead of black.
@@ -507,6 +508,15 @@ struct ModernVideoPlayerView: View {
       let newPlayer: AVPlayer
       if let preparePlayer {
         newPlayer = try await preparePlayer(model)
+      } else if registerPlayer == nil,
+                VideoCoordinator.shared.isPictureInPictureActive(model.id),
+                let existing = VideoCoordinator.shared.activeVideos[model.id],
+                existing.player.currentItem != nil,
+                existing.player.status != .failed {
+        model.isMuted = existing.model.isMuted
+        model.volume = existing.model.volume
+        model.isPlaying = existing.model.isPlaying
+        newPlayer = existing.player
       } else {
         newPlayer = try await VideoAssetManager.shared.preparePlayer(for: model)
       }
@@ -543,6 +553,10 @@ struct ModernVideoPlayerView: View {
   }
 
   private func registerPreparedPlayer(_ player: AVPlayer) {
+    if registerPlayer == nil, VideoCoordinator.shared.isPictureInPictureActive(model.id) {
+      VideoCoordinator.shared.appSettings = appState.appSettings
+      return
+    }
     // A new model supplies the muted default. Recreating a player for an
     // existing model must retain the user's current mute and volume choices.
     player.isMuted = model.isMuted

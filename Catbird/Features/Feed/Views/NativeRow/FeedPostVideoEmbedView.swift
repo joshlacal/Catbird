@@ -102,7 +102,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     let previousAutoplay = autoplayEnabled
     let previousLargerBadges = largerBadges
     if !sameVideo {
-      detachPlayer(preserveIfEngaged: false)
+      detachPlayer(preserveIfEngaged: true)
       videoModel = nil
     }
 
