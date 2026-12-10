@@ -8,11 +8,14 @@ enum CapturedMedia {
 enum CameraCaptureMode: Identifiable {
   case photo
   case video
+  /// The system camera with its own switch between photo and video.
+  case photoOrVideo
 
   var id: Int {
     switch self {
     case .photo: 0
     case .video: 1
+    case .photoOrVideo: 2
     }
   }
 }

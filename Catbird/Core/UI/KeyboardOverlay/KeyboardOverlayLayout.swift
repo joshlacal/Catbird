@@ -62,6 +62,27 @@ struct KeyboardOverlayLayout: Equatable, Sendable {
     return min(1, anchor.width / width)
   }
 
+  /// The transform that shrinks a full-size view holding the panel onto the opening
+  /// button: `morphScale` about the `morphOrigin` point, which stays where it is.
+  ///
+  /// - Parameter bounds: The bounds of the transformed view, in the coordinate space of
+  ///   this layout. A view transform scales about the centre of its bounds.
+  func closedTransform(in bounds: CGRect) -> CGAffineTransform {
+    let scale = morphScale
+    let origin = CGPoint(
+      x: leading + morphOrigin.x * width,
+      y: topLimit + morphOrigin.y * maxHeight
+    )
+    return CGAffineTransform(
+      a: scale,
+      b: 0,
+      c: 0,
+      d: scale,
+      tx: (1 - scale) * (origin.x - bounds.midX),
+      ty: (1 - scale) * (origin.y - bounds.midY)
+    )
+  }
+
   /// Resolves the panel frame.
   ///
   /// - Parameters:

@@ -89,6 +89,12 @@ extension PostComposerViewUIKit {
       activeCameraCaptureMode = .photo
     case .video:
       requestSingleMediaAction(.recordVideo, vm: vm)
+    case .photoOrVideo:
+      guard vm.canAddMoreMedia else { return }
+      // A video replaces whatever is attached, and that question is asked before the
+      // camera opens. With something attached, the camera therefore takes photos only.
+      let videoFits = vm.destination == .public && !vm.hasAttachedMediaForReplacementPrompt
+      activeCameraCaptureMode = videoFits ? .photoOrVideo : .photo
     }
   }
 

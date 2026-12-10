@@ -9,6 +9,9 @@ struct ComposerBarActions {
   let onPhotos: () -> Void
   let onTakePhoto: (() -> Void)?
   let onRecordVideo: (() -> Void)?
+  /// Opens the camera for the keyboard menu's single Camera row, in the mode the row
+  /// worked out from what can be attached right now.
+  let onCamera: ((CameraCaptureMode) -> Void)?
   let onVideo: () -> Void
   let onGif: () -> Void
   let onAudio: () -> Void
@@ -30,6 +33,7 @@ struct ComposerBarActions {
     onPhotos: @escaping () -> Void,
     onTakePhoto: (() -> Void)? = nil,
     onRecordVideo: (() -> Void)? = nil,
+    onCamera: ((CameraCaptureMode) -> Void)? = nil,
     onVideo: @escaping () -> Void,
     onGif: @escaping () -> Void,
     onAudio: @escaping () -> Void,
@@ -46,6 +50,7 @@ struct ComposerBarActions {
     self.onPhotos = onPhotos
     self.onTakePhoto = onTakePhoto
     self.onRecordVideo = onRecordVideo
+    self.onCamera = onCamera
     self.onVideo = onVideo
     self.onGif = onGif
     self.onAudio = onAudio
@@ -180,6 +185,31 @@ struct ComposerAccessoryBar: View {
 
   private var isRecordVideoDisabled: Bool {
     isVideoDisabled || recordVideoDisabledReason != nil
+  }
+
+  /// What the keyboard menu's Camera row opens: the camera with its photo and video
+  /// switch when both can be attached, one of them when only that one can, nothing when
+  /// neither can.
+  private var cameraRowMode: CameraCaptureMode? {
+    switch (isTakePhotoDisabled, isRecordVideoDisabled) {
+    case (false, false): .photoOrVideo
+    case (false, true): .photo
+    case (true, false): .video
+    case (true, true): nil
+    }
+  }
+
+  private var cameraRowDetail: String? {
+    switch cameraRowMode {
+    case .photoOrVideo:
+      nil
+    case .photo:
+      String(localized: "Photo only", comment: "Composer menu detail when the camera can take a photo but not record a video for this post")
+    case .video:
+      String(localized: "Video only", comment: "Composer menu detail when the camera can record a video but not take a photo for this post")
+    case nil:
+      takePhotoDisabledReason ?? photosDisabledReason ?? recordVideoDisabledReason ?? videoDisabledReason
+    }
   }
 
   @ViewBuilder
@@ -385,28 +415,17 @@ struct ComposerAccessoryBar: View {
         action: actions.onVideo
       )
     )
-    if let onRecordVideo = actions.onRecordVideo {
+    if let onCamera = actions.onCamera {
+      let mode = cameraRowMode
       attachments.append(
         ComposerMenuEntry(
-          id: "record-video",
-          title: "Record Video",
-          systemImage: "video.badge.plus",
-          tint: .dusk,
-          detail: recordVideoDisabledReason ?? videoDisabledReason,
-          isDisabled: isRecordVideoDisabled,
-          action: onRecordVideo
-        )
-      )
-    }
-    if let onTakePhoto = actions.onTakePhoto {
-      attachments.append(
-        ComposerMenuEntry(
-          id: "take-photo",
-          title: "Take Photo",
+          id: "camera",
+          title: "Camera",
           systemImage: "camera",
-          detail: takePhotoDisabledReason ?? photosDisabledReason,
-          isDisabled: isTakePhotoDisabled,
-          action: onTakePhoto
+          tint: .dusk,
+          detail: cameraRowDetail,
+          isDisabled: mode == nil,
+          action: { if let mode { onCamera(mode) } }
         )
       )
     }
@@ -421,7 +440,7 @@ struct ComposerAccessoryBar: View {
         action: actions.onPhotos
       )
     )
-    sections.append(ComposerMenuSection(id: "attachments", entries: attachments))
+    sections.append(ComposerMenuSection(id: "attachments", iconStyle: .filled, entries: attachments))
 
     return sections
   }

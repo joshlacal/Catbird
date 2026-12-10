@@ -68,14 +68,10 @@ struct KeyboardOverlayAnchorReader: UIViewRepresentable {
 @Observable
 final class KeyboardOverlayModel {
   var layout: KeyboardOverlayLayout
-  var isShown = false
   @ObservationIgnored var onDismissRequest: () -> Void = {}
-  /// The opening button's glyph, drawn over the button while the panel grows out of it.
-  @ObservationIgnored let openerGlyph: AnyView?
 
-  init(layout: KeyboardOverlayLayout, openerGlyph: AnyView?) {
+  init(layout: KeyboardOverlayLayout) {
     self.layout = layout
-    self.openerGlyph = openerGlyph
   }
 
   func requestDismiss() {
@@ -87,12 +83,13 @@ final class KeyboardOverlayModel {
 
 /// Full-screen root: a clear layer that closes the panel on any tap outside it, and the
 /// panel positioned by `KeyboardOverlayLayout`.
+///
+/// The panel is in the hierarchy from the first pass, so its rows are built and measured
+/// before the opening motion starts. The motion itself is run by the presenter on the
+/// hosting view, not here.
 private struct KeyboardOverlayRoot<Panel: View>: View {
   let model: KeyboardOverlayModel
   let panel: Panel
-
-  /// How far the opening button's glyph swells while it dissolves into the panel.
-  private static var glyphGrowth: CGFloat { 3 }
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -101,34 +98,12 @@ private struct KeyboardOverlayRoot<Panel: View>: View {
         .onTapGesture { model.requestDismiss() }
         .accessibilityHidden(true)
 
-      if model.isShown {
-        VStack(spacing: 0) {
-          Spacer(minLength: 0)
-          panel
-        }
-        .frame(width: model.layout.width, height: model.layout.maxHeight, alignment: .bottom)
-        .offset(x: model.layout.leading, y: model.layout.topLimit)
-        // The panel grows out of the button that opened it and shrinks back into it.
-        .transition(
-          .scale(
-            scale: model.layout.morphScale,
-            anchor: UnitPoint(x: model.layout.morphOrigin.x, y: model.layout.morphOrigin.y)
-          )
-          .combined(with: .opacity)
-        )
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+        panel
       }
-
-      if let glyph = model.openerGlyph {
-        // The button's own glyph swells and dissolves into the panel as it opens, and
-        // gathers back onto the button as it closes.
-        glyph
-          .scaleEffect(model.isShown ? Self.glyphGrowth : 1)
-          .blur(radius: model.isShown ? Space.sm : 0)
-          .opacity(model.isShown ? 0 : 1)
-          .position(x: model.layout.anchor.midX, y: model.layout.anchor.midY)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-      }
+      .frame(width: model.layout.width, height: model.layout.maxHeight, alignment: .bottom)
+      .offset(x: model.layout.leading, y: model.layout.topLimit)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .ignoresSafeArea()
@@ -185,7 +160,14 @@ final class KeyboardOverlayPresenter {
 
   private static let logger = Logger(subsystem: "blue.catbird", category: "KeyboardOverlay")
 
+  /// How far the opening button's glyph swells while it dissolves into the panel.
+  private static let glyphGrowth: CGFloat = 3
+
   private var hostingController: UIHostingController<AnyView>?
+  /// Hosts the opening button's glyph, drawn over the button.
+  private var glyphController: UIHostingController<AnyView>?
+  /// Whether the panel is open or opening, as opposed to closing.
+  private var isOpen = false
   private var overlayWindow: KeyboardOverlayWindow?
   private var containerView: KeyboardOverlayContainerView?
   private var dismissView: KeyboardOverlayDismissView?
@@ -271,7 +253,7 @@ final class KeyboardOverlayPresenter {
       mount = .overlayWindow
     }
 
-    let model = KeyboardOverlayModel(layout: resolveLayout(in: container), openerGlyph: openerGlyph)
+    let model = KeyboardOverlayModel(layout: resolveLayout(in: container))
     model.onDismissRequest = { [weak self] in self?.dismiss() }
     self.model = model
 
@@ -291,20 +273,62 @@ final class KeyboardOverlayPresenter {
       containerView.addSubview(hosting.view)
     }
 
+    if let openerGlyph {
+      let glyph = UIHostingController(rootView: environment(openerGlyph))
+      glyph.view.backgroundColor = .clear
+      glyph.view.isUserInteractionEnabled = false
+      glyph.view.isAccessibilityElement = false
+      glyph.view.accessibilityElementsHidden = true
+      glyph.safeAreaRegions = []
+      glyph.view.frame = model.layout.anchor
+      container.addSubview(glyph.view)
+      glyphController = glyph
+    }
+
     Self.logger.info("Keyboard overlay presented in \(String(describing: self.mount), privacy: .public)")
 
     observeKeyboard()
 
-    // The closed state has to reach the screen first. Opened in the same pass that mounts
-    // the view, the panel would simply appear, with nothing to grow from.
-    hosting.view.layoutIfNeeded()
+    // The panel is built, measured and put on screen closed, in this pass. The opening
+    // motion starts in the next one, so the cost of building the rows is paid before the
+    // motion begins and not during its first frames.
+    isOpen = true
+    container.layoutIfNeeded()
+    applyClosedState()
     let id = presentationID
     Task { @MainActor [weak self] in
-      guard let self, id == self.presentationID, self.model === model else { return }
-      Motion.withAnimation(.enter, reduceMotion: UIAccessibility.isReduceMotionEnabled) {
-        model.isShown = true
-      }
+      guard let self, id == self.presentationID, self.isOpen else { return }
+      CatbirdUIMotion.animate(.enter) { [weak self] in self?.applyOpenState() }
     }
+  }
+
+  // MARK: - Motion
+  //
+  // The opening and closing motion is a transform and an alpha on the hosting view, run
+  // by Core Animation in the render server. It keeps its frame rate while the main thread
+  // is busy, which it is at both ends: the composer redraws as the panel opens, and a row
+  // that closes the panel usually presents a sheet in the same pass.
+
+  /// The panel shrunk onto its button and clear, with the button's glyph in place.
+  private func applyClosedState() {
+    guard let panelView = hostingController?.view, let model else { return }
+    let reduceMotion = UIAccessibility.isReduceMotionEnabled
+    panelView.alpha = 0
+    panelView.transform = reduceMotion ? .identity : model.layout.closedTransform(in: panelView.bounds)
+    glyphController?.view.alpha = 1
+    glyphController?.view.transform = .identity
+  }
+
+  /// The panel at full size, with the button's glyph swollen and dissolved into it.
+  private func applyOpenState() {
+    guard let panelView = hostingController?.view else { return }
+    let reduceMotion = UIAccessibility.isReduceMotionEnabled
+    panelView.alpha = 1
+    panelView.transform = .identity
+    glyphController?.view.alpha = 0
+    glyphController?.view.transform = reduceMotion
+      ? .identity
+      : CGAffineTransform(scaleX: Self.glyphGrowth, y: Self.glyphGrowth)
   }
 
   /// Longest the exit motion is given before the panel is removed regardless.
@@ -312,17 +336,17 @@ final class KeyboardOverlayPresenter {
 
   /// Closes the panel with the exit motion, then removes it.
   func dismiss() {
-    guard let model, model.isShown else { return }
+    guard isOpen else { return }
+    isOpen = false
     let id = presentationID
-    let reduceMotion = UIAccessibility.isReduceMotionEnabled
-    withAnimation(Motion.resolved(.exit, reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
-      model.isShown = false
-    } completion: { [weak self] in
-      self?.finishDismiss(of: id)
-    }
-    // A row that opens a sheet takes the keyboard away, and its window with it. The
-    // animation's completion is then never called, which would leave the presenter
-    // counted as presented and its button unable to open the panel again.
+    CatbirdUIMotion.animate(
+      .exit,
+      changes: { [weak self] in self?.applyClosedState() },
+      completion: { [weak self] in self?.finishDismiss(of: id) }
+    )
+    // A row that opens a sheet takes the keyboard away, and its window with it. Should the
+    // motion then never report its end, the presenter would stay counted as presented and
+    // its button unable to open the panel again.
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: Self.exitTimeout)
       self?.finishDismiss(of: id)
@@ -350,9 +374,12 @@ final class KeyboardOverlayPresenter {
       overlayWindow.rootViewController = nil
     }
     overlayWindow = nil
+    glyphController?.view.removeFromSuperview()
+    glyphController = nil
     hostingController = nil
     model = nil
     mount = nil
+    isOpen = false
 
     let onDismiss = self.onDismiss
     self.onDismiss = nil
@@ -438,6 +465,7 @@ final class KeyboardOverlayPresenter {
     Motion.withAnimation(.enter, reduceMotion: UIAccessibility.isReduceMotionEnabled) {
       model.layout = layout
     }
+    glyphController?.view.center = CGPoint(x: layout.anchor.midX, y: layout.anchor.midY)
   }
 
   private func keyboardWillHide() {

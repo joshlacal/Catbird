@@ -50,16 +50,28 @@ enum CameraCaptureConfigurationFailure: Error, Equatable, Sendable {
 }
 
 extension CameraCaptureMode {
-  var requiredMediaTypeIdentifier: String {
+  /// Media types the camera must offer for this mode to open at all.
+  var requiredMediaTypeIdentifiers: [String] {
     switch self {
-    case .photo: UTType.image.identifier
-    case .video: UTType.movie.identifier
+    case .photo, .photoOrVideo: [UTType.image.identifier]
+    case .video: [UTType.movie.identifier]
     }
   }
 
+  /// Media types added when the camera has them. Offering photo and movie together is what
+  /// makes the system camera show its switch between the two; a camera without movie
+  /// support opens for photos only.
+  var optionalMediaTypeIdentifiers: [String] {
+    switch self {
+    case .photo, .video: []
+    case .photoOrVideo: [UTType.movie.identifier]
+    }
+  }
+
+  /// The mode the camera opens in.
   var pickerCaptureMode: UIImagePickerController.CameraCaptureMode {
     switch self {
-    case .photo: .photo
+    case .photo, .photoOrVideo: .photo
     case .video: .video
     }
   }
@@ -76,10 +88,10 @@ enum CameraCaptureConfigurator {
       return .failure(.cameraUnavailable)
     }
 
-    let requiredMediaType = mode.requiredMediaTypeIdentifier
+    let requiredMediaTypes = mode.requiredMediaTypeIdentifiers
     let supportedMediaTypes = capabilities.availableCameraMediaTypes() ?? []
-    guard supportedMediaTypes.contains(requiredMediaType) else {
-      return .failure(.unsupportedMediaType(requiredMediaType))
+    if let missing = requiredMediaTypes.first(where: { !supportedMediaTypes.contains($0) }) {
+      return .failure(.unsupportedMediaType(missing))
     }
 
     picker.sourceType = .camera
@@ -102,10 +114,12 @@ enum CameraCaptureConfigurator {
 
     // UIImagePickerController throws NSInvalidArgumentException if cameraCaptureMode is
     // assigned before mediaTypes contains the matching UTType identifier.
-    picker.mediaTypes = [requiredMediaType]
+    let offeredMediaTypes =
+      requiredMediaTypes + mode.optionalMediaTypeIdentifiers.filter(supportedMediaTypes.contains)
+    picker.mediaTypes = offeredMediaTypes
     picker.cameraCaptureMode = requiredCaptureMode
 
-    if mode == .video {
+    if offeredMediaTypes.contains(UTType.movie.identifier) {
       picker.videoQuality = .typeHigh
     }
 
@@ -195,8 +209,14 @@ struct CameraCaptureView: UIViewControllerRepresentable {
       guard !hasFinished else { return }
       hasFinished = true
 
+      let pickedVideo: Bool
       switch parent.mode {
-      case .photo:
+      case .photo: pickedVideo = false
+      case .video: pickedVideo = true
+      case .photoOrVideo: pickedVideo = (info[.mediaType] as? String) == UTType.movie.identifier
+      }
+
+      if !pickedVideo {
         if let image = info[.originalImage] as? UIImage,
            let data = image.jpegData(compressionQuality: 0.9) {
           cameraCaptureLogger.info("Captured photo with \(data.count) bytes")
@@ -205,8 +225,7 @@ struct CameraCaptureView: UIViewControllerRepresentable {
         }
         cameraCaptureLogger.error("Photo capture completed without usable image")
         parent.onCancel()
-
-      case .video:
+      } else {
         guard let sourceURL = info[.mediaURL] as? URL else {
           cameraCaptureLogger.error("Video capture completed without media URL")
           parent.onCancel()

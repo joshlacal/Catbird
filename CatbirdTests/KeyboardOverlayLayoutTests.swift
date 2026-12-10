@@ -137,6 +137,35 @@ struct KeyboardOverlayLayoutTests {
     #expect(layout.morphOrigin.y == expectedY)
   }
 
+  @Test("The closing transform shrinks the panel onto its button and leaves the button where it is")
+  func closedTransformKeepsAnchorInPlace() {
+    let layout = KeyboardOverlayLayout.resolve(
+      anchor: barButton,
+      keyboard: keyboard,
+      bounds: bounds,
+      safeArea: safeArea,
+      preferredWidth: 280,
+      margin: 16
+    )
+    let transform = layout.closedTransform(in: bounds)
+
+    // A view transform is applied about the centre of the bounds.
+    func transformed(_ point: CGPoint) -> CGPoint {
+      let centred = CGPoint(x: point.x - bounds.midX, y: point.y - bounds.midY)
+      let moved = centred.applying(transform)
+      return CGPoint(x: moved.x + bounds.midX, y: moved.y + bounds.midY)
+    }
+
+    let button = CGPoint(x: barButton.midX, y: barButton.midY)
+    let movedButton = transformed(button)
+    #expect(abs(movedButton.x - button.x) < 0.001)
+    #expect(abs(movedButton.y - button.y) < 0.001)
+
+    let panelLeading = transformed(CGPoint(x: layout.leading, y: layout.bottomEdge))
+    let panelTrailing = transformed(CGPoint(x: layout.leading + layout.width, y: layout.bottomEdge))
+    #expect(abs((panelTrailing.x - panelLeading.x) - barButton.width) < 0.001)
+  }
+
   @Test("A panel with no size morphs from its bottom-leading corner at full scale")
   func morphOfEmptyLayout() {
     let layout = KeyboardOverlayLayout(leading: 0, width: 0, topLimit: 0, bottomEdge: 0, anchor: .zero)
