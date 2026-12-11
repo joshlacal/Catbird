@@ -219,7 +219,12 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
   @State private var drag = SideDrawerDragState()
   @State private var hasEverOpened: Bool = false
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
   // A wide drawer travels farther, so it commits at a smaller fraction of its width.
   private var dragThreshold: CGFloat { horizontalSizeClass == .regular ? 0.2 : 0.3 }
@@ -318,11 +323,14 @@ struct SideDrawer<Content: View, DrawerContent: View>: View {
       .accessibilityAction(named: "Open Feeds Menu") {
         guard !isOpen, canOpen else { return }
         hasEverOpened = true
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
           isDrawerOpen = true
         }
       }
-      .animation(drag.isDragging ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: isOpen)
+      .animation(
+        drag.isDragging ? nil : Motion.resolved(Motion.enter, reduceMotion: reduceMotion),
+        value: isOpen
+      )
       .gesture(
         DrawerPanGesture(
           canRecognize: canOpen,
@@ -641,7 +649,7 @@ extension EnvironmentValues {
           .padding(.horizontal)
 
         Button(isDrawerOpen ? "Close Drawer" : "Open Drawer") {
-          withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: false) {
             isDrawerOpen.toggle()
           }
         }

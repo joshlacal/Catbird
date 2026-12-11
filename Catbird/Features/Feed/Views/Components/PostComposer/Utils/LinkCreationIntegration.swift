@@ -77,7 +77,10 @@ extension PostComposerViewModel: LinkCreationDelegate {
     
     private func removeLinkWithAnimation(linkFacet: RichTextFacetUtils.LinkFacet) {
         // Remove link with smooth animation
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             removeLinkFacet(linkFacet)
         }
     }
@@ -290,7 +293,10 @@ final class LinkCreationStateManager {
         self.selectedText = selectedText
         self.selectedRange = range
         
-        withAnimation(LinkCreationPerformanceEnhancer.linkCreationAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkCreationAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkCreationDialogPresented = true
         }
     }
@@ -298,13 +304,19 @@ final class LinkCreationStateManager {
     func presentLinkEditingDialog(linkFacet: RichTextFacetUtils.LinkFacet) {
         self.selectedLinkFacet = linkFacet
         
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkEditingDialogPresented = true
         }
     }
     
     func dismissLinkCreationDialog() {
-        withAnimation(LinkCreationPerformanceEnhancer.linkCreationAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkCreationAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkCreationDialogPresented = false
         }
         
@@ -316,7 +328,10 @@ final class LinkCreationStateManager {
     }
     
     func dismissLinkEditingDialog() {
-        withAnimation(LinkCreationPerformanceEnhancer.linkEditingAnimation) {
+        Motion.withAnimation(
+            LinkCreationPerformanceEnhancer.linkEditingAnimation,
+            reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+        ) {
             isLinkEditingDialogPresented = false
         }
         

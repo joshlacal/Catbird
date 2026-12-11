@@ -194,7 +194,7 @@ struct PostComposerAudioRecordingView: View {
               .foregroundColor(.secondary)
               .monospacedDigit()
           }
-          .animation(.easeInOut(duration: 0.2), value: audioRecorder.recordingDuration)
+          .catbirdAnimation(Motion.instant, value: audioRecorder.recordingDuration)
         } else if recordingPhase == .finished {
           Text("Duration: \(audioRecorder.getRecordingDurationString())", comment: "Recorded audio duration; placeholder is formatted mm:ss")
             .font(.subheadline)
@@ -216,7 +216,7 @@ struct PostComposerAudioRecordingView: View {
         accentColor: Color.accentColor
       )
       .frame(maxWidth: 300)
-      .animation(.easeInOut(duration: 0.1), value: audioRecorder.waveformSamples)
+      .catbirdAnimation(Motion.instant, value: audioRecorder.waveformSamples)
       
       // Recording level indicator
       if audioRecorder.isRecording {
@@ -228,7 +228,7 @@ struct PostComposerAudioRecordingView: View {
           ProgressView(value: audioRecorder.recordingLevel, total: 1.0)
             .progressViewStyle(LinearProgressViewStyle(tint: Color.accentColor))
             .frame(width: 200)
-            .animation(.easeOut(duration: 0.05), value: audioRecorder.recordingLevel)
+            .catbirdAnimation(Motion.instant, value: audioRecorder.recordingLevel)
         }
       }
     }
@@ -307,7 +307,7 @@ struct PostComposerAudioRecordingView: View {
           )
           .frame(width: 120, height: 120)
           .scaleEffect(audioRecorder.isRecording ? 1.1 : 1.0)
-          .animation(.easeInOut(duration: 0.2), value: audioRecorder.isRecording)
+          .catbirdAnimation(Motion.instant, value: audioRecorder.isRecording)
         
         // Inner circle
         RoundedRectangle(cornerRadius: audioRecorder.isRecording ? 8 : 60)
@@ -316,7 +316,7 @@ struct PostComposerAudioRecordingView: View {
             width: audioRecorder.isRecording ? 40 : 80,
             height: audioRecorder.isRecording ? 40 : 80
           )
-          .animation(.easeInOut(duration: 0.3), value: audioRecorder.isRecording)
+          .catbirdAnimation(Motion.enter, value: audioRecorder.isRecording)
         
         // Icon for finished state
         if recordingPhase == .finished {
@@ -324,7 +324,7 @@ struct PostComposerAudioRecordingView: View {
             .font(.system(size: 24, weight: .bold))
             .foregroundColor(.white)
             .scaleEffect(1.0)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: recordingPhase)
+            .catbirdAnimation(Motion.emphasis, value: recordingPhase)
         }
       }
     }
