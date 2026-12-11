@@ -1531,9 +1531,7 @@
     },
     "Catbird/Features/Settings/Views/SystemLogView.swift" : {
       "raw_color" : 1,
-      "raw_font" : 1,
-      "raw_spacing" : 10,
-      "swiftlint.no_raw_system_text_style_font" : 1
+      "raw_spacing" : 10
     },
     "Catbird/Features/StarterPack/Views/StarterPackFeedsStep.swift" : {
       "off_grid_spacing" : 1,
@@ -1624,7 +1622,7 @@
     "raw_animation" : 173,
     "raw_color" : 896,
     "raw_corner_radius" : 219,
-    "raw_font" : 387,
+    "raw_font" : 386,
     "raw_spacing" : 1441,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 49,
@@ -1633,10 +1631,10 @@
     "swiftlint.no_legacy_material" : 34,
     "swiftlint.no_raw_corner_radius" : 139,
     "swiftlint.no_raw_system_font_size" : 95,
-    "swiftlint.no_raw_system_text_style_font" : 9,
+    "swiftlint.no_raw_system_text_style_font" : 8,
     "swiftlint.no_raw_text_style_font" : 152,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4282
 }
