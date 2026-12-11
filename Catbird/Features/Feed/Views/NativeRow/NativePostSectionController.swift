@@ -102,6 +102,9 @@ struct NativePostSectionContent {
 /// views or layers.
 @MainActor
 final class NativePostSectionController {
+  /// The post text's accessibility identifier; only native rows have it.
+  static let textAccessibilityIdentifier = "feedRow.native.text"
+
   struct AccessibilityShape: Equatable {
     let hasParent: Bool
     let hasRepost: Bool
@@ -303,7 +306,7 @@ final class NativePostSectionController {
     optionsGlyph.isAccessibilityElement = false
     optionsButton.accessibilityLabel = String(
       localized: "Post Options", comment: "VoiceOver label for the post options menu button")
-    textView.accessibilityIdentifier = NativeFeedPostCell.textAccessibilityIdentifier
+    textView.accessibilityIdentifier = Self.textAccessibilityIdentifier
     // The header spans the host view and positions its labels by the layout's frames;
     // it must not take touches meant for the avatar, text links or the row.
     headerView.isUserInteractionEnabled = false
@@ -458,7 +461,7 @@ final class NativePostSectionController {
 
   /// Rebuilds and attaches the post's VoiceOver `accessibilityElements` to `target` only when the
   /// active subview shape (including host chrome flags `hasParent` / `hasRepost`) changed since
-  /// the last configuration or reuse reset. Returns `true` when elements were updated.
+  /// the last configuration or container reset. Returns `true` when elements were updated.
   @discardableResult
   func applyAccessibilityIfNeeded(
     to target: UIView,
@@ -478,6 +481,12 @@ final class NativePostSectionController {
     lastAccessibilityShape = shape
     target.accessibilityElements = buildPostAccessibilityElements()
     return true
+  }
+
+  /// Clears the cached accessibility shape when the host tears down its external
+  /// `postAccessibilityContainer` on reuse so the next container-hosted row rebuilds its elements.
+  func resetAccessibilityShape() {
+    lastAccessibilityShape = nil
   }
 
   func buildPostAccessibilityElements() -> [UIView] {
@@ -573,7 +582,6 @@ final class NativePostSectionController {
       hostView.accessibilityIdentifier = nil
     }
     currentPostFlags = .plain
-    lastAccessibilityShape = nil
     postBox = nil
     currentPostID = nil
     currentPostURI = nil

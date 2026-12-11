@@ -54,7 +54,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   }
 
   /// The post text's accessibility identifier; only native rows have it.
-  static let textAccessibilityIdentifier = "feedRow.native.text"
+  static let textAccessibilityIdentifier = NativePostSectionController.textAccessibilityIdentifier
 
   var postURI: String? { sectionController.postURI }
   var parentPostURI: String? {
@@ -326,6 +326,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       container.isHidden = true
       container.accessibilityIdentifier = nil
       container.accessibilityElements = nil
+      sectionController.resetAccessibilityShape()
     }
     currentReposterDID = nil
     layout = nil
