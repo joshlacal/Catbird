@@ -11,6 +11,8 @@ import SwiftUI
 enum ComposerCounterDisplay {
   static let maxCharacters = 300
   static let numeralThreshold = 50
+  static let baseRingSize: CGFloat = 32
+  static let maxRingSize: CGFloat = ControlHeight.minHitTarget
 
   static func showsNumeral(
     currentCount: Int,
@@ -18,22 +20,34 @@ enum ComposerCounterDisplay {
   ) -> Bool {
     maxCount - currentCount <= numeralThreshold
   }
+
+  static func scaledRingSize(for rawScaledSize: CGFloat) -> CGFloat {
+    min(max(rawScaledSize, baseRingSize), maxRingSize)
+  }
 }
 
 @available(iOS 26.0, macOS 26.0, *)
 struct CharacterLimitIndicator: View {
   let currentCount: Int
   let maxCount: Int = ComposerCounterDisplay.maxCharacters
-  
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var theme
+  @ScaledMetric(relativeTo: .caption2) private var rawRingSize: CGFloat = ComposerCounterDisplay.baseRingSize
+
+  private var ringSize: CGFloat {
+    ComposerCounterDisplay.scaledRingSize(for: rawRingSize)
+  }
+
   private var progress: Double {
     guard currentCount > 0 else { return 0 }
     return min(Double(currentCount) / Double(maxCount), 1.0)
   }
-  
+
   private var remainingCount: Int {
     maxCount - currentCount
   }
-  
+
   private var isOverLimit: Bool {
     currentCount > maxCount
   }
@@ -52,20 +66,20 @@ struct CharacterLimitIndicator: View {
       return .over
     }
   }
-  
+
   private var tintColor: Color {
     switch state {
     case .safe:
-      return .secondary
+      return theme.text(.secondary)
     case .info:
-      return .green
+      return theme.semantic(.success)
     case .warning:
-      return .orange
+      return theme.semantic(.warning)
     case .critical, .over:
-      return .red
+      return theme.semantic(.danger)
     }
   }
-  
+
   private var accessibilityLabel: LocalizedStringResource {
     if isOverLimit {
       let over = abs(remainingCount)
@@ -80,39 +94,43 @@ struct CharacterLimitIndicator: View {
       )
     }
   }
-  
+
   var body: some View {
     ZStack {
       Circle()
-        .stroke(tintColor.opacity(0.2), lineWidth: 2.5)
-      
+        .stroke(theme.border(.subtle), lineWidth: 2.5)
+
       Circle()
         .trim(from: 0, to: progress)
         .stroke(tintColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         .rotationEffect(.degrees(-90))
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: progress)
-      
+        .catbirdAnimation(Motion.enter, reducedFallback: nil, value: progress)
+
       if isOverLimit {
         Image(systemName: "exclamationmark")
-          .font(.system(size: 12, weight: .bold))
+          .appFont(AppTextRole.caption2, weight: .bold)
           .foregroundStyle(tintColor)
       } else if ComposerCounterDisplay.showsNumeral(currentCount: currentCount, maxCount: maxCount) {
         Text(remainingCount, format: .number)
-          .font(.system(size: 11, weight: .semibold, design: .rounded))
+          .appFont(AppTextRole.caption2, weight: .semibold, design: .rounded, monospacedDigits: true)
           .foregroundStyle(tintColor)
-          .monospacedDigit()
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
       }
     }
-    .frame(width: 32, height: 32)
-//    .glassEffect(.regular.tint(tintColor))
+    .frame(width: ringSize, height: ringSize)
     .opacity(state == .safe ? 0.85 : 1)
-    .scaleEffect(state == .critical ? 1.05 : 1.0)
-    .animation(.spring(response: 0.3, dampingFraction: 0.6).repeatCount(state == .critical ? 2 : 1), value: state)
-    .transition(.scale.combined(with: .opacity))
+    .scaleEffect(state == .critical && !reduceMotion ? 1.05 : 1.0)
+    .catbirdAnimation(
+      Motion.emphasis.repeatCount(state == .critical ? 2 : 1),
+      reducedFallback: nil,
+      value: state
+    )
+    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
     .accessibilityLabel(accessibilityLabel)
     .accessibilityAddTraits(.updatesFrequently)
   }
-  
+
   private enum LimitState: Equatable {
     case safe
     case info
@@ -126,33 +144,41 @@ struct CharacterLimitIndicator: View {
 struct CharacterLimitIndicatorLegacy: View {
   let currentCount: Int
   let maxCount: Int = ComposerCounterDisplay.maxCharacters
-  
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var theme
+  @ScaledMetric(relativeTo: .caption2) private var rawRingSize: CGFloat = ComposerCounterDisplay.baseRingSize
+
+  private var ringSize: CGFloat {
+    ComposerCounterDisplay.scaledRingSize(for: rawRingSize)
+  }
+
   private var progress: Double {
     guard currentCount > 0 else { return 0 }
     return min(Double(currentCount) / Double(maxCount), 1.0)
   }
-  
+
   private var remainingCount: Int {
     maxCount - currentCount
   }
-  
+
   private var isOverLimit: Bool {
     currentCount > maxCount
   }
-  
+
   private var tintColor: Color {
     switch currentCount {
     case 0...260:
-      return .secondary
+      return theme.text(.secondary)
     case 261...280:
-      return .green
+      return theme.semantic(.success)
     case 281...290:
-      return .orange
+      return theme.semantic(.warning)
     default:
-      return .red
+      return theme.semantic(.danger)
     }
   }
-  
+
   private var accessibilityLabel: LocalizedStringResource {
     if isOverLimit {
       let over = abs(remainingCount)
@@ -167,44 +193,42 @@ struct CharacterLimitIndicatorLegacy: View {
       )
     }
   }
-  
+
   var body: some View {
     ZStack {
       Circle()
-        .stroke(tintColor.opacity(0.2), lineWidth: 2.5)
-      
+        .stroke(theme.border(.subtle), lineWidth: 2.5)
+
       Circle()
         .trim(from: 0, to: progress)
         .stroke(tintColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         .rotationEffect(.degrees(-90))
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: progress)
-      
+        .catbirdAnimation(Motion.enter, reducedFallback: nil, value: progress)
+
       if isOverLimit {
         Image(systemName: "exclamationmark")
-          .font(.system(size: 12, weight: .bold))
+          .appFont(AppTextRole.caption2, weight: .bold)
           .foregroundStyle(tintColor)
       } else if ComposerCounterDisplay.showsNumeral(currentCount: currentCount, maxCount: maxCount) {
         Text(remainingCount, format: .number)
-          .font(.system(size: 11, weight: .semibold, design: .rounded))
+          .appFont(AppTextRole.caption2, weight: .semibold, design: .rounded, monospacedDigits: true)
           .foregroundStyle(tintColor)
-          .monospacedDigit()
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
       }
     }
-    .frame(width: 32, height: 32)
-    .background(
-      Circle()
-        .fill(.ultraThinMaterial)
-        .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
-    )
+    .frame(width: ringSize, height: ringSize)
+    .catbirdGlass(.regular, in: Circle())
     .opacity(currentCount <= 260 ? 0.9 : 1)
-    .transition(.scale.combined(with: .opacity))
+    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
     .accessibilityLabel(accessibilityLabel)
+    .accessibilityAddTraits(.updatesFrequently)
   }
 }
 
 struct CharacterLimitIndicatorWrapper: View {
   let currentCount: Int
-  
+
   var body: some View {
     if #available(iOS 26.0, macOS 26.0, *) {
       CharacterLimitIndicator(currentCount: currentCount)
@@ -216,23 +240,23 @@ struct CharacterLimitIndicatorWrapper: View {
 
 #Preview("Character Limit States") {
   if #available(iOS 26.0, macOS 26.0, *) {
-    VStack(spacing: 24) {
-      HStack(spacing: 16) {
+    VStack(spacing: Space.xxl) {
+      HStack(spacing: Space.lg) {
         CharacterLimitIndicator(currentCount: 260)
         Text("Safe (260/300)")
       }
-      
-      HStack(spacing: 16) {
+
+      HStack(spacing: Space.lg) {
         CharacterLimitIndicator(currentCount: 285)
         Text("Warning (285/300)")
       }
-      
-      HStack(spacing: 16) {
+
+      HStack(spacing: Space.lg) {
         CharacterLimitIndicator(currentCount: 295)
         Text("Critical (295/300)")
       }
-      
-      HStack(spacing: 16) {
+
+      HStack(spacing: Space.lg) {
         CharacterLimitIndicator(currentCount: 305)
         Text("Over Limit (305/300)")
       }
