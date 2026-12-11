@@ -152,7 +152,8 @@ struct MacOSBlueskyConversationView: View {
       chatManager: chatManager,
       convoID: convoId,
       currentUserDID: appState.userDID,
-      appState: appState
+      appState: appState,
+      pendingSendStore: .shared
     )
   }
 

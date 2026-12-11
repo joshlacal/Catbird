@@ -15,6 +15,11 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   private let convoID: String
   private let currentUserDID: String
   private weak var appState: AppState?
+  private let pendingSendStore: ChatPendingSendStore?
+
+  private var pendingSendKey: ChatPendingSendKey {
+    ChatPendingSendKey(accountDID: currentUserDID, conversationID: convoID)
+  }
 
   struct PendingBlueskySend: Equatable {
     let id: String
@@ -113,12 +118,15 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     convoID: String,
     currentUserDID: String,
     appState: AppState? = nil,
-    messageSender: MessageSender? = nil
+    messageSender: MessageSender? = nil,
+    pendingSendStore: ChatPendingSendStore? = nil
   ) {
     self.chatManager = chatManager
     self.convoID = convoID
     self.currentUserDID = currentUserDID
     self.appState = appState
+    let resolvedStore = pendingSendStore ?? (appState != nil ? .shared : nil)
+    self.pendingSendStore = resolvedStore
     self.messageSender = messageSender ?? { [chatManager] convoID, text, embed, replyTo, onConfirmed in
       await chatManager.sendMessage(
         convoId: convoID,
@@ -127,6 +135,10 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         replyTo: replyTo,
         onConfirmedMessage: onConfirmed
       )
+    }
+    if let resolvedStore {
+      let key = ChatPendingSendKey(accountDID: currentUserDID, conversationID: convoID)
+      self.pendingSends = resolvedStore.blueskyPendingSends(for: key).map { $0.toPendingBlueskySend() }
     }
     updateMessagesFromManager()
     hasReceivedInitialMessages = false
@@ -251,6 +263,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     var pending = pendingSends.remove(at: index)
     pending.sendState = .sending
     pendingSends.append(pending)
+    syncPendingSendsToStore()
     updateMessagesFromManager()
     scrollToBottomTrigger &+= 1
     _ = await enqueueSend(id: pendingID).value
@@ -337,6 +350,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       sendState: .sending
     )
     pendingSends.append(pending)
+    syncPendingSendsToStore()
     let allProfiles = resolveAllProfiles(
       relatedProfiles: chatManager.relatedProfilesMap[convoID] ?? [:]
     )
@@ -361,6 +375,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   func completePendingSend(id pendingID: String, realMessageID: String) {
     confirmedDiffableIDByMessageID[realMessageID] = pendingID
     pendingSends.removeAll { $0.id == pendingID }
+    syncPendingSendsToStore()
   }
 
   func failPendingSend(
@@ -369,7 +384,14 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   ) {
     guard let index = pendingSends.firstIndex(where: { $0.id == pendingID }) else { return }
     pendingSends[index].sendState = .failed(reason)
+    syncPendingSendsToStore()
     updateMessagesFromManager()
+  }
+
+  private func syncPendingSendsToStore() {
+    guard let pendingSendStore else { return }
+    let persisted = pendingSends.compactMap(PersistedBlueskyPendingSend.init(from:))
+    pendingSendStore.replaceBlueskyPendingSends(persisted, for: pendingSendKey)
   }
 
   private func performPendingSend(id pendingID: String) async -> Bool {
@@ -387,6 +409,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     if success {
       // Ensure any pending row is cleaned up if originalMessagesMap was already updated
       pendingSends.removeAll { $0.id == pendingID }
+      syncPendingSendsToStore()
       updateMessagesFromManager()
     } else if !Task.isCancelled, pendingSends.contains(where: { $0.id == pendingID }) {
       let failureDetail = chatManager.errorState?.localizedDescription
@@ -467,6 +490,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
       // which is neither, is discarded.
       guard case .failed = pending.sendState else { return }
       pendingSends.removeAll { $0.id == messageID }
+      syncPendingSendsToStore()
       updateMessagesFromManager()
       return
     }
