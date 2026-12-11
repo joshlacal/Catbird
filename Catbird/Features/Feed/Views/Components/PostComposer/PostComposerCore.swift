@@ -656,8 +656,125 @@ extension PostComposerViewModel {
 
     // MARK: - Thread Creation
 
+    /// Pre-generates TID record keys for the current post or thread so the initial
+    /// submission and any queued outbox retry share identical record keys.
+    func preassignRecordKeys() async -> [String] {
+        let count: Int
+        if isThreadMode {
+            updateCurrentThreadEntry()
+            let validCount = threadEntries.filter { entry in
+                !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                !entry.mediaItems.isEmpty ||
+                entry.videoItem != nil ||
+                entry.selectedGif != nil ||
+                postingQuoteReference(for: entry) != nil
+            }.count
+            count = max(1, validCount)
+        } else {
+            count = 1
+        }
+        var keys: [String] = []
+        keys.reserveCapacity(count)
+        for _ in 0..<count {
+            let tid = await TIDGenerator.nextTID()
+            keys.append(tid.description)
+        }
+        return keys
+    }
+
+    /// Publishes a queued `PostComposerDraft` snapshot through the full-fidelity
+    /// composer pipeline (facets, replies, quotes, link cards, GIFs, photos, videos,
+    /// languages, labels, and gate rules) using pre-assigned record keys.
+    static func publishOutboxDraft(
+        _ draft: PostComposerDraft,
+        accountDID: String,
+        recordKeys: [String],
+        appState: AppState
+    ) async throws {
+        guard appState.userDID == accountDID, !appState.isAccountSwitchSuspended else {
+            throw CancellationError()
+        }
+        guard draft.circleDestination == nil else {
+            throw CircleError.invalidParameter("Offline outbox retries are only supported for public posts.")
+        }
+        guard let client = appState.atProtoClient else {
+            throw AuthError.clientNotInitialized
+        }
+
+        // Resolve parent post for replies before publishing.
+        var resolvedParent: AppBskyFeedDefs.PostView?
+        if let parentURIString = draft.parentPostURI, !parentURIString.isEmpty {
+            let parentURI = try ATProtocolURI(uriString: parentURIString)
+            let params = AppBskyFeedGetPosts.Parameters(uris: [parentURI])
+            let (responseCode, response) = try await client.app.bsky.feed.getPosts(input: params)
+            guard (200..<300).contains(responseCode) else {
+                throw AuthError.badResponse(responseCode)
+            }
+            guard let parent = response?.posts.first(where: { $0.uri.uriString() == parentURIString }) else {
+                throw NSError(domain: "PostError", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: String(
+                        localized: "The post you’re replying to is no longer available.",
+                        comment: "Error when a queued reply's parent post was deleted before retry."
+                    )
+                ])
+            }
+            resolvedParent = parent
+        }
+
+        // Hydrate any quoted post URI that is missing its CID.
+        var quoteURIsNeedingCID: [ATProtocolURI] = []
+        if let rootQuoteURI = draft.quotedPostURI, draft.quotedPostCID == nil,
+           let uri = try? ATProtocolURI(uriString: rootQuoteURI) {
+            quoteURIsNeedingCID.append(uri)
+        }
+        for entry in draft.threadEntries {
+            if let qURI = entry.quotedPostURI, entry.quotedPostCID == nil,
+               let uri = try? ATProtocolURI(uriString: qURI),
+               !quoteURIsNeedingCID.contains(uri) {
+                quoteURIsNeedingCID.append(uri)
+            }
+        }
+        var hydratedQuotesByURI: [String: AppBskyFeedDefs.PostView] = [:]
+        if !quoteURIsNeedingCID.isEmpty {
+            let params = AppBskyFeedGetPosts.Parameters(uris: quoteURIsNeedingCID)
+            let (responseCode, response) = try await client.app.bsky.feed.getPosts(input: params)
+            guard (200..<300).contains(responseCode) else {
+                throw AuthError.badResponse(responseCode)
+            }
+            for post in response?.posts ?? [] {
+                hydratedQuotesByURI[post.uri.uriString()] = post
+            }
+        }
+
+        let vm = PostComposerViewModel(parentPost: resolvedParent, appState: appState)
+        vm.restoreDraftState(draft, hydrateRemoteReferences: false)
+        if let resolvedParent {
+            vm.parentPost = resolvedParent
+            vm.replyTo = resolvedParent
+            vm.pendingParentPostURI = resolvedParent.uri.uriString()
+        }
+        for index in vm.threadEntries.indices {
+            if let uri = vm.threadEntries[index].draftQuotedPostURI,
+               let hydrated = hydratedQuotesByURI[uri] {
+                vm.threadEntries[index].quotedPost = hydrated
+                if vm.threadEntries[index].draftQuotedPostCID == nil {
+                    vm.threadEntries[index].draftQuotedPostCID = hydrated.cid.string
+                }
+                if index == vm.currentThreadIndex {
+                    vm.quotedPost = hydrated
+                }
+            }
+        }
+
+        if draft.isThreadMode {
+            _ = try await vm.createThread(recordKeys: recordKeys.isEmpty ? nil : recordKeys, playFeedback: false)
+        } else {
+            _ = try await vm.createPost(recordKey: recordKeys.first, playFeedback: false)
+        }
+    }
+
     @discardableResult
-    func createThread() async throws -> Bool {
+    func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
         let submitSignpost = PerformanceSignposts.beginInterval("ComposerSubmit")
         defer { PerformanceSignposts.endInterval("ComposerSubmit", submitSignpost) }
 
@@ -795,7 +912,10 @@ extension PostComposerViewModel {
             threadgateAllowRules: threadgateRules,
             postgateEmbeddingRules: postgateRules,
             perPostLanguages: perPostLanguages,
-            perPostHashtags: perPostHashtags
+            perPostHashtags: perPostHashtags,
+            preassignedRKeys: recordKeys,
+            expectedAccountDID: appState.userDID,
+            playFeedback: playFeedback
         )
 
         return completeEditingSubmission(submissionSnapshot, content: submittedContent)
@@ -828,7 +948,7 @@ extension PostComposerViewModel {
     // MARK: - Post Creation
 
     @discardableResult
-    func createPost() async throws -> Bool {
+    func createPost(recordKey: String? = nil, playFeedback: Bool = true) async throws -> Bool {
         try appState.ageAccess.require(.generalContent)
         guard !isSubmissionActive else { throw editingOwnershipError() }
         let submissionSnapshot = captureEditingSnapshot()
@@ -965,7 +1085,10 @@ extension PostComposerViewModel {
                     selfLabels: selfLabels,
                     embed: embed,
                     threadgateAllowRules: threadgateRules,
-                    postgateEmbeddingRules: postgateRules
+                    postgateEmbeddingRules: postgateRules,
+                    preassignedRKey: recordKey,
+                    expectedAccountDID: appState.userDID,
+                    playFeedback: playFeedback
                 )
             } catch {
                 // Failures propagate so the composer stays open with the draft intact.

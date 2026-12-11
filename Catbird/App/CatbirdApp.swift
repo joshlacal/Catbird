@@ -1760,6 +1760,13 @@ private extension CatbirdApp {
         logger.info("Rust CatbirdMlsClient checkpointed WAL and closed SQLite handle before suspension")
       } else if newPhase == .active && oldPhase != .active {
         await resumeMLSAfterReturningToForeground(transitionToken: sceneTransitionToken)
+        if let activeAppState = appStateManager.lifecycle.appState,
+           activeAppState.networkMonitor.isConnected,
+           ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) {
+          Task { @MainActor in
+            await ComposerOutbox.shared.processAll(appState: activeAppState)
+          }
+        }
       }
 
       if newPhase == .background {
@@ -1775,6 +1782,7 @@ private extension CatbirdApp {
           if #available(iOS 13.0, *) {
             ChatBackgroundRefreshManager.schedule()
             BackgroundCacheRefreshManager.schedule()
+            BGTaskSchedulerManager.schedule()
           }
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }

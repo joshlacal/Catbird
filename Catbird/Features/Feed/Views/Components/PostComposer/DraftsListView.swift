@@ -356,6 +356,16 @@ private struct DraftsListContent: View {
         }
       }
 
+      if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+        Section {
+          ComposerOutboxBanner(onEditedItem: { dismiss() })
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } header: {
+          Text("Outbox")
+        }
+      }
+
       if !isSyncEnabled {
         Section {
           Button {
