@@ -105,7 +105,10 @@ enum OCRError: LocalizedError {
     case .invalidImageData:
       return String(localized: "Unable to process image data", comment: "Error when image data cannot be decoded for text recognition")
     case .visionProcessingFailed(let error):
-      return String(localized: "Text detection failed: \(error.localizedDescription)", comment: "Error when Vision OCR fails; variable is underlying error description")
+      return UserFacingError.message(
+        for: error,
+        action: String(localized: "read text from this image", comment: "Action phrase when Vision OCR fails")
+      ) ?? String(localized: "Couldn’t read text from this image. Try again.", comment: "Fallback error when Vision OCR fails")
     case .noTextDetected:
       return String(localized: "No text detected in image", comment: "Error when OCR finds no text in an image")
     }

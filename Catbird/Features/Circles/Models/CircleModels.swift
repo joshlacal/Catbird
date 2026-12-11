@@ -410,6 +410,28 @@ public enum CircleError: Error, LocalizedError, Equatable {
   }
 }
 
+extension CircleError: UserFacingDescribableError {
+  var userFacingMessage: String {
+    switch self {
+    case .networkError:
+      return String(
+        localized: "Couldn’t reach the Circle service. Check your connection and try again.",
+        comment: "Plain user-facing error when a Circle network request fails."
+      )
+    case .spaceWriteRejected:
+      return String(
+        localized: "Couldn’t save changes to this Circle. Try again.",
+        comment: "Plain user-facing error when writing to a Circle Space is rejected."
+      )
+    default:
+      return errorDescription ?? String(
+        localized: "Something went wrong with this Circle. Try again.",
+        comment: "Fallback error copy for a Circle failure."
+      )
+    }
+  }
+}
+
 /// Keys an encrypted-post report discloses to moderators (spec §8): the
 /// post key and, per attachment, the media key and IV.
 struct CircleReportDisclosure: Equatable, Sendable {

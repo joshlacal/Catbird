@@ -1,5 +1,8 @@
+import OSLog
 import Petrel
 import SwiftUI
+
+private let askCatbirdEntityCardsLogger = Logger(subsystem: "blue.catbird", category: "AskCatbirdEntityCards")
 
 // MARK: - Static Relative Timestamps & Engagement Formatting
 
@@ -323,13 +326,19 @@ struct AskCatbirdProfileCard: View {
     guard !expectedAccountDID.isEmpty,
           appState.userDID == expectedAccountDID,
           !appState.isAccountSwitchSuspended else {
-      onError(CopilotProposalError.accountChanged.localizedDescription)
+      onError(UserFacingError.message(for: CopilotProposalError.accountChanged))
       return
     }
     do {
       try appState.ageAccess.require(.generalContent)
     } catch {
-      onError(error.localizedDescription)
+      askCatbirdEntityCardsLogger.error("Age access check failed before follow: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update follow status", comment: "Action phrase when age access blocks following from Ask Catbird")
+      ) {
+        onError(message)
+      }
       return
     }
     isTogglingFollow = true
@@ -347,7 +356,13 @@ struct AskCatbirdProfileCard: View {
       }
     } catch {
       guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
-      onError(error.localizedDescription)
+      askCatbirdEntityCardsLogger.error("Failed to toggle follow from Ask Catbird card: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update follow status", comment: "Action phrase when following or unfollowing from Ask Catbird fails")
+      ) {
+        onError(message)
+      }
     }
   }
 }
@@ -592,7 +607,7 @@ struct AskCatbirdPostCard: View {
     guard !expectedAccountDID.isEmpty,
           appState.userDID == expectedAccountDID,
           !appState.isAccountSwitchSuspended else {
-      onError(CopilotProposalError.accountChanged.localizedDescription)
+      onError(UserFacingError.message(for: CopilotProposalError.accountChanged))
       return
     }
     guard let client = appState.atProtoClient,
@@ -605,7 +620,13 @@ struct AskCatbirdPostCard: View {
     do {
       try appState.ageAccess.require(.generalContent)
     } catch {
-      onError(error.localizedDescription)
+      askCatbirdEntityCardsLogger.error("Age access check failed before bookmark: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "bookmark this post", comment: "Action phrase when age access blocks bookmarking from Ask Catbird")
+      ) {
+        onError(message)
+      }
       return
     }
 
@@ -632,7 +653,13 @@ struct AskCatbirdPostCard: View {
       PlatformHaptics.selection()
     } catch {
       guard appState.userDID == expectedAccountDID, !appState.isAccountSwitchSuspended else { return }
-      onError(error.localizedDescription)
+      askCatbirdEntityCardsLogger.error("Failed to toggle bookmark from Ask Catbird card: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update bookmark", comment: "Action phrase when bookmarking or unbookmarking from Ask Catbird fails")
+      ) {
+        onError(message)
+      }
     }
   }
 
@@ -642,7 +669,7 @@ struct AskCatbirdPostCard: View {
     guard !expectedAccountDID.isEmpty,
           appState.userDID == expectedAccountDID,
           !appState.isAccountSwitchSuspended else {
-      onError(CopilotProposalError.accountChanged.localizedDescription)
+      onError(UserFacingError.message(for: CopilotProposalError.accountChanged))
       return
     }
     guard let client = appState.atProtoClient,
@@ -653,7 +680,13 @@ struct AskCatbirdPostCard: View {
     do {
       try appState.ageAccess.require(.generalContent)
     } catch {
-      onError(error.localizedDescription)
+      askCatbirdEntityCardsLogger.error("Age access check failed before reply: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "reply to this post", comment: "Action phrase when age access blocks replying from Ask Catbird")
+      ) {
+        onError(message)
+      }
       return
     }
 

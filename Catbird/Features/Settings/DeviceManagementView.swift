@@ -86,7 +86,12 @@ struct DeviceManagementView: View {
                         Text("Error Loading Devices")
                             .appFont(AppTextRole.headline)
                             .foregroundStyle(catbirdTheme.semantic(.danger))
-                        Text(error.localizedDescription)
+                        Text(
+                            UserFacingError.message(
+                                for: error,
+                                action: String(localized: "load your devices", comment: "Action phrase when loading encrypted chat devices fails")
+                            ) ?? String(localized: "Couldn’t load your devices. Try again.", comment: "Fallback error when loading encrypted chat devices fails")
+                        )
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(catbirdTheme.text(.secondary))
                         Button("Try Again") {
@@ -211,7 +216,12 @@ struct DeviceManagementView: View {
             }
         } message: {
             if let error = viewModel.deleteError {
-                Text(error.localizedDescription)
+                Text(
+                    UserFacingError.message(
+                        for: error,
+                        action: String(localized: "update this device", comment: "Action phrase when removing or updating an encrypted chat device fails")
+                    ) ?? String(localized: "Couldn’t update this device. Try again.", comment: "Fallback error when removing or updating an encrypted chat device fails")
+                )
             }
         }
         .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in

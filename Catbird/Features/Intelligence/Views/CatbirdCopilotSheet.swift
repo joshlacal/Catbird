@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import PhotosUI
 import Petrel
@@ -9,6 +10,7 @@ import AppKit
 #endif
 
 struct CatbirdCopilotSheet: View {
+    private static let logger = Logger(subsystem: "blue.catbird", category: "CatbirdCopilotSheet")
   @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
@@ -1508,7 +1510,13 @@ struct CatbirdCopilotSheet: View {
                                 error: error,
                                 selectedImageIDs: chosenImageIDs
                             )
-                            errorMessage = error.localizedDescription
+                            Self.logger.error("Ask Catbird stream failed: \(error.localizedDescription, privacy: .public)")
+                            if let message = UserFacingError.message(
+                                for: error,
+                                action: String(localized: "get a response", comment: "Action phrase when an Ask Catbird turn fails")
+                            ) {
+                                errorMessage = message
+                            }
                             if error is CopilotCloudTurnError || error is CopilotCloudUnavailableError {
                                 await refreshCloudStatus()
                             }
@@ -1554,7 +1562,7 @@ struct CatbirdCopilotSheet: View {
     ) async {
         guard !isExecutingProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
-            errorMessage = CopilotProposalError.accountChanged.localizedDescription
+            errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
             return
         }
         guard let identity = activeHistoryIdentity else { return }
@@ -1611,7 +1619,13 @@ struct CatbirdCopilotSheet: View {
             }
         } catch {
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            errorMessage = error.localizedDescription
+            Self.logger.error("Failed to execute confirmed proposal: \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+                for: error,
+                action: String(localized: "complete that action", comment: "Action phrase when confirming an Ask Catbird proposal fails")
+            ) {
+                errorMessage = message
+            }
         }
     }
 
@@ -1619,7 +1633,7 @@ struct CatbirdCopilotSheet: View {
     private func undoLastProposal() async {
         guard !isExecutingProposal, let pending = undoableProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
-            errorMessage = CopilotProposalError.accountChanged.localizedDescription
+            errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
             return
         }
         guard let identity = activeHistoryIdentity else { return }
@@ -1651,7 +1665,13 @@ struct CatbirdCopilotSheet: View {
             }
         } catch {
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            errorMessage = error.localizedDescription
+            Self.logger.error("Failed to undo confirmed proposal: \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+                for: error,
+                action: String(localized: "undo that action", comment: "Action phrase when undoing an Ask Catbird proposal fails")
+            ) {
+                errorMessage = message
+            }
         }
     }
 
@@ -1663,7 +1683,7 @@ struct CatbirdCopilotSheet: View {
     ) async {
         guard !isExecutingProposal else { return }
         guard !conversationAccountDID.isEmpty, conversationAccountDID == appState.userDID else {
-            errorMessage = CopilotProposalError.accountChanged.localizedDescription
+            errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
             return
         }
         guard let identity = activeHistoryIdentity else { return }
@@ -1767,11 +1787,17 @@ struct CatbirdCopilotSheet: View {
                 )
 
             default:
-                errorMessage = CopilotProposalError.requiresDedicatedFlow.localizedDescription
+                errorMessage = UserFacingError.message(for: CopilotProposalError.requiresDedicatedFlow)
             }
         } catch {
             guard historySession.isCurrent(identity, activeAccountDID: appState.userDID) else { return }
-            errorMessage = error.localizedDescription
+            Self.logger.error("Failed to open dedicated proposal flow: \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+                for: error,
+                action: String(localized: "open that action", comment: "Action phrase when continuing a dedicated Ask Catbird proposal fails")
+            ) {
+                errorMessage = message
+            }
         }
     }
 

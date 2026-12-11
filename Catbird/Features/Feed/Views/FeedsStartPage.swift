@@ -634,8 +634,15 @@ struct FeedsStartPage: View {
         showErrorAlert = true
       }
     } catch {
-      errorAlertMessage = error.localizedDescription
-      showErrorAlert = true
+      Logger(subsystem: "blue.catbird", category: "FeedsStartPage")
+        .error("Failed to enable Circles: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "enable Circles", comment: "Action phrase when enabling Circles fails")
+      ) {
+        errorAlertMessage = message
+        showErrorAlert = true
+      }
     }
   }
 

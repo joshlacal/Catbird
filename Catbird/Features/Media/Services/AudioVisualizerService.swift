@@ -1878,39 +1878,21 @@ enum VisualizerError: LocalizedError {
   
   var errorDescription: String? {
     switch self {
-    case .writerSetupFailed(let error):
-      if let error {
-        return String(localized: "Failed to setup video writer: \(error.localizedDescription)", comment: "Error with details when initializing the audio visualizer video writer fails")
-      }
+    case .writerSetupFailed:
       return String(localized: "Failed to setup video writer", comment: "Error when initializing the audio visualizer video writer fails")
-    case .writingFailed(let error):
-      if let error {
-        return String(localized: "Failed to write video: \(error.localizedDescription)", comment: "Error with details when writing the audio visualizer video fails")
-      }
+    case .writingFailed:
       return String(localized: "Failed to write video", comment: "Error when writing the audio visualizer video fails")
-    case .frameCreationFailed(let error):
-      if let error {
-        return String(localized: "Failed to create video frame: \(error.localizedDescription)", comment: "Error with details when rendering an audio visualizer video frame fails")
-      }
+    case .frameCreationFailed:
       return String(localized: "Failed to create video frame", comment: "Error when rendering an audio visualizer video frame fails")
-    case .frameAppendFailed(let error):
-      if let error {
-        return String(localized: "Failed to append video frame: \(error.localizedDescription)", comment: "Error with details when appending a rendered frame to the audio visualizer video fails")
-      }
+    case .frameAppendFailed:
       return String(localized: "Failed to append video frame", comment: "Error when appending a rendered frame to the audio visualizer video fails")
     case .noAudioTrack:
       return String(localized: "No audio track found in recording", comment: "Error when recorded audio file has no audio track")
     case .generationTimeout:
       return String(localized: "Video generation timed out", comment: "Error when audio visualizer video generation exceeds the time limit")
-    case .audioAnalysisFailed(let error):
-      if let error {
-        return String(localized: "Failed to analyze audio waveform: \(error.localizedDescription)", comment: "Error with details when waveform analysis fails")
-      }
+    case .audioAnalysisFailed:
       return String(localized: "Failed to analyze audio waveform", comment: "Error when waveform analysis fails")
-    case .profileImageLoadFailed(let error):
-      if let error {
-        return String(localized: "Failed to load profile image: \(error.localizedDescription)", comment: "Error with details when loading the avatar image for the audio visualizer fails")
-      }
+    case .profileImageLoadFailed:
       return String(localized: "Failed to load profile image", comment: "Error when loading the avatar image for the audio visualizer fails")
     case .diskSpaceInsufficient:
       return String(localized: "Insufficient disk space for video generation", comment: "Error when device does not have enough free storage to generate visualizer video")

@@ -549,7 +549,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("Initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -605,7 +608,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         // Check if feed load encountered an error
         if let error = feedModel.error ?? unresolvedFirstPageError {
             logger.error("System initial load failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this feed", comment: "Action phrase when system initial feed load fails")
+            )
             loadingState = .error(error)
             return
         }
@@ -754,7 +760,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             // Check if feed load encountered an error
             if let error = feedModel.error {
                 logger.error("Feed refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "refresh this feed", comment: "Action phrase when feed refresh fails")
+                )
                 loadingState = .error(error)
                 return
             }
@@ -890,7 +899,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 if self.reconnectRetryToken == token {
                     // Cancellation preserves the failed state and its manual retry action.
                     if self.loadingState == .loading || self.loadingState == .refreshing {
-                        self.errorMessage = originalError.localizedDescription
+                        self.errorMessage = UserFacingError.message(
+                            for: originalError,
+                            action: String(localized: "load this feed", comment: "Action phrase when reconnect retry preserves feed failure")
+                        )
                         self.loadingState = .error(originalError)
                     }
                     self.reconnectRetryToken = nil
@@ -914,7 +926,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 self.cleanupViewModels()
             }
             if let error = self.feedModel.error {
-                self.errorMessage = error.localizedDescription
+                self.logger.error("Reconnect retry failed: \(error.localizedDescription)")
+                self.errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "load this feed", comment: "Action phrase when reconnect feed retry fails")
+                )
                 self.loadingState = .error(error)
                 return
             }
@@ -1417,7 +1433,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
             // Check if feed load encountered an error
             if let error = feedModel.error {
                 logger.error("Smart refresh failed: \(error.localizedDescription)")
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    action: String(localized: "refresh this feed", comment: "Action phrase when smart feed refresh fails")
+                )
                 loadingState = .error(error)
                 return
             }

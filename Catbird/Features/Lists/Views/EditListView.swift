@@ -91,9 +91,14 @@ final class EditListViewModel {
       logger.info("Loaded list data for editing: \(self.name)")
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      errorTitle = String(localized: "Couldn’t Load List", comment: "Alert title when loading a list for editing fails.")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this list", comment: "Action phrase when loading list details for editing fails")
+      ) {
+        errorTitle = String(localized: "Couldn’t Load List", comment: "Alert title when loading a list for editing fails.")
+        errorMessage = message
+        showingError = true
+      }
     }
 
     isLoading = false
@@ -150,9 +155,14 @@ final class EditListViewModel {
       return true
     } catch {
       logger.error("Failed to update list: \(error.localizedDescription)")
-      errorTitle = String(localized: "Couldn’t Save List", comment: "Alert title when saving changes to a list fails.")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save changes to this list", comment: "Action phrase when updating a list fails")
+      ) {
+        errorTitle = String(localized: "Couldn’t Save List", comment: "Alert title when saving changes to a list fails.")
+        errorMessage = message
+        showingError = true
+      }
       return false
     }
   }

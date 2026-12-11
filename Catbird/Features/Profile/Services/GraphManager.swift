@@ -115,15 +115,15 @@ enum GraphError: Error, LocalizedError {
         localized: "Invalid response from server",
         comment: "Error message when the server returns an unexpected response for a social graph request."
       )
-    case .networkError(let error):
+    case .networkError:
       return String(
-        localized: "Network error: \(error.localizedDescription)",
-        comment: "Error message when a network failure occurs during a social graph action — %1$@ is the underlying error description."
+        localized: "Couldn't complete that action. Check your connection and try again.",
+        comment: "Error message when a network failure occurs during a social graph action."
       )
-    case .unknown(let error):
+    case .unknown:
       return String(
-        localized: "Unknown error: \(error.localizedDescription)",
-        comment: "Error message for an unexpected social graph failure — %1$@ is the underlying error description."
+        localized: "Something went wrong. Please try again.",
+        comment: "Error message for an unexpected social graph failure."
       )
     }
   }

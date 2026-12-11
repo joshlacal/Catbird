@@ -43,6 +43,9 @@
       "raw_spacing" : 2,
       "swiftlint.no_raw_text_style_font" : 2
     },
+    "Catbird/App/SceneWindowHost.swift" : {
+      "raw_error_copy" : 1
+    },
     "Catbird/Core/Extensions/Bundle+Language.swift" : {
       "raw_animation" : 1
     },
@@ -70,14 +73,39 @@
     "Catbird/Core/Navigation/VideoFeedZoomSource.swift" : {
       "raw_corner_radius" : 1
     },
+    "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift" : {
+      "raw_error_copy" : 1
+    },
     "Catbird/Core/Onboarding/NuxAnnouncementView.swift" : {
       "raw_color" : 2
     },
     "Catbird/Core/Onboarding/NuxNudge.swift" : {
       "raw_color" : 2
     },
+    "Catbird/Core/Onboarding/StarterPackOnboardingContext.swift" : {
+      "raw_error_copy" : 1
+    },
+    "Catbird/Core/Services/BackupManager.swift" : {
+      "raw_error_copy" : 1
+    },
+    "Catbird/Core/Services/RepositoryParsingService.swift" : {
+      "raw_error_copy" : 1
+    },
+    "Catbird/Core/State/AppState.swift" : {
+      "raw_error_copy" : 1
+    },
     "Catbird/Core/State/AppStateManager.swift" : {
-      "raw_animation" : 4
+      "raw_animation" : 4,
+      "raw_error_copy" : 2
+    },
+    "Catbird/Core/State/AuthManager.swift" : {
+      "raw_error_copy" : 2
+    },
+    "Catbird/Core/State/ListManager.swift" : {
+      "raw_error_copy" : 1
+    },
+    "Catbird/Core/State/PreferencesManager.swift" : {
+      "raw_error_copy" : 2
     },
     "Catbird/Core/State/ThemeManager.swift" : {
       "raw_color" : 1
@@ -110,6 +138,9 @@
     },
     "Catbird/Core/UI/FlexibleHeaderGeometry.swift" : {
       "raw_corner_radius" : 1
+    },
+    "Catbird/Core/UI/HomeView.swift" : {
+      "raw_error_copy" : 2
     },
     "Catbird/Core/UI/LabelChipFlow.swift" : {
       "off_grid_spacing" : 2,
@@ -244,10 +275,12 @@
       "raw_spacing" : 1
     },
     "Catbird/Features/Chat/Views/ChatSettingsView.swift" : {
+      "raw_error_copy" : 1,
       "raw_spacing" : 2
     },
     "Catbird/Features/Chat/Views/ChatTabView.swift" : {
       "legacy_design_tokens" : 1,
+      "raw_error_copy" : 1,
       "raw_spacing" : 2
     },
     "Catbird/Features/Chat/Views/ChatToolbarMenus.swift" : {
@@ -288,6 +321,7 @@
     },
     "Catbird/Features/Chat/Views/GroupAdministrationViews.swift" : {
       "raw_animation" : 1,
+      "raw_error_copy" : 3,
       "raw_font" : 1,
       "raw_spacing" : 2
     },
@@ -300,6 +334,9 @@
       "swiftlint.no_cornerradius_modifier" : 1,
       "swiftlint.no_legacy_design_tokens" : 3,
       "swiftlint.no_raw_system_font_size" : 2
+    },
+    "Catbird/Features/Chat/Views/MacOSChatTabView.swift" : {
+      "raw_error_copy" : 1
     },
     "Catbird/Features/Chat/Views/MessageRequestsView.swift" : {
       "legacy_design_tokens" : 35,
@@ -316,6 +353,7 @@
       "legacy_material" : 1,
       "raw_color" : 7,
       "raw_corner_radius" : 1,
+      "raw_error_copy" : 1,
       "raw_font" : 1,
       "raw_spacing" : 4,
       "swiftlint.no_cornerradius_modifier" : 1,
@@ -752,7 +790,7 @@
       "off_grid_spacing" : 1,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
-      "raw_spacing" : 3
+      "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/FeedDiscoveryHeaderView.swift" : {
       "off_grid_spacing" : 1,
@@ -1013,11 +1051,13 @@
       "raw_color" : 1
     },
     "Catbird/Features/Live/Views/LiveEventBanner.swift" : {
-      "raw_color" : 8
+      "raw_color" : 8,
+      "raw_error_copy" : 6
     },
     "Catbird/Features/Live/Views/LiveStatusEditorSheet.swift" : {
       "off_grid_spacing" : 1,
       "raw_color" : 3,
+      "raw_error_copy" : 2,
       "raw_font" : 2,
       "raw_spacing" : 1
     },
@@ -1140,7 +1180,11 @@
       "raw_spacing" : 18
     },
     "Catbird/Features/Moderation/Views/DefaultPostInteractionSettingsView.swift" : {
+      "raw_error_copy" : 1,
       "raw_spacing" : 1
+    },
+    "Catbird/Features/Moderation/Views/LabelAppealSubmission.swift" : {
+      "raw_error_copy" : 1
     },
     "Catbird/Features/Moderation/Views/LabelsOnMeView.swift" : {
       "off_grid_spacing" : 1,
@@ -1243,9 +1287,13 @@
       "raw_spacing" : 9,
       "swiftlint.no_raw_system_font_size" : 1
     },
+    "Catbird/Features/RepositoryBrowser/ViewModels/RepositoryBrowserViewModel.swift" : {
+      "raw_error_copy" : 1
+    },
     "Catbird/Features/RepositoryBrowser/Views/ConnectionsView.swift" : {
       "raw_color" : 11,
       "raw_corner_radius" : 1,
+      "raw_error_copy" : 1,
       "raw_font" : 5,
       "raw_spacing" : 26,
       "swiftlint.no_raw_corner_radius" : 1,
@@ -1253,22 +1301,26 @@
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryBrowserView.swift" : {
       "raw_color" : 1,
+      "raw_error_copy" : 1,
       "raw_font" : 1,
       "raw_spacing" : 15
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryDetailView.swift" : {
       "raw_color" : 4,
+      "raw_error_copy" : 3,
       "raw_font" : 2,
       "raw_spacing" : 16,
       "swiftlint.no_raw_system_text_style_font" : 2
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift" : {
       "raw_color" : 1,
+      "raw_error_copy" : 1,
       "raw_spacing" : 14
     },
     "Catbird/Features/RepositoryBrowser/Views/RepositoryMediaGalleryView.swift" : {
       "raw_color" : 13,
       "raw_corner_radius" : 1,
+      "raw_error_copy" : 1,
       "raw_font" : 6,
       "raw_spacing" : 34,
       "swiftlint.no_raw_corner_radius" : 1,
@@ -1277,6 +1329,7 @@
     "Catbird/Features/RepositoryBrowser/Views/TimelineView.swift" : {
       "raw_color" : 10,
       "raw_corner_radius" : 1,
+      "raw_error_copy" : 1,
       "raw_font" : 6,
       "raw_spacing" : 24,
       "swiftlint.no_raw_corner_radius" : 1,
@@ -1624,8 +1677,9 @@
     "raw_animation" : 173,
     "raw_color" : 896,
     "raw_corner_radius" : 219,
+    "raw_error_copy" : 41,
     "raw_font" : 387,
-    "raw_spacing" : 1441,
+    "raw_spacing" : 1440,
     "small_tap_target" : 1,
     "swiftlint.no_cornerradius_modifier" : 49,
     "swiftlint.no_hardcoded_blue" : 9,
@@ -1638,5 +1692,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4284
+  "totalViolations" : 4324
 }

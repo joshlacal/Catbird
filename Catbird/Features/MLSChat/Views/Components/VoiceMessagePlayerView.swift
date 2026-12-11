@@ -167,7 +167,11 @@ struct VoiceMessagePlayerView: View {
       encryptedData = data
       voicePlayerLogger.info("[play] blob fetched: \(encryptedData.count) bytes")
     } catch {
-      loadError = String(localized: "Couldn’t load audio: \(error.localizedDescription)", comment: "Error when downloading an encrypted voice message fails. %@ is the error description.")
+      voicePlayerLogger.error("[play] blob download failed: \(error.localizedDescription)")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this voice message", comment: "Action phrase when downloading an encrypted voice message fails")
+      )
       isLoading = false
       return
     }
@@ -185,7 +189,10 @@ struct VoiceMessagePlayerView: View {
       voicePlayerLogger.info("[play] decrypted: \(decrypted.count) bytes")
     } catch {
       voicePlayerLogger.error("[play] decrypt failed: \(error)")
-      loadError = String(localized: "Couldn’t verify audio: \(error.localizedDescription)", comment: "Error when decrypting a voice message fails. %@ is the error description.")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "verify this voice message", comment: "Action phrase when decrypting an encrypted voice message fails")
+      )
       isLoading = false
       return
     }
@@ -231,8 +238,11 @@ struct VoiceMessagePlayerView: View {
       startProgressTimer()
     } catch {
       isLoading = false
-      loadError = String(localized: "Couldn’t play audio: \(error.localizedDescription)", comment: "Error when initializing the audio player fails. %@ is the error description.")
       voicePlayerLogger.error("[play] AVAudioPlayer init failed: \(error)")
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "play this voice message", comment: "Action phrase when initializing the voice message audio player fails")
+      )
     }
   }
 

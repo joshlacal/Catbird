@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -20,6 +21,7 @@ struct CreateCircleView: View {
   @State private var showingDiscardConfirmation = false
   @State private var isSubmitting = false
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CreateCircle")
 
   private var hasUnsavedChanges: Bool {
     guard viewModel?.state != .complete, viewModel?.hasCreatedSpace != true else {
@@ -433,9 +435,15 @@ struct CreateCircleView: View {
           vm.state = .idle
         }
       } catch {
-        vm.state = vm.hasCreatedSpace
-          ? .activationFailed(message: error.localizedDescription)
-          : .failed(message: error.localizedDescription)
+        Self.logger.error("Create Circle flow failed: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "create this Circle", comment: "Action phrase when creating a Circle fails")
+        ) {
+          vm.state = vm.hasCreatedSpace
+            ? .activationFailed(message: message)
+            : .failed(message: message)
+        }
       }
     }
   }
@@ -465,10 +473,15 @@ struct CreateCircleView: View {
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // User dismissed the consent sheet; preserve partial state (.activationFailed)
       } catch {
+        Self.logger.error("Retry Circle activation failed: \(error.localizedDescription, privacy: .public)")
         // Once retryActivation starts, the view model owns the activation failure message
         // (including consentNotAccepted when AppView refuses right after fresh consent).
-        if !startedRetry {
-          vm.state = .activationFailed(message: error.localizedDescription)
+        if !startedRetry,
+           let message = UserFacingError.message(
+             for: error,
+             action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+           ) {
+          vm.state = .activationFailed(message: message)
         }
       }
     }

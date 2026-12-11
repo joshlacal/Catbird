@@ -405,7 +405,10 @@ struct ChatPostEmbedView: View {
       logger.info("Fetched post embed: \(postEmbed.uri)")
     } catch {
       logger.error("Failed to fetch post embed: \(error.localizedDescription)")
-      loadError = error.localizedDescription
+      loadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load this post", comment: "Action phrase when loading an embedded post in chat fails")
+      )
     }
 
     isLoading = false

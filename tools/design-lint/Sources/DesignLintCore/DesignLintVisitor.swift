@@ -44,6 +44,17 @@ public struct FileRuleExemptions: Sendable {
             exempt.insert(.rawColor)
         }
 
+        if normalized.contains("Tests/")
+            || normalized.contains("UITests/")
+            || normalized.hasSuffix("Tests.swift")
+            || normalized.hasSuffix("Test.swift")
+            || normalized.hasSuffix("Fixture.swift")
+            || normalized.hasSuffix("QASurface.swift")
+            || normalized.contains("Core/UI/Catalog/")
+        {
+            exempt.insert(.rawErrorCopy)
+        }
+
         return FileRuleExemptions(exemptRules: exempt)
     }
 }
@@ -58,6 +69,50 @@ public final class DesignLintVisitor: SyntaxVisitor {
     private let exemptions: FileRuleExemptions
     private var nonCatbirdButtonDepth: Int = 0
     private var pushedButtonNodeIDs: Set<SyntaxIdentifier> = []
+    private var previewDepth: Int = 0
+    private var pushedPreviewNodeIDs: Set<SyntaxIdentifier> = []
+    private var approvedDomainErrorTypes: Set<String> = [
+        "UserFacingDescribableError",
+        "ChatError",
+        "ChatManager.ChatError",
+    ]
+
+    private static let uiErrorSinkCallees: Set<String> = [
+        "Text",
+        "Label",
+        "CatbirdNotice",
+        "ToastItem",
+        "ErrorStateView",
+        "ContentUnavailableView",
+        "FeedDiscoveryRetryView",
+        "errorBanner",
+        "onError",
+    ]
+
+    private static let logMethodNames: Set<String> = [
+        "debug", "info", "notice", "warning", "error", "fault", "critical", "trace", "log",
+    ]
+
+    private static let globalLogFunctions: Set<String> = [
+        "os_log", "NSLog", "print", "debugPrint", "assertionFailure", "preconditionFailure", "fatalError",
+    ]
+
+    private static let uiErrorStateSubstrings: [String] = [
+        "error", "issue", "failure", "message", "alert", "banner", "toast", "notice", "warning",
+    ]
+
+    private static let uiStateContainerNames: Set<String> = [
+        "state", "status", "phase", "viewState", "loadState", "result",
+    ]
+
+    private static let uiErrorEnumCaseNames: Set<String> = [
+        "failed", "error", "activationFailed",
+    ]
+
+    private static let controlFlowStringMethods: Set<String> = [
+        "contains", "hasPrefix", "hasSuffix", "lowercased", "uppercased",
+        "range", "localizedCaseInsensitiveContains", "isEmpty", "count",
+    ]
 
     private static let layoutStackTypes: Set<String> = [
         "VStack", "HStack", "LazyVStack", "LazyHStack", "VStackLayout", "HStackLayout", "Grid",
@@ -133,6 +188,45 @@ public final class DesignLintVisitor: SyntaxVisitor {
         )
     }
 
+    // MARK: - Source File & Preview / Domain Error Tracking
+
+    public override func visit(_ node: SourceFileSyntax) -> SyntaxVisitorContinueKind {
+        let collector = ApprovedDomainErrorCollector()
+        collector.walk(node)
+        approvedDomainErrorTypes.formUnion(collector.typeNames)
+        return .visitChildren
+    }
+
+    public override func visit(_ node: MacroExpansionDeclSyntax) -> SyntaxVisitorContinueKind {
+        if node.macroName.text == "Preview" {
+            pushedPreviewNodeIDs.insert(node.id)
+            previewDepth += 1
+        }
+        return .visitChildren
+    }
+
+    public override func visitPost(_ node: MacroExpansionDeclSyntax) {
+        if pushedPreviewNodeIDs.remove(node.id) != nil {
+            previewDepth -= 1
+        }
+    }
+
+    public override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        if let inheritance = node.inheritanceClause,
+           inheritance.inheritedTypes.contains(where: { $0.type.trimmedDescription == "PreviewProvider" })
+        {
+            pushedPreviewNodeIDs.insert(node.id)
+            previewDepth += 1
+        }
+        return .visitChildren
+    }
+
+    public override func visitPost(_ node: StructDeclSyntax) {
+        if pushedPreviewNodeIDs.remove(node.id) != nil {
+            previewDepth -= 1
+        }
+    }
+
     // MARK: - Function Calls
 
     public override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
@@ -203,6 +297,11 @@ public final class DesignLintVisitor: SyntaxVisitor {
             )
         }
 
+        // Raw error.localizedDescription leaked to UI
+        if name == "localizedDescription" {
+            checkRawErrorCopy(node)
+        }
+
         return .visitChildren
     }
 
@@ -237,6 +336,10 @@ public final class DesignLintVisitor: SyntaxVisitor {
     }
 
     public override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
+        if node.macroName.text == "Preview" {
+            pushedPreviewNodeIDs.insert(node.id)
+            previewDepth += 1
+        }
         if node.macroName.text == "colorLiteral" {
             record(
                 .rawColor,
@@ -245,6 +348,12 @@ public final class DesignLintVisitor: SyntaxVisitor {
             )
         }
         return .visitChildren
+    }
+
+    public override func visitPost(_ node: MacroExpansionExprSyntax) {
+        if pushedPreviewNodeIDs.remove(node.id) != nil {
+            previewDepth -= 1
+        }
     }
 
     private func isLayerReference(_ expr: ExprSyntax?) -> Bool {
@@ -970,6 +1079,337 @@ public final class DesignLintVisitor: SyntaxVisitor {
             .replacingOccurrences(of: "  ", with: " ")
         if compact.count <= max { return compact }
         return String(compact.prefix(max)) + "…"
+    }
+
+    // MARK: - Raw Error Copy (`raw_error_copy`)
+
+    private func checkRawErrorCopy(_ node: MemberAccessExprSyntax) {
+        guard previewDepth == 0 else { return }
+        guard !isControlFlowStringCheck(node) else { return }
+        guard !isInsideLoggingCall(Syntax(node)) else { return }
+        guard !isApprovedDomainErrorAccess(node) else { return }
+
+        if let sinkDescription = uiFacingErrorSinkDescription(for: node) {
+            record(
+                .rawErrorCopy,
+                at: node,
+                message: "Raw `\(node.trimmedDescription)` leaks technical error copy to UI (\(sinkDescription)); map via `UserFacingError.message(for:action:)`, use `ErrorStateView`, or conform curated domain errors to `UserFacingDescribableError`."
+            )
+        }
+    }
+
+    private func isControlFlowStringCheck(_ node: MemberAccessExprSyntax) -> Bool {
+        if let parentMember = node.parent?.as(MemberAccessExprSyntax.self),
+           parentMember.base?.id == node.id,
+           Self.controlFlowStringMethods.contains(parentMember.declName.baseName.text)
+        {
+            return true
+        }
+        if let optChain = node.parent?.as(OptionalChainingExprSyntax.self),
+           let parentMember = optChain.parent?.as(MemberAccessExprSyntax.self),
+           parentMember.base?.id == optChain.id,
+           Self.controlFlowStringMethods.contains(parentMember.declName.baseName.text)
+        {
+            return true
+        }
+        return false
+    }
+
+    private func isInsideLoggingCall(_ syntax: Syntax) -> Bool {
+        var cur: Syntax? = syntax.parent
+        while let node = cur {
+            if let call = node.as(FunctionCallExprSyntax.self) {
+                if let ident = calleeIdentifier(call), Self.globalLogFunctions.contains(ident) {
+                    return true
+                }
+                if let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+                   Self.logMethodNames.contains(member.declName.baseName.text),
+                   let baseText = member.base?.trimmedDescription
+                {
+                    let lower = baseText.lowercased()
+                    if lower.contains("logger") || lower == "log" || lower.hasSuffix(".log") || lower.hasPrefix("logger(") {
+                        return true
+                    }
+                }
+            }
+            cur = node.parent
+        }
+        return false
+    }
+
+    private func isApprovedDomainErrorAccess(_ node: MemberAccessExprSyntax) -> Bool {
+        guard let base = node.base else { return false }
+        let baseText = base.trimmedDescription
+        let strippedBase = baseText.hasSuffix("?") ? String(baseText.dropLast()) : baseText
+
+        // Direct enum/type static member: e.g. `ChatError.noClient.localizedDescription`
+        for approved in approvedDomainErrorTypes {
+            if strippedBase == approved || strippedBase.hasPrefix(approved + ".") {
+                return true
+            }
+            // Cast expression: `(error as? ChatError)?.localizedDescription`
+            if strippedBase.contains("as? \(approved)") || strippedBase.contains("as \(approved)") || strippedBase.contains("as! \(approved)") {
+                return true
+            }
+        }
+
+        // Known `ChatError?` property on `ChatManager` (`chatManager.errorState`)
+        if strippedBase.hasSuffix("chatManager.errorState") || strippedBase == "errorState" && file.contains("Features/Chat/") {
+            return true
+        }
+
+        // Check enclosing catch clause or conditional binding / local variable type annotation
+        if let varName = baseIdentifierName(base) {
+            if isIdentifierBoundToApprovedDomainError(varName, from: Syntax(node)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func baseIdentifierName(_ expr: ExprSyntax) -> String? {
+        if let ref = expr.as(DeclReferenceExprSyntax.self) {
+            return ref.baseName.text
+        }
+        if let opt = expr.as(OptionalChainingExprSyntax.self) {
+            return baseIdentifierName(opt.expression)
+        }
+        if let force = expr.as(ForceUnwrapExprSyntax.self) {
+            return baseIdentifierName(force.expression)
+        }
+        return nil
+    }
+
+    private func isIdentifierBoundToApprovedDomainError(_ name: String, from syntax: Syntax) -> Bool {
+        var cur: Syntax? = syntax.parent
+        while let node = cur {
+            // `catch let err as ApprovedError`
+            if let catchClause = node.as(CatchClauseSyntax.self) {
+                for item in catchClause.catchItems {
+                    let desc = item.trimmedDescription
+                    for approved in approvedDomainErrorTypes {
+                        if desc.contains("let \(name) as \(approved)") || desc.contains("let \(name): \(approved)") {
+                            return true
+                        }
+                    }
+                }
+            }
+            // `if let err = error as? ApprovedError` or `guard let err = ...`
+            if let ifExpr = node.as(IfExprSyntax.self) {
+                if conditionsBindApprovedError(ifExpr.conditions, name: name) {
+                    return true
+                }
+            }
+            if let codeBlock = node.as(CodeBlockSyntax.self) {
+                for stmt in codeBlock.statements {
+                    if stmt.position >= syntax.position { break }
+                    if let guardStmt = stmt.item.as(GuardStmtSyntax.self),
+                       conditionsBindApprovedError(guardStmt.conditions, name: name)
+                    {
+                        return true
+                    }
+                    if let varDecl = stmt.item.as(VariableDeclSyntax.self) {
+                        for binding in varDecl.bindings {
+                            if binding.pattern.trimmedDescription == name {
+                                if let typeAnn = binding.typeAnnotation?.type.trimmedDescription,
+                                   isApprovedTypeAnnotation(typeAnn)
+                                {
+                                    return true
+                                }
+                                if let initDesc = binding.initializer?.value.trimmedDescription {
+                                    for approved in approvedDomainErrorTypes {
+                                        if initDesc.hasPrefix(approved + ".") || initDesc.contains("as? \(approved)") || initDesc.contains("as \(approved)") {
+                                            return true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Function parameter `func foo(_ err: ChatError)`
+            if let fnDecl = node.as(FunctionDeclSyntax.self) {
+                for param in fnDecl.signature.parameterClause.parameters {
+                    let paramName = (param.secondName ?? param.firstName).text
+                    if paramName == name && isApprovedTypeAnnotation(param.type.trimmedDescription) {
+                        return true
+                    }
+                }
+            }
+            cur = node.parent
+        }
+        return false
+    }
+
+    private func conditionsBindApprovedError(_ conditions: ConditionElementListSyntax, name: String) -> Bool {
+        for cond in conditions {
+            guard let optBind = cond.condition.as(OptionalBindingConditionSyntax.self) else { continue }
+            guard optBind.pattern.trimmedDescription == name else { continue }
+            if let typeAnn = optBind.typeAnnotation?.type.trimmedDescription,
+               isApprovedTypeAnnotation(typeAnn)
+            {
+                return true
+            }
+            if let initDesc = optBind.initializer?.value.trimmedDescription {
+                for approved in approvedDomainErrorTypes {
+                    if initDesc.contains("as? \(approved)") || initDesc.hasPrefix(approved + ".") {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func isApprovedTypeAnnotation(_ typeText: String) -> Bool {
+        let cleaned = typeText
+            .replacingOccurrences(of: "any ", with: "")
+            .replacingOccurrences(of: "some ", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "? "))
+        return approvedDomainErrorTypes.contains(cleaned)
+    }
+
+    private func uiFacingErrorSinkDescription(for node: MemberAccessExprSyntax) -> String? {
+        var cur: Syntax? = node.parent
+        var insideErrorEnumCase: String? = nil
+
+        while let ancestor = cur {
+            // Stop walking out of a declaration boundary
+            if ancestor.is(FunctionDeclSyntax.self)
+                || ancestor.is(AccessorDeclSyntax.self)
+                || ancestor.is(InitializerDeclSyntax.self)
+            {
+                break
+            }
+
+            if let call = ancestor.as(FunctionCallExprSyntax.self) {
+                if let ident = calleeIdentifier(call) {
+                    if Self.uiErrorSinkCallees.contains(ident) {
+                        return "`\(ident)(...)`"
+                    }
+                    if ident == "String", argument(named: "localized", in: call.arguments) != nil {
+                        return "`String(localized:)`"
+                    }
+                }
+                if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+                    let mName = member.declName.baseName.text
+                    if Self.uiErrorSinkCallees.contains(mName) {
+                        return "`.\(mName)(...)`"
+                    }
+                    if member.base == nil, Self.uiErrorEnumCaseNames.contains(mName) {
+                        insideErrorEnumCase = ".\(mName)(...)"
+                    }
+                }
+            }
+
+            // Assignment via SequenceExprSyntax (`lhs = rhs`)
+            if let seq = ancestor.as(SequenceExprSyntax.self) {
+                let elements = Array(seq.elements)
+                for i in 0..<elements.count {
+                    if elements[i].is(AssignmentExprSyntax.self), i > 0 {
+                        let lhs = elements[i - 1]
+                        // Ensure `node` is on the RHS of `=`
+                        if node.position >= elements[i].endPosition {
+                            let lhsName = lastIdentifierName(lhs)
+                            if let lhsName, isUIErrorStatePropertyName(lhsName) {
+                                return "assignment to `\(lhs.trimmedDescription)`"
+                            }
+                            if let lhsName,
+                               Self.uiStateContainerNames.contains(lhsName),
+                               let enumCase = insideErrorEnumCase
+                            {
+                                return "assignment `\(lhs.trimmedDescription) = \(enumCase)`"
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Local variable binding (`let errorMessage = error.localizedDescription`)
+            if let binding = ancestor.as(PatternBindingSyntax.self),
+               let initClause = binding.initializer,
+               node.position >= initClause.value.position
+            {
+                let varName = binding.pattern.trimmedDescription
+                if isExplicitUIErrorVariableName(varName) {
+                    return "binding `\(varName)`"
+                }
+            }
+
+            // Returning a UI failure enum case (`return .failed("...\(error.localizedDescription)")`)
+            if ancestor.is(ReturnStmtSyntax.self), let enumCase = insideErrorEnumCase {
+                return "return `\(enumCase)`"
+            }
+
+            cur = ancestor.parent
+        }
+
+        return nil
+    }
+
+    private func lastIdentifierName(_ expr: ExprSyntax) -> String? {
+        if let ref = expr.as(DeclReferenceExprSyntax.self) {
+            return ref.baseName.text
+        }
+        if let member = expr.as(MemberAccessExprSyntax.self) {
+            return member.declName.baseName.text
+        }
+        return nil
+    }
+
+    private func isUIErrorStatePropertyName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return Self.uiErrorStateSubstrings.contains { lower.contains($0) }
+    }
+
+    private func isExplicitUIErrorVariableName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower == "errormessage"
+            || lower == "alertmessage"
+            || lower == "errortext"
+            || lower == "errorcopy"
+            || lower == "failuremessage"
+            || lower.hasSuffix("errormessage")
+    }
+}
+
+/// Pre-scans a source file for types declared as conforming to `UserFacingDescribableError`.
+private final class ApprovedDomainErrorCollector: SyntaxVisitor {
+    private(set) var typeNames: Set<String> = []
+
+    init() {
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        recordIfConforms(name: node.name.text, inheritance: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        recordIfConforms(name: node.name.text, inheritance: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        recordIfConforms(name: node.name.text, inheritance: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+        recordIfConforms(name: node.extendedType.trimmedDescription, inheritance: node.inheritanceClause)
+        return .visitChildren
+    }
+
+    private func recordIfConforms(name: String, inheritance: InheritanceClauseSyntax?) {
+        guard let inheritance else { return }
+        let conforms = inheritance.inheritedTypes.contains {
+            $0.type.trimmedDescription == "UserFacingDescribableError"
+        }
+        if conforms {
+            typeNames.insert(name)
+        }
     }
 }
 

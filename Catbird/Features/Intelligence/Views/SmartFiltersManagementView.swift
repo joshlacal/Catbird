@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -13,6 +14,7 @@ struct SmartFiltersManagementView: View {
   @State private var errorMessage: String?
   @State private var undoToast: SmartFilterUndoToast?
   @State private var undoDismissTask: Task<Void, Never>?
+  private static let logger = Logger(subsystem: "blue.catbird", category: "SmartFiltersManagement")
 
   init() {}
 
@@ -251,7 +253,13 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to toggle Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update this Smart Filter", comment: "Action phrase when toggling a Smart Filter fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 
@@ -266,7 +274,13 @@ struct SmartFiltersManagementView: View {
         kind: .deleted(rule)
       )
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to delete Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this Smart Filter", comment: "Action phrase when deleting a Smart Filter fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 
@@ -300,7 +314,13 @@ struct SmartFiltersManagementView: View {
       errorMessage = nil
       await reloadRules()
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to undo Smart Filter action: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "undo that change", comment: "Action phrase when undoing a Smart Filter change fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }

@@ -14,6 +14,26 @@ extension ATProtoError: HTTPStatusCarrying {
   var httpStatusCode: Int { statusCode }
 }
 
+/// Marker protocol for domain error types whose `userFacingMessage` (or `errorDescription`)
+/// is guaranteed to be plain, localized user-facing copy (routing any wrapped technical errors
+/// through `UserFacingError.message(for:action:)`).
+///
+/// Types conforming to `UserFacingDescribableError` can be passed to `UserFacingError.message(for:)`
+/// or read via `.userFacingMessage` without triggering the `raw_error_copy` design lint rule.
+protocol UserFacingDescribableError: LocalizedError {
+  /// Plain-language, localized copy safe to display directly in UI surfaces.
+  var userFacingMessage: String { get }
+}
+
+extension UserFacingDescribableError {
+  var userFacingMessage: String {
+    errorDescription ?? String(
+      localized: "Something went wrong. Try again.",
+      comment: "Fallback error copy for a user-facing domain error with no description."
+    )
+  }
+}
+
 /// Short, friendly copy for failures shown in alerts, toasts and empty states.
 ///
 /// Never show `error.localizedDescription`, HTTP status codes, lexicon error names or Swift type
@@ -53,10 +73,22 @@ enum UserFacingError {
     }
   }
 
+  /// Returns the curated user-facing copy for a domain error that conforms to `UserFacingDescribableError`.
+  static func message(for error: some UserFacingDescribableError) -> String {
+    error.userFacingMessage
+  }
+
   /// A complete sentence for `action`, phrased to follow "Couldn't", e.g. `"load this post"`.
   /// Returns `nil` for cancellations, which should not be reported to the user.
   static func message(for error: Error, action: String) -> String? {
-    switch kind(of: error) {
+    let errorKind = kind(of: error)
+    if case .cancelled = errorKind {
+      return nil
+    }
+    if let userFacing = error as? any UserFacingDescribableError {
+      return userFacing.userFacingMessage
+    }
+    switch errorKind {
     case .cancelled:
       return nil
     case .offline:

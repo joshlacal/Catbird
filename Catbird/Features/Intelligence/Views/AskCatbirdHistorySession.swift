@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Sheet-scoped history work. Every store boundary validates the captured session
 /// before a result can reach the visible conversation or its history menu.
@@ -66,7 +67,28 @@ final class AskCatbirdHistorySession {
       case .openConversation: "Failed to open conversation"
       }
     }
+
+    var actionPhrase: String {
+      switch self {
+      case .load:
+        String(localized: "load history", comment: "Action phrase when loading Ask Catbird history fails")
+      case .save(_, let migration):
+        migration
+          ? String(localized: "migrate this conversation", comment: "Action phrase when migrating an Ask Catbird conversation fails")
+          : String(localized: "save this conversation", comment: "Action phrase when saving an Ask Catbird conversation fails")
+      case .delete, .deleteConversation:
+        String(localized: "delete this conversation", comment: "Action phrase when deleting an Ask Catbird conversation fails")
+      case .clear:
+        String(localized: "clear history", comment: "Action phrase when clearing Ask Catbird history fails")
+      case .loadSummaries:
+        String(localized: "load conversations", comment: "Action phrase when loading Ask Catbird conversation summaries fails")
+      case .openConversation:
+        String(localized: "open this conversation", comment: "Action phrase when opening an Ask Catbird conversation fails")
+      }
+    }
   }
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "AskCatbirdHistory")
 
   enum Outcome {
     case loaded([CopilotConversation], resetConversation: Bool)
@@ -141,7 +163,8 @@ final class AskCatbirdHistorySession {
       return .loaded(matching, resetConversation: shouldReset)
     } catch {
       guard isCurrent(identity, activeAccountDID: activeAccountDID()) else { return nil }
-      return .failed("\(operation.failurePrefix): \(error.localizedDescription)")
+      Self.logger.error("\(operation.failurePrefix, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      return UserFacingError.message(for: error, action: operation.actionPhrase).map { .failed($0) }
     }
   }
 }

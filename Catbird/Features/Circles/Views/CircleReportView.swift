@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -19,6 +20,7 @@ struct CircleReportView: View {
   @State private var isSubmitting: Bool = false
   @State private var errorMessage: String?
   @State private var isSubmitted: Bool = false
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CircleReport")
 
   var body: some View {
     NavigationStack {
@@ -130,9 +132,15 @@ struct CircleReportView: View {
           }
         }
       } catch {
+        Self.logger.error("Failed to submit Circle report: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
           self.isSubmitting = false
-          self.errorMessage = error.localizedDescription
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "send the report", comment: "Action phrase when submitting a Circle report fails")
+          ) {
+            self.errorMessage = message
+          }
         }
       }
     }

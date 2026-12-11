@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Observation
 import Petrel
 
@@ -23,6 +24,7 @@ final class FeedDiscoveryViewModel {
   private(set) var accountDID: String
   var normalizedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "FeedDiscovery")
   @ObservationIgnored private var provider: any FeedDiscoveryProviding
   @ObservationIgnored private var request: Task<Void, Never>?
   @ObservationIgnored private var clientIdentity: ObjectIdentifier?
@@ -129,10 +131,16 @@ final class FeedDiscoveryViewModel {
       } catch {
         guard let self, self.generation == capturedGeneration,
               self.accountDID == capturedAccount else { return }
-        if !(error is CancellationError), !Task.isCancelled {
-          if requestedCursor != nil { self.pagingError = error.localizedDescription }
-          else if self.items.isEmpty { self.initialError = error.localizedDescription }
-          else { self.refreshError = error.localizedDescription }
+        if !Task.isCancelled {
+          let action = requestedCursor != nil
+            ? String(localized: "load more feeds", comment: "Action phrase when loading more discovery feeds fails")
+            : String(localized: "load feeds", comment: "Action phrase when loading discovery feeds fails")
+          if let message = UserFacingError.message(for: error, action: action) {
+            self.logger.error("Feed discovery request failed: \(error.localizedDescription, privacy: .public)")
+            if requestedCursor != nil { self.pagingError = message }
+            else if self.items.isEmpty { self.initialError = message }
+            else { self.refreshError = message }
+          }
         }
         self.finish()
       }

@@ -4,8 +4,11 @@
 //
 
 import Foundation
+import OSLog
 import Petrel
 import SwiftUI
+
+private let askCatbirdThreadDigestLogger = Logger(subsystem: "blue.catbird", category: "AskCatbirdThreadDigest")
 
 /// Pure eligibility and handoff helpers for the opt-in long-thread digest pill.
 enum AskCatbirdThreadDigestPolicy {
@@ -403,7 +406,7 @@ struct AskCatbirdThreadDigestCard: View {
             appState.userDID == expectedAccountDID,
             !appState.isAccountSwitchSuspended else {
         isStreaming = false
-        errorMessage = CopilotProposalError.accountChanged.localizedDescription
+        errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
         notifyHeightChanged(force: true)
         return
       }
@@ -411,8 +414,12 @@ struct AskCatbirdThreadDigestCard: View {
       do {
         try appState.ageAccess.require(.generalContent)
       } catch {
+        askCatbirdThreadDigestLogger.error("Age access check failed for thread digest: \(error.localizedDescription, privacy: .public)")
         isStreaming = false
-        errorMessage = error.localizedDescription
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(localized: "summarize this thread", comment: "Action phrase when age access blocks thread summarization")
+        )
         notifyHeightChanged(force: true)
         return
       }
@@ -476,8 +483,12 @@ struct AskCatbirdThreadDigestCard: View {
           guard !Task.isCancelled,
                 appState.userDID == expectedAccountDID,
                 !appState.isAccountSwitchSuspended else { return }
+          askCatbirdThreadDigestLogger.error("Failed to stream thread digest: \(error.localizedDescription, privacy: .public)")
           isStreaming = false
-          errorMessage = error.localizedDescription
+          errorMessage = UserFacingError.message(
+            for: error,
+            action: String(localized: "summarize this thread", comment: "Action phrase when generating a thread summary fails")
+          )
           canRetryOnDevice = route == .privateCloudCompute
             && (error is CopilotCloudTurnError || error is CopilotCloudUnavailableError)
           notifyHeightChanged(force: true)

@@ -165,7 +165,10 @@ struct MLSPostPickerView: View {
       logger.info("Loaded \(self.posts.count) posts for sharing")
     } catch {
       logger.error("Failed to load posts: \(error.localizedDescription)")
-      self.error = error.localizedDescription
+      self.error = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your posts", comment: "Action phrase when loading posts to share in encrypted chat fails")
+      )
     }
 
     isLoading = false

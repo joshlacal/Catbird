@@ -723,7 +723,14 @@ struct MLSRequestConversationGate<Content: View>: View {
       pendingRequest = nil
       onAccepted?(conversationID)
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSRequests")
+        .error("Failed to accept direct request: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "accept this message request", comment: "Action phrase when accepting an encrypted chat request fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 
@@ -737,7 +744,14 @@ struct MLSRequestConversationGate<Content: View>: View {
       await MLSImageCache.shared.purge(for: coordinator.accountDid)
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSRequests")
+        .error("Failed to decline direct request: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "decline this message request", comment: "Action phrase when declining an encrypted chat request fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }
@@ -825,7 +839,14 @@ struct BlockChatSenderSheet: View {
       onBlocked()
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSBlockSheet")
+        .error("Failed to block chat sender: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "block this account", comment: "Action phrase when blocking an encrypted chat sender fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }
@@ -897,7 +918,14 @@ struct MLSReportSpamSheet: View {
       appState.toastManager.show(ToastItem(message: CatbirdModeration.sent))
       dismiss()
     } catch {
-      errorMessage = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "MLSReportSpam")
+        .error("Failed to submit encrypted chat report: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "send the report", comment: "Action phrase when submitting an encrypted chat spam report fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }
@@ -977,7 +1005,7 @@ extension MLSRequestRow {
 
 // MARK: - Encrypted Image Attachment Preparation
 
-enum MLSImagePreparationError: LocalizedError, Equatable {
+enum MLSImagePreparationError: LocalizedError, UserFacingDescribableError, Equatable {
   case invalidImageFormat
   case imageTooLarge
 
@@ -1120,11 +1148,14 @@ final class MLSImageSender {
       )
     } catch let prepError as MLSImagePreparationError {
       logger.error("Image preparation error: \(prepError.localizedDescription, privacy: .public)")
-      uploadError = prepError.localizedDescription
+      uploadError = UserFacingError.message(for: prepError)
       return nil
     } catch {
       logger.error("Image processing error: \(error.localizedDescription, privacy: .public)")
-      uploadError = String(localized: "Failed to send image: \(error.localizedDescription)", comment: "Error when uploading an encrypted image attachment fails. %@ is the error description.")
+      uploadError = UserFacingError.message(
+        for: error,
+        action: String(localized: "send this image", comment: "Action phrase when uploading an encrypted image attachment fails")
+      )
       return nil
     }
   }
@@ -1427,7 +1458,10 @@ final class MLSVoiceSender {
           }
           if !Task.isCancelled {
             self.logger.error("Failed to start voice recorder: \(error.localizedDescription)")
-            self.voiceError = error.localizedDescription
+            self.voiceError = UserFacingError.message(
+              for: error,
+              action: String(localized: "start voice recording", comment: "Action phrase when configuring the audio session for voice recording fails")
+            )
           }
         }
         return
@@ -1483,7 +1517,10 @@ final class MLSVoiceSender {
         }
         guard !Task.isCancelled else { return }
         self.logger.error("Failed to start voice recorder: \(error.localizedDescription)")
-        self.voiceError = error.localizedDescription
+        self.voiceError = UserFacingError.message(
+          for: error,
+          action: String(localized: "start voice recording", comment: "Action phrase when initializing the voice recorder fails")
+        )
       }
     }
   }
@@ -1527,7 +1564,10 @@ final class MLSVoiceSender {
       #endif
     } catch {
       logger.error("Failed to encode Opus voice preview: \(error.localizedDescription)")
-      voiceError = String(localized: "Couldn't prepare voice message: \(error.localizedDescription)", comment: "Error when Opus encoding of a recorded voice message fails. %@ is the error description.")
+      voiceError = UserFacingError.message(
+        for: error,
+        action: String(localized: "prepare this voice message", comment: "Action phrase when encoding a recorded voice message fails")
+      )
       cancelOrDiscard()
     }
   }
@@ -1604,7 +1644,10 @@ final class MLSVoiceSender {
       return embed
     } catch {
       logger.error("Voice upload failed: \(error.localizedDescription)")
-      voiceError = String(localized: "Failed to upload voice message: \(error.localizedDescription)", comment: "Error when uploading an encrypted voice message fails. %@ is the error description.")
+      voiceError = UserFacingError.message(
+        for: error,
+        action: String(localized: "upload this voice message", comment: "Action phrase when uploading an encrypted voice message fails")
+      )
       return nil
     }
   }

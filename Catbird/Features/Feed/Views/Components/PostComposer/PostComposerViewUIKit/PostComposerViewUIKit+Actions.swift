@@ -62,9 +62,15 @@ extension PostComposerViewUIKit {
       dismissReason = .discard
       dismiss()
     } catch {
-      appState.toastManager.show(
-        ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill")
-      )
+      pcActionsLogger.error("Failed to stash draft on dismiss: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when stashing a composer draft fails")
+      ) {
+        appState.toastManager.show(
+          ToastItem(message: message, icon: "exclamationmark.triangle.fill")
+        )
+      }
     }
   }
 

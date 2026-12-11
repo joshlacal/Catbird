@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import Petrel
 import PetrelCatbird
 import SwiftUI
@@ -32,6 +33,7 @@ struct CirclesFeedView: View {
   @AppStorage("circles.explainerDismissed") private var explainerDismissed = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CirclesFeed")
 
   init(path: Binding<NavigationPath>) {
     self._path = path
@@ -124,8 +126,13 @@ struct CirclesFeedView: View {
       do {
         try await newModel.load()
       } catch {
-        if newModel.accountDID == appState.userDID && !newModel.isInvalidated {
-          errorMessage = error.localizedDescription
+        Self.logger.error("Failed to load Circles feed: \(error.localizedDescription, privacy: .public)")
+        if newModel.accountDID == appState.userDID && !newModel.isInvalidated,
+           let message = UserFacingError.message(
+             for: error,
+             action: String(localized: "load your Circles feed", comment: "Action phrase when loading the Circles feed fails")
+           ) {
+          errorMessage = message
         }
       }
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
@@ -480,7 +487,13 @@ struct CirclesFeedView: View {
       await resolveOwnerHandles(for: circles, expectedDID: currentDID)
     } catch {
       guard appState.userDID == currentDID else { return }
-      circlesErrorMessage = error.localizedDescription
+      Self.logger.error("Failed to load Circles list: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your Circles", comment: "Action phrase when loading the Circles list fails")
+      ) {
+        circlesErrorMessage = message
+      }
     }
   }
 
@@ -626,7 +639,13 @@ struct CirclesFeedView: View {
             model.accountDID == currentDID else {
         return
       }
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to authorize Circles: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "authorize Circles", comment: "Action phrase when authorizing Circles fails")
+      ) {
+        errorMessage = message
+      }
       return
     }
 
@@ -644,11 +663,16 @@ struct CirclesFeedView: View {
     do {
       try await model.load()
     } catch {
+      Self.logger.error("Failed to reload Circles feed after gateway upgrade: \(error.localizedDescription, privacy: .public)")
       if generation == authGeneration,
          appState.userDID == currentDID,
          !model.isInvalidated,
-         model.accountDID == currentDID {
-        errorMessage = error.localizedDescription
+         model.accountDID == currentDID,
+         let message = UserFacingError.message(
+           for: error,
+           action: String(localized: "load your Circles feed", comment: "Action phrase when reloading the Circles feed fails")
+         ) {
+        errorMessage = message
       }
     }
 
@@ -699,7 +723,13 @@ struct CirclesFeedView: View {
              !authCoordinator.needsAuthorization(for: currentDID) {
             errorMessage = CircleManagementCopy.feedConsentNotAccepted
           } else {
-            errorMessage = error.localizedDescription
+            Self.logger.error("Failed to load Circles feed after AppView authorization: \(error.localizedDescription, privacy: .public)")
+            if let message = UserFacingError.message(
+              for: error,
+              action: String(localized: "load your Circles feed", comment: "Action phrase when loading the Circles feed after authorization fails")
+            ) {
+              errorMessage = message
+            }
           }
         }
       }
@@ -746,7 +776,7 @@ struct CirclesFeedView: View {
 
   @ViewBuilder
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
-    errorBanner(message: error.localizedDescription, model: model)
+    errorBanner(message: UserFacingError.message(for: error), model: model)
   }
 
   @ViewBuilder

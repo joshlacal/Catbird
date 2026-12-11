@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 3/24/25.
 //
 
+import OSLog
 import SwiftUI
 import Vision
 #if canImport(UIKit)
@@ -293,9 +294,16 @@ struct AltTextEditorView: View {
                     self.isGeneratingAltText = false
                 }
             } catch {
+                Logger(subsystem: "blue.catbird", category: "AltTextEditor")
+                    .error("Failed to generate alt text: \(error.localizedDescription, privacy: .public)")
                 await MainActor.run {
-                    self.altTextError = error.localizedDescription
-                    self.showingErrorAlert = true
+                    if let message = UserFacingError.message(
+                        for: error,
+                        action: String(localized: "generate alt text", comment: "Action phrase when generating image alt text fails")
+                    ) {
+                        self.altTextError = message
+                        self.showingErrorAlert = true
+                    }
                     self.isGeneratingAltText = false
                 }
             }

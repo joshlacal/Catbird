@@ -1,7 +1,7 @@
 import Foundation
 import Petrel
 
-enum CopilotProposalError: LocalizedError, Equatable, Sendable {
+enum CopilotProposalError: UserFacingDescribableError, Equatable, Sendable {
     case unsupported
     case failed
     case accountChanged

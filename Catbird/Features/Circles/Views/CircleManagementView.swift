@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -31,6 +32,7 @@ struct CircleManagementView: View {
   @State private var ineligibleAddMessages: [String] = []
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CircleManagement")
 
   var body: some View {
     NavigationStack {
@@ -595,8 +597,13 @@ struct CircleManagementView: View {
               } catch is CancellationError {
                 // Keep the existing Space available for another authorization attempt.
               } catch {
-                if !startedRetry {
-                  vm.state = .activationFailed(message: error.localizedDescription)
+                Self.logger.error("Circle activation retry failed: \(error.localizedDescription, privacy: .public)")
+                if !startedRetry,
+                   let message = UserFacingError.message(
+                     for: error,
+                     action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+                   ) {
+                  vm.state = .activationFailed(message: message)
                 }
               }
             }
@@ -699,10 +706,15 @@ struct CircleManagementView: View {
       } catch is CancellationError, GatewayPermissionError.cancelled {
         // The owner dismissed a consent sheet; nothing was created.
       } catch {
+        Self.logger.error("Circle encrypted upgrade failed: \(error.localizedDescription, privacy: .public)")
         // Once started, the view model's state already reports the failure
         // (.failed / .upgradeIncomplete); consent failures are reported here.
-        if !started {
-          vm.state = .failed(message: error.localizedDescription)
+        if !started,
+           let message = UserFacingError.message(
+             for: error,
+             action: String(localized: "upgrade this Circle", comment: "Action phrase when upgrading a Circle to encrypted fails")
+           ) {
+          vm.state = .failed(message: message)
         }
       }
     }

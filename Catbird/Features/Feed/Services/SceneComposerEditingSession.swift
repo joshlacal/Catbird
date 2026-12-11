@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import Observation
 
 struct ComposerDraftClaim: Hashable, Codable, Sendable {
@@ -21,7 +22,7 @@ struct ComposerEditingSnapshot {
   let savedDraftID: UUID?
 }
 
-enum ComposerEditingError: LocalizedError {
+enum ComposerEditingError: UserFacingDescribableError {
   case invalidated
   case cancelled
   case staleClaim
@@ -102,6 +103,7 @@ private struct ComposerMinimizedDraftEnvelope: Codable {
 @MainActor
 @Observable
 final class SceneComposerEditingSession {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
   let sceneID: UUID
   let accountDID: String
   private(set) var currentDraft: PostComposerDraft?
@@ -347,7 +349,11 @@ final class SceneComposerEditingSession {
       return id
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Self.logger.error("Failed to save composer snapshot: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a composer draft fails")
+      )
       throw error
     }
   }
@@ -370,7 +376,11 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Self.logger.error("Failed to discard composer draft: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "discard this draft", comment: "Action phrase when discarding a composer draft fails")
+      )
       return false
     }
   }
@@ -398,7 +408,11 @@ final class SceneComposerEditingSession {
         _ = try manager.saveEditingSnapshot(revertSnapshot, expectedSavedDraft: currentBaseline)
       } catch {
         // Leave any concurrently modified remote/local row intact when releasing the claim.
-        lastIssue = error.localizedDescription
+        Self.logger.error("Failed to revert saved draft: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "revert this draft", comment: "Action phrase when reverting a composer draft fails")
+        )
       }
     }
     finish(snapshot: snapshot)
@@ -422,7 +436,11 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Self.logger.error("Failed to complete composer submission cleanup: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "update your saved draft", comment: "Action phrase when cleaning up a submitted draft fails")
+      )
       return false
     }
   }
@@ -440,7 +458,11 @@ final class SceneComposerEditingSession {
       finish(snapshot: snapshot)
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Self.logger.error("Failed to detach composer session for transfer: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "transfer this draft", comment: "Action phrase when transferring a draft fails")
+      )
       return false
     }
   }
@@ -467,7 +489,11 @@ final class SceneComposerEditingSession {
           detachedSavedRowRecoveryReason = nil
         }
       } catch {
-        lastIssue = error.localizedDescription
+        Self.logger.error("Failed to save draft on invalidate: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "save this draft", comment: "Action phrase when saving a draft during session teardown fails")
+        )
       }
     }
     _ = persistRecoveryReportingFailure()
@@ -645,7 +671,11 @@ final class SceneComposerEditingSession {
       try persistCurrentRecovery()
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Self.logger.error("Failed to persist composer recovery state: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save your draft recovery copy", comment: "Action phrase when saving draft recovery state fails")
+      )
       return false
     }
   }
@@ -678,7 +708,11 @@ final class SceneComposerEditingSession {
         }
       } catch {
         self.preserveEditorAfterSavedRowConflict(error)
-        self.lastIssue = error.localizedDescription
+        Self.logger.error("Failed to autosave composer draft: \(error.localizedDescription, privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "save this draft", comment: "Action phrase when autosaving a draft fails")
+        )
       }
     }
   }
@@ -779,7 +813,13 @@ final class SceneComposerEditingSession {
       detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
-    catch { recoveryIssue = error.localizedDescription }
+    catch {
+      Self.logger.error("Failed to persist recovered composer draft: \(error.localizedDescription, privacy: .public)")
+      recoveryIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "restore your draft", comment: "Action phrase when restoring a recovered draft fails")
+      )
+    }
     lastIssue = recoveryIssue
   }
 

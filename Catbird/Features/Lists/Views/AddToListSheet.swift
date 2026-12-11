@@ -121,9 +121,13 @@ final class AddToListSheetViewModel {
       logger.info("Loaded \(self.userLists.count) lists for add-to-list sheet")
     } catch {
       // Closing the sheet cancels the load; that isn't a failure to report.
-      if !Self.isCancellation(error) {
+      if !Self.isCancellation(error),
+         let message = UserFacingError.message(
+           for: error,
+           action: String(localized: "load your lists", comment: "Action phrase when loading lists in AddToListSheet fails")
+         ) {
         logger.error("Failed to load lists: \(error.localizedDescription)")
-        errorMessage = error.localizedDescription
+        errorMessage = message
         showingError = true
       }
     }
@@ -194,8 +198,13 @@ final class AddToListSheetViewModel {
       
     } catch {
       logger.error("Failed to toggle membership: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "update list membership", comment: "Action phrase when adding or removing a list member in AddToListSheet fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   

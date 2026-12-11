@@ -51,7 +51,10 @@ struct EnableCirclesButton: View {
       if outcome == .enabled { onEnabled() }
     } catch {
       logger.debug("Turning on Circles failed: \(error.localizedDescription)")
-      message = error.localizedDescription
+      message = UserFacingError.message(
+        for: error,
+        action: String(localized: "turn on Circles", comment: "Action phrase when enabling Circles fails")
+      )
     }
   }
 }

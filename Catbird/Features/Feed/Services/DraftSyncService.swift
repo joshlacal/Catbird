@@ -713,7 +713,13 @@ final class DraftSyncService {
       do {
         try await self.persistence.updateDraft(id: draftId, draft: draft, accountDID: accountDID)
         await self.syncDrafts(accountDID: accountDID)
-      } catch { self.lastIssue = error.localizedDescription }
+      } catch {
+        Self.logger.warning("Working draft push failed: \(error.localizedDescription, privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "save your draft", comment: "Action phrase when saving a working draft fails")
+        )
+      }
     }
   }
 
@@ -868,7 +874,12 @@ final class DraftSyncService {
       // Local content and durable operations remain available for the next run.
     } catch {
       Self.logger.warning("Draft sync failed: \(String(describing: error), privacy: .public)")
-      if accountProvider() == accountDID { lastIssue = error.localizedDescription }
+      if accountProvider() == accountDID {
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "sync your drafts", comment: "Action phrase when syncing drafts fails")
+        )
+      }
     }
   }
 
@@ -961,7 +972,10 @@ final class DraftSyncService {
       state.pendingCreate = nil
       state.pendingCreateExcludedIDs = nil
       state.createRejectedAtRemoteCount = knownRemoteIDs.count
-      state.issue = DraftSyncFailure.draftLimitReached.localizedDescription
+      state.issue = String(
+        localized: "Your Bluesky draft library is full. Delete an older synced draft to sync this one.",
+        comment: "Issue shown on a draft when remote Bluesky draft limit is reached"
+      )
       try persistence.saveSyncState(state, for: local)
       return nil
     } catch {

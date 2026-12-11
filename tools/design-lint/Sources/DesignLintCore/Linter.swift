@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -89,12 +90,54 @@ public struct DesignLinter: Sendable {
         return lint(source: source, relativePath: rel)
     }
 
-    public func lintFiles(_ urls: [URL], root: URL) throws -> [Violation] {
-        var all: [Violation] = []
-        for url in urls {
-            all.append(contentsOf: try lintFile(at: url, root: root))
+    private final class LockedLintAccumulator: @unchecked Sendable {
+        private let lock = NSLock()
+        private var violations: [Violation] = []
+        private var firstError: Error?
+
+        func append(_ items: [Violation]) {
+            guard !items.isEmpty else { return }
+            lock.lock()
+            violations.append(contentsOf: items)
+            lock.unlock()
         }
-        return all.sorted()
+
+        func recordError(_ error: Error) {
+            lock.lock()
+            if firstError == nil {
+                firstError = error
+            }
+            lock.unlock()
+        }
+
+        func finish() throws -> [Violation] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let firstError {
+                throw firstError
+            }
+            return violations.sorted()
+        }
+    }
+
+    public func lintFiles(_ urls: [URL], root: URL) throws -> [Violation] {
+        guard urls.count > 1 else {
+            var all: [Violation] = []
+            for url in urls {
+                all.append(contentsOf: try lintFile(at: url, root: root))
+            }
+            return all.sorted()
+        }
+        let accumulator = LockedLintAccumulator()
+        DispatchQueue.concurrentPerform(iterations: urls.count) { index in
+            let url = urls[index]
+            do {
+                accumulator.append(try lintFile(at: url, root: root))
+            } catch {
+                accumulator.recordError(error)
+            }
+        }
+        return try accumulator.finish()
     }
 
     public func lintRoot(_ root: URL) throws -> [Violation] {

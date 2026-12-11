@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -31,6 +32,7 @@ struct SmartFilterEditorSheet: View {
   @State private var isSaving = false
   @State private var savedToastRule: FeedFilterRule?
   @State private var autoDismissTask: Task<Void, Never>?
+  private static let logger = Logger(subsystem: "blue.catbird", category: "SmartFilterEditor")
 
   private struct PresetOption: Identifiable {
     let id: String
@@ -393,8 +395,12 @@ struct SmartFilterEditorSheet: View {
       )
       errorMessage = nil
     } catch {
+      Self.logger.error("Failed to compile Smart Filter rule: \(error.localizedDescription, privacy: .public)")
       proposal = nil
-      errorMessage = error.localizedDescription
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(localized: "parse this Smart Filter rule", comment: "Action phrase when compiling a Smart Filter rule fails")
+      )
     }
   }
 
@@ -424,7 +430,13 @@ struct SmartFilterEditorSheet: View {
         }
       }
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to save Smart Filter rule: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this Smart Filter", comment: "Action phrase when saving a Smart Filter fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 
@@ -439,7 +451,13 @@ struct SmartFilterEditorSheet: View {
       }
       savedToastRule = nil
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to undo Smart Filter change: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "undo that change", comment: "Action phrase when undoing a Smart Filter save fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }

@@ -166,8 +166,13 @@ final class ListsManagerViewModel {
       await packs
     } catch {
       logger.error("Failed to load user lists: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your lists", comment: "Action phrase when loading user lists fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
     
     isLoading = false
@@ -186,8 +191,13 @@ final class ListsManagerViewModel {
       await packs
     } catch {
       logger.error("Failed to refresh user lists: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "refresh your lists", comment: "Action phrase when refreshing user lists fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
     
     isRefreshing = false
@@ -234,8 +244,13 @@ final class ListsManagerViewModel {
       
     } catch {
       logger.error("Failed to delete list: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this list", comment: "Action phrase when deleting a list fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
   
@@ -263,8 +278,13 @@ final class ListsManagerViewModel {
       starterPackToEdit = EditableStarterPack(pack: fullPack)
     } catch {
       logger.error("Failed to load starter pack for edit: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "open this starter pack", comment: "Action phrase when loading a starter pack for editing fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
 
@@ -288,8 +308,13 @@ final class ListsManagerViewModel {
       logger.info("Successfully deleted starter pack: \(basic.uri.uriString())")
     } catch {
       logger.error("Failed to delete starter pack: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this starter pack", comment: "Action phrase when deleting a starter pack fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
     }
   }
 }

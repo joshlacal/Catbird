@@ -18,6 +18,7 @@ final class ComposerDraftManager {
   private(set) var draftsLoaded = false
   var draftSyncIssue: String?
 
+  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ComposerDraftManager")
   @ObservationIgnored private weak var appState: AppState?
   @ObservationIgnored private var draftPersistence: DraftPersistence?
   @ObservationIgnored private var modelContext: ModelContext?
@@ -458,7 +459,13 @@ final class ComposerDraftManager {
   func createSavedDraft(_ draft: PostComposerDraft) {
     guard let accountDID = currentAccountDID else { return }
     do { _ = try createSavedDraft(draft, accountDID: accountDID) }
-    catch { draftSyncIssue = error.localizedDescription }
+    catch {
+      logger.error("Failed to create saved draft: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when saving a composer draft fails")
+      )
+    }
   }
 
   @discardableResult
@@ -484,7 +491,13 @@ final class ComposerDraftManager {
       try persistence.markDeleted(id: draftId, accountDID: accountDID)
       reloadSavedDrafts()
       scheduleRemoteSync(accountDID: accountDID)
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      logger.error("Failed to delete saved draft \(draftId.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "delete this draft", comment: "Action phrase when deleting a saved draft fails")
+      )
+    }
   }
 
   func enableDraftSync() async {
@@ -498,7 +511,13 @@ final class ComposerDraftManager {
     do {
       _ = try createSavedDraft(content, accountDID: account)
       await performRemoteSync()
-    } catch { draftSyncIssue = error.localizedDescription }
+    } catch {
+      logger.error("Failed to save recovery copy to Bluesky: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft copy", comment: "Action phrase when saving a recovery draft copy fails")
+      )
+    }
   }
 
   var isDraftSyncEnabled: Bool { draftSyncService?.isEnabled ?? false }
@@ -545,7 +564,11 @@ final class ComposerDraftManager {
       loadedAccountDID = accountDID
       draftsLoaded = true
     } catch {
-      draftSyncIssue = error.localizedDescription
+      logger.error("Failed to reload saved drafts: \(error.localizedDescription, privacy: .public)")
+      draftSyncIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "load your drafts", comment: "Action phrase when loading saved drafts fails")
+      )
       draftsLoaded = true
     }
   }

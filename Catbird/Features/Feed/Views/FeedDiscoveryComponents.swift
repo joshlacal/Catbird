@@ -116,14 +116,26 @@ struct FeedDiscoveryRetryView: View {
   let message: String
   let retry: () -> Void
 
+  init(message: String, retry: @escaping () -> Void) {
+    self.message = message
+    self.retry = retry
+  }
+
+  init(error: Error, action: String, retry: @escaping () -> Void) {
+    self.message = UserFacingError.message(for: error, action: action)
+      ?? String(
+        localized: "Couldn’t \(action). Try again.",
+        comment: "Fallback retry message in Feed Discovery when an error occurs."
+      )
+    self.retry = retry
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(message, systemImage: "exclamationmark.triangle")
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      Button("Try Again", action: retry)
-        .buttonStyle(.catbird(.tonal))
-    }
-    .accessibilityElement(children: .contain)
+    CatbirdNotice(
+      tone: .warning,
+      message: Text(message),
+      actionTitle: Text(String(localized: "Try Again", comment: "Retry button title in Feed Discovery")),
+      action: retry
+    )
   }
 }

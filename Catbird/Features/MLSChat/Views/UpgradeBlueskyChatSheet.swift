@@ -483,7 +483,13 @@ struct UpgradeBlueskyChatSheet: View {
     do {
       try await appState.optInToMLSChat()
     } catch {
-      errorMessage = error.localizedDescription
+      logger.error("Failed to set up encrypted chat: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "set up encrypted chat", comment: "Action phrase when opting into MLS chat from UpgradeBlueskyChatSheet fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 

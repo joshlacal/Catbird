@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Observation
 import Petrel
 
@@ -22,6 +23,7 @@ final class FeedDiscoveryPreviewModel {
   let accountDID: String
   let clientIdentity: ObjectIdentifier?
 
+  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "FeedDiscoveryPreview")
   @ObservationIgnored private let provider: any FeedDiscoveryPreviewProviding
   @ObservationIgnored private let currentSession: @MainActor () -> FeedDiscoveryPreviewSession
   @ObservationIgnored private let filterPosts: @MainActor ([AppBskyFeedDefs.FeedViewPost]) async -> [AppBskyFeedDefs.FeedViewPost]
@@ -63,7 +65,12 @@ final class FeedDiscoveryPreviewModel {
     let session = currentSession()
     guard session.accountDID == accountDID, session.clientIdentity == clientIdentity,
           clientIdentity != nil else {
-      state = .failed(FeedPreviewError.clientNotAvailable.localizedDescription)
+      state = .failed(
+        String(
+          localized: "Sign in to preview this feed.",
+          comment: "Error shown when previewing a feed without an active account session"
+        )
+      )
       return
     }
     state = .loading
@@ -92,8 +99,14 @@ final class FeedDiscoveryPreviewModel {
         self.request = nil
         if error is CancellationError || Task.isCancelled {
           state = .idle
+        } else if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "load a preview of this feed", comment: "Action phrase when loading a feed preview fails")
+        ) {
+          logger.error("Failed to load feed preview for \(selectedURI, privacy: .public): \(error.localizedDescription, privacy: .public)")
+          state = .failed(message)
         } else {
-          state = .failed(FeedPreviewError.fetchFailed(0).localizedDescription)
+          state = .idle
         }
       }
     } onCancel: {

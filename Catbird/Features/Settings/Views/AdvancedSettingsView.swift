@@ -186,13 +186,18 @@ struct AdvancedSettingsView: View {
     } message: {
       Text("Your server settings were saved.")
     }
-    .alert(error.map { ($0 as NSError).code } == -4 ? "Couldn’t Reload Servers" : "Couldn’t Save Servers", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+    .alert((error as? AdvancedSettingsError) == .reloadFailed ? "Couldn’t Reload Servers" : "Couldn’t Save Servers", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
       Button("OK") {
         error = nil
       }
     } message: {
       if let error {
-        Text((error as NSError).domain == "AdvancedSettings" ? error.localizedDescription : (UserFacingError.message(for: error, action: "save server settings") ?? "Couldn’t save server settings. Try again."))
+        Text(
+          UserFacingError.message(
+            for: error,
+            action: String(localized: "save server settings", comment: "Action phrase when saving server settings fails")
+          ) ?? String(localized: "Couldn’t save server settings. Try again.", comment: "Fallback error when saving server settings fails")
+        )
       }
     }
   }
@@ -415,7 +420,7 @@ struct AdvancedSettingsView: View {
     } catch {
       guard SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
       if reconcileRuntime {
-        self.error = NSError(domain: "AdvancedSettings", code: -4, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t reload saved servers. Your choices are still here. Try again.", comment: "Error when reloading saved service providers fails.")])
+        self.error = AdvancedSettingsError.reloadFailed
       }
       return false
     }
@@ -438,11 +443,7 @@ struct AdvancedSettingsView: View {
     let expectedRevision = AppStateManager.shared.settingsAccountContextRevision
     guard let expectedDID = originDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision),
           let savedDraft = baseline, expectedAppState.userDID == expectedDID, let client = expectedAppState.atProtoClient else {
-      error = NSError(
-        domain: "AdvancedSettings",
-        code: -1,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Sign in again to change servers.", comment: "Error when saving service providers without an active session.")]
-      )
+      error = AdvancedSettingsError.notSignedIn
       return false
     }
     
@@ -463,20 +464,12 @@ struct AdvancedSettingsView: View {
     
     // Validate DIDs
     guard Self.serverAddressError(finalAppViewDID) == nil else {
-      error = NSError(
-        domain: "AdvancedSettings",
-        code: -2,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid app server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom AppView DID.")]
-      )
+      error = AdvancedSettingsError.invalidAppViewDID
       return false
     }
     
     guard Self.serverAddressError(finalChatDID) == nil else {
-      error = NSError(
-        domain: "AdvancedSettings",
-        code: -3,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Enter a valid chat server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom chat DID.")]
-      )
+      error = AdvancedSettingsError.invalidChatDID
       return false
     }
     
@@ -518,13 +511,36 @@ struct AdvancedSettingsView: View {
       saveOutcomeUnconfirmed = saveOutcomeUnconfirmed || didAttemptSDKSave
       publishDraftGuard()
       if didAttemptSDKSave {
-        self.error = NSError(domain: "AdvancedSettings", code: -5, userInfo: [NSLocalizedDescriptionKey: String(localized: "Catbird couldn’t confirm which servers were saved. Your choices are still here. Reload to check, or try again.", comment: "Error when SDK provider persistence outcome could not be confirmed.")])
+        self.error = AdvancedSettingsError.saveUnconfirmed
       } else {
         self.error = error
       }
     }
     
     return false
+  }
+}
+
+private enum AdvancedSettingsError: LocalizedError, UserFacingDescribableError, Equatable {
+  case reloadFailed
+  case notSignedIn
+  case invalidAppViewDID
+  case invalidChatDID
+  case saveUnconfirmed
+
+  var errorDescription: String? {
+    switch self {
+    case .reloadFailed:
+      return String(localized: "Couldn’t reload saved servers. Your choices are still here. Try again.", comment: "Error when reloading saved service providers fails.")
+    case .notSignedIn:
+      return String(localized: "Sign in again to change servers.", comment: "Error when saving service providers without an active session.")
+    case .invalidAppViewDID:
+      return String(localized: "Enter a valid app server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom AppView DID.")
+    case .invalidChatDID:
+      return String(localized: "Enter a valid chat server address. It starts with did:web: or did:plc:.", comment: "Validation error for custom chat DID.")
+    case .saveUnconfirmed:
+      return String(localized: "Catbird couldn’t confirm which servers were saved. Your choices are still here. Reload to check, or try again.", comment: "Error when SDK provider persistence outcome could not be confirmed.")
+    }
   }
 }
 

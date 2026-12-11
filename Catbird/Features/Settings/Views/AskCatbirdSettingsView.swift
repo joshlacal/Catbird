@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 struct AskCatbirdSettingsView: View {
@@ -14,6 +15,7 @@ struct AskCatbirdSettingsView: View {
   @State private var openedConversation: CopilotConversation?
   @State private var confirmingClearAll: Bool = false
   @State private var errorMessage: String?
+  private static let logger = Logger(subsystem: "blue.catbird", category: "AskCatbirdSettings")
 
   private var settings: AskCatbirdSettings { AskCatbirdSettings.shared }
 
@@ -216,7 +218,13 @@ struct AskCatbirdSettingsView: View {
       }
     } catch {
       guard appState.userDID == expectedAccountDID else { return }
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to open saved Ask Catbird conversation: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "open this conversation", comment: "Action phrase when opening a saved Ask Catbird conversation fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }

@@ -494,4 +494,98 @@ struct DesignLintTests {
         #expect(parsed[0].rule == "swiftlint.no_hardcoded_blue")
         #expect(parsed[0].line == 42)
     }
+
+    // MARK: - k) raw_error_copy
+
+    @Test("Flags UI-facing error.localizedDescription assignments, SwiftUI views, notices, toasts, and String(localized:)")
+    func rawErrorCopyFlagsUIFacingLeaks() {
+        let src = """
+        import SwiftUI
+        struct SampleView: View {
+          @State var errorMessage: String?
+          @State var draftSyncIssue: String?
+          @State var state: LoadState = .idle
+
+          enum LoadState {
+            case idle
+            case failed(String)
+          }
+
+          var body: some View {
+            VStack {
+              Text(error.localizedDescription)
+              Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+              CatbirdNotice(tone: .warning, message: Text(error.localizedDescription))
+            }
+          }
+
+          func handle(_ error: Error) {
+            errorMessage = error.localizedDescription
+            draftSyncIssue = error.localizedDescription
+            state = .failed(error.localizedDescription)
+            let toast = ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle")
+            errorMessage = String(localized: "Failed: \\(error.localizedDescription)", comment: "err")
+            _ = toast
+          }
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Feed/SampleView.swift")
+        let errorCopyViolations = violations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }
+        #expect(errorCopyViolations.count == 8)
+        #expect(errorCopyViolations.allSatisfy { $0.message.contains("UserFacingError") })
+    }
+
+    @Test("Allows logging calls, #Preview blocks, control-flow checks, unit tests, and UserFacingDescribableError domain errors")
+    func rawErrorCopyAllowsLoggingPreviewsAndApprovedDomainErrors() {
+        let src = """
+        import OSLog
+        import SwiftUI
+
+        enum CuratedDomainError: Error, UserFacingDescribableError {
+          case offline
+          var errorDescription: String? { "Check your connection." }
+        }
+
+        struct SafeView: View {
+          private let logger = Logger(subsystem: "blue.catbird", category: "Test")
+          private let customLogger = Logger(subsystem: "blue.catbird", category: "Custom")
+          @State var errorMessage: String?
+
+          var body: some View {
+            Text(CuratedDomainError.offline.localizedDescription)
+          }
+
+          func handle(_ error: Error, chatError: ChatError) {
+            logger.error("Request failed: \\(error.localizedDescription, privacy: .public)")
+            customLogger.debug("Debug: \\(error.localizedDescription)")
+            if error.localizedDescription.contains("cancelled") {
+              return
+            }
+            if let domainError = error as? CuratedDomainError {
+              errorMessage = domainError.localizedDescription
+            }
+            errorMessage = chatError.localizedDescription
+            errorMessage = UserFacingError.message(for: error, action: "load feed")
+          }
+        }
+
+        #Preview {
+          Text(NSError(domain: "Preview", code: 1).localizedDescription)
+        }
+        """
+        let violations = linter.lint(source: src, relativePath: "Catbird/Features/Feed/SafeView.swift")
+        let errorCopyViolations = violations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }
+        #expect(errorCopyViolations.isEmpty)
+
+        // Unit test files are exempt from raw_error_copy
+        let testSrc = """
+        func verify(_ error: Error) {
+          var errorMessage: String?
+          errorMessage = error.localizedDescription
+          _ = errorMessage
+        }
+        """
+        let testViolations = linter.lint(source: testSrc, relativePath: "CatbirdTests/Features/Feed/SampleTests.swift")
+        #expect(testViolations.filter { $0.rule == LintRuleID.rawErrorCopy.rawValue }.isEmpty)
+    }
 }

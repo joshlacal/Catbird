@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Observation
 import Petrel
 
@@ -28,6 +29,7 @@ final class FeedStorefrontViewModel {
   private(set) var pagingError: String?
   private(set) var accountDID: String
 
+  @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "FeedStorefront")
   @ObservationIgnored private var provider: any FeedStorefrontProviding
   @ObservationIgnored private var clientIdentity: ObjectIdentifier?
   @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -131,11 +133,17 @@ final class FeedStorefrontViewModel {
         self.isRefreshing = false
         self.startFollowLikedLoad(candidates: self.popularFeeds, generation: capturedGen, account: capturedAccount)
       case .failure(let error):
-        if !(error is CancellationError), !Task.isCancelled {
+        if !Task.isCancelled,
+           let message = UserFacingError.message(
+             for: error,
+             action: String(localized: "load feeds", comment: "Action phrase when loading feed discovery fails")
+           )
+        {
+          self.logger.error("Failed to load storefront feeds: \(error.localizedDescription, privacy: .public)")
           if self.popularFeeds.isEmpty {
-            self.initialError = error.localizedDescription
+            self.initialError = message
           } else {
-            self.refreshError = error.localizedDescription
+            self.refreshError = message
           }
         }
         self.isInitialLoading = false
@@ -170,8 +178,14 @@ final class FeedStorefrontViewModel {
         self.isLoadingMorePopular = false
       } catch {
         guard let self, self.generation == capturedGen, self.accountDID == capturedAccount else { return }
-        if !(error is CancellationError), !Task.isCancelled {
-          self.pagingError = error.localizedDescription
+        if !Task.isCancelled,
+           let message = UserFacingError.message(
+             for: error,
+             action: String(localized: "load more feeds", comment: "Action phrase when paginating feed discovery fails")
+           )
+        {
+          self.logger.error("Failed to load more popular feeds: \(error.localizedDescription, privacy: .public)")
+          self.pagingError = message
         }
         self.isLoadingMorePopular = false
       }

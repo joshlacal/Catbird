@@ -169,6 +169,28 @@ enum PDSDirectDeletionError: Error, LocalizedError, Equatable, Sendable {
   }
 }
 
+extension PDSDirectDeletionError: UserFacingDescribableError {
+  var userFacingMessage: String {
+    switch self {
+    case .invalidCredentials:
+      return String(
+        localized: "Incorrect account password. Verify your password or use the provider website option below if your provider uses passwordless sign-in.",
+        comment: "Plain user-facing account deletion error when password or credentials fail."
+      )
+    case .pdsRejected:
+      return String(
+        localized: "Your hosting provider declined the deletion request. Try again or use the provider website option below.",
+        comment: "Plain user-facing account deletion error when the hosting provider rejects the deletion request."
+      )
+    default:
+      return errorDescription ?? String(
+        localized: "Couldn’t delete your account. Try again.",
+        comment: "Fallback user-facing error for account deletion."
+      )
+    }
+  }
+}
+
 /// Proof that the app showed the dedicated remote-backup erasure warning before hosted deletion.
 ///
 /// AT Protocol exposes no non-consuming deletion-code validation endpoint. Catbird must erase its

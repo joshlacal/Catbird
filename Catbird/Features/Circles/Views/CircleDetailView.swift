@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -23,6 +24,7 @@ struct CircleDetailView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
+  private static let logger = Logger(subsystem: "blue.catbird", category: "CircleDetail")
 
   init(circle: CircleSummary, path: Binding<NavigationPath>) {
     self.circle = circle
@@ -144,7 +146,11 @@ struct CircleDetailView: View {
               self.errorMessage = nil
             }
           } else {
-            self.errorMessage = error.localizedDescription
+            Self.logger.error("Failed to load Circle feed: \(error.localizedDescription, privacy: .public)")
+            self.errorMessage = UserFacingError.message(
+              for: error,
+              action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle fails")
+            )
           }
         }
       }
@@ -358,7 +364,11 @@ struct CircleDetailView: View {
                !authCoordinator.needsAuthorization(for: currentDID) {
               errorMessage = CircleManagementCopy.feedConsentNotAccepted
             } else {
-              errorMessage = error.localizedDescription
+              Self.logger.error("Failed to load Circle after authorization: \(error.localizedDescription, privacy: .public)")
+              errorMessage = UserFacingError.message(
+                for: error,
+                action: String(localized: "load this Circle", comment: "Action phrase when loading a Circle after authorization fails")
+              )
             }
           }
         }
@@ -381,7 +391,7 @@ struct CircleDetailView: View {
   private func errorBanner(error: CircleError, model: CircleFeedModel) -> some View {
     CatbirdNotice(
       tone: .warning,
-      message: Text(error.localizedDescription),
+      message: Text(UserFacingError.message(for: error)),
       actionTitle: Text("Retry"),
       action: {
         Task {
@@ -442,7 +452,13 @@ struct CircleDetailView: View {
         encryptedGroupPrefill = prefill
       }
     } catch {
-      errorMessage = error.localizedDescription
+      Self.logger.error("Failed to prepare encrypted group from Circle: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load Circle members", comment: "Action phrase when loading Circle members for an encrypted group fails")
+      ) {
+        errorMessage = message
+      }
     }
   }
 }

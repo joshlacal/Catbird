@@ -635,7 +635,10 @@ struct LinkNewDeviceStepView: View {
     } catch {
       guard !Task.isCancelled, pairingGeneration == generation else { return }
       logger.error("Failed to start device pairing session: \(error.localizedDescription, privacy: .public)")
-      localError = error.localizedDescription
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "start device linking", comment: "Action phrase when starting a device pairing session fails")
+      )
     }
   }
 
@@ -709,8 +712,12 @@ struct LinkNewDeviceStepView: View {
         return
       }
       // Non-destructive poll: preserve initiator state across transient failures.
+      logger.error("Failed to poll device pairing status: \(error.localizedDescription, privacy: .public)")
       if manual {
-        localError = error.localizedDescription
+        localError = UserFacingError.message(
+          for: error,
+          action: String(localized: "check device linking status", comment: "Action phrase when polling device pairing status fails")
+        )
       }
     }
   }
@@ -763,6 +770,7 @@ private struct LinkAuthorizedDeviceStepView: View {
   @State private var scannedPayloadBanner: String?
   @State private var showManualSessionInput = false
   @State private var localError: String?
+  private let logger = Logger(subsystem: "blue.catbird", category: "ApproveLinkDevice")
 
   private var cleanedSixDigits: String {
     RecoveryCodeFormatting.asciiDigitsOnly(codeInput, maxLength: 6)
@@ -999,7 +1007,11 @@ private struct LinkAuthorizedDeviceStepView: View {
         scannedPayloadBanner = nil
       }
     } catch {
-      localError = error.localizedDescription
+      logger.error("Failed to load pending device pairing sessions: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load waiting devices", comment: "Action phrase when loading pending OTC pairing sessions fails")
+      )
     }
   }
 
@@ -1025,7 +1037,11 @@ private struct LinkAuthorizedDeviceStepView: View {
       viewModel.statusBanner = message
       onApproved(message)
     } catch {
-      localError = error.localizedDescription
+      logger.error("Failed to approve device pairing session: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "approve this device", comment: "Action phrase when approving a device pairing session fails")
+      )
     }
   }
 }
