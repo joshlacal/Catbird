@@ -11,14 +11,21 @@
 import AppIntents
 import Foundation
 
+/// Account-scoped envelope written to the app-group handoff slot by `ComposePostIntent`.
+struct StashedComposeDraft: Codable, Equatable {
+  let accountDID: String
+  let draft: PostComposerDraft
+}
+
 /// Writes a composer draft into the app-group handoff slot shared with the
 /// share extension. Kept as a standalone helper so the encode/store contract
 /// with `IncomingSharedDraftHandler.importIfAvailable()` is unit-testable.
 enum ComposeDraftStasher {
   static let draftKey = "incoming_shared_draft"
 
-  static func stash(_ draft: PostComposerDraft, defaults: UserDefaults) throws {
-    let data = try JSONEncoder().encode(draft)
+  static func stash(_ draft: PostComposerDraft, accountDID: String, defaults: UserDefaults) throws {
+    let envelope = StashedComposeDraft(accountDID: accountDID, draft: draft)
+    let data = try JSONEncoder().encode(envelope)
     defaults.set(data, forKey: draftKey)
   }
 }
@@ -61,6 +68,12 @@ struct ComposePostIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
+    guard let accountDID = IntentAccountResolver.activeDID()?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !accountDID.isEmpty else {
+      throw IntentError.notSignedIn
+    }
+
     var combined = text ?? ""
     if let u = url { combined += (combined.isEmpty ? "" : " ") + u.absoluteString }
 
@@ -79,7 +92,8 @@ struct ComposePostIntent: AppIntent {
       quotedPostURI: nil
     )
 
-    guard let defaults = UserDefaults(suiteName: IntentAccountResolver.appGroupSuiteName) else {
+    guard let defaults = IntentAccountResolver.store
+      ?? UserDefaults(suiteName: IntentAccountResolver.appGroupSuiteName) else {
       throw IntentError.serviceUnavailable(
         LocalizedStringResource(
           "Catbird's shared storage is unavailable.",
@@ -87,7 +101,7 @@ struct ComposePostIntent: AppIntent {
         )
       )
     }
-    try ComposeDraftStasher.stash(draft, defaults: defaults)
+    try ComposeDraftStasher.stash(draft, accountDID: accountDID, defaults: defaults)
 
     // If the app process is already alive, drain the slot now so the draft
     // reaches the composer without waiting for the next launch/foreground.

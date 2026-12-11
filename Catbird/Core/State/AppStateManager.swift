@@ -965,6 +965,8 @@ final class AppStateManager {
       LabelerDefinitionsDiskCache.remove(accountDID: loggingOutDID)
       TrendingTopicsDiskCache.remove(accountDID: loggingOutDID)
       FeedWidgetDataProvider.shared.clearWidgetData(for: loggingOutDID)
+      IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
+      await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
 
@@ -990,6 +992,8 @@ final class AppStateManager {
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: did)
+    await IntentClientProvider.shared.invalidateClient(for: did)
     ThreadManager.clearPrefillCache()
     await SpotlightEntityDonator.shared.removeAll()
   }
@@ -1602,6 +1606,8 @@ final class AppStateManager {
     publishPushPresence()
     // Stop showing the removed account's posts in widgets and Spotlight
     FeedWidgetDataProvider.shared.clearWidgetData(for: userDID)
+    IncomingSharedDraftHandler.clearStagedDrafts(for: userDID)
+    await IntentClientProvider.shared.invalidateClient(for: userDID)
     await SpotlightEntityDonator.shared.removeAll()
   }
 
