@@ -388,8 +388,13 @@ struct NewConversationView: View {
       }
 
     case (.catbirdGroup, .selectContacts):
-      MLSOptInGateView()
-
+      MLSOptInGateView(
+        onStayInStandardDMs: {
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+            mode = .bluesky
+          }
+        }
+      )
     case (.catbirdGroup, .configureGroup):
       GroupConfigView(
         groupName: $groupName,
