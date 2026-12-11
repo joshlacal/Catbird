@@ -455,6 +455,731 @@ struct MLSImageAttachmentPipelineTests {
     #expect(recorder.mailboxCalls == 1)
   }
 
+  // MARK: - Concurrency, Coalescing & Single-Use Read Auth Tests
+
+  private final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+      let toResume: [CheckedContinuation<Void, Never>] = lock.withLock {
+        guard !isOpen else { return [] }
+        isOpen = true
+        let current = waiters
+        waiters.removeAll()
+        return current
+      }
+      for waiter in toResume {
+        waiter.resume()
+      }
+    }
+
+    func wait() async {
+      let alreadyOpen = lock.withLock { isOpen }
+      if alreadyOpen { return }
+      await withCheckedContinuation { continuation in
+        let shouldResumeImmediately: Bool = lock.withLock {
+          if isOpen {
+            return true
+          }
+          waiters.append(continuation)
+          return false
+        }
+        if shouldResumeImmediately {
+          continuation.resume()
+        }
+      }
+    }
+  }
+
+  private final class AsyncBarrier: @unchecked Sendable {
+    struct TimeoutError: Error {}
+
+    private let lock = NSLock()
+    private let targetCount: Int
+    private var arrivedCount = 0
+    private var waiters: [CheckedContinuation<Void, Error>] = []
+    private var completed = false
+
+    init(count: Int) {
+      self.targetCount = count
+    }
+
+    func arriveAndWait(timeoutNanoseconds: UInt64 = 2_000_000_000) async throws {
+      try await withCheckedThrowingContinuation { continuation in
+        let toResume: [CheckedContinuation<Void, Error>]? = lock.withLock {
+          if completed {
+            return [continuation]
+          }
+          arrivedCount += 1
+          waiters.append(continuation)
+          if arrivedCount >= targetCount {
+            completed = true
+            let current = waiters
+            waiters.removeAll()
+            return current
+          }
+          return nil
+        }
+        if let toResume {
+          for waiter in toResume {
+            waiter.resume()
+          }
+          return
+        }
+        Task.detached { [weak self] in
+          try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+          self?.failWithTimeout()
+        }
+      }
+    }
+
+    private func failWithTimeout() {
+      let toFail: [CheckedContinuation<Void, Error>] = lock.withLock {
+        guard !completed else { return [] }
+        completed = true
+        let current = waiters
+        waiters.removeAll()
+        return current
+      }
+      for waiter in toFail {
+        waiter.resume(throwing: TimeoutError())
+      }
+    }
+  }
+
+  private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ initial: Date = Date(timeIntervalSince1970: 1_700_000_000)) {
+      self.current = initial
+    }
+
+    func now() -> Date {
+      lock.withLock { current }
+    }
+
+    func advance(by seconds: TimeInterval) {
+      lock.withLock { current = current.addingTimeInterval(seconds) }
+    }
+  }
+
+  private final class ConcurrencyRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    var delegationCalls = 0
+    var credentialServiceAuthCalls = 0
+    var readServiceAuthCalls = 0
+    var credentialRelayCalls = 0
+    var readRelayCalls = 0
+    var readAuthHeaders: [String] = []
+    var observedCancellationInTransport = false
+
+    func withLock<T>(_ body: (ConcurrencyRecorder) -> T) -> T {
+      lock.withLock { body(self) }
+    }
+  }
+
+  @Test("Concurrent cold-cache stampede coalesces into one credential exchange and distinct single-use read tokens")
+  func concurrentColdCacheStampedeCoalescesCredentialAndUsesDistinctReadTokens() async throws {
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/stampede-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let viewerDID = "did:plc:6x2t6llidn5hj56zhrtd7qnv"
+    let deviceId = "550e8400-e29b-41d4-a716-446655440000"
+
+    let count = 8
+    var payloadsByCID: [String: Data] = [:]
+    var locators: [(locator: String, expected: Data)] = []
+    for index in 0..<count {
+      let data = Data("encrypted-stampede-blob-\(index)".utf8)
+      let cid = CID.fromBlob(data)
+      payloadsByCID[cid.string] = data
+      locators.append((
+        MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string),
+        data
+      ))
+    }
+    let immutablePayloads = payloadsByCID
+
+    let recorder = ConcurrencyRecorder()
+    let allCallersStarted = AsyncGate()
+    let fetcher = MLSSpaceBlobFetcher()
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { viewerDID },
+      getDelegationToken: { _ in
+        recorder.withLock { $0.delegationCalls += 1 }
+        // Hold the shared credential exchange until all 8 callers have entered and started their read auth.
+        await allCallersStarted.wait()
+        return "dt-stampede-1"
+      },
+      mintServiceAuth: { _, lxm in
+        let tokenNumber: Int = recorder.withLock { state in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+            return state.credentialServiceAuthCalls
+          }
+          state.readServiceAuthCalls += 1
+          if state.readServiceAuthCalls >= count {
+            allCallersStarted.open()
+          }
+          return state.readServiceAuthCalls
+        }
+        return "jti-\(lxm)-\(tokenNumber)"
+      },
+      performRelayRequest: { request, _ in
+        let path = request.url?.path ?? ""
+        if path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          recorder.withLock { $0.credentialRelayCalls += 1 }
+          let body = #"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-stampede","expiresAt":"2099-12-31T23:59:59Z"}"#
+          return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(body.utf8))
+        }
+        if path == "/xrpc/blue.catbird.chat.relaySpaceRead" {
+          let authHeader = try #require(request.value(forHTTPHeaderField: "Authorization"))
+          let json = try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+          let query = try #require(json["query"] as? String)
+          let cidParam = query.split(separator: "&").first?.replacingOccurrences(of: "cid=", with: "") ?? ""
+          let payload = try #require(immutablePayloads[cidParam])
+          recorder.withLock {
+            $0.readRelayCalls += 1
+            $0.readAuthHeaders.append(authHeader)
+          }
+          return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+        }
+        Issue.record("Unexpected relay path: \(path)")
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 500, data: Data())
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    let results = try await withThrowingTaskGroup(of: (Int, Int, Data?).self) { group in
+      for (index, item) in locators.enumerated() {
+        group.addTask {
+          let (code, data) = try await fetcher.fetchEncryptedBlob(
+            blobId: item.locator,
+            actorDeviceId: deviceId,
+            environment: .production,
+            transport: transport
+          )
+          return (index, code, data)
+        }
+      }
+      var collected: [(Int, Int, Data?)] = []
+      for try await result in group {
+        collected.append(result)
+      }
+      return collected
+    }
+
+    #expect(results.count == count)
+    for (index, code, data) in results {
+      #expect(code == 200)
+      #expect(data == locators[index].expected)
+    }
+    let snapshot = recorder.withLock {
+      (
+        $0.delegationCalls,
+        $0.credentialServiceAuthCalls,
+        $0.credentialRelayCalls,
+        $0.readServiceAuthCalls,
+        $0.readRelayCalls,
+        $0.readAuthHeaders
+      )
+    }
+    #expect(snapshot.0 == 1)
+    #expect(snapshot.1 == 1)
+    #expect(snapshot.2 == 1)
+    #expect(snapshot.3 == count)
+    #expect(snapshot.4 == count)
+    #expect(snapshot.5.count == count)
+    #expect(Set(snapshot.5).count == count)
+  }
+
+  @Test("Concurrent HTTP 401 retries coalesce into a single Space credential refresh")
+  func concurrent401RetriesCoalesceIntoSingleCredentialRefresh() async throws {
+    let payload = Data("encrypted-401-coalesce-payload".utf8)
+    let cid = CID.fromBlob(payload)
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/retry-coalesce-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let deviceId = "550e8400-e29b-41d4-a716-446655440000"
+    let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
+
+    let concurrentCallers = 6
+    let staleJWT = "hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-v1"
+    let refreshedJWT = "hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-v2"
+    let recorder = ConcurrencyRecorder()
+    let fourOhOneBarrier = AsyncBarrier(count: concurrentCallers)
+    let fetcher = MLSSpaceBlobFetcher()
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { "did:plc:6x2t6llidn5hj56zhrtd7qnv" },
+      getDelegationToken: { _ in
+        let callNumber = recorder.withLock { state -> Int in
+          state.delegationCalls += 1
+          return state.delegationCalls
+        }
+        if callNumber == 2 {
+          try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        return "dt-\(callNumber)"
+      },
+      mintServiceAuth: { _, lxm in
+        let seq = recorder.withLock { state -> Int in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+            return state.credentialServiceAuthCalls
+          }
+          state.readServiceAuthCalls += 1
+          return state.readServiceAuthCalls
+        }
+        return "jti-\(lxm)-\(seq)"
+      },
+      performRelayRequest: { request, _ in
+        let path = request.url?.path ?? ""
+        if path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          let callNumber = recorder.withLock { state -> Int in
+            state.credentialRelayCalls += 1
+            return state.credentialRelayCalls
+          }
+          let jwt = callNumber == 1 ? staleJWT : refreshedJWT
+          let body = #"{"credential":"\#(jwt)","expiresAt":"2099-12-31T23:59:59Z"}"#
+          return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(body.utf8))
+        }
+        if path == "/xrpc/blue.catbird.chat.relaySpaceRead" {
+          let authHeader = try #require(request.value(forHTTPHeaderField: "Authorization"))
+          let json = try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+          let cred = try #require(json["credential"] as? String)
+          let callIndex = recorder.withLock { state -> Int in
+            state.readRelayCalls += 1
+            state.readAuthHeaders.append(authHeader)
+            return state.readRelayCalls
+          }
+          // Call 1 primes the cache. Next 6 calls all observe 401 on staleJWT together.
+          if callIndex > 1 && cred == staleJWT {
+            try await fourOhOneBarrier.arriveAndWait()
+            return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 401, data: Data("expired".utf8))
+          }
+          return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+        }
+        Issue.record("Unexpected relay path: \(path)")
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 500, data: Data())
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    // Prime the cache with staleJWT.
+    let prime = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(prime.responseCode == 200)
+    #expect(recorder.withLock { $0.credentialRelayCalls } == 1)
+
+    // Launch 6 concurrent callers that all receive 401 on staleJWT and must share 1 refresh.
+    try await withThrowingTaskGroup(of: (Int, Data?).self) { group in
+      for _ in 0..<concurrentCallers {
+        group.addTask {
+          try await fetcher.fetchEncryptedBlob(
+            blobId: locator,
+            actorDeviceId: deviceId,
+            environment: .production,
+            transport: transport
+          )
+        }
+      }
+      for try await (code, data) in group {
+        #expect(code == 200)
+        #expect(data == payload)
+      }
+    }
+
+    // Subsequent fetch reuses refreshedJWT without triggering another credential exchange.
+    let followUp = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(followUp.responseCode == 200)
+    #expect(followUp.data == payload)
+
+    let snapshot = recorder.withLock {
+      ($0.delegationCalls, $0.credentialRelayCalls, $0.readAuthHeaders)
+    }
+    #expect(snapshot.0 == 2)
+    #expect(snapshot.1 == 2)
+    #expect(Set(snapshot.2).count == snapshot.2.count)
+  }
+
+  @Test("Cold-cache exchange overlaps getDelegationToken, relaySpaceCredential auth, and relaySpaceRead auth concurrently")
+  func coldCacheCredentialExchangeAndReadAuthOverlapConcurrently() async throws {
+    let payload = Data("encrypted-parallel-pds-payload".utf8)
+    let cid = CID.fromBlob(payload)
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/parallel-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
+
+    // All three independent PDS calls must enter concurrently for this 3-way barrier to release.
+    let pdsBarrier = AsyncBarrier(count: 3)
+    let recorder = ConcurrencyRecorder()
+    let fetcher = MLSSpaceBlobFetcher()
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { "did:plc:6x2t6llidn5hj56zhrtd7qnv" },
+      getDelegationToken: { _ in
+        recorder.withLock { $0.delegationCalls += 1 }
+        try await pdsBarrier.arriveAndWait()
+        return "dt-parallel"
+      },
+      mintServiceAuth: { _, lxm in
+        recorder.withLock { state in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+          } else if lxm == MLSSpaceBlobFetcher.relaySpaceReadNSID {
+            state.readServiceAuthCalls += 1
+          }
+        }
+        try await pdsBarrier.arriveAndWait()
+        return "jti-\(lxm)-parallel"
+      },
+      performRelayRequest: { request, _ in
+        if request.url?.path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          recorder.withLock { $0.credentialRelayCalls += 1 }
+          return MLSSpaceBlobRelayTransport.HTTPResponse(
+            statusCode: 200,
+            data: Data(#"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-par","expiresAt":"2099-12-31T23:59:59Z"}"#.utf8)
+          )
+        }
+        recorder.withLock { $0.readRelayCalls += 1 }
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    let result = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: "550e8400-e29b-41d4-a716-446655440000",
+      environment: .production,
+      transport: transport
+    )
+    #expect(result.responseCode == 200)
+    #expect(result.data == payload)
+    #expect(recorder.withLock { $0.delegationCalls } == 1)
+    #expect(recorder.withLock { $0.credentialServiceAuthCalls } == 1)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 1)
+    #expect(recorder.withLock { $0.credentialRelayCalls } == 1)
+    #expect(recorder.withLock { $0.readRelayCalls } == 1)
+  }
+
+  @Test("invalidateAllCredentials cancels in-flight exchanges, drops pre-warmed read tokens, and blocks stale cache writes")
+  func invalidateAllCredentialsCancelsInFlightAndDropsPrewarmedTokens() async throws {
+    let payload = Data("encrypted-invalidate-payload".utf8)
+    let cid = CID.fromBlob(payload)
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/invalidate-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let viewerDID = "did:plc:6x2t6llidn5hj56zhrtd7qnv"
+    let deviceId = "550e8400-e29b-41d4-a716-446655440000"
+    let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
+
+    let exchangeStarted = AsyncGate()
+    let releaseStaleExchange = AsyncGate()
+    let recorder = ConcurrencyRecorder()
+    let fetcher = MLSSpaceBlobFetcher()
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { viewerDID },
+      getDelegationToken: { _ in
+        let call = recorder.withLock { state -> Int in
+          state.delegationCalls += 1
+          return state.delegationCalls
+        }
+        if call == 1 {
+          exchangeStarted.open()
+          await releaseStaleExchange.wait()
+          if Task.isCancelled {
+            recorder.withLock { $0.observedCancellationInTransport = true }
+          }
+        }
+        return "dt-\(call)"
+      },
+      mintServiceAuth: { _, lxm in
+        let seq = recorder.withLock { state -> Int in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+            return state.credentialServiceAuthCalls
+          }
+          state.readServiceAuthCalls += 1
+          return state.readServiceAuthCalls
+        }
+        return "jti-\(lxm)-\(seq)"
+      },
+      performRelayRequest: { request, _ in
+        if request.url?.path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          let call = recorder.withLock { state -> Int in
+            state.credentialRelayCalls += 1
+            return state.credentialRelayCalls
+          }
+          let body = #"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-\#(call)","expiresAt":"2099-12-31T23:59:59Z"}"#
+          return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: Data(body.utf8))
+        }
+        if let auth = request.value(forHTTPHeaderField: "Authorization") {
+          recorder.withLock {
+            $0.readRelayCalls += 1
+            $0.readAuthHeaders.append(auth)
+          }
+        }
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    // Start a cold-cache fetch that blocks inside getDelegationToken.
+    let inFlightFetch = Task {
+      try await fetcher.fetchEncryptedBlob(
+        blobId: locator,
+        actorDeviceId: deviceId,
+        environment: .production,
+        transport: transport
+      )
+    }
+
+    await exchangeStarted.wait()
+    // Pre-warm a single-use read token while the in-flight exchange is paused, then invalidate.
+    let warmTask = await fetcher.warmReadServiceAuthIfNeeded(
+      accountDID: viewerDID,
+      environment: .production,
+      transport: transport
+    )
+    await warmTask?.value
+    let preInvalidateReadMints = recorder.withLock { $0.readServiceAuthCalls }
+
+    await fetcher.invalidateAllCredentials()
+    releaseStaleExchange.open()
+
+    await #expect(throws: CancellationError.self) {
+      _ = try await inFlightFetch.value
+    }
+    #expect(recorder.withLock { $0.observedCancellationInTransport })
+
+    // Next fetch must run a fresh credential exchange (stale completion was not cached)
+    // and must mint a new read auth token (pre-warmed token was dropped by invalidation).
+    let freshResult = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(freshResult.responseCode == 200)
+    #expect(freshResult.data == payload)
+    #expect(recorder.withLock { $0.delegationCalls } == 2)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == preInvalidateReadMints + 1)
+    let usedAuth = try #require(recorder.withLock { $0.readAuthHeaders.last })
+    #expect(usedAuth == "Bearer jti-\(MLSSpaceBlobFetcher.relaySpaceReadNSID)-\(preInvalidateReadMints + 1)")
+  }
+
+  @Test("Cancelling one awaiting caller throws promptly without aborting the shared credential exchange")
+  func cancellingOneCallerDoesNotAbortSharedCredentialExchange() async throws {
+    let payload = Data("encrypted-cancel-isolation-payload".utf8)
+    let cid = CID.fromBlob(payload)
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/cancel-iso-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let deviceId = "550e8400-e29b-41d4-a716-446655440000"
+    let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
+
+    let exchangeStarted = AsyncGate()
+    let bothCallersReady = AsyncGate()
+    let releaseExchange = AsyncGate()
+    let recorder = ConcurrencyRecorder()
+    let fetcher = MLSSpaceBlobFetcher()
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { "did:plc:6x2t6llidn5hj56zhrtd7qnv" },
+      getDelegationToken: { _ in
+        recorder.withLock { $0.delegationCalls += 1 }
+        exchangeStarted.open()
+        await releaseExchange.wait()
+        #expect(!Task.isCancelled)
+        return "dt-shared"
+      },
+      mintServiceAuth: { _, lxm in
+        let seq = recorder.withLock { state -> Int in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+            return state.credentialServiceAuthCalls
+          }
+          state.readServiceAuthCalls += 1
+          if state.readServiceAuthCalls >= 2 {
+            bothCallersReady.open()
+          }
+          return state.readServiceAuthCalls
+        }
+        return "jti-\(lxm)-\(seq)"
+      },
+      performRelayRequest: { request, _ in
+        if request.url?.path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          recorder.withLock { $0.credentialRelayCalls += 1 }
+          return MLSSpaceBlobRelayTransport.HTTPResponse(
+            statusCode: 200,
+            data: Data(#"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-shared","expiresAt":"2099-12-31T23:59:59Z"}"#.utf8)
+          )
+        }
+        recorder.withLock { $0.readRelayCalls += 1 }
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    let callerA = Task {
+      try await fetcher.fetchEncryptedBlob(
+        blobId: locator,
+        actorDeviceId: deviceId,
+        environment: .production,
+        transport: transport
+      )
+    }
+    let callerB = Task {
+      try await fetcher.fetchEncryptedBlob(
+        blobId: locator,
+        actorDeviceId: deviceId,
+        environment: .production,
+        transport: transport
+      )
+    }
+
+    await exchangeStarted.wait()
+    await bothCallersReady.wait()
+    // Cancel callerA while both callers are awaiting the shared credential exchange.
+    callerA.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await callerA.value
+    }
+
+    // Release the shared exchange and verify callerB completes cleanly using the same exchange.
+    releaseExchange.open()
+    let resultB = try await callerB.value
+    #expect(resultB.responseCode == 200)
+    #expect(resultB.data == payload)
+    #expect(recorder.withLock { $0.delegationCalls } == 1)
+    #expect(recorder.withLock { $0.credentialRelayCalls } == 1)
+    #expect(recorder.withLock { $0.readRelayCalls } == 1)
+  }
+
+  @Test("Pre-warmed relaySpaceRead service-auth token is single-use and respects the 38-second freshness limit")
+  func prewarmedReadServiceAuthIsSingleUseAndEnforcesFreshnessLimit() async throws {
+    let payload = Data("encrypted-prewarm-payload".utf8)
+    let cid = CID.fromBlob(payload)
+    let spaceURI = "at:space/did:web:chat.catbird.blue/blue.catbird.labyrinth.conversation/prewarm-0"
+    let writerDID = "did:plc:simjzkp2kphgi6zutwqxhyzm"
+    let viewerDID = "did:plc:6x2t6llidn5hj56zhrtd7qnv"
+    let deviceId = "550e8400-e29b-41d4-a716-446655440000"
+    let locator = MLSSpaceBlobLocator.makeLocator(spaceURI: spaceURI, repoDID: writerDID, cid: cid.string)
+
+    let clock = TestClock()
+    let recorder = ConcurrencyRecorder()
+    let fetcher = MLSSpaceBlobFetcher(nowProvider: { clock.now() })
+
+    let transport = MLSSpaceBlobRelayTransport(
+      getAccountDID: { viewerDID },
+      getDelegationToken: { _ in
+        recorder.withLock { $0.delegationCalls += 1 }
+        return "dt-prewarm"
+      },
+      mintServiceAuth: { _, lxm in
+        let seq = recorder.withLock { state -> Int in
+          if lxm == MLSSpaceBlobFetcher.relaySpaceCredentialNSID {
+            state.credentialServiceAuthCalls += 1
+            return state.credentialServiceAuthCalls
+          }
+          state.readServiceAuthCalls += 1
+          return state.readServiceAuthCalls
+        }
+        return "jti-\(lxm)-\(seq)"
+      },
+      performRelayRequest: { request, _ in
+        if request.url?.path == "/xrpc/blue.catbird.chat.relaySpaceCredential" {
+          recorder.withLock { $0.credentialRelayCalls += 1 }
+          return MLSSpaceBlobRelayTransport.HTTPResponse(
+            statusCode: 200,
+            data: Data(#"{"credential":"hdr.eyJleHAiOjQxMDI0NDQ4MDB9.sig-prewarm","expiresAt":"2099-12-31T23:59:59Z"}"#.utf8)
+          )
+        }
+        let auth = try #require(request.value(forHTTPHeaderField: "Authorization"))
+        recorder.withLock {
+          $0.readRelayCalls += 1
+          $0.readAuthHeaders.append(auth)
+        }
+        return MLSSpaceBlobRelayTransport.HTTPResponse(statusCode: 200, data: payload)
+      },
+      fetchPersonalMailboxBlob: { _, _, _ in (500, nil) }
+    )
+
+    // Warm once; second warm while fresh is a no-op.
+    let warm1 = await fetcher.warmReadServiceAuthIfNeeded(
+      accountDID: viewerDID,
+      environment: .production,
+      transport: transport
+    )
+    await warm1?.value
+    let warmNoOp = await fetcher.warmReadServiceAuthIfNeeded(
+      accountDID: viewerDID,
+      environment: .production,
+      transport: transport
+    )
+    #expect(warmNoOp == nil)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 1)
+
+    // Fetch 1 consumes the pre-warmed token without minting another read auth token.
+    let first = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(first.responseCode == 200)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 1)
+
+    // Fetch 2 must mint a fresh single-use token (never reuses token 1).
+    let second = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(second.responseCode == 200)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 2)
+
+    // Warm token 3, then advance clock to the 38-second freshness limit.
+    let warm3 = await fetcher.warmReadServiceAuthIfNeeded(
+      accountDID: viewerDID,
+      environment: .production,
+      transport: transport
+    )
+    await warm3?.value
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 3)
+
+    clock.advance(by: MLSSpaceBlobFetcher.maxPrewarmedReadAuthAge)
+
+    // Fetch 3 must discard expired token 3 and mint fresh token 4.
+    let third = try await fetcher.fetchEncryptedBlob(
+      blobId: locator,
+      actorDeviceId: deviceId,
+      environment: .production,
+      transport: transport
+    )
+    #expect(third.responseCode == 200)
+    #expect(recorder.withLock { $0.readServiceAuthCalls } == 4)
+
+    let headers = recorder.withLock { $0.readAuthHeaders }
+    #expect(headers == [
+      "Bearer jti-\(MLSSpaceBlobFetcher.relaySpaceReadNSID)-1",
+      "Bearer jti-\(MLSSpaceBlobFetcher.relaySpaceReadNSID)-2",
+      "Bearer jti-\(MLSSpaceBlobFetcher.relaySpaceReadNSID)-4",
+    ])
+  }
+
   // MARK: - MLSImageCache Disk Persistence Tests
 
   @Test("MLSImageCache persists, retrieves, and removes Space blob locators containing slashes and pipes")
