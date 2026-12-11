@@ -831,7 +831,9 @@ struct EnhancedImageViewer: View {
   let initialImageId: String // Store the initial image ID
   @Binding var currentIndex: Int
   @Binding var isPresented: Bool
-  var namespace: Namespace.ID
+  var namespace: Namespace.ID?
+  let usesNativeZoomDismiss: Bool
+  let placeholderImages: [String: PlatformImage]
   @State private var showAltText = true
   @State private var isAltTextExpanded = false
   @State private var opacity: CGFloat = 1
@@ -839,6 +841,7 @@ struct EnhancedImageViewer: View {
   @State private var liveTextSupported = false
   @State private var liveTextEnabled = false
   @Environment(\.horizontalSizeClass) var horizontalSizeClass
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   
   // Log for tracking state changes
   private let logger = Logger(subsystem: "blue.catbird", category: "EnhancedImageViewer")
@@ -853,12 +856,22 @@ struct EnhancedImageViewer: View {
   @State private var pagerViewControllers: [Int: NSViewController] = [:]
   #endif
 
-  init(images: [AppBskyEmbedImages.ViewImage], initialImageId: String, currentIndex: Binding<Int>, isPresented: Binding<Bool>, namespace: Namespace.ID) {
+  init(
+    images: [AppBskyEmbedImages.ViewImage],
+    initialImageId: String,
+    currentIndex: Binding<Int>,
+    isPresented: Binding<Bool>,
+    namespace: Namespace.ID? = nil,
+    usesNativeZoomDismiss: Bool = false,
+    placeholderImages: [String: PlatformImage] = [:]
+  ) {
     self.images = images
     self.initialImageId = initialImageId
     self._currentIndex = currentIndex
     self._isPresented = isPresented
     self.namespace = namespace
+    self.usesNativeZoomDismiss = usesNativeZoomDismiss
+    self.placeholderImages = placeholderImages
     
     // Check if Live Text is supported on this device
     #if os(iOS)
@@ -883,34 +896,51 @@ struct EnhancedImageViewer: View {
           .ignoresSafeArea()
 
 #if os(iOS)
-        LazyPager(data: images, page: $currentIndex) { image in
-          let isCurrent = images.firstIndex(where: { $0.id == image.id }) == currentIndex
-          ZoomableImageWrapper(
-            image: image,
+        if usesNativeZoomDismiss {
+          NativeZoomImagePagerView(
+            images: images,
+            placeholderImages: placeholderImages,
+            currentIndex: $currentIndex,
             liveTextEnabled: $liveTextEnabled,
             liveTextSupported: liveTextSupported,
-            isCurrentPage: isCurrent
+            onSingleTap: {
+              Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
+                showControls.toggle()
+                showAltText = showControls
+                if !showAltText {
+                  isAltTextExpanded = false
+                }
+              }
+            }
           )
-          .accessibilityElement(children: .contain)
-          .accessibilityLabel(image.alt)
-          .accessibilityAddTraits(.isImage)
-          .accessibilityValue("Image \(currentIndex + 1) of \(images.count)")
-        }
-        .onDismiss(backgroundOpacity: $opacity) {
-//          logger.debug("🚪 LazyPager onDismiss called from gesture. currentIndex: \(currentIndex)")
-          isPresented = false
-        }
-        .onTap {
-          withAnimation {
-            showControls.toggle()
-            showAltText = showControls
+          .ignoresSafeArea()
+          .id("native-pager-\(images.count)")
+        } else {
+          LazyPager(data: images, page: $currentIndex) { image in
+            let isCurrent = images.firstIndex(where: { $0.id == image.id }) == currentIndex
+            ZoomableImageWrapper(
+              image: image,
+              placeholderImage: placeholderImages[image.id],
+              liveTextEnabled: $liveTextEnabled,
+              liveTextSupported: liveTextSupported,
+              isCurrentPage: isCurrent
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(image.alt)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityValue("Image \(currentIndex + 1) of \(images.count)")
+          }
+          .onTap {
+            withAnimation {
+              showControls.toggle()
+              showAltText = showControls
 
-            if !showAltText {
-              isAltTextExpanded = false
+              if !showAltText {
+                isAltTextExpanded = false
+              }
             }
           }
-        }
-        .settings { config in
+          .settings { config in
             config.preloadAmount = 1
             config.dismissVelocity = 1.5
             config.dismissTriggerOffset = 1
@@ -918,8 +948,12 @@ struct EnhancedImageViewer: View {
             config.fullFadeOnDragAt = 0.3
             config.pinchGestureEnableOffset = 15
             config.shouldCancelSwiftUIAnimationsOnDismiss = false
+          }
+          .onDismiss(backgroundOpacity: $opacity) {
+            isPresented = false
+          }
+          .id("pager-\(images.count)")
         }
-        .id("pager-\(images.count)")
 #else
         // macOS: Simple TabView-based image viewer
         TabView(selection: $currentIndex) {
@@ -1089,10 +1123,13 @@ struct EnhancedImageViewer: View {
         ImageViewerActivitySheet(imageURL: item.url)
       }
 #endif
-      // Use a dynamic sourceID based on the current index
-#if os(iOS)
-      .navigationTransition(.zoom(sourceID: images[currentIndex].id, in: namespace))
-#endif
+      // Use a dynamic sourceID based on the current index when SwiftUI owns the zoom transition.
+      // When presented via UIKit's `preferredTransition = .zoom`, `namespace` is `nil` so the
+      // UIKit zoom transition owns both presentation and dismissal without conflict.
+      .modifier(EnhancedImageViewerZoomModifier(
+        sourceID: images[safe: currentIndex]?.id ?? initialImageId,
+        namespace: namespace
+      ))
       .task {
         await prefetchFullSizeImages()
       }
@@ -1252,6 +1289,24 @@ struct EnhancedImageViewer: View {
 }
 
 // MARK: - View Modifiers
+
+private struct EnhancedImageViewerZoomModifier: ViewModifier {
+  let sourceID: String
+  let namespace: Namespace.ID?
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    if let namespace {
+      content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
+  }
+}
+
 struct BlurOverlayModifier: ViewModifier {
   let isBlurred: Bool
 
@@ -1342,6 +1397,7 @@ extension Array {
 #if os(iOS)
 struct ZoomableImageWrapper: UIViewControllerRepresentable {
   let image: AppBskyEmbedImages.ViewImage
+  var placeholderImage: UIImage? = nil
   @Binding var liveTextEnabled: Bool
   var liveTextSupported: Bool
   var isCurrentPage: Bool = false
@@ -1349,6 +1405,7 @@ struct ZoomableImageWrapper: UIViewControllerRepresentable {
   func makeUIViewController(context: Context) -> ZoomableImageViewController {
     let controller = ZoomableImageViewController(
       image: image,
+      placeholderImage: placeholderImage,
       liveTextEnabled: liveTextEnabled,
       liveTextSupported: liveTextSupported
     )
@@ -1362,6 +1419,164 @@ struct ZoomableImageWrapper: UIViewControllerRepresentable {
   }
 }
 
+/// Native `UIPageViewController` pager used when UIKit's `UIViewController.Transition.zoom`
+/// owns presentation and interactive dismissal. Unlike `LazyPager`'s `ZoomableView` (whose
+/// pan gesture intercepts all vertical swipes), `UIPageViewController` only handles horizontal
+/// paging between pages, letting UIKit's fluid swipe-down, leading-edge, and pinch-out zoom
+/// dismissals run unobstructed.
+private struct NativeZoomImagePagerView: UIViewControllerRepresentable {
+  let images: [AppBskyEmbedImages.ViewImage]
+  let placeholderImages: [String: UIImage]
+  @Binding var currentIndex: Int
+  @Binding var liveTextEnabled: Bool
+  let liveTextSupported: Bool
+  let onSingleTap: () -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(parent: self)
+  }
+
+  func makeUIViewController(context: Context) -> UIPageViewController {
+    let pageVC = UIPageViewController(
+      transitionStyle: .scroll,
+      navigationOrientation: .horizontal,
+      options: [.interPageSpacing: 20]
+    )
+    pageVC.view.backgroundColor = .clear
+    pageVC.delegate = context.coordinator
+    pageVC.dataSource = images.count > 1 ? context.coordinator : nil
+    configureInternalScrollView(in: pageVC, allowHorizontalPaging: images.count > 1)
+
+    let clamped = clampedIndex(currentIndex)
+    context.coordinator.displayedIndex = clamped
+    if let initialVC = context.coordinator.controller(at: clamped) {
+      pageVC.setViewControllers([initialVC], direction: .forward, animated: false)
+    }
+    return pageVC
+  }
+
+  func updateUIViewController(_ pageVC: UIPageViewController, context: Context) {
+    let coordinator = context.coordinator
+    coordinator.parent = self
+    pageVC.dataSource = images.count > 1 ? coordinator : nil
+    configureInternalScrollView(in: pageVC, allowHorizontalPaging: images.count > 1)
+
+    let clamped = clampedIndex(currentIndex)
+    for (index, vc) in coordinator.cachedControllers {
+      vc.updateLiveText(enabled: liveTextEnabled)
+      vc.setCurrentPage(index == clamped)
+      vc.onSingleTap = onSingleTap
+    }
+
+    let visibleIndex = (pageVC.viewControllers?.first as? ZoomableImageViewController)?.pageIndex
+    if visibleIndex != clamped, let targetVC = coordinator.controller(at: clamped) {
+      let direction: UIPageViewController.NavigationDirection =
+        (visibleIndex ?? coordinator.displayedIndex) <= clamped ? .forward : .reverse
+      coordinator.displayedIndex = clamped
+      pageVC.setViewControllers([targetVC], direction: direction, animated: visibleIndex != nil)
+      coordinator.pruneCache(around: clamped)
+    }
+  }
+
+  private func clampedIndex(_ index: Int) -> Int {
+    guard !images.isEmpty else { return 0 }
+    return min(max(0, index), images.count - 1)
+  }
+
+  private func configureInternalScrollView(
+    in pageVC: UIPageViewController,
+    allowHorizontalPaging: Bool
+  ) {
+    for subview in pageVC.view.subviews {
+      if let scrollView = subview as? UIScrollView {
+        scrollView.isScrollEnabled = allowHorizontalPaging
+        scrollView.alwaysBounceVertical = false
+      }
+    }
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    var parent: NativeZoomImagePagerView
+    var cachedControllers: [Int: ZoomableImageViewController] = [:]
+    var displayedIndex: Int = 0
+
+    init(parent: NativeZoomImagePagerView) {
+      self.parent = parent
+    }
+
+    func controller(at index: Int) -> ZoomableImageViewController? {
+      guard parent.images.indices.contains(index) else { return nil }
+      if let existing = cachedControllers[index] {
+        existing.updateLiveText(enabled: parent.liveTextEnabled)
+        existing.setCurrentPage(index == parent.currentIndex)
+        existing.onSingleTap = parent.onSingleTap
+        return existing
+      }
+      let image = parent.images[index]
+      let vc = ZoomableImageViewController(
+        image: image,
+        placeholderImage: parent.placeholderImages[image.id],
+        liveTextEnabled: parent.liveTextEnabled,
+        liveTextSupported: parent.liveTextSupported,
+        disablePanAtMinimumZoom: true,
+        onSingleTap: parent.onSingleTap
+      )
+      vc.pageIndex = index
+      vc.totalPageCount = parent.images.count
+      vc.setCurrentPage(index == parent.currentIndex)
+      cachedControllers[index] = vc
+      return vc
+    }
+
+    func pruneCache(around center: Int) {
+      for key in cachedControllers.keys where abs(key - center) > 2 {
+        cachedControllers.removeValue(forKey: key)
+      }
+    }
+
+    func pageViewController(
+      _ pageViewController: UIPageViewController,
+      viewControllerBefore viewController: UIViewController
+    ) -> UIViewController? {
+      guard let zoomVC = viewController as? ZoomableImageViewController else { return nil }
+      return controller(at: zoomVC.pageIndex - 1)
+    }
+
+    func pageViewController(
+      _ pageViewController: UIPageViewController,
+      viewControllerAfter viewController: UIViewController
+    ) -> UIViewController? {
+      guard let zoomVC = viewController as? ZoomableImageViewController else { return nil }
+      return controller(at: zoomVC.pageIndex + 1)
+    }
+
+    func pageViewController(
+      _ pageViewController: UIPageViewController,
+      didFinishAnimating finished: Bool,
+      previousViewControllers: [UIViewController],
+      transitionCompleted completed: Bool
+    ) {
+      guard completed,
+            let currentVC = pageViewController.viewControllers?.first as? ZoomableImageViewController else {
+        return
+      }
+      for previous in previousViewControllers {
+        (previous as? ZoomableImageViewController)?.resetZoomToMinimum()
+      }
+      let newIndex = currentVC.pageIndex
+      displayedIndex = newIndex
+      if parent.currentIndex != newIndex {
+        parent.currentIndex = newIndex
+      }
+      for (index, vc) in cachedControllers {
+        vc.setCurrentPage(index == newIndex)
+      }
+      pruneCache(around: newIndex)
+    }
+  }
+}
+
 class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
   private let scrollView = UIScrollView()
   private let imageView = UIImageView()
@@ -1369,7 +1584,15 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
   private let accessibilityAltText: String
   private let liveTextSupported: Bool
   private var liveTextEnabled: Bool
-  private var isCurrentPage: Bool = false
+  private(set) var isCurrentPage: Bool = false
+  private let disablePanAtMinimumZoom: Bool
+  var onSingleTap: (() -> Void)?
+  var pageIndex: Int = 0
+  var totalPageCount: Int = 1 {
+    didSet {
+      updateAccessibilityPageValue()
+    }
+  }
   private var imageAnalysisInteraction: ImageAnalysisInteraction?
   private var cachedAnalysis: ImageAnalysis?
   private var fullsizeImage: UIImage?
@@ -1377,32 +1600,58 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
   private var spinnerWorkItem: DispatchWorkItem?
   private var didReceiveFullsize = false
 
+  var displayedImageSize: CGSize? {
+    let size = (fullsizeImage ?? imageView.image)?.size
+    guard let size, size.width > 0, size.height > 0 else { return nil }
+    return size
+  }
+
+  var scrollViewForTesting: UIScrollView { scrollView }
+
   private static let viewerLogger = Logger(subsystem: "blue.catbird", category: "ZoomableImageViewer")
   private static let sharedAnalyzer = ImageAnalyzer()
 
   private let imageSource: ImageSource
 
   enum ImageSource {
-    /// Full-size URL with an optional thumbnail shown as a placeholder while the full size loads.
-    case url(fullsize: URL, thumbnail: URL?)
+    /// Full-size URL with an optional thumbnail URL and already-decoded placeholder shown while the full size loads.
+    case url(fullsize: URL, thumbnail: URL?, placeholder: UIImage?)
     case loaded(UIImage)
   }
 
-  init(image: AppBskyEmbedImages.ViewImage, liveTextEnabled: Bool, liveTextSupported: Bool) {
+  init(
+    image: AppBskyEmbedImages.ViewImage,
+    placeholderImage: UIImage? = nil,
+    liveTextEnabled: Bool,
+    liveTextSupported: Bool,
+    disablePanAtMinimumZoom: Bool = false,
+    onSingleTap: (() -> Void)? = nil
+  ) {
     let fullsize = URL(string: image.fullsize.uriString()) ?? URL(string: "about:blank")!
     let thumbnail = URL(string: image.thumb.uriString())
-    self.imageSource = .url(fullsize: fullsize, thumbnail: thumbnail)
+    self.imageSource = .url(fullsize: fullsize, thumbnail: thumbnail, placeholder: placeholderImage)
     self.accessibilityAltText = image.alt
     self.liveTextEnabled = liveTextEnabled
     self.liveTextSupported = liveTextSupported
+    self.disablePanAtMinimumZoom = disablePanAtMinimumZoom
+    self.onSingleTap = onSingleTap
     super.init(nibName: nil, bundle: nil)
   }
 
-  init(uiImage: UIImage, altText: String?, liveTextEnabled: Bool = false, liveTextSupported: Bool) {
+  init(
+    uiImage: UIImage,
+    altText: String?,
+    liveTextEnabled: Bool = false,
+    liveTextSupported: Bool,
+    disablePanAtMinimumZoom: Bool = false,
+    onSingleTap: (() -> Void)? = nil
+  ) {
     self.imageSource = .loaded(uiImage)
     self.accessibilityAltText = altText ?? String(localized: "Image", comment: "Fallback accessibility label for an image without alt text")
     self.liveTextEnabled = liveTextEnabled
     self.liveTextSupported = liveTextSupported
+    self.disablePanAtMinimumZoom = disablePanAtMinimumZoom
+    self.onSingleTap = onSingleTap
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -1446,6 +1695,15 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
     let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
     doubleTap.numberOfTapsRequired = 2
     scrollView.addGestureRecognizer(doubleTap)
+
+    if onSingleTap != nil {
+      let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+      singleTap.numberOfTapsRequired = 1
+      singleTap.require(toFail: doubleTap)
+      scrollView.addGestureRecognizer(singleTap)
+    }
+
+    syncPanGestureAvailability()
   }
 
   private func setupImageView() {
@@ -1468,6 +1726,12 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
       ? String(localized: "Image", comment: "Fallback accessibility label for an image without alt text")
       : accessibilityAltText
     imageView.accessibilityTraits = .image
+    updateAccessibilityPageValue()
+  }
+
+  private func updateAccessibilityPageValue() {
+    guard totalPageCount > 0 else { return }
+    imageView.accessibilityValue = "Image \(pageIndex + 1) of \(totalPageCount)"
   }
 
   private func setupActivityIndicator() {
@@ -1499,10 +1763,12 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
         triggerAnalysisIfNeeded()
       }
 
-    case .url(let fullsize, let thumbnail):
+    case .url(let fullsize, let thumbnail, let placeholder):
       let pipeline = ImageLoadingManager.shared.pipeline
 
-      if let thumbnail {
+      if let placeholder {
+        imageView.image = placeholder
+      } else if let thumbnail {
         if let cached = pipeline.cache[ImageRequest(url: thumbnail)]?.image {
           imageView.image = cached
         } else {
@@ -1642,6 +1908,10 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
     analyzeImage(image, interaction: interaction)
   }
 
+  @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+    onSingleTap?()
+  }
+
   @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
     if scrollView.zoomScale > scrollView.minimumZoomScale {
       scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
@@ -1657,6 +1927,20 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
     }
   }
 
+  func resetZoomToMinimum() {
+    guard isViewLoaded else { return }
+    if scrollView.zoomScale > scrollView.minimumZoomScale {
+      scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
+    }
+    syncPanGestureAvailability()
+  }
+
+  private func syncPanGestureAvailability() {
+    guard disablePanAtMinimumZoom else { return }
+    let isZoomedIn = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
+    scrollView.panGestureRecognizer.isEnabled = isZoomedIn
+  }
+
   func viewForZooming(in scrollView: UIScrollView) -> UIView? {
     return imageView
   }
@@ -1665,6 +1949,11 @@ class ZoomableImageViewController: UIViewController, UIScrollViewDelegate {
     let offsetX = max((scrollView.bounds.width - scrollView.contentSize.width) * 0.5, 0)
     let offsetY = max((scrollView.bounds.height - scrollView.contentSize.height) * 0.5, 0)
     scrollView.contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: offsetY, right: offsetX)
+    syncPanGestureAvailability()
+  }
+
+  func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+    syncPanGestureAvailability()
   }
 }
 
