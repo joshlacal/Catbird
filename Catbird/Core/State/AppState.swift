@@ -1437,8 +1437,13 @@ final class AppState {
 
         chatManager.updateAppState(self)
         await chatManager.updateClient(client)
-        await chatManager.loadConversations(refresh: true)
         updateChatUnreadCount()
+        accountServiceWork.start { [weak self] in
+            guard let self else { return }
+            await self.chatManager.loadConversations(refresh: true)
+            guard !Task.isCancelled, !self.accountServiceWork.isSuspended else { return }
+            self.updateChatUnreadCount()
+        }
 
         graphManager = GraphManager(atProtoClient: client)
         graphManager.muteStateDidChange = makeMuteStateObserver()
