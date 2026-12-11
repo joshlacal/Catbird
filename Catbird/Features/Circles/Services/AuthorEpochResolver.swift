@@ -28,7 +28,12 @@ enum AuthorEpochResolverError: Error, Equatable {
 /// (one per account); nothing is persisted. A head that cannot be resolved
 /// (no record, malformed records, not within `maxSteps` copies) is
 /// negative-cached for `negativeTTL`, so later pages naming it cost no
-/// requests. Thrown fetch errors (network) are not cached.
+/// requests. A fetch that fails or outlives `fetchTimeout` (an unreachable
+/// author PDS) is remembered for `transientTTL`, so one page does not wait on
+/// the same dead host once per post; the next load after that asks again.
+/// Older copies are fetched in rounds of 2, 4, then `walkWidth` at a time,
+/// so the usual one-or-two-back miss costs little and a deep walk is not
+/// one round trip per copy.
 actor RepoAuthorEpochResolver: AuthorEpochResolver {
   /// Returns the record value JSON at `rkey` in `did`'s `mailboxKeys`
   /// collection, exactly as served, or nil when there is no such record.
@@ -40,6 +45,9 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   /// beyond any real account) and keep all arithmetic away from overflow.
   static let maxEpochNumber = 1 << 40
   static let negativeTTL: TimeInterval = 3600
+  static let transientTTL: TimeInterval = 30
+  static let defaultFetchTimeout: Duration = .seconds(8)
+  static let walkWidth = 8
 
   private struct CacheKey: Hashable {
     let did: String
@@ -49,11 +57,18 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   private let fetch: FetchRecord
   private let now: @Sendable () -> Date
   private var cache: [CacheKey: String] = [:]
+  private let fetchTimeout: Duration
   private var failures: [CacheKey: (error: AuthorEpochResolverError, at: Date)] = [:]
+  private var transientFailures: [CacheKey: (error: any Error, at: Date)] = [:]
   private var inFlight: [CacheKey: Task<String, Error>] = [:]
 
-  init(fetch: @escaping FetchRecord, now: @escaping @Sendable () -> Date = Date.init) {
+  init(
+    fetch: @escaping FetchRecord,
+    fetchTimeout: Duration = RepoAuthorEpochResolver.defaultFetchTimeout,
+    now: @escaping @Sendable () -> Date = Date.init
+  ) {
     self.fetch = fetch
+    self.fetchTimeout = fetchTimeout
     self.now = now
   }
 
@@ -106,10 +121,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   func epochJSON(did: DID, epochHead: Data) async throws -> String {
     let key = CacheKey(did: did.didString(), head: epochHead)
     if let cached = cache[key] { return cached }
-    if let failure = failures[key] {
-      if now().timeIntervalSince(failure.at) < Self.negativeTTL { throw failure.error }
-      failures[key] = nil
-    }
+    try replayRecentFailure(for: key)
     if let running = inFlight[key] { return try await running.value }
     let task = Task { try await self.walk(did: key.did, head: epochHead) }
     inFlight[key] = task
@@ -119,6 +131,38 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
     } catch let error as AuthorEpochResolverError {
       failures[key] = (error, now())
       throw error
+    } catch {
+      transientFailures[key] = (error, now())
+      throw error
+    }
+  }
+
+  /// Rethrows a failure for `key` still inside its TTL (definitive answers for
+  /// `negativeTTL`, network failures for `transientTTL`); forgets expired ones.
+  private func replayRecentFailure(for key: CacheKey) throws {
+    if let failure = failures[key] {
+      if now().timeIntervalSince(failure.at) < Self.negativeTTL { throw failure.error }
+      failures[key] = nil
+    }
+    if let transient = transientFailures[key] {
+      if now().timeIntervalSince(transient.at) < Self.transientTTL { throw transient.error }
+      transientFailures[key] = nil
+    }
+  }
+
+  /// `fetch`, abandoned after `fetchTimeout` with `URLError(.timedOut)`.
+  private func boundedFetch(did: String, rkey: String) async throws -> String? {
+    let fetch = self.fetch
+    let timeout = fetchTimeout
+    return try await withThrowingTaskGroup(of: String?.self) { group in
+      group.addTask { try await fetch(did, rkey) }
+      group.addTask {
+        try await Task.sleep(for: timeout)
+        throw URLError(.timedOut)
+      }
+      defer { group.cancelAll() }
+      guard let first = try await group.next() else { throw URLError(.timedOut) }
+      return first
     }
   }
 
@@ -127,7 +171,7 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
   }
 
   private func walk(did: String, head: Data) async throws -> String {
-    guard let selfJSON = try await fetch(did, "self") else {
+    guard let selfJSON = try await boundedFetch(did: did, rkey: "self") else {
       throw AuthorEpochResolverError.recordUnavailable
     }
     guard let current = Self.parse(selfJSON) else { throw AuthorEpochResolverError.malformedRecord }
@@ -136,19 +180,41 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
     // `parse` bounds the number to 0...maxEpochNumber, so this never overflows.
     guard current.number > 0 else { throw AuthorEpochResolverError.unknownEpochHead }
 
-    var number = current.number - 1
-    var steps = 0
-    while number >= 0, steps < Self.maxSteps {
-      steps += 1
-      let candidate = number
-      number -= 1
-      guard let json = try await fetch(did, Self.rkey(for: candidate)),
-            let copy = Self.parse(json), copy.number == candidate
-      else { continue }
-      remember(did: did, head: copy.head, json: json)
-      if copy.head == head { return json }
+    // Newest first, in growing rounds; within a round the copies are
+    // examined in the same descending order as a one-at-a-time walk.
+    let lowest = max(0, current.number - Self.maxSteps)
+    var top = current.number - 1
+    var width = 2
+    while top >= lowest {
+      let bottom = max(lowest, top - width + 1)
+      width = min(width * 2, Self.walkWidth)
+      let candidates = Array(stride(from: top, through: bottom, by: -1))
+      if let match = try await walkRound(did: did, candidates: candidates, head: head) { return match }
+      top = bottom - 1
     }
     throw AuthorEpochResolverError.unknownEpochHead
+  }
+
+  /// Reads `candidates` (descending) concurrently and caches every valid copy,
+  /// including any below the match; the copy whose head is `head`, if any.
+  private func walkRound(did: String, candidates: [Int], head: Data) async throws -> String? {
+    let fetched = try await withThrowingTaskGroup(of: (Int, String?).self) { group in
+      for candidate in candidates {
+        group.addTask { (candidate, try await self.boundedFetch(did: did, rkey: Self.rkey(for: candidate))) }
+      }
+      var byNumber: [Int: String] = [:]
+      for try await (candidate, json) in group {
+        if let json { byNumber[candidate] = json }
+      }
+      return byNumber
+    }
+    var match: String?
+    for candidate in candidates {
+      guard let json = fetched[candidate], let copy = Self.parse(json), copy.number == candidate else { continue }
+      remember(did: did, head: copy.head, json: json)
+      if match == nil, copy.head == head { match = json }
+    }
+    return match
   }
 
   private func remember(did: String, head: Data, json: String) {

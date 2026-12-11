@@ -86,7 +86,7 @@ extension CirclePostOpenerTests {
     #expect(await harness.crypto.openCalls.isEmpty)
   }
 
-  @Test("The negative cache expires after its TTL, and network errors are never cached")
+  @Test("The negative cache expires after its TTL, and network errors are remembered only briefly")
   func negativeCacheTTLAndTransientErrors() async throws {
     let clock = TestClock()
     let fetched = FetchLog()
@@ -105,13 +105,45 @@ extension CirclePostOpenerTests {
     _ = try? await resolver.epochJSON(did: CircleOpenFixtures.author, epochHead: head)
     #expect(await fetched.rkeys.count == 2)
 
+    // A network failure is replayed for transientTTL (one dead author PDS
+    // costs one wait per page, not one per post), then asked again.
     let transientFetches = FetchLog()
-    let flaky = RepoAuthorEpochResolver { _, rkey in
+    let flaky = RepoAuthorEpochResolver(fetch: { _, rkey in
       await transientFetches.append(rkey)
-      throw URLError(.timedOut)
-    }
-    for _ in 0..<2 { _ = try? await flaky.epochJSON(did: CircleOpenFixtures.author, epochHead: head) }
+      throw URLError(.cannotConnectToHost)
+    }, now: { clock.now })
+    for _ in 0..<3 { _ = try? await flaky.epochJSON(did: CircleOpenFixtures.author, epochHead: head) }
+    #expect(await transientFetches.rkeys.count == 1)
+    clock.advance(RepoAuthorEpochResolver.transientTTL + 1)
+    _ = try? await flaky.epochJSON(did: CircleOpenFixtures.author, epochHead: head)
     #expect(await transientFetches.rkeys.count == 2)
+  }
+
+  @Test("A Circle pending a key this device has not been sent is refreshed once per interval, not once per load")
+  func pendingKeyRefreshIsThrottled() async throws {
+    let harness = OpenerHarness()
+    try await harness.holdKeys([1])
+    // Version 2 never arrives: every load sees the same pending post.
+    let pending = CircleOpenRequest.feedItem(CircleOpenFixtures.encryptedItem(0, keyVersion: 2))
+
+    _ = await harness.opener.openBatch([pending])
+    let afterFirst = await harness.keyTransport.getKeysCalls
+    #expect(afterFirst > 0)
+    for _ in 0..<3 { _ = await harness.opener.openBatch([pending]) }
+    #expect(await harness.keyTransport.getKeysCalls == afterFirst)
+  }
+
+  @Test("A hung author PDS is abandoned after the fetch timeout")
+  func hungFetchTimesOut() async throws {
+    let resolver = RepoAuthorEpochResolver(fetch: { _, _ in
+      try await Task.sleep(for: .seconds(600))
+      return nil
+    }, fetchTimeout: .milliseconds(50))
+    let started = ContinuousClock.now
+    await #expect(throws: URLError.self) {
+      _ = try await resolver.epochJSON(did: CircleOpenFixtures.author, epochHead: Data(repeating: 0x42, count: 32))
+    }
+    #expect(ContinuousClock.now - started < .seconds(5))
   }
 
   @Test("A deterministic FFI failure is memoized for the same inputs")

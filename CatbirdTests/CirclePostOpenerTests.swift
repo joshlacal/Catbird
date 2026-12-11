@@ -568,10 +568,16 @@ struct CirclePostOpenerTests {
 
     let json = try await resolver.epochJSON(did: did, epochHead: Data(repeating: 6, count: 32))
     #expect(json == epochJSON(6))
-    #expect(await fetched.rkeys == ["self", "000000000008", "000000000007", "000000000006"])
+    // Rounds of 2 then 4 copies: self, {8, 7}, {6, 5, 4, 3}.
+    let firstWalk = await fetched.rkeys
+    #expect(firstWalk.first == "self")
+    #expect(Set(firstWalk.dropFirst()) == ["000000000008", "000000000007", "000000000006", "000000000005", "000000000004", "000000000003"])
 
     _ = try await resolver.epochJSON(did: did, epochHead: Data(repeating: 6, count: 32))
-    #expect(await fetched.rkeys.count == 4)
+    #expect(await fetched.rkeys.count == firstWalk.count)
+    // Copies read on the way down are cached too.
+    _ = try await resolver.epochJSON(did: did, epochHead: Data(repeating: 4, count: 32))
+    #expect(await fetched.rkeys.count == firstWalk.count)
 
     // A head that never appears is refused once the walk bottoms out.
     await #expect(throws: AuthorEpochResolverError.self) {
