@@ -40,7 +40,6 @@ final class SmartFeedRefreshCoordinator {
   // State tracking
   private var lastAppBecameActive = Date()
   private var lastUserRefreshTime: [String: Date] = [:]
-  private var backgroundRefreshTimers: [String: Timer] = [:]
   private var isOffline = false
   
   // Current refresh operations
@@ -159,43 +158,6 @@ final class SmartFeedRefreshCoordinator {
   func cancelRefresh(for feedIdentifier: String) {
     activeRefreshTasks[feedIdentifier]?.cancel()
     activeRefreshTasks[feedIdentifier] = nil
-    backgroundRefreshTimers[feedIdentifier]?.invalidate()
-    backgroundRefreshTimers[feedIdentifier] = nil
-  }
-  
-  /// Schedule background refresh
-  func scheduleBackgroundRefresh(
-    for feedIdentifier: String,
-    interval: TimeInterval = 300 // 5 minutes
-  ) {
-    backgroundRefreshTimers[feedIdentifier]?.invalidate()
-    
-    backgroundRefreshTimers[feedIdentifier] = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-      self?.logger.debug("Background refresh timer fired for \(feedIdentifier)")
-      
-      // Only refresh if data is stale and app is active
-      guard let self = self else { return }
-      
-      #if os(iOS)
-      guard UIApplication.shared.applicationState == .active else { return }
-      #elseif os(macOS)
-      guard NSApplication.shared.isActive else { return }
-      #endif
-      
-      // Check if we should refresh based on cached data staleness
-      let shouldRefresh = self.persistentManager.shouldRefreshFeed(
-        feedIdentifier: feedIdentifier,
-        lastUserRefresh: self.lastUserRefreshTime[feedIdentifier],
-        appBecameActiveTime: self.lastAppBecameActive
-      )
-      
-      guard shouldRefresh else {
-        return
-      }
-      
-      // Trigger background refresh
-      // This would be called by the feed view controller
-    }
   }
   
   // MARK: - Private Implementation
@@ -422,11 +384,7 @@ final class SmartFeedRefreshCoordinator {
   }
   
   deinit {
-    // Cancel all timers and tasks
-    for timer in backgroundRefreshTimers.values {
-      timer.invalidate()
-    }
-    
+    // Cancel all tasks
     for task in activeRefreshTasks.values {
       task.cancel()
     }

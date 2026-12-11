@@ -313,6 +313,8 @@ import os
     var themeObserver: UIKitStateObserver<ThemeManager>?
     /// Live event banner & 5-second service-owned undo observation
     var liveEventObserver: UIKitStateObserver<LiveEventService>?
+    /// New posts head-peek indicator observation
+    var newPostsObserver: UIKitStateObserver<FeedStateManager>?
     /// AppState observation for account switch boundaries
     var appStateObserver: UIKitStateObserver<AppState>?
     var feedbackObserver: UIKitStateObserver<FeedStateManager>?
@@ -379,6 +381,7 @@ import os
     private var isSystemScrollToTopInFlight: Bool { systemScrollToTopTimeout != nil }
     private var isScrollingToTop: Bool { scrollToTopDriver.isActive || isSystemScrollToTopInFlight }
     private let scrollReturnPill = ScrollReturnPillHost()
+    private let newPostsPill = NewPostsIndicatorHost()
     /// Native UIKit rows for the posts they support (`NativeFeedRowSupport`).
     private let nativeRows: NativeFeedRowCoordinator
     private var firstUsePreparationTask: Task<Void, Never>?
@@ -650,6 +653,7 @@ import os
       updateThemeColors()
       setupCollectionView()
       installScrollReturnPill()
+      installNewPostsPill()
       setupNativeRows()
       setupDataSource()
       setupRefreshControl()
@@ -801,6 +805,7 @@ import os
     isolated deinit {
       cancelScrollToTop()
       scrollReturnPill.offer.dismiss()
+      newPostsPill.clear()
       viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
       cancelPendingLoadMoreRequest()
       prefetchTasks.values.forEach { $0.task.cancel() }
@@ -808,6 +813,7 @@ import os
       updateScheduler.cancel()
       themeObserver?.stopObserving()
       liveEventObserver?.stopObserving()
+      newPostsObserver?.stopObserving()
       initialLoadTask?.cancel()
       firstUsePreparationTask?.cancel()
 
@@ -1259,6 +1265,7 @@ import os
       let armedAt = ProcessInfo.processInfo.systemUptime
       // New posts land above the offered post, so the way back would no longer be where it was.
       scrollReturnPill.offer.dismiss()
+      stateManager.clearNewPostsIndicator()
       let generation = feedGeneration
       let manager = stateManager
       let accountID = manager.appState.userDID
@@ -1566,6 +1573,18 @@ import os
           }
         }
       )
+      newPostsObserver = UIKitStateObserver(
+        observing: stateManager,
+        tracking: { manager in
+          _ = manager.hasNewPosts
+          _ = manager.newPostsCount
+          _ = manager.newPostsAuthorAvatars
+        },
+        onChange: { [weak self] manager in
+          self?.syncNewPostsPill(with: manager)
+        }
+      )
+      syncNewPostsPill(with: stateManager)
     }
 
     private func setupScrollToTopCallback() {
@@ -1598,6 +1617,40 @@ import os
             .environment(\.fontManager, appState.fontManager))
         },
         onReturn: { [weak self] in self?.returnToOfferedReadingPosition() })
+    }
+
+    private func installNewPostsPill() {
+      let appState = stateManager.appState
+      newPostsPill.install(
+        in: self,
+        environment: { pill in
+          AnyView(pill
+            .applyAppStateEnvironment(appState)
+            .environment(\.fontManager, appState.fontManager))
+        },
+        onActivate: { [weak self] in self?.handleNewPostsPillActivated() },
+        onDismiss: { [weak self] in self?.stateManager.clearNewPostsIndicator() }
+      )
+    }
+
+    private func syncNewPostsPill(with manager: FeedStateManager) {
+      if manager.hasNewPosts && manager.newPostsCount > 0 {
+        newPostsPill.update(count: manager.newPostsCount, avatars: manager.newPostsAuthorAvatars)
+      } else {
+        newPostsPill.clear()
+      }
+    }
+
+    private func handleNewPostsPillActivated() {
+      stateManager.clearNewPostsIndicator()
+      scrollToTopAnimated()
+      let generation = feedGeneration
+      let manager = stateManager
+      let displayScale = traitCollection.displayScale
+      Task { @MainActor [weak self] in
+        guard let self, self.feedGeneration == generation, self.stateManager === manager else { return }
+        await manager.refreshUserInitiated(displayScale: displayScale)
+      }
     }
 
     /// Remembers the post being read, so an accidental scroll-to-top can be undone.
@@ -1921,6 +1974,7 @@ import os
       feedGeneration += 1
       cancelScrollToTop()
       scrollReturnPill.offer.dismiss()
+      newPostsPill.clear()
       if isRefreshing {
         #if !targetEnvironment(macCatalyst)
           refreshControl.endRefreshing()
@@ -1940,6 +1994,7 @@ import os
       stateObserver?.stopObserving()
       themeObserver?.stopObserving()
       liveEventObserver?.stopObserving()
+      newPostsObserver?.stopObserving()
       feedbackObserver?.stopObserving()
       appStateObserver?.stopObserving()
       tabTapObserver?.stopObserving()
@@ -1958,6 +2013,7 @@ import os
       setupAccountSwitchObserver()
       setupTabTapObserver()
       installScrollReturnPill()
+      installNewPostsPill()
 
       // The snapshot/layout boundary restores this feed, without a timed callback.
       shouldReloadDataOnce = true
@@ -2201,6 +2257,8 @@ import os
         lastScrollAt = ProcessInfo.processInfo.systemUptime
       }
       onScrollOffsetChanged?(scrollView.contentOffset.y)
+      let distanceFromTop = ScrollToTopDriver.distanceFromTop(in: scrollView)
+      stateManager.handleScrollDistanceFromTop(distanceFromTop)
       dismissScrollReturnOfferIfScrolledAway(in: scrollView)
       trackScrollReturnPull(in: scrollView)
     }

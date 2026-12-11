@@ -2,24 +2,21 @@
 //  NewPostsIndicator.swift
 //  Catbird
 //
-//  Shows a floating indicator when new posts are available after refresh
+//  Shows a floating indicator when new posts are available above the current viewport.
 //
 
+import OSLog
 import SwiftUI
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 struct NewPostsIndicator: View {
-  // Public API
+  // MARK: - Public API
+
   let newPostsCount: Int
-  let authorAvatars: [String]  // URLs for author avatars
+  let authorAvatars: [String]
   let onActivate: () -> Void
-  var accentColor: Color = .accentColor
-  var autoDismissAfter: TimeInterval = 10 // Increased from 5 to 10 seconds
-  var reappearCooldown: TimeInterval = 3 // Reduced from 8 to 3 seconds
+  var onDismiss: (() -> Void)? = nil
+  var autoDismissAfter: TimeInterval = 10
+  var reappearCooldown: TimeInterval = 3
   var maxAvatarCount: Int = 3
   var allowSilentDismiss: Bool = true
   var accessibilityLabelPrefix: String = String(
@@ -27,97 +24,129 @@ struct NewPostsIndicator: View {
     comment: "Accessibility prefix for the floating new posts indicator"
   )
 
-  // Internal state
+  // MARK: - Internal State
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "NewPostsIndicator")
+
   @State private var isVisible = false
-  @State private var pulse = false
   @State private var lastCount: Int = 0
   @State private var lastDismissDate: Date = .distantPast
-  @State private var dismissWorkItem: DispatchWorkItem?
+  @State private var autoDismissTask: Task<Void, Never>?
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.colorScheme) private var colorScheme
+
+  // MARK: - Body
 
   var body: some View {
     Group {
       if shouldRender {
         content
-          .transition(
-            .asymmetric(
-              insertion: .scale(scale: 0.85).combined(with: .opacity),
-              removal: .opacity
-            )
-          )
-          .onAppear { 
-            logger.debug("🟢 NEW_POSTS_INDICATOR: NewPostsIndicator content appeared - count=\(newPostsCount), isVisible=\(isVisible)")
-            handleAppear() 
-          }
-          .onDisappear { 
-            logger.debug("🔴 NEW_POSTS_INDICATOR: NewPostsIndicator content disappeared")
-            cancelAutoDismiss() 
-          }
-      } else {
-        // Add debug for why it's not rendering
-        Color.clear
+          .transition(pillTransition)
           .onAppear {
-            logger.debug("🔴 NEW_POSTS_INDICATOR: shouldRender=false - count=\(newPostsCount), lastCount=\(lastCount), isVisible=\(isVisible), lastDismissDate=\(lastDismissDate)")
+            Self.logger.debug("NewPostsIndicator appeared: count=\(self.newPostsCount)")
+            handleAppear()
+          }
+          .onDisappear {
+            cancelAutoDismiss()
           }
       }
     }
-    .animation(.spring(response: 0.5, dampingFraction: 0.78), value: shouldRender)
+    .allowsHitTesting(shouldRender)
+    .accessibilityHidden(!shouldRender)
+    .catbirdAnimation(shouldRender ? MotionIntent.enter : MotionIntent.exit, value: shouldRender)
     .onChange(of: newPostsCount) { _, newValue in
-      logger.debug("🔄 NEW_POSTS_INDICATOR: newPostsCount changed from \(lastCount) to \(newValue)")
       guard newValue != lastCount else { return }
-      if newValue > lastCount {  // Got more
-        logger.debug("🟢 NEW_POSTS_INDICATOR: Showing new batch")
+      if newValue > lastCount {
         showNewBatch()
       } else if newValue == 0 {
-        logger.debug("🔴 NEW_POSTS_INDICATOR: Dismissing indicator")
-        dismiss(animated: true)
+        dismiss(animated: true, notifyCaller: false)
       }
       lastCount = newValue
     }
   }
 
+  // MARK: - Appearance Helpers
+
   private var shouldRender: Bool {
     guard newPostsCount > 0 else { return false }
-    
-    // If this is first appearance or count changed, we should render
+
     if lastCount == 0 || newPostsCount != lastCount {
       return true
     }
-    
-    // Cooldown: only suppress if same batch resurfaces too soon
+
     if Date().timeIntervalSince(lastDismissDate) < reappearCooldown && !isVisible {
       return false
     }
-    
+
     return isVisible
   }
 
-  private var content: some View {
-    HStack(spacing: 8) {
-      NewPostsAvatarStack(avatarURLs: Array(authorAvatars.prefix(maxAvatarCount)))
-      Text(labelText)
-        .font(.subheadline.weight(.medium))
-        .foregroundColor(.white)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .accessibilityHidden(true)
-      Image(systemName: "arrow.up")
-        .font(.subheadline.weight(.semibold))
-        .foregroundColor(.white)
-        .accessibilityHidden(true)
+  private var pillTransition: AnyTransition {
+    if reduceMotion {
+      return .opacity
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 9)
-    .background(
-      Capsule()
-        .fill(accentColor.gradient)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.18), radius: 10, y: 4)
+    return .asymmetric(
+      insertion: .scale(scale: 0.9).combined(with: .opacity),
+      removal: .opacity
     )
-    .contentShape(Rectangle())
-    .scaleEffect(isVisible ? 1.0 : 0.85)
-    .opacity(isVisible ? 1.0 : 0.0)
+  }
+
+  private var glassStyle: CatbirdGlassStyle {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, macOS 26.0, *) {
+      return .clear
+    }
+    #endif
+    return .prominent
+  }
+
+  private var visibleAvatars: [String] {
+    Array(authorAvatars.prefix(maxAvatarCount))
+  }
+
+  private var content: some View {
+    Button {
+      activate()
+    } label: {
+      HStack(spacing: Space.sm) {
+        if !visibleAvatars.isEmpty {
+          NewPostsAvatarStack(avatarURLs: visibleAvatars)
+        }
+        Text(labelText)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.onAccent)
+          .lineLimit(2)
+          .minimumScaleFactor(0.85)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(true)
+        Image(systemName: "arrow.up")
+          .catbirdSymbol(.inline, weight: .semibold)
+          .foregroundStyle(theme.onAccent)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, Space.xs)
+    }
+    .buttonStyle(
+      .catbird(
+        .onAccent,
+        size: .md,
+        haptic: false,
+        leadingAccessoryInset: !visibleAvatars.isEmpty
+      )
+    )
+    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+    .catbirdGlass(glassStyle, in: Radius.capsule, interactive: true, tinted: true)
+    .catbirdElevation(.floating)
+    .contentShape(Radius.capsule)
+    .simultaneousGesture(
+      LongPressGesture(minimumDuration: 0.35).onEnded { _ in
+        guard allowSilentDismiss else { return }
+        dismiss(animated: true, notifyCaller: true)
+      }
+    )
     .accessibilityElement(children: .ignore)
+    .accessibilityIdentifier("feed.new-posts-indicator")
     .accessibilityLabel(
       Text(
         "\(accessibilityLabelPrefix), \(accessibilityCountLabel)",
@@ -130,10 +159,11 @@ struct NewPostsIndicator: View {
         ? Text("Tap to jump to newest posts, long press to dismiss", comment: "Accessibility hint for dismissible new posts indicator")
         : Text("Tap to jump to newest posts", comment: "Accessibility hint for new posts indicator")
     )
-    .onTapGesture { activate() }
-    .onLongPressGesture(minimumDuration: 0.35) {
+    .accessibilityAction(
+      named: Text("Dismiss", comment: "VoiceOver action to dismiss the new posts indicator")
+    ) {
       guard allowSilentDismiss else { return }
-      dismiss(animated: true)
+      dismiss(animated: true, notifyCaller: true)
     }
   }
 
@@ -154,97 +184,80 @@ struct NewPostsIndicator: View {
   // MARK: - Actions / Lifecycle
 
   private func handleAppear() {
-    // Always show when appearing with posts
-    if newPostsCount > 0 {
-      lastCount = newPostsCount
-      // Delay visibility to allow animation
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
-          self.isVisible = true
-        }
-      }
-      
-      schedulePulse()
-      scheduleAutoDismiss()
-      PlatformHaptics.impact(.soft)
+    guard newPostsCount > 0 else { return }
+    lastCount = newPostsCount
+    Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+      isVisible = true
     }
+    scheduleAutoDismiss()
   }
 
   private func showNewBatch() {
-    isVisible = true
-    schedulePulse()
+    Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+      isVisible = true
+    }
     scheduleAutoDismiss()
-    PlatformHaptics.impact(.rigid)
   }
 
   private func activate() {
+    CatbirdFeedback.play(.feedRefreshed)
     onActivate()
-    PlatformHaptics.impact(.medium)
-    dismiss(animated: true)
+    dismiss(animated: true, notifyCaller: false)
   }
 
-  private func dismiss(animated: Bool) {
+  private func dismiss(animated: Bool, notifyCaller: Bool) {
     cancelAutoDismiss()
-    pulse = false
     if animated {
-      withAnimation(.easeOut(duration: 0.18)) {
+      Motion.withAnimation(MotionIntent.exit, reduceMotion: reduceMotion) {
         isVisible = false
       }
     } else {
       isVisible = false
     }
     lastDismissDate = Date()
+    if notifyCaller {
+      onDismiss?()
+    }
   }
 
-  // MARK: - Animations / Timers
-
-  private func schedulePulse() {
-    guard !reduceMotion else { return }
-    pulse = true
-  }
+  // MARK: - Auto-Dismiss Task
 
   private func scheduleAutoDismiss() {
     cancelAutoDismiss()
     guard autoDismissAfter > 0 else { return }
-    let work = DispatchWorkItem { dismiss(animated: true) }
-    dismissWorkItem = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + autoDismissAfter, execute: work)
+    let delay = autoDismissAfter
+    autoDismissTask = Task { @MainActor in
+      do {
+        try await Task.sleep(for: .seconds(delay))
+      } catch {
+        return
+      }
+      guard !Task.isCancelled else { return }
+      dismiss(animated: true, notifyCaller: false)
+    }
   }
 
   private func cancelAutoDismiss() {
-    dismissWorkItem?.cancel()
-    dismissWorkItem = nil
+    autoDismissTask?.cancel()
+    autoDismissTask = nil
   }
-
-  // MARK: - Haptics
-
-  // Haptics now handled by PlatformHaptics utility
 }
 
 struct NewPostsAvatarStack: View {
   let avatarURLs: [String]
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
-    HStack(spacing: -8) {
+    HStack(spacing: -Space.sm) {
       ForEach(Array(avatarURLs.enumerated()), id: \.offset) { index, avatarURL in
-        AsyncImage(url: URL(string: avatarURL)) { image in
-          image
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-        } placeholder: {
-          Circle()
-            .fill(Color.gray.opacity(0.3))
-            .overlay(
-              Image(systemName: "person.fill")
-                .font(.caption2)
-                .foregroundColor(.gray)
-            )
-        }
-        .frame(width: 24, height: 24)
-        .clipShape(Circle())
+        CatbirdAvatar(
+          url: URL(string: avatarURL),
+          size: AvatarSize.xs,
+          shape: .circle
+        )
         .overlay(
           Circle()
-            .stroke(Color.white, lineWidth: 2)
+            .strokeBorder(theme.onAccent, lineWidth: Space.hairline)
         )
         .zIndex(Double(avatarURLs.count - index))
         .accessibilityHidden(true)
@@ -256,10 +269,8 @@ struct NewPostsAvatarStack: View {
 
 // MARK: - Preview
 
-// MARK: - Preview
-
-#Preview("Responsive New Posts Indicator") {
-  VStack(spacing: 24) {
+#Preview("New Posts Indicator") {
+  VStack(spacing: Space.xxl) {
     NewPostsIndicator(
       newPostsCount: 1,
       authorAvatars: ["https://example.com/avatar1.jpg"],
@@ -283,6 +294,5 @@ struct NewPostsAvatarStack: View {
       onActivate: {}
     )
   }
-  .padding()
-  .background(Color.gray.opacity(0.1))
+  .padding(Space.lg)
 }

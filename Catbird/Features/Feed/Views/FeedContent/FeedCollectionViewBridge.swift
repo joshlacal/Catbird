@@ -152,6 +152,7 @@ struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var stateManager: FeedStateManager
     @Binding var navigationPath: NavigationPath
     var onScrollOffsetChanged: ((CGFloat) -> Void)?
@@ -205,60 +206,94 @@ struct FeedCollectionViewWrapper: View {
                     }
                 }
             } else {
-                // Content list - use explicit ForEach to avoid generic confusion
-                List {
-                    if let headerView {
-                        headerView
+                // Content list wrapped in ScrollViewReader so the floating NewPostsIndicator can jump to the top
+                ScrollViewReader { scrollProxy in
+                    List {
+                        if let headerView {
+                            headerView
+                                .catbirdMeasure(.feed)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                        }
+
+                        ForEach(stateManager.posts, id: \.id) { cachedPost in
+                            FeedPostRow(
+                                viewModel: stateManager.viewModel(for: cachedPost),
+                                navigationPath: $navigationPath,
+                                feedTypeIdentifier: stateManager.currentFeedType.identifier
+                            )
+                            .id(cachedPost.id)
+                            .environment(\.feedInteractionTarget, stateManager.feedInteractionTarget)
                             .catbirdMeasure(.feed)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
-                    }
-
-                    ForEach(stateManager.posts, id: \.id) { cachedPost in
-                        FeedPostRow(
-                            viewModel: stateManager.viewModel(for: cachedPost),
-                            navigationPath: $navigationPath,
-                            feedTypeIdentifier: stateManager.currentFeedType.identifier
-                        )
-                        .environment(\.feedInteractionTarget, stateManager.feedInteractionTarget)
-                        .catbirdMeasure(.feed)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .onAppear {
-                            // Trigger load more when nearing end (last 5 items)
-                            if let lastIndex = stateManager.posts.lastIndex(where: { $0.id == cachedPost.id }),
-                               lastIndex >= stateManager.posts.count - 5,
-                               !stateManager.isLoading {
-                                Task {
-                                    await stateManager.loadMore()
+                            .onAppear {
+                                if cachedPost.id == stateManager.posts.first?.id {
+                                    stateManager.setScrolledAwayFromTop(false)
+                                }
+                                // Trigger load more when nearing end (last 5 items)
+                                if let lastIndex = stateManager.posts.lastIndex(where: { $0.id == cachedPost.id }),
+                                   lastIndex >= stateManager.posts.count - 5,
+                                   !stateManager.isLoading {
+                                    Task {
+                                        await stateManager.loadMore()
+                                    }
+                                }
+                            }
+                            .onDisappear {
+                                if cachedPost.id == stateManager.posts.first?.id, stateManager.posts.count > 1 {
+                                    stateManager.setScrolledAwayFromTop(true)
                                 }
                             }
                         }
-                    }
 
-                    if stateManager.isLoading {
-                        HStack(spacing: Space.sm) {
-                            Spacer()
-                            ProgressView("Loading more…")
-                                .appFont(AppTextRole.footnote)
-                                .foregroundStyle(theme.text(.secondary))
-                            Spacer()
+                        if stateManager.isLoading {
+                            HStack(spacing: Space.sm) {
+                                Spacer()
+                                ProgressView("Loading more…")
+                                    .appFont(AppTextRole.footnote)
+                                    .foregroundStyle(theme.text(.secondary))
+                                Spacer()
+                            }
+                            .catbirdMeasure(.feed)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .padding(.vertical, Space.sm)
                         }
-                        .catbirdMeasure(.feed)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .padding(.vertical, Space.sm)
                     }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(theme.surface(.canvas))
-                .contentMargins(.top, Space.sm, for: .scrollContent)
-                .refreshable {
-                    await stateManager.refreshUserInitiated(displayScale: displayScale)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(theme.surface(.canvas))
+                    .contentMargins(.top, Space.sm, for: .scrollContent)
+                    .refreshable {
+                        stateManager.clearNewPostsIndicator()
+                        await stateManager.refreshUserInitiated(displayScale: displayScale)
+                    }
+                    .overlay(alignment: .top) {
+                        if stateManager.hasNewPosts && stateManager.newPostsCount > 0 {
+                            NewPostsIndicator(
+                                newPostsCount: stateManager.newPostsCount,
+                                authorAvatars: stateManager.newPostsAuthorAvatars,
+                                onActivate: {
+                                    stateManager.clearNewPostsIndicator()
+                                    if let firstPostID = stateManager.posts.first?.id {
+                                        Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+                                            scrollProxy.scrollTo(firstPostID, anchor: .top)
+                                        }
+                                    }
+                                    Task { await performManualRefresh() }
+                                },
+                                onDismiss: {
+                                    stateManager.clearNewPostsIndicator()
+                                }
+                            )
+                            .padding(.top, Space.sm)
+                            .padding(.horizontal, Space.screenMargin)
+                        }
+                    }
                 }
             }
         }
@@ -282,6 +317,7 @@ struct FeedCollectionViewWrapper: View {
         guard !isManualRefreshing else { return }
         isManualRefreshing = true
         defer { isManualRefreshing = false }
+        stateManager.clearNewPostsIndicator()
         await stateManager.refreshUserInitiated(displayScale: displayScale)
     }
 }

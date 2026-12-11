@@ -72,6 +72,15 @@ struct FeedConstants {
     
     /// Interval for checking new posts availability
     static let newPostsCheckInterval: TimeInterval = 60 // 1 minute
+
+    /// Maximum number of newest posts fetched during a lightweight head peek
+    static let newPostsHeadPeekLimit: Int = 15
+
+    /// Minimum distance scrolled from the top (in points) before head peek polling and pill presentation engage
+    static let newPostsMinScrollOffsetToShow: CGFloat = 160
+
+    /// Distance from the top (in points) within which the new posts pill dismisses automatically
+    static let newPostsScrollDismissThreshold: CGFloat = 80
     
     /// Duration to keep continuity banners visible (in seconds)
     static let continuityBannerDuration: TimeInterval = 3.0
