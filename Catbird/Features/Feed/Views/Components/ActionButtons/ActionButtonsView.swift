@@ -259,9 +259,7 @@ struct ActionButtonsView: View {
       reduceMotion: appState.appSettings.effectiveReduceMotion,
       fonts: .resolved(
         fontManager: fontManager,
-        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText),
-      isBookmarked: interactionState.isBookmarked,
-      showsBookmark: appState.isAuthenticated && postViewModel.visibilityContext == .public
+        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText)
     )
   }
 
@@ -283,8 +281,7 @@ struct ActionButtonsView: View {
       moreSharing: {
         guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
         shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-      },
-      toggleBookmark: { handleBookmarkTap() }
+      }
     )
   }
 
@@ -336,23 +333,6 @@ struct ActionButtonsView: View {
       .accessibilityIdentifier("likeButton")
       .accessibilityLabel(likeAccessibilityLabel)
       .frame(maxWidth: .infinity, alignment: .leading)
-
-      if appState.isAuthenticated && postViewModel.visibilityContext == .public {
-        InteractionButton(
-          iconName: interactionState.isBookmarked ? "bookmark.fill" : "bookmark",
-          count: nil,
-          isActive: interactionState.isBookmarked,
-          animateScale: initialLoadComplete,
-          isFirstAppear: isFirstAppear,
-          color: interactionState.isBookmarked ? Color.accentColor : .secondary,
-          isBig: isBig
-        ) {
-          handleBookmarkTap()
-        }
-        .accessibilityIdentifier("bookmarkButton")
-        .accessibilityLabel(bookmarkAccessibilityLabel)
-        .frame(maxWidth: isBig ? .infinity : nil, alignment: isBig ? .leading : .trailing)
-      }
 
       if viewModel.capabilities.canPublicShare {
         PostShareMenu(post: postBox, appState: appState, isBig: isBig)
@@ -458,12 +438,6 @@ struct ActionButtonsView: View {
     )
   }
 
-  private var bookmarkAccessibilityLabel: String {
-    interactionState.isBookmarked
-      ? String(localized: "Remove Bookmark", comment: "Accessibility label for the Bookmark button when the post is already bookmarked")
-      : String(localized: "Bookmark", comment: "Accessibility label for the Bookmark button")
-  }
-
   private func showFailureToast(for error: Error, action: String) {
     guard let message = UserFacingError.message(for: error, action: action) else { return }
     appState.toastManager.show(
@@ -535,23 +509,6 @@ struct ActionButtonsView: View {
     sceneContext.presentPostComposer(initialText: nil, parentPost: nil, quotedPost: postBox.value)
   }
 
-  private func handleBookmarkTap() {
-    guard appState.isAuthenticated, postViewModel.visibilityContext == .public else { return }
-    let wasBookmarked = interactionState.isBookmarked
-    PlatformHaptics.light()
-    Task {
-      do {
-        _ = try await postViewModel.toggleBookmark()
-      } catch {
-        logger.error("Error toggling bookmark: \(error)")
-        showFailureToast(
-          for: error,
-          action: wasBookmarked ? "remove this bookmark" : "bookmark this post"
-        )
-      }
-    }
-  }
-  
   // MARK: - State Management
   private func refreshState() async {
     let mergedPost = await appState.postShadowManager.mergeShadow(post: postBox.value)
