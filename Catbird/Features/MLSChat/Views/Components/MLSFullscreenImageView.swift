@@ -100,9 +100,11 @@ struct MLSFullscreenImageView: View {
     guard let imageEmbed else { return }
     let effectiveDID = userDID.isEmpty ? appState.userDID : userDID
 
-    // 1. Check disk cache first for full-resolution original
-    if let original = await MLSImageCache.shared.getOriginal(blobId: imageEmbed.blobId, userDID: effectiveDID) {
-      fullImage = original
+    // 1. Check disk cache first for full-resolution original, decoded off @MainActor
+    if let originalData = await MLSImageCache.shared.getOriginalData(blobId: imageEmbed.blobId, userDID: effectiveDID),
+       let decoded = await MLSImageCache.shared.decodeFullResolution(from: originalData) {
+      guard !Task.isCancelled else { return }
+      fullImage = decoded.makePlatformImage()
       return
     }
 
@@ -117,27 +119,31 @@ struct MLSFullscreenImageView: View {
         conversationID: conversationID,
         environment: MLSSpaceBlobLocator.mlsEnvironment(for: effectiveDID)
       )
+      guard !Task.isCancelled else { return }
 
       guard (200...299).contains(fetchResult.responseCode), let ciphertext = fetchResult.data else {
         return
       }
 
-      let plaintext = try BlobCrypto.decrypt(
+      let plaintext = try await BlobCrypto.decryptAsync(
         ciphertext: ciphertext,
         key: imageEmbed.key,
         iv: imageEmbed.iv,
         expectedSHA256: imageEmbed.sha256
       )
 
-      guard !Task.isCancelled, await MLSImageCache.shared.put(
+      guard !Task.isCancelled else { return }
+      guard await MLSImageCache.shared.put(
         blobId: imageEmbed.blobId,
         userDID: effectiveDID,
         imageData: plaintext,
         expectedRevision: cacheRevision
       ) else { return }
 
-      if let decodedOriginal = PlatformImage(data: plaintext) {
-        fullImage = decodedOriginal
+      guard !Task.isCancelled else { return }
+      if let decodedOriginal = await MLSImageCache.shared.decodeFullResolution(from: plaintext) {
+        guard !Task.isCancelled else { return }
+        fullImage = decodedOriginal.makePlatformImage()
       }
     } catch {
       // Retain thumbnail display on download/decrypt failure
