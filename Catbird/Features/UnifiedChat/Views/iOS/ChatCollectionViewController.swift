@@ -1597,7 +1597,22 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     .environment(sceneContext)
     let host = UIHostingController(rootView: viewer)
     host.modalPresentationStyle = .fullScreen
-    host.modalTransitionStyle = .crossDissolve
+    host.overrideUserInterfaceStyle = .dark
+    if #available(iOS 18.0, *),
+       !UIAccessibility.isReduceMotionEnabled,
+       let zoomSource = request.zoomSource,
+       zoomSource.sourceView(forIndex: 0) != nil {
+      let thumbnailSize = request.thumbnail.size
+      let options = NativeRowMediaZoomSupport.makeImageZoomOptions(
+        zoomedViewProvider: { [weak host] in host?.view },
+        mediaSizeProvider: { thumbnailSize.width > 0 && thumbnailSize.height > 0 ? thumbnailSize : nil }
+      )
+      host.preferredTransition = .zoom(options: options) { _ in
+        zoomSource.sourceView(forIndex: 0)
+      }
+    } else {
+      host.modalTransitionStyle = .crossDissolve
+    }
     imageViewerController = host
     present(host, animated: true)
   }
