@@ -7,11 +7,13 @@ on:
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
+      - "TestPlans/**"
       - "Packages/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
       - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/ci/**"
   push:
     branches: [main, staging]
     paths:
@@ -19,19 +21,25 @@ on:
       - "CatbirdTests/**"
       - "CatbirdUITests/**"
       - "Catbird.xcodeproj/**"
+      - "TestPlans/**"
       - "Packages/**"
       - "Package.resolved"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
       - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/ci/**"
   workflow_dispatch:
 
 concurrency:
   group: ios-keychain-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+
 jobs:
-  keychain-tests:
+  build-for-testing:
     # Standard GitHub-hosted arm64 image, not a paid larger or self-hosted runner.
     # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
     # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
@@ -42,9 +50,7 @@ jobs:
         shell: bash
         working-directory: Catbird
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
-      VALIDATION_DIR: ${{ github.workspace }}/keychain-validation
+      VALIDATION_DIR: ${{ github.workspace }}/build-validation
     permissions:
       contents: read
 
@@ -115,15 +121,271 @@ jobs:
         # the offline name/version/URL check on Linux.
         run: python3 scripts/generate_open_source_licenses.py --source-packages "$RUNNER_TEMP/SourcePackages" --check
 
-      - name: Run the keychain, native MLS and Circle suites
+      - name: Build Catbird and PRUnitTests once with ad-hoc simulator signing
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iOS 27.0 iPhone simulator found" >&2
+            exit 1
+          fi
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          echo "Using destination: $destination"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
+
+          # Keep the application's entitlements and ad-hoc signing: disabling
+          # signing changes simulator keychain/App Group behavior. This needs
+          # no signing certificate or provisioning-profile secret.
+          xcodebuild build-for-testing \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -testPlan PRUnitTests \
+            -destination "$destination" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -enableCodeCoverage YES \
+            -jobs 3 \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=YES \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/build-for-testing.log"
+
+      - name: Enumerate tests and compute balanced shard manifest
+        run: |
+          set -euo pipefail
+          destination="$(cat "$VALIDATION_DIR/destination.txt")"
+          products_dir="$RUNNER_TEMP/DerivedData/Build/Products"
+          xctestrun="$(find "$products_dir" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
+            echo "build-for-testing did not produce an .xctestrun bundle in $products_dir" >&2
+            exit 1
+          fi
+          echo "Found xctestrun: $xctestrun"
+
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$xctestrun" \
+            -destination "$destination" \
+            -enumerate-tests \
+            -test-enumeration-format json \
+            -test-enumeration-output-path "$VALIDATION_DIR/enumerated-tests.json" \
+            2>&1 | tee "$VALIDATION_DIR/enumerate-tests.log"
+          enum_status=${PIPESTATUS[0]}
+          set -e
+          echo "enumerate-tests exited with status $enum_status"
+
+          critical_suites=(
+            GatewaySessionRejectionTests
+            GatewaySignInFailureTests
+            CrossLanguageRealFFITests
+            DeviceApprovalStateTests
+            ChatCheckupTests
+            ChatConversationKindPresentationTests
+            ComposerImageInputTests
+            MediaAndImagePerformanceTests
+            CircleAccountErasureTests
+            CircleAppViewConsentTests
+            HostedAccountDeletionCirclesTests
+            CircleConfigurationTests
+            CircleCoordinatorCacheTests
+            CircleDestinationTests
+            CircleDraftDestinationTests
+            CircleFeedCacheIsolationTests
+            CircleFeedModelTests
+            CircleFixWave2Tests
+            CircleKeyManagerTests
+            CircleKeyStoreTests
+            CircleKeychainQueryTests
+            CircleManagementViewModelTests
+            EncryptedCircleManagementTests
+            CircleMediaLoaderTests
+            CircleModerationTests
+            CircleNotificationTests
+            CirclePostOpenerTests
+            CirclePostSealerTests
+            CircleReportDisclosureTests
+            CircleRawWriteTests
+            CircleServiceTests
+            TimedMuteDurationParserTests
+            TimedMuteRequestResolverTests
+            TimedMuteRecordCodecTests
+            TimedMuteMergePlanTests
+            TimedMuteManagerTests
+            TimedMuteAskCatbirdTests
+            TimedMuteProposeActionTests
+          )
+          critical_csv="$(IFS=,; echo "${critical_suites[*]}")"
+
+          python3 scripts/ci/shard_tests.py \
+            --target CatbirdTests \
+            --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
+            --source-dir CatbirdTests \
+            --dedicated-shard "critical:${critical_csv}" \
+            --general-shards 4 \
+            --general-prefix unit \
+            --output "$VALIDATION_DIR/shards.json"
+
+      - name: Preserve simulator signing evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$VALIDATION_DIR"
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Catbird.app"
+          if [[ -d "$app" ]]; then
+            codesign --verify --strict "$app" 2>&1 | tee "$VALIDATION_DIR/signature-verification.txt"
+            codesign --display --verbose=4 "$app" 2> "$VALIDATION_DIR/signature-details.txt"
+            # Simulator entitlements live in the Mach-O __entitlements section;
+            # codesign --display --entitlements can correctly return an empty dict.
+            xcrun otool -l "$app/Catbird" > "$VALIDATION_DIR/app-load-commands.txt"
+            entitlements="$RUNNER_TEMP/DerivedData/Build/Intermediates.noindex/Catbird.build/Debug-iphonesimulator/Catbird.build/Catbird.app-Simulated.xcent"
+            if [[ -f "$entitlements" ]]; then
+              cp "$entitlements" "$VALIDATION_DIR/simulator-entitlements.plist"
+            fi
+          fi
+
+      - name: Archive xctestrun product bundle for test shards
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/test-products-bundle"
+          tar -cf "$RUNNER_TEMP/test-products-bundle/products.tar" \
+            -C "$RUNNER_TEMP/DerivedData/Build/Products" .
+          cp "$VALIDATION_DIR/shards.json" "$RUNNER_TEMP/test-products-bundle/shards.json"
+
+      - name: Upload xctestrun product bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-pr-test-products
+          path: ${{ runner.temp }}/test-products-bundle/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Preserve build and signing validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-build-validation
+          path: ${{ env.VALIDATION_DIR }}/
+          if-no-files-found: error
+
+  test-shards:
+    name: iOS Unit Tests (${{ matrix.shard }})
+    needs: build-for-testing
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [critical, unit-1, unit-2, unit-3, unit-4]
+    defaults:
+      run:
         shell: bash
+        working-directory: Catbird
+    env:
+      SHARD_NAME: ${{ matrix.shard }}
+      VALIDATION_DIR: ${{ github.workspace }}/shard-${{ matrix.shard }}-validation
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Download xctestrun product bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-pr-test-products
+          path: ${{ runner.temp }}/test-products-bundle
+
+      - name: Extract xctestrun product bundle
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Products" "$VALIDATION_DIR"
+          tar -xf "$RUNNER_TEMP/test-products-bundle/products.tar" -C "$RUNNER_TEMP/Products"
+          cp "$RUNNER_TEMP/test-products-bundle/shards.json" "$VALIDATION_DIR/shards.json"
+
+      - name: Run sharded tests via test-without-building
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iOS 27.0 iPhone simulator found" >&2
+            exit 1
+          fi
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          echo "Using destination: $destination"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
+
+          xcrun simctl bootstatus "$simulator_id" -b
+          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+          done
+
+          xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
+            echo "No .xctestrun file found in $RUNNER_TEMP/Products" >&2
+            exit 1
+          fi
+
+          only_testing=()
+          while IFS= read -r suite_id; do
+            [[ -n "$suite_id" ]] && only_testing+=("-only-testing:${suite_id}")
+          done < <(jq -r --arg s "$SHARD_NAME" '.shards[$s][]' "$VALIDATION_DIR/shards.json")
+
+          if [[ "${#only_testing[@]}" -eq 0 ]]; then
+            echo "Shard $SHARD_NAME has no suites assigned" >&2
+            exit 1
+          fi
+          echo "Running ${#only_testing[@]} suites in shard '$SHARD_NAME'"
+
+          result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$xctestrun" \
+            -destination "$destination" \
+            -resultBundlePath "$result_bundle" \
+            -enableCodeCoverage YES \
+            -parallel-testing-enabled NO \
+            "${only_testing[@]}" \
+            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+          xcode_status=${PIPESTATUS[0]}
+          set -e
+
+          if [[ ! -d "$result_bundle" ]]; then
+            echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
+            exit 1
+          fi
+
+          xcrun xcresulttool get test-results tests \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-tests.json"
+          if ! jq empty "$VALIDATION_DIR/${SHARD_NAME}-tests.json"; then
+            echo "xcresult test report was not valid JSON" >&2
+            exit 1
+          fi
+
+          if [[ "$xcode_status" -ne 0 ]]; then
+            echo "xcodebuild failed in shard $SHARD_NAME with status $xcode_status" >&2
+            exit "$xcode_status"
+          fi
+
+      - name: Enforce strict xcresult pass-count assertions (critical shard)
+        if: matrix.shard == 'critical'
         run: |
           set -euo pipefail
 
           # Count the Swift Testing cases each selected suite declares, so the
           # xcresult check below fails if a suite silently runs fewer tests.
-          # count_tests FILE [STRUCT] counts @Test lines in FILE, or only in
-          # STRUCT's body when the file holds several suites.
           count_tests() {
             if [[ $# -eq 1 ]]; then
               grep -Ec '^[[:space:]]*@Test([ (]|$)' "$1" || true
@@ -156,10 +418,6 @@ jobs:
           fi
           echo "Expecting $native_expected_tests native MLS tests in $native_suite"
 
-          # Circles (end-to-end encrypted posts) suites. Swift Testing suites
-          # can span several files through extensions, so these are checked
-          # per suite at run time (each must run at least one case, and every
-          # case must pass) rather than counted from source.
           circle_suites=(
             CircleAccountErasureTests CircleAppViewConsentTests HostedAccountDeletionCirclesTests
             CircleConfigurationTests CircleCoordinatorCacheTests
@@ -177,109 +435,22 @@ jobs:
               exit 1
             fi
           done
-          circle_only_testing=()
-          for suite in "${circle_suites[@]}"; do
-            circle_only_testing+=("-only-testing:CatbirdTests/$suite")
-          done
-          echo "Running ${#circle_suites[@]} Circle suites"
+
           timed_mute_suites=(
             TimedMuteDurationParserTests TimedMuteRequestResolverTests
             TimedMuteRecordCodecTests TimedMuteMergePlanTests TimedMuteManagerTests
             TimedMuteAskCatbirdTests TimedMuteProposeActionTests
           )
-          timed_mute_only_testing=()
           for suite in "${timed_mute_suites[@]}"; do
             if ! grep -REqw "(struct|class) $suite" CatbirdTests; then
               echo "Timed mute suite $suite is not declared in CatbirdTests" >&2
               exit 1
             fi
-            timed_mute_only_testing+=("-only-testing:CatbirdTests/$suite")
           done
+
           feed_preview_test="MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()"
+          report="$VALIDATION_DIR/${SHARD_NAME}-tests.json"
 
-          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
-          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
-          if [[ -z "$simulator_id" ]]; then
-            echo "No available iOS 27.0 iPhone simulator found" >&2
-            exit 1
-          fi
-          destination="platform=iOS Simulator,id=${simulator_id}"
-          echo "Using destination: $destination"
-          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
-
-          # The inline reply UI tests type into the composer. On a fresh
-          # simulator the first software keyboard loads its prediction and
-          # QuickPath models while the editor takes focus, and the app stops
-          # answering accessibility snapshots long enough to fail the first
-          # UI test. Boot the simulator now and turn those keyboard features
-          # off, so the tests start on a settled keyboard.
-          xcrun simctl bootstatus "$simulator_id" -b
-          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
-          done
-
-          # Keep the application's entitlements and ad-hoc signing: disabling
-          # signing changes simulator keychain/App Group behavior. This needs
-          # no signing certificate or provisioning-profile secret.
-          set +e
-          xcodebuild test \
-            -project Catbird.xcodeproj \
-            -scheme Catbird \
-            -destination "$destination" \
-            -resultBundlePath "$VALIDATION_DIR/keychain-tests.xcresult" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
-            -jobs 3 \
-            -parallel-testing-enabled NO \
-            -only-testing:CatbirdTests/GatewaySessionRejectionTests \
-            -only-testing:CatbirdTests/GatewaySignInFailureTests \
-            -only-testing:CatbirdTests/CrossLanguageRealFFITests \
-            -only-testing:CatbirdTests/DeviceApprovalStateTests \
-            -only-testing:CatbirdTests/ChatCheckupTests \
-            -only-testing:CatbirdTests/ChatConversationKindPresentationTests \
-            "-only-testing:CatbirdTests/$feed_preview_test" \
-            -only-testing:CatbirdTests/ComposerImageInputTests \
-            -only-testing:CatbirdUITests/InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder \
-            -only-testing:CatbirdUITests/InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation \
-            "${circle_only_testing[@]}" \
-            "${timed_mute_only_testing[@]}" \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_IDENTITY=- \
-            CODE_SIGNING_REQUIRED=YES \
-            DEBUG_INFORMATION_FORMAT=dwarf \
-            2>&1 | tee "$VALIDATION_DIR/keychain-tests.log"
-          xcode_status=${PIPESTATUS[0]}
-          set -e
-          if [[ "$xcode_status" -ne 0 ]]; then
-            echo "xcodebuild failed with status $xcode_status" >&2
-            exit "$xcode_status"
-          fi
-
-          if [[ ! -d "$VALIDATION_DIR/keychain-tests.xcresult" ]]; then
-            echo "xcodebuild produced no xcresult bundle" >&2
-            exit 1
-          fi
-
-          xcrun xcresulttool get test-results tests \
-            --path "$VALIDATION_DIR/keychain-tests.xcresult" \
-            --compact > "$VALIDATION_DIR/keychain-tests.json"
-          if ! jq empty "$VALIDATION_DIR/keychain-tests.json"; then
-            echo "xcresult test report was not valid JSON" >&2
-            exit 1
-          fi
-
-          # The xcresult test tree contains every planned test in the target,
-          # including tests excluded by -only-testing, so a recursive
-          # nodeType == "Test Case" count covers the whole target. Select the
-          # cases by their canonical nodeIdentifier prefix (Suite/test())
-          # instead. Xcode 27 does not populate sourceLocation for these nodes.
-          report="$VALIDATION_DIR/keychain-tests.json"
-          # count_cases PREFIX_JSON_ARRAY [passed|failed]
           count_cases() {
             local filter='.nodeType == "Test Case" and ((.nodeIdentifier? // "") as $id | any($p[]; . as $x | $id | startswith($x)))'
             case "${2:-}" in
@@ -308,9 +479,6 @@ jobs:
             exit 1
           fi
 
-          # These app-host tests load the linked native CatbirdMLS library and
-          # call it through the generated UniFFI bindings, so a broken or
-          # mismatched xcframework fails here.
           native_prefixes="[\"$native_suite/\"]"
           native_tests="$(count_cases "$native_prefixes")"
           native_passed_tests="$(count_cases "$native_prefixes" passed)"
@@ -359,28 +527,185 @@ jobs:
           fi
           echo "Timed mute suites passed: $timed_mute_passed test cases across ${#timed_mute_suites[@]} suites"
 
-      - name: Preserve simulator signing evidence
+      - name: Archive shard xcresult bundle
         if: always()
         run: |
           set -euo pipefail
-          mkdir -p "$VALIDATION_DIR"
-          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Catbird.app"
-          if [[ -d "$app" ]]; then
-            codesign --verify --strict "$app" 2>&1 | tee "$VALIDATION_DIR/signature-verification.txt"
-            codesign --display --verbose=4 "$app" 2> "$VALIDATION_DIR/signature-details.txt"
-            # Simulator entitlements live in the Mach-O __entitlements section;
-            # codesign --display --entitlements can correctly return an empty dict.
-            xcrun otool -l "$app/Catbird" > "$VALIDATION_DIR/app-load-commands.txt"
-            entitlements="$RUNNER_TEMP/DerivedData/Build/Intermediates.noindex/Catbird.build/Debug-iphonesimulator/Catbird.build/Catbird.app-Simulated.xcent"
-            if [[ -f "$entitlements" ]]; then
-              cp "$entitlements" "$VALIDATION_DIR/simulator-entitlements.plist"
-            fi
+          mkdir -p "$RUNNER_TEMP/shard-xcresult"
+          if [[ -d "$VALIDATION_DIR/${SHARD_NAME}.xcresult" ]]; then
+            tar -cf "$RUNNER_TEMP/shard-xcresult/${SHARD_NAME}.xcresult.tar" \
+              -C "$VALIDATION_DIR" "${SHARD_NAME}.xcresult"
           fi
 
-      - name: Preserve keychain validation reports
+      - name: Upload shard xcresult bundle
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ios-keychain-validation
-          path: ${{ github.workspace }}/keychain-validation/
-          if-no-files-found: error
+          name: ios-pr-xcresult-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-xcresult/
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Preserve shard validation logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-shard-validation-${{ matrix.shard }}
+          path: |
+            ${{ env.VALIDATION_DIR }}/*.log
+            ${{ env.VALIDATION_DIR }}/*.json
+            ${{ env.VALIDATION_DIR }}/*.txt
+          if-no-files-found: warn
+
+  coverage-and-summary:
+    name: Merge Coverage & PR Summary
+    needs: [build-for-testing, test-shards]
+    if: always()
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      REPORT_DIR: ${{ github.workspace }}/coverage-report
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Download shard xcresult bundles and shard manifest
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ios-pr-xcresult-*
+          path: ${{ runner.temp }}/downloaded-xcresults
+          merge-multiple: true
+
+      - name: Download build validation manifest
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-build-validation
+          path: ${{ runner.temp }}/build-validation
+
+      - name: Merge xcresult bundles and generate xccov coverage report
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORT_DIR" "$RUNNER_TEMP/extracted-xcresults"
+
+          shopt -s nullglob
+          for archive in "$RUNNER_TEMP/downloaded-xcresults"/*.xcresult.tar; do
+            tar -xf "$archive" -C "$RUNNER_TEMP/extracted-xcresults"
+          done
+
+          bundles=("$RUNNER_TEMP/extracted-xcresults"/*.xcresult)
+          shopt -u nullglob
+
+          if [[ "${#bundles[@]}" -eq 0 ]]; then
+            echo "No shard .xcresult bundles were produced." >&2
+            exit 0
+          fi
+
+          merged="$REPORT_DIR/merged.xcresult"
+          if [[ "${#bundles[@]}" -eq 1 ]]; then
+            cp -R "${bundles[0]}" "$merged"
+          else
+            xcrun xcresulttool merge "${bundles[@]}" --output-path "$merged"
+          fi
+
+          xcrun xcresulttool get test-results summary \
+            --path "$merged" \
+            --compact > "$REPORT_DIR/test-summary.json"
+          xcrun xcresulttool get test-results tests \
+            --path "$merged" \
+            --compact > "$REPORT_DIR/test-results.json"
+          xcrun xccov view --report --json "$merged" > "$REPORT_DIR/coverage-report.json"
+          xcrun xccov view --report --only-targets "$merged" > "$REPORT_DIR/coverage-targets.txt"
+
+          manifest_args=()
+          if [[ -f "$RUNNER_TEMP/build-validation/shards.json" ]]; then
+            manifest_args+=(--shard-manifest "$RUNNER_TEMP/build-validation/shards.json")
+          fi
+
+          python3 scripts/ci/summarize_xcresult_coverage.py \
+            --title "Catbird iOS PR Unit Tests & Code Coverage" \
+            --coverage-json "$REPORT_DIR/coverage-report.json" \
+            --test-summary-json "$REPORT_DIR/test-summary.json" \
+            --test-results-json "$REPORT_DIR/test-results.json" \
+            ${manifest_args[@]+"${manifest_args[@]}"} \
+            --output-md "$REPORT_DIR/coverage-summary.md" \
+            --output-json "$REPORT_DIR/coverage-summary.json"
+
+          cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload merged coverage and test summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-pr-coverage-summary
+          path: |
+            ${{ env.REPORT_DIR }}/coverage-summary.md
+            ${{ env.REPORT_DIR }}/coverage-summary.json
+            ${{ env.REPORT_DIR }}/coverage-report.json
+            ${{ env.REPORT_DIR }}/coverage-targets.txt
+            ${{ env.REPORT_DIR }}/test-summary.json
+          if-no-files-found: warn
+
+      - name: Post or update PR coverage comment
+        if: >-
+          always() &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const summaryPath = `${process.env.REPORT_DIR}/coverage-summary.md`;
+            if (!fs.existsSync(summaryPath)) {
+              core.warning(`No coverage-summary.md generated at ${summaryPath}`);
+              return;
+            }
+            const marker = '<!-- catbird-pr-test-coverage-summary -->';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = fs.readFileSync(summaryPath, 'utf8') +
+              `\n[View full CI logs and download \`ios-pr-coverage-summary\` artifacts](${runUrl})\n`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Enforce build and test shard verdict
+        run: |
+          set -euo pipefail
+          build_result="${{ needs.build-for-testing.result }}"
+          shards_result="${{ needs.test-shards.result }}"
+          echo "Upstream job results: build-for-testing=${build_result} test-shards=${shards_result}"
+          if [[ "$build_result" != "success" || "$shards_result" != "success" ]]; then
+            echo "PR test suite failed (build-for-testing=$build_result, test-shards=$shards_result)" >&2
+            exit 1
+          fi

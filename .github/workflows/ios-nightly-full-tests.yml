@@ -1,0 +1,507 @@
+name: iOS Nightly Full & UI Tests
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-nightly-full-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+
+jobs:
+  build-nightly:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      VALIDATION_DIR: ${{ github.workspace }}/nightly-build-validation
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Read immutable sibling revisions
+        id: dependencies
+        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned Petrel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ steps.dependencies.outputs.petrel_revision }}
+          path: Petrel
+          persist-credentials: false
+
+      - name: Checkout pinned PetrelCatbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ steps.dependencies.outputs.petrelcatbird_revision }}
+          path: PetrelCatbird
+          persist-credentials: false
+
+      - name: Checkout pinned CatbirdMLSCore
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: joshlacal/CatbirdMLSCore
+          ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}
+          path: CatbirdMLSCore
+          persist-credentials: false
+
+      - name: Verify Xcode and pinned source provenance
+        run: |
+          set -euo pipefail
+          mkdir -p "$VALIDATION_DIR"
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | tee "$VALIDATION_DIR/xcode-version.txt"
+          grep -Fx 'Xcode 27.1' "$VALIDATION_DIR/xcode-version.txt"
+          grep -Fx 'Build version 27A9275' "$VALIDATION_DIR/xcode-version.txt"
+          python3 scripts/verify_ios_ci_dependencies.py checkouts --reports "$VALIDATION_DIR"
+
+      - name: Install the Xcode Metal compiler component
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Resolve and verify Swift packages
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies -project Catbird.xcodeproj -scheme Catbird \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$VALIDATION_DIR/resolve.log"
+          python3 scripts/verify_ios_ci_dependencies.py resolved \
+            --reports "$VALIDATION_DIR" --source-packages "$RUNNER_TEMP/SourcePackages"
+
+      - name: Build Catbird, CatbirdTests, and CatbirdUITests for nightly validation
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iOS 27.0 iPhone simulator found" >&2
+            exit 1
+          fi
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
+
+          xcodebuild build-for-testing \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -testPlan NightlyFullAndUITests \
+            -destination "$destination" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -enableCodeCoverage YES \
+            -jobs 3 \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=YES \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/build-for-testing.log"
+
+      - name: Enumerate unit and UI tests into balanced nightly shards
+        run: |
+          set -euo pipefail
+          destination="$(cat "$VALIDATION_DIR/destination.txt")"
+          products_dir="$RUNNER_TEMP/DerivedData/Build/Products"
+          xctestrun="$(find "$products_dir" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
+            echo "No .xctestrun bundle produced by NightlyFullAndUITests build" >&2
+            exit 1
+          fi
+
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$xctestrun" \
+            -destination "$destination" \
+            -enumerate-tests \
+            -test-enumeration-format json \
+            -test-enumeration-output-path "$VALIDATION_DIR/enumerated-tests.json" \
+            2>&1 | tee "$VALIDATION_DIR/enumerate-tests.log"
+          set -e
+
+          python3 scripts/ci/shard_tests.py \
+            --target CatbirdTests \
+            --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
+            --source-dir CatbirdTests \
+            --dedicated-shard "mls-lifecycle:MLSSendBlockingTests,MLSConversationIdentityBoundaryTests,MLSSystemMessageAdapterTests" \
+            --general-shards 4 \
+            --general-prefix unit \
+            --output "$VALIDATION_DIR/unit-shards.json"
+
+          python3 scripts/ci/shard_tests.py \
+            --target CatbirdUITests \
+            --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
+            --source-dir CatbirdUITests \
+            --general-shards 4 \
+            --general-prefix ui \
+            --output "$VALIDATION_DIR/ui-shards.json"
+
+      - name: Archive nightly xctestrun product bundle
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nightly-products-bundle"
+          tar -cf "$RUNNER_TEMP/nightly-products-bundle/products.tar" \
+            -C "$RUNNER_TEMP/DerivedData/Build/Products" .
+          cp "$VALIDATION_DIR/unit-shards.json" "$RUNNER_TEMP/nightly-products-bundle/unit-shards.json"
+          cp "$VALIDATION_DIR/ui-shards.json" "$RUNNER_TEMP/nightly-products-bundle/ui-shards.json"
+
+      - name: Upload nightly xctestrun product bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-test-products
+          path: ${{ runner.temp }}/nightly-products-bundle/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload nightly build validation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-build-validation
+          path: ${{ env.VALIDATION_DIR }}/
+          if-no-files-found: warn
+
+  nightly-unit-and-mls-tests:
+    name: Nightly Unit & MLS Tests (${{ matrix.shard }})
+    needs: build-nightly
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [mls-lifecycle, unit-1, unit-2, unit-3, unit-4]
+    env:
+      SHARD_NAME: ${{ matrix.shard }}
+      VALIDATION_DIR: ${{ github.workspace }}/nightly-${{ matrix.shard }}
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download nightly xctestrun product bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-nightly-test-products
+          path: ${{ runner.temp }}/nightly-products-bundle
+
+      - name: Run nightly unit shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Products" "$VALIDATION_DIR"
+          tar -xf "$RUNNER_TEMP/nightly-products-bundle/products.tar" -C "$RUNNER_TEMP/Products"
+          cp "$RUNNER_TEMP/nightly-products-bundle/unit-shards.json" "$VALIDATION_DIR/unit-shards.json"
+
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iOS 27.0 iPhone simulator found" >&2
+            exit 1
+          fi
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          xcrun simctl bootstatus "$simulator_id" -b
+
+          xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          only_testing=()
+          while IFS= read -r suite_id; do
+            [[ -n "$suite_id" ]] && only_testing+=("-only-testing:${suite_id}")
+          done < <(jq -r --arg s "$SHARD_NAME" '.shards[$s][]' "$VALIDATION_DIR/unit-shards.json")
+
+          if [[ "${#only_testing[@]}" -eq 0 ]]; then
+            echo "No suites assigned to nightly shard $SHARD_NAME" >&2
+            exit 1
+          fi
+
+          result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$xctestrun" \
+            -destination "$destination" \
+            -resultBundlePath "$result_bundle" \
+            -enableCodeCoverage YES \
+            -parallel-testing-enabled NO \
+            "${only_testing[@]}" \
+            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+          xcode_status=${PIPESTATUS[0]}
+          set -e
+
+          if [[ ! -d "$result_bundle" ]]; then
+            echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
+            exit 1
+          fi
+
+          xcrun xcresulttool get test-results tests \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-tests.json"
+
+          if [[ "$SHARD_NAME" == "mls-lifecycle" ]]; then
+            for suite in MLSSendBlockingTests MLSConversationIdentityBoundaryTests MLSSystemMessageAdapterTests; do
+              total="$(jq --arg p "$suite/" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)))] | length' "$VALIDATION_DIR/${SHARD_NAME}-tests.json")"
+              passed="$(jq --arg p "$suite/" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)) and .result == "Passed")] | length' "$VALIDATION_DIR/${SHARD_NAME}-tests.json")"
+              echo "Nightly MLS suite $suite: discovered=$total passed=$passed"
+              if [[ "$total" -eq 0 || "$total" -ne "$passed" ]]; then
+                echo "Nightly MLS suite $suite failed or skipped tests (discovered=$total, passed=$passed)" >&2
+                exit 1
+              fi
+            done
+          fi
+
+          if [[ "$xcode_status" -ne 0 ]]; then
+            exit "$xcode_status"
+          fi
+
+      - name: Archive shard xcresult bundle
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shard-xcresult"
+          if [[ -d "$VALIDATION_DIR/${SHARD_NAME}.xcresult" ]]; then
+            tar -cf "$RUNNER_TEMP/shard-xcresult/${SHARD_NAME}.xcresult.tar" \
+              -C "$VALIDATION_DIR" "${SHARD_NAME}.xcresult"
+          fi
+
+      - name: Upload shard xcresult bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-xcresult-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-xcresult/
+          retention-days: 7
+          if-no-files-found: warn
+
+  nightly-ui-tests:
+    name: Nightly UI Tests (${{ matrix.shard }})
+    needs: build-nightly
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ui-1, ui-2, ui-3, ui-4]
+    env:
+      SHARD_NAME: ${{ matrix.shard }}
+      VALIDATION_DIR: ${{ github.workspace }}/nightly-${{ matrix.shard }}
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download nightly xctestrun product bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-nightly-test-products
+          path: ${{ runner.temp }}/nightly-products-bundle
+
+      - name: Run nightly UI test shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Products" "$VALIDATION_DIR"
+          tar -xf "$RUNNER_TEMP/nightly-products-bundle/products.tar" -C "$RUNNER_TEMP/Products"
+          cp "$RUNNER_TEMP/nightly-products-bundle/ui-shards.json" "$VALIDATION_DIR/ui-shards.json"
+
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
+          if [[ -z "$simulator_id" ]]; then
+            echo "No available iOS 27.0 iPhone simulator found" >&2
+            exit 1
+          fi
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          xcrun simctl bootstatus "$simulator_id" -b
+
+          # Stabilize simulator keyboard so UI tests never stall on first-run prediction models.
+          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
+            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+          done
+
+          xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          only_testing=()
+          while IFS= read -r suite_id; do
+            [[ -n "$suite_id" ]] && only_testing+=("-only-testing:${suite_id}")
+          done < <(jq -r --arg s "$SHARD_NAME" '.shards[$s][]' "$VALIDATION_DIR/ui-shards.json")
+
+          if [[ "${#only_testing[@]}" -eq 0 ]]; then
+            echo "No UI test suites assigned to nightly shard $SHARD_NAME" >&2
+            exit 1
+          fi
+          echo "Running ${#only_testing[@]} UI test suites in shard '$SHARD_NAME'"
+
+          result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$xctestrun" \
+            -destination "$destination" \
+            -resultBundlePath "$result_bundle" \
+            -enableCodeCoverage YES \
+            -parallel-testing-enabled NO \
+            "${only_testing[@]}" \
+            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+          xcode_status=${PIPESTATUS[0]}
+          set -e
+
+          if [[ ! -d "$result_bundle" ]]; then
+            echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
+            exit 1
+          fi
+
+          if [[ "$xcode_status" -ne 0 ]]; then
+            exit "$xcode_status"
+          fi
+
+      - name: Archive UI shard xcresult bundle
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shard-xcresult"
+          if [[ -d "$VALIDATION_DIR/${SHARD_NAME}.xcresult" ]]; then
+            tar -cf "$RUNNER_TEMP/shard-xcresult/${SHARD_NAME}.xcresult.tar" \
+              -C "$VALIDATION_DIR" "${SHARD_NAME}.xcresult"
+          fi
+
+      - name: Upload UI shard xcresult bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-xcresult-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-xcresult/
+          retention-days: 7
+          if-no-files-found: warn
+
+  nightly-merge-and-report:
+    name: Merge Nightly Results & Coverage
+    needs: [build-nightly, nightly-unit-and-mls-tests, nightly-ui-tests]
+    if: always()
+    runs-on: xcode-27
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      REPORT_DIR: ${{ github.workspace }}/nightly-report
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Download all nightly shard xcresult bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ios-nightly-xcresult-*
+          path: ${{ runner.temp }}/downloaded-xcresults
+          merge-multiple: true
+
+      - name: Download nightly shard manifests
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-nightly-build-validation
+          path: ${{ runner.temp }}/nightly-build-validation
+
+      - name: Merge xcresult bundles and generate nightly coverage report
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORT_DIR" "$RUNNER_TEMP/extracted-xcresults"
+
+          shopt -s nullglob
+          for archive in "$RUNNER_TEMP/downloaded-xcresults"/*.xcresult.tar; do
+            tar -xf "$archive" -C "$RUNNER_TEMP/extracted-xcresults"
+          done
+
+          bundles=("$RUNNER_TEMP/extracted-xcresults"/*.xcresult)
+          shopt -u nullglob
+
+          if [[ "${#bundles[@]}" -eq 0 ]]; then
+            echo "No nightly .xcresult bundles were produced." >&2
+            exit 0
+          fi
+
+          merged="$REPORT_DIR/nightly-merged.xcresult"
+          if [[ "${#bundles[@]}" -eq 1 ]]; then
+            cp -R "${bundles[0]}" "$merged"
+          else
+            xcrun xcresulttool merge "${bundles[@]}" --output-path "$merged"
+          fi
+
+          xcrun xcresulttool get test-results summary \
+            --path "$merged" \
+            --compact > "$REPORT_DIR/test-summary.json"
+          xcrun xcresulttool get test-results tests \
+            --path "$merged" \
+            --compact > "$REPORT_DIR/test-results.json"
+          xcrun xccov view --report --json "$merged" > "$REPORT_DIR/coverage-report.json"
+          xcrun xccov view --report --only-targets "$merged" > "$REPORT_DIR/coverage-targets.txt"
+
+          manifest_args=()
+          if [[ -f "$RUNNER_TEMP/nightly-build-validation/unit-shards.json" ]]; then
+            manifest_args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/unit-shards.json")
+          fi
+          if [[ -f "$RUNNER_TEMP/nightly-build-validation/ui-shards.json" ]]; then
+            manifest_args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/ui-shards.json")
+          fi
+
+          python3 scripts/ci/summarize_xcresult_coverage.py \
+            --title "Catbird iOS Nightly Full & UI Test Report" \
+            --marker "<!-- catbird-nightly-test-coverage-summary -->" \
+            --coverage-json "$REPORT_DIR/coverage-report.json" \
+            --test-summary-json "$REPORT_DIR/test-summary.json" \
+            --test-results-json "$REPORT_DIR/test-results.json" \
+            ${manifest_args[@]+"${manifest_args[@]}"} \
+            --output-md "$REPORT_DIR/coverage-summary.md" \
+            --output-json "$REPORT_DIR/coverage-summary.json"
+
+          cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+          tar -cf "$REPORT_DIR/nightly-merged.xcresult.tar" -C "$REPORT_DIR" "nightly-merged.xcresult"
+
+      - name: Upload nightly xcresult and coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-test-report
+          path: |
+            ${{ env.REPORT_DIR }}/coverage-summary.md
+            ${{ env.REPORT_DIR }}/coverage-summary.json
+            ${{ env.REPORT_DIR }}/coverage-report.json
+            ${{ env.REPORT_DIR }}/coverage-targets.txt
+            ${{ env.REPORT_DIR }}/test-summary.json
+            ${{ env.REPORT_DIR }}/nightly-merged.xcresult.tar
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Enforce nightly verdict
+        run: |
+          set -euo pipefail
+          b="${{ needs.build-nightly.result }}"
+          u="${{ needs.nightly-unit-and-mls-tests.result }}"
+          ui="${{ needs.nightly-ui-tests.result }}"
+          echo "Nightly job results: build=${b} unit=${u} ui=${ui}"
+          if [[ "$b" != "success" || "$u" != "success" || "$ui" != "success" ]]; then
+            echo "Nightly full & UI suite failed (build=$b, unit=$u, ui=$ui)" >&2
+            exit 1
+          fi
