@@ -17,24 +17,115 @@ import UIKit
 import AppKit
 #endif
 
+struct EditProfileDraftState: Equatable, Sendable {
+  let initialDisplayName: String
+  let initialDescription: String
+  let initialPronouns: String
+  let initialWebsite: String
+  let hasInitialAvatar: Bool
+  let hasInitialBanner: Bool
+
+  var displayName: String
+  var description: String
+  var pronouns: String
+  var website: String
+  var hasPickedAvatar: Bool
+  var hasPickedBanner: Bool
+  var removeAvatar: Bool
+  var removeBanner: Bool
+
+  init(
+    displayName: String = "",
+    description: String = "",
+    pronouns: String = "",
+    website: String = "",
+    hasInitialAvatar: Bool = false,
+    hasInitialBanner: Bool = false
+  ) {
+    self.initialDisplayName = displayName
+    self.initialDescription = description
+    self.initialPronouns = pronouns
+    self.initialWebsite = website
+    self.hasInitialAvatar = hasInitialAvatar
+    self.hasInitialBanner = hasInitialBanner
+    self.displayName = displayName
+    self.description = description
+    self.pronouns = pronouns
+    self.website = website
+    self.hasPickedAvatar = false
+    self.hasPickedBanner = false
+    self.removeAvatar = false
+    self.removeBanner = false
+  }
+
+  var hasUnsavedChanges: Bool {
+    displayName != initialDisplayName
+      || description != initialDescription
+      || pronouns != initialPronouns
+      || website != initialWebsite
+      || hasPickedAvatar
+      || hasPickedBanner
+      || (removeAvatar && hasInitialAvatar)
+      || (removeBanner && hasInitialBanner)
+  }
+
+  var hasDisplayedAvatar: Bool {
+    hasPickedAvatar || (!removeAvatar && hasInitialAvatar)
+  }
+
+  var hasDisplayedBanner: Bool {
+    hasPickedBanner || (!removeBanner && hasInitialBanner)
+  }
+
+  mutating func stagePickedAvatar() {
+    hasPickedAvatar = true
+    removeAvatar = false
+  }
+
+  mutating func stagePickedBanner() {
+    hasPickedBanner = true
+    removeBanner = false
+  }
+
+  mutating func stageRemoveAvatar() {
+    hasPickedAvatar = false
+    removeAvatar = hasInitialAvatar
+  }
+
+  mutating func stageRemoveBanner() {
+    hasPickedBanner = false
+    removeBanner = hasInitialBanner
+  }
+}
+
 struct EditProfileView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   @State private var displayName: String = ""
   @State private var description: String = ""
   @State private var pronouns: String = ""
   @State private var website: String = ""
   @State private var avatarImage: PlatformImage?
   @State private var bannerImage: PlatformImage?
+  @State private var removeAvatar = false
+  @State private var removeBanner = false
   @State private var selectedAvatarItem: PhotosPickerItem?
   @State private var selectedBannerItem: PhotosPickerItem?
   @State private var isUploading = false
   @State private var errorMessage: String?
   @State private var showingImagePicker = false
+  @State private var showingDiscardAlert = false
   @State private var imagePickerType: ImagePickerType = .avatar
   @Binding var isPresented: Bool
   var viewModel: ProfileViewModel
 
+  private let initialDisplayName: String
+  private let initialDescription: String
+  private let initialPronouns: String
+  private let initialWebsite: String
+  private let hasInitialAvatar: Bool
+  private let hasInitialBanner: Bool
   private let logger = Logger(subsystem: "blue.catbird", category: "EditProfileView")
   private let bioCharLimit = 256
   private let displayNameCharLimit = 64
@@ -51,10 +142,44 @@ struct EditProfileView: View {
   init(isPresented: Binding<Bool>, viewModel: ProfileViewModel) {
     self._isPresented = isPresented
     self.viewModel = viewModel
-    _displayName = State(initialValue: viewModel.profile?.displayName ?? "")
-    _description = State(initialValue: viewModel.profile?.description ?? "")
-    _pronouns = State(initialValue: viewModel.profile?.pronouns ?? "")
-    _website = State(initialValue: viewModel.profile?.website?.uriString() ?? "")
+    let initialDisplayName = viewModel.profile?.displayName ?? ""
+    let initialDescription = viewModel.profile?.description ?? ""
+    let initialPronouns = viewModel.profile?.pronouns ?? ""
+    let initialWebsite = viewModel.profile?.website?.uriString() ?? ""
+    self.initialDisplayName = initialDisplayName
+    self.initialDescription = initialDescription
+    self.initialPronouns = initialPronouns
+    self.initialWebsite = initialWebsite
+    self.hasInitialAvatar = viewModel.profile?.avatar != nil
+    self.hasInitialBanner = viewModel.profile?.banner != nil
+    _displayName = State(initialValue: initialDisplayName)
+    _description = State(initialValue: initialDescription)
+    _pronouns = State(initialValue: initialPronouns)
+    _website = State(initialValue: initialWebsite)
+  }
+
+  private var draftState: EditProfileDraftState {
+    var state = EditProfileDraftState(
+      displayName: initialDisplayName,
+      description: initialDescription,
+      pronouns: initialPronouns,
+      website: initialWebsite,
+      hasInitialAvatar: hasInitialAvatar,
+      hasInitialBanner: hasInitialBanner
+    )
+    state.displayName = displayName
+    state.description = description
+    state.pronouns = pronouns
+    state.website = website
+    state.hasPickedAvatar = avatarImage != nil
+    state.hasPickedBanner = bannerImage != nil
+    state.removeAvatar = removeAvatar
+    state.removeBanner = removeBanner
+    return state
+  }
+
+  private var hasUnsavedChanges: Bool {
+    draftState.hasUnsavedChanges
   }
 
   var body: some View {
@@ -70,12 +195,20 @@ struct EditProfileView: View {
 
             profileTextField("Pronouns", text: $pronouns, icon: "text.quote", placeholder: "e.g. they/them", limit: pronounsCharLimit)
 
-            profileTextField("Website", text: $website, icon: "link", placeholder: "https://example.com")
-              #if os(iOS)
-              .keyboardType(.URL)
-              .textInputAutocapitalization(.never)
-              #endif
-              .autocorrectionDisabled()
+            VStack(alignment: .leading, spacing: Space.xs) {
+              profileTextField("Website", text: $website, icon: "link", placeholder: "https://example.com")
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+
+              if let websiteValidationError {
+                Text(websiteValidationError)
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.semantic(.danger))
+              }
+            }
 
             // Bio
             VStack(alignment: .leading, spacing: 8) {
@@ -132,8 +265,13 @@ struct EditProfileView: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") {
-            isPresented = false
+            if hasUnsavedChanges {
+              showingDiscardAlert = true
+            } else {
+              isPresented = false
+            }
           }
+          .disabled(isUploading)
         }
 
         ToolbarItem(placement: .primaryAction) {
@@ -147,7 +285,7 @@ struct EditProfileView: View {
                 .fontWeight(.semibold)
             }
           }
-          .disabled(isUploading || isOverLimit)
+          .disabled(isUploading || isOverLimit || !isWebsiteValid)
         }
       }
       .photosPicker(
@@ -162,7 +300,16 @@ struct EditProfileView: View {
       .onChange(of: selectedBannerItem) { _, newItem in
         loadImage(from: newItem, for: .banner)
       }
+      .alert("Discard Changes?", isPresented: $showingDiscardAlert) {
+        Button("Discard", role: .destructive) {
+          isPresented = false
+        }
+        Button("Keep Editing", role: .cancel) {}
+      } message: {
+        Text("You have unsaved changes. Are you sure you want to discard them?")
+      }
     }
+    .interactiveDismissDisabled(isUploading || hasUnsavedChanges)
   }
 
   // MARK: - Banner + Avatar Section
@@ -170,56 +317,115 @@ struct EditProfileView: View {
   private var bannerSection: some View {
     ZStack(alignment: .bottomLeading) {
       // Banner
-      Button {
-        imagePickerType = .banner
-        showingImagePicker = true
-      } label: {
-        ZStack {
-          bannerContent
-            .frame(height: 150)
-            .clipped()
+      Group {
+        if draftState.hasDisplayedBanner {
+          Menu {
+            Button {
+              imagePickerType = .banner
+              showingImagePicker = true
+            } label: {
+              Label("Choose Photo", systemImage: "photo")
+            }
 
-          // Overlay
-          Color.black.opacity(0.2)
-
-          Image(systemName: "camera.fill")
-            .appFont(AppTextRole.title3)
-            .foregroundStyle(.white)
+            Button(role: .destructive) {
+              bannerImage = nil
+              selectedBannerItem = nil
+              removeBanner = hasInitialBanner
+            } label: {
+              Label("Remove Photo", systemImage: "trash")
+            }
+          } label: {
+            bannerOverlayLabel
+          }
+          .buttonStyle(.plain)
+          .disabled(isUploading)
+        } else {
+          Button {
+            imagePickerType = .banner
+            showingImagePicker = true
+          } label: {
+            bannerOverlayLabel
+          }
+          .buttonStyle(.plain)
+          .disabled(isUploading)
         }
-        .frame(height: 150)
       }
-      .buttonStyle(.plain)
       .accessibilityLabel("Change Banner Image")
 
       // Avatar
-      Button {
-        imagePickerType = .avatar
-        showingImagePicker = true
-      } label: {
-        // design-lint:ignore:next bespoke_button_chrome -- reason: 80pt profile avatar photo picker cutout ring (DECISIONS.md)
-        ZStack {
-          avatarContent
-            .frame(width: 80, height: 80)
-            .clipShape(Circle())
+      Group {
+        if draftState.hasDisplayedAvatar {
+          Menu {
+            Button {
+              imagePickerType = .avatar
+              showingImagePicker = true
+            } label: {
+              Label("Choose Photo", systemImage: "photo")
+            }
 
-          Circle()
-            .fill(.black.opacity(0.3))
-            .frame(width: 80, height: 80)
-
-          Image(systemName: "camera.fill")
-            .appFont(AppTextRole.body)
-            .foregroundStyle(.white)
+            Button(role: .destructive) {
+              avatarImage = nil
+              selectedAvatarItem = nil
+              removeAvatar = hasInitialAvatar
+            } label: {
+              Label("Remove Photo", systemImage: "trash")
+            }
+          } label: {
+            avatarOverlayLabel
+          }
+          .buttonStyle(.plain)
+          .disabled(isUploading)
+        } else {
+          Button {
+            imagePickerType = .avatar
+            showingImagePicker = true
+          } label: {
+            avatarOverlayLabel
+          }
+          .buttonStyle(.plain)
+          .disabled(isUploading)
         }
-        .overlay(
-          Circle()
-            .stroke(Color.systemBackground, lineWidth: 3)
-        )
       }
-      .buttonStyle(.plain)
       .accessibilityLabel("Change Profile Picture")
       .offset(x: 20, y: 40)
     }
     .padding(.bottom, 44)
+  }
+
+  private var bannerOverlayLabel: some View {
+    ZStack {
+      bannerContent
+        .frame(height: 150)
+        .clipped()
+
+      // Overlay
+      Color.black.opacity(0.2)
+
+      Image(systemName: "camera.fill")
+        .appFont(AppTextRole.title3)
+        .foregroundStyle(.white)
+    }
+    .frame(height: 150)
+  }
+
+  private var avatarOverlayLabel: some View {
+    ZStack {
+      avatarContent
+        .frame(width: 80, height: 80)
+        .clipShape(Circle())
+
+      Circle()
+        .fill(.black.opacity(0.3))
+        .frame(width: 80, height: 80)
+
+      Image(systemName: "camera.fill")
+        .appFont(AppTextRole.body)
+        .foregroundStyle(.white)
+    }
+    .overlay(
+      Circle()
+        .stroke(Color.systemBackground, lineWidth: 3)
+    )
   }
 
   @ViewBuilder
@@ -234,7 +440,8 @@ struct EditProfileView: View {
         .resizable()
         .aspectRatio(contentMode: .fill)
       #endif
-    } else if let bannerURL = viewModel.profile?.banner?.uriString(),
+    } else if !removeBanner,
+              let bannerURL = viewModel.profile?.banner?.uriString(),
               let url = URL(string: bannerURL) {
       LazyImage(url: url) { state in
         if let image = state.image {
@@ -260,7 +467,8 @@ struct EditProfileView: View {
         .resizable()
         .aspectRatio(contentMode: .fill)
       #endif
-    } else if let avatarURL = viewModel.profile?.avatar?.uriString(),
+    } else if !removeAvatar,
+              let avatarURL = viewModel.profile?.avatar?.uriString(),
               let url = URL(string: avatarURL) {
       LazyImage(url: url) { state in
         if let image = state.image {
@@ -324,6 +532,22 @@ struct EditProfileView: View {
       || description.count > bioCharLimit
   }
 
+  private var websiteValidationError: String? {
+    guard let normalized = ProfileViewModel.normalizedWebsite(website) else {
+      return nil
+    }
+    do {
+      _ = try ProfileViewModel.validatedWebsiteURI(from: normalized)
+      return nil
+    } catch {
+      return ProfileViewModel.ProfileUpdateError.invalidWebsiteURL.errorDescription
+    }
+  }
+
+  private var isWebsiteValid: Bool {
+    websiteValidationError == nil
+  }
+
   // MARK: - Actions
 
   private func loadImage(from item: PhotosPickerItem?, for type: ImagePickerType) {
@@ -337,8 +561,10 @@ struct EditProfileView: View {
             switch type {
             case .avatar:
               self.avatarImage = image
+              self.removeAvatar = false
             case .banner:
               self.bannerImage = image
+              self.removeBanner = false
             }
             self.errorMessage = nil
           }
@@ -357,12 +583,7 @@ struct EditProfileView: View {
 
   /// Normalizes a website string by prepending "https://" if no scheme is present.
   private func normalizedWebsite(_ raw: String) -> String? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    if trimmed.contains("://") {
-      return trimmed
-    }
-    return "https://\(trimmed)"
+    ProfileViewModel.normalizedWebsite(raw)
   }
 
   /// Center-crops `image` to the aspect ratio of `targetSize`, scales it down to at most
@@ -412,6 +633,11 @@ struct EditProfileView: View {
   }
 
   private func saveProfile() {
+    guard !isOverLimit, isWebsiteValid else {
+      errorMessage = websiteValidationError
+      return
+    }
+
     Task {
       await MainActor.run {
         isUploading = true
@@ -439,7 +665,9 @@ struct EditProfileView: View {
           pronouns: pronouns,
           website: normalizedWebsite(website) ?? "",
           avatar: avatarBlob,
-          banner: bannerBlob
+          banner: bannerBlob,
+          removeAvatar: removeAvatar && avatarBlob == nil,
+          removeBanner: removeBanner && bannerBlob == nil
         )
 
         await MainActor.run {
@@ -449,11 +677,15 @@ struct EditProfileView: View {
       } catch {
         await MainActor.run {
           isUploading = false
-          errorMessage = UserFacingError.message(for: error, action: "save your profile")
-            ?? String(
-              localized: "Couldn’t save your profile. Try again.",
-              comment: "Error message when saving profile edits fails."
-            )
+          if let updateError = error as? ProfileViewModel.ProfileUpdateError {
+            errorMessage = updateError.errorDescription
+          } else {
+            errorMessage = UserFacingError.message(for: error, action: "save your profile")
+              ?? String(
+                localized: "Couldn’t save your profile. Try again.",
+                comment: "Error message when saving profile edits fails."
+              )
+          }
           logger.error("Failed to save profile: \(error.localizedDescription)")
         }
       }
