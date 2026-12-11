@@ -992,6 +992,9 @@ struct CatbirdApp: App {
     SensitiveTempFileStore.purgeAllInBackground()
     // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
     ChatAvatarPrivacyMigration.runInBackground()
+    // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
+    // backup exclusion + file protection on the image cache root.
+    MLSImageCache.migrateLegacyCacheInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
