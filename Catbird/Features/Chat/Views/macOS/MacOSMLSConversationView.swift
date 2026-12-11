@@ -20,15 +20,26 @@ private struct MacOSModerationTarget: Identifiable {
 
 struct MacOSMLSConversationView: View {
   let conversationId: String
+  @Binding var pendingInspectorConvoId: String?
+
+  init(
+    conversationId: String,
+    pendingInspectorConvoId: Binding<String?> = .constant(nil)
+  ) {
+    self.conversationId = conversationId
+    self._pendingInspectorConvoId = pendingInspectorConvoId
+  }
 
   var body: some View {
     MLSRequestConversationGate(conversationID: conversationId) {
-      MacOSMLSOrdinaryConversationView(conversationId: conversationId)
+      MacOSMLSOrdinaryConversationView(
+        conversationId: conversationId,
+        pendingInspectorConvoId: $pendingInspectorConvoId
+      )
     }
   }
 }
 
-@available(macOS 13.0, *)
 struct MacOSMLSOrdinaryConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -36,8 +47,17 @@ struct MacOSMLSOrdinaryConversationView: View {
   @Environment(\.catbirdTheme) private var theme
 
   let conversationId: String
+  @Binding var pendingInspectorConvoId: String?
 
   @State private var dataSource: MLSConversationDataSource?
+
+  init(
+    conversationId: String,
+    pendingInspectorConvoId: Binding<String?> = .constant(nil)
+  ) {
+    self.conversationId = conversationId
+    self._pendingInspectorConvoId = pendingInspectorConvoId
+  }
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
   @State private var showingGroupInfo = false
@@ -316,6 +336,17 @@ struct MacOSMLSOrdinaryConversationView: View {
     .task(id: "\(appState.userDID):\(conversationId)") {
       await initializeConversation()
     }
+    .onAppear {
+      consumePendingInspectorRequest()
+    }
+    .onChange(of: pendingInspectorConvoId) { _, _ in
+      consumePendingInspectorRequest()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
+      if let targetID = note.object as? String, targetID == conversationId {
+        showingGroupInfo = true
+      }
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         Task { await dataSource?.loadMessages() }
@@ -332,6 +363,13 @@ struct MacOSMLSOrdinaryConversationView: View {
   }
 
   // MARK: - Inspector
+
+  private func consumePendingInspectorRequest() {
+    if pendingInspectorConvoId == conversationId {
+      showingGroupInfo = true
+      pendingInspectorConvoId = nil
+    }
+  }
 
   private var inspectorContent: some View {
     Form {
@@ -590,7 +628,8 @@ struct MacOSMLSOrdinaryConversationView: View {
     let source = MLSConversationDataSource(
       conversationId: conversationId,
       currentUserDID: appState.userDID,
-      appState: appState
+      appState: appState,
+      pendingSendStore: .shared
     )
     if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
        !cachedTitle.isEmpty {

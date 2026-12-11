@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import Observation
 
 struct ComposerDraftClaim: Hashable, Codable, Sendable {
@@ -21,7 +22,7 @@ struct ComposerEditingSnapshot {
   let savedDraftID: UUID?
 }
 
-enum ComposerEditingError: LocalizedError {
+enum ComposerEditingError: UserFacingLocalizedError {
   case invalidated
   case cancelled
   case staleClaim
@@ -347,7 +348,12 @@ final class SceneComposerEditingSession {
       return id
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to stash draft: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save this draft", comment: "Action phrase when stashing a composer draft fails")
+      )
       throw error
     }
   }
@@ -370,7 +376,12 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to discard draft: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "discard this draft", comment: "Action phrase when discarding a composer draft fails")
+      )
       return false
     }
   }
@@ -398,7 +409,12 @@ final class SceneComposerEditingSession {
         _ = try manager.saveEditingSnapshot(revertSnapshot, expectedSavedDraft: currentBaseline)
       } catch {
         // Leave any concurrently modified remote/local row intact when releasing the claim.
-        lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Failed to revert saved draft baseline: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "revert this draft", comment: "Action phrase when reverting a composer draft fails")
+        )
       }
     }
     finish(snapshot: snapshot)
@@ -422,7 +438,12 @@ final class SceneComposerEditingSession {
       return true
     } catch {
       preserveEditorAfterSavedRowConflict(error)
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to complete draft submission cleanup: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "finish publishing this draft", comment: "Action phrase when cleaning up a published draft fails")
+      )
       return false
     }
   }
@@ -440,7 +461,12 @@ final class SceneComposerEditingSession {
       finish(snapshot: snapshot)
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to detach draft for transfer: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "transfer this draft", comment: "Action phrase when detaching a draft for account handoff fails")
+      )
       return false
     }
   }
@@ -467,7 +493,12 @@ final class SceneComposerEditingSession {
           detachedSavedRowRecoveryReason = nil
         }
       } catch {
-        lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Failed to preserve editing recovery on invalidate: \(error.localizedDescription, privacy: .public)")
+        lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "preserve your draft", comment: "Action phrase when preserving a composer draft during teardown fails")
+        )
       }
     }
     _ = persistRecoveryReportingFailure()
@@ -645,7 +676,12 @@ final class SceneComposerEditingSession {
       try persistCurrentRecovery()
       return true
     } catch {
-      lastIssue = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to persist composer recovery envelope: \(error.localizedDescription, privacy: .public)")
+      lastIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "save your draft", comment: "Action phrase when persisting composer recovery state fails")
+      )
       return false
     }
   }
@@ -678,7 +714,12 @@ final class SceneComposerEditingSession {
         }
       } catch {
         self.preserveEditorAfterSavedRowConflict(error)
-        self.lastIssue = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+          .error("Scheduled draft persistence failed: \(error.localizedDescription, privacy: .public)")
+        self.lastIssue = UserFacingError.message(
+          for: error,
+          action: String(localized: "save your draft", comment: "Action phrase when autosaving a composer draft fails")
+        )
       }
     }
   }
@@ -779,7 +820,14 @@ final class SceneComposerEditingSession {
       detachedSavedRowReason: detachedReason
     )
     do { try persistCurrentRecovery() }
-    catch { recoveryIssue = error.localizedDescription }
+    catch {
+      Logger(subsystem: "blue.catbird", category: "SceneComposerEditingSession")
+        .error("Failed to persist restored recovery draft: \(error.localizedDescription, privacy: .public)")
+      recoveryIssue = UserFacingError.message(
+        for: error,
+        action: String(localized: "restore your draft", comment: "Action phrase when persisting a recovered draft fails")
+      )
+    }
     lastIssue = recoveryIssue
   }
 

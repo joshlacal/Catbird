@@ -15,7 +15,6 @@ import OSLog
 #if os(iOS)
 /// Minimal scroll position tracker for thread view's reverse infinite scroll.
 /// Used only for basic scroll position capture when needed.
-@available(iOS 16.0, *)
 final class ThreadScrollPositionTracker {
   private let logger = Logger(
     subsystem: "blue.catbird", category: "ThreadScrollPositionTracker")
@@ -110,7 +109,6 @@ final class ThreadScrollPositionTracker {
 
 #else
 /// macOS stub implementation
-@available(macOS 13.0, *)
 final class ThreadScrollPositionTracker {
   private let logger = Logger(
     subsystem: "blue.catbird", category: "ThreadScrollPositionTracker")

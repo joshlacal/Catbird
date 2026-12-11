@@ -162,6 +162,127 @@ struct MLSVoiceSenderTests {
     #expect(recorder.stopCount == 1)
     #expect(session.activeOwners.isEmpty)
   }
+
+  @Test("Recording stores WAV in SensitiveTempFileStore and cancelOrDiscard deletes it without creating trash")
+  func cancelOrDiscardImmediatelyDeletesTempAudio() async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("MLSVoiceSenderTests-\(UUID().uuidString.lowercased())", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: tempRoot)
+    let session = StubMLSVoiceRecordingSession()
+    let recorder = StubMLSVoiceRecorder()
+    var recordedURL: URL?
+    let sender = MLSVoiceSender(
+      audioSession: session,
+      requestPermission: { true },
+      makeRecorder: { url, _ in
+        recordedURL = url
+        try Data("RIFF0000WAVEdata0000".utf8).write(to: url)
+        return recorder
+      },
+      tempFileStore: store
+    )
+
+    sender.startRecording()
+    let owner = await session.nextRequest()
+    session.succeed(owner)
+    for _ in 0..<100 where recorder.recordCount == 0 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    let wavURL = try #require(recordedURL)
+    #expect(wavURL.deletingLastPathComponent().standardizedFileURL == store.directoryURL.standardizedFileURL)
+    #expect(FileManager.default.fileExists(atPath: wavURL.path))
+
+    sender.cancelOrDiscard()
+
+    #expect(!FileManager.default.fileExists(atPath: wavURL.path))
+    let trashDir = tempRoot.appendingPathComponent(
+      SensitiveTempFileStore.legacyVoiceTrashDirectoryName,
+      isDirectory: true
+    )
+    #expect(!FileManager.default.fileExists(atPath: trashDir.path))
+    let remaining = (try? FileManager.default.contentsOfDirectory(atPath: store.directoryURL.path)) ?? []
+    #expect(remaining.isEmpty)
+  }
+
+  @Test("Failed recorder start immediately deletes the allocated WAV file")
+  func failedRecorderStartDeletesTempWav() async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("MLSVoiceSenderTests-\(UUID().uuidString.lowercased())", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: tempRoot)
+    let session = StubMLSVoiceRecordingSession()
+    let recorder = StubMLSVoiceRecorder()
+    recorder.canRecord = false
+    var recordedURL: URL?
+    let sender = MLSVoiceSender(
+      audioSession: session,
+      requestPermission: { true },
+      makeRecorder: { url, _ in
+        recordedURL = url
+        try Data("partial".utf8).write(to: url)
+        return recorder
+      },
+      tempFileStore: store
+    )
+
+    sender.startRecording()
+    let owner = await session.nextRequest()
+    session.succeed(owner)
+    for _ in 0..<100 where sender.voiceError == nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    let wavURL = try #require(recordedURL)
+    #expect(!FileManager.default.fileExists(atPath: wavURL.path))
+    let trashDir = tempRoot.appendingPathComponent(
+      SensitiveTempFileStore.legacyVoiceTrashDirectoryName,
+      isDirectory: true
+    )
+    #expect(!FileManager.default.fileExists(atPath: trashDir.path))
+  }
+
+  @Test("Deinit deletes active temporary WAV file")
+  func deinitDeletesActiveTempWav() async throws {
+    let tempRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("MLSVoiceSenderTests-\(UUID().uuidString.lowercased())", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let store = SensitiveTempFileStore(baseTemporaryDirectory: tempRoot)
+    let session = StubMLSVoiceRecordingSession()
+    let recorder = StubMLSVoiceRecorder()
+    var recordedURL: URL?
+
+    do {
+      let sender = MLSVoiceSender(
+        audioSession: session,
+        requestPermission: { true },
+        makeRecorder: { url, _ in
+          recordedURL = url
+          try Data("RIFF0000WAVEdata0000".utf8).write(to: url)
+          return recorder
+        },
+        tempFileStore: store
+      )
+      sender.startRecording()
+      let owner = await session.nextRequest()
+      session.succeed(owner)
+      for _ in 0..<100 where recorder.recordCount == 0 {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let wavURL = try #require(recordedURL)
+      #expect(FileManager.default.fileExists(atPath: wavURL.path))
+    }
+
+    let wavURL = try #require(recordedURL)
+    #expect(!FileManager.default.fileExists(atPath: wavURL.path))
+  }
 }
 
 @MainActor

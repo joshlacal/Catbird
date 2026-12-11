@@ -20,6 +20,7 @@ NAMES = {"Petrel", "PetrelCatbird", "CatbirdMLSCore"}
 LOCAL_PACKAGES = {
     "catbirddependencies": Path("Packages/CatbirdDependencies"),
     "catbirdmacros": Path("Packages/CatbirdMacros"),
+    "catbirdshared": Path("Packages/CatbirdShared"),
 }
 
 

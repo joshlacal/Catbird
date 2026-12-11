@@ -1,12 +1,14 @@
 import Foundation
+import Intents
+import OSLog
 
 /// How much of an account's on-device data a purge erases.
 enum AccountLocalDataPurgeScope: Sendable {
-  /// Caches the app can fetch again: the MLS image cache and the chat contact
-  /// profiles cached for notification names. Used when a session ended on its
-  /// own (a failed or revoked token refresh) and another account signs in: the
-  /// ended account stays listed and can sign back in, so data only this device
-  /// holds must survive.
+  /// Caches the app can fetch again: the MLS image cache, chat contact profiles
+  /// cached for notification names, cached chat notification avatars, and Siri
+  /// interaction donations. Used when a session ended on its own (a failed or
+  /// revoked token refresh) and another account signs in: the ended account stays
+  /// listed and can sign back in, so data only this device holds must survive.
   case rebuildableCachesOnly
   /// Everything in `rebuildableCachesOnly` plus Ask Catbird conversation
   /// history, which exists only on this device. Used when the user signs out,
@@ -20,18 +22,82 @@ enum AccountLocalDataPurgeScope: Sendable {
 /// signed-in accounts keep their data. Add new per-account stores here, under
 /// the scope that matches whether the network can rebuild them.
 enum AccountLocalDataPurger {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "AccountLocalDataPurger")
+
   static func purge(
     accountDID: String,
     scope: AccountLocalDataPurgeScope,
     copilotHistory: CopilotHistoryStore = .shared,
     profileCache: ProfileCacheDatabase = .shared,
-    imageCache: MLSImageCache = .shared
+    imageCache: MLSImageCache = .shared,
+    chatAvatars: ChatAvatarStore = .shared,
+    deleteSiriInteractions: @Sendable (String) async -> Void = Self.defaultDeleteSiriInteractions
   ) async {
     guard !accountDID.isEmpty else { return }
     await imageCache.purge(for: accountDID)
     await profileCache.clear(accountDID: accountDID)
+    await chatAvatars.clear(accountDID: accountDID)
+    if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
+      await deleteSiriInteractions(accountDidHash)
+    }
     if scope == .allLocalData {
       await copilotHistory.clear(accountDID: accountDID)
+    }
+  }
+
+  static func defaultDeleteSiriInteractions(accountDidHash: String) async {
+    do {
+      try await INInteraction.delete(with: accountDidHash)
+    } catch {
+      logger.debug("Could not delete Siri interactions for departed account: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+}
+
+/// One-time upgrade cleanup for builds predating account-scoped avatar caching and grouped Siri
+/// donations: removes legacy unscoped files in `<AppGroup>/chat-avatars/` and clears pre-migration
+/// ungrouped `INInteraction` records once.
+enum ChatAvatarPrivacyMigration {
+  static let completedDefaultsKey = "chatAvatarScopedCacheAndSiriMigrationV1"
+  private static let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarPrivacyMigration")
+
+  static func runInBackground() {
+    Task.detached(priority: .utility) {
+      await runIfNeeded()
+    }
+  }
+
+  static func runIfNeeded(
+    container: URL? = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: MLSAccountPreferenceKeys.appGroupSuiteName),
+    defaults: UserDefaults = UserDefaults(suiteName: MLSAccountPreferenceKeys.appGroupSuiteName) ?? .standard,
+    deleteAllInteractions: @Sendable () async throws -> Void = { try await INInteraction.deleteAll() }
+  ) async {
+    guard !defaults.bool(forKey: completedDefaultsKey) else { return }
+
+    var legacyRemoved = true
+    if let container {
+      let legacyDir = ChatAvatarFiles.legacyDirectory(in: container)
+      if FileManager.default.fileExists(atPath: legacyDir.path) {
+        do {
+          try FileManager.default.removeItem(at: legacyDir)
+        } catch {
+          legacyRemoved = false
+          logger.error("Failed to remove legacy chat-avatars directory: \(error.localizedDescription, privacy: .public)")
+        }
+      }
+    }
+
+    var interactionsCleared = true
+    do {
+      try await deleteAllInteractions()
+    } catch {
+      interactionsCleared = false
+      logger.error("Failed to clear pre-migration Siri interactions: \(error.localizedDescription, privacy: .public)")
+    }
+
+    if legacyRemoved && interactionsCleared {
+      defaults.set(true, forKey: completedDefaultsKey)
     }
   }
 }

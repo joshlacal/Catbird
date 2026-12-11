@@ -1,3 +1,4 @@
+import CatbirdShared
 import AVFoundation
 #if os(iOS)
 import BackgroundTasks
@@ -275,7 +276,7 @@ enum CatbirdSwiftDataStore {
   ]
 
   static let currentSchemaVersion = 4
-  static let appGroupIdentifier = "group.blue.catbird.shared"
+  static let appGroupIdentifier = AppGroupConstants.suiteName
   static let launchAttemptCountKey = "CatbirdLaunchAttemptCount"
   static let lastLaunchTimeKey = "CatbirdLastLaunchTime"
   static let crashLoopThreshold = 3
@@ -718,21 +719,17 @@ struct CatbirdApp: App {
       UNUserNotificationCenter.current().delegate = self
 
       // BGTask handlers MUST be registered before didFinishLaunchingWithOptions returns
-      if #available(iOS 13.0, *) {
-        BGTaskSchedulerManager.registerIfNeeded()
-        ChatBackgroundRefreshManager.registerIfNeeded()
-        BackgroundCacheRefreshManager.registerIfNeeded()
-      }
+      BGTaskSchedulerManager.registerIfNeeded()
+      ChatBackgroundRefreshManager.registerIfNeeded()
+      BackgroundCacheRefreshManager.registerIfNeeded()
 
       // Request widget updates and submit BGTask schedules after initial launch settles
       // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
-        if #available(iOS 13.0, *) {
-          BGTaskSchedulerManager.schedule()
-          ChatBackgroundRefreshManager.schedule()
-          BackgroundCacheRefreshManager.schedule()
-        }
+        BGTaskSchedulerManager.schedule()
+        ChatBackgroundRefreshManager.schedule()
+        BackgroundCacheRefreshManager.schedule()
         guard AppStateManager.shared.lifecycle.appState != nil else { return }
         WidgetCenter.shared.reloadAllTimelines()
         logger.info("🔄 Requested widget refresh at app launch")
@@ -990,6 +987,14 @@ struct CatbirdApp: App {
     // Removes the plaintext encrypted-chat drafts older builds left in the App Group defaults,
     // and Keychain drafts that expired unclaimed.
     ChatDraftHandoff.sweepStoredDraftsInBackground()
+    // Sweeps orphaned sensitive temporary voice recordings, chat exports, and legacy artifacts
+    // left behind after a crash or previous build.
+    SensitiveTempFileStore.purgeAllInBackground()
+    // One-time cleanup of legacy unscoped chat-avatars files and pre-migration ungrouped Siri donations.
+    ChatAvatarPrivacyMigration.runInBackground()
+    // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
+    // backup exclusion + file protection on the image cache root.
+    MLSImageCache.migrateLegacyCacheInBackground()
     logger.info("🚀 CatbirdApp initializing")
 
     // Bridge Petrel logs into Sentry (Sentry is initialized in AppDelegate)
@@ -1085,13 +1090,11 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
   @MainActor
   private func registerBackgroundTasks() async {
     #if os(iOS)
-    if #available(iOS 13.0, *) {
-      logger.debug("📋 Registering background tasks")
-      BGTaskSchedulerManager.registerIfNeeded()
-      ChatBackgroundRefreshManager.registerIfNeeded()
-      BackgroundCacheRefreshManager.registerIfNeeded()
-      logger.debug("✅ Background tasks registered")
-    }
+    logger.debug("📋 Registering background tasks")
+    BGTaskSchedulerManager.registerIfNeeded()
+    ChatBackgroundRefreshManager.registerIfNeeded()
+    BackgroundCacheRefreshManager.registerIfNeeded()
+    logger.debug("✅ Background tasks registered")
     #endif
   }
 
@@ -1134,7 +1137,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
             .platformAgeProtected(.generalContent)
             .frame(minWidth: 520, minHeight: 420)
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()
@@ -1166,7 +1169,7 @@ NavigationFontConfig.applyEarlyNavigationBarAppearance()
           SceneNavigationHost(appState: appState, appStateManager: appStateManager, context: context) {
             MacOSSettingsView()
           }
-          .applyTheme(appState.themeManager)
+          .applyTheme(appState.themeManager, appSettings: appState.appSettings)
           .fontManager(appState.fontManager)
           .toastContainer(using: appState.toastManager)
           .macOSThemedWindowSurface()
@@ -1756,6 +1759,13 @@ private extension CatbirdApp {
         logger.info("Rust CatbirdMlsClient checkpointed WAL and closed SQLite handle before suspension")
       } else if newPhase == .active && oldPhase != .active {
         await resumeMLSAfterReturningToForeground(transitionToken: sceneTransitionToken)
+        if let activeAppState = appStateManager.lifecycle.appState,
+           activeAppState.networkMonitor.isConnected,
+           ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) {
+          Task { @MainActor in
+            await ComposerOutbox.shared.processAll(appState: activeAppState)
+          }
+        }
       }
 
       if newPhase == .background {
@@ -1768,10 +1778,9 @@ private extension CatbirdApp {
         }
         #if os(iOS)
         if !otherScenesActive {
-          if #available(iOS 13.0, *) {
-            ChatBackgroundRefreshManager.schedule()
-            BackgroundCacheRefreshManager.schedule()
-          }
+          ChatBackgroundRefreshManager.schedule()
+          BackgroundCacheRefreshManager.schedule()
+          BGTaskSchedulerManager.schedule()
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }
         #endif
@@ -1869,7 +1878,7 @@ private extension CatbirdApp {
     }
 
     Task { @MainActor in
-      let defaults = UserDefaults(suiteName: "group.blue.catbird.shared")
+      let defaults = UserDefaults(suiteName: AppGroupConstants.suiteName)
       if let appLanguage = defaults?.string(forKey: "appLanguage") {
         AppLanguageManager.shared.applySavedLanguageAtLaunch(appLanguage)
         logger.info("Applied saved language preference: \(appLanguage)")
@@ -1888,18 +1897,20 @@ private extension CatbirdApp {
     let starterPackFlowID = scene.starterPackFlowID
     scene.clearPendingLaunchURL()
     handleSceneURL(url, in: scene)
-    // Only the window that owns this onboarding flow may finalize its pending context.
-    if appState.onboardingManager.hasCompletedWelcome(for: appState.userDID),
-       let pending = StarterPackOnboardingManager.shared.pendingContext,
+    // Only the window that owns this onboarding flow may finalize and display status for its pending context.
+    if let starterPackFlowID {
+      context.ownedStarterPackFlowID = starterPackFlowID
+    }
+    if let pending = StarterPackOnboardingManager.shared.pendingContext,
        pending.flowID == starterPackFlowID,
+       appState.onboardingManager.hasCompletedWelcome(for: appState.userDID)
+         || pending.entryIntent == .existingAccountLogin,
        let client = appState.atProtoClient {
-      Task {
-        _ = try? await StarterPackOnboardingManager.shared.finalizeStarterPackOnboarding(
-          client: client,
-          appState: appState,
-          context: pending
-        )
-      }
+      StarterPackOnboardingManager.shared.startCoordinatedFinalization(
+        client: client,
+        appState: appState,
+        context: pending
+      )
     }
   }
 
@@ -3173,7 +3184,7 @@ private extension CatbirdApp {
     let fixtureContainer: URL? = nil
     #endif
     guard let containerURL = fixtureContainer
-      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared") else {
+      ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName) else {
       e2eLogger.error("[E2E] Cannot access app group container")
       return
     }

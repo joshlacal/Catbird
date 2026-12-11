@@ -234,16 +234,91 @@ enum MLSDirectChatStart {
     )
   }
 
+  @MainActor
   private static func lookupLocalExistingDirectConversationID(
     coordinator: MLSClientCoordinator,
     recipientDID: String
   ) async -> String? {
+    let currentUserDID = coordinator.accountDid
     let requests = (try? await coordinator.listRequests()) ?? []
+    if let requestMatch = findExistingDirectConversationID(
+      recipientDID: recipientDID,
+      currentUserDID: currentUserDID,
+      requests: requests,
+      conversations: []
+    ) {
+      return requestMatch
+    }
+
     let rows = (try? await coordinator.listConversations(limit: 200)) ?? []
-    var candidates: [DirectConversationCandidate] = []
-    candidates.reserveCapacity(rows.count)
+    return await lookupExistingDirectConversationID(
+      recipientDID: recipientDID,
+      currentUserDID: currentUserDID,
+      requests: requests,
+      rows: rows,
+      memberCache: coordinator.memberCache,
+      fetchMembersBatch: { uncachedIDs in
+        await coordinator.listMembersBatch(conversationIds: uncachedIDs)
+      }
+    )
+  }
+
+  /// Resolves an existing direct conversation ID for `recipientDID` using `memberCache`
+  /// first and batch-fetching any uncached rows concurrently.
+  @MainActor
+  static func lookupExistingDirectConversationID(
+    recipientDID: String,
+    currentUserDID: String,
+    requests: [CatbirdMLSCore.RequestRow],
+    rows: [MLSConversationRow],
+    memberCache: MLSConversationMemberCache,
+    fetchMembersBatch: ([String]) async -> [String: [String]]
+  ) async -> String? {
+    if let requestMatch = findExistingDirectConversationID(
+      recipientDID: recipientDID,
+      currentUserDID: currentUserDID,
+      requests: requests,
+      conversations: []
+    ) {
+      return requestMatch
+    }
+
+    memberCache.resetIfNeeded(for: currentUserDID)
+    guard !rows.isEmpty, !Task.isCancelled else { return nil }
+
+    var uncachedRows: [MLSConversationRow] = []
     for row in rows {
-      let members = (try? await coordinator.listMembers(conversationId: row.conversationId)) ?? []
+      let version = MLSConversationMemberCache.MemberVersion(row: row)
+      if memberCache.members(for: row.conversationId, version: version) == nil {
+        uncachedRows.append(row)
+      }
+    }
+
+    if !uncachedRows.isEmpty {
+      guard !Task.isCancelled else { return nil }
+      let fetched = await fetchMembersBatch(uncachedRows.map(\.conversationId))
+      guard !Task.isCancelled else { return nil }
+      for row in uncachedRows {
+        if let members = fetched[row.conversationId], !members.isEmpty {
+          memberCache.setMembers(
+            members,
+            for: row.conversationId,
+            version: MLSConversationMemberCache.MemberVersion(row: row)
+          )
+        }
+      }
+    }
+
+    let indexedConvoIDs = memberCache.conversationIDs(forPeerDID: recipientDID)
+    guard !indexedConvoIDs.isEmpty else { return nil }
+
+    var candidates: [DirectConversationCandidate] = []
+    candidates.reserveCapacity(indexedConvoIDs.count)
+    for row in rows where indexedConvoIDs.contains(row.conversationId) {
+      let version = MLSConversationMemberCache.MemberVersion(row: row)
+      guard let members = memberCache.members(for: row.conversationId, version: version) else {
+        continue
+      }
       candidates.append(
         DirectConversationCandidate(
           conversationID: row.conversationId,
@@ -253,7 +328,7 @@ enum MLSDirectChatStart {
         )
       )
     }
-    let currentUserDID = await coordinator.accountDid
+
     return findExistingDirectConversationID(
       recipientDID: recipientDID,
       currentUserDID: currentUserDID,

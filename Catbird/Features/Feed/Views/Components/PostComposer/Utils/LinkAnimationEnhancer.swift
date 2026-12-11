@@ -9,7 +9,6 @@ import SwiftUI
 import Foundation
 import os
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkAnimationEnhancer {
     private static let logger = Logger(subsystem: "blue.catbird", category: "LinkAnimation")
     
@@ -77,7 +76,10 @@ struct LinkAnimationEnhancer {
             )
             
             // Animate to final state
-            withAnimation(linkCreationAnimation) {
+            Motion.withAnimation(
+                linkCreationAnimation,
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 linkStates[linkId]?.opacity = 1.0
                 linkStates[linkId]?.scale = 1.0
                 linkStates[linkId]?.glowIntensity = 0.3
@@ -85,7 +87,10 @@ struct LinkAnimationEnhancer {
             
             // Remove glow after delay
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                withAnimation(Animation.easeOut(duration: 0.4)) {
+                Motion.withAnimation(
+                    Animation.easeOut(duration: 0.4),
+                    reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+                ) {
                     self.linkStates[linkId]?.glowIntensity = 0.0
                     self.linkStates[linkId]?.isCreating = false
                 }
@@ -99,14 +104,20 @@ struct LinkAnimationEnhancer {
             
             linkStates[linkId]?.isBeingEdited = true
             
-            withAnimation(linkEditAnimation) {
+            Motion.withAnimation(
+                linkEditAnimation,
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 linkStates[linkId]?.glowIntensity = 0.5
                 linkStates[linkId]?.scale = 1.05
             }
         }
         
         func finishLinkEdit(linkId: UUID) {
-            withAnimation(linkEditAnimation) {
+            Motion.withAnimation(
+                linkEditAnimation,
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 linkStates[linkId]?.glowIntensity = 0.0
                 linkStates[linkId]?.scale = 1.0
                 linkStates[linkId]?.isBeingEdited = false
@@ -118,7 +129,10 @@ struct LinkAnimationEnhancer {
         func animateLinkRemoval(linkId: UUID, completion: @escaping () -> Void) {
             logger.debug("Starting link removal animation for: \(linkId)")
             
-            withAnimation(linkRemovalAnimation) {
+            Motion.withAnimation(
+                linkRemovalAnimation,
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 linkStates[linkId]?.opacity = 0.0
                 linkStates[linkId]?.scale = 0.9
             }
@@ -132,7 +146,10 @@ struct LinkAnimationEnhancer {
         // MARK: - Highlight Animation
         
         func animateLinkHighlight(linkId: UUID, highlighted: Bool) {
-            withAnimation(Animation.easeInOut(duration: 0.15)) {
+            Motion.withAnimation(
+                Animation.easeInOut(duration: 0.15),
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 linkStates[linkId]?.isHighlighted = highlighted
                 linkStates[linkId]?.glowIntensity = highlighted ? 0.2 : 0.0
             }
@@ -148,7 +165,10 @@ struct LinkAnimationEnhancer {
             backgroundBlur = 0.0
             
             // Animate to final state
-            withAnimation(linkCreationAnimation) {
+            Motion.withAnimation(
+                linkCreationAnimation,
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 dialogScale = 1.0
                 dialogOpacity = 1.0
                 backgroundBlur = 1.0
@@ -162,7 +182,10 @@ struct LinkAnimationEnhancer {
         func animateDialogDismissal(completion: @escaping () -> Void) {
             isDialogAnimating = true
             
-            withAnimation(Animation.easeIn(duration: 0.25)) {
+            Motion.withAnimation(
+                Animation.easeIn(duration: 0.25),
+                reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled
+            ) {
                 dialogScale = 0.95
                 dialogOpacity = 0.0
                 backgroundBlur = 0.0
@@ -192,7 +215,6 @@ struct LinkAnimationEnhancer {
 
 // MARK: - Animated Link Text Modifier
 
-@available(iOS 16.0, macOS 13.0, *)
 struct AnimatedLinkModifier: ViewModifier {
     let linkId: UUID
     let visualState: LinkAnimationEnhancer.LinkVisualState
@@ -228,7 +250,6 @@ struct AnimatedLinkModifier: ViewModifier {
 
 // MARK: - Link Creation Dialog Animation Container
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkCreationDialogContainer<Content: View>: View {
     @State private var animationManager = LinkAnimationEnhancer.LinkAnimationStateManager()
     @Environment(\.dismiss) private var dismiss
@@ -281,15 +302,20 @@ struct LinkCreationDialogContainer<Content: View>: View {
 
 // MARK: - Link Preview Animation
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkPreviewAnimator: View {
     let url: URL
     let isLoading: Bool
     let hasImage: Bool
-    
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var imageScale: Double = 0.8
     @State private var textOpacity: Double = 0.0
     @State private var loadingRotation: Double = 0.0
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
     
     var body: some View {
         HStack(spacing: 12) {
@@ -319,8 +345,8 @@ struct LinkPreviewAnimator: View {
                         .scaleEffect(imageScale)
                 }
             }
-            .animation(LinkAnimationEnhancer.linkPreviewAnimation, value: isLoading)
-            .animation(LinkAnimationEnhancer.linkPreviewAnimation, value: hasImage)
+            .catbirdAnimation(LinkAnimationEnhancer.linkPreviewAnimation, value: isLoading)
+            .catbirdAnimation(LinkAnimationEnhancer.linkPreviewAnimation, value: hasImage)
             
             // Link details
             VStack(alignment: .leading, spacing: 4) {
@@ -339,14 +365,21 @@ struct LinkPreviewAnimator: View {
             Spacer()
         }
         .onAppear {
-            withAnimation(LinkAnimationEnhancer.linkPreviewAnimation.delay(0.1)) {
+            Motion.withAnimation(
+                LinkAnimationEnhancer.linkPreviewAnimation.delay(0.1),
+                reduceMotion: effectiveReduceMotion
+            ) {
                 imageScale = 1.0
                 textOpacity = 1.0
             }
         }
         .onReceive(Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()) { _ in
             if isLoading {
-                withAnimation(.linear(duration: 0.5).repeatForever(autoreverses: false)) {
+                Motion.withAnimation(
+                    .linear(duration: 0.5).repeatForever(autoreverses: false),
+                    reduceMotion: effectiveReduceMotion,
+                    reducedFallback: nil
+                ) {
                     loadingRotation += 360
                 }
             }
@@ -356,14 +389,19 @@ struct LinkPreviewAnimator: View {
 
 // MARK: - Context Menu Animation
 
-@available(iOS 16.0, macOS 13.0, *)
 struct AnimatedContextMenu<Content: View>: View {
     let content: Content
     let actions: [LinkContextMenuAction]
-    
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isPresented = false
     @State private var scale: Double = 1.0
     @State private var opacity: Double = 1.0
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
     
     init(
         actions: [LinkContextMenuAction],
@@ -396,13 +434,14 @@ struct AnimatedContextMenu<Content: View>: View {
     }
     
     private func animateAction(completion: @escaping () -> Void) {
-        withAnimation(LinkAnimationEnhancer.contextMenuAnimation) {
+        let reduceMotion = effectiveReduceMotion
+        Motion.withAnimation(LinkAnimationEnhancer.contextMenuAnimation, reduceMotion: reduceMotion) {
             scale = 0.95
             opacity = 0.8
         }
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            withAnimation(LinkAnimationEnhancer.contextMenuAnimation) {
+            Motion.withAnimation(LinkAnimationEnhancer.contextMenuAnimation, reduceMotion: reduceMotion) {
                 self.scale = 1.0
                 self.opacity = 1.0
             }
@@ -413,7 +452,6 @@ struct AnimatedContextMenu<Content: View>: View {
 
 // MARK: - Link Highlight Animator
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkHighlightAnimator: ViewModifier {
     let isHighlighted: Bool
     let color: Color
@@ -442,8 +480,9 @@ struct LinkHighlightAnimator: ViewModifier {
                             )
                         )
                         .offset(x: animationOffset)
-                        .animation(
+                        .catbirdAnimation(
                             Animation.easeInOut(duration: 1.0).repeatForever(autoreverses: true),
+                            reducedFallback: nil,
                             value: animationOffset
                         )
                 }
@@ -461,7 +500,6 @@ struct LinkHighlightAnimator: ViewModifier {
 // MARK: - Extensions
 
 extension View {
-    @available(iOS 16.0, macOS 13.0, *)
     func animatedLink(
         id: UUID,
         state: LinkAnimationEnhancer.LinkVisualState,
@@ -470,7 +508,6 @@ extension View {
         modifier(AnimatedLinkModifier(linkId: id, visualState: state, isActive: isActive))
     }
     
-    @available(iOS 16.0, macOS 13.0, *)
     func linkHighlight(
         isHighlighted: Bool,
         color: Color = .accentColor

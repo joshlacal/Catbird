@@ -2,6 +2,7 @@ import SwiftUI
 import Foundation
 
 /// Manager for handling motion reduction and animation preferences
+@available(*, deprecated, message: "Use Motion, .catbirdAnimation, .catbirdTransition, and CatbirdAccessibilityPolicy instead.")
 struct MotionManager {
     
     /// Check if motion should be reduced based on user settings
@@ -16,28 +17,29 @@ struct MotionManager {
     
     /// Get appropriate animation for user preferences
     static func animation(for appSettings: AppSettings, default defaultAnimation: Animation = .easeInOut(duration: 0.3)) -> Animation? {
-        if shouldReduceMotion(appSettings: appSettings) {
-            return nil // No animation
-        }
-        return defaultAnimation
+        Motion.resolved(
+            defaultAnimation,
+            reduceMotion: shouldReduceMotion(appSettings: appSettings),
+            reducedFallback: nil
+        )
     }
     
     /// Get appropriate spring animation for user preferences
     static func springAnimation(for appSettings: AppSettings, duration: Double = 0.3, bounce: Double = 0.0) -> Animation? {
-        if shouldReduceMotion(appSettings: appSettings) {
-            return nil // No animation
-        }
-        return .spring(duration: duration, bounce: bounce)
+        Motion.resolved(
+            .spring(duration: duration, bounce: bounce),
+            reduceMotion: shouldReduceMotion(appSettings: appSettings),
+            reducedFallback: nil
+        )
     }
     
     /// Get appropriate transition for user preferences
     static func transition(for appSettings: AppSettings, default defaultTransition: AnyTransition = .opacity) -> AnyTransition {
-        if shouldUseCrossfade(appSettings: appSettings) {
-            return .opacity
-        } else if shouldReduceMotion(appSettings: appSettings) {
-            return .identity // No transition
-        }
-        return defaultTransition
+        Motion.resolvedTransition(
+            defaultTransition,
+            reduceMotion: shouldReduceMotion(appSettings: appSettings),
+            prefersCrossfade: shouldUseCrossfade(appSettings: appSettings)
+        )
     }
     
     /// Execute animation block only if motion is allowed
@@ -46,11 +48,15 @@ struct MotionManager {
         animation: Animation? = .easeInOut(duration: 0.3),
         _ body: () throws -> Result
     ) rethrows -> Result {
-        if shouldReduceMotion(appSettings: appSettings) {
+        guard let animation else {
             return try body()
-        } else {
-            return try SwiftUI.withAnimation(animation, body)
         }
+        return try Motion.withAnimation(
+            animation,
+            reduceMotion: shouldReduceMotion(appSettings: appSettings),
+            reducedFallback: nil,
+            body
+        )
     }
     
     /// Execute spring animation block only if motion is allowed
@@ -60,30 +66,33 @@ struct MotionManager {
         bounce: Double = 0.0,
         _ body: () throws -> Result
     ) rethrows -> Result {
-        if shouldReduceMotion(appSettings: appSettings) {
-            return try body()
-        } else {
-            return try SwiftUI.withAnimation(.spring(duration: duration, bounce: bounce), body)
-        }
+        try Motion.withAnimation(
+            .spring(duration: duration, bounce: bounce),
+            reduceMotion: shouldReduceMotion(appSettings: appSettings),
+            reducedFallback: nil,
+            body
+        )
     }
 }
 
 /// View modifier for applying motion-aware animations
+@available(*, deprecated, message: "Use .catbirdAnimation(_:reducedFallback:value:) instead.")
 struct MotionAwareAnimation<V: Equatable>: ViewModifier {
     let appSettings: AppSettings
     let animation: Animation
     let value: V
     
     func body(content: Content) -> some View {
-        if MotionManager.shouldReduceMotion(appSettings: appSettings) {
-            content
-        } else {
-            content.animation(animation, value: value)
-        }
+        content.catbirdAnimation(
+            animation,
+            reducedFallback: nil,
+            value: value
+        )
     }
 }
 
 /// View modifier for applying motion-aware transitions
+@available(*, deprecated, message: "Use .catbirdTransition(_:) instead.")
 struct MotionAwareTransition: ViewModifier {
     let appSettings: AppSettings
     let transition: AnyTransition
@@ -96,6 +105,7 @@ struct MotionAwareTransition: ViewModifier {
 /// Extensions for easier usage
 extension View {
     /// Apply animation only if motion reduction is disabled
+    @available(*, deprecated, message: "Use .catbirdAnimation(_:reducedFallback:value:) instead.")
     func motionAwareAnimation<V: Equatable>(
         _ animation: Animation,
         value: V,
@@ -105,6 +115,7 @@ extension View {
     }
     
     /// Apply transition based on motion preferences
+    @available(*, deprecated, message: "Use .catbirdTransition(_:) instead.")
     func motionAwareTransition(
         _ transition: AnyTransition,
         appSettings: AppSettings

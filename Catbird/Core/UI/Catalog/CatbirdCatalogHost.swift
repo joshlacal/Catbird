@@ -289,16 +289,14 @@ private struct CatalogTraitOverrideBridge: UIViewControllerRepresentable {
   final class TraitBridgeController: UIViewController {
     func apply(config: CatbirdCatalogLaunchConfig) {
       guard let target = parent else { return }
-      if #available(iOS 17.0, *) {
-        if let scheme = config.preferredColorScheme {
-          target.traitOverrides.userInterfaceStyle = scheme == .dark ? .dark : .light
-        } else {
-          target.traitOverrides.remove(UITraitUserInterfaceStyle.self)
-        }
-        target.traitOverrides.accessibilityContrast = config.increaseContrast ? .high : .normal
-        target.traitOverrides.legibilityWeight = config.boldText ? .bold : .regular
-        target.traitOverrides.preferredContentSizeCategory = config.uiContentSizeCategory
+      if let scheme = config.preferredColorScheme {
+        target.traitOverrides.userInterfaceStyle = scheme == .dark ? .dark : .light
+      } else {
+        target.traitOverrides.remove(UITraitUserInterfaceStyle.self)
       }
+      target.traitOverrides.accessibilityContrast = config.increaseContrast ? .high : .normal
+      target.traitOverrides.legibilityWeight = config.boldText ? .bold : .regular
+      target.traitOverrides.preferredContentSizeCategory = config.uiContentSizeCategory
     }
   }
 }

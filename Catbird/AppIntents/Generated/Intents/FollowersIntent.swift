@@ -2,9 +2,9 @@
 // Source: app.bsky.graph.getFollowers
 import Foundation
 import AppIntents
+import CatbirdSharedIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct FollowersIntent: AppIntent {
     static let title: LocalizedStringResource = "Followers"
     static let description = IntentDescription("Get the accounts following a Bluesky account.")

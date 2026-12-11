@@ -68,7 +68,6 @@ struct InlineComposerConfig {
   var smartReply: ChatSmartReplyConversation?
 }
 
-@available(iOS 16.0, *)
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   let dataSource: DataSource
   @Binding var navigationPath: NavigationPath
@@ -110,7 +109,6 @@ struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
   }
 }
 
-@available(iOS 16.0, *)
 private struct ChatCollectionViewRepresentable<DataSource: UnifiedChatDataSource>: UIViewControllerRepresentable {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState

@@ -18,7 +18,6 @@ import UIKit
 import AppKit
 #endif
 
-@available(iOS 16.0, macOS 13.0, *)
 final class OptimizedAudioWaveformProcessor {
   private let logger = Logger(subsystem: "blue.catbird", category: "OptimizedWaveformProcessor")
   

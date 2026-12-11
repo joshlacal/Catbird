@@ -1,7 +1,9 @@
+import OSLog
 import SwiftUI
 import SwiftData
 
 struct DataBackupSettingsView: View {
+  private static let logger = Logger(subsystem: "blue.catbird", category: "DataBackupSettings")
   @Environment(AppState.self) private var appState
   @Environment(\.modelContext) private var modelContext
   @Environment(\.catbirdTheme) private var theme
@@ -235,9 +237,15 @@ struct DataBackupSettingsView: View {
           backupRecords = records.sorted { $0.createdDate > $1.createdDate }
         }
       } catch {
+        Self.logger.error("Failed to load backups: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
-          errorMessage = String(localized: "Failed to load backups: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-          showError = true
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "load your backups", comment: "Action phrase when loading backup records fails")
+          ) {
+            errorMessage = message
+            showError = true
+          }
         }
       }
     }
@@ -262,8 +270,14 @@ struct DataBackupSettingsView: View {
         config = newConfig
       }
     } catch {
-      errorMessage = String(localized: "Failed to load backup settings: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-      showError = true
+      Self.logger.error("Failed to load backup settings: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "load backup settings", comment: "Action phrase when loading backup settings fails")
+      ) {
+        errorMessage = message
+        showError = true
+      }
     }
   }
 
@@ -271,8 +285,14 @@ struct DataBackupSettingsView: View {
     do {
       try modelContext.save()
     } catch {
-      errorMessage = String(localized: "Failed to save settings: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-      showError = true
+      Self.logger.error("Failed to save backup settings: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "save backup settings", comment: "Action phrase when saving backup settings fails")
+      ) {
+        errorMessage = message
+        showError = true
+      }
     }
   }
 
@@ -296,10 +316,16 @@ struct DataBackupSettingsView: View {
           loadData()
         }
       } catch {
+        Self.logger.error("Manual backup failed: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
           isBackingUp = false
-          errorMessage = String(localized: "Backup failed: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-          showError = true
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "create this backup", comment: "Action phrase when creating a manual backup fails")
+          ) {
+            errorMessage = message
+            showError = true
+          }
         }
       }
     }
@@ -315,9 +341,15 @@ struct DataBackupSettingsView: View {
           loadData()
         }
       } catch {
+        Self.logger.error("Backup verification failed: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
-          errorMessage = String(localized: "Verification failed: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-          showError = true
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "verify this backup", comment: "Action phrase when verifying backup integrity fails")
+          ) {
+            errorMessage = message
+            showError = true
+          }
         }
       }
     }
@@ -341,9 +373,15 @@ struct DataBackupSettingsView: View {
           backupRecords.remove(atOffsets: offsets)
         }
       } catch {
+        Self.logger.error("Failed to delete backup: \(error.localizedDescription, privacy: .public)")
         await MainActor.run {
-          errorMessage = String(localized: "Failed to delete backup: \(error.localizedDescription)", comment: "Error alert message — variable is the underlying error description.")
-          showError = true
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "delete this backup", comment: "Action phrase when deleting a backup fails")
+          ) {
+            errorMessage = message
+            showError = true
+          }
         }
       }
     }

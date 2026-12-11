@@ -567,7 +567,7 @@ struct NewConversationView: View {
       Color.black.opacity(0.4)
         .ignoresSafeArea()
 
-      VStack(spacing: DesignTokens.Spacing.lg) {
+      VStack(spacing: Space.lg) {
         ZStack {
           Circle()
             .fill((isBlueskyGroup ? Color.accentColor : Color.green).opacity(0.2))
@@ -578,7 +578,7 @@ struct NewConversationView: View {
             .symbolEffect(.pulse)
         }
 
-        VStack(spacing: DesignTokens.Spacing.sm) {
+        VStack(spacing: Space.sm) {
           Group {
             if isBlueskyGroup {
               Text("Creating Group Chat")
@@ -590,7 +590,7 @@ struct NewConversationView: View {
           .fontWeight(.semibold)
           .foregroundColor(.white)
           Text(creationProgress)
-            .designCallout()
+            .appFont(AppTextRole.callout)
             .foregroundColor(.white.opacity(0.8))
             .multilineTextAlignment(.center)
         }
@@ -601,7 +601,7 @@ struct NewConversationView: View {
       }
       .padding(32)
       .background(.ultraThinMaterial)
-      .cornerRadius(DesignTokens.Size.radiusLG)
+      .catbirdClip(.md)
       .shadow(radius: 20)
     }
   }

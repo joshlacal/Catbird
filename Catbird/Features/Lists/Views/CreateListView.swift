@@ -114,8 +114,13 @@ final class CreateListViewModel {
       
     } catch {
       logger.error("Failed to create list: \(error.localizedDescription)")
-      errorMessage = error.localizedDescription
-      showingError = true
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "create this list", comment: "Action phrase when creating a list fails")
+      ) {
+        errorMessage = message
+        showingError = true
+      }
       isCreating = false
       return nil
     }

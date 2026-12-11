@@ -16,7 +16,6 @@ import os
 // Need to import PlatformSystem for cross-platform notifications
 // The notifications should come from the PlatformApplication struct there
 
-@available(iOS 18.0, *)
 @MainActor
 final class AdaptiveFrameRateManager {
     static let shared = AdaptiveFrameRateManager()
@@ -296,7 +295,6 @@ final class AdaptiveFrameRateManager {
 // MARK: - Battery Performance Monitor
 
 #if os(iOS)
-@available(iOS 18.0, *)
 private class BatteryPerformanceMonitor {
     private let logger = Logger(subsystem: "blue.catbird", category: "BatteryMonitor")
     
@@ -331,7 +329,6 @@ private class BatteryPerformanceMonitor {
 
 // MARK: - Extensions
 
-@available(iOS 18.0, *)
 extension CAFrameRateRange {
     /// Create a frame rate range with validation
     static func validated(minimum: Float, maximum: Float, preferred: Float) -> CAFrameRateRange {

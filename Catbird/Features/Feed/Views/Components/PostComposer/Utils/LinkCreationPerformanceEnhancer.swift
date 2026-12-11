@@ -7,7 +7,6 @@
 
 import SwiftUI
 
-@available(iOS 16.0, macOS 13.0, *)
 enum LinkCreationPerformanceEnhancer {
     /// Optimized animation configuration for link creation
     static let linkCreationAnimation = SwiftUI.Animation.interactiveSpring(

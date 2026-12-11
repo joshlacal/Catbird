@@ -50,7 +50,7 @@ public struct DetectedQueryLanguagesAdmonition: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: 6) {
         Image(systemName: "character.bubble")
           .appFont(AppTextRole.subheadline)
@@ -79,16 +79,16 @@ public struct DetectedQueryLanguagesAdmonition: View {
         .padding(.vertical, 2)
       }
     }
-    .padding(DesignTokens.Spacing.md)
+    .padding(Space.sm)
     .background(
-      RoundedRectangle(cornerRadius: DesignTokens.Size.radiusMD, style: .continuous)
+      Radius.sm.shape
         .fill(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
     )
     .overlay(
-      RoundedRectangle(cornerRadius: DesignTokens.Size.radiusMD, style: .continuous)
+      Radius.sm.shape
         .stroke(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme), lineWidth: 0.5)
     )
     .padding(.horizontal)
-    .padding(.vertical, DesignTokens.Spacing.xs)
+    .padding(.vertical, Space.xs)
   }
 }

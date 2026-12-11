@@ -1,5 +1,6 @@
-import Testing
+import CryptoKit
 import Foundation
+import Testing
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -110,5 +111,65 @@ struct MLSImageCacheIsolationTests {
 
     #expect(await cache.get(blobId: blobID, userDID: userA) == nil)
     #expect(await cache.get(blobId: blobID, userDID: userB) != nil)
+  }
+
+  @Test("Moving an encrypted cache file across account directories fails authentication and deletes the file")
+  func testTransplantedFileAcrossAccountsFailsAuthentication() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("MLSImageCacheIsolation-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let keychain = InMemoryImageCacheKeychainBackend()
+    let cache = MLSImageCache(baseCacheDir: tempDir, keychainBackend: keychain)
+    let userA = "did:plc:transplantalice0000001"
+    let userB = "did:plc:transplantbob000000002"
+    let blobID = "blob-cross-account"
+    let dataA = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 0x11, count: 64)
+    let dataB = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 0x22, count: 64)
+
+    #expect(await cache.put(blobId: blobID, userDID: userA, imageData: dataA))
+    #expect(await cache.put(blobId: "other-blob", userDID: userB, imageData: dataB))
+
+    let hashedName = SHA256.hash(data: Data(blobID.utf8)).map { String(format: "%02x", $0) }.joined()
+    let fileA = tempDir
+      .appendingPathComponent("did_plc_transplantalice0000001", isDirectory: true)
+      .appendingPathComponent(hashedName)
+    let transplantedFileB = tempDir
+      .appendingPathComponent("did_plc_transplantbob000000002", isDirectory: true)
+      .appendingPathComponent(hashedName)
+
+    let ciphertextA = try Data(contentsOf: fileA)
+    try ciphertextA.write(to: transplantedFileB, options: [.atomic])
+
+    // Reading transplanted ciphertext under user B must fail authentication, delete the file, and return nil
+    #expect(await cache.getOriginalData(blobId: blobID, userDID: userB) == nil)
+    #expect(!FileManager.default.fileExists(atPath: transplantedFileB.path))
+
+    // User A's own cached entry remains intact
+    #expect(await cache.getOriginalData(blobId: blobID, userDID: userA) == dataA)
+  }
+
+  @Test("Purging one account deletes only that account's Keychain key")
+  func testPurgeDestroysOnlyTargetAccountKey() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("MLSImageCacheKeyIsolation-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let keychain = InMemoryImageCacheKeychainBackend()
+    let cache = MLSImageCache(baseCacheDir: tempDir, keychainBackend: keychain)
+    let userA = "did:plc:keyisoalice00000000001"
+    let userB = "did:plc:keyisobob0000000000002"
+    let blobID = "blob-key-iso"
+    let payload = Data(repeating: 0x42, count: 128)
+
+    #expect(await cache.put(blobId: blobID, userDID: userA, imageData: payload))
+    #expect(await cache.put(blobId: blobID, userDID: userB, imageData: payload))
+
+    await cache.purge(for: userA)
+
+    #expect(keychain.entry(forAccount: MLSImageCache.keyAccountIdentifier(for: userA)) == nil)
+    #expect(keychain.entry(forAccount: MLSImageCache.keyAccountIdentifier(for: userB)) != nil)
+    #expect(await cache.getOriginalData(blobId: blobID, userDID: userA) == nil)
+    #expect(await cache.getOriginalData(blobId: blobID, userDID: userB) == payload)
   }
 }

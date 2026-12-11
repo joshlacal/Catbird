@@ -104,17 +104,27 @@ actor GatewayCircleTransport: CircleTransport {
   func capabilities() async throws -> CircleCapability {
     // The AppView's global switch says nothing about this account's PDS.
     // listSpaces is an authenticated, read-only PDS query; an empty list is valid.
+    let spaceType = try NSID(nsidString: CircleConfiguration.spaceType)
+    async let pdsCheck: Void = Self.verifyPDSSpacesSupport(client: client, spaceType: spaceType)
+    async let appViewCapabilities = Self.fetchAppViewCapabilities()
+
+    try await pdsCheck
+    return try await appViewCapabilities
+  }
+
+  private static func verifyPDSSpacesSupport(client: ATProtoClient, spaceType: NSID) async throws {
     do {
       let (status, output) = try await client.com.atproto.space.listSpaces(
-        input: ComAtprotoSpaceListSpaces.Parameters(
-          spaceType: try NSID(nsidString: CircleConfiguration.spaceType), limit: 1
-        )
+        input: ComAtprotoSpaceListSpaces.Parameters(spaceType: spaceType, limit: 1)
       )
       guard status == 200, output != nil else { throw CircleError.invalidResponse }
     } catch {
-      if Self.isUnsupportedSpacesError(error) { throw CircleError.unsupportedPDS }
+      if isUnsupportedSpacesError(error) { throw CircleError.unsupportedPDS }
       throw error
     }
+  }
+
+  private static func fetchAppViewCapabilities() async throws -> CircleCapability {
     let endpoint = CircleConfiguration.appViewBaseURL
       .appendingPathComponent("xrpc/blue.catbird.circle.getCapabilities")
     let data: Data
@@ -786,17 +796,28 @@ actor CircleService {
   /// so a result whose request started before that retirement stays rejected.
   private var retirementEpochs: [SpaceRef: UInt64] = [:]
   private var lifecycleEpoch: UInt64 = 0
-  /// `supportsEncryptedPosts` from the last successful `capabilities()`, so
-  /// the composer's picker gate does not fetch per Circle. Cleared by a key
-  /// refresh so Refresh re-asks the service.
-  private var encryptedPostsSupported: Bool?
+  private struct CachedCapability {
+    let value: CircleCapability
+    let fetchedAt: ContinuousClock.Instant
+  }
+
+  static let defaultCapabilityCacheTTL: Duration = .seconds(300)
+
+  private let capabilityCacheTTL: Duration
+  /// TTL-bounded cache of the last compatible `CircleCapability` response.
+  /// Cleared on `forceRefresh: true` and `refreshEncryptionKeys(circle:)`.
+  private var cachedCapability: CachedCapability?
+  /// Coalesces concurrent `capabilities()` probes into a single transport request.
+  private var inFlightCapabilities: (generation: UInt64, task: Task<CircleCapability, any Error>)?
+  private var capabilityGeneration: UInt64 = 0
 
   init(
     transport: any CircleTransport,
     keyManager: CircleKeyManager? = nil,
     crypto: (any CircleCrypto)? = nil,
     accountDID: DID? = nil,
-    mailboxEnrolled: (@Sendable () async throws -> Bool)? = nil
+    mailboxEnrolled: (@Sendable () async throws -> Bool)? = nil,
+    capabilityCacheTTL: Duration = defaultCapabilityCacheTTL
   ) {
     self.transport = transport
     self.fixedKeyManager = keyManager
@@ -808,17 +829,23 @@ actor CircleService {
       self.fixedSealing = nil
     }
     self.encryption = nil
+    self.capabilityCacheTTL = capabilityCacheTTL
   }
 
   /// Production: the encryption context is resolved per call, so a service
   /// created before the MLS client was ready still seals once it is.
-  init(transport: any CircleTransport, encryption: @escaping @Sendable () async -> CircleEncryptionContext?) {
+  init(
+    transport: any CircleTransport,
+    capabilityCacheTTL: Duration = defaultCapabilityCacheTTL,
+    encryption: @escaping @Sendable () async -> CircleEncryptionContext?
+  ) {
     self.transport = transport
     self.fixedKeyManager = nil
     self.fixedSealing = nil
     self.fixedCrypto = nil
     self.fixedMailboxEnrolled = nil
     self.encryption = encryption
+    self.capabilityCacheTTL = capabilityCacheTTL
   }
 
   private func requireKeyManager() async throws -> CircleKeyManager {
@@ -868,20 +895,20 @@ actor CircleService {
   /// The key read is local (no key fetch); a plaintext Circle is always ready.
   func canPostEncrypted(circle: CircleSummary) async -> Bool {
     guard circle.isEncrypted else { return true }
-    let supported: Bool
-    if let encryptedPostsSupported {
-      supported = encryptedPostsSupported
-    } else {
-      supported = (try? await capabilities())?.supportsEncryptedPosts ?? false
+    guard let capability = try? await capabilities(),
+          capability.isCompatible,
+          capability.supportsEncryptedPosts,
+          let manager = try? await requireKeyManager()
+    else {
+      return false
     }
-    guard supported, let manager = try? await requireKeyManager() else { return false }
     return ((try? await manager.currentKey(circle: circle)) ?? nil) != nil
   }
 
   /// The picker's Refresh: one key refresh for `circle`, then the gate again.
   func refreshEncryptionKeys(circle: CircleSummary) async -> Bool {
     guard circle.isEncrypted else { return true }
-    encryptedPostsSupported = nil
+    invalidateCachedCapabilities()
     if let manager = try? await requireKeyManager() {
       _ = try? await manager.refreshKeys(circle: circle)
     }
@@ -946,13 +973,51 @@ actor CircleService {
     return (CirclePostSealer(crypto: context.crypto, keys: context.keyManager), context.accountDID)
   }
 
-  func capabilities() async throws -> CircleCapability {
-    let result = try await transport.capabilities()
-    guard result.protocolRevision == CircleConfiguration.protocolRevision else {
-      throw CircleError.protocolRevisionMismatch
+  private func invalidateCachedCapabilities() {
+    capabilityGeneration &+= 1
+    cachedCapability = nil
+    inFlightCapabilities = nil
+  }
+
+  func capabilities(forceRefresh: Bool = false) async throws -> CircleCapability {
+    if forceRefresh {
+      invalidateCachedCapabilities()
+    } else {
+      if let cached = cachedCapability,
+         ContinuousClock.now - cached.fetchedAt < capabilityCacheTTL {
+        return cached.value
+      }
+      if let existing = inFlightCapabilities {
+        return try await existing.task.value
+      }
     }
-    encryptedPostsSupported = result.isCompatible && result.supportsEncryptedPosts
-    return result
+
+    let requestGeneration = capabilityGeneration
+    let transport = self.transport
+    let task = Task<CircleCapability, any Error> {
+      let result = try await transport.capabilities()
+      guard result.protocolRevision == CircleConfiguration.protocolRevision else {
+        throw CircleError.protocolRevisionMismatch
+      }
+      return result
+    }
+    inFlightCapabilities = (generation: requestGeneration, task: task)
+
+    do {
+      let result = try await task.value
+      if inFlightCapabilities?.generation == requestGeneration {
+        inFlightCapabilities = nil
+      }
+      if capabilityGeneration == requestGeneration, result.isCompatible {
+        cachedCapability = CachedCapability(value: result, fetchedAt: ContinuousClock.now)
+      }
+      return result
+    } catch {
+      if inFlightCapabilities?.generation == requestGeneration {
+        inFlightCapabilities = nil
+      }
+      throw error
+    }
   }
 
   func retireSpace(_ space: SpaceRef) {

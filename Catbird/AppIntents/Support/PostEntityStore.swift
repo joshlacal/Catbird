@@ -15,7 +15,6 @@ import Foundation
 import OSLog
 import Petrel
 
-@available(iOS 18.0, *)
 actor PostEntityStore {
   static let shared = PostEntityStore()
 

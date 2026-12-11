@@ -61,7 +61,6 @@ public final class VideoPlaybackPositionProvider: @unchecked Sendable {
 
 // MARK: - Main Player View
 
-@available(iOS 17.0, *)
 struct ModernVideoPlayerView: View {
   private static let positionObserverQueue = DispatchQueue(
     label: "blue.catbird.video.position-observer",
@@ -89,9 +88,6 @@ struct ModernVideoPlayerView: View {
 
   // For iOS 18+ transitions
   @Namespace private var videoTransitionNamespace
-
-  // For iOS 17 transition effect
-  @State private var playerScale: CGFloat = 1.0
 
   // Improved tap gesture tracking
   @GestureState private var isTapped = false
@@ -259,21 +255,11 @@ struct ModernVideoPlayerView: View {
         VideoCoordinator.shared.setFullscreenActive(isFullscreen, for: model.id)
       }
 
-    if #available(iOS 18.0, *) {
-      finalView
-        .onScrollVisibilityChange(threshold: 0.5) { visible in
-          isVisible = visible
-          handleVisibilityChange(visible)
-        }
-    } else {
-      finalView
-        .background(
-          VisibilityDetector(visibilityThreshold: 0.5) { isVisible in
-            self.isVisible = isVisible
-            handleVisibilityChange(isVisible)
-          }
-        )
-    }
+    finalView
+      .onScrollVisibilityChange(threshold: 0.5) { visible in
+        isVisible = visible
+        handleVisibilityChange(visible)
+      }
   }
 
   // MARK: - View Components
@@ -293,18 +279,11 @@ struct ModernVideoPlayerView: View {
       // The layer is transparent until its first frame, so the poster shows instead of black.
       .background { videoPoster }
 
-      if #available(iOS 18.0, *) {
-        playerView
-          .matchedTransitionSource(id: model.id, in: videoTransitionNamespace) { source in
-            source
-              .clipShape(embedCornerRadius.shape)
-          }
-      } else {
-        playerView
-          .catbirdClip(embedCornerRadius)
-          .scaleEffect(playerScale)
-          .animation(.spring(), value: playerScale)
-      }
+      playerView
+        .matchedTransitionSource(id: model.id, in: videoTransitionNamespace) { source in
+          source
+            .clipShape(embedCornerRadius.shape)
+        }
 
     } else if loadFailed {
       ZStack {
@@ -421,12 +400,8 @@ struct ModernVideoPlayerView: View {
   private func fullscreenPlayerView(player: AVPlayer) -> some View {
     let fullscreenView = FullscreenVideoPlayerView(originalPlayer: player, model: model)
     #if os(iOS)
-    if #available(iOS 18.0, *) {
-      fullscreenView
-        .navigationTransition(.zoom(sourceID: model.id, in: videoTransitionNamespace))
-    } else {
-      fullscreenView
-    }
+    fullscreenView
+      .navigationTransition(.zoom(sourceID: model.id, in: videoTransitionNamespace))
     #else
     fullscreenView
     #endif
@@ -459,18 +434,7 @@ struct ModernVideoPlayerView: View {
     if !model.isPlaying && (model.type.isGif || !appState.appSettings.autoplayVideos) {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     } else if case .hlsStream = model.type {
-      if #available(iOS 18.0, *) {
-        showFullscreen = true
-      } else {
-        // Animate scale before showing fullscreen on older OS
-        withAnimation(.easeInOut(duration: 0.2)) {
-          playerScale = 0.95
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-          playerScale = 1.0
-          showFullscreen = true
-        }
-      }
+      showFullscreen = true
     }
   }
 
@@ -711,22 +675,5 @@ struct MuteButton: View {
   private func toggleMute() {
     // Muted now means the user is asking to unmute.
     VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
-  }
-}
-
-/// Visibility detector for iOS 17 compatibility
-@available(iOS 17.0, *)
-struct VisibilityDetector: View {
-  let visibilityThreshold: Double
-  let onVisibilityChange: (Bool) -> Void
-
-  var body: some View {
-    Color.clear
-      .onAppear {
-        onVisibilityChange(true)
-      }
-      .onDisappear {
-        onVisibilityChange(false)
-      }
   }
 }

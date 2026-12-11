@@ -391,4 +391,279 @@ struct CircleMediaLoaderTests {
     )
     #expect(mediaViewWithoutAuthor == nil)
   }
+
+  @Test("Concurrent image requests for the same key coalesce into a single media fetch")
+  func concurrentImageLoadsDeduplicateInFlightRequests() async throws {
+    let transport = MockCircleTransport()
+    let (startedStream, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (releaseStream, releaseContinuation) = AsyncStream.makeStream(of: Void.self)
+    await transport.setOnMedia {
+      startedContinuation.yield()
+      for await _ in releaseStream { break }
+    }
+
+    let loader = CircleMediaLoader(service: CircleService(transport: transport))
+    let cid = CID.fromDAGCBOR(Data("cid-dedup".utf8))
+
+    let first = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: cid,
+        targetBucket: 360
+      )
+    }
+    for await _ in startedStream { break }
+
+    let second = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: cid,
+        targetBucket: 360
+      )
+    }
+    while await loader.inFlightWaiterCount < 2 {
+      await Task.yield()
+    }
+
+    releaseContinuation.yield()
+    releaseContinuation.finish()
+
+    let img1 = try await first.value
+    let img2 = try await second.value
+    #expect(img1.size.width > 0)
+    #expect(img2.size.width > 0)
+    #expect(await transport.mediaCallCount == 1)
+  }
+
+  @Test("Cancelling one caller does not cancel a shared in-flight load for remaining waiters")
+  func cancellingOneWaiterDoesNotCancelSharedLoad() async throws {
+    let transport = MockCircleTransport()
+    let (startedStream, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (releaseStream, releaseContinuation) = AsyncStream.makeStream(of: Void.self)
+    await transport.setOnMedia {
+      startedContinuation.yield()
+      for await _ in releaseStream { break }
+    }
+
+    let loader = CircleMediaLoader(service: CircleService(transport: transport))
+    let cid = CID.fromDAGCBOR(Data("cid-shared-cancel".utf8))
+
+    let first = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: cid,
+        targetBucket: 360
+      )
+    }
+    for await _ in startedStream { break }
+
+    let second = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: cid,
+        targetBucket: 360
+      )
+    }
+    while await loader.inFlightWaiterCount < 2 {
+      await Task.yield()
+    }
+
+    first.cancel()
+    while await loader.inFlightWaiterCount > 1 {
+      await Task.yield()
+    }
+
+    releaseContinuation.yield()
+    releaseContinuation.finish()
+
+    await #expect(throws: CancellationError.self) {
+      _ = try await first.value
+    }
+    let secondImage = try await second.value
+    #expect(secondImage.size.width > 0)
+    #expect(await transport.mediaCallCount == 1)
+  }
+
+  @Test("Cache hits and registeredKey reads do not block while another image is decoding")
+  func cacheHitsAndRegisteredKeyDoNotBlockDuringActiveDecode() async throws {
+    let gate = DecodeTestGate()
+    defer { gate.resumeDecode() }
+
+    let transport = MockCircleTransport()
+    let loader = CircleMediaLoader(
+      service: CircleService(transport: transport),
+      imageDecoder: { data, bucket in
+        gate.pauseIfArmed()
+        return try CircleMediaLoader.decodeImage(from: data, targetBucket: bucket)
+      }
+    )
+
+    let cachedCID = CID.fromDAGCBOR(Data("cid-prewarmed".utf8))
+    let slowCID = CID.fromDAGCBOR(Data("cid-slow-decode".utf8))
+    let keyCID = CID.fromDAGCBOR(Data("cid-registered-key".utf8))
+
+    // Pre-warm cache and register a media key before arming the decode pause.
+    let prewarmed = try await loader.image(
+      accountDID: "did:plc:alice",
+      space: CircleTestFixtures.familyURI,
+      authorDID: CircleTestFixtures.alice,
+      cid: cachedCID,
+      targetBucket: 360
+    )
+    #expect(prewarmed.size.width > 0)
+
+    let expectedKey = CircleMediaKeyRef(
+      cid: keyCID,
+      key: Data(repeating: 0xAA, count: 32),
+      iv: Data(repeating: 0xBB, count: 16),
+      sha256: String(repeating: "0", count: 64),
+      mimeType: "image/png",
+      alt: nil,
+      width: 1,
+      height: 1
+    )
+    await loader.registerKeys(
+      [expectedKey],
+      accountDID: "did:plc:alice",
+      space: CircleTestFixtures.familyURI,
+      authorDID: CircleTestFixtures.alice
+    )
+
+    gate.arm()
+    let slowLoad = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: slowCID,
+        targetBucket: 360
+      )
+    }
+    await gate.waitUntilDecodeStarted()
+
+    // While slowCID is blocked inside the decode worker, actor-isolated cache hits
+    // and registeredKey lookups must complete without waiting for the decode to finish.
+    let cacheHit = try await loader.image(
+      accountDID: "did:plc:alice",
+      space: CircleTestFixtures.familyURI,
+      authorDID: CircleTestFixtures.alice,
+      cid: cachedCID,
+      targetBucket: 360
+    )
+    #expect(cacheHit.size.width > 0)
+
+    let resolvedKey = await loader.registeredKey(
+      accountDID: "did:plc:alice",
+      space: CircleTestFixtures.familyURI,
+      authorDID: CircleTestFixtures.alice,
+      cid: keyCID
+    )
+    #expect(resolvedKey?.cid == expectedKey.cid)
+    #expect(resolvedKey?.key == expectedKey.key)
+
+    gate.resumeDecode()
+    let decodedSlow = try await slowLoad.value
+    #expect(decodedSlow.size.width > 0)
+    #expect(await transport.mediaCallCount == 2)
+  }
+
+  @Test("Purge cancels matching in-flight media loads")
+  func purgeCancelsInFlightLoads() async throws {
+    let transport = MockCircleTransport()
+    let (startedStream, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let cancelledFlag = LockedFlag()
+
+    await transport.setOnMedia {
+      startedContinuation.yield()
+      do {
+        try await Task.sleep(for: .seconds(10))
+      } catch is CancellationError {
+        cancelledFlag.set()
+      } catch {}
+    }
+
+    let loader = CircleMediaLoader(service: CircleService(transport: transport))
+    let cid = CID.fromDAGCBOR(Data("cid-purge-cancel".utf8))
+
+    let loadTask = Task {
+      try await loader.image(
+        accountDID: "did:plc:alice",
+        space: CircleTestFixtures.familyURI,
+        authorDID: CircleTestFixtures.alice,
+        cid: cid,
+        targetBucket: 360
+      )
+    }
+    for await _ in startedStream { break }
+
+    await loader.purge(accountDID: "did:plc:alice", space: CircleTestFixtures.familyURI)
+
+    await #expect(throws: CancellationError.self) {
+      _ = try await loadTask.value
+    }
+    #expect(cancelledFlag.isSet)
+  }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+
+  var isSet: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+
+  func set() {
+    lock.lock()
+    value = true
+    lock.unlock()
+  }
+}
+
+private final class DecodeTestGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var armed = false
+  private let allowFinish = DispatchSemaphore(value: 0)
+  private let startedStream: AsyncStream<Void>
+  private let startedContinuation: AsyncStream<Void>.Continuation
+
+  init() {
+    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+    self.startedStream = stream
+    self.startedContinuation = continuation
+  }
+
+  func arm() {
+    lock.lock()
+    armed = true
+    lock.unlock()
+  }
+
+  func pauseIfArmed() {
+    let shouldPause: Bool
+    lock.lock()
+    shouldPause = armed
+    lock.unlock()
+    guard shouldPause else { return }
+    startedContinuation.yield()
+    allowFinish.wait()
+  }
+
+  func waitUntilDecodeStarted() async {
+    for await _ in startedStream { break }
+  }
+
+  func resumeDecode() {
+    allowFinish.signal()
+  }
 }

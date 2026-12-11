@@ -14,7 +14,6 @@ import Foundation
 import OSLog
 import Petrel
 
-@available(iOS 18.0, *)
 actor SpotlightEntityDonator {
   static let shared: SpotlightEntityDonator = {
     let donator = SpotlightEntityDonator()

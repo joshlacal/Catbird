@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 
 enum CapturedMedia {
@@ -31,7 +32,7 @@ struct CapturedVideoStore: Sendable {
 
   static func applicationStore() throws -> CapturedVideoStore {
     guard let container = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.blue.catbird.shared"
+      forSecurityApplicationGroupIdentifier: AppGroupConstants.suiteName
     ) else {
       throw StoreError.applicationGroupUnavailable
     }

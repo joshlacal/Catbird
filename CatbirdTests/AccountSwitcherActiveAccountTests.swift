@@ -103,4 +103,53 @@ struct AccountSwitcherActiveAccountTests {
     #expect(Set(manager.availableAccounts.map(\.did)) == [accountA, accountB])
     #expect(manager.availableAccounts.allSatisfy { !$0.isActive })
   }
+
+  @Test("AccountViewModel trims displayName and omits whitespace-only values")
+  func displayNameNormalization() throws {
+    let cachedRows = AccountSwitcherView.AccountViewModel.rows(
+      from: [
+        AuthenticationManager.AccountInfo(
+          did: accountA,
+          handle: "alice.test",
+          cachedDisplayName: "  Alice  "
+        ),
+        AuthenticationManager.AccountInfo(
+          did: accountB,
+          handle: "bob.test",
+          cachedDisplayName: "   \n\t  "
+        ),
+        AuthenticationManager.AccountInfo(
+          did: accountC,
+          handle: "carol.test",
+          cachedDisplayName: nil
+        ),
+      ],
+      activeDID: accountA
+    )
+
+    #expect(cachedRows.first { $0.did == accountA }?.displayName == "Alice")
+    #expect(cachedRows.first { $0.did == accountB }?.displayName == nil)
+    #expect(cachedRows.first { $0.did == accountC }?.displayName == nil)
+
+    let freshProfile = try AppBskyActorDefs.ProfileViewDetailed(
+      did: DID(didString: accountA),
+      handle: Handle(handleString: "alice.test"),
+      displayName: "   "
+    )
+    let trimmedProfile = try AppBskyActorDefs.ProfileViewDetailed(
+      did: DID(didString: accountB),
+      handle: Handle(handleString: "bob.test"),
+      displayName: "  Bob  "
+    )
+
+    let profileRows = AccountSwitcherView.AccountViewModel.rows(
+      from: [info(accountA, handle: "alice.test"), info(accountB, handle: "bob.test")],
+      activeDID: accountA,
+      profiles: [accountA: freshProfile, accountB: trimmedProfile],
+      previous: cachedRows
+    )
+
+    #expect(profileRows.first { $0.did == accountA }?.displayName == nil)
+    #expect(profileRows.first { $0.did == accountB }?.displayName == "Bob")
+  }
 }
