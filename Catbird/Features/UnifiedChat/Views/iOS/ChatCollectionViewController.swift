@@ -9,7 +9,6 @@ import UIKit
 import Petrel
 #endif
 
-@available(iOS 16.0, *)
 final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIViewController,
   UICollectionViewDelegateFlowLayout,
   UICollectionViewDataSourcePrefetching {
@@ -1609,8 +1608,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     let host = UIHostingController(rootView: viewer)
     host.modalPresentationStyle = .fullScreen
     host.overrideUserInterfaceStyle = .dark
-    if #available(iOS 18.0, *),
-       !UIAccessibility.isReduceMotionEnabled,
+    if !UIAccessibility.isReduceMotionEnabled,
        let zoomSource = request.zoomSource,
        zoomSource.sourceView(forIndex: 0) != nil {
       let thumbnailSize = request.thumbnail.size
@@ -1925,13 +1923,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 }
 
 #if DEBUG
-@available(iOS 16.0, *)
 extension ChatCollectionViewController: ChatMessageContextMenuFixtureReporting {}
 #endif
 
 // MARK: - Typing Indicator View
 
-@available(iOS 16.0, *)
 private struct TypingIndicatorView: View {
   let avatarURL: URL?
   @Environment(\.displayScale) private var displayScale

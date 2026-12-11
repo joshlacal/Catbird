@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct DiscoverFeedsIntent: AppIntent {
     static let title: LocalizedStringResource = "Discover Feeds"
     static let description = IntentDescription("Browse or search popular Bluesky custom feeds.")

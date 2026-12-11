@@ -23,7 +23,6 @@ enum ComposeDraftStasher {
   }
 }
 
-@available(iOS 18.0, *)
 struct ComposePostIntent: AppIntent {
   static var title: LocalizedStringResource = LocalizedStringResource(
     "Draft Post",

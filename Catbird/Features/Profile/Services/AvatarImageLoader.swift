@@ -336,14 +336,9 @@ final class AvatarImageLoader {
       ])
 
       // Set placeholder image
-      if #available(macOS 11.0, *) {
-        let placeholder = NSImage(
-          systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
-        imageView.image = placeholder
-      } else {
-        // Fallback for older macOS versions
-        imageView.image = NSImage(named: "person.crop.circle.fill")
-      }
+      let placeholder = NSImage(
+        systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
+      imageView.image = placeholder
 
       return imageView
     }
@@ -352,13 +347,8 @@ final class AvatarImageLoader {
       context.coordinator.loadTask?.cancel()
       nsView.layer?.cornerRadius = size / 2
 
-      let placeholder: NSImage?
-      if #available(macOS 11.0, *) {
-        placeholder = NSImage(
-          systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
-      } else {
-        placeholder = NSImage(named: "person.crop.circle.fill")
-      }
+      let placeholder = NSImage(
+        systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
 
       // Reset to placeholder if no DID and no direct URL
       guard did != nil || avatarURL != nil else {

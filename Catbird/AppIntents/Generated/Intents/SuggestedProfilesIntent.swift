@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct SuggestedProfilesIntent: AppIntent {
     static let title: LocalizedStringResource = "Suggested Profiles"
     static let description = IntentDescription("Get a list of suggested Bluesky profiles to follow.")

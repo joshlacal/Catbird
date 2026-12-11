@@ -355,7 +355,6 @@ func backupPasskeyPresentationAnchor() -> ASPresentationAnchor? {
   #endif
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class SystemBackupPasskeyAuthDriver: BackupPasskeyAuthDriver {
   private let anchor: ASPresentationAnchor
@@ -384,7 +383,6 @@ final class SystemBackupPasskeyAuthDriver: BackupPasskeyAuthDriver {
   }
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class LabyrinthPasskeyRegistrar: NSObject,
   ASAuthorizationControllerDelegate,
@@ -477,7 +475,6 @@ final class LabyrinthPasskeyRegistrar: NSObject,
   }
 }
 
-@available(iOS 18.0, macOS 15.0, *)
 @MainActor
 final class LabyrinthPasskeyAsserter: NSObject,
   ASAuthorizationControllerDelegate,

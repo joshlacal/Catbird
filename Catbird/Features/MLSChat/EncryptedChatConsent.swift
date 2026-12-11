@@ -2,23 +2,47 @@ import AuthenticationServices
 import SwiftUI
 
 extension WebAuthenticationSession {
+  enum CatbirdOAuthCallbackRoute: Sendable {
+    case oauthCallback
+    case permissionCallback
+
+    var path: String {
+      switch self {
+      case .oauthCallback:
+        return "/oauth/callback"
+      case .permissionCallback:
+        return "/oauth/permission-callback"
+      }
+    }
+
+    var callback: Callback {
+      .https(host: "catbird.blue", path: path)
+    }
+  }
+
+  /// Runs a Catbird gateway OAuth or permission flow using the universal-link HTTPS callback.
+  @MainActor
+  func authenticateCatbird(
+    using authURL: URL,
+    callbackRoute: CatbirdOAuthCallbackRoute,
+    preferredBrowserSession: BrowserSession = .shared
+  ) async throws -> URL {
+    try await authenticate(
+      using: authURL,
+      callback: callbackRoute.callback,
+      preferredBrowserSession: preferredBrowserSession,
+      additionalHeaderFields: [:]
+    )
+  }
+
   /// Shows the account server's encrypted-chat permission page and returns the URL it
   /// finished on. Used by every screen that offers Allow Access.
   @MainActor
   func presentEncryptedChatConsent(_ authURL: URL) async throws -> URL {
-    if #available(iOS 17.4, macOS 14.4, *) {
-      return try await authenticate(
-        using: authURL,
-        callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-        preferredBrowserSession: .shared,
-        additionalHeaderFields: [:]
-      )
-    } else {
-      return try await authenticate(
-        using: authURL,
-        callbackURLScheme: "catbird",
-        preferredBrowserSession: .shared
-      )
-    }
+    try await authenticateCatbird(
+      using: authURL,
+      callbackRoute: .permissionCallback,
+      preferredBrowserSession: .shared
+    )
   }
 }

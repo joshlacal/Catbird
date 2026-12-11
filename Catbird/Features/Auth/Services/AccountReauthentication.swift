@@ -124,20 +124,11 @@ enum AccountReauthentication {
   ) async throws -> URL {
     try await withThrowingTaskGroup(of: URL.self) { group in
       group.addTask { @MainActor in
-        if #available(iOS 17.4, macOS 14.4, *) {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-            preferredBrowserSession: .shared,
-            additionalHeaderFields: [:]
-          )
-        } else {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callbackURLScheme: "catbird",
-            preferredBrowserSession: .shared
-          )
-        }
+        try await webAuthenticationSession.authenticateCatbird(
+          using: authURL,
+          callbackRoute: .oauthCallback,
+          preferredBrowserSession: .shared
+        )
       }
       group.addTask {
         try await Task.sleep(for: timeout)

@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct ProfileEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Profile"
     static var defaultQuery = ProfileEntityQuery()
@@ -73,7 +72,6 @@ struct ProfileEntity: AppEntity {
 
 }
 
-@available(iOS 18.0, *)
 struct ProfileEntityQuery: EntityQuery, EntityStringQuery {
     @IntentParameterDependency<BlockProfileIntent>(\.$account)
     private var blockIntent
@@ -145,5 +143,4 @@ extension ProfileEntity: SyncableEntity {}
 
 
 
-@available(iOS 18.0, *)
 extension ProfileEntity: IndexedEntity {}

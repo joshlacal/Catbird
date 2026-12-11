@@ -594,20 +594,11 @@ struct CirclesFeedView: View {
     // If already granted, ensureGatewayPermission returns immediately without prompting.
     do {
       try await appStateManager.authentication.ensureGatewayPermission(.circleSpaces) { authURL in
-        if #available(iOS 17.4, macOS 14.4, *) {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-            preferredBrowserSession: .shared,
-            additionalHeaderFields: [:]
-          )
-        } else {
-          return try await webAuthenticationSession.authenticate(
-            using: authURL,
-            callbackURLScheme: "catbird",
-            preferredBrowserSession: .shared
-          )
-        }
+        try await webAuthenticationSession.authenticateCatbird(
+          using: authURL,
+          callbackRoute: .permissionCallback,
+          preferredBrowserSession: .shared
+        )
       }
     } catch is CancellationError {
       // User dismissed the consent sheet; leave retryable and do not mark as failure

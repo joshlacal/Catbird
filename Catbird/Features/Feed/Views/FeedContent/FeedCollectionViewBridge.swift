@@ -15,7 +15,6 @@ import os
 
 #if os(iOS)
 /// SwiftUI wrapper for the integrated feed collection view controller
-@available(iOS 16.0, *)
 struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
@@ -72,7 +71,6 @@ struct FeedCollectionViewIntegrated: UIViewControllerRepresentable {
 
 #else
 /// macOS stub for FeedCollectionViewIntegrated
-@available(macOS 13.0, *)
 struct FeedCollectionViewIntegrated: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme
@@ -100,11 +98,10 @@ struct FeedControllerConfiguration {
     /// Whether UIUpdateLink optimizations are available (iOS 18+ native, not Mac Catalyst)
     static var hasUIUpdateLinkSupport: Bool {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        if #available(iOS 18.0, *) {
-            return true
-        }
-        #endif
+        return true
+        #else
         return false
+        #endif
     }
 }
 
@@ -114,7 +111,6 @@ struct FeedControllerConfiguration {
 // MARK: - Drop-in Replacement
 
 /// Drop-in replacement for existing FeedCollectionView usage
-@available(iOS 16.0, *)
 struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
@@ -147,7 +143,6 @@ struct FeedCollectionViewWrapper: View {
 // MARK: - macOS Implementation
 
 /// macOS implementation using native SwiftUI List with themed canvas and menu-bar refresh support.
-@available(macOS 13.0, *)
 struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
@@ -291,7 +286,6 @@ struct FeedCollectionViewWrapper: View {
 
 #if os(iOS)
 /// Legacy fallback - uses the integrated controller for all iOS versions
-@available(iOS 16.0, *)
 struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Bindable var stateManager: FeedStateManager
@@ -320,7 +314,6 @@ struct FeedCollectionViewLegacy: UIViewControllerRepresentable {
 }
 #else
 /// macOS stub for FeedCollectionViewLegacy
-@available(macOS 13.0, *)
 struct FeedCollectionViewLegacy: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) private var theme

@@ -272,39 +272,37 @@ struct AccountSecuritySettingsView: View {
                 .settingsControl(.init(rawValue: "account.appLock"))
                 if changingAppLock { ProgressView("Updating app unlock…") }
             }
-            if #available(iOS 18.0, macOS 13.0, *) {
-                let localDeviceId = appState.resolvedMLSDeviceID()
-                HStack(spacing: Space.xs) {
-                    Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
-                        .appFont(AppTextRole.subheadline.weight(.medium))
-                    CatbirdBadge("This Device", tone: .accent)
-                    if signOutPreflight.approvalState?.isPending == true {
-                        CatbirdBadge("Waiting for Approval", tone: .warning)
-                    }
-                    Spacer()
+            let localDeviceId = appState.resolvedMLSDeviceID()
+            HStack(spacing: Space.xs) {
+                Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
+                    .appFont(AppTextRole.subheadline.weight(.medium))
+                CatbirdBadge("This Device", tone: .accent)
+                if signOutPreflight.approvalState?.isPending == true {
+                    CatbirdBadge("Waiting for Approval", tone: .warning)
                 }
-                .contextMenu {
-                    Button("Copy Device ID", systemImage: "doc.on.doc") {
-                        PlatformApplication.copyToClipboard(localDeviceId)
-                    }
-                }
-                NavigationLink(destination: DeviceManagementView()) {
-                    Label("Devices", systemImage: "ipad.landscape.and.iphone")
-                }
-                .settingsControl(.init(rawValue: "account.mlsDevices"))
-
-                NavigationLink(
-                    destination: LabyrinthSettingsAndRestoreView(
-                        coordinator: appState.mlsCoordinator,
-                        currentDeviceId: localDeviceId
-                    )
-                    .id(appState.mlsCoordinator?.accountDidHash)
-                ) {
-                    Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
-                }
-                .accessibilityIdentifier("settings.encryptedChatBackups")
-                .settingsControl(.init(rawValue: "account.labyrinthBackup"))
+                Spacer()
             }
+            .contextMenu {
+                Button("Copy Device ID", systemImage: "doc.on.doc") {
+                    PlatformApplication.copyToClipboard(localDeviceId)
+                }
+            }
+            NavigationLink(destination: DeviceManagementView()) {
+                Label("Devices", systemImage: "ipad.landscape.and.iphone")
+            }
+            .settingsControl(.init(rawValue: "account.mlsDevices"))
+
+            NavigationLink(
+                destination: LabyrinthSettingsAndRestoreView(
+                    coordinator: appState.mlsCoordinator,
+                    currentDeviceId: localDeviceId
+                )
+                .id(appState.mlsCoordinator?.accountDidHash)
+            ) {
+                Label("Chat Backup & Recovery", systemImage: "key.icloud.fill")
+            }
+            .accessibilityIdentifier("settings.encryptedChatBackups")
+            .settingsControl(.init(rawValue: "account.labyrinthBackup"))
         } header: {
             Text("Security")
         } footer: {
@@ -418,20 +416,11 @@ struct AccountSecuritySettingsView: View {
         let expectedDID = appState.userDID
         let expectedRevision = AppStateManager.shared.settingsAccountContextRevision
         try await appStateManager.authentication.ensureGatewayPermission(permission) { authURL in
-            if #available(iOS 17.4, macOS 14.4, *) {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callback: .https(host: "catbird.blue", path: "/oauth/permission-callback"),
-                    preferredBrowserSession: .shared,
-                    additionalHeaderFields: [:]
-                )
-            } else {
-                return try await webAuthenticationSession.authenticate(
-                    using: authURL,
-                    callbackURLScheme: "catbird",
-                    preferredBrowserSession: .shared
-                )
-            }
+            try await webAuthenticationSession.authenticateCatbird(
+                using: authURL,
+                callbackRoute: .permissionCallback,
+                preferredBrowserSession: .shared
+            )
         }
         guard appState.userDID == expectedDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else {
             throw GatewayPermissionError.stateChanged

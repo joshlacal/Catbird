@@ -1625,10 +1625,6 @@ final class BackupHubViewModel {
       )
       return nil
     }
-    guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
-      return nil
-    }
     guard let anchor = backupPasskeyPresentationAnchor() else {
       errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
       return nil
@@ -1687,10 +1683,6 @@ final class BackupHubViewModel {
 
   func restoreWithPasskey(appState: AppState?) async -> String? {
     guard let coordinator else { return nil }
-    guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
-      return nil
-    }
     guard let anchor = backupPasskeyPresentationAnchor() else {
       errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
       return nil

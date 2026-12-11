@@ -10,7 +10,6 @@ import SwiftUI
 /// Full-featured macOS chat view that merges Bluesky DMs and MLS encrypted
 /// conversations into a clean two-pane HSplitView inside the main detail area
 /// (avoiding nested NavigationSplitView chrome conflicts).
-@available(macOS 13.0, *)
 struct MacOSChatContentView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState

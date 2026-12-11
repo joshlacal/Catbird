@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct RepostPostIntent: AppIntent {
     static let title: LocalizedStringResource = "Repost"
     static let description = IntentDescription("Repost a Bluesky post to your followers.")

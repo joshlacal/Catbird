@@ -13,7 +13,6 @@ import Petrel
 // MARK: - Link Creation Delegate Extension
 // LinkCreationDelegate protocol defined in EnhancedRichTextEditor.swift
 
-@available(iOS 16.0, macOS 13.0, *)
 extension LinkCreationDelegate {
     func requestLinkEdit(for linkFacet: RichTextFacetUtils.LinkFacet) {
         // Default implementation - can be overridden
@@ -25,7 +24,6 @@ extension LinkCreationDelegate {
 
 // MARK: - Enhanced Link Creation Integration
 
-@available(iOS 16.0, macOS 13.0, *)
 extension PostComposerViewModel: LinkCreationDelegate {
     
     // MARK: - Link Creation Request Handling
@@ -268,7 +266,6 @@ struct LinkContextMenuAction {
 
 // MARK: - Link Creation State Manager
 
-@available(iOS 16.0, macOS 13.0, *)
 @MainActor
 @Observable
 final class LinkCreationStateManager {

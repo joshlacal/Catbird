@@ -348,16 +348,7 @@ final class FeedWidgetDataProvider {
     Task { @MainActor [weak self] in
       defer { self?.isQueryingConfigurations = false }
       do {
-        let widgets: [WidgetInfo]
-        if #available(iOS 18.0, macOS 15.0, *) {
-          widgets = try await WidgetCenter.shared.currentConfigurations()
-        } else {
-          widgets = try await withCheckedThrowingContinuation { continuation in
-            WidgetCenter.shared.getCurrentConfigurations { result in
-              continuation.resume(with: result)
-            }
-          }
-        }
+        let widgets = try await WidgetCenter.shared.currentConfigurations()
         let feedWidgets = widgets.filter {
           $0.kind == "CatbirdFeedWidget" || $0.kind == "CatbirdFeedRectangular"
         }

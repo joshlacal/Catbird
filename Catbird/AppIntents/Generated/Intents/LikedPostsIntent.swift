@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct LikedPostsIntent: AppIntent {
     static let title: LocalizedStringResource = "Liked Posts"
     static let description = IntentDescription("Get the posts liked by a Bluesky account.")

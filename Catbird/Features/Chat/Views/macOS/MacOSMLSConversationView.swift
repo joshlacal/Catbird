@@ -28,7 +28,6 @@ struct MacOSMLSConversationView: View {
   }
 }
 
-@available(macOS 13.0, *)
 struct MacOSMLSOrdinaryConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext

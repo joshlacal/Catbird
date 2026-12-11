@@ -198,7 +198,7 @@ public struct TrendingVideosSection: View {
 
   private func openVideoFeed(startingAt post: AppBskyFeedDefs.PostView?) {
     #if os(iOS)
-    if #available(iOS 18.0, macOS 15.0, *), !reduceMotion, let onNavigateVideo {
+    if !reduceMotion, let onNavigateVideo {
       let source = VideoFeedZoomSource(
         sectionID: videoTransitionSectionID,
         postURI: post?.uri.uriString(),

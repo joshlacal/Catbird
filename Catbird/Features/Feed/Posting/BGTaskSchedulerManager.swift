@@ -5,7 +5,6 @@ import os
 import BackgroundTasks
 import UIKit
 
-@available(iOS 13.0, *)
 enum BGTaskSchedulerManager {
   static let taskIdentifier = "blue.catbird.posting.retry"
   private static let logger = Logger(subsystem: "blue.catbird", category: "BGTasks")

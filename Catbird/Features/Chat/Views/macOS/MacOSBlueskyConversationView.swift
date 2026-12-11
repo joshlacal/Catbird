@@ -8,7 +8,6 @@ import SwiftUI
 
 /// Displays a single Bluesky DM conversation on macOS using the shared ChatListView
 /// for message rendering and UnifiedInputBar for composition.
-@available(macOS 13.0, *)
 struct MacOSBlueskyConversationView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext

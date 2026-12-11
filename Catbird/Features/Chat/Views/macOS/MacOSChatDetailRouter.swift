@@ -7,7 +7,6 @@ import SwiftUI
 
 /// Routes the selected conversation to the appropriate detail view (Bluesky DM or MLS).
 /// Wraps content in a NavigationStack for navigation destinations.
-@available(macOS 13.0, *)
 struct MacOSChatDetailRouter: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState

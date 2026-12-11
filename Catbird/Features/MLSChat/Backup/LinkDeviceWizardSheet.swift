@@ -96,10 +96,7 @@ enum BackupQRScannerSupport {
   @MainActor
   static var isCameraScanningAvailable: Bool {
     #if os(iOS) && canImport(VisionKit)
-    if #available(iOS 16.0, *) {
-      return AVCaptureDevice.default(for: .video) != nil && DataScannerViewController.isSupported
-    }
-    return false
+    return AVCaptureDevice.default(for: .video) != nil && DataScannerViewController.isSupported
     #else
     return false
     #endif
@@ -196,7 +193,7 @@ struct PairingQRScannerSheet: View {
   @ViewBuilder
   private var scannerContent: some View {
     #if os(iOS) && canImport(VisionKit)
-    if #available(iOS 16.0, *), DataScannerViewController.isSupported {
+    if DataScannerViewController.isSupported {
       switch cameraAccessState {
       case .authorized:
         DataScannerRepresentable(session: scanSession) { raw in

@@ -585,14 +585,8 @@ final class AppStateManager {
             SignedOutPushSuppression.recordSessionEndedAccount(endedDID, in: self.pushPresenceDefaults)
           }
           self.composerSwitchQueue.invalidate()
-          if #available(iOS 17.0, macOS 14.0, *) {
-            withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-              self.lifecycle = .unauthenticated
-            }
-          } else {
-            withAnimation(.easeInOut(duration: 0.25)) {
-              self.lifecycle = .unauthenticated
-            }
+          withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+            self.lifecycle = .unauthenticated
           }
 
         default:
@@ -1176,14 +1170,8 @@ final class AppStateManager {
 
   /// Updates lifecycle state directly for testing or explicit restriction handling
   func setLifecycle(_ newLifecycle: AppLifecycle) {
-    if #available(iOS 17.0, macOS 14.0, *) {
-      withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
-        self.lifecycle = newLifecycle
-      }
-    } else {
-      withAnimation(.easeInOut(duration: 0.25)) {
-        self.lifecycle = newLifecycle
-      }
+    withAnimation(.snappy(duration: 0.32, extraBounce: 0.0)) {
+      self.lifecycle = newLifecycle
     }
   }
 

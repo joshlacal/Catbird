@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct SearchProfilesIntent: AppIntent {
     static let title: LocalizedStringResource = "Search Profiles"
     static let description = IntentDescription("Find Bluesky profiles matching a search query.")

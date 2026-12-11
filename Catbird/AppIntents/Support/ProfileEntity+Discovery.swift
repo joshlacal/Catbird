@@ -13,12 +13,10 @@ import CoreSpotlight
 import CoreTransferable
 import Foundation
 
-@available(iOS 18.0, *)
 extension ProfileEntity: URLRepresentableEntity {
   static var urlRepresentation: URLRepresentation { "https://bsky.app/profile/\(.id)" }
 }
 
-@available(iOS 18.0, *)
 extension ProfileEntity {
   var webURL: URL? {
     URL(string: "https://bsky.app/profile/\(id)")
@@ -32,7 +30,6 @@ extension ProfileEntity {
   }
 }
 
-@available(iOS 18.0, *)
 extension ProfileEntity: Transferable {
   static var transferRepresentation: some TransferRepresentation {
     ProxyRepresentation(exporting: { entity in

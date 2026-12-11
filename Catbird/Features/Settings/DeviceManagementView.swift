@@ -4,7 +4,6 @@ import PetrelCatbird
 import OSLog
 import CatbirdMLSCore
 
-@available(iOS 18.0, macOS 13.0, *)
 struct DeviceManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -858,7 +857,6 @@ struct DeviceRow: View {
     }
 }
 
-@available(iOS 18.0, macOS 13.0, *)
 @Observable
 final class DeviceManagementViewModel {
     private let logger = Logger(subsystem: "blue.catbird", category: "DeviceManagement")

@@ -7,7 +7,6 @@ import SwiftUI
 
 /// Displays a single conversation row in the macOS sidebar, handling both Bluesky DM
 /// and MLS encrypted conversation types with Mac-native density and CatbirdTheme tokens.
-@available(macOS 13.0, *)
 struct MacOSUnifiedConversationRow: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme

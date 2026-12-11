@@ -1534,19 +1534,11 @@ struct LoginView: View {
                 
                 // Open web authentication session
                 do {
-                    let callbackURL: URL
-                    if #available(iOS 17.4, *) {
-                        callbackURL = try await webAuthenticationSession.authenticate(
-                          using: authURL,
-                          callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                          preferredBrowserSession: .ephemeral,
-                          additionalHeaderFields: [:]
-                        )
-                    } else {
-                        // Fallback on earlier versions
-                        callbackURL = try await webAuthenticationSession.authenticate(using: URL(string: "https://catbird/oauth/callback")!, callbackURLScheme: "catbird", preferredBrowserSession: .ephemeral
-                          )
-                    }
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+                        using: authURL,
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
+                    )
 
                     // Check for cancellation after web authentication
                     try Task.checkCancellation()
@@ -1671,19 +1663,11 @@ struct LoginView: View {
 
                 // Open web authentication session
                 do {
-                    let callbackURL: URL
-                    if #available(iOS 17.4, *) {
-                        callbackURL = try await webAuthenticationSession.authenticate(
-                          using: authURL,
-                          callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                          preferredBrowserSession: .ephemeral,
-                          additionalHeaderFields: [:]
-                        )
-                    } else {
-                        // Fallback on earlier versions
-                        callbackURL = try await webAuthenticationSession.authenticate(using: URL(string: "https://catbird/oauth/callback")!, callbackURLScheme: "catbird", preferredBrowserSession: .ephemeral
-                          )
-                    }
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
+                        using: authURL,
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
+                    )
 
                     // Check for cancellation after web authentication
                     try Task.checkCancellation()
@@ -1779,10 +1763,10 @@ struct LoginView: View {
 
                 // Open web authentication session
                 do {
-                    let callbackURL = try await webAuthenticationSession.authenticate(
+                    let callbackURL = try await webAuthenticationSession.authenticateCatbird(
                         using: authURL,
-                        callback: .https(host: "catbird.blue", path: "/oauth/callback"),
-                        preferredBrowserSession: .ephemeral, additionalHeaderFields: [:]
+                        callbackRoute: .oauthCallback,
+                        preferredBrowserSession: .ephemeral
                     )
 
                     // Check for cancellation after web authentication

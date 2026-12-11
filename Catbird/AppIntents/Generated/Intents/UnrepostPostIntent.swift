@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnrepostPostIntent: AppIntent {
     static let title: LocalizedStringResource = "Remove Repost"
     static let description = IntentDescription("Remove your repost of a Bluesky post.")
