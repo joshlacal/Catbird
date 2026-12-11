@@ -320,6 +320,7 @@ struct SettingsView: View {
         case .appearance: String(localized: "Theme, accent color, app icon", comment: "Settings home row summary.")
         case .accessibility: String(localized: "Motion, contrast, haptics, alt text", comment: "Settings home row summary.")
         case .helpAbout: String(localized: "Contact support, legal, licenses", comment: "Settings home row summary.")
+        case .supportCatbird: String(localized: "Leave an optional tip to support Catbird", comment: "Settings home row summary.")
         case .advanced: String(localized: "Servers, storage, troubleshooting", comment: "Settings home row summary.")
         default: ""
         }
@@ -328,6 +329,7 @@ struct SettingsView: View {
     private func symbol(for screen: SettingsScreenID) -> String {
         if screen == .messages { return "bubble.left.and.bubble.right" }
         if screen == .askCatbird { return "sparkles" }
+        if screen == .supportCatbird { return "heart.fill" }
         return switch family(for: screen) {
         case .account: "person.fill"
         case .privacy: "hand.raised.fill"
@@ -353,7 +355,7 @@ struct SettingsView: View {
         case .language: .language
         case .appearance, .appIcon: .appearance
         case .accessibility, .textReadability: .accessibility
-        case .helpAbout, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
+        case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
         case .advanced, .providers, .troubleshooting, .systemLogs, .cache: .advanced
         }
     }
