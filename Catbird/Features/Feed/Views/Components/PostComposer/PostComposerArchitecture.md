@@ -1,5 +1,7 @@
 # Post Composer Architecture Analysis & Improvement Roadmap
 
+> **Historical proposal.** For the production composer and its entry points, see the [composer architecture](PostComposer_Architecture.md).
+
 ## Executive Summary
 
 The Post Composer is a sophisticated SwiftUI-based component that enables rich text post creation for the Bluesky ecosystem. It features a hybrid SwiftUI/UIKit architecture, supports iOS 18+ modern text editing patterns, handles complex media workflows, and provides robust thread creation capabilities. This document analyzes the current architecture and provides recommendations for enhanced iOS 18 alignment, UIKit improvements, and deeper Bluesky ecosystem integration.

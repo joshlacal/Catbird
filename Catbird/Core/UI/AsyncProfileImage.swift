@@ -66,6 +66,7 @@ struct AsyncProfileImage: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     VStack(spacing: Space.xl) {
@@ -76,3 +77,4 @@ struct AsyncProfileImage: View {
     .padding(Space.screenMargin)
   }
 }
+#endif

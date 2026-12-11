@@ -83,6 +83,7 @@ public final class SceneOnboardingViewModel {
   // MARK: - Constants & Dependencies
 
   public static let maxSelectedCommunities = 24
+  public static let maxConcurrentRestoreCommunityFetches = 6
   public static let maxPinnedAuthors = 200
   public static let maxExcludedAuthors = 500
   public static let maxSeedFollows = 100
@@ -1017,11 +1018,58 @@ public final class SceneOnboardingViewModel {
       explicitlyDeselectedFeedURIs = Set(choices.deselectedURIs)
       introducedDefaultFeedURIs = Set(choices.introducedDefaultURIs)
     }
-    for pick in snapshot.communities.prefix(Self.maxSelectedCommunities) {
+    let validPicks = snapshot.communities
+      .prefix(Self.maxSelectedCommunities)
+      .filter { $0.communityId > 0 }
+
+    var seenUncached = Set<Int>()
+    let uncachedIds = validPicks.compactMap { pick -> Int? in
       let cid = pick.communityId
-      guard cid > 0 else { continue }
-      if knownCommunitiesById[cid] == nil,
-         let fetched = try? await service.getCommunity(communityId: cid).community {
+      guard knownCommunitiesById[cid] == nil, seenUncached.insert(cid).inserted else {
+        return nil
+      }
+      return cid
+    }
+
+    let fetchedById: [Int: BlueCatbirdIntelDefs.CommunitySummary]
+    if uncachedIds.isEmpty {
+      fetchedById = [:]
+    } else {
+      let service = self.service
+      let maxConcurrent = Self.maxConcurrentRestoreCommunityFetches
+      fetchedById = await withTaskGroup(of: (Int, BlueCatbirdIntelDefs.CommunitySummary?).self) { group in
+        var nextIndex = 0
+        let initialCount = min(maxConcurrent, uncachedIds.count)
+        for _ in 0..<initialCount {
+          let cid = uncachedIds[nextIndex]
+          nextIndex += 1
+          group.addTask {
+            let fetched = try? await service.getCommunity(communityId: cid).community
+            return (cid, fetched)
+          }
+        }
+        var collected: [Int: BlueCatbirdIntelDefs.CommunitySummary] = [:]
+        collected.reserveCapacity(uncachedIds.count)
+        while let (cid, community) = await group.next() {
+          if let community {
+            collected[cid] = community
+          }
+          if nextIndex < uncachedIds.count {
+            let nextCid = uncachedIds[nextIndex]
+            nextIndex += 1
+            group.addTask {
+              let fetched = try? await service.getCommunity(communityId: nextCid).community
+              return (nextCid, fetched)
+            }
+          }
+        }
+        return collected
+      }
+    }
+
+    for pick in validPicks {
+      let cid = pick.communityId
+      if let fetched = fetchedById[cid] {
         rememberCommunity(fetched)
       }
       let clampedWeight = max(1, min(2, pick.weight))

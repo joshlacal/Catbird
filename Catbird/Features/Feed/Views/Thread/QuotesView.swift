@@ -160,6 +160,7 @@ struct QuotesView: View {
     }
 }
 
+#if DEBUG
 #Preview("QuotesView") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -170,3 +171,4 @@ struct QuotesView: View {
   }
   .previewWithAuthenticatedState()
 }
+#endif

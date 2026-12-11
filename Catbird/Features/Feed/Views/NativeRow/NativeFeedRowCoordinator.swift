@@ -351,6 +351,8 @@ final class NativeFeedRowCoordinator {
 
   let layoutStore: FeedRowLayoutStore
   private let presentationModel = NativeRowPresentationModel()
+  private let mediaZoomPresenter = NativeRowMediaZoomPresenter()
+  private weak var presentingController: UIViewController?
   private var presentationHost: UIHostingController<AnyView>?
 
   private var settings: Settings?
@@ -423,13 +425,23 @@ final class NativeFeedRowCoordinator {
     self?.openLink(url)
   }
   private lazy var sharedOpenImages: ([AppBskyEmbedImages.ViewImage], Int) -> Void = { [weak self] images, index in
-    self?.presentationModel.presentImages(images, initialIndex: index)
+    self?.presentImages(images, initialIndex: index, zoomSource: nil, placeholderImages: [:])
+  }
+  private lazy var sharedOpenImagesWithZoom: (
+    [AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]
+  ) -> Void = { [weak self] images, index, zoomSource, placeholders in
+    self?.presentImages(images, initialIndex: index, zoomSource: zoomSource, placeholderImages: placeholders)
   }
   private lazy var sharedShowAltText: (String) -> Void = { [weak self] altText in
     self?.presentationModel.presentAltText(altText)
   }
   private lazy var sharedOpenFullscreenVideo: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
-    self?.presentationModel.presentFullscreenVideo(player: player, model: model)
+    self?.presentFullscreenVideo(player: player, model: model, zoomSource: nil)
+  }
+  private lazy var sharedOpenFullscreenVideoWithZoom: (
+    AVPlayer, VideoModel, NativeRowMediaZoomSource?
+  ) -> Void = { [weak self] player, model, zoomSource in
+    self?.presentFullscreenVideo(player: player, model: model, zoomSource: zoomSource)
   }
   private lazy var sharedActionBarForRow: (AppBskyFeedDefs.PostView, String) -> FeedActionBarActions = { [weak self] post, postID in
     self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
@@ -1110,8 +1122,10 @@ final class NativeFeedRowCoordinator {
       openProfile: sharedOpenProfile,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
+      openImagesWithZoom: sharedOpenImagesWithZoom,
       showAltText: sharedShowAltText,
       openFullscreenVideo: sharedOpenFullscreenVideo,
+      openFullscreenVideoWithZoom: sharedOpenFullscreenVideoWithZoom,
       actionBar: { _ in Self.inertActionBarActions },
       optionsMenu: { _ in [] },
       layoutWidthChanged: { _, _ in },
@@ -1132,8 +1146,10 @@ final class NativeFeedRowCoordinator {
       openProfile: sharedOpenProfile,
       openLink: sharedOpenLink,
       openImages: sharedOpenImages,
+      openImagesWithZoom: sharedOpenImagesWithZoom,
       showAltText: sharedShowAltText,
       openFullscreenVideo: sharedOpenFullscreenVideo,
+      openFullscreenVideoWithZoom: sharedOpenFullscreenVideoWithZoom,
       actionBar: { [weak self] post in
         self?.actionBarActions(for: post, postID: postID) ?? Self.inertActionBarActions
       },
@@ -1470,8 +1486,10 @@ final class NativeFeedRowCoordinator {
 
   // MARK: - Presentation Host
 
-  /// Adds the invisible view that presents native rows' sheets and alerts to `controller`.
+  /// Adds the invisible view that presents native rows' sheets and alerts to `controller`, and
+  /// retains a weak reference to `controller` for direct UIKit zoom media presentation.
   func installPresentationHost(in controller: UIViewController) {
+    presentingController = controller
     guard presentationHost == nil else { return }
     let host = UIHostingController(rootView: presentationRootView())
     host.view.backgroundColor = .clear
@@ -1484,6 +1502,51 @@ final class NativeFeedRowCoordinator {
     controller.view.insertSubview(host.view, at: 0)
     host.didMove(toParent: controller)
     presentationHost = host
+  }
+
+  /// Exposed for unit tests inspecting active UIKit zoom media presentations.
+  var activeMediaViewerControllerForTesting: UIViewController? {
+    mediaZoomPresenter.activeViewerController
+  }
+
+  private func presentImages(
+    _ images: [AppBskyEmbedImages.ViewImage],
+    initialIndex: Int,
+    zoomSource: NativeRowMediaZoomSource?,
+    placeholderImages: [String: UIImage]
+  ) {
+    if let controller = presentingController,
+       mediaZoomPresenter.presentImages(
+         images,
+         initialIndex: initialIndex,
+         zoomSource: zoomSource,
+         placeholderImages: placeholderImages,
+         from: controller,
+         appState: appState,
+         sceneContext: sceneContext
+       ) {
+      return
+    }
+    presentationModel.presentImages(images, initialIndex: initialIndex)
+  }
+
+  private func presentFullscreenVideo(
+    player: AVPlayer,
+    model: VideoModel,
+    zoomSource: NativeRowMediaZoomSource?
+  ) {
+    if let controller = presentingController,
+       mediaZoomPresenter.presentFullscreenVideo(
+         player: player,
+         model: model,
+         zoomSource: zoomSource,
+         from: controller,
+         appState: appState,
+         sceneContext: sceneContext
+       ) {
+      return
+    }
+    presentationModel.presentFullscreenVideo(player: player, model: model)
   }
 
   private func refreshPresentationHost() {

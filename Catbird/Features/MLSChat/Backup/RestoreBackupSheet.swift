@@ -280,6 +280,7 @@ struct RestoreBackupSheet: View {
           prompt: String(localized: "ABCD EFGH IJKL MNOP…"),
           label: String(localized: "40-character recovery code"),
           leadingSystemImage: "key.fill",
+          isPassword: true,
           uppercase: true,
           isDisabled: viewModel.isWorking,
           submitLabel: .done,

@@ -482,6 +482,7 @@ private struct AddToListPlatformStyleModifier: ViewModifier {
   }
 }
 
+#if DEBUG
 #Preview("AddToListSheet") {
   AddToListSheet(
     userDID: "did:plc:example",
@@ -490,3 +491,4 @@ private struct AddToListPlatformStyleModifier: ViewModifier {
   )
   .previewWithAuthenticatedState()
 }
+#endif

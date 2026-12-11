@@ -214,7 +214,9 @@ enum PostNotFoundReason {
     case temporarilyUnavailable // Server issues, rate limiting, etc.
 }
 
+#if DEBUG
 #Preview("PostNotFoundView") {
   PostNotFoundView(uri: nil, reason: .deleted, path: .constant(NavigationPath()))
     .previewWithAuthenticatedState()
 }
+#endif
