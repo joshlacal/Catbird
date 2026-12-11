@@ -49,6 +49,7 @@ struct SettingsDestinationView: View {
         case .accessibility: AccessibilitySettingsView(initialFocus: target.control)
         case .textReadability: TextReadabilitySettingsView(initialFocus: target.control)
         case .helpAbout: HelpAboutSettingsView(initialFocus: target.control)
+        case .supportCatbird: SupportCatbirdSettingsView(initialFocus: target.control)
         case .help: HelpAboutSettingsView(initialFocus: target.control)
         case .blueskyHelpCenter: HelpAboutSettingsView(initialFocus: .init(rawValue: "support.blueskyHelpCenter"))
         case .about: HelpAboutSettingsView(initialFocus: target.control)

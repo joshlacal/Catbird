@@ -12,7 +12,7 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
     case feedsDiscovery, feedFiltering, smartFilters, threads, discovery, interests, intelligenceOnboarding, originalsOnlyAccounts, feedLibrary, verification, askCatbird
     case moderation, moderationInbox, moderationInboxNotifications, labelers, mutedAccounts, mutedThreads, blockedAccounts
     case mediaLinks, externalMedia, language, appearance, appIcon, accessibility, textReadability
-    case helpAbout, help, blueskyHelpCenter, about, licenses, advanced, providers, troubleshooting, systemLogs, cache
+    case helpAbout, supportCatbird, help, blueskyHelpCenter, about, licenses, advanced, providers, troubleshooting, systemLogs, cache
 
     var title: String {
         switch self {
@@ -53,6 +53,7 @@ public enum SettingsScreenID: String, CaseIterable, Sendable {
         case .accessibility: String(localized: "Accessibility", comment: "Settings category title.")
         case .textReadability: String(localized: "Text & Readability", comment: "Settings screen title.")
         case .helpAbout: String(localized: "Help & About", comment: "Settings category title.")
+        case .supportCatbird: String(localized: "Support Catbird", comment: "Settings screen title for optional tips supporting Catbird.")
         case .help: String(localized: "Get Help", comment: "Settings screen title.")
         case .blueskyHelpCenter: String(localized: "Bluesky Help Center", comment: "Settings screen title.")
         case .about: String(localized: "About", comment: "Settings screen title.")
@@ -91,7 +92,7 @@ enum SettingsCatalog {
             (String(localized: "Your Account", comment: "Settings home section header."), [.accountSecurity, .privacyInteractions, .notifications, .messages]),
             (String(localized: "Your Feeds & Safety", comment: "Settings home section header."), [.feedsDiscovery, .askCatbird, .moderation, .mediaLinks]),
             (String(localized: "Look & Feel", comment: "Settings home section header."), [.appearance, .accessibility, .language]),
-            (String(localized: "Help", comment: "Settings home section header."), [.helpAbout, .advanced])
+            (String(localized: "Help", comment: "Settings home section header."), [.supportCatbird, .helpAbout, .advanced])
         ]
     }
 
@@ -118,7 +119,7 @@ enum SettingsCatalog {
             for screen in screens {
                 let scope: String
                 switch screen {
-                case .helpAbout: scope = appScope
+                case .helpAbout, .supportCatbird: scope = appScope
                 case .accountSecurity, .advanced: scope = String(localized: "Account and this device", comment: "Settings search scope label.")
                 case .notifications: scope = String(localized: "Account and device permission", comment: "Settings search scope label.")
                 case .language: scope = hasAppLanguageControl ? String(localized: "App language on this device; reading for current account", comment: "Settings search scope label for Language.") : currentAccountScope
@@ -135,6 +136,7 @@ enum SettingsCatalog {
                 case .messages: aliases = ["Direct Messages & Group Invitations", "Encrypted Chat", "DM", "chat", "invites"]
                 case .feedsDiscovery: aliases = ["Feeds & Discovery", "timeline", "threads", "discovery"]
                 case .askCatbird: aliases = ["Ask Catbird", "AI", "assistant", "copilot", "Private Cloud Compute", "On Device", "writing tools", "history"]
+                case .supportCatbird: aliases = ["Support Catbird", "tip", "tip jar", "donate", "sponsor", "leave a tip", "support developer"]
                 case .helpAbout: aliases = ["support", "contact", "about", "get help", "About & Support"]
                 case .advanced: aliases = ["servers", "cache", "storage", "troubleshooting"]
                 case .language: aliases = ["app language", "interface language", "UI language", "reading languages"]
@@ -331,13 +333,14 @@ enum SettingsCatalog {
         add(String(localized: "Chat Server", comment: "Settings search entry."), .providers, "advanced.chatProvider", "\(SettingsScreenID.advanced.title) › \(SettingsScreenID.providers.title)", currentAccountScope, ["Chat Server", "Chat Provider", "Service Providers", "server", "Server address", "messages"])
         add(SettingsScreenID.appIcon.title, .appIcon, nil, SettingsScreenID.appearance.title, thisDeviceScope, ["App Icon"])
         add(SettingsScreenID.textReadability.title, .textReadability, nil, SettingsScreenID.accessibility.title, currentAccountScope, ["Text & Readability", "font", "larger text", "Dynamic Type"])
+        add(String(localized: "Tip Jar", comment: "Settings search entry."), .supportCatbird, "support.tipJar", SettingsScreenID.supportCatbird.title, appScope, ["Support Catbird", "tip", "tip jar", "donate", "sponsor", "leave a tip", "support developer"])
         add(SettingsScreenID.blueskyHelpCenter.title, .helpAbout, "support.blueskyHelpCenter", SettingsScreenID.helpAbout.title, appScope, ["Bluesky Help Center", "FAQ", "Bluesky support", "get help"])
         add(String(localized: "Contact Catbird Support", comment: "Settings search entry."), .helpAbout, "support.contactSupport", SettingsScreenID.helpAbout.title, appScope, ["Contact Catbird Support", "Contact Support", "support", "email", "feedback", "bug report"])
         add(String(localized: "Terms of Service", comment: "Settings search entry."), .helpAbout, "support.termsOfService", "\(SettingsScreenID.helpAbout.title) › \(String(localized: "Legal", comment: "Settings search breadcrumb."))", appScope, ["Terms", "Terms of Service", "legal", "community guidelines"])
         add(String(localized: "Privacy Policy", comment: "Settings search entry."), .helpAbout, "support.privacyPolicy", "\(SettingsScreenID.helpAbout.title) › \(String(localized: "Legal", comment: "Settings search breadcrumb."))", appScope, ["Privacy Policy", "legal", "data"])
         add(String(localized: "Version", comment: "Settings search entry."), .helpAbout, "support.version", SettingsScreenID.helpAbout.title, appScope, ["Version", "build", "about", "app version"])
         add(SettingsScreenID.licenses.title, .licenses, nil, SettingsScreenID.helpAbout.title, appScope, ["Open Source Licenses", "licenses", "acknowledgements"])
-        add(String(localized: "Show Welcome Again", comment: "Settings search entry."), .helpAbout, "support.replayTips", SettingsScreenID.helpAbout.title, String(localized: "Current account and this device", comment: "Settings search scope label."), ["Show Welcome Again", "Show Welcome and Tips Again", "Replay Tips", "Rerun Welcome Onboarding", "Reset Onboarding", "onboarding", "welcome", "setup"])
+        add(String(localized: "Show Welcome Again", comment: "Settings search entry."), .helpAbout, "support.replayTips", SettingsScreenID.helpAbout.title, String(localized: "Current account and this device", comment: "Settings search scope label."), ["Show Welcome Again", "Show Welcome and Tips Again", "Replay Welcome", "Rerun Welcome Onboarding", "Reset Onboarding", "onboarding", "welcome", "setup"])
         add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Servers", "Service Providers", "server", "Server address", "AppView", "App Server", "Feed Server", "Chat Server", "Blacksky", "Eurosky", "chat"])
         #if DEBUG
         add(SettingsScreenID.systemLogs.title, .systemLogs, nil, SettingsScreenID.advanced.title, thisDeviceScope, ["System Logs", "diagnostics"])

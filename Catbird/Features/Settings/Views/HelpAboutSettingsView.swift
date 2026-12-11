@@ -1,32 +1,27 @@
 import SwiftUI
 
-/// The single Help & About page: help links, legal links, optional tips, and app info.
+/// The single Help & About page: help links, legal links, support link, and app info.
 struct HelpAboutSettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     let initialFocus: SettingsControlID?
-    @State private var supportStore: SupportTipStore
     @State private var confirmingWelcomeAgain = false
     @State private var isShowingWelcomeReplay = false
 
-    @MainActor init(initialFocus: SettingsControlID? = nil, supportStore: SupportTipStore? = nil) {
+    @MainActor init(initialFocus: SettingsControlID? = nil) {
         self.initialFocus = initialFocus
-        self._supportStore = State(initialValue: supportStore ?? .shared)
     }
 
     var body: some View {
         SettingsFocusedForm(initialFocus: initialFocus) {
             helpSection
             legalSection
-            SupportCatbirdSection(supportStore: supportStore)
             aboutSection
         }
         .navigationTitle("Help & About")
         #if os(iOS)
         .toolbarTitleDisplayMode(.inline)
         #endif
-        .task { await supportStore.loadProducts() }
-        .refreshable { await supportStore.loadProducts(forceReload: true) }
         .sheet(isPresented: $isShowingWelcomeReplay) {
             WelcomeOnboardingView(isReplay: true, initialStep: 0)
                 .applyAppStateEnvironment(appState)
@@ -79,6 +74,12 @@ struct HelpAboutSettingsView: View {
 
     private var aboutSection: some View {
         Section {
+            SettingsLink(
+                screen: .supportCatbird,
+                summary: "Leave an optional tip to support Catbird",
+                systemImage: "heart.fill",
+                family: .support
+            )
             LabeledContent("Version", value: Bundle.main.appVersionString)
                 .settingsControl(.init(rawValue: "support.version"))
             SettingsLink(screen: .licenses, systemImage: "doc.text", family: .support)
