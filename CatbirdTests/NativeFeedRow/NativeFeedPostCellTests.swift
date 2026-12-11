@@ -911,6 +911,27 @@ struct NativeFeedPostCellTests {
     #expect(nestedGrid.slotViewForTesting(at: 0)?.layer.cornerRadius == 0)
   }
 
+  @Test("Controller subviews mount directly into host views without wrapper views and reset accessibility shape on reuse")
+  func directMountAndReuseAccessibilityReset() throws {
+    let (cell, content) = try NativeFeedRowTestFactory.configuredCell(text: "direct mount check")
+    #expect(cell.avatarViewForTesting.superview === cell.contentView)
+    #expect(cell.headerViewForTesting.superview === cell.contentView)
+    #expect(cell.textViewForTesting.superview === cell.contentView)
+    #expect(cell.actionBarForTesting.superview === cell.contentView)
+    #expect(cell.optionsButtonForTesting.superview === cell.contentView)
+
+    cell.prepareForReuse()
+    cell.configure(
+      content, typography: NativeFeedRowTestFactory.typography(contentSize: .large),
+      actions: NativeFeedRowTestFactory.noOpActions,
+      shadowUpdates: NativeFeedRowTestFactory.finishedShadowUpdates)
+    let elements = try #require(cell.contentView.accessibilityElements as? [UIView])
+    #expect(elements == [
+      cell.avatarViewForTesting, cell.headerViewForTesting, cell.optionsButtonForTesting,
+      cell.textViewForTesting, cell.actionBarForTesting,
+    ])
+  }
+
   // MARK: - Helpers
 
   private func layOut(_ cell: NativeFeedPostCell, _ content: NativeFeedRowContent) {
