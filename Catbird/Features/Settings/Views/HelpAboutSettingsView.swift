@@ -7,6 +7,7 @@ struct HelpAboutSettingsView: View {
     let initialFocus: SettingsControlID?
     @State private var confirmingWelcomeAgain = false
     @State private var isShowingWelcomeReplay = false
+    @State private var isShowingSupportSheet = false
 
     @MainActor init(initialFocus: SettingsControlID? = nil) {
         self.initialFocus = initialFocus
@@ -19,9 +20,10 @@ struct HelpAboutSettingsView: View {
             aboutSection
         }
         .navigationTitle("Help & About")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inline)
-        #endif
+        .modifier(HelpAboutInlineTitleModifier())
+        .sheet(isPresented: $isShowingSupportSheet) {
+            SupportReportSheet(mlsRuntimeAllowed: appState.isMLSRuntimeAllowed)
+        }
         .sheet(isPresented: $isShowingWelcomeReplay) {
             WelcomeOnboardingView(isReplay: true, initialStep: 0)
                 .applyAppStateEnvironment(appState)
@@ -46,6 +48,17 @@ struct HelpAboutSettingsView: View {
 
     private var helpSection: some View {
         Section("Get Help") {
+            Button {
+                isShowingSupportSheet = true
+            } label: {
+                SettingsNavigationRow(
+                    title: "Report a Problem",
+                    summary: "Collect redacted diagnostics and device info",
+                    systemImage: "ladybug",
+                    family: .support
+                )
+            }
+            .settingsControl(.init(rawValue: "support.reportProblem"))
             if let contactURL {
                 externalLinkRow("Contact Catbird Support", summary: "Questions or problems with Catbird", systemImage: "envelope", destination: contactURL)
                     .settingsControl(.init(rawValue: "support.contactSupport"))
@@ -124,6 +137,16 @@ struct HelpAboutSettingsView: View {
             }
         }
         .accessibilityHint("Opens outside Catbird")
+    }
+}
+
+private struct HelpAboutInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 

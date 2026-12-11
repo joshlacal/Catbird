@@ -4,10 +4,7 @@ struct SettingsDestinationView: View {
     let target: SettingsTarget
     var body: some View {
         destination
-            #if os(iOS)
-            // Every Settings screen uses an inline title, matching the Settings home.
-            .toolbarTitleDisplayMode(.inline)
-            #endif
+            .modifier(SettingsDestinationInlineTitleModifier())
     }
 
     @ViewBuilder private var destination: some View {
@@ -58,13 +55,19 @@ struct SettingsDestinationView: View {
         case .providers: AdvancedSettingsView(initialFocus: target.control)
         case .troubleshooting: ChatTroubleshootingSettingsView(initialFocus: target.control)
         case .systemLogs:
-            #if DEBUG
             SystemLogView()
-            #else
-            AdvancedSettingsHubView(initialFocus: nil)
-            #endif
         case .cache: SettingsCacheView(initialFocus: target.control)
         }
+    }
+}
+
+private struct SettingsDestinationInlineTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(.inline)
+        #else
+        content
+        #endif
     }
 }
 
