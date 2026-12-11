@@ -104,6 +104,10 @@ final class SceneNavigationContext {
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
   var showingAccountSwitcher = false
+  private(set) var presentedAccountSwitcherCount = 0
+  var isAccountSwitcherPresented: Bool {
+    showingAccountSwitcher || presentedAccountSwitcherCount > 0
+  }
   var pendingCopilotRoute: ScenePendingCopilotRoute?
   /// Non-destructive context offer published by the main pane when Ask Catbird is open
   /// in a trailing inspector on macOS or wide iPadOS.
@@ -143,6 +147,15 @@ final class SceneNavigationContext {
   func presentAccountSwitcher() {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
     showingAccountSwitcher = true
+  }
+
+  func registerAccountSwitcherPresented() {
+    guard !isInvalidated else { return }
+    presentedAccountSwitcherCount += 1
+  }
+
+  func unregisterAccountSwitcherPresented() {
+    presentedAccountSwitcherCount = max(0, presentedAccountSwitcherCount - 1)
   }
 
   func presentPostComposer(
@@ -209,6 +222,7 @@ final class SceneNavigationContext {
     settingsRequest = nil
     copilotRequest = nil
     showingAccountSwitcher = false
+    presentedAccountSwitcherCount = 0
     pendingCopilotRoute = nil
     inspectorOfferedContext = nil
     pendingSearchRequest = nil

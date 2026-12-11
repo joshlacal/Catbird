@@ -73,6 +73,80 @@ struct FirstInstallSetupPolicyTests {
 
     #expect(FirstInstallSetupPolicy.hasCompleted(for: didA, accountHash: hashA, defaults: store.standard))
     #expect(!FirstInstallSetupPolicy.hasCompleted(for: didB, accountHash: hashB, defaults: store.standard))
+    #expect(FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+  }
+
+  @Test("Device-level completion detects legacy per-account completion keys from earlier builds")
+  func deviceCompletionBackfillsFromLegacyPerAccountKey() throws {
+    let store = IsolatedDefaults()
+    defer { store.cleanup() }
+    let didA = Self.freshDID("legacya")
+    let hashA = try MLSAppGroupStorage.accountDidHash(for: didA)
+
+    #expect(!FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+
+    let legacyKey = try #require(FirstInstallSetupPolicy.completionKey(for: didA, accountHash: hashA))
+    store.standard.set(true, forKey: legacyKey)
+
+    #expect(FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard))
+  }
+
+  @Test("Secondary account on a configured device skips setup without altering Encrypted Chat settings")
+  func secondaryAccountSkipsSetupAndPreservesMLSIntro() throws {
+    let store = IsolatedDefaults()
+    defer { store.cleanup() }
+    let settings = store.settings()
+    let primaryDID = Self.freshDID("primary")
+    let secondaryDID = Self.freshDID("secondary")
+    let primaryHash = try MLSAppGroupStorage.accountDidHash(for: primaryDID)
+    let secondaryHash = try MLSAppGroupStorage.accountDidHash(for: secondaryDID)
+
+    FirstInstallSetupPolicy.markCompleted(for: primaryDID, accountHash: primaryHash, defaults: store.standard)
+
+    // Still defers if blocking conditions (like unaccepted Community Standards) are active.
+    let deferred = FirstInstallSetupPolicy.evaluate(
+      FirstInstallSetupEligibilityInput(
+        accountDID: secondaryDID,
+        alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(
+          for: secondaryDID,
+          accountHash: secondaryHash,
+          defaults: store.standard
+        ),
+        hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard),
+        hasAcceptedCommunityStandards: false,
+        notificationAuthorizationStatus: .notDetermined,
+        isMLSRuntimeAllowed: false,
+        shouldPresentMLSIntro: true,
+        circlesEnabled: true
+      )
+    )
+    #expect(deferred == .deferPresentation)
+
+    // Once preconditions pass, secondary account skips setup and marks itself completed.
+    let decision = FirstInstallSetupPolicy.evaluate(
+      FirstInstallSetupEligibilityInput(
+        accountDID: secondaryDID,
+        alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(
+          for: secondaryDID,
+          accountHash: secondaryHash,
+          defaults: store.standard
+        ),
+        hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(defaults: store.standard),
+        notificationAuthorizationStatus: .notDetermined,
+        isMLSRuntimeAllowed: false,
+        shouldPresentMLSIntro: settings.shouldPresentMLSIntro(for: secondaryDID),
+        circlesEnabled: true
+      )
+    )
+    #expect(decision == .skipAndMarkCompleted)
+
+    FirstInstallSetupPolicy.markCompleted(for: secondaryDID, accountHash: secondaryHash, defaults: store.standard)
+    #expect(FirstInstallSetupPolicy.hasCompleted(for: secondaryDID, accountHash: secondaryHash, defaults: store.standard))
+
+    // Skipping the setup sheet must not silently enable or disable Encrypted Chat for the secondary account.
+    #expect(settings.shouldPresentMLSIntro(for: secondaryDID))
+    #expect(!settings.isMLSUserDisabled(for: secondaryDID))
+    #expect(!settings.isMLSRuntimeAllowed(for: secondaryDID))
   }
 
   // MARK: - Presentation Gating

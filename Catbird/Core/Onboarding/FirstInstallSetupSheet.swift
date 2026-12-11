@@ -71,6 +71,7 @@ struct FirstInstallSetupSelection: Equatable, Sendable {
 struct FirstInstallSetupEligibilityInput: Equatable, Sendable {
   let accountDID: String
   let alreadyCompleted: Bool
+  let hasCompletedOnDevice: Bool
   let isWelcomeOnboardingShowing: Bool
   let hasCompletedWelcomeOnboarding: Bool
   let hasAcceptedCommunityStandards: Bool
@@ -88,6 +89,7 @@ struct FirstInstallSetupEligibilityInput: Equatable, Sendable {
   init(
     accountDID: String,
     alreadyCompleted: Bool = false,
+    hasCompletedOnDevice: Bool = false,
     isWelcomeOnboardingShowing: Bool = false,
     hasCompletedWelcomeOnboarding: Bool = true,
     hasAcceptedCommunityStandards: Bool = true,
@@ -104,6 +106,7 @@ struct FirstInstallSetupEligibilityInput: Equatable, Sendable {
   ) {
     self.accountDID = accountDID
     self.alreadyCompleted = alreadyCompleted
+    self.hasCompletedOnDevice = hasCompletedOnDevice
     self.isWelcomeOnboardingShowing = isWelcomeOnboardingShowing
     self.hasCompletedWelcomeOnboarding = hasCompletedWelcomeOnboarding
     self.hasAcceptedCommunityStandards = hasAcceptedCommunityStandards
@@ -135,6 +138,7 @@ enum FirstInstallSetupDecision: Equatable, Sendable {
 /// Presentation gating, persistence keys, and launch-environment detection for `FirstInstallSetupSheet`.
 enum FirstInstallSetupPolicy {
   static let completionKeyPrefix = "blue.catbird.firstInstallSetup.completed."
+  static let deviceCompletionKey = "blue.catbird.firstInstallSetup.deviceCompleted"
 
   /// Per-account completion key using `accountHash` when available, falling back to trimmed DID.
   static func completionKey(for accountDID: String, accountHash: String?) -> String? {
@@ -147,6 +151,17 @@ enum FirstInstallSetupPolicy {
     let trimmedDID = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedDID.isEmpty else { return nil }
     return completionKeyPrefix + trimmedDID
+  }
+
+  /// Whether any account has already completed first-install setup on this device.
+  static func hasCompletedOnDevice(defaults: UserDefaults = .standard) -> Bool {
+    if defaults.bool(forKey: deviceCompletionKey) {
+      return true
+    }
+    // Honor devices where an earlier account completed setup before device-level tracking existed.
+    return defaults.dictionaryRepresentation().contains { key, value in
+      key.hasPrefix(completionKeyPrefix) && (value as? Bool == true)
+    }
   }
 
   static func hasCompleted(
@@ -165,6 +180,7 @@ enum FirstInstallSetupPolicy {
   ) {
     guard let key = completionKey(for: accountDID, accountHash: accountHash) else { return }
     defaults.set(true, forKey: key)
+    defaults.set(true, forKey: deviceCompletionKey)
   }
 
   /// Detects XCUITests, unit tests, E2E harnesses, and Visual QA / fixture launch modes so
@@ -232,6 +248,10 @@ enum FirstInstallSetupPolicy {
           !input.hasActiveNuxAnnouncement
     else {
       return .deferPresentation
+    }
+
+    if input.hasCompletedOnDevice {
+      return .skipAndMarkCompleted
     }
 
     let pushNotDetermined = input.notificationAuthorizationStatus == .notDetermined
@@ -809,6 +829,7 @@ struct FirstInstallSetupSheetHost: View {
     let input = FirstInstallSetupEligibilityInput(
       accountDID: did,
       alreadyCompleted: FirstInstallSetupPolicy.hasCompleted(for: did, accountHash: accountHash),
+      hasCompletedOnDevice: FirstInstallSetupPolicy.hasCompletedOnDevice(),
       isWelcomeOnboardingShowing: appState.onboardingManager.showWelcomeSheet,
       hasCompletedWelcomeOnboarding: appState.onboardingManager.hasCompletedWelcome(for: did),
       hasAcceptedCommunityStandards: CommunityStandards.hasAcceptedCurrentVersion(for: did),

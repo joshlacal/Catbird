@@ -42,9 +42,89 @@ private struct AccountSwitcherSheetFrame: ViewModifier {
   }
 }
 
+// MARK: - Add Account Completion Gate
+
+/// Pure completion state machine governing auto-dismissal of `AccountSwitcherView`
+/// after an Add Account flow succeeds and the new account becomes active.
+struct AccountSwitcherAddAccountCompletionState: Equatable, Sendable {
+  private(set) var isAwaitingAddAccount = false
+  private(set) var targetDID: String?
+  private(set) var hasReloadedAccounts = false
+
+  nonisolated mutating func beginAddAccount() {
+    isAwaitingAddAccount = true
+    targetDID = nil
+    hasReloadedAccounts = false
+  }
+
+  /// Called when the Add Account sheet (`LoginView`) closes.
+  /// If no new account authenticated, cancels pending auto-dismissal.
+  nonisolated mutating func handleAddAccountSheetDismissed() {
+    if targetDID == nil {
+      isAwaitingAddAccount = false
+    }
+  }
+
+  /// Records authentication of `did` during an Add Account flow.
+  /// Returns `true` the first time a target DID is recorded for this attempt.
+  @discardableResult
+  nonisolated mutating func recordAuthenticated(did: String) -> Bool {
+    guard isAwaitingAddAccount else { return false }
+    isAwaitingAddAccount = false
+    targetDID = did
+    hasReloadedAccounts = false
+    return true
+  }
+
+  /// Observes an `AuthState` transition during an Add Account flow.
+  /// Returns the newly authenticated DID when a fresh authentication succeeds.
+  @discardableResult
+  nonisolated mutating func handleAuthStateChange(from oldState: AuthState, to newState: AuthState) -> String? {
+    guard isAwaitingAddAccount else { return nil }
+    guard case .authenticated(let did) = newState else { return nil }
+    if case .authenticated(let previousDID) = oldState, previousDID == did {
+      return nil
+    }
+    return recordAuthenticated(did: did) ? did : nil
+  }
+
+  nonisolated mutating func markAccountsReloaded(for did: String) {
+    guard targetDID == did else { return }
+    hasReloadedAccounts = true
+  }
+
+  nonisolated func shouldDismiss(
+    showsDismissButton: Bool,
+    isAddingAccountSheetPresented: Bool,
+    isTransitioning: Bool,
+    isLifecycleAuthenticated: Bool,
+    lifecycleUserDID: String?,
+    authStateUserDID: String?
+  ) -> Bool {
+    guard showsDismissButton,
+          !isAddingAccountSheetPresented,
+          let targetDID,
+          hasReloadedAccounts,
+          !isTransitioning,
+          isLifecycleAuthenticated,
+          lifecycleUserDID == targetDID,
+          authStateUserDID == targetDID else {
+      return false
+    }
+    return true
+  }
+
+  nonisolated mutating func reset() {
+    isAwaitingAddAccount = false
+    targetDID = nil
+    hasReloadedAccounts = false
+  }
+}
+
 struct AccountSwitcherView: View {
   // MARK: - Environment
   @Environment(AppStateManager.self) private var appStateManager
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @Environment(\.dismiss) private var dismiss
 
@@ -67,6 +147,8 @@ struct AccountSwitcherView: View {
 
   @State private var authenticationCancelled = false
   @State private var reauthenticatedTargetDID: String?
+  @State private var addAccountCompletion = AccountSwitcherAddAccountCompletionState()
+  @State private var registeredSceneContext: SceneNavigationContext?
 
   // Logger
   private let logger = Logger(subsystem: "blue.catbird", category: "AccountSwitcher")
@@ -158,8 +240,16 @@ struct AccountSwitcherView: View {
         .modifier(ToolbarTitleModifier())
         .toolbar { toolbarContent }
         .sheet(isPresented: $isAddingAccount) {
-          LoginView(isAddingNewAccount: true, isPresentedModally: true)
-            .environment(appStateManager)
+          LoginView(
+            isAddingNewAccount: true,
+            isPresentedModally: true,
+            onAddAccountAuthenticated: { did in
+              if addAccountCompletion.recordAuthenticated(did: did) {
+                startAddAccountCompletionReload(for: did)
+              }
+            }
+          )
+          .environment(appStateManager)
         }
         .alert(
           "Remove Account",
@@ -178,9 +268,20 @@ struct AccountSwitcherView: View {
         .onChange(of: appStateManager.authentication.state, handleAuthStateChange)
         .onChange(of: appStateManager.lifecycle.appState?.pendingReauthenticationRequest, handleReauthRequestChange)
         .onChange(of: isAddingAccount, handleIsAddingAccountChange)
-        .onChange(of: appStateManager.lifecycle) { _, _ in finishReauthenticationIfReady() }
+        .onChange(of: appStateManager.lifecycle) { _, _ in
+          finishReauthenticationIfReady()
+          finishAddAccountIfReady()
+        }
         .onChange(of: appStateManager.lifecycle.userDID) { _, _ in rebuildRowsFromSavedAccounts() }
-        .onChange(of: appStateManager.isTransitioning) { _, _ in finishReauthenticationIfReady() }
+        .onChange(of: appStateManager.isTransitioning) { _, _ in
+          finishReauthenticationIfReady()
+          finishAddAccountIfReady()
+        }
+        .onAppear { registerSwitcherPresentationIfNeeded() }
+        .onChange(of: sceneContext?.activityRegistrationID) { _, _ in
+          registerSwitcherPresentationIfNeeded()
+        }
+        .onDisappear { unregisterSwitcherPresentation() }
         .task { await loadAccounts() }
     }
     .modifier(AccountSwitcherSheetFrame(isSheet: showsDismissButton, layer: .sheet))
@@ -312,6 +413,10 @@ struct AccountSwitcherView: View {
   // MARK: - onChange Handlers
 
   private func handleAuthStateChange(_ oldValue: AuthState, _ newValue: AuthState) {
+    if let addedDID = addAccountCompletion.handleAuthStateChange(from: oldValue, to: newValue) {
+      startAddAccountCompletionReload(for: addedDID)
+      return
+    }
     if case .authenticated = newValue {
       Task {
         await loadAccounts()
@@ -368,7 +473,45 @@ struct AccountSwitcherView: View {
   private func handleIsAddingAccountChange(_ oldValue: Bool, _ newValue: Bool) {
     if newValue {
       appStateManager.lifecycle.appState?.pendingReauthenticationRequest = nil
+      addAccountCompletion.beginAddAccount()
+    } else {
+      addAccountCompletion.handleAddAccountSheetDismissed()
+      finishAddAccountIfReady()
     }
+  }
+
+  private func startAddAccountCompletionReload(for did: String) {
+    Task {
+      await loadAccounts()
+      addAccountCompletion.markAccountsReloaded(for: did)
+      finishAddAccountIfReady()
+    }
+  }
+
+  private func finishAddAccountIfReady() {
+    guard addAccountCompletion.shouldDismiss(
+      showsDismissButton: showsDismissButton,
+      isAddingAccountSheetPresented: isAddingAccount,
+      isTransitioning: appStateManager.isTransitioning,
+      isLifecycleAuthenticated: appStateManager.lifecycle.isAuthenticated,
+      lifecycleUserDID: appStateManager.lifecycle.userDID,
+      authStateUserDID: appStateManager.authentication.state.userDID
+    ) else { return }
+    addAccountCompletion.reset()
+    dismiss()
+  }
+
+  private func registerSwitcherPresentationIfNeeded() {
+    guard showsDismissButton else { return }
+    guard registeredSceneContext !== sceneContext else { return }
+    registeredSceneContext?.unregisterAccountSwitcherPresented()
+    registeredSceneContext = sceneContext
+    registeredSceneContext?.registerAccountSwitcherPresented()
+  }
+
+  private func unregisterSwitcherPresentation() {
+    registeredSceneContext?.unregisterAccountSwitcherPresented()
+    registeredSceneContext = nil
   }
 
   // MARK: - Account List View

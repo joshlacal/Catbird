@@ -335,6 +335,7 @@ struct MainContentView: View {
       || showingGroupChatCode != nil
       || showingEncryptedGroupInviteFragment != nil
       || hasPendingCameraCapture
+      || sceneContext.isAccountSwitcherPresented
   }
 
   // MARK: - Per-Account Feed Memory

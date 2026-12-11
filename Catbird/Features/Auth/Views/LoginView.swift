@@ -17,6 +17,8 @@ struct LoginView: View {
     let isAddingNewAccount: Bool
     /// Shows a Cancel button when presented as a sheet, so there's an explicit way out.
     let isPresentedModally: Bool
+    /// Invoked right before a modal Add Account flow dismisses itself upon authentication success.
+    let onAddAccountAuthenticated: (@MainActor (String) -> Void)?
     
     // MARK: - Environment
     @Environment(AppStateManager.self) private var appStateManager
@@ -35,10 +37,12 @@ struct LoginView: View {
     // MARK: - Initialization
     init(
         isAddingNewAccount: Bool = false, initialAuthMode: AuthMode = .selection, isPresentedModally: Bool = false,
-        arrivesFromLoadingScreen: Bool = false
+        arrivesFromLoadingScreen: Bool = false,
+        onAddAccountAuthenticated: (@MainActor (String) -> Void)? = nil
     ) {
         self.isAddingNewAccount = isAddingNewAccount
         self.isPresentedModally = isPresentedModally
+        self.onAddAccountAuthenticated = onAddAccountAuthenticated
         self._authMode = State(initialValue: initialAuthMode)
         self._arrivesFromLoadingScreen = State(initialValue: arrivesFromLoadingScreen)
         self._launchHandoffProgress = State(initialValue: arrivesFromLoadingScreen ? 0 : 1)
@@ -427,10 +431,11 @@ struct LoginView: View {
                 // Cancel authentication task on error
                 authenticationTask?.cancel()
                 authenticationTask = nil
-            } else if case .authenticated = newValue {
+            } else if case .authenticated(let authenticatedDID) = newValue {
                 guard LoginAuthenticationCompletionPolicy.accepts(
                     newValue, reauthenticationDID: reauthenticationTargetDID
                 ) else { return }
+                let shouldDismissAfterAddAccount = isAddingNewAccount && isPresentedModally && isLoggingIn
                 // Centralized auth state observation in AppStateManager handles transitionToAuthenticated and error recovery.
                 isLoggingIn = false
                 loginProgress = .idle
@@ -440,6 +445,10 @@ struct LoginView: View {
                 // Cancel authentication task on success
                 authenticationTask?.cancel()
                 authenticationTask = nil
+                if shouldDismissAfterAddAccount {
+                    onAddAccountAuthenticated?(authenticatedDID)
+                    dismiss()
+                }
             } else if case .authenticating(let progress) = newValue {
                 // Update local progress based on detailed auth progress
                 isLoggingIn = true
@@ -498,10 +507,13 @@ struct LoginView: View {
         .task {
             // Entry points that open straight into sign-in or sign-up still ask for the
             // Community Standards agreement first.
-            if authMode != .selection,
-               acceptedAgreementVersion < CommunityStandards.agreementVersion {
-                authModeAwaitingAgreement = authMode
-                authMode = .selection
+            if authMode != .selection {
+                if acceptedAgreementVersion < CommunityStandards.agreementVersion {
+                    authModeAwaitingAgreement = authMode
+                    authMode = .selection
+                } else {
+                    CommunityStandards.recordAcceptanceBeforeSignIn()
+                }
             }
 
             // Check biometric authentication availability
@@ -1261,6 +1273,7 @@ struct LoginView: View {
     /// agreement; it is asked for once per agreement version on this device.
     private func enterAuthModeAfterAgreement(_ mode: AuthMode) {
         if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
+            CommunityStandards.recordAcceptanceBeforeSignIn()
             enterAuthMode(mode)
         } else {
             authModeAwaitingAgreement = mode

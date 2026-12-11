@@ -23,6 +23,11 @@ enum CommunityStandards {
   /// Sign-up can finish in a browser after email verification and a relaunch.
   private static let pendingAcceptanceValidity: TimeInterval = 60 * 60
 
+  /// Whether this device has already accepted the current agreement version.
+  static func hasAcceptedCurrentVersionOnDevice(defaults: UserDefaults = .standard) -> Bool {
+    defaults.integer(forKey: acceptedAgreementVersionKey) >= agreementVersion
+  }
+
   /// Whether the account has accepted the current agreement version.
   static func hasAcceptedCurrentVersion(for accountDID: String, defaults: UserDefaults = .standard) -> Bool {
     defaults.integer(forKey: accountAcceptancePrefix + accountDID) >= agreementVersion
@@ -31,6 +36,9 @@ enum CommunityStandards {
   /// Records that the account accepted the current agreement version.
   static func recordAcceptance(for accountDID: String, defaults: UserDefaults = .standard) {
     defaults.set(agreementVersion, forKey: accountAcceptancePrefix + accountDID)
+    if defaults.integer(forKey: acceptedAgreementVersionKey) < agreementVersion {
+      defaults.set(agreementVersion, forKey: acceptedAgreementVersionKey)
+    }
   }
 
   /// Records an agreement accepted on the sign-in screen, before the account is known.
@@ -38,6 +46,15 @@ enum CommunityStandards {
     defaults.set(agreementVersion, forKey: acceptedAgreementVersionKey)
     defaults.set(agreementVersion, forKey: pendingAcceptanceVersionKey)
     defaults.set(Date().timeIntervalSince1970, forKey: pendingAcceptanceDateKey)
+  }
+
+  /// Records pending pre-sign-in acceptance when this device already meets `agreementVersion`.
+  /// Returns `true` when sign-in can proceed without re-prompting.
+  @discardableResult
+  static func recordPendingAcceptanceIfDeviceAccepted(defaults: UserDefaults = .standard) -> Bool {
+    guard hasAcceptedCurrentVersionOnDevice(defaults: defaults) else { return false }
+    recordAcceptanceBeforeSignIn(defaults: defaults)
+    return true
   }
 
   /// Returns whether the current agreement was accepted on the sign-in screen recently,
@@ -49,6 +66,21 @@ enum CommunityStandards {
     defaults.removeObject(forKey: pendingAcceptanceDateKey)
     guard version >= agreementVersion, acceptedAt > 0 else { return false }
     return Date().timeIntervalSince1970 - acceptedAt < pendingAcceptanceValidity
+  }
+
+  /// Ensures `accountDID` has accepted the current agreement version, consuming a pending
+  /// pre-sign-in acceptance only when this account has not already recorded acceptance.
+  /// Returns `true` if the account is accepted, or `false` if the agreement modal must be shown.
+  @discardableResult
+  static func resolveAcceptance(for accountDID: String, defaults: UserDefaults = .standard) -> Bool {
+    if hasAcceptedCurrentVersion(for: accountDID, defaults: defaults) {
+      return true
+    }
+    if consumeAcceptanceBeforeSignIn(defaults: defaults) {
+      recordAcceptance(for: accountDID, defaults: defaults)
+      return true
+    }
+    return false
   }
 }
 
@@ -143,10 +175,7 @@ struct CommunityStandardsGate: ViewModifier {
   func body(content: Content) -> some View {
     content
       .task(id: accountDID) {
-        if CommunityStandards.consumeAcceptanceBeforeSignIn() {
-          CommunityStandards.recordAcceptance(for: accountDID)
-        }
-        isPresented = !CommunityStandards.hasAcceptedCurrentVersion(for: accountDID)
+        isPresented = !CommunityStandards.resolveAcceptance(for: accountDID)
       }
       .sheet(isPresented: $isPresented) {
         CommunityStandardsAgreementView(
