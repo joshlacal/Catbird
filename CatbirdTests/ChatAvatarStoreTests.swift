@@ -143,4 +143,59 @@ struct ChatAvatarStoreTests {
       preview: preview(senderDid: did), senderName: "Robin Lark")
     #expect(withoutPicture.sender?.image == nil)
   }
+
+  @Test("Bluesky chat members' pictures are saved for the extension, never the account's own")
+  func blueskyChatMembersGetSavedPictures() {
+    let account = "did:plc:readeraccount000000000000"
+    let avatars = ChatManager.notificationAvatars(
+      for: [
+        (did: account, handle: "reader.test", displayName: "Reader", avatarURL: "https://cdn.bsky.app/img/avatar/plain/a/b@jpeg"),
+        (did: "did:plc:andrew00000000000000000000", handle: "andrew.test", displayName: "andrew",
+         avatarURL: "https://cdn.bsky.app/img/avatar/plain/did:plc:andrew/c@jpeg"),
+        (did: "did:plc:nopicture000000000000000", handle: "plain.test", displayName: nil, avatarURL: nil),
+      ],
+      accountDID: account.uppercased()
+    )
+    #expect(avatars.map { $0.did } == ["did:plc:andrew00000000000000000000", "did:plc:nopicture000000000000000"])
+    #expect(avatars[0].avatarURL?.host == "cdn.bsky.app")
+    // A member without a picture is listed so a picture they removed is removed here too.
+    #expect(avatars[1].avatarURL == nil)
+  }
+
+  @Test("A Bluesky direct message is shown from its sender, by cached profile or the push's own title")
+  func blueskyChatSenderNameFallsBackToThePushTitle() {
+    #expect(NotificationService.blueskyChatSenderName(
+      cachedDisplayName: "andrew", cachedHandle: "andrew.test", pushTitle: "New message") == "andrew")
+    #expect(NotificationService.blueskyChatSenderName(
+      cachedDisplayName: " ", cachedHandle: "andrew.test", pushTitle: "") == "andrew.test")
+    // Not cached on this device: the gateway already named the sender in the title.
+    #expect(NotificationService.blueskyChatSenderName(
+      cachedDisplayName: nil, cachedHandle: nil, pushTitle: "andrew") == "andrew")
+    // The gateway could not name them either.
+    #expect(NotificationService.blueskyChatSenderName(
+      cachedDisplayName: nil, cachedHandle: nil, pushTitle: "New message") == nil)
+    #expect(NotificationService.blueskyChatSenderName(
+      cachedDisplayName: nil, cachedHandle: nil, pushTitle: "  ") == nil)
+  }
+
+  @Test("A Bluesky direct message carries the sender's saved picture")
+  func blueskyDirectMessageCarriesSavedPicture() async throws {
+    let container = try scratchContainer()
+    defer { try? FileManager.default.removeItem(at: container) }
+    let image = try pngData(width: 300, height: 300)
+    let store = ChatAvatarStore(container: container) { _ in image }
+    let did = "did:plc:andrew00000000000000000000"
+    await store.save(ChatManager.notificationAvatars(
+      for: [(did: did, handle: "andrew.test", displayName: "andrew",
+             avatarURL: "https://cdn.bsky.app/img/avatar/plain/did:plc:andrew/c@jpeg")],
+      accountDID: "did:plc:readeraccount000000000000"))
+
+    let saved = try #require(NotificationService.savedAvatar(forDID: did, container: container))
+    let intent = NotificationService.incomingMessageIntent(
+      senderID: NotificationService.canonicalRootDID(did),
+      senderName: "andrew",
+      conversationID: "3kconvo",
+      senderAvatar: saved)
+    #expect(intent.sender?.image != nil)
+  }
 }

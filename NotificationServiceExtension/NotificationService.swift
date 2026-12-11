@@ -285,11 +285,19 @@ class NotificationService: UNNotificationServiceExtension {
     let convoId = userInfo["convoId"] as? String
     let messageText = userInfo["messageText"] as? String
 
-    var knownSenderName: String?
-    if let senderDid,
-       let cached = await ProfileCacheDatabase.shared.read(accountDID: resolvedRecipientDID, did: senderDid) {
-      content.title = cached.displayName ?? cached.handle
-      knownSenderName = content.title
+    let cached: CachedProfile?
+    if let senderDid {
+      cached = await ProfileCacheDatabase.shared.read(accountDID: resolvedRecipientDID, did: senderDid)
+    } else {
+      cached = nil
+    }
+    let knownSenderName = Self.blueskyChatSenderName(
+      cachedDisplayName: cached?.displayName,
+      cachedHandle: cached?.handle,
+      pushTitle: content.title
+    )
+    if let knownSenderName {
+      content.title = knownSenderName
     } else if content.title.isEmpty {
       content.title = String(
         localized: "New Message",
@@ -320,8 +328,8 @@ class NotificationService: UNNotificationServiceExtension {
     // The picture of a post the message shares, when the gateway sent one.
     await NotificationImageAttachment.attach(to: content, userInfo: userInfo)
 
-    // Shown as a message from a person, with their picture, when the app knows who they are.
-    // The picture is one the app saved earlier; nothing about the sender is fetched here.
+    // Shown as a message from a person, with their picture, whenever the push names them. The
+    // picture is one the app saved earlier; nothing about the sender is fetched here.
     guard let senderDid, let convoId, let senderName = knownSenderName else {
       contentHandler(content)
       return
@@ -538,6 +546,26 @@ class NotificationService: UNNotificationServiceExtension {
     guard !senderDID.isEmpty else { return nil }
     let data = try? Data(contentsOf: ChatAvatarFiles.fileURL(forDID: senderDID, container: container))
     return data?.isEmpty == false ? data : nil
+  }
+
+  /// The title the gateway gives a Bluesky chat push when it could not name the sender
+  /// (nest `services/push/decision.rs`, `build_chat_notification`).
+  static let gatewayUnnamedChatTitle = "New message"
+
+  /// Who a Bluesky direct message is from: the profile the app cached for the sender, else the
+  /// name the gateway already put in the alert title. `nil` when neither names anyone.
+  static func blueskyChatSenderName(
+    cachedDisplayName: String?,
+    cachedHandle: String?,
+    pushTitle: String
+  ) -> String? {
+    if let cachedName = nonEmpty(cachedDisplayName) ?? nonEmpty(cachedHandle) {
+      return cachedName
+    }
+    guard let title = nonEmpty(pushTitle),
+          title.caseInsensitiveCompare(gatewayUnnamedChatTitle) != .orderedSame
+    else { return nil }
+    return title
   }
 
   /// The name shown for a decrypted message: the engine's, else the cached profile's, else the app's.
