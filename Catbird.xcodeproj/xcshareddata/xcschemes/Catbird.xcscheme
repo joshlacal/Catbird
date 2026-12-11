@@ -27,12 +27,14 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "NO"
-      codeCoverageEnabled = "YES">
+      shouldUseLaunchSchemeArgsEnv = "NO">
       <TestPlans>
          <TestPlanReference
             reference = "container:TestPlans/PRUnitTests.xctestplan"
             default = "YES">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/PRUITests.xctestplan">
          </TestPlanReference>
          <TestPlanReference
             reference = "container:TestPlans/MacOSTests.xctestplan">

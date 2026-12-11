@@ -98,6 +98,7 @@ jobs:
             --dedicated-shard "mls-lifecycle:MLSSendBlockingTests,MLSConversationIdentityBoundaryTests,MLSSystemMessageAdapterTests" \
             --general-shards 2 \
             --general-prefix unit \
+            --min-suites 350 \
             --output "$VALIDATION_DIR/unit-shards.json"
 
           python3 scripts/ci/shard_tests.py \
@@ -106,6 +107,7 @@ jobs:
             --source-dir CatbirdUITests \
             --general-shards 2 \
             --general-prefix ui \
+            --min-suites 20 \
             --output "$VALIDATION_DIR/ui-shards.json"
 
       - name: Archive nightly xctestrun product bundle
@@ -205,6 +207,10 @@ jobs:
           xcrun xcresulttool get test-results tests \
             --path "$result_bundle" \
             --compact > "$VALIDATION_DIR/${SHARD_NAME}-tests.json"
+          xcrun xcresulttool get test-results summary \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-summary.json" || true
+          xcrun xccov view --report --json "$result_bundle" > "$VALIDATION_DIR/${SHARD_NAME}-coverage.json" || true
 
           if [[ "$SHARD_NAME" == "mls-lifecycle" ]]; then
             for suite in MLSSendBlockingTests MLSConversationIdentityBoundaryTests MLSSystemMessageAdapterTests; do
@@ -239,6 +245,18 @@ jobs:
         with:
           name: ios-nightly-xcresult-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard-xcresult/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload shard JSON reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-reports-${{ matrix.shard }}
+          path: |
+            ${{ env.VALIDATION_DIR }}/*-summary.json
+            ${{ env.VALIDATION_DIR }}/*-tests.json
+            ${{ env.VALIDATION_DIR }}/*-coverage.json
           retention-days: 7
           if-no-files-found: warn
 
@@ -321,6 +339,14 @@ jobs:
             exit 1
           fi
 
+          xcrun xcresulttool get test-results tests \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-tests.json" || true
+          xcrun xcresulttool get test-results summary \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-summary.json" || true
+          xcrun xccov view --report --json "$result_bundle" > "$VALIDATION_DIR/${SHARD_NAME}-coverage.json" || true
+
           if [[ "$xcode_status" -ne 0 ]]; then
             exit "$xcode_status"
           fi
@@ -345,12 +371,24 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      - name: Upload UI shard JSON reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-nightly-reports-${{ matrix.shard }}
+          path: |
+            ${{ env.VALIDATION_DIR }}/*-summary.json
+            ${{ env.VALIDATION_DIR }}/*-tests.json
+            ${{ env.VALIDATION_DIR }}/*-coverage.json
+          retention-days: 7
+          if-no-files-found: warn
+
   nightly-merge-and-report:
     name: Merge Nightly Results & Coverage
     needs: [build-nightly, nightly-unit-and-mls-tests, nightly-ui-tests]
     if: always()
-    runs-on: xcode-27
-    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -367,11 +405,12 @@ jobs:
           path: Catbird
           persist-credentials: false
 
-      - name: Download all nightly shard xcresult bundles
+      - name: Download all nightly shard JSON reports
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: ios-nightly-xcresult-*
-          path: ${{ runner.temp }}/downloaded-xcresults
+          pattern: ios-nightly-reports-*
+          path: ${{ runner.temp }}/downloaded-reports
           merge-multiple: true
 
       - name: Download nightly shard manifests
@@ -381,63 +420,49 @@ jobs:
           name: ios-nightly-build-validation
           path: ${{ runner.temp }}/nightly-build-validation
 
-      - name: Merge xcresult bundles and generate nightly coverage report
+      - name: Aggregate nightly test results and xccov coverage reports
         run: |
           set -euo pipefail
-          mkdir -p "$REPORT_DIR" "$RUNNER_TEMP/extracted-xcresults"
+          mkdir -p "$REPORT_DIR"
 
           shopt -s nullglob
-          for archive in "$RUNNER_TEMP/downloaded-xcresults"/*.xcresult.tar; do
-            tar -xf "$archive" -C "$RUNNER_TEMP/extracted-xcresults"
-          done
-
-          bundles=("$RUNNER_TEMP/extracted-xcresults"/*.xcresult)
+          summary_files=("$RUNNER_TEMP/downloaded-reports"/*-summary.json)
+          tests_files=("$RUNNER_TEMP/downloaded-reports"/*-tests.json)
+          coverage_files=("$RUNNER_TEMP/downloaded-reports"/*-coverage.json)
           shopt -u nullglob
 
-          if [[ "${#bundles[@]}" -eq 0 ]]; then
-            echo "No nightly .xcresult bundles were produced." >&2
+          if [[ "${#summary_files[@]}" -eq 0 && "${#tests_files[@]}" -eq 0 ]]; then
+            echo "No nightly shard test reports were produced." >&2
             exit 0
           fi
 
-          merged="$REPORT_DIR/nightly-merged.xcresult"
-          if [[ "${#bundles[@]}" -eq 1 ]]; then
-            cp -R "${bundles[0]}" "$merged"
-          else
-            xcrun xcresulttool merge "${bundles[@]}" --output-path "$merged"
-          fi
-
-          xcrun xcresulttool get test-results summary \
-            --path "$merged" \
-            --compact > "$REPORT_DIR/test-summary.json"
-          xcrun xcresulttool get test-results tests \
-            --path "$merged" \
-            --compact > "$REPORT_DIR/test-results.json"
-          xcrun xccov view --report --json "$merged" > "$REPORT_DIR/coverage-report.json"
-          xcrun xccov view --report --only-targets "$merged" > "$REPORT_DIR/coverage-targets.txt"
-
-          manifest_args=()
+          args=()
+          for f in "${coverage_files[@]}"; do
+            args+=(--coverage-json "$f")
+          done
+          for f in "${summary_files[@]}"; do
+            args+=(--test-summary-json "$f")
+          done
+          for f in "${tests_files[@]}"; do
+            args+=(--test-results-json "$f")
+          done
           if [[ -f "$RUNNER_TEMP/nightly-build-validation/unit-shards.json" ]]; then
-            manifest_args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/unit-shards.json")
+            args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/unit-shards.json")
           fi
           if [[ -f "$RUNNER_TEMP/nightly-build-validation/ui-shards.json" ]]; then
-            manifest_args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/ui-shards.json")
+            args+=(--shard-manifest "$RUNNER_TEMP/nightly-build-validation/ui-shards.json")
           fi
 
           python3 scripts/ci/summarize_xcresult_coverage.py \
             --title "Catbird iOS Nightly Full & UI Test Report" \
             --marker "<!-- catbird-nightly-test-coverage-summary -->" \
-            --coverage-json "$REPORT_DIR/coverage-report.json" \
-            --test-summary-json "$REPORT_DIR/test-summary.json" \
-            --test-results-json "$REPORT_DIR/test-results.json" \
-            ${manifest_args[@]+"${manifest_args[@]}"} \
+            "${args[@]}" \
             --output-md "$REPORT_DIR/coverage-summary.md" \
             --output-json "$REPORT_DIR/coverage-summary.json"
 
           cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-          tar -cf "$REPORT_DIR/nightly-merged.xcresult.tar" -C "$REPORT_DIR" "nightly-merged.xcresult"
-
-      - name: Upload nightly xcresult and coverage report
+      - name: Upload nightly coverage and test summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -445,10 +470,6 @@ jobs:
           path: |
             ${{ env.REPORT_DIR }}/coverage-summary.md
             ${{ env.REPORT_DIR }}/coverage-summary.json
-            ${{ env.REPORT_DIR }}/coverage-report.json
-            ${{ env.REPORT_DIR }}/coverage-targets.txt
-            ${{ env.REPORT_DIR }}/test-summary.json
-            ${{ env.REPORT_DIR }}/nightly-merged.xcresult.tar
           retention-days: 14
           if-no-files-found: warn
 

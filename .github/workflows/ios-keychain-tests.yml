@@ -86,7 +86,7 @@ jobs:
         # the offline name/version/URL check on Linux.
         run: python3 scripts/generate_open_source_licenses.py --source-packages "$RUNNER_TEMP/SourcePackages" --check
 
-      - name: Build Catbird and PRUnitTests once with ad-hoc simulator signing
+      - name: Build Catbird, PRUnitTests, and PRUITests once with ad-hoc simulator signing
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
@@ -118,17 +118,41 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee "$VALIDATION_DIR/build-for-testing.log"
 
+          # Also build the 2-test PRUITests plan reusing DerivedData so the
+          # critical shard can run the PR UI smoke tests without rebuilding.
+          xcodebuild build-for-testing \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -testPlan PRUITests \
+            -destination "$destination" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
+            -enableCodeCoverage YES \
+            -jobs 3 \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=YES \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee "$VALIDATION_DIR/build-for-testing-ui.log"
+
       - name: Enumerate tests and compute balanced shard manifest
         run: |
           set -euo pipefail
           destination="$(cat "$VALIDATION_DIR/destination.txt")"
           products_dir="$RUNNER_TEMP/DerivedData/Build/Products"
-          xctestrun="$(find "$products_dir" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          xctestrun="$(find "$products_dir" -maxdepth 1 -name '*PRUnitTests*.xctestrun' | head -n 1)"
           if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
-            echo "build-for-testing did not produce an .xctestrun bundle in $products_dir" >&2
+            echo "build-for-testing did not produce a PRUnitTests .xctestrun bundle in $products_dir" >&2
             exit 1
           fi
-          echo "Found xctestrun: $xctestrun"
+          ui_xctestrun="$(find "$products_dir" -maxdepth 1 -name '*PRUITests*.xctestrun' | head -n 1)"
+          if [[ -z "$ui_xctestrun" || ! -f "$ui_xctestrun" ]]; then
+            echo "build-for-testing did not produce a PRUITests .xctestrun bundle in $products_dir" >&2
+            exit 1
+          fi
+          echo "Found unit xctestrun: $xctestrun"
+          echo "Found UI xctestrun: $ui_xctestrun"
 
           set +e
           xcodebuild test-without-building \
@@ -192,8 +216,10 @@ jobs:
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
             --dedicated-shard "critical:${critical_csv}" \
+            --suite-override "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()" \
             --general-shards 2 \
             --general-prefix unit \
+            --min-suites 350 \
             --output "$VALIDATION_DIR/shards.json"
 
       - name: Preserve simulator signing evidence
@@ -300,9 +326,9 @@ jobs:
             xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
           done
 
-          xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+          xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*PRUnitTests*.xctestrun' | head -n 1)"
           if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
-            echo "No .xctestrun file found in $RUNNER_TEMP/Products" >&2
+            echo "No PRUnitTests .xctestrun file found in $RUNNER_TEMP/Products" >&2
             exit 1
           fi
 
@@ -342,11 +368,71 @@ jobs:
             echo "xcresult test report was not valid JSON" >&2
             exit 1
           fi
+          xcrun xcresulttool get test-results summary \
+            --path "$result_bundle" \
+            --compact > "$VALIDATION_DIR/${SHARD_NAME}-summary.json" || true
+          xcrun xccov view --report --json "$result_bundle" > "$VALIDATION_DIR/${SHARD_NAME}-coverage.json" || true
 
           if [[ "$xcode_status" -ne 0 ]]; then
             echo "xcodebuild failed in shard $SHARD_NAME with status $xcode_status" >&2
             exit "$xcode_status"
           fi
+
+      - name: Run PR UI smoke tests (critical shard)
+        if: matrix.shard == 'critical'
+        run: |
+          set -euo pipefail
+          destination="$(cat "$VALIDATION_DIR/destination.txt")"
+          ui_xctestrun="$(find "$RUNNER_TEMP/Products" -maxdepth 1 -name '*PRUITests*.xctestrun' | head -n 1)"
+          if [[ -z "$ui_xctestrun" || ! -f "$ui_xctestrun" ]]; then
+            echo "No PRUITests .xctestrun file found in $RUNNER_TEMP/Products" >&2
+            exit 1
+          fi
+
+          ui_result_bundle="$VALIDATION_DIR/critical-ui.xcresult"
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$ui_xctestrun" \
+            -destination "$destination" \
+            -resultBundlePath "$ui_result_bundle" \
+            -enableCodeCoverage YES \
+            -parallel-testing-enabled NO \
+            2>&1 | tee "$VALIDATION_DIR/critical-ui.log"
+          ui_xcode_status=${PIPESTATUS[0]}
+          set -e
+
+          if [[ ! -d "$ui_result_bundle" ]]; then
+            echo "xcodebuild produced no UI xcresult bundle at $ui_result_bundle" >&2
+            exit 1
+          fi
+
+          xcrun xcresulttool get test-results tests \
+            --path "$ui_result_bundle" \
+            --compact > "$VALIDATION_DIR/critical-ui-tests.json"
+          if ! jq empty "$VALIDATION_DIR/critical-ui-tests.json"; then
+            echo "UI xcresult test report was not valid JSON" >&2
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary \
+            --path "$ui_result_bundle" \
+            --compact > "$VALIDATION_DIR/critical-ui-summary.json" || true
+          xcrun xccov view --report --json "$ui_result_bundle" > "$VALIDATION_DIR/critical-ui-coverage.json" || true
+
+          if [[ "$ui_xcode_status" -ne 0 ]]; then
+            echo "PR UI smoke tests failed with status $ui_xcode_status" >&2
+            exit "$ui_xcode_status"
+          fi
+
+          for ui_test in \
+            "InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder" \
+            "InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation"; do
+            passed="$(jq --arg p "$ui_test" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)) and .result == "Passed")] | length' "$VALIDATION_DIR/critical-ui-tests.json")"
+            if [[ "$passed" -ne 1 ]]; then
+              echo "Required PR UI test did not pass: $ui_test (passed=$passed)" >&2
+              exit 1
+            fi
+          done
+          echo "PR UI smoke tests passed: both InlineReplyComposerUITests cases passed"
 
       - name: Enforce strict xcresult pass-count assertions (critical shard)
         if: matrix.shard == 'critical'
@@ -544,6 +630,10 @@ jobs:
             tar -cf "$RUNNER_TEMP/shard-xcresult/${SHARD_NAME}.xcresult.tar" \
               -C "$VALIDATION_DIR" "${SHARD_NAME}.xcresult"
           fi
+          if [[ -d "$VALIDATION_DIR/critical-ui.xcresult" ]]; then
+            tar -cf "$RUNNER_TEMP/shard-xcresult/critical-ui.xcresult.tar" \
+              -C "$VALIDATION_DIR" "critical-ui.xcresult"
+          fi
 
       - name: Upload shard xcresult bundle
         if: always()
@@ -569,8 +659,8 @@ jobs:
     name: Merge Coverage & PR Summary
     needs: [build-for-testing, test-shards]
     if: always()
-    runs-on: xcode-27
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -588,11 +678,12 @@ jobs:
           path: Catbird
           persist-credentials: false
 
-      - name: Download shard xcresult bundles and shard manifest
+      - name: Download shard test and coverage reports
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: ios-pr-xcresult-*
-          path: ${{ runner.temp }}/downloaded-xcresults
+          pattern: ios-shard-validation-*
+          path: ${{ runner.temp }}/downloaded-reports
           merge-multiple: true
 
       - name: Download build validation manifest
@@ -602,51 +693,39 @@ jobs:
           name: ios-build-validation
           path: ${{ runner.temp }}/build-validation
 
-      - name: Merge xcresult bundles and generate xccov coverage report
+      - name: Aggregate shard test results and xccov coverage reports
         run: |
           set -euo pipefail
-          mkdir -p "$REPORT_DIR" "$RUNNER_TEMP/extracted-xcresults"
+          mkdir -p "$REPORT_DIR"
 
           shopt -s nullglob
-          for archive in "$RUNNER_TEMP/downloaded-xcresults"/*.xcresult.tar; do
-            tar -xf "$archive" -C "$RUNNER_TEMP/extracted-xcresults"
-          done
-
-          bundles=("$RUNNER_TEMP/extracted-xcresults"/*.xcresult)
+          summary_files=("$RUNNER_TEMP/downloaded-reports"/*-summary.json)
+          tests_files=("$RUNNER_TEMP/downloaded-reports"/*-tests.json)
+          coverage_files=("$RUNNER_TEMP/downloaded-reports"/*-coverage.json)
           shopt -u nullglob
 
-          if [[ "${#bundles[@]}" -eq 0 ]]; then
-            echo "No shard .xcresult bundles were produced." >&2
+          if [[ "${#summary_files[@]}" -eq 0 && "${#tests_files[@]}" -eq 0 ]]; then
+            echo "No shard test reports were produced." >&2
             exit 0
           fi
 
-          merged="$REPORT_DIR/merged.xcresult"
-          if [[ "${#bundles[@]}" -eq 1 ]]; then
-            cp -R "${bundles[0]}" "$merged"
-          else
-            xcrun xcresulttool merge "${bundles[@]}" --output-path "$merged"
-          fi
-
-          xcrun xcresulttool get test-results summary \
-            --path "$merged" \
-            --compact > "$REPORT_DIR/test-summary.json"
-          xcrun xcresulttool get test-results tests \
-            --path "$merged" \
-            --compact > "$REPORT_DIR/test-results.json"
-          xcrun xccov view --report --json "$merged" > "$REPORT_DIR/coverage-report.json"
-          xcrun xccov view --report --only-targets "$merged" > "$REPORT_DIR/coverage-targets.txt"
-
-          manifest_args=()
+          args=()
+          for f in "${coverage_files[@]}"; do
+            args+=(--coverage-json "$f")
+          done
+          for f in "${summary_files[@]}"; do
+            args+=(--test-summary-json "$f")
+          done
+          for f in "${tests_files[@]}"; do
+            args+=(--test-results-json "$f")
+          done
           if [[ -f "$RUNNER_TEMP/build-validation/shards.json" ]]; then
-            manifest_args+=(--shard-manifest "$RUNNER_TEMP/build-validation/shards.json")
+            args+=(--shard-manifest "$RUNNER_TEMP/build-validation/shards.json")
           fi
 
           python3 scripts/ci/summarize_xcresult_coverage.py \
-            --title "Catbird iOS PR Unit Tests & Code Coverage" \
-            --coverage-json "$REPORT_DIR/coverage-report.json" \
-            --test-summary-json "$REPORT_DIR/test-summary.json" \
-            --test-results-json "$REPORT_DIR/test-results.json" \
-            ${manifest_args[@]+"${manifest_args[@]}"} \
+            --title "Catbird iOS PR Tests & Code Coverage" \
+            "${args[@]}" \
             --output-md "$REPORT_DIR/coverage-summary.md" \
             --output-json "$REPORT_DIR/coverage-summary.json"
 
@@ -660,9 +739,6 @@ jobs:
           path: |
             ${{ env.REPORT_DIR }}/coverage-summary.md
             ${{ env.REPORT_DIR }}/coverage-summary.json
-            ${{ env.REPORT_DIR }}/coverage-report.json
-            ${{ env.REPORT_DIR }}/coverage-targets.txt
-            ${{ env.REPORT_DIR }}/test-summary.json
           if-no-files-found: warn
 
       - name: Post or update PR coverage comment

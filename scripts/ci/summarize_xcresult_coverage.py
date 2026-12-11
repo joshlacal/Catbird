@@ -111,6 +111,132 @@ def _extract_coverage(coverage_data: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _merge_coverage_reports(reports: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Merge multiple per-shard `xccov view --report --json` payloads without macOS/xccov.
+
+    Each shard covers a disjoint set of tests, but two shards can execute
+    overlapping lines of the same production file/function. Taking the max
+    coveredLines per (target, file, function) — or per (target, file) when
+    function entries are absent — yields a conservative lower-bound union that
+    never exceeds executableLines.
+    """
+    valid = [r for r in reports if isinstance(r, dict)]
+    if not valid:
+        return None
+    if len(valid) == 1:
+        return valid[0]
+
+    # target_name -> {"files": {file_key: {"functions": {fn_key: [cov, exec]}, "cov": int, "exec": int}}, "cov": int, "exec": int}
+    merged_targets: dict[str, dict[str, Any]] = {}
+    for report in valid:
+        for target in report.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            tname = str(target.get("name") or "Unknown")
+            entry = merged_targets.setdefault(
+                tname,
+                {"files": {}, "cov": 0, "exec": 0},
+            )
+            entry["cov"] = max(entry["cov"], int(target.get("coveredLines", 0)))
+            entry["exec"] = max(entry["exec"], int(target.get("executableLines", 0)))
+
+            for file_obj in target.get("files") or []:
+                if not isinstance(file_obj, dict):
+                    continue
+                fkey = str(file_obj.get("path") or file_obj.get("name") or "")
+                if not fkey:
+                    continue
+                fentry = entry["files"].setdefault(
+                    fkey,
+                    {"name": str(file_obj.get("name") or fkey), "functions": {}, "cov": 0, "exec": 0},
+                )
+                fentry["cov"] = max(fentry["cov"], int(file_obj.get("coveredLines", 0)))
+                fentry["exec"] = max(fentry["exec"], int(file_obj.get("executableLines", 0)))
+
+                for fn_obj in file_obj.get("functions") or []:
+                    if not isinstance(fn_obj, dict):
+                        continue
+                    fn_key = f"{fn_obj.get('name') or ''}@{fn_obj.get('lineNumber', 0)}"
+                    prev_cov, prev_exec = fentry["functions"].get(fn_key, (0, 0))
+                    fentry["functions"][fn_key] = (
+                        max(prev_cov, int(fn_obj.get("coveredLines", 0))),
+                        max(prev_exec, int(fn_obj.get("executableLines", 0))),
+                    )
+
+    targets_list: list[dict[str, Any]] = []
+    total_covered = 0
+    total_exec = 0
+
+    for tname, entry in merged_targets.items():
+        files_out: list[dict[str, Any]] = []
+        if entry["files"]:
+            t_cov = 0
+            t_exec = 0
+            for fkey, fentry in entry["files"].items():
+                if fentry["functions"]:
+                    f_cov = sum(cov for cov, _ in fentry["functions"].values())
+                    f_exec = sum(ex for _, ex in fentry["functions"].values())
+                    f_cov = min(f_cov, f_exec)
+                else:
+                    f_cov = min(fentry["cov"], fentry["exec"])
+                    f_exec = fentry["exec"]
+                t_cov += f_cov
+                t_exec += f_exec
+                files_out.append(
+                    {
+                        "name": fentry["name"],
+                        "path": fkey,
+                        "coveredLines": f_cov,
+                        "executableLines": f_exec,
+                        "lineCoverage": (f_cov / f_exec) if f_exec > 0 else 0.0,
+                    }
+                )
+            # Keep target-level executable/covered lines consistent when files had zero metadata
+            if t_exec == 0 and entry["exec"] > 0:
+                t_cov = min(entry["cov"], entry["exec"])
+                t_exec = entry["exec"]
+        else:
+            t_cov = min(entry["cov"], entry["exec"])
+            t_exec = entry["exec"]
+
+        total_covered += t_cov
+        total_exec += t_exec
+        targets_list.append(
+            {
+                "name": tname,
+                "coveredLines": t_cov,
+                "executableLines": t_exec,
+                "lineCoverage": (t_cov / t_exec) if t_exec > 0 else 0.0,
+                "files": files_out,
+            }
+        )
+
+    return {
+        "coveredLines": total_covered,
+        "executableLines": total_exec,
+        "lineCoverage": (total_covered / total_exec) if total_exec > 0 else 0.0,
+        "targets": targets_list,
+    }
+
+
+def _aggregate_test_counts(
+    summary_reports: list[dict[str, Any]],
+    results_reports: list[dict[str, Any]],
+) -> dict[str, int]:
+    totals = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "expectedFailures": 0}
+    if summary_reports:
+        for report in summary_reports:
+            c = _extract_test_counts(report, None)
+            for key in totals:
+                totals[key] += c[key]
+        return totals
+    for report in results_reports:
+        c = _extract_test_counts(None, report)
+        for key in totals:
+            totals[key] += c[key]
+    return totals
+
+
 def _load_json(path: Path | None) -> dict[str, Any] | None:
     if not path or not path.is_file():
         return None
@@ -120,13 +246,31 @@ def _load_json(path: Path | None) -> dict[str, Any] | None:
 def build_summary(
     title: str,
     marker: str,
-    coverage_data: dict[str, Any] | None,
-    summary_data: dict[str, Any] | None,
-    results_data: dict[str, Any] | None,
+    coverage_data: dict[str, Any] | list[dict[str, Any]] | None,
+    summary_data: dict[str, Any] | list[dict[str, Any]] | None,
+    results_data: dict[str, Any] | list[dict[str, Any]] | None,
     shard_manifests: list[dict[str, Any]],
 ) -> tuple[str, dict[str, Any]]:
-    counts = _extract_test_counts(summary_data, results_data)
-    coverage = _extract_coverage(coverage_data)
+    summary_list = (
+        [s for s in summary_data if s is not None]
+        if isinstance(summary_data, list)
+        else ([summary_data] if summary_data is not None else [])
+    )
+    results_list = (
+        [r for r in results_data if r is not None]
+        if isinstance(results_data, list)
+        else ([results_data] if results_data is not None else [])
+    )
+    coverage_list = (
+        [c for c in coverage_data if c is not None]
+        if isinstance(coverage_data, list)
+        else ([coverage_data] if coverage_data is not None else [])
+    )
+
+    counts = _aggregate_test_counts(summary_list, results_list)
+    merged_coverage = _merge_coverage_reports(coverage_list)
+    coverage = _extract_coverage(merged_coverage)
+    coverage_aggregated = len(coverage_list) > 1
 
     status_badge = "PASS" if counts["failed"] == 0 and counts["total"] > 0 else "FAIL"
     lines: list[str] = [
@@ -144,11 +288,12 @@ def build_summary(
     ]
 
     if coverage["available"]:
+        note = " _(aggregated across shards)_" if coverage_aggregated else ""
         lines.extend(
             [
                 (
                     f"### Code Coverage: **{coverage['lineCoveragePercent']:.2f}%** "
-                    f"(`{coverage['coveredLines']:,}` / `{coverage['executableLines']:,}` lines)"
+                    f"(`{coverage['coveredLines']:,}` / `{coverage['executableLines']:,}` lines){note}"
                 ),
                 "",
                 "| Target | Line Coverage | Covered / Executable Lines | Files |",
@@ -188,6 +333,7 @@ def build_summary(
         "status": status_badge,
         "tests": counts,
         "coverage": coverage,
+        "coverageAggregatedAcrossShards": coverage_aggregated,
         "shards": [
             {
                 "target": m.get("target"),
@@ -207,21 +353,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", default="Catbird iOS Test & Coverage Summary")
     parser.add_argument("--marker", default="<!-- catbird-pr-test-coverage-summary -->")
-    parser.add_argument("--coverage-json", type=Path)
-    parser.add_argument("--test-summary-json", type=Path)
-    parser.add_argument("--test-results-json", type=Path)
+    parser.add_argument("--coverage-json", type=Path, action="append", default=[])
+    parser.add_argument("--test-summary-json", type=Path, action="append", default=[])
+    parser.add_argument("--test-results-json", type=Path, action="append", default=[])
     parser.add_argument("--shard-manifest", type=Path, action="append", default=[])
     parser.add_argument("--output-md", type=Path, required=True)
     parser.add_argument("--output-json", type=Path, required=True)
     args = parser.parse_args(argv)
 
     manifests = [m for p in args.shard_manifest if (m := _load_json(p)) is not None]
+    coverages = [c for p in args.coverage_json if (c := _load_json(p)) is not None]
+    summaries = [s for p in args.test_summary_json if (s := _load_json(p)) is not None]
+    results = [r for p in args.test_results_json if (r := _load_json(p)) is not None]
     md, report = build_summary(
         title=args.title,
         marker=args.marker,
-        coverage_data=_load_json(args.coverage_json),
-        summary_data=_load_json(args.test_summary_json),
-        results_data=_load_json(args.test_results_json),
+        coverage_data=coverages,
+        summary_data=summaries,
+        results_data=results,
         shard_manifests=manifests,
     )
 

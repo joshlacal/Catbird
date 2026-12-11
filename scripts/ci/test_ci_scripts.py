@@ -114,6 +114,89 @@ class ShardTestsUnitTest(unittest.TestCase):
                 general_prefix="unit",
             )
 
+    def test_suite_override_and_min_suites_floor(self) -> None:
+        enum_payload = {
+            "values": [
+                {
+                    "kind": "testBundle",
+                    "name": "CatbirdTests",
+                    "testIdentifier": "CatbirdTests",
+                    "children": [
+                        {
+                            "kind": "testSuite",
+                            "name": "MediaAndImagePerformanceTests",
+                            "testIdentifier": "CatbirdTests/MediaAndImagePerformanceTests",
+                            "children": [
+                                {"kind": "testCase", "name": f"bench{i}()"} for i in range(6)
+                            ],
+                        },
+                        {
+                            "kind": "testSuite",
+                            "name": "OtherTests",
+                            "testIdentifier": "CatbirdTests/OtherTests",
+                            "children": [
+                                {"kind": "testCase", "name": "t1()"},
+                                {"kind": "testCase", "name": "t2()"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            enum_path = Path(tmpdir) / "enum.json"
+            out_path = Path(tmpdir) / "shards.json"
+            enum_path.write_text(json.dumps(enum_payload), encoding="utf-8")
+
+            # Below --min-suites floor must fail
+            rc_fail = shard_tests.main(
+                [
+                    "--target",
+                    "CatbirdTests",
+                    "--enumeration-json",
+                    str(enum_path),
+                    "--general-shards",
+                    "1",
+                    "--min-suites",
+                    "5",
+                    "--output",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            self.assertFalse(out_path.exists())
+
+            # At floor with --suite-override must succeed and replace suite in critical
+            rc_ok = shard_tests.main(
+                [
+                    "--target",
+                    "CatbirdTests",
+                    "--enumeration-json",
+                    str(enum_path),
+                    "--dedicated-shard",
+                    "critical:MediaAndImagePerformanceTests",
+                    "--suite-override",
+                    "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()",
+                    "--general-shards",
+                    "1",
+                    "--general-prefix",
+                    "unit",
+                    "--min-suites",
+                    "2",
+                    "--output",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+            manifest = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                manifest["shards"]["critical"],
+                ["CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()"],
+            )
+            self.assertEqual(manifest["shards"]["unit-1"], ["CatbirdTests/OtherTests"])
+            self.assertEqual(manifest["shardStats"]["critical"]["estimatedTests"], 1)
+
     def test_source_fallback_covers_real_repo_unit_and_ui_tests(self) -> None:
         unit_suites = shard_tests.discover_from_source(REPO_ROOT / "CatbirdTests", "CatbirdTests")
         self.assertGreaterEqual(len(unit_suites), 450)
@@ -197,6 +280,75 @@ class SummarizeCoverageUnitTest(unittest.TestCase):
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["tests"]["passed"], 119)
         self.assertEqual(report["coverage"]["targets"][0]["name"], "Catbird.app")
+
+    def test_multi_shard_aggregation(self) -> None:
+        cov_shard_1 = {
+            "coveredLines": 10,
+            "executableLines": 30,
+            "targets": [
+                {
+                    "name": "Catbird.app",
+                    "coveredLines": 10,
+                    "executableLines": 30,
+                    "files": [
+                        {
+                            "name": "Feed.swift",
+                            "path": "/src/Feed.swift",
+                            "coveredLines": 10,
+                            "executableLines": 30,
+                            "functions": [
+                                {"name": "a()", "lineNumber": 1, "coveredLines": 10, "executableLines": 10},
+                                {"name": "b()", "lineNumber": 20, "coveredLines": 0, "executableLines": 20},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        cov_shard_2 = {
+            "coveredLines": 20,
+            "executableLines": 30,
+            "targets": [
+                {
+                    "name": "Catbird.app",
+                    "coveredLines": 20,
+                    "executableLines": 30,
+                    "files": [
+                        {
+                            "name": "Feed.swift",
+                            "path": "/src/Feed.swift",
+                            "coveredLines": 20,
+                            "executableLines": 30,
+                            "functions": [
+                                {"name": "a()", "lineNumber": 1, "coveredLines": 5, "executableLines": 10},
+                                {"name": "b()", "lineNumber": 20, "coveredLines": 15, "executableLines": 20},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        sum_1 = {"totalTestCount": 40, "passedTests": 40, "failedTests": 0, "skippedTests": 0}
+        sum_2 = {"totalTestCount": 60, "passedTests": 59, "failedTests": 0, "skippedTests": 1}
+
+        md, report = summarize_xcresult_coverage.build_summary(
+            title="Sharded PR Coverage",
+            marker="<!-- sharded -->",
+            coverage_data=[cov_shard_1, cov_shard_2],
+            summary_data=[sum_1, sum_2],
+            results_data=[],
+            shard_manifests=[],
+        )
+
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["tests"]["total"], 100)
+        self.assertEqual(report["tests"]["passed"], 99)
+        self.assertEqual(report["tests"]["skipped"], 1)
+        # Function a() max=10/10, function b() max=15/20 => 25/30 = 83.33%
+        self.assertEqual(report["coverage"]["coveredLines"], 25)
+        self.assertEqual(report["coverage"]["executableLines"], 30)
+        self.assertTrue(report["coverageAggregatedAcrossShards"])
+        self.assertIn("aggregated across shards", md)
 
 
 if __name__ == "__main__":

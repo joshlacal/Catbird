@@ -1,0 +1,30 @@
+{
+  "configurations" : [
+    {
+      "id" : "D1E5F2B8-7C9A-4D3E-8F1B-9A2C4E6D8F04",
+      "name" : "PR UI Smoke Tests",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "selectedTests" : [
+        "InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation",
+        "InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder"
+      ],
+      "target" : {
+        "containerPath" : "container:Catbird.xcodeproj",
+        "identifier" : "212E941A2D60132A00D3E1DD",
+        "name" : "CatbirdUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

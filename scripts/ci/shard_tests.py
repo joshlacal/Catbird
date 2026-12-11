@@ -170,6 +170,22 @@ def _normalize_suite_ref(ref: str, target: str) -> str:
     return f"{target}/{ref}"
 
 
+def _parse_suite_overrides(specs: list[str], target: str) -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(
+                f"Invalid --suite-override spec (expected Suite=Target/Suite/testCase): {spec}"
+            )
+        raw_suite, raw_replacement = spec.split("=", 1)
+        suite_id = _normalize_suite_ref(raw_suite, target)
+        replacement = _normalize_suite_ref(raw_replacement, target)
+        if not suite_id or not replacement:
+            raise ValueError(f"Empty suite or replacement in --suite-override: {spec}")
+        overrides[suite_id] = replacement
+    return overrides
+
+
 def partition_suites(
     suites: dict[str, int],
     target: str,
@@ -177,12 +193,14 @@ def partition_suites(
     general_shards: int,
     general_prefix: str,
     allow_missing_dedicated: bool = False,
+    suite_overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if not suites:
         raise ValueError(f"No test suites discovered for target {target}")
     if general_shards < 0:
         raise ValueError("general_shards must be >= 0")
 
+    overrides = suite_overrides or {}
     shards: dict[str, list[str]] = {}
     assigned: set[str] = set()
 
@@ -248,21 +266,33 @@ def partition_suites(
         dropped = sorted(set(suites.keys()) - set(all_assigned))
         raise AssertionError(f"Suites dropped during sharding: {dropped}")
 
+    # Apply explicit suite-to-test-case overrides (e.g. restricting a perf
+    # benchmark suite on PRs to a single regression case) after verifying exact
+    # suite-level coverage.
+    output_shards = {
+        name: [overrides.get(suite_id, suite_id) for suite_id in items]
+        for name, items in shards.items()
+    }
     shard_stats = {
         name: {
             "suites": len(items),
-            "estimatedTests": sum(suites[s] for s in items),
+            "estimatedTests": sum(1 if s in overrides else suites[s] for s in items),
         }
         for name, items in shards.items()
     }
 
-    return {
+    result: dict[str, Any] = {
         "target": target,
         "totalSuites": len(suites),
-        "totalEstimatedTests": sum(suites.values()),
-        "shards": shards,
+        "totalEstimatedTests": sum(
+            1 if s in overrides else count for s, count in suites.items()
+        ),
+        "shards": output_shards,
         "shardStats": shard_stats,
     }
+    if overrides:
+        result["suiteOverrides"] = overrides
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,8 +306,20 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Isolate specific suites into a named shard: name:SuiteA,SuiteB",
     )
+    parser.add_argument(
+        "--suite-override",
+        action="append",
+        default=[],
+        help="Replace a suite identifier with a narrower test-case filter: Suite=Target/Suite/testCase",
+    )
     parser.add_argument("--general-shards", type=int, default=4, help="Number of balanced general shards")
     parser.add_argument("--general-prefix", default="unit", help="Name prefix for general shards")
+    parser.add_argument(
+        "--min-suites",
+        type=int,
+        default=0,
+        help="Fail if fewer than this many suites are discovered (guards against silent under-sharding)",
+    )
     parser.add_argument(
         "--allow-missing-dedicated",
         action="store_true",
@@ -305,6 +347,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: no suites discovered for target {args.target}", file=sys.stderr)
         return 1
 
+    if args.min_suites > 0 and len(suites) < args.min_suites:
+        print(
+            f"Error: discovered only {len(suites)} suites for {args.target} via {discovery_source}, "
+            f"which is below the required floor of --min-suites {args.min_suites}",
+            file=sys.stderr,
+        )
+        return 1
+
+    overrides = _parse_suite_overrides(args.suite_override, args.target)
     manifest = partition_suites(
         suites=suites,
         target=args.target,
@@ -312,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         general_shards=args.general_shards,
         general_prefix=args.general_prefix,
         allow_missing_dedicated=args.allow_missing_dedicated,
+        suite_overrides=overrides,
     )
     manifest["discoverySource"] = discovery_source
 
