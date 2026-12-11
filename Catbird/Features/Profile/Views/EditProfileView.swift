@@ -461,6 +461,7 @@ struct EditProfileView: View {
   }
 }
 
+#if DEBUG
 #Preview("EditProfileView") {
   AsyncPreviewContent { appState in
     EditProfileView(
@@ -474,3 +475,4 @@ struct EditProfileView: View {
     )
   }
 }
+#endif

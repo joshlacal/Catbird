@@ -1084,6 +1084,7 @@ private struct HomeComposeOverlayHost: View {
   }
 }
 
+#if DEBUG
 #Preview("Home View") {
   HomeView(
     selectedFeed: .constant(.timeline),
@@ -1093,4 +1094,5 @@ private struct HomeComposeOverlayHost: View {
   )
   .previewWithAuthenticatedState()
 }
+#endif
 #endif

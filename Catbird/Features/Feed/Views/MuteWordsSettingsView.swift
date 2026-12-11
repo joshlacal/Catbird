@@ -728,12 +728,14 @@ struct MuteWordsSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview("MuteWordsSettingsView") {
   NavigationStack {
     MuteWordsSettingsView()
   }
   .previewWithAuthenticatedState()
 }
+#endif
 
 private struct EditMutedWordSheet: View {
   enum DurationChoice: String, CaseIterable, Identifiable {

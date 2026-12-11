@@ -836,9 +836,11 @@ struct ChatDataExportView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     ChatSettingsView()
         .environment(AppStateManager.shared)
   }
 }
+#endif

@@ -1051,6 +1051,7 @@ private struct StarterPackInlineTitleModifier: ViewModifier {
     }
 }
 
+#if DEBUG
 #Preview("StarterPackView") {
   @Previewable @State var path = NavigationPath()
   NavigationStack(path: $path) {
@@ -1061,3 +1062,4 @@ private struct StarterPackInlineTitleModifier: ViewModifier {
   }
   .previewWithAuthenticatedState()
 }
+#endif

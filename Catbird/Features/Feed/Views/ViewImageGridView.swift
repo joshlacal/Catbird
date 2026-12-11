@@ -1690,6 +1690,7 @@ struct ZoomableUIImageWrapper: UIViewControllerRepresentable {
 }
 #endif
 
+#if DEBUG
 #Preview("Image Grid") {
   AsyncPreviewContent { appState in
     ImageGridPreviewLoader(appState: appState)
@@ -1716,3 +1717,4 @@ private struct ImageGridPreviewLoader: View {
     }
   }
 }
+#endif
