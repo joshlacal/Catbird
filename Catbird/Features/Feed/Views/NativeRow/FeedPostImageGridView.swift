@@ -145,6 +145,47 @@ final class FeedPostImageGridView: UIView {
     }
   }
 
+  /// Resolves the live view backing image `index` for a UIKit zoom transition, verifying that this
+  /// grid still displays the same images (immune to cell recycling while preserving in-place
+  /// reconfigures of the same post).
+  func zoomSourceView(forIndex index: Int, expectedImageIDs: [String]) -> UIView? {
+    guard !isHidden, window != nil,
+          currentImages.count == expectedImageIDs.count,
+          slots.indices.contains(index),
+          index < activeCount else {
+      return nil
+    }
+    for i in 0..<expectedImageIDs.count where currentImages[i].id != expectedImageIDs[i] {
+      return nil
+    }
+    let slot = slots[index]
+    guard !slot.isHidden else { return nil }
+    // For single-image posts, returning `self` gives UIKit the exact continuous outer corner
+    // radius clipped on the grid container. Multi-image grids zoom from each individual slot.
+    return activeCount == 1 ? self : slot
+  }
+
+  /// Creates a tap-time zoom source capturing a weak reference to this grid and the current image
+  /// identities so presentation and dismissal always resolve the active image's live view.
+  func makeZoomSource(for images: [AppBskyEmbedImages.ViewImage]) -> NativeRowMediaZoomSource {
+    let expectedIDs = images.map(\.id)
+    return NativeRowMediaZoomSource { [weak self] index in
+      self?.zoomSourceView(forIndex: index, expectedImageIDs: expectedIDs)
+    }
+  }
+
+  /// Returns currently decoded thumbnails keyed by image ID for zero-flash frame-0 zoom-in.
+  func displayedImagesByID() -> [String: UIImage] {
+    var result: [String: UIImage] = [:]
+    let count = min(activeCount, min(currentImages.count, slots.count))
+    for index in 0..<count {
+      if let image = slots[index].displayedImage {
+        result[currentImages[index].id] = image
+      }
+    }
+    return result
+  }
+
   // MARK: - Pooled Image Slot
 
   private final class ImageSlotView: UIView {

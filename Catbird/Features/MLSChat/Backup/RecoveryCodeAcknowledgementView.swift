@@ -158,6 +158,7 @@ struct RecoveryCodeAcknowledgementView: View {
   var codeGridAccessibilityIdentifier: String = "labyrinth-generated-recovery-code"
   var acknowledgeAccessibilityIdentifier: String = "labyrinth-acknowledge-generated-recovery-code"
   var onCopy: (() -> Void)?
+  var onSaveToPasswordsError: ((String) -> Void)?
   let onAcknowledge: @MainActor () async -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
@@ -169,6 +170,7 @@ struct RecoveryCodeAcknowledgementView: View {
   @State private var firstGroupInput = ""
   @State private var secondGroupInput = ""
   @State private var copiedFeedback = false
+  @State private var passwordsErrorMessage: String?
 
   init(
     code: String,
@@ -193,6 +195,7 @@ struct RecoveryCodeAcknowledgementView: View {
     codeGridAccessibilityIdentifier: String = "labyrinth-generated-recovery-code",
     acknowledgeAccessibilityIdentifier: String = "labyrinth-acknowledge-generated-recovery-code",
     onCopy: (() -> Void)? = nil,
+    onSaveToPasswordsError: ((String) -> Void)? = nil,
     onAcknowledge: @escaping @MainActor () async -> Void
   ) {
     self.code = code
@@ -213,6 +216,7 @@ struct RecoveryCodeAcknowledgementView: View {
     self.codeGridAccessibilityIdentifier = codeGridAccessibilityIdentifier
     self.acknowledgeAccessibilityIdentifier = acknowledgeAccessibilityIdentifier
     self.onCopy = onCopy
+    self.onSaveToPasswordsError = onSaveToPasswordsError
     self.onAcknowledge = onAcknowledge
     _spotCheck = State(initialValue: RecoveryCodeSpotCheck.makeRandom(for: code))
   }
@@ -237,6 +241,10 @@ struct RecoveryCodeAcknowledgementView: View {
     !isWorking
       && isSpotCheckComplete
       && (!requiresDeviceSafetyConfirmation || isDeviceSafetyConfirmed)
+  }
+
+  private var displayedErrorMessage: String? {
+    errorMessage ?? passwordsErrorMessage
   }
 
   private var shareFile: BackupRecoveryCodeFile {
@@ -284,6 +292,7 @@ struct RecoveryCodeAcknowledgementView: View {
       firstGroupInput = ""
       secondGroupInput = ""
       copiedFeedback = false
+      passwordsErrorMessage = nil
     }
   }
 
@@ -311,14 +320,29 @@ struct RecoveryCodeAcknowledgementView: View {
       }
     }
 
-    if let errorMessage {
-      CatbirdNotice(tone: .danger, message: Text(errorMessage))
+    if let displayedErrorMessage {
+      CatbirdNotice(tone: .danger, message: Text(displayedErrorMessage))
     }
 
     RecoveryCodeGridView(
       code: code,
       accessibilityIdentifier: codeGridAccessibilityIdentifier
     )
+
+    SaveRecoveryCodeToPasswordsButton(
+      recoveryCode: code,
+      handle: accountHandle,
+      accountDid: accountDid,
+      size: actionButtonSize,
+      onError: { message in
+        if let onSaveToPasswordsError {
+          onSaveToPasswordsError(message)
+        } else {
+          passwordsErrorMessage = message
+        }
+      }
+    )
+    .id(receiptIdentity)
 
     if dynamicTypeSize.isAccessibilitySize {
       VStack(spacing: Space.sm) {
@@ -408,8 +432,8 @@ struct RecoveryCodeAcknowledgementView: View {
       )
     )
 
-    if let errorMessage {
-      CatbirdNotice(tone: .danger, message: Text(errorMessage))
+    if let displayedErrorMessage {
+      CatbirdNotice(tone: .danger, message: Text(displayedErrorMessage))
     }
 
     VStack(alignment: .leading, spacing: Space.md) {

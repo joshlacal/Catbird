@@ -630,6 +630,21 @@ struct MLSResurrectionWave0Tests {
     #expect(LabyrinthPasskeyPolicy.newUserHandle() != LabyrinthPasskeyPolicy.newUserHandle())
   }
 
+  @Test("Backup passkey replaces a stale entry only when no passkey is linked")
+  func backupPasskeyUserHandleIsAccountBoundOnlyWhenNothingIsLinked() {
+    let did = "did:plc:7nmnou7umkr46rp7u2hbd3nb"
+    let other = "did:plc:abcdefghijklmnopqrstuvwx"
+    let bound = LabyrinthPasskeyPolicy.userHandle(forAccountDid: did)
+    #expect(bound.count == 32)
+    #expect(bound == LabyrinthPasskeyPolicy.userHandle(forAccountDid: did))
+    #expect(bound != LabyrinthPasskeyPolicy.userHandle(forAccountDid: other))
+    #expect(bound != LabyrinthPasskeyPolicy.prfSalt(forAccountDid: did))
+    #expect(LabyrinthPasskeyPolicy.registrationUserHandle(accountDid: did, alreadyLinked: false) == bound)
+    let additional = LabyrinthPasskeyPolicy.registrationUserHandle(accountDid: did, alreadyLinked: true)
+    #expect(additional.count == 32)
+    #expect(additional != bound)
+  }
+
   @Test("Sign-out wipe rotates per-account deviceId and prefix-safely filters MLS sigkey and CircleKeyStore Keychain items")
   func wipeLocalMLSArtifactsRotatesDeviceIdAndFiltersScopedKeychainResiduals() throws {
     let tempRoot = try makeTempStorageRoot()

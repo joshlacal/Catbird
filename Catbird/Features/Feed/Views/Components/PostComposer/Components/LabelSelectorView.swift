@@ -81,9 +81,11 @@ struct LabelSelectorView: View {
   }
 }
 
+#if DEBUG
 #Preview("LabelSelectorView") {
   NavigationStack {
     LabelSelectorView(selectedLabels: .constant([]))
   }
   .previewWithAuthenticatedState()
 }
+#endif

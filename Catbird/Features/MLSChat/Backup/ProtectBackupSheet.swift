@@ -327,7 +327,8 @@ struct ProtectBackupSheet: View {
       errorMessage: viewModel.errorMessage,
       requiresDeviceSafetyConfirmation: receipt.requiresDeviceSafetyConfirmation,
       isDeviceSafetyConfirmed: $viewModel.confirmedRevokedDeviceSecured,
-      isWorking: viewModel.isWorking
+      isWorking: viewModel.isWorking,
+      onSaveToPasswordsError: { viewModel.errorMessage = $0 }
     ) {
       let ok = await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
       if ok {

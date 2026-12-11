@@ -274,6 +274,7 @@ struct ModerationSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     NavigationStack {
@@ -281,3 +282,4 @@ struct ModerationSettingsView: View {
     }
   }
 }
+#endif

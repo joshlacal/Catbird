@@ -20,6 +20,8 @@ struct BackupCodeTextField: View {
   var label: String?
   var leadingSystemImage: String?
   var isNumeric: Bool = false
+  /// Lets AutoFill offer a recovery code saved in Apple Passwords.
+  var isPassword: Bool = false
   var uppercase: Bool = false
   var isDisabled: Bool = false
   var submitLabel: SubmitLabel = .done
@@ -35,6 +37,7 @@ struct BackupCodeTextField: View {
       isDisabled: isDisabled,
       autocorrectionDisabled: true,
       keyboardType: isNumeric ? .numberPad : .asciiCapable,
+      textContentType: isPassword ? .password : nil,
       autocapitalization: uppercase ? .characters : .never,
       submitLabel: submitLabel,
       onSubmit: onSubmit
@@ -565,6 +568,7 @@ struct EncryptedChatBackupsHubView: View {
       onCopy: {
         viewModel.statusBanner = String(localized: "Recovery code copied to clipboard.")
       },
+      onSaveToPasswordsError: { viewModel.errorMessage = $0 },
       onAcknowledge: {
         await viewModel.acknowledgeGeneratedRecoveryCode(appState: appState)
       }
