@@ -1,0 +1,3 @@
+# Synthetic unit-test redaction vectors from initial PR commit (replaced with non-literal construction)
+eb4368213bd780ad5ab09cc5b504c68986f865fe:CatbirdTests/DiagnosticsBundleBuilderTests.swift:jwt:54
+eb4368213bd780ad5ab09cc5b504c68986f865fe:CatbirdTests/DiagnosticsBundleBuilderTests.swift:generic-api-key:28

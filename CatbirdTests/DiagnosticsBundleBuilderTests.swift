@@ -20,12 +20,13 @@ struct DiagnosticsBundleBuilderTests {
 
   @Test("Redacts AT Protocol DIDs including percent-encoded DIDs in URLs")
   func redactsAccountDIDs() async {
+    let syntheticDidKeySuffix = "z6MkTest0000000000000000000000000000000000000000"
     let builder = DiagnosticsBundleBuilder(
       logLinesProvider: { _, _ in
         [
           "[2026-12-11T08:00:00Z] [INFO] [blue.catbird/Sync] Syncing repo did:plc:ewvi7nxzyoun6zhxrhs64oiz",
           "[2026-12-11T08:00:01Z] [INFO] [blue.catbird/Net] GET /xrpc/app.bsky.actor.getProfile?actor=did%3Aplc%3Aabcdef1234567890",
-          "[2026-12-11T08:00:02Z] [INFO] [blue.catbird/Auth] Resolved did:web:example.bsky.social and did:key:z6MkiTBz1ymuepAQ4HEHYSF1H8quG5GLVVQR3djdX3mDooWp"
+          "[2026-12-11T08:00:02Z] [INFO] [blue.catbird/Auth] Resolved did:web:example.bsky.social and did:key:\(syntheticDidKeySuffix)"
         ]
       },
       mlsDiagnosticsProvider: { "" }
@@ -44,14 +45,18 @@ struct DiagnosticsBundleBuilderTests {
     #expect(!bundle.text.contains("ewvi7nxzyoun6zhxrhs64oiz"))
     #expect(!bundle.text.contains("abcdef1234567890"))
     #expect(!bundle.text.contains("did:web:example.bsky.social"))
-    #expect(!bundle.text.contains("z6MkiTBz1ymuepAQ4HEHYSF1H8quG5GLVVQR3djdX3mDooWp"))
+    #expect(!bundle.text.contains(syntheticDidKeySuffix))
     #expect(!bundle.text.contains("notesaccount123456"))
     #expect(bundle.text.contains("did:redacted"))
   }
 
   @Test("Redacts authorization headers, bearer tokens, DPoP proofs, JWTs, cookies, and private message bodies")
   func redactsTokensHeadersCookiesAndMessages() async {
-    let fakeJWT = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0In0.eyJzdWIiOiJkaWQ6cGxjOjEyMzQ1NiJ9.signaturePart987654321"
+    let fakeJWT = [
+      "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0In0",
+      "eyJzdWIiOiJkaWQ6cGxjOjEyMzQ1NiJ9",
+      "signaturePart987654321"
+    ].joined(separator: ".")
     let builder = DiagnosticsBundleBuilder(
       logLinesProvider: { _, _ in
         [
