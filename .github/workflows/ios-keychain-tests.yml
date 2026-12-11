@@ -156,6 +156,26 @@ jobs:
           fi
           echo "Expecting $native_expected_tests native MLS tests in $native_suite"
 
+          mls_suites=(
+            MLSSendBlockingTests
+            MLSConversationIdentityBoundaryTests
+            MLSSystemMessageAdapterTests
+          )
+          mls_expected_counts=()
+          mls_only_testing=()
+          mls_expected_total=0
+          for suite in "${mls_suites[@]}"; do
+            n="$(count_tests "CatbirdTests/$suite.swift")"
+            if [[ "$n" -eq 0 ]]; then
+              echo "No @Test cases were discovered in CatbirdTests/$suite.swift" >&2
+              exit 1
+            fi
+            mls_expected_counts+=("$n")
+            mls_expected_total=$((mls_expected_total + n))
+            mls_only_testing+=("-only-testing:CatbirdTests/$suite")
+          done
+          echo "Expecting $mls_expected_total MLS tests across ${mls_suites[*]}"
+
           # Circles (end-to-end encrypted posts) suites. Swift Testing suites
           # can span several files through extensions, so these are checked
           # per suite at run time (each must run at least one case, and every
@@ -246,6 +266,7 @@ jobs:
             -only-testing:CatbirdTests/ComposerImageInputTests \
             -only-testing:CatbirdUITests/InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder \
             -only-testing:CatbirdUITests/InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation \
+            "${mls_only_testing[@]}" \
             "${circle_only_testing[@]}" \
             "${timed_mute_only_testing[@]}" \
             CODE_SIGNING_ALLOWED=YES \
@@ -319,6 +340,23 @@ jobs:
             exit 1
           fi
           echo "Native MLS tests passed in the signed application host: $native_passed_tests"
+
+          mls_passed_total=0
+          for i in "${!mls_suites[@]}"; do
+            suite="${mls_suites[$i]}"
+            mls_expected="${mls_expected_counts[$i]}"
+            mls_suite_prefixes="[\"$suite/\"]"
+            mls_discovered="$(count_cases "$mls_suite_prefixes")"
+            mls_passed="$(count_cases "$mls_suite_prefixes" passed)"
+            mls_non_passed="$(count_cases "$mls_suite_prefixes" failed)"
+            echo "MLS suite $suite: discovered=$mls_discovered expectedFromSource=$mls_expected passed=$mls_passed nonPassed=$mls_non_passed"
+            if [[ "$mls_discovered" -lt "$mls_expected" || "$mls_passed" -ne "$mls_discovered" || "$mls_non_passed" -ne 0 ]]; then
+              echo "MLS suite $suite evidence is incomplete or contains a non-Passed Test Case" >&2
+              exit 1
+            fi
+            mls_passed_total=$((mls_passed_total + mls_passed))
+          done
+          echo "MLS suites passed: $mls_passed_total test cases across ${#mls_suites[@]} suites"
 
           for suite in "${circle_suites[@]}"; do
             n="$(count_cases "[\"$suite/\"]")"
