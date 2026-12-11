@@ -429,7 +429,8 @@ public struct StarterPackLandingView: View {
             name: packName,
             creatorDID: pack.creator.did.didString(),
             listUri: pack.list?.uri.uriString(),
-            feedUris: pack.feeds?.map { $0.uri.uriString() }
+            feedUris: pack.feeds?.map { $0.uri.uriString() },
+            entryIntent: .signup
         )
         StarterPackOnboardingManager.shared.setPendingContext(pending)
         logger.info("Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
@@ -452,7 +453,8 @@ public struct StarterPackLandingView: View {
             name: packName,
             creatorDID: pack.creator.did.didString(),
             listUri: pack.list?.uri.uriString(),
-            feedUris: pack.feeds?.map { $0.uri.uriString() }
+            feedUris: pack.feeds?.map { $0.uri.uriString() },
+            entryIntent: .existingAccountLogin
         )
         StarterPackOnboardingManager.shared.setPendingContext(pending)
         logger.info("Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
