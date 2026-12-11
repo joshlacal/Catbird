@@ -473,6 +473,7 @@ struct AboutSettingsView: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { _ in
     NavigationStack {
@@ -480,3 +481,4 @@ struct AboutSettingsView: View {
     }
   }
 }
+#endif

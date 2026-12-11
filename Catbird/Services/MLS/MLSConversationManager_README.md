@@ -1,5 +1,7 @@
 # MLSConversationManager Implementation
 
+> **Historical implementation record.** This document describes an earlier Apple MLS implementation. For current storage, APIs and UI entry points, see [encrypted messaging in the Apple app](../../Features/MLSChat/MLS_README.md).
+
 ## Overview
 
 `MLSConversationManager` is the main coordinator for MLS (Message Layer Security) conversation management in the Catbird iOS application. It provides a comprehensive interface for secure group messaging with end-to-end encryption.
