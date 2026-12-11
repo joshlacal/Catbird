@@ -151,6 +151,55 @@ struct CircleFeedModelTests {
     #expect(outageModel.error == .upstreamUnavailable)
   }
 
+  @Test("Expired access on load() keeps expired state and reports refusal to auth coordinator")
+  func expiredAccessOnLoadReportsRefusal() async throws {
+    let did = "did:plc:alice_expired_load"
+    let coordinator = CircleAppViewAuthCoordinator()
+    coordinator.confirmGrant(for: did)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    let transport = MockCircleTransport(errorToThrow: CircleError.accessExpired)
+    let model = CircleFeedModel(
+      service: CircleService(transport: transport),
+      accountDID: did,
+      cache: CircleFeedCache(),
+      authCoordinator: coordinator
+    )
+
+    await #expect(throws: CircleError.self) {
+      try await model.load()
+    }
+
+    #expect(model.accessState == .expired)
+    #expect(coordinator.needsAuthorization(for: did))
+  }
+
+  @Test("Expired access on loadMore() keeps expired state and reports refusal to auth coordinator")
+  func expiredAccessOnLoadMoreReportsRefusal() async throws {
+    let did = "did:plc:alice_expired_load_more"
+    let coordinator = CircleAppViewAuthCoordinator()
+    let item1 = makeFeedItem(circle: CircleTestFixtures.family, rkey: "p1", text: "Post 1")
+    let transport = MockCircleTransport(feedItems: [item1], nextCursor: "cursor_page2")
+    let model = CircleFeedModel(
+      service: CircleService(transport: transport),
+      accountDID: did,
+      cache: CircleFeedCache(),
+      authCoordinator: coordinator
+    )
+
+    try await model.load()
+    #expect(model.accessState == .active)
+    #expect(coordinator.needsAuthorization(for: did) == false)
+
+    await transport.setErrorToThrow(CircleError.accessExpired)
+    await #expect(throws: CircleError.self) {
+      try await model.loadMore()
+    }
+
+    #expect(model.accessState == .expired)
+    #expect(coordinator.needsAuthorization(for: did))
+  }
+
   @Test("Purging unavailable Space removes matching items and purges cache")
   func purgeUnavailableSpaceRemovesMatchingItems() async throws {
     let cache = CircleFeedCache()
