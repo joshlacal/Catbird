@@ -112,6 +112,9 @@ final class SceneNavigationContext {
   var isAccountSwitcherPresented: Bool {
     showingAccountSwitcher || !presentedAccountSwitcherIDs.isEmpty
   }
+
+  /// Preserves multi-window ownership of an active starter pack join flow after the launch URL is routed.
+  var ownedStarterPackFlowID: UUID?
   /// Non-destructive context offer published by the main pane when Ask Catbird is open
   /// in a trailing inspector on macOS or wide iPadOS.
   var inspectorOfferedContext: (context: CopilotContext, preview: AskCatbirdContextPreview?)?

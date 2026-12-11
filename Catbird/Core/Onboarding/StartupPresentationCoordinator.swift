@@ -259,18 +259,36 @@ final class StartupPresentationCoordinator {
     }
   }
 
+  static func shouldPresentWelcomeOnboarding(
+    isPendingReplay: Bool,
+    isNewAccount: Bool,
+    pendingContext: StarterPackPendingContext?
+  ) -> Bool {
+    if isPendingReplay { return true }
+    if isNewAccount { return true }
+    return pendingContext?.entryIntent == .signup
+  }
+
   private func evaluateWelcomeOnboarding(for appState: AppState) async {
     let did = appState.userDID
     let onboarding = appState.onboardingManager
     let pendingReplay = onboarding.consumePendingWelcomeReplay(for: did)
     guard pendingReplay || !onboarding.hasCompletedWelcome(for: did) else { return }
     let isNewAccount = NewAccountOnboardingMarker.consumeRecentSignup()
+    let pendingContext = StarterPackOnboardingManager.shared.pendingContext
     if pendingReplay {
       onboarding.isManualWelcomeReplay = true
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did, isFirstLogin: true)
-    } else if isNewAccount || StarterPackOnboardingManager.shared.pendingContext != nil {
+    } else if Self.shouldPresentWelcomeOnboarding(
+      isPendingReplay: false,
+      isNewAccount: isNewAccount,
+      pendingContext: pendingContext
+    ) {
       await onboarding.checkForWelcomeOnboarding(client: appState.client, for: did)
     } else {
+      // For existing accounts (including `.existingAccountLogin` starter packs),
+      // mark welcome onboarding complete while keeping `pendingContext` intact
+      // for main-app starter pack finalization.
       onboarding.completeWelcomeOnboarding(for: did)
     }
   }
