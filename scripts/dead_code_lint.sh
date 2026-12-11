@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
 # Catbird dead-code linter & monotonic baseline ratchet entrypoint.
 #
-# Runs Periphery against the Catbird scheme and enforces a monotonic baseline
-# (`.dead-code-baseline.json`) for declarations under `Catbird/Features/` so
-# pull requests fail on newly introduced unreferenced Swift declarations/files
-# without blocking on pre-existing dead code tracked in the baseline.
+# Runs Periphery against the Catbird scheme (iOS Simulator) and compares
+# declarations under `Catbird/Features/` against `.dead-code-baseline.json`.
+#
+# Ratchet semantics:
+#   - Unseeded baseline (`"seeded": false`): exits 0 without enforcing the
+#     ratchet (still exports a candidate baseline if `--write-candidate-baseline`
+#     is passed).
+#   - Seeded baseline (`"seeded": true`): `--check-ratchet` (the default) fails
+#     on newly introduced unreferenced declarations AND also fails on any run
+#     that *removes* or resolves baselined dead code (stale baseline entries)
+#     until `.dead-code-baseline.json` is regenerated via `--write-baseline`.
+#     Pass `--no-shrink-check` to allow resolved dead code without regenerating
+#     the baseline.
 #
 # Usage:
 #   ./scripts/dead_code_lint.sh                                   # Run Periphery + strict ratchet (--check-ratchet)
-#   ./scripts/dead_code_lint.sh --check-ratchet                   # Same as default
+#   ./scripts/dead_code_lint.sh --check-ratchet                   # Same as default (fails on new dead code or stale entries)
+#   ./scripts/dead_code_lint.sh --no-shrink-check                 # Fail on new dead code only (ignore stale entries)
 #   ./scripts/dead_code_lint.sh --index-store-path <path>         # Reuse prebuilt Xcode index store (--skip-build)
 #   ./scripts/dead_code_lint.sh --periphery-json <file>           # Evaluate a captured Periphery JSON report
 #   ./scripts/dead_code_lint.sh --write-baseline                  # Regenerate sorted .dead-code-baseline.json
 #   ./scripts/dead_code_lint.sh --write-candidate-baseline <file> # Also write a candidate seeded baseline JSON
-#   ./scripts/dead_code_lint.sh --diff-baselines <base> <head>    # Fail if <head> adds any baselined dead code
+#   ./scripts/dead_code_lint.sh --diff-baselines <base> <head>    # Manual-only (not wired into any CI workflow): fail if <head> adds baselined dead code
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -83,7 +93,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,26p' "$0"
       exit 0
       ;;
     *)

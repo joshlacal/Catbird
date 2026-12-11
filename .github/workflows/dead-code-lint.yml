@@ -18,7 +18,7 @@ on:
     - cron: "0 7 * * 1"
 
 concurrency:
-  group: dead-code-lint-${{ github.event.pull_request.number || github.ref }}
+  group: dead-code-lint-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
           working_directory: Catbird
           reports_dir: ${{ env.VALIDATION_DIR }}
           cache_derived_data: "true"
-          platform: macos
+          platform: ios-simulator
 
       - name: Cache pinned Periphery binary
         id: periphery-cache
@@ -86,7 +86,7 @@ jobs:
             -project Catbird.xcodeproj \
             -scheme Catbird \
             -configuration Debug \
-            -destination 'generic/platform=macOS' \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates -skipMacroValidation \
