@@ -435,6 +435,7 @@ struct FeedContinuityView: View {
   }
 }
 
+#if DEBUG
 #Preview("FeedContinuityBanner") {
   VStack(spacing: 16) {
     FeedContinuityBanner(type: .newContentAvailable(count: 5), onTap: {}, onDismiss: {})
@@ -444,3 +445,4 @@ struct FeedContinuityView: View {
   .padding()
   .previewWithAuthenticatedState()
 }
+#endif

@@ -343,7 +343,8 @@ private struct MLSZoomableUIImageWrapper: UIViewControllerRepresentable {
     ZoomableImageViewController(
       uiImage: uiImage,
       altText: altText,
-      liveTextSupported: liveTextSupported
+      liveTextSupported: liveTextSupported,
+      disablePanAtMinimumZoom: true
     )
   }
 

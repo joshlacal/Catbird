@@ -337,6 +337,7 @@ struct EnhancedTagChip: View {
 }
 
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
   @Previewable @State var tags: [String] = ["swift", "ios", "development", "mobile", "app"]
   
@@ -348,3 +349,4 @@ struct EnhancedTagChip: View {
   .padding()
   .background(Color.systemGray6)
 }
+#endif
