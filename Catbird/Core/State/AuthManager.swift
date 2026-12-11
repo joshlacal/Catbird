@@ -497,6 +497,7 @@ struct AuthLogger: Sendable {
 /// Injectable dependency overrides for AuthenticationManager unit testing.
 public struct AuthenticationDependencyOverrides: Sendable {
   public var startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)?
+  public var startSignUp: (@Sendable (ATProtoClient, URL) async throws -> URL)?
   public var handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)?
   public var switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
   public var logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)?
@@ -506,12 +507,14 @@ public struct AuthenticationDependencyOverrides: Sendable {
 
   public init(
     startOAuth: (@Sendable (ATProtoClient, String, String?, String?) async throws -> URL)? = nil,
+    startSignUp: (@Sendable (ATProtoClient, URL) async throws -> URL)? = nil,
     handleOAuthCallback: (@Sendable (ATProtoClient, URL) async throws -> Void)? = nil,
     switchAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
     logoutAccount: (@Sendable (ATProtoClient, String) async throws -> Void)? = nil,
     logoutCurrentAccount: (@Sendable (ATProtoClient) async throws -> Void)? = nil
   ) {
     self.startOAuth = startOAuth
+    self.startSignUp = startSignUp
     self.handleOAuthCallback = handleOAuthCallback
     self.switchAccount = switchAccount
     self.logoutAccount = logoutAccount
@@ -564,6 +567,10 @@ final class AuthenticationManager: AuthProgressDelegate {
   // Flag to indicate if authentication was cancelled by user
   @ObservationIgnored
   private var isAuthenticationCancelled = false
+
+  // Tracks whether an explicit OAuth login, re-auth, add-account, or sign-up flow is awaiting a callback
+  @ObservationIgnored
+  @MainActor private var hasActiveOAuthFlow = false
 
   // User information
   private(set) var handle: String?
@@ -1150,7 +1157,35 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
     updateState(.authenticated(userDID: did))
   }
+
+  @MainActor
+  var hasActiveOAuthFlowForTesting: Bool {
+    hasActiveOAuthFlow
+  }
+
+  @MainActor
+  func setActiveOAuthFlowForTesting(_ active: Bool) {
+    hasActiveOAuthFlow = active
+  }
   #endif
+
+  @MainActor
+  private var canAcceptOAuthCallback: Bool {
+    if hasActiveOAuthFlow {
+      return true
+    }
+    switch state {
+    case .authenticating, .initializing, .unauthenticated:
+      return true
+    case .authenticated, .error:
+      return false
+    }
+  }
+
+  @MainActor
+  private func clearActiveOAuthFlow() {
+    hasActiveOAuthFlow = false
+  }
 
   /// Validate a DID coming from user input or client session state.
   private func validatedUserDID(_ rawDID: String, source: String) throws -> String {
@@ -1494,6 +1529,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     currentAuthTask = nil
     cancelInFlightPermissionUpgrade()
     isAuthenticationCancelled = false
+    hasActiveOAuthFlow = true
     updateState(.authenticating(progress: .resolvingHandle(handle: handle)))
 
     if client == nil {
@@ -1540,6 +1576,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     }
 
     guard let client = client else {
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
@@ -1621,6 +1658,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         finalError = AuthError.unknown(error)
       }
 
+      hasActiveOAuthFlow = false
       logger.error(.oauthFlowFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
       throw finalError
@@ -1769,20 +1807,27 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Handle the OAuth callback after web authentication with timeout support
   @MainActor
   func handleCallback(_ url: URL) async throws {
-    cancelInFlightPermissionUpgrade()
+    guard canAcceptOAuthCallback else {
+      logger.warning(.callbackUnexpectedState)
+      throw AuthError.invalidCallbackURL
+    }
+
+    let previousState = state
     logger.info(.callbackProcessingStarted)
     logger.debug(.callbackURLDetails)
-    logger.debug(.callbackStateVerified)
-    updateState(.authenticating(progress: .exchangingTokens))
 
-    if case .authenticating = state {
+    if case .authenticating = previousState {
       logger.debug(.callbackStateVerified)
     } else {
       logger.warning(.callbackUnexpectedState)
     }
 
+    cancelInFlightPermissionUpgrade()
+    updateState(.authenticating(progress: .exchangingTokens))
+
     guard let client = client else {
       logger.error(.callbackClientUnavailable)
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
@@ -1843,6 +1888,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
         self.isHandlingAuthExpiration = false  // Reset debounce flag on successful auth
         self.isAuthInvalid = false  // Reset fast-fail flag on successful auth
         self.expiredAccountInfo = nil
+        await self.clearActiveOAuthFlow()
         await self.updateState(.authenticated(userDID: did))
       }
 
@@ -1871,9 +1917,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
       if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid OAuth callback without cancelling in-flight login.")
+        updateState(previousState)
         throw finalError
       }
 
+      hasActiveOAuthFlow = false
       await client.cancelOAuthFlow()
       logger.error(.callbackFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
@@ -1917,9 +1965,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   /// Handle a gateway callback by atomically exchanging its one-time code.
   @MainActor
   func handleGatewayCallback(_ url: URL) async throws {
+    guard canAcceptOAuthCallback else {
+      logger.warning(.callbackUnexpectedState)
+      throw AuthError.invalidCallbackURL
+    }
+
     cancelInFlightPermissionUpgrade()
     logger.info(.gatewayCallbackProcessingStarted)
-    updateState(.authenticating(progress: .exchangingTokens))
 
     // Ensure client exists (cold start scenario)
     if client == nil {
@@ -1928,12 +1980,16 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
       guard client != nil else {
         logger.error(.gatewayCallbackClientUnavailable)
+        hasActiveOAuthFlow = false
         let error = AuthError.clientNotInitialized
         reportGatewayCallbackFailure(error)
         updateState(.error(message: Self.userFacingMessage(for: error)))
         throw error
       }
     }
+
+    let previousState = state
+    updateState(.authenticating(progress: .exchangingTokens))
 
     do {
       updateState(.authenticating(progress: .creatingSession))
@@ -1971,6 +2027,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       isHandlingAuthExpiration = false
       isAuthInvalid = false  // Reset fast-fail flag on successful auth
       expiredAccountInfo = nil
+      hasActiveOAuthFlow = false
 
       updateState(.authenticated(userDID: userDID))
 
@@ -1981,9 +2038,11 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
       if finalError.leavesInFlightSignInAlone {
         logger.debug("Ignoring unmatched or invalid gateway callback without cancelling in-flight login.")
+        updateState(previousState)
         throw finalError
       }
 
+      hasActiveOAuthFlow = false
       await client?.cancelOAuthFlow()
       logger.error(.gatewayCallbackFailed)
       updateState(.error(message: Self.userFacingMessage(for: finalError)))
@@ -1992,6 +2051,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   }
   @MainActor
   func cancelGatewayOAuthFlow() async {
+    hasActiveOAuthFlow = false
     cancelInFlightPermissionUpgrade()
     await client?.cancelOAuthFlow()
   }
@@ -2003,6 +2063,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func logout(isManual: Bool = false) async {
     logger.info(.logoutStarted)
     let departingDID = state.userDID
+    hasActiveOAuthFlow = false
     isAuthenticationCancelled = false
     cancelInFlightPermissionUpgrade()
     updateState(.unauthenticated)
@@ -2076,6 +2137,7 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   func resetError() {
     currentAuthTask?.cancel()
     currentAuthTask = nil
+    hasActiveOAuthFlow = false
     cancelInFlightPermissionUpgrade()
     if let client = client {
       Task {
@@ -3191,11 +3253,13 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
   @MainActor
   func addAccount(handle: String) async throws -> URL {
     cancelInFlightPermissionUpgrade()
+    hasActiveOAuthFlow = true
     logger.info(.addAccountStarted)
 
     await ensureClientInitializedForAccountOperations()
 
     guard let client = client else {
+      hasActiveOAuthFlow = false
       let error = AuthError.clientNotInitialized
       updateState(.error(message: Self.userFacingMessage(for: error)))
       throw error
@@ -3204,13 +3268,18 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     do {
       try Task.checkCancellation()
       let authURL = try await withTimeout(timeout: networkTimeout) {
-        try await client.startOAuthFlow(identifier: handle)
+        if let startOAuth = self.dependencyOverrides.startOAuth {
+          return try await startOAuth(client, handle, nil, nil)
+        } else {
+          return try await client.startOAuthFlow(identifier: handle)
+        }
       }
       self.logger.debug(.addAccountOAuthURLGenerated)
 
       updateState(.authenticating(progress: .openingBrowser))
       return authURL
     } catch {
+      hasActiveOAuthFlow = false
       let finalError: AuthError
       if error is CancellationError {
         finalError = AuthError.cancelled
@@ -3234,8 +3303,20 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     guard let client else {
       throw AuthError.clientNotInitialized
     }
-    let authURL = try await client.startSignUpFlow(pdsURL: pdsURL)
-    return authURL
+    cancelInFlightPermissionUpgrade()
+    hasActiveOAuthFlow = true
+    do {
+      let authURL: URL
+      if let startSignUp = dependencyOverrides.startSignUp {
+        authURL = try await startSignUp(client, pdsURL)
+      } else {
+        authURL = try await client.startSignUpFlow(pdsURL: pdsURL)
+      }
+      return authURL
+    } catch {
+      hasActiveOAuthFlow = false
+      throw error
+    }
   }
   /// Get current active account info
   @MainActor
