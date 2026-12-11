@@ -104,6 +104,110 @@ actor SmartFilterRuleStore {
     nonisolated private func storageKey(_ accountDID: String) -> String {
         "smartFilters.v1.\(accountDID)"
     }
+
+    func applyOnboardingQuietClusters(
+        accountDID: String,
+        quietedClusterIDs: [String],
+        quietedClusterTitles: [String],
+        maxRageBaitPermille: Int
+    ) throws {
+        try Self.writeOnboardingQuietClusters(
+            to: defaults,
+            encoder: encoder,
+            decoder: decoder,
+            accountDID: accountDID,
+            quietedClusterIDs: quietedClusterIDs,
+            quietedClusterTitles: quietedClusterTitles,
+            maxRageBaitPermille: maxRageBaitPermille
+        )
+    }
+
+    nonisolated static func applyOnboardingQuietClustersSync(
+        defaults: UserDefaults = .standard,
+        accountDID: String,
+        quietedClusterIDs: [String],
+        quietedClusterTitles: [String],
+        maxRageBaitPermille: Int
+    ) {
+        try? writeOnboardingQuietClusters(
+            to: defaults,
+            encoder: JSONEncoder(),
+            decoder: JSONDecoder(),
+            accountDID: accountDID,
+            quietedClusterIDs: quietedClusterIDs,
+            quietedClusterTitles: quietedClusterTitles,
+            maxRageBaitPermille: maxRageBaitPermille
+        )
+    }
+
+    nonisolated static func maxRageBaitPermille(for accountDID: String, defaults: UserDefaults = .standard) -> Int? {
+        guard !accountDID.isEmpty else { return nil }
+        let key = "smartFilters.maxRageBaitPermille.\(accountDID)"
+        guard defaults.object(forKey: key) != nil else { return nil }
+        return defaults.integer(forKey: key)
+    }
+
+    nonisolated private static func writeOnboardingQuietClusters(
+        to defaults: UserDefaults,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder,
+        accountDID: String,
+        quietedClusterIDs: [String],
+        quietedClusterTitles: [String],
+        maxRageBaitPermille: Int
+    ) throws {
+        guard !accountDID.isEmpty else { return }
+        let key = "smartFilters.v1.\(accountDID)"
+        var existing: [FeedFilterRule]
+        if let data = defaults.data(forKey: key),
+           let decoded = try? decoder.decode([FeedFilterRule].self, from: data) {
+            existing = decoded
+        } else {
+            existing = []
+        }
+
+        // Replace previous onboarding-derived rules cleanly on re-tuning
+        existing.removeAll {
+            $0.rawText.hasPrefix("Onboarding Quiet:") || $0.rawText.hasPrefix("Onboarding Discourse:")
+        }
+
+        for (index, clusterID) in quietedClusterIDs.enumerated() where !clusterID.isEmpty {
+            let title = index < quietedClusterTitles.count && !quietedClusterTitles[index].isEmpty
+                ? quietedClusterTitles[index]
+                : clusterID
+            let rule = FeedFilterRule(
+                accountDID: accountDID,
+                rawText: "Onboarding Quiet: \(title) [\(clusterID)]",
+                targetActorDID: "*",
+                actorRoles: [.contentAuthor, .repostActor],
+                postKinds: Set(FeedFilterPostKind.allCases),
+                semanticGroups: [
+                    SemanticPredicateGroup(alternatives: [.topic(title.lowercased())])
+                ],
+                action: .hide
+            )
+            existing.append(rule)
+        }
+
+        if maxRageBaitPermille <= 80 {
+            let coolRule = FeedFilterRule(
+                accountDID: accountDID,
+                rawText: "Onboarding Discourse: Cool Makers & Craft",
+                targetActorDID: "*",
+                actorRoles: [.contentAuthor, .repostActor],
+                postKinds: [.quote, .reply, .repost],
+                semanticGroups: [
+                    SemanticPredicateGroup(alternatives: [.behavior(.hostility), .behavior(.activeConflict)])
+                ],
+                action: .collapse
+            )
+            existing.append(coolRule)
+        }
+
+        defaults.set(maxRageBaitPermille, forKey: "smartFilters.maxRageBaitPermille.\(accountDID)")
+        defaults.set(try encoder.encode(existing), forKey: key)
+        NotificationCenter.default.post(name: .smartFiltersDidChange, object: accountDID)
+    }
 }
 
 extension Notification.Name {

@@ -112,11 +112,7 @@ struct ComposerAccessoryBar: View {
   @ViewBuilder
   private var leadingControls: some View {
     #if os(iOS)
-    if ExperimentalSettings.shared.composerKeyboardMenuEnabled {
-      ComposerKeyboardMenuButton(sections: keyboardMenuSections)
-    } else {
-      quickMediaCapsule
-    }
+    ComposerKeyboardMenuButton(sections: keyboardMenuSections)
     #else
     quickMediaCapsule
     #endif

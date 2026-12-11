@@ -65,7 +65,6 @@ struct FAB: View {
   let revertDraftAction: (() -> Void)?
   let clearDraftAction: (() -> Void)?
   let askCatbirdAction: (() -> Void)?
-  let askCatbirdFeedAction: (name: String, action: () -> Void)?
   let matchedSourceID: String
 
   @Environment(\.colorScheme) var colorScheme
@@ -92,7 +91,6 @@ struct FAB: View {
     revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil,
     askCatbirdAction: (() -> Void)? = nil,
-    askCatbirdFeedAction: (name: String, action: () -> Void)? = nil,
     matchedSourceID: String = "compose"
   ) {
     self.composeAction = composeAction
@@ -107,7 +105,6 @@ struct FAB: View {
     self.revertDraftAction = revertDraftAction
     self.clearDraftAction = clearDraftAction
     self.askCatbirdAction = askCatbirdAction
-    self.askCatbirdFeedAction = askCatbirdFeedAction
     self.matchedSourceID = matchedSourceID
   }
 
@@ -225,27 +222,12 @@ struct FAB: View {
       }
     }
 
-    if askCatbirdAction != nil || askCatbirdFeedAction != nil {
+    if let askCatbirdAction {
       Divider()
-      if let askCatbirdAction {
-        Button {
-          askCatbirdAction()
-        } label: {
-          Label("Ask Catbird", systemImage: "sparkles")
-        }
-      }
-      if let feedAction = askCatbirdFeedAction {
-        Button {
-          feedAction.action()
-        } label: {
-          Label(
-            String(
-              localized: "Ask about \(feedAction.name)",
-              comment: "Compose FAB long-press menu item to open Ask Catbird for the active custom feed or list."
-            ),
-            systemImage: "sparkles"
-          )
-        }
+      Button {
+        askCatbirdAction()
+      } label: {
+        Label("Ask Catbird", systemImage: "sparkles")
       }
     }
 

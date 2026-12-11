@@ -2263,6 +2263,7 @@ import os
         lastScrollAt = ProcessInfo.processInfo.systemUptime
       }
       onScrollOffsetChanged?(scrollView.contentOffset.y)
+      VideoCoordinator.shared.viewportDidScroll()
       let distanceFromTop = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
       stateManager.updateScrollPosition(distanceFromTop: distanceFromTop)
       dismissScrollReturnOfferIfScrolledAway(in: scrollView)

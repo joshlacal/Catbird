@@ -2284,6 +2284,7 @@ extension View {
 
 struct FeedsGridFeedLabel<Icon: View>: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.launchpadSelectionOnAccent) private var isOnAccentSurface
   let title: String
   let isSelected: Bool
   let iconSize: CGFloat
@@ -2308,7 +2309,7 @@ struct FeedsGridFeedLabel<Icon: View>: View {
       Text(title)
         .appFont(AppTextRole.footnote)
         .fontWeight(isSelected ? .semibold : .regular)
-        .foregroundStyle(.primary)
+        .foregroundStyle(titleStyle)
         .lineLimit(2)
         .frame(minHeight: 32, alignment: .top)
         .multilineTextAlignment(.center)
@@ -2316,6 +2317,12 @@ struct FeedsGridFeedLabel<Icon: View>: View {
     }
     .padding(Space.sm)
     .frame(width: itemWidth)
+  }
+
+  /// The selected cell in the drawer sits on the accent surface, where primary text
+  /// would vanish into the accent colour.
+  private var titleStyle: AnyShapeStyle {
+    isSelected && isOnAccentSurface ? AnyShapeStyle(catbirdTheme.onAccent) : AnyShapeStyle(.primary)
   }
 }
 

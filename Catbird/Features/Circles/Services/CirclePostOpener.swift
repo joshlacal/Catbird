@@ -126,6 +126,12 @@ actor CirclePostOpener {
   private let rawRecords: CircleRawRecordCache
   private var inFlight: [String: Task<Outcome, Never>] = [:]
   private var failedOpens: [String: Date] = [:]
+  /// When each Circle's keys were last fully refreshed for a batch. A post
+  /// sealed under a version this device has not been sent yet stays pending
+  /// across loads; without this every load, page and pull repeated the whole
+  /// key sync for that Circle.
+  private var lastKeyRefresh: [String: Date] = [:]
+  static let keyRefreshInterval: TimeInterval = 30
 
   init(
     crypto: any CircleCrypto,
@@ -206,7 +212,9 @@ actor CirclePostOpener {
       guard case .pendingKey? = results[request.uri] else { continue }
       pendingByCircle[request.circle.uri.uriString(), default: (request.circle, [])].requests.append(request)
     }
-    for (_, entry) in pendingByCircle {
+    for (circleKey, entry) in pendingByCircle {
+      if let last = lastKeyRefresh[circleKey], Date().timeIntervalSince(last) < Self.keyRefreshInterval { continue }
+      lastKeyRefresh[circleKey] = Date()
       guard let latest = await refreshKeys(circle: entry.circle) else { continue }
       let retry = entry.requests.filter { request in
         if case .pendingKey(_, let version)? = results[request.uri] { return version <= latest }
@@ -324,22 +332,22 @@ actor CirclePostOpener {
     }
     let recordJSON = String(decoding: rawRecord, as: UTF8.self)
 
-    // Author-epoch fetches and the FFI open share the same bound.
-    await limiter.acquire()
+    // The author-epoch fetch runs outside the open bound: it is a read the
+    // resolver de-duplicates and caches per (author, head), and holding an
+    // open slot across it let one slow author PDS stall the whole page.
     let epochJSON: String
     do {
       epochJSON = try await epochs.epochJSON(did: envelope.author.did, epochHead: envelope.record.authorEpochHead.data)
     } catch let error as AuthorEpochResolverError {
-      await limiter.release()
       // A definitive answer (no such epoch), negative-cached by the resolver.
       logger.notice("Circles: author epoch unknown (\(String(describing: error), privacy: .public))")
       return .unverifiable
     } catch {
-      await limiter.release()
       // Offline or the author's PDS unreachable: not a verification failure.
       logger.notice("Circles: author epoch unavailable (\(String(describing: type(of: error)), privacy: .public))")
       return .retryLater
     }
+    await limiter.acquire()
     let payloadJSON: String
     do {
       payloadJSON = try await crypto.openPost(

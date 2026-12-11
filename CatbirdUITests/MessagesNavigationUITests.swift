@@ -135,6 +135,22 @@ final class MessagesNavigationUITests: XCTestCase {
     capture("14-destination-pushed-over-conversation")
   }
 
+  func testTappingSharedPostInConversationOpensIt() throws {
+    app.launchArguments = ["--messages-navigation-ui-fixture", "--messages-navigation-shared-post",
+      "-defaultComposerLanguage", "en"]
+    app.launch()
+    waitForFixture()
+    let row = app.staticTexts["Local Chat Partner"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    let sharedPost = app.staticTexts["Shared fixture post"].firstMatch
+    XCTAssertTrue(sharedPost.waitForExistence(timeout: 15), "The shared post card must render in the conversation")
+    capture("15-shared-post-in-conversation")
+    sharedPost.tap()
+    waitForState { $0["chatDepth"] as? Int == 1 && $0["activeConversation"] as? String == "" }
+    capture("16-shared-post-opened")
+  }
+
   func testColdLaunchDoesNotRestorePreviouslySelectedConversation() throws {
     launch()
     openConversationFromList()

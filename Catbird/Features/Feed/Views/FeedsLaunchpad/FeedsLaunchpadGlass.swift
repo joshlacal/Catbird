@@ -14,6 +14,12 @@ private func resolveLaunchpadRadius(_ value: CGFloat) -> Radius {
   Radius.allCases.min(by: { abs($0.value - value) < abs($1.value - value) }) ?? .md
 }
 
+extension EnvironmentValues {
+  /// Whether a launchpad cell sits on the solid accent selection surface, so its
+  /// label draws in the on-accent ink instead of the primary text colour.
+  @Entry var launchpadSelectionOnAccent = false
+}
+
 #if os(iOS)
 
 struct LaunchpadGlassChip: ViewModifier {
@@ -116,6 +122,7 @@ struct LaunchpadSelectionGlass: ViewModifier {
     if isSelected {
       if reduceTransparency || theme.isTrueBlack {
         content
+          .environment(\.launchpadSelectionOnAccent, true)
           .background {
             radius.shape.fill(theme.accentChrome)
           }
@@ -126,7 +133,7 @@ struct LaunchpadSelectionGlass: ViewModifier {
             )
           }
       } else {
-        translucentSelectionSurface(content)
+        translucentSelectionSurface(content.environment(\.launchpadSelectionOnAccent, true))
       }
     } else {
       content
@@ -134,7 +141,7 @@ struct LaunchpadSelectionGlass: ViewModifier {
   }
 
   @ViewBuilder
-  private func translucentSelectionSurface(_ content: Content) -> some View {
+  private func translucentSelectionSurface(_ content: some View) -> some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       content
