@@ -37,6 +37,21 @@ final class FeedLibraryPendingStore {
     return entry
   }
 
+  /// Records intents for multiple URIs in a single UserDefaults write.
+  @discardableResult
+  func recordBatch(_ uris: [String], intent: Intent, accountDID: String) -> [Entry] {
+    guard !uris.isEmpty else { return [] }
+    var seen = Set<String>()
+    let uniqueURIs = uris.filter { seen.insert($0).inserted }
+    let uriSet = Set(uniqueURIs)
+    var current = entries(accountDID: accountDID)
+    current.removeAll { uriSet.contains($0.uri) }
+    let recorded = uniqueURIs.map { Entry(uri: $0, intent: intent, revision: UUID()) }
+    current.append(contentsOf: recorded)
+    write(current, accountDID: accountDID)
+    return recorded
+  }
+
   /// Conditional completion never erases a newer operation for the same URI.
   func complete(_ entry: Entry, accountDID: String, restoring previous: Entry? = nil) {
     var entries = entries(accountDID: accountDID)
@@ -44,6 +59,26 @@ final class FeedLibraryPendingStore {
     entries.removeAll { $0 == entry }
     if let previous { entries.append(previous) }
     write(entries, accountDID: accountDID)
+  }
+
+  /// Conditionally completes multiple entries in a single UserDefaults write,
+  /// never erasing a newer revision for any URI.
+  func completeBatch(_ completed: [Entry], accountDID: String, restoring previous: [Entry] = []) {
+    guard !completed.isEmpty else { return }
+    var current = entries(accountDID: accountDID)
+    let previousByURI = Dictionary(previous.map { ($0.uri, $0) }, uniquingKeysWith: { _, latest in latest })
+    var mutated = false
+    for entry in completed {
+      guard current.contains(entry) else { continue }
+      current.removeAll { $0 == entry }
+      if let restored = previousByURI[entry.uri] {
+        current.append(restored)
+      }
+      mutated = true
+    }
+    if mutated {
+      write(current, accountDID: accountDID)
+    }
   }
 
   func reconcile(accountDID: String, pinned: inout [String], saved: inout [String]) {
