@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnfollowProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Unfollow Profile"
     static let description = IntentDescription("Unfollow a Bluesky account.")

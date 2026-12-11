@@ -4,7 +4,6 @@ import SwiftUI
 #endif
 
 /// Cross-platform unified chat view that uses UICollectionView on iOS and SwiftUI List on macOS
-@available(iOS 16.0, macOS 13.0, *)
 struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   @Environment(AppState.self) private var appState
   @Bindable var dataSource: DataSource

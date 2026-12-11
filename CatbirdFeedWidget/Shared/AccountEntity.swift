@@ -7,7 +7,6 @@
 import AppIntents
 import Foundation
 
-@available(iOS 17.0, *)
 public struct AccountEntity: AppEntity {
   public static var typeDisplayRepresentation = TypeDisplayRepresentation(
     name: LocalizedStringResource(
@@ -35,7 +34,6 @@ public struct AccountEntity: AppEntity {
   }
 }
 
-@available(iOS 17.0, *)
 public struct AccountEntityQuery: EntityQuery {
     public init() {}
     

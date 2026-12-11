@@ -533,7 +533,7 @@ struct Post: View, Equatable {
         }
     }
     
-    @MainActor @available(iOS 18.0, macOS 15.0, macCatalyst 26.0, *)
+    @MainActor
     private func performTranslation(session: TranslationSession) async {
         Self.logger.debug("Starting translation...")
         let hadError = translationError != nil

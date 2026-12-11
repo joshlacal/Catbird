@@ -14,7 +14,6 @@ import AppIntents
 import Foundation
 
 /// An account App Intents can resolve as a parameter (e.g. "post as Account").
-@available(iOS 18.0, *)
 struct AccountEntity: AppEntity {
   static var typeDisplayRepresentation = TypeDisplayRepresentation(
     name: LocalizedStringResource(
@@ -42,7 +41,6 @@ struct AccountEntity: AppEntity {
   }
 }
 
-@available(iOS 18.0, *)
 struct AccountEntityQuery: EntityQuery {
   func entities(for identifiers: [String]) async throws -> [AccountEntity] {
     Self.allAccounts().filter { identifiers.contains($0.id) }

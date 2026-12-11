@@ -330,7 +330,6 @@ public struct InviteScannerView: View {
 // MARK: - VisionKit Representable
 
 #if os(iOS) && canImport(VisionKit)
-@available(iOS 16.0, *)
 struct DataScannerRepresentable: UIViewControllerRepresentable {
     /// Changing the session restarts scanning after a code was rejected.
     var session: Int = 0

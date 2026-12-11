@@ -617,7 +617,6 @@ struct EnhancedRichTextEditor: UIViewRepresentable {
     
     // MARK: - UITextPasteDelegate (iOS 18+)
     
-    @available(iOS 18.0, *)
     func textPasteConfigurationSupporting(
       _ textPasteConfigurationSupporting: UITextPasteConfigurationSupporting,
       transform item: UITextPasteItem

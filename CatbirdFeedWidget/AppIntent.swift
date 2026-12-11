@@ -11,7 +11,6 @@ import AppIntents
 
 // MARK: - Feed Type Options
 
-@available(iOS 17.0, *)
 public enum FeedTypeOption: String, CaseIterable, AppEnum {
     case timeline = "timeline"
     case pinnedFeed = "pinned"
@@ -46,7 +45,6 @@ public enum FeedTypeOption: String, CaseIterable, AppEnum {
 
 // MARK: - Layout Style Options
 
-@available(iOS 17.0, *)
 public enum LayoutStyleOption: String, CaseIterable, AppEnum {
     case compact = "compact"
     case comfortable = "comfortable"
@@ -81,7 +79,6 @@ public enum LayoutStyleOption: String, CaseIterable, AppEnum {
 
 // MARK: - Widget Configuration Intent
 
-@available(iOS 17.0, *)
 public struct ConfigurationAppIntent: WidgetConfigurationIntent {
     public static var title: LocalizedStringResource {
         LocalizedStringResource(
@@ -262,7 +259,6 @@ public struct ConfigurationAppIntent: WidgetConfigurationIntent {
 
 // MARK: - Dynamic Feed Entities
 
-@available(iOS 17.0, *)
 public struct SavedFeedEntity: AppEntity {
     public static var typeDisplayRepresentation: TypeDisplayRepresentation {
         TypeDisplayRepresentation(
@@ -294,7 +290,6 @@ public struct SavedFeedEntity: AppEntity {
     }
 }
 
-@available(iOS 17.0, *)
 public struct SavedFeedQuery: EntityQuery {
     public init() {}
     

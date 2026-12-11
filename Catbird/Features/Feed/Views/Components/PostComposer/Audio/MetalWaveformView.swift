@@ -18,7 +18,6 @@ import UIKit
 import AppKit
 #endif
 
-@available(iOS 16.0, macOS 13.0, *)
 struct MetalWaveformView: View {
   let waveformData: OptimizedAudioWaveformProcessor.CompactWaveformData?
   let currentTime: TimeInterval
@@ -255,7 +254,6 @@ struct MetalWaveformView: View {
 
 // MARK: - Metal Canvas View
 
-@available(iOS 16.0, macOS 13.0, *)
 private struct MetalCanvasView: View {
   let renderer: MetalWaveformRenderer
   let size: CGSize
@@ -285,7 +283,6 @@ private struct MetalCanvasView: View {
 
 // MARK: - Metal Renderer
 
-@available(iOS 16.0, macOS 13.0, *)
 private class MetalWaveformRenderer {
   private let device: MTLDevice
   private let commandQueue: MTLCommandQueue
@@ -415,7 +412,6 @@ private enum MetalError: LocalizedError {
 // MARK: - Preview
 
 #if DEBUG
-@available(iOS 16.0, macOS 13.0, *)
 struct MetalWaveformView_Previews: PreviewProvider {
   static var previews: some View {
     VStack(spacing: 20) {

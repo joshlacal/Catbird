@@ -13,7 +13,6 @@ import AppKit
 import OSLog
 
 #if os(iOS)
-@available(iOS 16.0, *)
 final class ScrollPositionTracker {
   private let logger = Logger(
     subsystem: "blue.catbird", category: "ScrollPositionTracker")
@@ -290,7 +289,6 @@ final class ScrollPositionTracker {
 }
 #else
 /// macOS stub implementation - Scroll position tracking not available on macOS
-@available(macOS 13.0, *)
 final class ScrollPositionTracker {
   private let logger = Logger(
     subsystem: "blue.catbird", category: "ScrollPositionTracker")

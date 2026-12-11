@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct FollowProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Follow Profile"
     static let description = IntentDescription("Follow a Bluesky account.")

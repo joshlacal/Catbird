@@ -61,7 +61,6 @@ public final class VideoPlaybackPositionProvider: @unchecked Sendable {
 
 // MARK: - Main Player View
 
-@available(iOS 17.0, *)
 struct ModernVideoPlayerView: View {
   private static let positionObserverQueue = DispatchQueue(
     label: "blue.catbird.video.position-observer",

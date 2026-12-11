@@ -9,7 +9,6 @@ import SwiftUI
 import Foundation
 import os
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkAnimationEnhancer {
     private static let logger = Logger(subsystem: "blue.catbird", category: "LinkAnimation")
     
@@ -192,7 +191,6 @@ struct LinkAnimationEnhancer {
 
 // MARK: - Animated Link Text Modifier
 
-@available(iOS 16.0, macOS 13.0, *)
 struct AnimatedLinkModifier: ViewModifier {
     let linkId: UUID
     let visualState: LinkAnimationEnhancer.LinkVisualState
@@ -228,7 +226,6 @@ struct AnimatedLinkModifier: ViewModifier {
 
 // MARK: - Link Creation Dialog Animation Container
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkCreationDialogContainer<Content: View>: View {
     @State private var animationManager = LinkAnimationEnhancer.LinkAnimationStateManager()
     @Environment(\.dismiss) private var dismiss
@@ -281,7 +278,6 @@ struct LinkCreationDialogContainer<Content: View>: View {
 
 // MARK: - Link Preview Animation
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkPreviewAnimator: View {
     let url: URL
     let isLoading: Bool
@@ -356,7 +352,6 @@ struct LinkPreviewAnimator: View {
 
 // MARK: - Context Menu Animation
 
-@available(iOS 16.0, macOS 13.0, *)
 struct AnimatedContextMenu<Content: View>: View {
     let content: Content
     let actions: [LinkContextMenuAction]
@@ -413,7 +408,6 @@ struct AnimatedContextMenu<Content: View>: View {
 
 // MARK: - Link Highlight Animator
 
-@available(iOS 16.0, macOS 13.0, *)
 struct LinkHighlightAnimator: ViewModifier {
     let isHighlighted: Bool
     let color: Color
@@ -461,7 +455,6 @@ struct LinkHighlightAnimator: ViewModifier {
 // MARK: - Extensions
 
 extension View {
-    @available(iOS 16.0, macOS 13.0, *)
     func animatedLink(
         id: UUID,
         state: LinkAnimationEnhancer.LinkVisualState,
@@ -470,7 +463,6 @@ extension View {
         modifier(AnimatedLinkModifier(linkId: id, visualState: state, isActive: isActive))
     }
     
-    @available(iOS 16.0, macOS 13.0, *)
     func linkHighlight(
         isHighlighted: Bool,
         color: Color = .accentColor

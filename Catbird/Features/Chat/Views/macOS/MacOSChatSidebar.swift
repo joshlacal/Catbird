@@ -9,7 +9,6 @@ import SwiftUI
 /// Unified conversation list pane for macOS. Shows both Bluesky DM and MLS
 /// conversations sorted by last activity, with inline search, message requests,
 /// and right-click context menus.
-@available(macOS 13.0, *)
 struct MacOSChatSidebar: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme

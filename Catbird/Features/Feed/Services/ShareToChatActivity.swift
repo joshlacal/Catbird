@@ -384,7 +384,6 @@
 
   // MARK: - Modern iOS 18 Chat Selection View
 
-  @available(iOS 18.0, *)
   struct ModernChatSelectionView: View {
     let post: AppBskyFeedDefs.PostView
     let appState: AppState
@@ -1017,7 +1016,6 @@
 
   // MARK: - Modern Recipient Row
 
-  @available(iOS 18.0, *)
   struct ModernRecipientRow: View {
     let title: String
     let subtitle: String
@@ -1120,7 +1118,6 @@
 
   // MARK: - Post Preview Sheet
 
-  @available(iOS 18.0, *)
   struct PostPreviewSheet: View {
     let post: AppBskyFeedDefs.PostView
     @Environment(\.dismiss) private var dismiss
@@ -1186,7 +1183,6 @@
 
   // MARK: - MLS Chat Selection View
 
-  @available(iOS 18.0, *)
   struct MLSChatSelectionView: View {
     let post: AppBskyFeedDefs.PostView
     let appState: AppState
@@ -1767,7 +1763,6 @@
 
   // MARK: - MLS Conversation Selection Row
 
-  @available(iOS 18.0, *)
   struct MLSConversationSelectionRow: View {
     let conversation: MLSConversationModel
     let participants: [MLSParticipantViewModel]

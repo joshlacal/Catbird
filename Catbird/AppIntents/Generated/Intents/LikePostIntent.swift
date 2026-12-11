@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct LikePostIntent: AppIntent {
     static let title: LocalizedStringResource = "Like Post"
     static let description = IntentDescription("Like a Bluesky post.")

@@ -4,7 +4,6 @@ import Foundation
 import AppIntents
 import Petrel
 
-@available(iOS 18.0, *)
 struct UnlikePostIntent: AppIntent {
     static let title: LocalizedStringResource = "Unlike Post"
     static let description = IntentDescription("Remove your like from a Bluesky post.")

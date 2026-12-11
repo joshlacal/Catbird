@@ -269,7 +269,6 @@ private final class IPadSidebarFeedStore {
 
 // MARK: - Main Content Container View
 
-@available(iOS 18.0, *)
 struct MainContentView: View {
   private let logger = Logger(subsystem: "blue.catbird", category: "MainContentView")
   @Environment(AppState.self) private var appState
@@ -1140,7 +1139,6 @@ private struct CatalystToolbarHostModifier: ViewModifier {
 // MARK: - Conditional Navigation Transition Helper
 
 extension View {
-  @available(iOS 18.0, macOS 15.0, *)
   @ViewBuilder
   func applyComposerNavigationTransition(enabled: Bool, sourceID: String, namespace: Namespace.ID) -> some View {
     #if os(iOS)
@@ -1338,7 +1336,6 @@ struct MainComposeOverlayView: View {
 // MARK: - Main Tab Bar & Drawer Containers (Isolated Selection & Layout)
 
 #if os(iOS)
-@available(iOS 18.0, *)
 private struct MainTabView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext

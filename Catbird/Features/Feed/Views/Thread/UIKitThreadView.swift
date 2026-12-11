@@ -6,7 +6,6 @@ import UIKit
 import os
 import OSLog
 
-@available(iOS 18.0, *)
 final class ThreadViewController: UIViewController, StateInvalidationSubscriber {
   // MARK: - Properties
   private var appState: AppState
@@ -1712,7 +1711,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Precise Position Preservation for Parent Posts (iOS 18+)
   
-  @available(iOS 18.0, *)
   @MainActor
   private func applyParentPostsWithPrecisePreservation(
     newParentsCount: Int,
@@ -1773,7 +1771,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
     controllerLogger.debug("✅ Applied precise position preservation for \(newParentsCount) parent posts")
   }
   
-  @available(iOS 18.0, *)
   @MainActor
   private func applyAtomicParentUpdateWithPreservation(
     anchor: PreciseScrollAnchor,
@@ -1919,7 +1916,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Thread-Specific Anchor Capture
   
-  @available(iOS 18.0, *)
   @MainActor
   private func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> PreciseScrollAnchor? {
     // Prefer the first visible CONTENT item (skip load-more trigger)
@@ -2013,7 +2009,6 @@ final class ThreadViewController: UIViewController, StateInvalidationSubscriber 
   
   // MARK: - Thread-Specific Position Calculation
   
-  @available(iOS 18.0, *)
   @MainActor
   private func calculateThreadTargetOffset(
     for anchor: PreciseScrollAnchor,

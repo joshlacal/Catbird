@@ -247,7 +247,6 @@ import os
       return attrs
     }
   }
-  @available(iOS 16.0, *)
   final class FeedCollectionViewControllerIntegrated: UIViewController {
     // MARK: - Types
 
@@ -1975,7 +1974,6 @@ import os
 
   // MARK: - Native Rows
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private func setupNativeRows() {
       nativeRows.collectionView = collectionView
@@ -2108,7 +2106,6 @@ import os
 
   // MARK: - UICollectionViewDelegate
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated: UICollectionViewDelegate {
     func collectionView(
       _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
@@ -2234,7 +2231,6 @@ import os
 
   // MARK: - UICollectionViewDataSourcePrefetching
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated: UICollectionViewDataSourcePrefetching {
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath])
     {
@@ -2316,7 +2312,6 @@ import os
 
   // MARK: - Helper Functions
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private func getEffectiveColorScheme() -> ColorScheme {
       #if os(iOS)
@@ -2348,7 +2343,6 @@ import os
     }
   }
 
-  @available(iOS 16.0, *)
   extension FeedCollectionViewControllerIntegrated {
     private var currentBackgroundState: FeedBackgroundState {
       switch stateManager.contentState {
@@ -2498,7 +2492,6 @@ import os
 #else
   // MARK: - macOS Stub
 
-  @available(macOS 13.0, *)
   final class FeedCollectionViewControllerIntegrated: NSViewController {
     var stateManager: FeedStateManager
     private var sceneContext: SceneNavigationContext

@@ -122,7 +122,6 @@ struct CharacterLimitIndicator: View {
   }
 }
 
-@available(iOS 18.0, macOS 13.0, *)
 struct CharacterLimitIndicatorLegacy: View {
   let currentCount: Int
   let maxCount: Int = ComposerCounterDisplay.maxCharacters

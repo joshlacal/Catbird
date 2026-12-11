@@ -2,7 +2,6 @@
 import UIKit
 
 // MARK: - Utility Cell Types
-@available(iOS 18.0, *)
 final class LoadMoreCell: UICollectionViewCell {
   private let activityIndicator = UIActivityIndicatorView(style: .medium)
   private let label = UILabel()
@@ -88,7 +87,6 @@ final class LoadMoreCell: UICollectionViewCell {
   }
 }
 
-@available(iOS 18.0, *)
 final class SpacerCell: UICollectionViewCell {
   override init(frame: CGRect) {
     super.init(frame: frame)

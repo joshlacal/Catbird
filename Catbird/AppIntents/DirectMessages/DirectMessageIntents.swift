@@ -13,7 +13,6 @@ import AppIntents
 import Foundation
 import Petrel
 
-@available(iOS 18.0, *)
 struct SendDirectMessageIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Send Direct Message",
@@ -130,7 +129,6 @@ struct SendDirectMessageIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct GetConversationsIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Get Conversations",
@@ -194,7 +192,6 @@ struct GetConversationsIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct GetUnreadDMCountIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Unread Message Count",
@@ -243,7 +240,6 @@ struct GetUnreadDMCountIntent: AppIntent {
   }
 }
 
-@available(iOS 18.0, *)
 struct MarkConversationReadIntent: AppIntent {
   static let title: LocalizedStringResource = LocalizedStringResource(
     "Mark Conversation Read",
