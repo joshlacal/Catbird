@@ -1,6 +1,10 @@
+import CatbirdMLSCore
+import CoreGraphics
 import Foundation
 import GRDB
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Catbird
 
 /// Private Ask Catbird transcripts and cached chat contacts must leave the
@@ -11,6 +15,28 @@ struct AccountLocalDataPurgerTests {
   private let accountB = "did:plc:purge-account-b"
   private let contact = "did:plc:shared-contact"
 
+  private final class RevokedGroups: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hashes: [String] = []
+    var recorded: [String] { lock.withLock { hashes } }
+    func record(_ hash: String) { lock.withLock { hashes.append(hash) } }
+  }
+
+  private static func samplePNGData() throws -> Data {
+    let context = try #require(CGContext(
+      data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+    let image = try #require(context.makeImage())
+    let output = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(
+      output, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, image, nil)
+    #expect(CGImageDestinationFinalize(destination))
+    return output as Data
+  }
+
   private final class Fixture {
     let directory: URL
     let suiteName: String
@@ -19,6 +45,8 @@ struct AccountLocalDataPurgerTests {
     let profiles: Catbird.ProfileCacheDatabase
     let profileURL: URL
     let images: MLSImageCache
+    let avatars: ChatAvatarStore
+    let revokedInteractions = RevokedGroups()
 
     init() throws {
       directory = FileManager.default.temporaryDirectory
@@ -33,15 +61,20 @@ struct AccountLocalDataPurgerTests {
       profileURL = directory.appendingPathComponent("profile_cache.db")
       profiles = Catbird.ProfileCacheDatabase(databaseURL: profileURL)
       images = MLSImageCache(baseCacheDir: directory.appendingPathComponent("mls-images", isDirectory: true))
+      let png = try AccountLocalDataPurgerTests.samplePNGData()
+      avatars = ChatAvatarStore(container: directory) { _ in png }
     }
 
     func purge(_ accountDID: String, scope: AccountLocalDataPurgeScope) async {
+      let recorder = revokedInteractions
       await AccountLocalDataPurger.purge(
         accountDID: accountDID,
         scope: scope,
         copilotHistory: copilot,
         profileCache: profiles,
-        imageCache: images
+        imageCache: images,
+        chatAvatars: avatars,
+        revokeInteractions: { recorder.record($0) }
       )
     }
 
@@ -137,36 +170,55 @@ struct AccountLocalDataPurgerTests {
     #expect(await fixture.profiles.read(accountDID: accountB, did: contact)?.handle == "b.test")
   }
 
-  @Test("A session-ended purge clears rebuildable caches and keeps Ask Catbird history")
+  @Test("A session-ended purge clears rebuildable caches, chat avatars, and Siri interactions while keeping Ask Catbird history")
   func sessionEndedPurgeKeepsCopilotHistory() async throws {
     let fixture = try Fixture()
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
     try await fixture.copilot.save(conversation(for: accountA))
     await fixture.profiles.write(accountDID: accountA, did: contact, handle: "a.test", displayName: nil, avatarURL: nil)
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountB)
+    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let avatarFileB = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountB, container: fixture.directory))
     let imageRevision = await fixture.images.revision(for: accountA)
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) != nil)
+    #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
 
     await fixture.purge(accountA, scope: .rebuildableCachesOnly)
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) == nil)
     #expect(await fixture.images.revision(for: accountA) != imageRevision)
+    #expect(!FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
+    #expect(fixture.revokedInteractions.recorded == [try MLSAppGroupStorage.accountDidHash(for: accountA)])
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
     let copilotFile = await fixture.copilot.databaseURL(for: accountA)
     #expect(FileManager.default.fileExists(atPath: copilotFile.path))
   }
 
-  @Test("A full purge clears rebuildable caches and Ask Catbird history")
+  @Test("A full purge clears rebuildable caches, chat avatars, Siri interactions, and Ask Catbird history")
   func fullPurgeClearsCopilotHistory() async throws {
     let fixture = try Fixture()
+    let avatarURL = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(contact)/a@jpeg")!
     try await fixture.copilot.save(conversation(for: accountA))
     await fixture.profiles.write(accountDID: accountA, did: contact, handle: "a.test", displayName: nil, avatarURL: nil)
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountA)
+    await fixture.avatars.save([(did: contact, avatarURL: avatarURL)], accountDID: accountB)
+    let avatarFileA = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountA, container: fixture.directory))
+    let avatarFileB = try #require(ChatAvatarFiles.fileURL(forDID: contact, accountDID: accountB, container: fixture.directory))
     let imageRevision = await fixture.images.revision(for: accountA)
     #expect(try await fixture.copilot.conversations(for: accountA).count == 1)
+    #expect(FileManager.default.fileExists(atPath: avatarFileA.path))
 
     await fixture.purge(accountA, scope: .allLocalData)
 
     #expect(await fixture.profiles.read(accountDID: accountA, did: contact) == nil)
     #expect(await fixture.images.revision(for: accountA) != imageRevision)
+    #expect(!FileManager.default.fileExists(atPath: avatarFileA.path))
+    #expect(FileManager.default.fileExists(atPath: avatarFileB.path))
+    #expect(fixture.revokedInteractions.recorded == [try MLSAppGroupStorage.accountDidHash(for: accountA)])
     #expect(try await fixture.copilot.conversations(for: accountA).isEmpty)
   }
 

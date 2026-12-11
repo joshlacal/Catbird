@@ -2755,8 +2755,14 @@ final class ChatManager: StateInvalidationSubscriber {
     // tried again on the next load; the store skips pictures it already holds.
     let avatars = Self.notificationAvatars(for: members, accountDID: accountDID)
     if !avatars.isEmpty {
+      let avatarPurgeGeneration = await ChatAvatarStore.shared.purgeGeneration(accountDID: accountDID)
+      guard isCurrentPollingOperation(ticket, client: client) else { return }
       Task.detached(priority: .utility) {
-        await ChatAvatarStore.shared.save(avatars)
+        await ChatAvatarStore.shared.save(
+          avatars,
+          accountDID: accountDID,
+          ifPurgeGeneration: avatarPurgeGeneration
+        )
       }
     }
 
