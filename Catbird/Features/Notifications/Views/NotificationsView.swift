@@ -51,6 +51,8 @@ struct NotificationsView: View {
     }
     .onChange(of: appState.notificationManager.preferences) { _, _ in
       viewModel.preferencesDidChange()
+      capturedCatchUpUnreadCount = 0
+      catchUpRefreshTick &+= 1
     }
     .onChange(of: viewModel.isLoading) { _, isLoading in
       if !isLoading, let state = openIntervalState {
@@ -128,6 +130,7 @@ struct NotificationsView: View {
   @MainActor
   private func handleTabAppear() {
     isTabVisible = true
+    capturedCatchUpUnreadCount = max(capturedCatchUpUnreadCount, appState.notificationManager.unreadCount)
     viewModel.moderationPolicy = appState.moderationPolicy
     if openIntervalState == nil {
       openIntervalState = PerformanceSignposts.beginInterval("NotificationsOpen")
