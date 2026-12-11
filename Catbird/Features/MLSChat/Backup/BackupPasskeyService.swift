@@ -80,7 +80,7 @@ enum LabyrinthPasskeyPolicy {
 
 // MARK: - Plain-English Passkey Errors
 
-enum BackupPasskeyError: LocalizedError, Equatable, Sendable {
+enum BackupPasskeyError: UserFacingLocalizedError, Equatable, Sendable {
   case invalidCredential
   case backupIneligible
   case missingPresentationAnchor

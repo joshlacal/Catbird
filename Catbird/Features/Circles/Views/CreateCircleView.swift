@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import Petrel
 import PetrelCatbird
@@ -433,9 +434,17 @@ struct CreateCircleView: View {
           vm.state = .idle
         }
       } catch {
-        vm.state = vm.hasCreatedSpace
-          ? .activationFailed(message: error.localizedDescription)
-          : .failed(message: error.localizedDescription)
+        Logger(subsystem: "blue.catbird", category: "CreateCircle")
+          .error("Failed to create Circle: \(error.localizedDescription, privacy: .public)")
+        let action = vm.hasCreatedSpace
+          ? String(localized: "activate this Circle", comment: "Action phrase when activating a newly created Circle fails")
+          : String(localized: "create this Circle", comment: "Action phrase when creating a Circle fails")
+        if let message = (error as? CircleError)?.userFacingMessage(action: action)
+          ?? UserFacingError.message(for: error, action: action) {
+          vm.state = vm.hasCreatedSpace
+            ? .activationFailed(message: message)
+            : .failed(message: message)
+        }
       }
     }
   }
@@ -468,7 +477,13 @@ struct CreateCircleView: View {
         // Once retryActivation starts, the view model owns the activation failure message
         // (including consentNotAccepted when AppView refuses right after fresh consent).
         if !startedRetry {
-          vm.state = .activationFailed(message: error.localizedDescription)
+          Logger(subsystem: "blue.catbird", category: "CreateCircle")
+            .error("Failed to authorize Circle activation retry: \(error.localizedDescription, privacy: .public)")
+          let action = String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+          if let message = (error as? CircleError)?.userFacingMessage(action: action)
+            ?? UserFacingError.message(for: error, action: action) {
+            vm.state = .activationFailed(message: message)
+          }
         }
       }
     }

@@ -1626,11 +1626,11 @@ final class BackupHubViewModel {
       return nil
     }
     guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.unsupportedPlatform)
       return nil
     }
     guard let anchor = backupPasskeyPresentationAnchor() else {
-      errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.missingPresentationAnchor)
       return nil
     }
 
@@ -1688,11 +1688,11 @@ final class BackupHubViewModel {
   func restoreWithPasskey(appState: AppState?) async -> String? {
     guard let coordinator else { return nil }
     guard #available(iOS 18.0, macOS 15.0, *) else {
-      errorMessage = BackupPasskeyError.unsupportedPlatform.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.unsupportedPlatform)
       return nil
     }
     guard let anchor = backupPasskeyPresentationAnchor() else {
-      errorMessage = BackupPasskeyError.missingPresentationAnchor.localizedDescription
+      errorMessage = UserFacingError.message(for: BackupPasskeyError.missingPresentationAnchor)
       return nil
     }
 
@@ -1715,7 +1715,10 @@ final class BackupHubViewModel {
     } catch let passkeyError as BackupPasskeyError where passkeyError == .cancelled {
       return nil
     } catch {
-      errorMessage = error.localizedDescription
+      guard !(error is CancellationError) else { return nil }
+      Logger(subsystem: "blue.catbird", category: "BackupHub")
+        .error("Failed to restore backup with passkey: \(error.localizedDescription, privacy: .public)")
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }
@@ -1737,7 +1740,10 @@ final class BackupHubViewModel {
       await refreshApprovalAndOutcome(restored: restored, appState: appState)
       return statusBanner
     } catch {
-      errorMessage = error.localizedDescription
+      guard !(error is CancellationError) else { return nil }
+      Logger(subsystem: "blue.catbird", category: "BackupHub")
+        .error("Failed to restore backup with recovery code: \(error.localizedDescription, privacy: .public)")
+      errorMessage = backupErrorMessage(for: error)
       return nil
     }
   }

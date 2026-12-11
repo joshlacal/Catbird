@@ -3364,7 +3364,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
   // MARK: - Error Enum
 
-  enum ChatError: Error, LocalizedError, Equatable {
+  enum ChatError: Error, UserFacingLocalizedError, Equatable {
     case noClient
     case networkError(code: Int)
     case emptyResponse

@@ -293,7 +293,12 @@ private struct ErrorView: View {
       Text("Couldn’t Load Logs")
         .appHeadline()
       
-      Text(error.localizedDescription)
+      Text(
+        UserFacingError.message(
+          for: error,
+          action: String(localized: "load system logs", comment: "Action phrase when loading system logs fails")
+        ) ?? String(localized: "Couldn’t load system logs. Try again.", comment: "Fallback error when loading system logs fails")
+      )
         .appBody()
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)

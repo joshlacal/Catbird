@@ -1,3 +1,4 @@
+import OSLog
 import Petrel
 import PetrelCatbird
 import SwiftUI
@@ -481,11 +482,15 @@ struct AccountDeletionSheet: View {
       } catch is CancellationError {
         return
       } catch let err as PDSDirectDeletionError {
+        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+          .error("Failed to request deletion confirmation code: \(err.localizedDescription, privacy: .public)")
         if case .authFactorTokenRequired = err {
           requiresAuthFactorToken = true
         }
-        permanentDeletionError = err.localizedDescription
+        permanentDeletionError = UserFacingError.message(for: err)
       } catch {
+        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+          .error("Failed to request deletion confirmation code: \(error.localizedDescription, privacy: .public)")
         permanentDeletionError = Self.describePermanentDeletionError(error)
       }
     }
@@ -533,12 +538,16 @@ struct AccountDeletionSheet: View {
       } catch is CancellationError {
         isDeletingHostedAccount = false
       } catch let err as PDSDirectDeletionError {
+        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+          .error("Failed to perform permanent account deletion: \(err.localizedDescription, privacy: .public)")
         if case .authFactorTokenRequired = err {
           requiresAuthFactorToken = true
         }
-        permanentDeletionError = err.localizedDescription
+        permanentDeletionError = UserFacingError.message(for: err)
         isDeletingHostedAccount = false
       } catch {
+        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+          .error("Failed to perform permanent account deletion: \(error.localizedDescription, privacy: .public)")
         permanentDeletionError = Self.describePermanentDeletionError(error)
         isDeletingHostedAccount = false
       }
@@ -546,17 +555,21 @@ struct AccountDeletionSheet: View {
   }
 
   static func describePermanentDeletionError(_ error: Error) -> String {
-    if let directError = error as? PDSDirectDeletionError {
-      return directError.localizedDescription
+    if let directError = error as? PDSDirectDeletionError,
+       let message = UserFacingError.message(for: directError) {
+      return message
     }
     let raw = String(describing: error)
     if raw.contains("ExpiredToken") {
-      return "That confirmation code has expired. Request a new email confirmation code and try again."
+      return String(localized: "That confirmation code has expired. Request a new email confirmation code and try again.", comment: "Account deletion error when confirmation code expired.")
     }
     if raw.contains("InvalidToken") {
-      return "That confirmation code is invalid. Check the code from your email and try again."
+      return String(localized: "That confirmation code is invalid. Check the code from your email and try again.", comment: "Account deletion error when confirmation code is invalid.")
     }
-    return error.localizedDescription
+    return UserFacingError.message(
+      for: error,
+      action: String(localized: "delete your account", comment: "Action phrase when permanent account deletion fails")
+    ) ?? String(localized: "Couldn’t delete your account. Try again.", comment: "Fallback error when permanent account deletion fails")
   }
 
   private func eraseAccountData(skipRemoteMLSErasure: Bool) {
@@ -573,7 +586,12 @@ struct AccountDeletionSheet: View {
         )
         dismiss()
       } catch {
-        erasureError = error.localizedDescription
+        Logger(subsystem: "blue.catbird", category: "AccountDeletion")
+          .error("Failed to erase Catbird account data: \(error.localizedDescription, privacy: .public)")
+        erasureError = UserFacingError.message(
+          for: error,
+          action: String(localized: "erase your Catbird data", comment: "Action phrase when erasing Catbird account data fails")
+        )
         isErasingData = false
       }
     }

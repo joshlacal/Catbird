@@ -108,7 +108,13 @@ final class PostManager {
       // Ensure client exists
       guard let client = client else {
         let error = AuthError.clientNotInitialized
-        status = .error(error.localizedDescription)
+        logger.error("Failed to create post: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+        ) {
+          status = .error(message)
+        }
         throw error
       }
 
@@ -256,7 +262,13 @@ final class PostManager {
       // Handle the response
       if responseCode != 200 {
         let error = AuthError.badResponse(responseCode)
-        status = .error(error.localizedDescription)
+        logger.error("Failed to create post (HTTP \(responseCode)): \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+        ) {
+          status = .error(message)
+        }
         throw error
       }
 
@@ -339,8 +351,15 @@ final class PostManager {
 
     } catch {
       // Update status on error
-      status = .error(error.localizedDescription)
       logger.error("Failed to create post: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "publish your post", comment: "Action phrase when publishing a post fails")
+      ) {
+        status = .error(message)
+      } else {
+        status = .idle
+      }
       throw error
     }
   }
@@ -823,7 +842,12 @@ final class PostManager {
       if responseCode != 200 {
         logger.error("Error response from server: \(responseCode)")
         let error = AuthError.badResponse(responseCode)
-        status = .error(error.localizedDescription)
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(localized: "publish your thread", comment: "Action phrase when publishing a thread fails")
+        ) {
+          status = .error(message)
+        }
         throw error
       }
 
@@ -893,8 +917,15 @@ final class PostManager {
 
     } catch {
       // Update status on error
-      status = .error(error.localizedDescription)
       logger.error("Failed to create thread: \(error.localizedDescription)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "publish your thread", comment: "Action phrase when publishing a thread fails")
+      ) {
+        status = .error(message)
+      } else {
+        status = .idle
+      }
       throw error
     }
   }

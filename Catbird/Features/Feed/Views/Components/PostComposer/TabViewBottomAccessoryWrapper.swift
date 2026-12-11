@@ -5,6 +5,7 @@
 //  Created by Claude Code on 8/8/25.
 //
 
+import OSLog
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -51,9 +52,16 @@ struct TabViewBottomAccessoryWrapper: View {
           composerInitialClaim = try editingSession.recoverLegacyDraft()
           showingFullComposer = true
         } catch {
-          appState.toastManager.show(ToastItem(
-            message: error.localizedDescription, icon: "exclamationmark.triangle.fill"
-          ))
+          Logger(subsystem: "blue.catbird", category: "ComposerAccessory")
+            .error("Failed to recover legacy draft: \(error.localizedDescription, privacy: .public)")
+          if let message = UserFacingError.message(
+            for: error,
+            action: String(localized: "recover this draft", comment: "Action phrase when recovering a legacy composer draft fails")
+          ) {
+            appState.toastManager.show(ToastItem(
+              message: message, icon: "exclamationmark.triangle.fill"
+            ))
+          }
         }
       }
       Button("Cancel", role: .cancel) { }

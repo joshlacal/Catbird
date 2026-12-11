@@ -635,7 +635,10 @@ struct LinkNewDeviceStepView: View {
     } catch {
       guard !Task.isCancelled, pairingGeneration == generation else { return }
       logger.error("Failed to start device pairing session: \(error.localizedDescription, privacy: .public)")
-      localError = error.localizedDescription
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "start device pairing", comment: "Action phrase when starting device pairing fails")
+      )
     }
   }
 
@@ -710,7 +713,11 @@ struct LinkNewDeviceStepView: View {
       }
       // Non-destructive poll: preserve initiator state across transient failures.
       if manual {
-        localError = error.localizedDescription
+        logger.error("Manual device pairing poll failed: \(error.localizedDescription, privacy: .public)")
+        localError = UserFacingError.message(
+          for: error,
+          action: String(localized: "check pairing status", comment: "Action phrase when checking device pairing status fails")
+        )
       }
     }
   }
@@ -999,7 +1006,12 @@ private struct LinkAuthorizedDeviceStepView: View {
         scannedPayloadBanner = nil
       }
     } catch {
-      localError = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "LinkDeviceWizard")
+        .error("Failed to load pending device pairing sessions: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "load waiting devices", comment: "Action phrase when loading waiting device pairing sessions fails")
+      )
     }
   }
 
@@ -1025,7 +1037,12 @@ private struct LinkAuthorizedDeviceStepView: View {
       viewModel.statusBanner = message
       onApproved(message)
     } catch {
-      localError = error.localizedDescription
+      Logger(subsystem: "blue.catbird", category: "LinkDeviceWizard")
+        .error("Failed to approve device pairing session: \(error.localizedDescription, privacy: .public)")
+      localError = UserFacingError.message(
+        for: error,
+        action: String(localized: "approve this device", comment: "Action phrase when approving a linked device fails")
+      )
     }
   }
 }

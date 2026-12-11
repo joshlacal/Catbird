@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import OSLog
 import Petrel
 import SwiftUI
 
@@ -403,7 +404,7 @@ struct AskCatbirdThreadDigestCard: View {
             appState.userDID == expectedAccountDID,
             !appState.isAccountSwitchSuspended else {
         isStreaming = false
-        errorMessage = CopilotProposalError.accountChanged.localizedDescription
+        errorMessage = UserFacingError.message(for: CopilotProposalError.accountChanged)
         notifyHeightChanged(force: true)
         return
       }
@@ -411,8 +412,13 @@ struct AskCatbirdThreadDigestCard: View {
       do {
         try appState.ageAccess.require(.generalContent)
       } catch {
+        Logger(subsystem: "blue.catbird", category: "AskCatbirdThreadDigest")
+          .error("Age access check failed for thread digest: \(error.localizedDescription, privacy: .public)")
         isStreaming = false
-        errorMessage = error.localizedDescription
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(localized: "summarize this thread", comment: "Action phrase when thread digest age access check fails")
+        )
         notifyHeightChanged(force: true)
         return
       }
@@ -476,8 +482,13 @@ struct AskCatbirdThreadDigestCard: View {
           guard !Task.isCancelled,
                 appState.userDID == expectedAccountDID,
                 !appState.isAccountSwitchSuspended else { return }
+          Logger(subsystem: "blue.catbird", category: "AskCatbirdThreadDigest")
+            .error("Failed to stream thread digest: \(error.localizedDescription, privacy: .public)")
           isStreaming = false
-          errorMessage = error.localizedDescription
+          errorMessage = UserFacingError.message(
+            for: error,
+            action: String(localized: "summarize this thread", comment: "Action phrase when streaming thread digest fails")
+          )
           canRetryOnDevice = route == .privateCloudCompute
             && (error is CopilotCloudTurnError || error is CopilotCloudUnavailableError)
           notifyHeightChanged(force: true)

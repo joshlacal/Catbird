@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -90,11 +91,48 @@ public struct DesignLinter: Sendable {
     }
 
     public func lintFiles(_ urls: [URL], root: URL) throws -> [Violation] {
-        var all: [Violation] = []
-        for url in urls {
-            all.append(contentsOf: try lintFile(at: url, root: root))
+        guard urls.count > 1 else {
+            var all: [Violation] = []
+            for url in urls {
+                all.append(contentsOf: try lintFile(at: url, root: root))
+            }
+            return all.sorted()
         }
-        return all.sorted()
+
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            var violations: [Violation] = []
+            var firstError: Error?
+
+            func append(_ items: [Violation]) {
+                guard !items.isEmpty else { return }
+                lock.lock()
+                violations.append(contentsOf: items)
+                lock.unlock()
+            }
+
+            func recordError(_ error: Error) {
+                lock.lock()
+                if firstError == nil {
+                    firstError = error
+                }
+                lock.unlock()
+            }
+        }
+
+        let collector = Collector()
+        DispatchQueue.concurrentPerform(iterations: urls.count) { idx in
+            do {
+                let fileViolations = try self.lintFile(at: urls[idx], root: root)
+                collector.append(fileViolations)
+            } catch {
+                collector.recordError(error)
+            }
+        }
+        if let err = collector.firstError {
+            throw err
+        }
+        return collector.violations.sorted()
     }
 
     public func lintRoot(_ root: URL) throws -> [Violation] {

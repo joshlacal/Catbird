@@ -613,10 +613,10 @@ struct Post: View, Equatable {
                         comment: "Error shown when on-device translation language models need to be downloaded"
                     )
                 } else {
-                    let errorMessage = error.localizedDescription
+                    let rawDescription = error.localizedDescription
                     let nsError = error as NSError
                     let failureReason = nsError.localizedFailureReason ?? ""
-                    let fullErrorText = "\(errorMessage) \(failureReason)"
+                    let fullErrorText = "\(rawDescription) \(failureReason)"
 
                     if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                         translationError = String(
@@ -636,10 +636,10 @@ struct Post: View, Equatable {
                     }
                 }
                 #else
-                let errorMessage = error.localizedDescription
+                let rawDescription = error.localizedDescription
                 let nsError = error as NSError
                 let failureReason = nsError.localizedFailureReason ?? ""
-                let fullErrorText = "\(errorMessage) \(failureReason)"
+                let fullErrorText = "\(rawDescription) \(failureReason)"
 
                 if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
                     translationError = String(

@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import OSLog
 import Petrel
 import SwiftUI
 #if os(iOS)
@@ -268,7 +269,16 @@ final class CircleAppViewAuthCoordinator {
     } catch {
       guard localGeneration == self.generation, authorizingDID == targetDID else { return }
       removeConfirmedDID(targetDID)
-      state = .failed(error.localizedDescription)
+      Logger(subsystem: "blue.catbird", category: "CircleAuth")
+        .error("Circle AppView authorization failed: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(localized: "authorize Circles", comment: "Action phrase when Circle AppView OAuth authorization fails")
+      ) {
+        state = .failed(message)
+      } else {
+        state = .idle
+      }
       authorizingDID = nil
     }
   }
