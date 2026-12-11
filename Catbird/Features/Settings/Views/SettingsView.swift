@@ -263,7 +263,7 @@ struct SettingsView: View {
         let onLabel = String(localized: "On", comment: "Toggle state value shown in Settings search results.")
         let offLabel = String(localized: "Off", comment: "Toggle state value shown in Settings search results.")
         guard let id = target.control?.rawValue else { return target.screen == .notifications ? appState.notificationManager.settingsSummary : nil }
-        if id == "account.appLock" { return AppStateManager.shared.authentication.biometricAuthEnabled ? onLabel : offLabel }
+        if id == "account.appLock" { return AppStateManager.shared.appLock.isEnabled ? onLabel : offLabel }
         guard appState.appSettings.persistenceState == .ready else { return nil }
         let settings = appState.appSettings
         switch id {

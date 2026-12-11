@@ -602,8 +602,8 @@ final class AuthenticationManager: AuthProgressDelegate {
     return dids
   }
 
-  // Biometric authentication
-  private(set) var biometricAuthEnabled = false
+  // Biometric hardware, for labels and settings visibility. Whether App Lock is on, and
+  // whether the app is locked, belongs to AppStateManager.appLock (AppLockCoordinator).
   private(set) var biometricType: LABiometryType = .none
   private(set) var lastBiometricError: LAError?
 
@@ -3249,13 +3249,12 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
 
   // MARK: - Biometric Authentication
 
-  /// Check if biometric authentication is available and configure it
+  /// Detects the biometric hardware type for labels and settings visibility.
   func configureBiometricAuthentication() async {
     #if DEBUG && os(macOS)
     if CatbirdGatewayConfiguration.current.isRuntimeFixture {
       await MainActor.run {
         self.biometricType = .none
-        self.biometricAuthEnabled = false
       }
       return
     }
@@ -3266,48 +3265,18 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
     let isAvailable = context.canEvaluatePolicy(
       .deviceOwnerAuthenticationWithBiometrics, error: &error)
     let detectedBiometryType: LABiometryType = isAvailable ? context.biometryType : .none
-    let preference = await getBiometricAuthPreference()
 
     await MainActor.run {
       self.biometricType = detectedBiometryType
       if isAvailable {
-        self.biometricAuthEnabled = preference
         self.logger.info(.biometricAuthAvailable)
       } else {
-        self.biometricAuthEnabled = false
         if error != nil {
           self.logger.warning(.biometricAuthNotAvailable)
         } else {
           self.logger.info(.biometricAuthNotAvailable)
         }
       }
-    }
-  }
-
-  /// Enable or disable biometric authentication
-  @MainActor
-  func setBiometricAuthEnabled(_ enabled: Bool) async {
-    lastBiometricError = nil
-
-    guard biometricType != .none else {
-      logger.warning(.biometricAuthNotAvailable)
-      return
-    }
-
-    if enabled {
-      let success = await authenticateWithBiometrics(
-        reason: "Enable biometric authentication for Catbird")
-      if success {
-        biometricAuthEnabled = true
-        await saveBiometricAuthPreference(enabled: true)
-        logger.info(.biometricAuthEnabled)
-      } else {
-        logger.warning(.biometricAuthEnableFailed)
-      }
-    } else {
-      biometricAuthEnabled = false
-      await saveBiometricAuthPreference(enabled: false)
-      logger.info(.biometricAuthDisabled)
     }
   }
 
@@ -3360,26 +3329,6 @@ private final class CoalescedPermissionWaiter: @unchecked Sendable {
       logger.error(.biometricAuthError)
       return false
     }
-  }
-
-  /// Quick authentication check for app unlock
-  @MainActor
-  func quickAuthenticationCheck() async -> Bool {
-    guard biometricAuthEnabled && biometricType != .none else {
-      return true  // No biometric auth required, proceed
-    }
-
-    return await authenticateWithBiometrics(reason: "Unlock Catbird", policy: .deviceOwnerAuthentication)
-  }
-
-  // MARK: - Biometric Preferences
-
-  private func getBiometricAuthPreference() async -> Bool {
-    return userDefaults.bool(forKey: "biometric_auth_enabled")
-  }
-
-  private func saveBiometricAuthPreference(enabled: Bool) async {
-    userDefaults.set(enabled, forKey: "biometric_auth_enabled")
   }
 
   // MARK: - AuthProgressDelegate

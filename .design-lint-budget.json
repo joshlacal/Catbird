@@ -1,16 +1,16 @@
 {
   "files" : {
     "Catbird/App/CatbirdApp.swift" : {
-      "off_grid_spacing" : 2,
+      "off_grid_spacing" : 1,
       "raw_animation" : 1,
-      "raw_color" : 20,
-      "raw_corner_radius" : 4,
-      "raw_font" : 17,
+      "raw_color" : 15,
+      "raw_corner_radius" : 3,
+      "raw_font" : 13,
       "raw_spacing" : 10,
-      "swiftlint.no_cornerradius_modifier" : 4,
-      "swiftlint.no_hardcoded_blue" : 2,
+      "swiftlint.no_cornerradius_modifier" : 3,
+      "swiftlint.no_hardcoded_blue" : 1,
       "swiftlint.no_raw_system_font_size" : 1,
-      "swiftlint.no_raw_text_style_font" : 13
+      "swiftlint.no_raw_text_style_font" : 10
     },
     "Catbird/App/FeedPerformanceFixture.swift" : {
       "raw_color" : 4,
@@ -1626,23 +1626,23 @@
   "ruleTotals" : {
     "legacy_design_tokens" : 265,
     "legacy_material" : 36,
-    "off_grid_spacing" : 213,
+    "off_grid_spacing" : 212,
     "raw_animation" : 173,
-    "raw_color" : 905,
-    "raw_corner_radius" : 222,
-    "raw_font" : 391,
+    "raw_color" : 900,
+    "raw_corner_radius" : 221,
+    "raw_font" : 387,
     "raw_spacing" : 1447,
     "small_tap_target" : 1,
-    "swiftlint.no_cornerradius_modifier" : 50,
-    "swiftlint.no_hardcoded_blue" : 10,
+    "swiftlint.no_cornerradius_modifier" : 49,
+    "swiftlint.no_hardcoded_blue" : 9,
     "swiftlint.no_legacy_design_tokens" : 171,
     "swiftlint.no_legacy_material" : 34,
     "swiftlint.no_raw_corner_radius" : 141,
     "swiftlint.no_raw_system_font_size" : 95,
     "swiftlint.no_raw_system_text_style_font" : 9,
-    "swiftlint.no_raw_text_style_font" : 155,
+    "swiftlint.no_raw_text_style_font" : 152,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 4319
+  "totalViolations" : 4303
 }

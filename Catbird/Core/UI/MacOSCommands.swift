@@ -87,8 +87,10 @@ struct MacOSAppCommands: Commands {
   @Environment(\.openWindow) private var openWindow
   @FocusedValue(\.macOSWindowActions) private var windowActions
 
+  /// Signed in and not behind App Lock: account windows and actions are available.
   private var isAuthenticated: Bool {
     appStateManager.lifecycle.isAuthenticated
+      && !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
   }
 
   var body: some Commands {
