@@ -97,7 +97,15 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   }
   private lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
     guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
-    actions.openImages(images, index)
+    let zoomSource = self.imageGridView?.makeZoomSource(for: images)
+    let placeholders = self.imageGridView?.displayedImagesByID() ?? [:]
+    actions.presentImages(images, index: index, zoomSource: zoomSource, placeholderImages: placeholders)
+  }
+  private lazy var primaryGallerySelectHandler: (Int) -> Void = { [weak self] index in
+    guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
+    let zoomSource = self.galleryCarouselView?.makeZoomSource(for: images)
+    let placeholders = self.galleryCarouselView?.displayedImagesByID() ?? [:]
+    actions.presentImages(images, index: index, zoomSource: zoomSource, placeholderImages: placeholders)
   }
   private lazy var altTextHandler: (String) -> Void = { [weak self] altText in
     self?.actions?.showAltText(altText)
@@ -108,11 +116,20 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
   private lazy var quoteOpenHandler: (ATProtocolURI) -> Void = { [weak self] uri in
     self?.actions?.openPostURI(uri)
   }
-  private lazy var quoteImageSelectHandler: ([AppBskyEmbedImages.ViewImage], Int) -> Void = { [weak self] images, index in
-    self?.actions?.openImages(images, index)
+  private lazy var quoteImageSelectHandler: (
+    [AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]
+  ) -> Void = { [weak self] images, index, zoomSource, placeholders in
+    self?.actions?.presentImages(images, index: index, zoomSource: zoomSource, placeholderImages: placeholders)
   }
-  private lazy var fullscreenVideoHandler: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
-    self?.actions?.openFullscreenVideo(player, model)
+  private lazy var primaryFullscreenVideoHandler: (AVPlayer, VideoModel) -> Void = { [weak self] player, model in
+    guard let self, let actions = self.actions else { return }
+    let zoomSource = self.videoEmbedView?.makeZoomSource(for: model.id)
+    actions.presentFullscreenVideo(player: player, model: model, zoomSource: zoomSource)
+  }
+  private lazy var quoteFullscreenVideoHandler: (
+    AVPlayer, VideoModel, NativeRowMediaZoomSource?
+  ) -> Void = { [weak self] player, model, zoomSource in
+    self?.actions?.presentFullscreenVideo(player: player, model: model, zoomSource: zoomSource)
   }
   private lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
     guard let self, let post = self.post, let actions = self.actions else { return [] }
@@ -587,10 +604,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
-      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
-      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.onOpenFullscreenVideoWithZoom = quoteFullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, false, false)
@@ -616,10 +633,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
-      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
-      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.onOpenFullscreenVideoWithZoom = quoteFullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (true, false, true, false, false)
@@ -634,7 +651,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       videoView.configure(
         videoContent, targetSize: videoFrame.size, typography: typography,
         colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
-      videoView.onOpenFullscreenVideo = fullscreenVideoHandler
+      videoView.onOpenFullscreenVideo = primaryFullscreenVideoHandler
       if videoView.isHidden { videoView.isHidden = false }
       return (false, false, false, true, false)
 
@@ -648,7 +665,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       videoView.configure(
         videoContent, targetSize: videoFrame.size, typography: typography,
         colors: colors, autoplayVideos: autoplayVideos, largerAltTextBadges: largerAltTextBadges)
-      videoView.onOpenFullscreenVideo = fullscreenVideoHandler
+      videoView.onOpenFullscreenVideo = primaryFullscreenVideoHandler
       if videoView.isHidden { videoView.isHidden = false }
 
       let card = ensureQuoteCardView()
@@ -657,10 +674,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
-      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
-      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.onOpenFullscreenVideoWithZoom = quoteFullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, true, false)
@@ -683,10 +700,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
-      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
-      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.onOpenFullscreenVideoWithZoom = quoteFullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, true, true, false, false)
@@ -702,7 +719,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       carousel.configure(
         images: galleryContent.images, height: galleryFrame.height,
         typography: typography, colors: colors)
-      carousel.onSelectImage = primaryImageSelectHandler
+      carousel.onSelectImage = primaryGallerySelectHandler
       if carousel.isHidden { carousel.isHidden = false }
       return (false, false, false, false, true)
 
@@ -717,7 +734,7 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
       carousel.configure(
         images: galleryContent.images, height: galleryFrame.height,
         typography: typography, colors: colors)
-      carousel.onSelectImage = primaryImageSelectHandler
+      carousel.onSelectImage = primaryGallerySelectHandler
       if carousel.isHidden { carousel.isHidden = false }
 
       let card = ensureQuoteCardView()
@@ -726,10 +743,10 @@ final class NativeFeedPostCell: UICollectionViewListCell, UIGestureRecognizerDel
         quoteContent, layout: quoteLayout, typography: typography,
         colors: colors, largerAltTextBadges: largerAltTextBadges, autoplayVideos: autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
-      card.onSelectQuotedImage = quoteImageSelectHandler
+      card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler
-      card.onOpenFullscreenVideo = fullscreenVideoHandler
+      card.onOpenFullscreenVideoWithZoom = quoteFullscreenVideoHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
       return (false, false, true, false, true)

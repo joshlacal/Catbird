@@ -12,7 +12,7 @@ import PetrelCatbird
 ///
 /// Backed exclusively by memory caching (`CircleFeedCache`). Never routes
 /// through public feed persistence (`FeedModel`, `CachedFeedViewPost`, or
-/// `DatabaseModelActor`). Access state transitions (.expired, .removed,
+/// `PersistentFeedStateManager`). Access state transitions (.expired, .removed,
 /// .unsupported) are modeled explicitly.
 ///
 /// Encrypted Circles (spec §4.5, §6 rule 9, Review Focus 5): `items` keep the

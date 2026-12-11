@@ -35,6 +35,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
 
   private let scrollView = UIScrollView()
   private var tiles: [GalleryTileView] = []
+  private var currentImages: [AppBskyEmbedImages.ViewImage] = []
   private var activeCount = 0
   private var loadedTileCount = 0
   private var accessibilityElementCount = -1
@@ -86,6 +87,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     typography: FeedRowTypography,
     colors: NativeFeedRowCardColors
   ) {
+    currentImages = images
     let safeHeight = max(1, height)
     let count = images.count
     activeCount = 0
@@ -173,6 +175,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
   func prepareForReuse() {
     let previousCount = activeCount
     onSelectImage = nil
+    currentImages = []
     lastGalleryIdentity = nil
     activeCount = 0
     loadedTileCount = 0
@@ -190,6 +193,47 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     for tile in tiles {
       tile.prepareForReuse(clearImage: true)
     }
+  }
+
+  /// Resolves the live tile backing gallery image `index` for a UIKit zoom transition. If the
+  /// viewer paged to a tile outside the horizontal viewport, scrolls it into view and triggers its
+  /// thumbnail load so dismissal lands cleanly on a visible tile.
+  func zoomSourceView(forIndex index: Int, expectedImageIDs: [String]) -> UIView? {
+    guard !isHidden, window != nil,
+          currentImages.count == expectedImageIDs.count,
+          tiles.indices.contains(index),
+          index < activeCount else {
+      return nil
+    }
+    for i in 0..<expectedImageIDs.count where currentImages[i].id != expectedImageIDs[i] {
+      return nil
+    }
+    let tile = tiles[index]
+    guard !tile.isHidden else { return nil }
+    let visibleRect = CGRect(origin: scrollView.contentOffset, size: scrollView.bounds.size)
+    if !visibleRect.intersects(tile.frame), scrollView.bounds.width > 0 {
+      scrollView.scrollRectToVisible(tile.frame, animated: false)
+    }
+    tile.loadImageIfNeeded()
+    return tile
+  }
+
+  func makeZoomSource(for images: [AppBskyEmbedImages.ViewImage]) -> NativeRowMediaZoomSource {
+    let expectedIDs = images.map(\.id)
+    return NativeRowMediaZoomSource { [weak self] index in
+      self?.zoomSourceView(forIndex: index, expectedImageIDs: expectedIDs)
+    }
+  }
+
+  func displayedImagesByID() -> [String: UIImage] {
+    var result: [String: UIImage] = [:]
+    let count = min(activeCount, min(currentImages.count, tiles.count))
+    for index in 0..<count {
+      if let image = tiles[index].displayedImage {
+        result[currentImages[index].id] = image
+      }
+    }
+    return result
   }
 
   private func ensureTiles(count: Int) {
@@ -226,6 +270,7 @@ final class FeedPostGalleryCarouselView: UIView, UIScrollViewDelegate {
     private var isConfigured = false
 
     var onTapTile: (() -> Void)?
+    var displayedImage: UIImage? { imageView.image }
 
     override var accessibilityLabel: String? {
       get {

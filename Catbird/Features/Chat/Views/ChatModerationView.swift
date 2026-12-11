@@ -435,6 +435,7 @@ struct MessageContextRow: View {
   }
 }
 
+#if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -443,3 +444,4 @@ struct MessageContextRow: View {
     }
   }
 }
+#endif

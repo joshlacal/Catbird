@@ -15,7 +15,9 @@ struct MacOSChatContentView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  #if DEBUG
   @Environment(\.isPreviewMode) private var isPreviewMode
+  #endif
 
   var onExternalNewConversation: (() -> Void)?
 
@@ -65,9 +67,13 @@ struct MacOSChatContentView: View {
     .background(theme.surface(.canvas))
     .navigationSubtitle(selectedConversationSubtitle)
     .background {
+      #if DEBUG
       if !isPreviewMode {
         MLSIntroSheetHost()
       }
+      #else
+      MLSIntroSheetHost()
+      #endif
     }
     .onAppear(perform: handleOnAppear)
     .onDisappear(perform: handleOnDisappear)

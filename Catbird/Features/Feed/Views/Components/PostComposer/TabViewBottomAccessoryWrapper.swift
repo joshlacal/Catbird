@@ -180,8 +180,10 @@ struct TabViewBottomAccessoryWrapper: View {
 
 }
 
+#if DEBUG
 @available(iOS 26.0, macOS 26.0, *)
 #Preview("Tab Accessory Wrapper") {
   TabViewBottomAccessoryWrapper()
     .previewWithAuthenticatedState()
 }
+#endif

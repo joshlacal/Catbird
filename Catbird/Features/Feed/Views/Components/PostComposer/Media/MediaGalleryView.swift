@@ -268,6 +268,7 @@ private final class DroppedImageDataCollector: @unchecked Sendable {
 }
 #endif
 
+#if DEBUG
 #Preview(traits: .catbirdEnvironment) {
     MediaGalleryView(
         mediaItems: .constant([
@@ -285,3 +286,4 @@ private final class DroppedImageDataCollector: @unchecked Sendable {
         onAddMore: {}
     )
 }
+#endif

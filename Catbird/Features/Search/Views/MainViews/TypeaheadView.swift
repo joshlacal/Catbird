@@ -114,6 +114,7 @@ struct TypeaheadView: View {
     
 }
 
+#if DEBUG
 #Preview("TypeaheadView") {
   AsyncPreviewContent { appState in
     NavigationStack {
@@ -125,3 +126,4 @@ struct TypeaheadView: View {
     }
   }
 }
+#endif
